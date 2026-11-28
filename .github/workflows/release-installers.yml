@@ -1770,3 +1770,30 @@ jobs:
             artifacts/release/package/GoatCitadel-${{ env.RELEASE_TAG }}-windows-arm64-verified.zip
             artifacts/release/release-certificate.json
             artifacts/release/release-certificate.sigstore.json
+
+      - name: Keep the two newest stable GitHub releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases_endpoint="repos/${GITHUB_REPOSITORY}/releases"
+          stale_release_ids=$(
+            gh api --paginate --slurp "$releases_endpoint?per_page=100" |
+              jq -r --arg published_tag "$RELEASE_TAG" '
+                [ .[][] | select(.draft == false and .prerelease == false and .published_at != null) ]
+                | unique_by(.id)
+                | if any(.[]; .tag_name == $published_tag) then
+                    sort_by(.published_at, .id) | reverse | .[2:] | .[].id
+                  else
+                    error("The published stable release is missing from the release list")
+                  end
+              '
+          )
+
+          # Delete GitHub release records and their assets by ID, preserving the Git tags.
+          while IFS= read -r release_id; do
+            [[ -n "$release_id" ]] || continue
+            echo "Deleting older stable release ID $release_id"
+            gh api --method DELETE "$releases_endpoint/$release_id"
+          done <<< "$stale_release_ids"
