@@ -194,6 +194,20 @@ it("keeps an automatic repair listed after its finding clears and nothing else i
     "Retried once automatically. The run is queued to run again.",
   );
   expect(container.textContent).toContain("Fixed automatically");
+  const metrics = Object.fromEntries(
+    [...container.querySelectorAll('dl[aria-label="Repairs"] dt')].map((term) => [
+      term.textContent,
+      term.nextElementSibling?.textContent,
+    ]),
+  );
+  expect(metrics).toMatchObject({ Open: "0", "Cleared since GoatCitadel started": "1", "Fixed automatically": "1" });
+});
+
+it("shows no repair counts when nothing is open and nothing cleared", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, open: [], recentlyCleared: [] });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  expect(container.querySelector('dl[aria-label="Repairs"]')).toBeNull();
 });
 
 it("names a check that couldn't run instead of calling the page clear", async () => {

@@ -98,7 +98,12 @@ export function SystemRepairs() {
             description="GoatCitadel checks every 5 minutes. Anything stuck shows up here, with a link to it."
           />
           {/* What cleared, including what was fixed automatically, stays listed after the last open finding goes. */}
-          {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
+          {page.cleared.length ? (
+            <>
+              <MetricList label="Repairs" items={page.metrics} />
+              <ClearedSection cleared={page.cleared} />
+            </>
+          ) : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
