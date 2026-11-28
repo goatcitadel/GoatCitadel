@@ -159,6 +159,12 @@ describe("repairs page model", () => {
       "hardened remote profile",
     );
     expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap" }).note).toContain("Paused");
+    expect(presentAutomaticRepairs({ ...base, enabled: true, blockedBy: undefined, maxPerRun: 2 }).note).toBe(
+      "On. A run that stopped after a temporary failure is retried up to 2 times, at most 5 repairs an hour.",
+    );
+    expect(presentAutomaticRepairs({ ...base, blockedBy: "history_unknown" }).note).toContain(
+      "couldn't read back how many repairs ran",
+    );
   });
 
   it("reads a snapshot from an older version that has no repair fields", () => {

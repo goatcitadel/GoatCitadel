@@ -77,12 +77,14 @@ describe("automatic repairs switch", () => {
       await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
       expect(container.querySelector("h2")?.textContent).toBe("Automatic repairs");
       expect(container.textContent).toContain("Off by default.");
+      // The introduction promises no particular number of retries; the limits list says how many.
+      expect(container.textContent).not.toContain("retries a stopped run once");
       expect(container.textContent).toContain("Now: Off. GoatCitadel only watches and lists what looks stuck.");
       expect(toggle(container).getAttribute("aria-label")).toBe("Retry stopped runs automatically");
       expect(toggle(container).getAttribute("aria-checked")).toBe("false");
       const facts = document.getElementById(toggle(container).getAttribute("aria-describedby")!)!;
       expect(facts.textContent).toContain(
-        "Only chats, memory maintenance and curator runs, never anything that sends messages or calls out.",
+        "Only chats, memory maintenance and curator runs. Message and webhook deliveries are never retried. A retried chat starts its turn again and can repeat tool calls it made.",
       );
       expect(facts.textContent).toContain("Once per run, at most 5 repairs an hour");
       expect(facts.textContent).toContain("It never answers approvals or changes settings.");
@@ -163,7 +165,7 @@ describe("automatic repairs copy", () => {
     expect(
       automaticRepairFacts({ ...off, workflows: ["curator.tick"], maxPerRun: 2, maxPerHour: 1, maxAgeHours: 1 }),
     ).toEqual([
-      "Only curator runs, never anything that sends messages or calls out.",
+      "Only curator runs. Message and webhook deliveries are never retried.",
       "Up to 2 times per run, at most 1 repair an hour, and only runs that stopped in the last hour.",
       "It never answers approvals or changes settings. Every repair is listed on this page.",
     ]);

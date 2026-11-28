@@ -65,7 +65,8 @@ describe("runtime repair settings", () => {
     });
     expect(settings.automaticRecovery.workflows).toEqual(["memory.maintenance"]);
     expect(problems).toHaveLength(2);
-    expect(problems[0]).toContain("ignored connector.delivery");
+    expect(problems[0]).toContain("ignored an entry");
+    expect(problems.join(" ")).not.toContain("connector.delivery");
   });
 
   it("allows an empty workflow list, which turns the recipe off", () => {

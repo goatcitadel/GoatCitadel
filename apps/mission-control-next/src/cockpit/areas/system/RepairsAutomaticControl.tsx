@@ -54,7 +54,15 @@ export function automaticRepairFacts(status: RuntimeRepairAutomaticStatus | unde
   const hours = status?.maxAgeHours ?? 24;
   return [
     workflows.length
-      ? `Only ${listWords(workflows)}, never anything that sends messages or calls out.`
+      ? [
+          `Only ${listWords(workflows)}. Message and webhook deliveries are never retried.`,
+          // A retried chat turn starts again, and its tool calls can run again.
+          (status?.workflows ?? Object.keys(WORKFLOW_NAMES)).includes("chat.turn.execute")
+            ? "A retried chat starts its turn again and can repeat tool calls it made."
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
       : "No kinds of runs are allowed in the config file, so nothing is retried.",
     `${perRun === 1 ? "Once" : `Up to ${plural(perRun, "time")}`} per run, at most ${plural(status?.maxPerHour ?? 5, "repair")} an hour, and only runs that stopped in the last ${hours === 1 ? "hour" : plural(hours, "hour")}.`,
     "It never answers approvals or changes settings. Every repair is listed on this page.",
@@ -110,8 +118,8 @@ export function RepairsAutomaticControl({ status }: { status: RuntimeRepairAutom
         {CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS[FLAG]?.label ?? "Automatic repairs"}
       </h2>
       <p className="mt-1 text-sm text-fg-secondary">
-        Off by default. When on, GoatCitadel retries a stopped run once by itself when its failure looks temporary, such
-        as a rate limit or a timeout.
+        Off by default. When on, GoatCitadel retries a stopped run by itself when its failure looks temporary, such as a
+        rate limit or a timeout, within the limits below.
       </p>
       <p className="mt-1 text-sm text-fg-secondary">Now: {presentAutomaticRepairs(status).note}</p>
       <GovernedSettingLoadState

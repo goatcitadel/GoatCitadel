@@ -181,6 +181,21 @@ it("says nothing looks stuck once every check ran, and still lists the checks", 
   expect(container.textContent).not.toContain("Open run");
 });
 
+it("keeps an automatic repair listed after its finding clears and nothing else is open", async () => {
+  const repaired = withFindings.open.find((item) => item.findingId === "f-3")!;
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    open: [],
+    recentlyCleared: [{ ...repaired, state: "cleared", clearedAt: checked }],
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  expect(container.querySelector('ul[aria-label="Cleared problems"]')?.textContent).toContain(
+    "Retried once automatically. The run is queued to run again.",
+  );
+  expect(container.textContent).toContain("Fixed automatically");
+});
+
 it("names a check that couldn't run instead of calling the page clear", async () => {
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
     ...withFindings,

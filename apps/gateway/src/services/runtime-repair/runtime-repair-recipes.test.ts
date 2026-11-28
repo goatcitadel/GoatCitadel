@@ -378,6 +378,64 @@ describe("RuntimeRepairRecipeRunner", () => {
     expect(runner.status(capped)).toMatchObject({ enabled: true, attemptsLastHour: 1 });
   });
 
+  it("pauses until enough starts age out when the hourly cap is lowered", async () => {
+    const owner = new FakeOwner();
+    const clock = { now: NOW };
+    const { runner } = harness(owner, clock);
+    // Five starts at minutes 0, 10, 20, 30 and 40; the cap then drops to 2 at minute 45.
+    runner.rebuild(
+      [0, 10, 20, 30, 40].map((minute) => ({ event: "repair_started", startedAt: minutesAgo(45 - minute) })),
+    );
+    const lowered = resolveRuntimeRepairSettings({ automaticRecovery: { maxPerHour: 2 } }).settings;
+    await runner.run([finding()], lowered);
+    expect(owner.recoverCalls).toEqual([]);
+    // Below the cap only when three starts have aged out: the one at minute 30 leaves the hour at minute 90.
+    expect(runner.status(lowered)).toMatchObject({
+      blockedBy: "hourly_cap",
+      pausedUntil: new Date(NOW + 45 * 60_000).toISOString(),
+    });
+  });
+
+  it("waits a tick when the run changes between its reads, instead of mixing two failures", async () => {
+    const owner = new FakeOwner();
+    let reads = 0;
+    const getRun = owner.getRun;
+    owner.getRun = async (id: string) => {
+      reads += 1;
+      // The second read sees a newer generation: recovered and stopped again in between.
+      if (reads === 2) owner.runs.set("run-1", run({ version: 9 }));
+      return await getRun(id);
+    };
+    const { records, runner } = harness(owner);
+    expect((await runner.run([finding()], settings)).size).toBe(0);
+    expect(owner.recoverCalls).toEqual([]);
+    expect(records).toEqual([]);
+  });
+
+  it("stays paused after a restart whose audit read could not reach back a full hour", async () => {
+    const owner = new FakeOwner();
+    const clock = { now: NOW };
+    const { runner } = harness(owner, clock);
+    // A full window whose oldest record is 20 minutes old: earlier starts may be missing.
+    runner.rebuild([{ event: "finding_observed", observedAt: minutesAgo(20) }], { windowFull: true });
+    await runner.run([finding()], settings);
+    expect(owner.recoverCalls).toEqual([]);
+    expect(runner.status(settings)).toMatchObject({
+      enabled: false,
+      blockedBy: "history_unknown",
+      pausedUntil: new Date(NOW + 40 * 60_000).toISOString(),
+    });
+    clock.now = NOW + 41 * 60_000;
+    owner.deadLetters.set("dead-1", deadLetter({ createdAt: minutesAgo(5, clock.now) }));
+    await runner.run([finding()], settings);
+    expect(owner.recoverCalls.map(([id]) => id)).toEqual(["dead-1"]);
+    // A full window that reaches back more than an hour is trusted.
+    const trusted = harness(new FakeOwner());
+    trusted.runner.rebuild([{ event: "finding_observed", observedAt: minutesAgo(90) }], { windowFull: true });
+    await trusted.runner.run([finding()], settings);
+    expect(trusted.owner.recoverCalls).toHaveLength(1);
+  });
+
   it("restores the hourly count from the audit history after a restart", () => {
     const { runner } = harness();
     runner.rebuild([

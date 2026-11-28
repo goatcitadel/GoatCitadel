@@ -132,7 +132,8 @@ function readWorkflows(value: unknown, problems: string[]): string[] {
       continue;
     }
     problems.push(
-      `automaticRecovery.workflows can only list ${allowed.join(", ")}; ignored ${typeof entry === "string" ? keyName(entry) : "an entry"}.`,
+      // The rejected value is not echoed: the problem list reaches the API and the page, and a value could be anything.
+      `automaticRecovery.workflows can only list ${allowed.join(", ")}; ignored an entry.`,
     );
   }
   return workflows;

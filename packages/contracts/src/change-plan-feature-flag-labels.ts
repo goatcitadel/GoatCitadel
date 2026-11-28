@@ -35,7 +35,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
   runtimeRepairSweepV1Enabled: {
     label: "Automatic repairs",
     description:
-      "When on, GoatCitadel retries a stopped run once by itself when its failure looks temporary, such as a rate limit or a timeout. It never answers approvals or changes settings, and every repair shows in System › Repairs.",
+      "When on, GoatCitadel retries a stopped run by itself when its failure looks temporary, such as a rate limit or a timeout, within the limits shown in System › Repairs. A retried chat starts its turn again and can repeat tool calls it made. It never answers approvals or changes settings, and every repair shows in System › Repairs.",
   },
   chatThinkingStreamV1Enabled: {
     label: "Model reasoning in Chat",

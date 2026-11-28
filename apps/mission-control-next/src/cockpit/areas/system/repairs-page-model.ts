@@ -167,9 +167,10 @@ export function presentRepairCheck(status: RuntimeRepairDetectorStatus): Present
 export function presentAutomaticRepairs(status: RuntimeRepairAutomaticStatus | undefined): PresentedAutomaticRepairs {
   if (!status) return { on: false, note: "This version of GoatCitadel only watches: it doesn't repair anything." };
   if (status.enabled) {
+    const perRun = status.maxPerRun === 1 ? "once" : `up to ${plural(status.maxPerRun, "time")}`;
     return {
       on: true,
-      note: `On. A run that stopped after a temporary failure is retried once, at most ${plural(status.maxPerHour, "repair")} an hour.`,
+      note: `On. A run that stopped after a temporary failure is retried ${perRun}, at most ${plural(status.maxPerHour, "repair")} an hour.`,
     };
   }
   switch (status.blockedBy) {
@@ -179,6 +180,11 @@ export function presentAutomaticRepairs(status: RuntimeRepairAutomaticStatus | u
       return {
         on: false,
         note: `Paused: ${plural(status.maxPerHour, "repair")} already ran in the last hour. Repairs start again within the hour.`,
+      };
+    case "history_unknown":
+      return {
+        on: false,
+        note: "Paused for up to an hour after a restart, because GoatCitadel couldn't read back how many repairs ran in the last hour.",
       };
     default:
       return { on: false, note: "Off. GoatCitadel only watches and lists what looks stuck." };

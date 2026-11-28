@@ -66,7 +66,7 @@ export interface AssistantConfig {
    * Runtime Repair Sweep tuning, as written in the config file. The sweep validates it on every tick and uses its
    * defaults for any value that is missing or invalid, so a bad value never stops the Gateway (docs/RUNTIME_REPAIR_SWEEP.md).
    */
-  runtimeRepair?: Record<string, unknown>;
+  runtimeRepair?: unknown;
   auth: AuthConfig;
   approvalExplainer: ApprovalExplainerConfig;
   shellExplainerPolicy: ShellExplainerPolicyConfig;
@@ -1289,7 +1289,10 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
     worktreesDir: input.worktreesDir ?? "./.worktrees",
     ...(publicWebAddress ? { publicWebAddress } : {}),
     ...(errandApprovalSessionId ? { browserErrands: { approvalSessionId: errandApprovalSessionId } } : {}),
-    ...(isPlainConfigRecord(input.runtimeRepair) ? { runtimeRepair: { ...input.runtimeRepair } } : {}),
+    // Passed through as written, even when invalid, so the sweep can report the problem instead of silently using defaults.
+    ...(input.runtimeRepair === undefined
+      ? {}
+      : { runtimeRepair: isPlainConfigRecord(input.runtimeRepair) ? { ...input.runtimeRepair } : input.runtimeRepair }),
     auth: {
       mode: authInput.mode ?? "none",
       allowLoopbackBypass: authInput.allowLoopbackBypass ?? false,

@@ -97,6 +97,8 @@ export function SystemRepairs() {
             title="Nothing looks stuck"
             description="GoatCitadel checks every 5 minutes. Anything stuck shows up here, with a link to it."
           />
+          {/* What cleared, including what was fixed automatically, stays listed after the last open finding goes. */}
+          {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
@@ -115,15 +117,7 @@ export function SystemRepairs() {
               </ul>
             </Section>
           ) : null}
-          {page.cleared.length ? (
-            <Section title="Cleared recently" description="Problems that went away since GoatCitadel last started.">
-              <ul aria-label="Cleared problems" className="divide-y divide-line-subtle">
-                {page.cleared.map((item) => (
-                  <FindingRow key={item.findingId} item={item} cleared />
-                ))}
-              </ul>
-            </Section>
-          ) : null}
+          {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
@@ -166,6 +160,18 @@ function FindingRow({ item, cleared = false }: { item: PresentedRepairFinding; c
         </NativeOwnerLink>
       ) : null}
     </li>
+  );
+}
+
+function ClearedSection({ cleared }: { cleared: PresentedRepairFinding[] }) {
+  return (
+    <Section title="Cleared recently" description="Problems that went away since GoatCitadel last started.">
+      <ul aria-label="Cleared problems" className="divide-y divide-line-subtle">
+        {cleared.map((item) => (
+          <FindingRow key={item.findingId} item={item} cleared />
+        ))}
+      </ul>
+    </Section>
   );
 }
 

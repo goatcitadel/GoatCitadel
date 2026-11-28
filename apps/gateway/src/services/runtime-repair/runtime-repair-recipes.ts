@@ -128,23 +128,47 @@ export interface RuntimeRepairRecipeRunnerOptions {
   onError?: (message: string, error: unknown) => void;
 }
 
+const RECORD_TIME_FIELDS = ["startedAt", "finishedAt", "observedAt", "clearedAt", "pausedAt"] as const;
+
+/** When an audit record was written, from whichever of its time fields it carries. */
+function recordTime(record: Record<string, unknown>): number {
+  for (const field of RECORD_TIME_FIELDS) {
+    const value = record[field];
+    if (typeof value === "string") return Date.parse(value);
+  }
+  return Number.NaN;
+}
+
 export class RuntimeRepairRecipeRunner {
   /** Start times of automatic repairs, for the rolling hourly cap. */
   private attemptTimes: number[] = [];
   private blockedBy: RuntimeRepairAutomaticBlock | undefined = "flag_off";
   private pausedUntilMs: number | undefined;
   private recordedPauseUntilMs: number | undefined;
+  /** Set after a restart whose audit read could not reach back a full hour; repairs wait until then. */
+  private historyGapUntilMs: number | undefined;
 
   public constructor(private readonly options: RuntimeRepairRecipeRunnerOptions) {}
 
-  /** Restores the hourly count from the audit history, so a restart does not reset the cap. */
-  public rebuild(records: readonly Record<string, unknown>[]): void {
-    const since = this.options.now() - HOUR_MS;
+  /**
+   * Restores the hourly count from the audit history, so a restart does not reset the cap. `windowFull` says the read
+   * hit its limit: if the oldest record it returned is less than an hour old, earlier starts may be missing, so every
+   * automatic repair stays paused until that record is an hour old rather than trusting a short count.
+   */
+  public rebuild(records: readonly Record<string, unknown>[], options: { windowFull?: boolean } = {}): void {
+    const now = this.options.now();
+    const since = now - HOUR_MS;
     this.attemptTimes = records
       .filter((record) => record.event === "repair_started" && typeof record.startedAt === "string")
       .map((record) => Date.parse(record.startedAt as string))
       .filter((at) => Number.isFinite(at) && at > since)
       .sort((a, b) => a - b);
+    this.historyGapUntilMs = undefined;
+    if (options.windowFull) {
+      const times = records.map(recordTime).filter((at) => Number.isFinite(at));
+      const oldest = times.length ? Math.min(...times) : now;
+      if (oldest > since) this.historyGapUntilMs = oldest + HOUR_MS;
+    }
   }
 
   public status(settings: RuntimeRepairSettings): RuntimeRepairAutomaticStatus {
@@ -153,7 +177,7 @@ export class RuntimeRepairRecipeRunner {
     return {
       enabled: this.blockedBy === undefined,
       ...(this.blockedBy ? { blockedBy: this.blockedBy } : {}),
-      ...(this.blockedBy === "hourly_cap" && this.pausedUntilMs
+      ...((this.blockedBy === "hourly_cap" || this.blockedBy === "history_unknown") && this.pausedUntilMs
         ? { pausedUntil: new Date(this.pausedUntilMs).toISOString() }
         : {}),
       attemptsLastHour: this.attemptTimes.length,
@@ -215,15 +239,26 @@ export class RuntimeRepairRecipeRunner {
     this.attemptTimes = this.attemptTimes.filter((at) => at > since);
     if (this.pausedUntilMs !== undefined && this.options.now() >= this.pausedUntilMs) {
       this.pausedUntilMs = undefined;
-      if (this.blockedBy === "hourly_cap") this.blockedBy = undefined;
+      if (this.blockedBy === "hourly_cap" || this.blockedBy === "history_unknown") this.blockedBy = undefined;
     }
   }
 
   private capReached(settings: RuntimeRepairSettings): boolean {
     this.pruneAttempts();
-    if (this.attemptTimes.length < settings.automaticRecovery.maxPerHour) return false;
+    if (this.historyGapUntilMs !== undefined) {
+      if (this.options.now() < this.historyGapUntilMs) {
+        this.blockedBy = "history_unknown";
+        this.pausedUntilMs = this.historyGapUntilMs;
+        return true;
+      }
+      this.historyGapUntilMs = undefined;
+    }
+    const maxPerHour = settings.automaticRecovery.maxPerHour;
+    if (this.attemptTimes.length < maxPerHour) return false;
     this.blockedBy = "hourly_cap";
-    this.pausedUntilMs = (this.attemptTimes[0] ?? this.options.now()) + HOUR_MS;
+    // Repairs resume once enough starts age out of the hour to bring the count below the cap. With a lowered cap,
+    // that is a later start than the oldest one.
+    this.pausedUntilMs = this.attemptTimes[this.attemptTimes.length - maxPerHour]! + HOUR_MS;
     return true;
   }
 
@@ -252,11 +287,15 @@ export class RuntimeRepairRecipeRunner {
     const { actions } = this.options;
     const deadLetterId = finding.subject.deadLetterId!;
     const runId = finding.subject.runId!;
-    const [deadLetter, run, recoveries] = await Promise.all([
+    // The dead letter and the recovery count are read between two reads of the run, so the failure being classified
+    // and the version handed to the owner belong to the same run generation. Any change in between waits a tick.
+    const before = await actions.getRun(runId);
+    const [deadLetter, recoveries] = await Promise.all([
       actions.getDeadLetter(deadLetterId),
-      actions.getRun(runId),
       actions.countDeadLetterRecoveries(runId),
     ]);
+    const run = await actions.getRun(runId);
+    if (!before || !run || before.version !== run.version) return undefined;
     const decision = decideDeadLetterRecovery({ deadLetter, run, recoveries, settings, nowMs: this.options.now() });
     if (decision.kind === "drifted") return undefined;
     if (decision.kind === "not_eligible") {

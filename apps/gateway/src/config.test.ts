@@ -290,10 +290,35 @@ describe("loadGatewayConfig", () => {
       expect(config.assistant.runtimeRepair).toEqual(section);
     });
 
-    it("ignores a section that is not an object instead of failing to load", async () => {
-      const config = await loadWithRuntimeRepair(["not", "an", "object"]);
-      expect(Object.hasOwn(config.assistant, "runtimeRepair")).toBe(false);
+    it("keeps the section when the configuration is saved again", async () => {
+      const section = { resolvedWaitGraceMinutes: 5, automaticRecovery: { maxPerHour: 2 } };
+      const config = await loadWithRuntimeRepair(section);
+      const saved = buildUnifiedConfigPayloadFromRuntime(
+        config,
+        {} as never,
+        {} as never,
+        { jobs: [] },
+        (fullPath) => fullPath,
+      ).assistant as Record<string, unknown>;
+      expect(saved.runtimeRepair).toEqual(section);
+      const { rootDir } = await createConfigFixture();
+      const unset = buildUnifiedConfigPayloadFromRuntime(
+        await loadGatewayConfig(rootDir),
+        {} as never,
+        {} as never,
+        { jobs: [] },
+        (fullPath) => fullPath,
+      ).assistant as Record<string, unknown>;
+      expect(Object.hasOwn(unset, "runtimeRepair")).toBe(false);
     });
+
+    it.each([[["not", "an", "object"]], [null], ["text"]])(
+      "keeps an invalid section %j for the sweep to report, instead of failing to load",
+      async (section) => {
+        const config = await loadWithRuntimeRepair(section);
+        expect(config.assistant.runtimeRepair).toEqual(section);
+      },
+    );
   });
 
   describe("public web address", () => {

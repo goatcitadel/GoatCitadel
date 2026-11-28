@@ -273,7 +273,7 @@ export class RuntimeRepairSweepService {
         this.open.set(finished.fingerprint, { ...finding, state: finished.state, repair: finished.repair });
       }
     }
-    this.recipes?.rebuild(valid);
+    this.recipes?.rebuild(valid, { windowFull: records.length >= RUNTIME_REPAIR_READ_LIMITS.auditRebuild });
     this.rebuilt = true;
   }
 

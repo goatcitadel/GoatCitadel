@@ -99,10 +99,11 @@ export interface RuntimeRepairDetectorStatus {
 }
 
 /**
- * Why automatic repairs are not running: the flag is off, the deployment profile is `remote_hardened`, or the hourly
- * cap was reached (until `pausedUntil`).
+ * Why automatic repairs are not running: the flag is off, the deployment profile is `remote_hardened`, the hourly cap
+ * was reached, or after a restart the repair log could not be read back a full hour (`history_unknown`). The last two
+ * last until `pausedUntil`.
  */
-export type RuntimeRepairAutomaticBlock = "flag_off" | "remote_hardened" | "hourly_cap";
+export type RuntimeRepairAutomaticBlock = "flag_off" | "remote_hardened" | "hourly_cap" | "history_unknown";
 
 export interface RuntimeRepairAutomaticStatus {
   enabled: boolean;
