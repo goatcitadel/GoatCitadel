@@ -1,0 +1,50 @@
+name: Preview Release Retention
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      published_tag:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  retain-previews:
+    if: >-
+      github.repository == 'goatcitadel/GoatCitadel' &&
+      (inputs.published_tag != '' ||
+      (github.event_name == 'release' && github.event.release.prerelease && !github.event.release.draft))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISHED_TAG: ${{ inputs.published_tag || github.event.release.tag_name }}
+    steps:
+      - name: Keep the two newest published prereleases
+        shell: bash
+        run: |
+          set -euo pipefail
+          releases_endpoint="repos/${GITHUB_REPOSITORY}/releases"
+          stale_release_ids=$(
+            gh api --paginate --slurp "$releases_endpoint?per_page=100" |
+              jq -r --arg published_tag "$PUBLISHED_TAG" '
+                [ .[][] | select(.draft == false and .prerelease == true and .published_at != null) ]
+                | unique_by(.id)
+                | if any(.[]; .tag_name == $published_tag) then
+                    sort_by(.published_at, .id) | reverse | .[2:] | .[].id
+                  else
+                    error("The published prerelease is missing from the release list")
+                  end
+              '
+          )
+
+          # Delete GitHub release records and their assets by ID, preserving the Git tags.
+          while IFS= read -r release_id; do
+            [[ -n "$release_id" ]] || continue
+            echo "Deleting older prerelease ID $release_id"
+            gh api --method DELETE "$releases_endpoint/$release_id"
+          done <<< "$stale_release_ids"

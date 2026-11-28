@@ -194,3 +194,11 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIEW_TAG" --jq .object.sha)" = "$PREVIEW_COMMIT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$PREVIEW_COMMIT"
           gh release edit "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+
+  retain-previews:
+    needs: [identity, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/preview-release-retention.yml
+    with:
+      published_tag: ${{ needs.identity.outputs.tag }}
