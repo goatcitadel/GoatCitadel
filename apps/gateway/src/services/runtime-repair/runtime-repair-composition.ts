@@ -91,7 +91,7 @@ export interface RuntimeRepairActionInput {
   isFeatureEnabled: (flag: "runtimeRepairSweepV1Enabled") => Promise<boolean>;
   deploymentProfile: () => DeploymentProfile;
   /** The durable owner's dead-letter recovery, the same call the operator's Recover button makes. */
-  recoverDeadLetter: (deadLetterId: string, actorId: string) => Promise<DurableRunRecord>;
+  recoverDeadLetter: (deadLetterId: string, actorId: string, expectedRunVersion: number) => Promise<DurableRunRecord>;
 }
 
 export function createRuntimeRepairActionPort(input: RuntimeRepairActionInput): RuntimeRepairActionPort {
@@ -108,7 +108,8 @@ export function createRuntimeRepairActionPort(input: RuntimeRepairActionInput): 
     getRun: (runId) => orNullWhenMissing(() => storage.durableRuns.getRun(runId)),
     countDeadLetterRecoveries: async (runId) =>
       await storage.durableRunEvents.countByRunAndType(runId, "dead_letter_recovered"),
-    recoverDeadLetter: (deadLetterId, actorId) => input.recoverDeadLetter(deadLetterId, actorId),
+    recoverDeadLetter: (deadLetterId, actorId, expectedRunVersion) =>
+      input.recoverDeadLetter(deadLetterId, actorId, expectedRunVersion),
   };
 }
 
@@ -147,8 +148,8 @@ export function composeRuntimeRepairs(gateway: GatewayRouteCompositionPort): Run
       storage,
       isFeatureEnabled: (flag) => gateway.isFeatureEnabled(flag),
       deploymentProfile: () => gateway.config.assistant.deploymentProfile,
-      recoverDeadLetter: (deadLetterId, actorId) =>
-        gateway.durableOperatorService.recoverDeadLetter(deadLetterId, actorId),
+      recoverDeadLetter: (deadLetterId, actorId, expectedRunVersion) =>
+        gateway.durableOperatorService.recoverDeadLetter(deadLetterId, actorId, { expectedRunVersion }),
     }),
   });
 }

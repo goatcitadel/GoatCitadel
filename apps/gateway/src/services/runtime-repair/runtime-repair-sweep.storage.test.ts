@@ -116,15 +116,14 @@ describe("automatic dead-letter recovery against real SQLite storage", () => {
       reason: "retry_exhausted: provider returned HTTP 429 Too Many Requests",
     });
     // The storage steps DurableRunService.recoverDurableDeadLetter takes, including its version check.
-    const recoverDeadLetter = vi.fn(async (deadLetterId: string, actorId: string) => {
+    const recoverDeadLetter = vi.fn(async (deadLetterId: string, actorId: string, expectedRunVersion: number) => {
       const entry = storage.durableRuns.getDeadLetterById(deadLetterId);
-      const current = storage.durableRuns.getRun(entry.runId);
       storage.durableRuns.resolveDeadLetter(deadLetterId, { resolutionNote: `recovered by ${actorId}` });
       const next = storage.durableRuns.updateRun({
         runId: entry.runId,
         status: "queued",
         clearLastError: true,
-        expectedVersion: current.version,
+        expectedVersion: expectedRunVersion,
       });
       storage.durableRunEvents.append({
         eventId: randomUUID(),
@@ -159,7 +158,7 @@ describe("automatic dead-letter recovery against real SQLite storage", () => {
     profile = "trusted_local";
     nowMs += 5 * 60_000;
     await sweep.runTick();
-    expect(recoverDeadLetter).toHaveBeenCalledWith(letter.deadLetterId, "system:repair-sweep");
+    expect(recoverDeadLetter).toHaveBeenCalledWith(letter.deadLetterId, "system:repair-sweep", expect.any(Number));
     expect(storage.durableRuns.getRun(created.runId).status).toBe("queued");
     expect(storage.durableRunEvents.countByRunAndType(created.runId, "dead_letter_recovered")).toBe(1);
     expect(ours()?.state).toBe("repaired");

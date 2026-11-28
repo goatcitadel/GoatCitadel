@@ -47,7 +47,11 @@ export interface RuntimeRepairActionPort {
   getRun(runId: string): Promise<DurableRunRecord | null>;
   /** Every `dead_letter_recovered` event in the run's whole history, the operator's included. */
   countDeadLetterRecoveries(runId: string): Promise<number>;
-  recoverDeadLetter(deadLetterId: string, actorId: string): Promise<DurableRunRecord>;
+  /**
+   * The owner recovers only while the run is still at `expectedRunVersion`, the version the recipe checked; a run that
+   * changed since (recovered and failed again, for example) is refused inside the owner's own transaction.
+   */
+  recoverDeadLetter(deadLetterId: string, actorId: string, expectedRunVersion: number): Promise<DurableRunRecord>;
 }
 
 export interface RuntimeRepairRecipeAudit {
@@ -281,7 +285,7 @@ export class RuntimeRepairRecipeRunner {
 
     let actionError: string | undefined;
     try {
-      await actions.recoverDeadLetter(deadLetterId, RUNTIME_REPAIR_ACTOR_ID);
+      await actions.recoverDeadLetter(deadLetterId, RUNTIME_REPAIR_ACTOR_ID, run!.version);
     } catch (error) {
       actionError = error instanceof Error ? error.message : String(error);
     }

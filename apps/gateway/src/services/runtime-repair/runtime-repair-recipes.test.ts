@@ -69,16 +69,23 @@ class FakeOwner implements RuntimeRepairActionPort {
   public recoveries = new Map<string, number>();
   public recoverError: Error | undefined;
   public commitDespiteError = false;
+  /** Runs between the recipe's precondition reads and the owner call, to stage a race. */
+  public beforeRecover: (() => void) | undefined;
   public readonly recoverCalls: Array<[string, string]> = [];
+  public readonly recoverVersions: number[] = [];
 
   public automaticRepairGate = async () => this.gate;
   public getDeadLetter = async (id: string) => this.deadLetters.get(id) ?? null;
   public getRun = async (id: string) => this.runs.get(id) ?? null;
   public countDeadLetterRecoveries = async (id: string) => this.recoveries.get(id) ?? 0;
-  public recoverDeadLetter = async (deadLetterId: string, actorId: string) => {
+  public recoverDeadLetter = async (deadLetterId: string, actorId: string, expectedRunVersion: number) => {
+    this.beforeRecover?.();
     this.recoverCalls.push([deadLetterId, actorId]);
+    this.recoverVersions.push(expectedRunVersion);
     const entry = this.deadLetters.get(deadLetterId)!;
     const current = this.runs.get(entry.runId)!;
+    // Like the owner: refuse a run that changed since the caller checked it.
+    if (current.version !== expectedRunVersion) throw new Error("Durable run changed since it was checked");
     if (this.recoverError && !this.commitDespiteError) throw this.recoverError;
     // Like the owner: refuse unless still dead-lettered and unresolved.
     if (entry.resolvedAt || current.status !== "dead_lettered") throw new Error("cannot be recovered");
@@ -166,6 +173,8 @@ describe("RuntimeRepairRecipeRunner", () => {
     const updates = await runner.run([finding()], settings);
 
     expect(owner.recoverCalls).toEqual([["dead-1", RUNTIME_REPAIR_ACTOR_ID]]);
+    // The owner is held to the version the recipe checked.
+    expect(owner.recoverVersions).toEqual([7]);
     // The start record was already written when the owner was called.
     expect(order).toEqual(["recover:1"]);
     expect(records.map((record) => record.event)).toEqual(["repair_started", "repair_finished"]);
@@ -274,6 +283,26 @@ describe("RuntimeRepairRecipeRunner", () => {
     // dead_lettered. Each runner then verifies from the owner, so both truthfully report the run as recovered.
     expect(owner.recoveries.get("run-1")).toBe(1);
     expect(results.map((map) => map.get(finding().fingerprint)?.state)).toEqual(["repaired", "repaired"]);
+  });
+
+  it("cannot recover a run twice when it was recovered and failed again after the recipe checked it", async () => {
+    const { owner, runner } = harness();
+    owner.beforeRecover = () => {
+      // In the gap: the operator recovers the run (version 8), and it dead-letters again (version 9) with a failure
+      // that is not temporary. Storage reuses the dead-letter row and id.
+      owner.beforeRecover = undefined;
+      owner.recoveries.set("run-1", 1);
+      owner.runs.set("run-1", run({ version: 9 }));
+      owner.deadLetters.set("dead-1", deadLetter({ reason: "payload failed validation" }));
+    };
+    const updates = await runner.run([finding()], settings);
+    // The owner refused the stale decision, so only the operator's recovery happened.
+    expect(owner.recoveries.get("run-1")).toBe(1);
+    expect(owner.runs.get("run-1")?.status).toBe("dead_lettered");
+    expect(updates.get(finding().fingerprint)).toMatchObject({
+      state: "manual_required",
+      repair: { outcome: "failed", detail: expect.stringContaining("changed since it was checked") },
+    });
   });
 
   it("does not act when the start cannot be recorded", async () => {

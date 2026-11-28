@@ -3709,6 +3709,34 @@ describe("DurableRunService", () => {
     expect(executeWorkflow).toHaveBeenCalledTimes(1);
   });
 
+  it("recovers a dead letter only while the run is at the version the caller checked", async () => {
+    const run = createRun("run-dead-version", "dead_lettered", "chat.turn.execute");
+    const runs = new Map<string, DurableRunRecord>([[run.runId, run]]);
+    const deadLetters = new Map([
+      ["dead-version", { dead_letter_id: "dead-version", run_id: run.runId, reason: "HTTP 429 Too Many Requests" }],
+    ]);
+    const service = new DurableRunService(createContext(runs, [], [], { deadLetters }) as unknown as ServiceContext, {
+      backgroundTasks: new Set(),
+      workflowRegistry: {
+        executeWorkflow: vi.fn(),
+        isWorkflowRecoverable: () => ({ recoverable: true }),
+        markWorkflowUnrecoverable: vi.fn(),
+      },
+    });
+
+    // A caller that decided on an older version (the run was recovered and failed again since) is refused.
+    await expect(
+      service.recoverDurableDeadLetter("dead-version", "system:repair-sweep", { expectedRunVersion: run.version - 1 }),
+    ).rejects.toThrow(/changed since it was checked/);
+    expect(runs.get(run.runId)?.status).toBe("dead_lettered");
+    expect(deadLetters.get("dead-version")).not.toHaveProperty("resolved_at", expect.any(String));
+
+    const recovered = await service.recoverDurableDeadLetter("dead-version", "system:repair-sweep", {
+      expectedRunVersion: run.version,
+    });
+    expect(recovered.status).toBe("queued");
+  });
+
   it("enforces the absolute dead-letter recovery attempt ceiling", async () => {
     const run = { ...createRun("run-dead-ceiling", "dead_lettered"), attemptCount: 20, maxAttempts: 20 };
     const runs = new Map<string, DurableRunRecord>([[run.runId, run]]);

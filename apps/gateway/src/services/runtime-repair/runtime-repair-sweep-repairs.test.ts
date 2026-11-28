@@ -97,7 +97,7 @@ describe("RuntimeRepairSweepService with automatic repairs", () => {
     const sweep = world.build();
 
     await sweep.runTick();
-    expect(world.actions.recoverDeadLetter).toHaveBeenCalledWith("dead-1", "system:repair-sweep");
+    expect(world.actions.recoverDeadLetter).toHaveBeenCalledWith("dead-1", "system:repair-sweep", 1);
     let snapshot = sweep.snapshot();
     expect(snapshot.mode).toBe("automatic");
     expect(snapshot.automatic).toMatchObject({ enabled: true, attemptsLastHour: 1, maxPerHour: 5, maxPerRun: 1 });

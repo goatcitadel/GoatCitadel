@@ -82,8 +82,8 @@ describe("runtime repair action port", () => {
     await expect(actions.getDeadLetter("dead-1")).resolves.toBeNull();
     await expect(actions.countDeadLetterRecoveries("run-1")).resolves.toBe(2);
     expect(view.durableRunEvents.countByRunAndType).toHaveBeenCalledWith("run-1", "dead_letter_recovered");
-    await actions.recoverDeadLetter("dead-1", "system:repair-sweep");
-    expect(recoverDeadLetter).toHaveBeenCalledWith("dead-1", "system:repair-sweep");
+    await actions.recoverDeadLetter("dead-1", "system:repair-sweep", 4);
+    expect(recoverDeadLetter).toHaveBeenCalledWith("dead-1", "system:repair-sweep", 4);
   });
 
   it("passes other read failures through", async () => {
