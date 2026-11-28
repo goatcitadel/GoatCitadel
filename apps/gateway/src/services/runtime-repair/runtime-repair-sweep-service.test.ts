@@ -5,6 +5,7 @@ import {
   type RuntimeRepairAuditPort,
   type RuntimeRepairReadPort,
 } from "./runtime-repair-sweep-service.js";
+import type { RuntimeRepairDeadLetter } from "./runtime-repair-detectors.js";
 
 const START = Date.parse("2026-11-27T12:00:00.000Z");
 
@@ -37,7 +38,7 @@ interface World {
   waitingRuns: DurableRunRecord[];
   otherRuns: DurableRunRecord[];
   approvals: Map<string, ApprovalRequest>;
-  deadLetters: DurableDeadLetterRecord[];
+  deadLetters: RuntimeRepairDeadLetter[];
 }
 
 function createHarness(world: Partial<World> = {}) {
@@ -284,5 +285,22 @@ describe("RuntimeRepairSweepService", () => {
     release();
     await first;
     expect(harness.reads.listDeadLetters).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries which Inbox lists each stopped run into the finding's facts", async () => {
+    const harness = createHarness({
+      deadLetters: [
+        { ...deadLetter({ deadLetterId: "dead-listed", runId: "run-listed" }), inboxWorkspaceId: "one" },
+        { ...deadLetter({ deadLetterId: "dead-unlisted", runId: "run-gone" }), inboxWorkspaceId: null },
+        deadLetter({ deadLetterId: "dead-unknown", runId: "run-unknown" }),
+      ],
+    });
+    const sweep = harness.build();
+    await sweep.runTick();
+    const facts = Object.fromEntries(sweep.snapshot().open.map((item) => [item.subject.deadLetterId, item.facts]));
+    expect(facts["dead-listed"]).toMatchObject({ inboxWorkspaceId: "one" });
+    expect(facts["dead-unlisted"]).toMatchObject({ inboxListed: false });
+    expect(facts["dead-unknown"]).not.toHaveProperty("inboxWorkspaceId");
+    expect(facts["dead-unknown"]).not.toHaveProperty("inboxListed");
   });
 });

@@ -323,6 +323,22 @@ describe("runtime repair detectors", () => {
     ]);
   });
 
+  it("says which Inbox lists a stopped run, without changing the finding's identity", () => {
+    const unknown = detectRuntimeRepairFindings(observation({ deadLetters: [deadLetter()] }))[0]!;
+    const listed = detectRuntimeRepairFindings(
+      observation({ deadLetters: [{ ...deadLetter(), inboxWorkspaceId: "one" }] }),
+    )[0]!;
+    const unlisted = detectRuntimeRepairFindings(
+      observation({ deadLetters: [{ ...deadLetter(), inboxWorkspaceId: null }] }),
+    )[0]!;
+    expect(unknown.facts).not.toHaveProperty("inboxWorkspaceId");
+    expect(unknown.facts).not.toHaveProperty("inboxListed");
+    expect(listed.facts).toMatchObject({ inboxWorkspaceId: "one" });
+    expect(unlisted.facts).toMatchObject({ inboxListed: false });
+    expect(new Set([unknown.fingerprint, listed.fingerprint, unlisted.fingerprint]).size).toBe(1);
+    expect(listed.subject).toEqual(unknown.subject);
+  });
+
   it("marks a dead letter temporary when an extra marker from settings matches", () => {
     const { settings } = resolveRuntimeRepairSettings({ extraTransientMarkers: ["Model Is Warming Up"] });
     const findings = detectRuntimeRepairFindings(

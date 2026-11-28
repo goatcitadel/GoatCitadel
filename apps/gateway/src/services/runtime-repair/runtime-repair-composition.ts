@@ -19,7 +19,9 @@ import {
   type DurableRunRecord,
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
+import { runWorkspaceId } from "../inbox-projection-model.js";
 import type { RuntimeRepairActionPort } from "./runtime-repair-recipes.js";
+import type { RuntimeRepairDeadLetter } from "./runtime-repair-detectors.js";
 import {
   RuntimeRepairSweepService,
   type RuntimeRepairAuditPort,
@@ -58,10 +60,38 @@ export interface RuntimeRepairStorageView {
   };
 }
 
+/**
+ * Adds which workspace's Inbox lists each unresolved stopped run, by the Inbox's own rule (`runWorkspaceId`): `null`
+ * when none does. When the runs cannot be read, the dead letters come back without it, so the sweep still records
+ * them, just without an Inbox link.
+ */
+async function withInboxWorkspaces(
+  deadLetters: DurableDeadLetterRecord[],
+  getRunsByIds: (runIds: string[]) => Promise<Map<string, DurableRunRecord>>,
+): Promise<RuntimeRepairDeadLetter[]> {
+  const runIds = [...new Set(deadLetters.filter((entry) => !entry.resolvedAt).map((entry) => entry.runId))];
+  if (!runIds.length) return deadLetters;
+  let runs: Map<string, DurableRunRecord>;
+  try {
+    runs = await getRunsByIds(runIds);
+  } catch (error) {
+    logger.warn("runtime repair sweep could not read which Inbox lists each stopped run", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return deadLetters;
+  }
+  return deadLetters.map((entry) => {
+    if (entry.resolvedAt) return entry;
+    const run = runs.get(entry.runId);
+    return { ...entry, inboxWorkspaceId: run ? runWorkspaceId(run) : null };
+  });
+}
+
 export function createRuntimeRepairReadPort(storage: RuntimeRepairStorageView): RuntimeRepairReadPort {
+  const getRunsByIds = async (runIds: string[]) => await storage.durableRuns.getRunsByIds(runIds);
   return {
     listWaitingRunIds: async (limit) => await storage.durableRuns.listRunIdsByStatus("waiting", limit),
-    getRunsByIds: async (runIds) => await storage.durableRuns.getRunsByIds(runIds),
+    getRunsByIds,
     getApproval: async (approvalId) => {
       try {
         return await storage.approvals.get(approvalId);
@@ -72,7 +102,8 @@ export function createRuntimeRepairReadPort(storage: RuntimeRepairStorageView): 
     },
     listPendingApprovals: async (limit) => await storage.approvals.list("pending", limit),
     listExpiredPendingApprovals: async (nowIso, limit) => await storage.approvals.listExpiredPending(nowIso, limit),
-    listDeadLetters: async (limit) => await storage.durableRuns.listDeadLetters(limit),
+    listDeadLetters: async (limit) =>
+      await withInboxWorkspaces(await storage.durableRuns.listDeadLetters(limit), getRunsByIds),
     listRecentRuns: async (limit) => await storage.durableRuns.listRuns(limit),
   };
 }

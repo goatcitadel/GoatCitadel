@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-28
 
-Status: **design draft; Phases 0 and 1 in progress.** The detect-only sweep ([Phase 0 as Built](#phase-0-as-built)) and its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) are implemented on branches but not merged or proven in a live install. Nothing else in this document is shipped behavior. It must not be cited as a product claim until the phases below land with their named proof.
+Status: **design draft; Phases 0 to 3 in progress.** The detect-only sweep ([Phase 0 as Built](#phase-0-as-built)), its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) and the link from findings to the Inbox's own recovery control ([Phase 3 as Built](#phase-3-as-built)) are implemented; Phase 0 and the Windows watchdog are merged, the rest is on branches and none of it is proven in a live install. Nothing else in this document is shipped behavior. It must not be cited as a product claim until the phases below land with their named proof.
 
 ## Purpose
 
@@ -173,7 +173,7 @@ Following progressive disclosure:
 | 0 | Detect-only sweep, findings in the `runtime_repairs` audit stream, read-only route, Ops › Repairs read-only list | Focused gateway tests per detector and a real-SQLite test; a live check on SQLite and PostgreSQL installs; a week of real findings reviewed by the owner |
 | 1 | Tier A recipes for the detectors Phase 0 showed are real, with budgets, flap detection, audit, and the flag | Per-recipe tests including precondition drift and double-tick races; `verify:durable:recovery`; `verify:runtime:truth` |
 | 2 | Windows host watchdog plus restart records | `verify:desktop`; a packaged-install kill test showing restart, backoff, and give-up |
-| 3 | Tier B proposals through `GovernedRemediationCoordinator` and Change Plans | Coordinator tests; rendered Inbox check of the one-click approval |
+| 3 | Tier B proposals. Built for stopped runs as a link to the Inbox's existing "Recover run" control (see Phase 3 as Built); Change Plans through `GovernedRemediationCoordinator` wait for a Tier B repair that has no existing operator control | Sweep, real-SQLite and page tests; rendered check of the link into the Inbox |
 
 ## Phase 0 as Built
 
@@ -205,6 +205,21 @@ Phase 1 adds one Tier A recipe and the guardrails around it. It was built before
 - **Settings.** Thresholds and budgets moved from constants to `assistant.runtimeRepair` in the config file: `resolvedWaitGraceMinutes`, `orphanedWaitGraceMinutes`, `noInboxGraceMinutes`, `expiryLagMinutes` (1–60), `extraTransientMarkers` (up to 20 plain-text markers, 3–60 characters, matched case-insensitively, never as patterns), and `automaticRecovery.{workflows, maxPerRun (1–3), maxPerHour (1–20), maxAgeHours (1–168)}`. They are validated on every tick, one value at a time: an invalid value falls back to its default and is listed on the Repairs page, so a bad file never stops the sweep or the Gateway. The config loader passes the section through as written, even when it is not an object, and a Settings save writes it back unchanged. Problem messages never repeat a rejected value.
 - **No findings table.** The planned table was for compare-and-swap; the owner's version check and history give that, so findings stay in the audit stream and no migration is needed.
 - **Page.** System › Repairs holds the "Automatic repairs" switch, a governed Settings change for `runtimeRepairSweepV1Enabled` with its one-click approval in place (Change Plan owner `automatic-repairs`), plus the limits in force and a note when the saved switch and the sweep differ until the next check. It says whether automatic repairs are on, off, hardened or paused, labels each finding by where it stands ("Fixed automatically", "Needs you", "Can be retried automatically"), shows what each repair did, and flags invalid settings. Nothing on the page changes a run or an approval. The flag can also be set in the config file or with `GOATCITADEL_FEATURE_RUNTIME_REPAIR_SWEEP_V1_ENABLED`.
+
+## Phase 3 as Built
+
+Phase 3 was planned as Tier B proposals created through `GovernedRemediationCoordinator` and Change Plans. Two facts changed it:
+
+- **The coordinator is not composed in production.** The Gateway registers its Change Plan adapter without `continueRemediation`, so a remediation plan stops at `manual_required` ("production coordinator is not registered"). The coordinator is also shaped around a blocked primary Chat turn (secure input, prompts, resuming the waiting turn), which a stopped background run does not have.
+- **The Inbox already offers the Tier B step for stopped runs.** Every unresolved dead letter in a workspace is an Inbox item, "Recover stopped run". Its "Recover run" control re-reads the run before acting, checks eligibility, warns that recovery can rerun steps and external effects, and calls the same durable owner. A Change Plan would have put a second Inbox item on the same run, and needed a `change_plans.kind` migration on SQLite and PostgreSQL plus a system actor confirming its own plans.
+
+So Phase 3 connects the sweep to that existing control instead of adding a parallel one:
+
+- Each `durable.dead-letter` finding records which workspace's Inbox lists the run, by the Inbox's own rule (`runWorkspaceId` from `inbox-projection-model.ts`): `inboxWorkspaceId`, or `inboxListed: false` when the run has no workspace. These are facts, not subject IDs, so they never change a finding's identity, and a failed lookup only drops the link: the finding is still recorded and its detector stays healthy.
+- On System › Repairs, a stopped-run finding that leaves the next step to the operator (needs a decision, needs you, or could be retried while automatic repairs are off) links "Recover in Inbox" to `/inbox?item=dead_letter:<id>&workspaceId=<workspace>`. A run no Inbox lists says so plainly and links to the run. A run the sweep will retry, or already retried, still opens the run.
+- Approval findings keep their Phase 0 links. `approval.no-inbox` stays Tier C: making such an approval visible would change its linkage, which no approval owner call offers.
+
+A Change Plan path is still the right shape for a Tier B repair that has no existing operator control, such as restarting a GoatCitadel-owned service. It is deferred until such a detector exists, and will need the production coordinator composition or a narrow adapter of its own, the kind migration on both databases, and an explicit rule for a system actor confirming its own plan.
 
 ## Open Questions
 

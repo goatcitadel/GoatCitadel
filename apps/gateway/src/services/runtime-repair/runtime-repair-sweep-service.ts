@@ -13,7 +13,6 @@ import {
   RUNTIME_REPAIR_DETECTOR_IDS,
   RUNTIME_REPAIR_RECIPE_IDS,
   type ApprovalRequest,
-  type DurableDeadLetterRecord,
   type DurableRunRecord,
   type RuntimeRepairDetectorId,
   type RuntimeRepairDetectorStatus,
@@ -25,6 +24,7 @@ import {
 import {
   detectRuntimeRepairFindings,
   type RuntimeRepairApprovalWait,
+  type RuntimeRepairDeadLetter,
   type RuntimeRepairFindingCandidate,
   type RuntimeRepairObservation,
 } from "./runtime-repair-detectors.js";
@@ -57,7 +57,8 @@ export interface RuntimeRepairReadPort {
   getApproval(approvalId: string): Promise<ApprovalRequest | null>;
   listPendingApprovals(limit: number): Promise<ApprovalRequest[]>;
   listExpiredPendingApprovals(nowIso: string, limit: number): Promise<ApprovalRequest[]>;
-  listDeadLetters(limit: number): Promise<DurableDeadLetterRecord[]>;
+  /** Each dead letter carries which Inbox lists its run, when that could be read (see the composition read port). */
+  listDeadLetters(limit: number): Promise<RuntimeRepairDeadLetter[]>;
   listRecentRuns(limit: number): Promise<DurableRunRecord[]>;
 }
 

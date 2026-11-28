@@ -101,9 +101,24 @@ function factLine(item: RuntimeRepairFinding): string {
   }
 }
 
-function linkFor(item: RuntimeRepairFinding): PresentedRepairFinding["link"] {
+/** Badges that leave the next step to the operator. */
+const NEEDS_OPERATOR: readonly RepairBadgeKind[] = ["manual", "proposed", "automatic_off"];
+
+function linkFor(item: RuntimeRepairFinding, badgeKind: RepairBadgeKind): PresentedRepairFinding["link"] {
   const approvalFirst = item.detectorId === "approval.no-inbox" || item.detectorId === "approval.expiry-lagging";
-  const { runId, approvalId } = item.subject;
+  const { runId, approvalId, deadLetterId } = item.subject;
+  const inboxWorkspaceId = item.facts.inboxWorkspaceId;
+  // The Inbox already offers "Recover run" for a stopped run in its workspace: send the operator straight to it.
+  if (
+    item.detectorId === "durable.dead-letter" &&
+    deadLetterId &&
+    typeof inboxWorkspaceId === "string" &&
+    inboxWorkspaceId &&
+    NEEDS_OPERATOR.includes(badgeKind)
+  ) {
+    const query = new URLSearchParams({ item: `dead_letter:${deadLetterId}`, workspaceId: inboxWorkspaceId });
+    return { href: `/inbox?${query}`, label: "Recover in Inbox" };
+  }
   if (approvalFirst && approvalId) {
     return { href: `/inbox?approvalId=${encodeURIComponent(approvalId)}`, label: "Review approval" };
   }
@@ -129,7 +144,12 @@ function badgeKindFor(item: RuntimeRepairFinding, automaticOn: boolean): RepairB
 }
 
 export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = false): PresentedRepairFinding {
-  const detail = [factLine(item), item.seenCount > 1 ? `seen ${plural(item.seenCount, "time")}` : ""]
+  const badgeKind = badgeKindFor(item, automaticOn);
+  const unlisted =
+    item.detectorId === "durable.dead-letter" && item.facts.inboxListed === false && NEEDS_OPERATOR.includes(badgeKind)
+      ? "no Inbox lists it, because the run has no workspace"
+      : "";
+  const detail = [factLine(item), unlisted, item.seenCount > 1 ? `seen ${plural(item.seenCount, "time")}` : ""]
     .filter(Boolean)
     .join(" · ");
   const technical: Array<[string, string]> = [["Check", item.detectorId]];
@@ -140,7 +160,7 @@ export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = f
   if (typeof item.facts.reason === "string" && item.facts.reason)
     technical.push(["Recorded reason", item.facts.reason]);
   if (item.repair) technical.push(["Repair", item.repair.recipeId], ["Repair result", item.repair.outcome]);
-  const badgeKind = badgeKindFor(item, automaticOn);
+  if (typeof item.facts.inboxWorkspaceId === "string") technical.push(["Inbox workspace", item.facts.inboxWorkspaceId]);
   return {
     findingId: item.findingId,
     summary: item.summary,
@@ -150,7 +170,7 @@ export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = f
     repairNote: item.repair?.detail ?? "",
     repaired: badgeKind === "repaired",
     firstSeenAt: item.firstSeenAt,
-    link: linkFor(item),
+    link: linkFor(item, badgeKind),
     technical,
   };
 }

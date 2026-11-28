@@ -186,3 +186,21 @@ describe("automatic dead-letter recovery against real SQLite storage", () => {
     ]);
   });
 });
+
+describe("stopped-run Inbox links against real SQLite storage", () => {
+  it("says which workspace's Inbox lists a stopped run, by the run's own workspace", async () => {
+    const scoped = storage.durableRuns.createRun({
+      workflowKey: "connector.delivery",
+      status: "dead_lettered",
+      payload: { workspaceId: "default" },
+    });
+    const unscoped = storage.durableRuns.createRun({ workflowKey: "connector.delivery", status: "dead_lettered" });
+    const scopedLetter = storage.durableRuns.upsertDeadLetter({ runId: scoped.runId, reason: "payload rejected" });
+    const unscopedLetter = storage.durableRuns.upsertDeadLetter({ runId: unscoped.runId, reason: "payload rejected" });
+    const sweep = sweepAt(Date.now() + 60_000);
+    await sweep.runTick();
+    const facts = Object.fromEntries(sweep.snapshot().open.map((item) => [item.subject.deadLetterId, item.facts]));
+    expect(facts[scopedLetter.deadLetterId]).toMatchObject({ inboxWorkspaceId: "default" });
+    expect(facts[unscopedLetter.deadLetterId]).toMatchObject({ inboxListed: false });
+  });
+});
