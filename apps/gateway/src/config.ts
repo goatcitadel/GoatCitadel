@@ -62,6 +62,11 @@ export interface AssistantConfig {
    * that waiting errand approvals go to; absent when none is picked. Checked when it is picked, and again at each send.
    */
   browserErrands?: { approvalSessionId?: string };
+  /**
+   * Runtime Repair Sweep tuning, as written in the config file. The sweep validates it on every tick and uses its
+   * defaults for any value that is missing or invalid, so a bad value never stops the Gateway (docs/RUNTIME_REPAIR_SWEEP.md).
+   */
+  runtimeRepair?: Record<string, unknown>;
   auth: AuthConfig;
   approvalExplainer: ApprovalExplainerConfig;
   shellExplainerPolicy: ShellExplainerPolicyConfig;
@@ -153,6 +158,7 @@ export interface FeatureFlagsConfig {
   improvementModelEvaluationV1Enabled?: boolean;
   /** Managed-source staging and live source evolution remain explicit opt-in. */
   productSourceEvolutionV1Enabled?: boolean;
+  runtimeRepairSweepV1Enabled?: boolean;
   /** Streams reasoning chunks for providers that expose them. */
   chatThinkingStreamV1Enabled?: boolean;
   /** On-demand, read-only context estimates in session.status. */
@@ -915,6 +921,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["improvementLocalObservationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_LOCAL_OBSERVATION_V1_ENABLED],
     ["improvementModelEvaluationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_MODEL_EVALUATION_V1_ENABLED],
     ["productSourceEvolutionV1Enabled", process.env.GOATCITADEL_FEATURE_PRODUCT_SOURCE_EVOLUTION_V1_ENABLED],
+    ["runtimeRepairSweepV1Enabled", process.env.GOATCITADEL_FEATURE_RUNTIME_REPAIR_SWEEP_V1_ENABLED],
     ["channelVoiceReplyV1Enabled", process.env.GOATCITADEL_FEATURE_CHANNEL_VOICE_REPLY_V1_ENABLED],
     ["memoryConsolidationV1Enabled", process.env.GOATCITADEL_FEATURE_MEMORY_CONSOLIDATION_V1_ENABLED],
     ["memoryCorpusRecallV1Enabled", process.env.GOATCITADEL_FEATURE_MEMORY_CORPUS_RECALL_V1_ENABLED],
@@ -1181,6 +1188,10 @@ function readSavedPublicWebAddress(value: unknown): string | undefined {
   return undefined;
 }
 
+function isPlainConfigRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig {
   const approvalExplainerDefaults: ApprovalExplainerConfig = {
     enabled: true,
@@ -1278,6 +1289,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
     worktreesDir: input.worktreesDir ?? "./.worktrees",
     ...(publicWebAddress ? { publicWebAddress } : {}),
     ...(errandApprovalSessionId ? { browserErrands: { approvalSessionId: errandApprovalSessionId } } : {}),
+    ...(isPlainConfigRecord(input.runtimeRepair) ? { runtimeRepair: { ...input.runtimeRepair } } : {}),
     auth: {
       mode: authInput.mode ?? "none",
       allowLoopbackBypass: authInput.allowLoopbackBypass ?? false,

@@ -298,6 +298,7 @@ export const updateSettingsSchema = z.object({
       improvementLocalObservationV1Enabled: z.boolean().optional(),
       improvementModelEvaluationV1Enabled: z.boolean().optional(),
       productSourceEvolutionV1Enabled: z.boolean().optional(),
+      runtimeRepairSweepV1Enabled: z.boolean().optional(),
       chatTurnInterruptionRecoveryV1Disabled: z.boolean().optional(),
       chatThinkingStreamV1Enabled: z.boolean().optional(),
       chatContextBudgetVisibilityV1Enabled: z.boolean().optional(),

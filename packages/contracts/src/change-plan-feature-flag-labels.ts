@@ -32,6 +32,11 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
     description:
       "When on, approved Code Mode runs execute on this computer in a restricted sandbox. When off, runs are refused.",
   },
+  runtimeRepairSweepV1Enabled: {
+    label: "Automatic repairs",
+    description:
+      "When on, GoatCitadel retries a stopped run once by itself when its failure looks temporary, such as a rate limit or a timeout. It never answers approvals or changes settings, and every repair shows in System › Repairs.",
+  },
   chatThinkingStreamV1Enabled: {
     label: "Model reasoning in Chat",
     description:

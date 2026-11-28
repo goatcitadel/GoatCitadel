@@ -3,10 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
-import { RUNTIME_REPAIR_AUDIT_STREAM } from "@goatcitadel/contracts";
-import { createRuntimeRepairAuditPort, createRuntimeRepairReadPort } from "./runtime-repair-composition.js";
+import { RUNTIME_REPAIR_AUDIT_STREAM, type DeploymentProfile } from "@goatcitadel/contracts";
+import {
+  createRuntimeRepairActionPort,
+  createRuntimeRepairAuditPort,
+  createRuntimeRepairReadPort,
+} from "./runtime-repair-composition.js";
 import { RuntimeRepairSweepService } from "./runtime-repair-sweep-service.js";
 
 let root: string;
@@ -101,5 +105,85 @@ describe("runtime repair sweep against real SQLite storage", () => {
     await restarted.runTick();
     expect(restarted.snapshot().open).toHaveLength(3);
     expect(await storage.audit.list(RUNTIME_REPAIR_AUDIT_STREAM)).toHaveLength(3);
+  });
+});
+
+describe("automatic dead-letter recovery against real SQLite storage", () => {
+  it("recovers once, counts it from the run's real history, and leaves a repeat failure to the operator", async () => {
+    const created = storage.durableRuns.createRun({ workflowKey: "chat.turn.execute", status: "dead_lettered" });
+    const letter = storage.durableRuns.upsertDeadLetter({
+      runId: created.runId,
+      reason: "retry_exhausted: provider returned HTTP 429 Too Many Requests",
+    });
+    // The storage steps DurableRunService.recoverDurableDeadLetter takes, including its version check.
+    const recoverDeadLetter = vi.fn(async (deadLetterId: string, actorId: string) => {
+      const entry = storage.durableRuns.getDeadLetterById(deadLetterId);
+      const current = storage.durableRuns.getRun(entry.runId);
+      storage.durableRuns.resolveDeadLetter(deadLetterId, { resolutionNote: `recovered by ${actorId}` });
+      const next = storage.durableRuns.updateRun({
+        runId: entry.runId,
+        status: "queued",
+        clearLastError: true,
+        expectedVersion: current.version,
+      });
+      storage.durableRunEvents.append({
+        eventId: randomUUID(),
+        runId: entry.runId,
+        eventType: "dead_letter_recovered",
+        payload: { actorId, deadLetterId },
+        createdAt: new Date().toISOString(),
+      });
+      return next;
+    });
+    let profile: DeploymentProfile = "remote_hardened";
+    let nowMs = Date.now() + 60_000;
+    const sweep = new RuntimeRepairSweepService({
+      reads: createRuntimeRepairReadPort(storage),
+      audit: createRuntimeRepairAuditPort(storage),
+      now: () => nowMs,
+      newId: randomUUID,
+      actions: createRuntimeRepairActionPort({
+        storage,
+        isFeatureEnabled: async () => true,
+        deploymentProfile: () => profile,
+        recoverDeadLetter,
+      }),
+    });
+    const ours = () => sweep.snapshot().open.find((finding) => finding.subject.runId === created.runId);
+
+    // Hardened: the flag is on, but nothing is repaired.
+    await sweep.runTick();
+    expect(recoverDeadLetter).not.toHaveBeenCalled();
+    expect(ours()?.state).toBe("observed");
+
+    profile = "trusted_local";
+    nowMs += 5 * 60_000;
+    await sweep.runTick();
+    expect(recoverDeadLetter).toHaveBeenCalledWith(letter.deadLetterId, "system:repair-sweep");
+    expect(storage.durableRuns.getRun(created.runId).status).toBe("queued");
+    expect(storage.durableRunEvents.countByRunAndType(created.runId, "dead_letter_recovered")).toBe(1);
+    expect(ours()?.state).toBe("repaired");
+
+    // It fails again. Storage reuses the run's dead-letter row, id included.
+    storage.durableRuns.updateRun({ runId: created.runId, status: "dead_lettered" });
+    const again = storage.durableRuns.upsertDeadLetter({ runId: created.runId, reason: "retry_exhausted: HTTP 503" });
+    expect(again.deadLetterId).toBe(letter.deadLetterId);
+    expect(again.resolvedAt).toBeUndefined();
+    nowMs += 5 * 60_000;
+    await sweep.runTick();
+    expect(recoverDeadLetter).toHaveBeenCalledTimes(1);
+    expect(ours()).toMatchObject({ state: "manual_required", repair: { outcome: "not_eligible" } });
+
+    const logged = (await storage.audit.list(RUNTIME_REPAIR_AUDIT_STREAM)).filter(
+      (record) =>
+        (record.subject as { runId?: string } | undefined)?.runId === created.runId ||
+        record.fingerprint === ours()?.fingerprint,
+    );
+    expect(logged.map((record) => record.event)).toEqual([
+      "finding_observed",
+      "repair_started",
+      "repair_finished",
+      "repair_finished",
+    ]);
   });
 });

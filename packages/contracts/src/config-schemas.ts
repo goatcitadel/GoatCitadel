@@ -894,6 +894,7 @@ export const AssistantConfigInputSchema = z
         improvementLocalObservationV1Enabled: z.boolean().optional(),
         improvementModelEvaluationV1Enabled: z.boolean().optional(),
         productSourceEvolutionV1Enabled: z.boolean().optional(),
+        runtimeRepairSweepV1Enabled: z.boolean().optional(),
       })
       .passthrough()
       .optional(),

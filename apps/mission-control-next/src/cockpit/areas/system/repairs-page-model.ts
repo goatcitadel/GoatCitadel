@@ -1,8 +1,8 @@
 import type {
+  RuntimeRepairAutomaticStatus,
   RuntimeRepairDetectorId,
   RuntimeRepairDetectorStatus,
   RuntimeRepairFinding,
-  RuntimeRepairProposedTier,
   RuntimeRepairSweepSnapshot,
 } from "@goatcitadel/contracts";
 import { formatDuration, plural } from "@goatcitadel/mission-control-shared/content/format";
@@ -19,22 +19,32 @@ const CHECK_LABELS: Readonly<Record<RuntimeRepairDetectorId, string>> = {
   "durable.reclaim-exhausted": "Runs that kept crashing",
 };
 
-export type RepairTierKind = RuntimeRepairProposedTier;
+/**
+ * Where a finding stands. `automatic`: the next check retries it. `automatic_off`: it could be, but automatic repairs
+ * are off. `repaired` and `manual` follow an automatic decision; `proposed` and `report` never had one.
+ */
+export type RepairBadgeKind = "automatic" | "automatic_off" | "repaired" | "manual" | "proposed" | "report";
 
-/** What a later version would do with a finding. Phase 0 never acts, so these describe, not promise. */
-export const REPAIR_TIERS: Readonly<Record<RepairTierKind, StatusPresentation>> = {
-  automatic: { label: "Can be fixed automatically later", tone: "neutral" },
-  proposed: { label: "Will ask you first", tone: "waiting" },
+export const REPAIR_BADGES: Readonly<Record<RepairBadgeKind, StatusPresentation>> = {
+  automatic: { label: "Will be retried automatically", tone: "neutral" },
+  automatic_off: { label: "Can be retried automatically", tone: "neutral" },
+  repaired: { label: "Fixed automatically", tone: "done" },
+  manual: { label: "Needs you", tone: "waiting" },
+  proposed: { label: "Needs your decision", tone: "waiting" },
   report: { label: "Needs you", tone: "waiting" },
 };
 
 export interface PresentedRepairFinding {
   findingId: string;
   summary: string;
-  tierKind: RepairTierKind;
-  tier: StatusPresentation;
+  badgeKind: RepairBadgeKind;
+  badge: StatusPresentation;
   /** One short, plain line of facts, or an empty string. */
   detail: string;
+  /** What the automatic repair did, or why it didn't run; empty when there was no decision. */
+  repairNote: string;
+  /** True when an automatic repair fixed it. */
+  repaired: boolean;
   firstSeenAt: string;
   link: { href: string; label: string } | null;
   /** Raw ids and recorded text, shown only inside TechnicalDetails. */
@@ -47,10 +57,19 @@ export interface PresentedRepairCheck {
   failed: boolean;
 }
 
+export interface PresentedAutomaticRepairs {
+  on: boolean;
+  /** One plain sentence on what automatic repairs do now. */
+  note: string;
+}
+
 export interface RepairsPage {
   state: "first_check_pending" | "all_clear" | "findings";
   intro: string;
   metrics: Metric[];
+  automatic: PresentedAutomaticRepairs;
+  /** Problems in the config file's repair settings; defaults are in use for each. */
+  settingsProblems: string[];
   open: PresentedRepairFinding[];
   cleared: PresentedRepairFinding[];
   checks: PresentedRepairCheck[];
@@ -101,7 +120,15 @@ const TECHNICAL_SUBJECT_LABELS: ReadonlyArray<[keyof RuntimeRepairFinding["subje
   ["workspaceId", "Workspace"],
 ];
 
-export function presentRepairFinding(item: RuntimeRepairFinding): PresentedRepairFinding {
+function badgeKindFor(item: RuntimeRepairFinding, automaticOn: boolean): RepairBadgeKind {
+  if (item.state === "repaired" || (item.state === "cleared" && item.repair?.outcome === "succeeded"))
+    return "repaired";
+  if (item.state === "manual_required") return "manual";
+  if (item.proposedTier === "automatic") return automaticOn ? "automatic" : "automatic_off";
+  return item.proposedTier;
+}
+
+export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = false): PresentedRepairFinding {
   const detail = [factLine(item), item.seenCount > 1 ? `seen ${plural(item.seenCount, "time")}` : ""]
     .filter(Boolean)
     .join(" · ");
@@ -112,12 +139,16 @@ export function presentRepairFinding(item: RuntimeRepairFinding): PresentedRepai
   }
   if (typeof item.facts.reason === "string" && item.facts.reason)
     technical.push(["Recorded reason", item.facts.reason]);
+  if (item.repair) technical.push(["Repair", item.repair.recipeId], ["Repair result", item.repair.outcome]);
+  const badgeKind = badgeKindFor(item, automaticOn);
   return {
     findingId: item.findingId,
     summary: item.summary,
-    tierKind: item.proposedTier,
-    tier: REPAIR_TIERS[item.proposedTier],
+    badgeKind,
+    badge: REPAIR_BADGES[badgeKind],
     detail: detail ? detail[0]!.toUpperCase() + detail.slice(1) : "",
+    repairNote: item.repair?.detail ?? "",
+    repaired: badgeKind === "repaired",
     firstSeenAt: item.firstSeenAt,
     link: linkFor(item),
     technical,
@@ -132,26 +163,69 @@ export function presentRepairCheck(status: RuntimeRepairDetectorStatus): Present
   return { label, note: "Checked", failed: false };
 }
 
+/** Plain words for whether automatic repairs run. An older GoatCitadel sends no status: it only watches. */
+export function presentAutomaticRepairs(status: RuntimeRepairAutomaticStatus | undefined): PresentedAutomaticRepairs {
+  if (!status) return { on: false, note: "This version of GoatCitadel only watches: it doesn't repair anything." };
+  if (status.enabled) {
+    return {
+      on: true,
+      note: `On. A run that stopped after a temporary failure is retried once, at most ${plural(status.maxPerHour, "repair")} an hour.`,
+    };
+  }
+  switch (status.blockedBy) {
+    case "remote_hardened":
+      return { on: false, note: "Off: this installation uses the hardened remote profile, which only watches." };
+    case "hourly_cap":
+      return {
+        on: false,
+        note: `Paused: ${plural(status.maxPerHour, "repair")} already ran in the last hour. Repairs start again within the hour.`,
+      };
+    default:
+      return { on: false, note: "Off. GoatCitadel only watches and lists what looks stuck." };
+  }
+}
+
 export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsPage {
+  const automaticOn = snapshot.automatic?.enabled === true;
   const checks = snapshot.detectors.map(presentRepairCheck);
-  const open = snapshot.open.map(presentRepairFinding);
-  const cleared = snapshot.recentlyCleared.map(presentRepairFinding);
+  const open = snapshot.open.map((item) => presentRepairFinding(item, automaticOn));
+  const cleared = snapshot.recentlyCleared.map((item) => presentRepairFinding(item, automaticOn));
   const failedChecks = checks.filter((check) => check.failed).length;
-  const base = { open, cleared, checks, lastTickAt: snapshot.lastTickAt };
+  const fixed = [...open, ...cleared].filter((item) => item.repaired).length;
+  const base = {
+    open,
+    cleared,
+    checks,
+    lastTickAt: snapshot.lastTickAt,
+    automatic: presentAutomaticRepairs(snapshot.automatic),
+    settingsProblems: snapshot.settingsProblems ?? [],
+  };
   const metrics: Metric[] = [
     { term: "Open", value: open.length.toLocaleString() },
     { term: "Cleared since GoatCitadel started", value: cleared.length.toLocaleString() },
+    { term: "Fixed automatically", value: fixed.toLocaleString() },
   ];
   if (!snapshot.ready) return { ...base, state: "first_check_pending", intro: "", metrics };
   if (!open.length && !failedChecks) return { ...base, state: "all_clear", intro: "", metrics };
   const failedNote = failedChecks
     ? `${plural(failedChecks, "check")} couldn't run. Its problems would stay listed until it can check again.`
     : "";
-  const intro = open.length
+  // A repaired finding stays open until the next check confirms it is gone; it is not stuck.
+  const stuck = open.filter((item) => !item.repaired).length;
+  const justFixed = open.length - stuck;
+  const fixedNote = justFixed
+    ? `${plural(justFixed, "thing")} ${justFixed === 1 ? "was" : "were"} fixed automatically and clear${justFixed === 1 ? "s" : ""} on the next check.`
+    : "";
+  const intro = stuck
     ? [
-        `${plural(open.length, "thing")} look${open.length === 1 ? "s" : ""} stuck as of the last check.`,
+        `${plural(stuck, "thing")} look${stuck === 1 ? "s" : ""} stuck as of the last check.`,
+        fixedNote,
         failedNote || "GoatCitadel checks every 5 minutes.",
-      ].join(" ")
-    : `Nothing looked stuck, but ${failedNote}`;
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : [justFixed ? "Nothing looks stuck." : "Nothing looked stuck, but", fixedNote, failedNote]
+        .filter(Boolean)
+        .join(" ");
   return { ...base, state: "findings", intro, metrics };
 }

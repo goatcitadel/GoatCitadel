@@ -148,6 +148,15 @@ Every access goes through the sweep's own narrow read-only and audit ports. Ever
 original baseline-owner limit remains unchanged; this does not permit future growth
 above these caps.
 
+Additional operator clarification, November 28: Runtime Repair Sweep Phase 1 adds one
+automatic recipe behind `runtimeRepairSweepV1Enabled`, acting only through the durable
+owner's own dead-letter recovery. `GatewayService` gains no lines. Record the
+dependency/host caps of **16/0** for `runtime-repair-composition.ts`, **16/0** for
+`runtime-repair-sweep-service.ts` and **18/0** for the new `runtime-repair-recipes.ts`
+as explicit C0 gate-reconciliation scope exceptions, replacing the November 27 caps for
+the first two. Every original baseline-owner limit remains unchanged; this does not
+permit future growth above these caps.
+
 ### 2. Simplify onboarding through the first useful response
 
 Use the existing guided setup and Change Plans to provide one continuous flow:

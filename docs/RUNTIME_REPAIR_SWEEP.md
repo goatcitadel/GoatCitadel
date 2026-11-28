@@ -1,8 +1,8 @@
 # Runtime Repair Sweep
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
-Status: **design draft; Phase 0 (detect-only) in progress.** The detect-only sweep described under [Phase 0 as Built](#phase-0-as-built) is implemented on a branch but not merged or proven in a live install. Nothing else in this document is shipped behavior. It must not be cited as a product claim until the phases below land with their named proof.
+Status: **design draft; Phases 0 and 1 in progress.** The detect-only sweep ([Phase 0 as Built](#phase-0-as-built)) and its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) are implemented on branches but not merged or proven in a live install. Nothing else in this document is shipped behavior. It must not be cited as a product claim until the phases below land with their named proof.
 
 ## Purpose
 
@@ -96,8 +96,8 @@ Phase 0 runs these in detect-only mode. Which ones get recipes depends on what P
 
 | Detector | Condition | Proposed tier |
 |---|---|---|
-| `approval.resolved-wait-not-woken` | Approval is resolved, but its `approval.wait` durable run is still `waiting` after a grace period | A: wake the wait run through the durable owner |
-| `approval.wait-orphaned` | An `approval.wait` run references an approval that no longer exists | A: settle the wait run as failed with a clear reason so its parent sees it |
+| `approval.resolved-wait-not-woken` | Approval is resolved, but its `approval.wait` durable run is still `waiting` after a grace period | C (was A): only the approval effects owner may wake it; see Phase 1 as Built |
+| `approval.wait-orphaned` | An `approval.wait` run references an approval that no longer exists | C (was A): what a missing approval means for the parent run is a person's call |
 | `approval.invisible` | A pending approval is linked without a workspace and is not install-wide, so it shows in no Inbox | C at first; later B (surface it install-wide) once the Inbox owner supports it |
 | `approval.expiry-lagging` | A pending approval is well past expiry and the 1-second reconcile has not settled it | C: this means the expiry owner is unhealthy; report, do not resolve |
 | `durable.dead-letter-transient` | Dead-lettered run whose recorded cause is classified transient | A once per run, then B |
@@ -189,10 +189,27 @@ Phase 0 differs from the general model above in these deliberate ways:
 - **Page.** System › Repairs lives at `/system/repairs` (release status `experimental`). Like System › Improvement it has no tab yet: adding a tab changes the tab row in every System visual baseline, so the tab waits for a deliberate rebaseline. The page only reads; each finding links to its run (`/work/runs/…`) or approval (`/inbox?approvalId=…`). A run with no recorded workspace, which includes many approval waits, opens Work's "Run workspace unknown" notice rather than the run.
 - **Thresholds** are constants in Phase 0 (`RUNTIME_REPAIR_THRESHOLDS`). Moving them into validated configuration is part of Phase 1.
 
+## Phase 1 as Built
+
+Phase 1 adds one Tier A recipe and the guardrails around it. It was built before a week of Phase 0 findings was reviewed, so it covers only the case whose fix already has an operator-facing owner call; the rest stays report-only until real findings show a need.
+
+- **One recipe.** `durable.dead-letter.recover-once` recovers a dead-lettered run whose failure looks temporary, through `DurableOperatorService.recoverDeadLetter`, the same call as the operator's Recover action, with actor `system:repair-sweep`. The owner still checks the run's version and the workflow's own recoverability (`isWorkflowRecoverable`; a Chat turn that already emitted output refuses).
+- **Eligible workflows.** Only `chat.turn.execute`, `memory.maintenance` and `curator.tick` (`RUNTIME_REPAIR_RECOVERABLE_WORKFLOWS`). Workflows with external side effects (`connector.delivery`, `hook.delivery`, `external_side_effect.replay`) and orchestration, proactive and approval-wait runs are never retried automatically. Settings may narrow this list, never widen it.
+- **Approval waits are report-only.** An answered approval wakes its wait run through an approval effect whose worker defers the wake for materialization, delegation scope, native-runtime parents and orchestration parents. A direct wake from the sweep would skip those rules, and the effects owner has no re-drive call, so `approval.resolved-wait-not-woken` became Tier C. `approval.wait-orphaned` became Tier C too: deciding what a missing approval means for a parent run is a person's call. Detector version 2 records the change.
+- **Preconditions** at apply time: the dead letter is still unresolved, the run is still `dead_lettered`, the failure still reads as temporary, the workflow is eligible, the run stopped within `maxAgeHours` (24), and the run's whole history holds fewer than `maxPerRun` (1) `dead_letter_recovered` events, the operator's included. Storage keeps one dead-letter row per run and reuses its id when the run fails again, so the age uses the later of the dead letter's creation and the run's last update, and a repaired finding seen again is decided afresh: the run's history then sends it to the operator.
+- **Evidence first.** `repair_started` is written to the `runtime_repairs` stream before the owner call; if that write fails, nothing happens. `repair_finished` records the outcome (`succeeded`, `failed`, `not_eligible`), the new finding state and what was verified.
+- **Verify.** After the call, whether or not it threw, the recipe re-reads the dead letter and the run; it counts as repaired only when the dead letter is resolved and the run left `dead_lettered`.
+- **Budgets and flapping.** The per-run budget lives in the owner's own history, so it survives restarts and holds across processes. A rolling hourly cap (`maxPerHour`, default 5) pauses every automatic repair for the rest of the hour and records one `automatic_repairs_paused` record; the count is rebuilt from `repair_started` records after a restart. With one recipe the per-recipe and global caps are the same cap. Flap detection is the per-run budget: a run repaired and broken again goes to the operator.
+- **States.** Findings now move through `observed`, `repaired` or `manual_required`, and `cleared`. A repaired finding stays open until the next check confirms its dead letter is resolved. Repair state is rebuilt from `repair_finished` records after a restart. `repairing` is reserved; Phase 1 holds no finding in it between ticks.
+- **Flag and profile.** `runtimeRepairSweepV1Enabled` (off by default, labelled "Automatic repairs") gates every action and is read on every tick, so switching it off stops new repairs on the next tick. Under `remote_hardened` the sweep stays detect-only whatever the flag says. Detection keeps running without the flag.
+- **Settings.** Thresholds and budgets moved from constants to `assistant.runtimeRepair` in the config file: `resolvedWaitGraceMinutes`, `orphanedWaitGraceMinutes`, `noInboxGraceMinutes`, `expiryLagMinutes` (1–60), `extraTransientMarkers` (up to 20 plain-text markers, 3–60 characters, matched case-insensitively, never as patterns), and `automaticRecovery.{workflows, maxPerRun (1–3), maxPerHour (1–20), maxAgeHours (1–168)}`. They are validated on every tick, one value at a time: an invalid value falls back to its default and is listed on the Repairs page, so a bad file never stops the sweep or the Gateway.
+- **No findings table.** The planned table was for compare-and-swap; the owner's version check and history give that, so findings stay in the audit stream and no migration is needed.
+- **Page.** System › Repairs holds the "Automatic repairs" switch, a governed Settings change for `runtimeRepairSweepV1Enabled` with its one-click approval in place (Change Plan owner `automatic-repairs`), plus the limits in force and a note when the saved switch and the sweep differ until the next check. It says whether automatic repairs are on, off, hardened or paused, labels each finding by where it stands ("Fixed automatically", "Needs you", "Can be retried automatically"), shows what each repair did, and flags invalid settings. Nothing on the page changes a run or an approval. The flag can also be set in the config file or with `GOATCITADEL_FEATURE_RUNTIME_REPAIR_SWEEP_V1_ENABLED`.
+
 ## Open Questions
 
-1. Should Tier A default on once Phase 1 proof passes, or stay opt-in until the owner has watched the repair log for a while?
-2. Which dead-letter causes count as transient? A starting list: HTTP 429, provider 5xx, network timeout, connection reset.
-3. Grace period before `approval.resolved-wait-not-woken` fires (proposed: 2 minutes).
+1. Should Tier A default on once Phase 1 proof passes, or stay opt-in until the owner has watched the repair log for a while? *Phase 1 ships it opt-in (off by default).*
+2. Which dead-letter causes count as transient? *Phase 1 uses HTTP 429, provider 502/503/504, overloaded, rate limit, timeouts, and connection reset/refused, plus any `extraTransientMarkers` the operator adds.*
+3. Grace period before `approval.resolved-wait-not-woken` fires. *2 minutes by default; `resolvedWaitGraceMinutes` tunes it.*
 4. Should the repair log notify the phone (mobile push) for Tier C findings, or only show in Ops?
 5. Is the Windows host allowed to restart the Gateway while a Chat turn is streaming, or should it wait for drain when the Gateway is still answering liveness but failing readiness?

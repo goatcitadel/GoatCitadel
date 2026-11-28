@@ -679,6 +679,7 @@ export interface RuntimeSettingsResponse {
     improvementLocalObservationV1Enabled?: boolean;
     improvementModelEvaluationV1Enabled?: boolean;
     productSourceEvolutionV1Enabled?: boolean;
+    runtimeRepairSweepV1Enabled?: boolean;
     channelVoiceReplyV1Enabled?: boolean;
     memoryConsolidationV1Enabled?: boolean;
     memoryCorpusRecallV1Enabled?: boolean;

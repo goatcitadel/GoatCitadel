@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeRepairFinding, RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
-import { buildRepairsPage, presentRepairCheck, presentRepairFinding } from "./repairs-page-model";
+import {
+  buildRepairsPage,
+  presentAutomaticRepairs,
+  presentRepairCheck,
+  presentRepairFinding,
+} from "./repairs-page-model";
 
 function finding(overrides: Partial<RuntimeRepairFinding> = {}): RuntimeRepairFinding {
   return {
@@ -25,6 +30,16 @@ function snapshot(overrides: Partial<RuntimeRepairSweepSnapshot> = {}): RuntimeR
     mode: "detect_only",
     ready: true,
     lastTickAt: "2026-11-27T12:00:00.000Z",
+    automatic: {
+      enabled: false,
+      blockedBy: "flag_off",
+      attemptsLastHour: 0,
+      maxPerHour: 5,
+      maxPerRun: 1,
+      maxAgeHours: 24,
+      workflows: ["chat.turn.execute"],
+    },
+    settingsProblems: [],
     detectors: [
       { detectorId: "approval.resolved-wait-not-woken", lastRunAt: "2026-11-27T12:00:00.000Z", truncated: false },
       { detectorId: "durable.dead-letter", lastRunAt: "2026-11-27T12:00:00.000Z", truncated: true },
@@ -72,13 +87,93 @@ describe("repairs page model", () => {
     expect(page.metrics.map((metric) => [metric.term, metric.value])).toEqual([
       ["Open", "2"],
       ["Cleared since GoatCitadel started", "1"],
+      ["Fixed automatically", "0"],
     ]);
+  });
+
+  it("does not count a just-repaired finding as stuck", () => {
+    const repaired = finding({
+      findingId: "f-r",
+      fingerprint: "fp-r",
+      detectorId: "durable.dead-letter",
+      state: "repaired",
+      repair: {
+        recipeId: "durable.dead-letter.recover-once",
+        outcome: "succeeded",
+        at: "2026-11-27T12:00:00.000Z",
+        detail: "Retried once automatically. The run is queued to run again.",
+      },
+    });
+    expect(buildRepairsPage(snapshot({ open: [repaired] })).intro).toBe(
+      "Nothing looks stuck. 1 thing was fixed automatically and clears on the next check.",
+    );
+    const page = buildRepairsPage(
+      snapshot({ open: [repaired, finding()], recentlyCleared: [{ ...repaired, state: "cleared" }] }),
+    );
+    expect(page.intro).toBe(
+      "1 thing looks stuck as of the last check. 1 thing was fixed automatically and clears on the next check. GoatCitadel checks every 5 minutes.",
+    );
+    expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically", value: "2" });
+    expect(page.open[0]).toMatchObject({
+      badgeKind: "repaired",
+      badge: { label: "Fixed automatically", tone: "done" },
+      repairNote: "Retried once automatically. The run is queued to run again.",
+    });
+  });
+
+  it("labels each finding by where it stands", () => {
+    const dead = { detectorId: "durable.dead-letter" as const, proposedTier: "automatic" as const };
+    expect(presentRepairFinding(finding(dead)).badge.label).toBe("Can be retried automatically");
+    expect(presentRepairFinding(finding(dead), true).badge.label).toBe("Will be retried automatically");
+    const manual = presentRepairFinding(
+      finding({
+        ...dead,
+        state: "manual_required",
+        repair: {
+          recipeId: "durable.dead-letter.recover-once",
+          outcome: "not_eligible",
+          at: "2026-11-27T12:00:00.000Z",
+          detail: "This run was already recovered once, so another try needs you.",
+        },
+      }),
+      true,
+    );
+    expect(manual).toMatchObject({ badgeKind: "manual", badge: { label: "Needs you" }, repaired: false });
+    expect(manual.technical).toContainEqual(["Repair result", "not_eligible"]);
+    // A cleared finding whose repair did not run is not shown as fixed.
+    expect(presentRepairFinding(finding({ ...dead, state: "cleared" })).repaired).toBe(false);
+  });
+
+  it("explains whether automatic repairs run", () => {
+    const base = snapshot().automatic;
+    expect(presentAutomaticRepairs(undefined)).toEqual({
+      on: false,
+      note: "This version of GoatCitadel only watches: it doesn't repair anything.",
+    });
+    expect(presentAutomaticRepairs(base).note).toBe("Off. GoatCitadel only watches and lists what looks stuck.");
+    expect(presentAutomaticRepairs({ ...base, enabled: true, blockedBy: undefined })).toEqual({
+      on: true,
+      note: "On. A run that stopped after a temporary failure is retried once, at most 5 repairs an hour.",
+    });
+    expect(presentAutomaticRepairs({ ...base, blockedBy: "remote_hardened" }).note).toContain(
+      "hardened remote profile",
+    );
+    expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap" }).note).toContain("Paused");
+  });
+
+  it("reads a snapshot from an older version that has no repair fields", () => {
+    const old = snapshot();
+    delete (old as Partial<RuntimeRepairSweepSnapshot>).automatic;
+    delete (old as Partial<RuntimeRepairSweepSnapshot>).settingsProblems;
+    const page = buildRepairsPage(old);
+    expect(page.automatic.on).toBe(false);
+    expect(page.settingsProblems).toEqual([]);
   });
 
   it("links a run finding to the run, with the run id escaped", () => {
     expect(presentRepairFinding(finding())).toMatchObject({
       link: { href: "/work/runs/run%2F1", label: "Open run" },
-      tier: { label: "Can be fixed automatically later" },
+      badge: { label: "Can be retried automatically" },
       detail: "Answered 12 min ago · seen 3 times",
     });
   });
@@ -94,7 +189,7 @@ describe("repairs page model", () => {
       }),
     );
     expect(presented.link).toEqual({ href: "/inbox?approvalId=a%201", label: "Review approval" });
-    expect(presented.tier.label).toBe("Needs you");
+    expect(presented.badge.label).toBe("Needs you");
     expect(presented.detail).toBe("Waiting 2 h 10 min");
   });
 
@@ -107,7 +202,7 @@ describe("repairs page model", () => {
         facts: { transient: false, reason: "Workflow payload failed validation." },
       }),
     );
-    expect(presented.tier.label).toBe("Will ask you first");
+    expect(presented.badge.label).toBe("Needs your decision");
     expect(presented.detail).not.toContain("validation");
     expect(presented.technical).toEqual([
       ["Check", "durable.dead-letter"],
