@@ -104,6 +104,10 @@ function factLine(item: RuntimeRepairFinding): string {
 /** Badges that leave the next step to the operator. */
 const NEEDS_OPERATOR: readonly RepairBadgeKind[] = ["manual", "proposed", "automatic_off"];
 
+/** A cleared finding needs nothing more, whatever its tier said while it was open. */
+const needsOperator = (item: RuntimeRepairFinding, badgeKind: RepairBadgeKind) =>
+  item.state !== "cleared" && NEEDS_OPERATOR.includes(badgeKind);
+
 function linkFor(item: RuntimeRepairFinding, badgeKind: RepairBadgeKind): PresentedRepairFinding["link"] {
   const approvalFirst = item.detectorId === "approval.no-inbox" || item.detectorId === "approval.expiry-lagging";
   const { runId, approvalId, deadLetterId } = item.subject;
@@ -114,7 +118,7 @@ function linkFor(item: RuntimeRepairFinding, badgeKind: RepairBadgeKind): Presen
     deadLetterId &&
     typeof inboxWorkspaceId === "string" &&
     inboxWorkspaceId &&
-    NEEDS_OPERATOR.includes(badgeKind)
+    needsOperator(item, badgeKind)
   ) {
     const query = new URLSearchParams({ item: `dead_letter:${deadLetterId}`, workspaceId: inboxWorkspaceId });
     return { href: `/inbox?${query}`, label: "Recover in Inbox" };
@@ -146,7 +150,7 @@ function badgeKindFor(item: RuntimeRepairFinding, automaticOn: boolean): RepairB
 export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = false): PresentedRepairFinding {
   const badgeKind = badgeKindFor(item, automaticOn);
   const unlisted =
-    item.detectorId === "durable.dead-letter" && item.facts.inboxListed === false && NEEDS_OPERATOR.includes(badgeKind)
+    item.detectorId === "durable.dead-letter" && item.facts.inboxListed === false && needsOperator(item, badgeKind)
       ? "no Inbox lists it, because the run has no workspace"
       : "";
   const detail = [factLine(item), unlisted, item.seenCount > 1 ? `seen ${plural(item.seenCount, "time")}` : ""]

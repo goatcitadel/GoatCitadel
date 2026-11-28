@@ -164,6 +164,20 @@ describe("repairs page model", () => {
     expect(presentRepairFinding(finding({ ...dead, state: "repaired" })).link?.label).toBe("Open run");
   });
 
+  it("offers no recovery for a stopped run that already cleared", () => {
+    const cleared = {
+      detectorId: "durable.dead-letter" as const,
+      subject: { runId: "run-9", deadLetterId: "dead-1" },
+      proposedTier: "proposed" as const,
+      state: "cleared" as const,
+      seenCount: 1,
+    };
+    const listed = presentRepairFinding(finding({ ...cleared, facts: { transient: false, inboxWorkspaceId: "one" } }));
+    expect(listed.link).toEqual({ href: "/work/runs/run-9", label: "Open run" });
+    const unlisted = presentRepairFinding(finding({ ...cleared, facts: { transient: false, inboxListed: false } }));
+    expect(unlisted.detail).toBe("");
+  });
+
   it("says plainly when no Inbox lists a stopped run", () => {
     const presented = presentRepairFinding(
       finding({
