@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ComponentProps } from "react";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import type { ComposerProps } from "./ChatTextComposer.types";
 import type { StartupDraftContext } from "./startup-draft-bridge";
 
 const StartupDraftBridge = lazy(async () => ({ default: (await import("./startup-draft-bridge")).StartupDraftBridge }));
@@ -46,7 +47,11 @@ export function NativeChromeShareDraftGate({
   destination,
   allowed,
   composer,
-}: ComponentProps<typeof StartupDraftBridge>) {
+}: {
+  destination?: StartupDraftContext;
+  allowed: boolean;
+  composer: Pick<ComposerProps, "composerRef" | "onUploadFiles">;
+}) {
   const host = getChromeShareHost();
   if (!host || !destination) return null;
   return (
