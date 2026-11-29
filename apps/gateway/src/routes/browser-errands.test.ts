@@ -81,7 +81,9 @@ describe("browser errand routes", () => {
 
   it("checks the Browser Errands setting for a local Chrome read without launching a browser", async () => {
     let enabled = false;
-    const { service: errands, launchBrowser } = buildService(vi.fn, { isEnabled: async () => enabled });
+    const { service: errands, launchBrowser } = buildService(vi.fn, {
+      readAvailability: async () => (enabled ? "available" : "disabled"),
+    });
     const fastify = await buildApp(errands);
     const endpoint = "/api/v1/browser-errands/chrome-read";
     const address = await fastify.listen({ port: 0, host: "127.0.0.1" });
