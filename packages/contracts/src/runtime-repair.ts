@@ -119,6 +119,35 @@ export interface RuntimeRepairAutomaticStatus {
   workflows: string[];
 }
 
+/** One thing the Windows desktop app's watchdog did, read from its restart log (`desktop-watchdog.jsonl`). */
+export interface RuntimeRepairDesktopRestart {
+  at: string;
+  /** `restart`: it relaunched GoatCitadel after failed checks. `give_up`: it stopped trying until someone starts it. */
+  action: "restart" | "give_up";
+  /** Restarts within the watchdog's window when it acted, and its limit. */
+  attempt: number;
+  maxAttempts: number;
+  /** What the watchdog saw, bounded and with secrets and home folders removed. Technical detail, not operator copy. */
+  reason: string;
+}
+
+/**
+ * Restarts by the Windows desktop app's watchdog (docs/RUNTIME_REPAIR_SWEEP.md, "Phase 4 as Built").
+ * `unsupported`: GoatCitadel was not started by its launcher, so no desktop restart log applies (Docker, a dev run).
+ * `unreadable`: the log exists but could not be read this time.
+ */
+export interface RuntimeRepairDesktopRestarts {
+  state: "available" | "unsupported" | "unreadable";
+  /** Restarts and give-ups in the last `windowDays` days, newest first, at most `RUNTIME_REPAIR_DESKTOP_RESTART_LIMIT`. */
+  entries: RuntimeRepairDesktopRestart[];
+  windowDays: number;
+  /** Log lines that were not valid watchdog records and were left out. */
+  skippedLines: number;
+}
+
+export const RUNTIME_REPAIR_DESKTOP_RESTART_WINDOW_DAYS = 7;
+export const RUNTIME_REPAIR_DESKTOP_RESTART_LIMIT = 20;
+
 export interface RuntimeRepairSweepSnapshot {
   /** `detect_only` until automatic repairs are allowed; then `automatic`. */
   mode: "detect_only" | "automatic";
@@ -133,4 +162,6 @@ export interface RuntimeRepairSweepSnapshot {
   open: RuntimeRepairFinding[];
   /** Findings that cleared recently in this process, newest first. */
   recentlyCleared: RuntimeRepairFinding[];
+  /** Restarts by the desktop app's watchdog. Absent from a Gateway that does not read that log. */
+  desktopRestarts?: RuntimeRepairDesktopRestarts;
 }

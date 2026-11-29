@@ -16,6 +16,6 @@ export const runtimeRepairsRoutes: FastifyPluginAsync<RuntimeRepairsRoutesOption
   });
 
   fastify.get("/api/v1/ops/runtime-repairs", operatorRead, async (_request, reply) => {
-    return reply.send(options.service.snapshot());
+    return reply.send(await options.service.snapshot());
   });
 };

@@ -20,6 +20,7 @@ import {
   type RepairBadgeKind,
 } from "./repairs-page-model";
 import { RepairsAutomaticControl } from "./RepairsAutomaticControl";
+import { RepairsDesktopRestarts } from "./RepairsDesktopRestarts";
 
 /** The sweep checks every 5 minutes; refreshing every minute shows a new check soon after it lands. */
 const REFRESH_INTERVAL_MS = 60_000;
@@ -92,10 +93,14 @@ export function SystemRepairs() {
         />
       ) : null}
       {page?.state === "first_check_pending" ? (
-        <EmptyState
-          title="The first check hasn't run yet"
-          description="It runs about a minute after GoatCitadel starts, then every 5 minutes."
-        />
+        <>
+          <EmptyState
+            title="The first check hasn't run yet"
+            description="It runs about a minute after GoatCitadel starts, then every 5 minutes."
+          />
+          {/* Right after the desktop app restarts GoatCitadel, the first check hasn't run, but the restart has. */}
+          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
+        </>
       ) : null}
       {page?.state === "all_clear" ? (
         <>
@@ -110,6 +115,7 @@ export function SystemRepairs() {
               <ClearedSection cleared={page.cleared} />
             </>
           ) : null}
+          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
@@ -129,6 +135,7 @@ export function SystemRepairs() {
             </Section>
           ) : null}
           {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
+          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}

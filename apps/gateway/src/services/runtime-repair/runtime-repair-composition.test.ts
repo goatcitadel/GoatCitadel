@@ -196,7 +196,7 @@ describe("runtime repair composition", () => {
     await runtime.runIfDue();
     expect(runAdmitted).toHaveBeenCalledTimes(1);
     expect(runAdmitted).toHaveBeenCalledWith("runtime-repair-sweep", expect.any(Function));
-    expect(runtime.snapshot().ready).toBe(true);
+    expect((await runtime.snapshot()).ready).toBe(true);
 
     nowMs += RUNTIME_REPAIR_SWEEP_INTERVAL_MS;
     await runtime.runIfDue();
@@ -212,7 +212,7 @@ describe("runtime repair composition", () => {
     });
     nowMs += RUNTIME_REPAIR_SWEEP_BOOT_DELAY_MS;
     await runtime.runIfDue();
-    expect(runtime.snapshot().ready).toBe(false);
+    expect((await runtime.snapshot()).ready).toBe(false);
   });
 
   it("never throws into the maintenance tick", async () => {
