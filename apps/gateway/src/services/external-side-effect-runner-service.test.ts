@@ -712,9 +712,14 @@ describe("external-side-effect-runner-service", () => {
         outcome: "claimed" as const,
         claimKind: "new" as const,
         record: {
-          method: "POST", routePath: "external", idempotencyKey: "connector-receipt-key", actorScope: "conn-1",
-          payloadHash: "hash", status: "pending" as const,
-          createdAt: "2026-05-31T00:00:00.000Z", updatedAt: "2026-05-31T00:00:00.000Z",
+          method: "POST",
+          routePath: "external",
+          idempotencyKey: "connector-receipt-key",
+          actorScope: "conn-1",
+          payloadHash: "hash",
+          status: "pending" as const,
+          createdAt: "2026-05-31T00:00:00.000Z",
+          updatedAt: "2026-05-31T00:00:00.000Z",
         },
       })),
       markCompleted: vi.fn(),
@@ -722,13 +727,20 @@ describe("external-side-effect-runner-service", () => {
     };
 
     const result = await runIdempotentExternalSideEffect({
-      mutationStore, sideEffectRunStore, boundary: "durable_connector_delivery", connectionId: "conn-1",
-      actionId: "channel.send", idempotencyKey: "connector-receipt-key", checkedAt: "2026-05-31T00:00:00.000Z",
-      payload: { target: "chat-1" }, label: "Connector receipt",
+      mutationStore,
+      sideEffectRunStore,
+      boundary: "durable_connector_delivery",
+      connectionId: "conn-1",
+      actionId: "channel.send",
+      idempotencyKey: "connector-receipt-key",
+      checkedAt: "2026-05-31T00:00:00.000Z",
+      payload: { target: "chat-1" },
+      label: "Connector receipt",
       execute: async (claim) => {
         await claim.markExternalCallStarted();
         return {
-          capabilityId: "comms.send", dispatchKind: "integration_channel_send",
+          capabilityId: "comms.send",
+          dispatchKind: "integration_channel_send",
           result: { providerMessageId, privateProviderBody: "do-not-store-private-body", token: "do-not-store-token" },
         };
       },
