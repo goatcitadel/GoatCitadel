@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   REMOTE_WORKER_ASSIGNMENT_MANIFEST_SCHEMA_VERSION,
   REMOTE_WORKER_CELL_CAPACITY_SCHEMA_VERSION,
@@ -37,10 +37,14 @@ import {
   RemoteWorkerCellRepository,
   RemoteWorkerCellProvisioningRepository,
   TaskRepository,
-  createDatabase,
   type DatabaseClient,
   type RemoteWorkerCellKey,
 } from "@goatcitadel/storage";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import {
   RemoteWorkerCellService,
   type RemoteWorkerCellRepositoryPort,
@@ -57,12 +61,14 @@ import {
 import { volumeExchangeFixture } from "../../../../packages/contracts/src/remote-worker-cell-volume-test-fixture.js";
 import { capacityInventoryFixture } from "../../../../packages/contracts/src/remote-worker-cell-capacity-inventory-test-fixture.js";
 
-const clients: DatabaseClient[] = [];
+const clients = new TempMigratedDatabases();
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const D = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 afterEach(() => {
-  for (const client of clients.splice(0)) client.close();
+  clients.cleanup();
 });
 
 interface Seeded {
@@ -74,8 +80,7 @@ interface Seeded {
 }
 
 function seed(name: string): Seeded {
-  const db = createDatabase({ dbPath: ":memory:" });
-  clients.push(db);
+  const db = clients.open();
   const durableRuns = new DurableRunRepository(db);
   const now = durableRuns.readDatabaseNow();
   const taskId = `task-${name}`;

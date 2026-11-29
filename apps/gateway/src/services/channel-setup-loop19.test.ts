@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { createDatabase, SystemSettingsRepository, type DatabaseClient } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { SystemSettingsRepository } from "@goatcitadel/storage";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import {
   getChannelSetupDefinition,
   listChannelSetupDefinitions,
@@ -131,13 +136,11 @@ describe("Loop 19 channel setup definition tails", () => {
 });
 
 describe("Loop 19 channel personality tails", () => {
-  const databases: DatabaseClient[] = [];
-  afterEach(() => {
-    for (const db of databases.splice(0)) db.close();
-  });
+  const databases = new TempMigratedDatabases();
+  beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+  afterEach(() => databases.cleanup());
   function createSettings(initial?: unknown) {
-    const db = createDatabase({ dbPath: ":memory:" });
-    databases.push(db);
+    const db = databases.open();
     const settings = new SystemSettingsRepository(db);
     if (initial !== undefined) settings.set("personality.catalog.v1", initial);
     return settings;

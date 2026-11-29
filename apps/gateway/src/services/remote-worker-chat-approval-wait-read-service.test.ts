@@ -1,17 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { remoteWorkerInferenceCanonicalSha256 as digest } from "@goatcitadel/contracts";
-import { createDatabase, DurableRunRepository, type AsyncStorage } from "@goatcitadel/storage";
+import { DurableRunRepository, type AsyncStorage } from "@goatcitadel/storage";
 import { prepareChatOfferFixture } from "../../../../packages/storage/src/remote-worker-chat-offer-fixture.js";
 import { buildChatTurnRuntimeAuthoritySeal } from "./chat-durable-runtime-authority.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  openMigratedDatabase,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import { RemoteWorkerChatApprovalWaitReadService } from "./remote-worker-chat-approval-wait-read-service.js";
+
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 // The admission payload is real; repository reads below are controlled owner
 // projections. Native authentication and SQLite/PG locking have separate proofs.
 function fixture() {
-  const db = createDatabase({ dbPath: ":memory:" });
+  const migrated = openMigratedDatabase();
+  const db = migrated.database;
   const seed = prepareChatOfferFixture(db, true);
   const run = new DurableRunRepository(db).getRun(seed.durableRunId);
-  db.close();
+  migrated.close();
   const manifest = seed.legacyCommand.manifest;
   const records = {
     assignment: {

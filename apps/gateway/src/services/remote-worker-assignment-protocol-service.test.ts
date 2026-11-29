@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   REMOTE_WORKER_ASSIGNMENT_EVENT_GENESIS_SHA256,
   REMOTE_WORKER_ASSIGNMENT_EVENT_SCHEMA_VERSION,
@@ -26,10 +26,14 @@ import {
   RemoteWorkerAssignmentRepository,
   RemoteWorkerNonceRepository,
   TaskRepository,
-  createDatabase,
   type DatabaseClient,
   type RemoteWorkerAssignmentProtectedCommitFence,
 } from "@goatcitadel/storage";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import {
   REMOTE_WORKER_ASSIGNMENT_CONTROL_READ_SCHEMA_VERSION,
   REMOTE_WORKER_ASSIGNMENT_EVENT_APPEND_SCHEMA_VERSION,
@@ -58,11 +62,13 @@ import type { RemoteWorkerTransportIdentity } from "./remote-worker-transport-id
 
 const D = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
 const FUTURE = "2099-01-01T00:00:00.000Z";
-const databases: DatabaseClient[] = [];
+const databases = new TempMigratedDatabases();
 let requestSequence = 0;
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 afterEach(() => {
-  for (const database of databases.splice(0)) database.close();
+  databases.cleanup();
   vi.restoreAllMocks();
 });
 
@@ -89,8 +95,7 @@ interface Harness {
 }
 
 function createHarness(seed: string): Harness {
-  const db = createDatabase({ dbPath: ":memory:" });
-  databases.push(db);
+  const db = databases.open();
   const durableRuns = new DurableRunRepository(db);
   const assignments = new RemoteWorkerAssignmentRepository(db);
   const admissions = new RemoteWorkerAdmissionRepository(db);
