@@ -1,9 +1,10 @@
-import type {
-  RuntimeRepairAutomaticStatus,
-  RuntimeRepairDetectorId,
-  RuntimeRepairDetectorStatus,
-  RuntimeRepairFinding,
-  RuntimeRepairSweepSnapshot,
+import {
+  RUNTIME_REPAIR_DETECTOR_IDS,
+  type RuntimeRepairAutomaticStatus,
+  type RuntimeRepairDetectorId,
+  type RuntimeRepairDetectorStatus,
+  type RuntimeRepairFinding,
+  type RuntimeRepairSweepSnapshot,
 } from "@goatcitadel/contracts";
 import { formatDuration, plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { StatusPresentation } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
@@ -55,6 +56,7 @@ export interface PresentedRepairCheck {
   label: string;
   note: string;
   failed: boolean;
+  complete: boolean;
 }
 
 export interface PresentedAutomaticRepairs {
@@ -157,10 +159,10 @@ export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = f
 
 export function presentRepairCheck(status: RuntimeRepairDetectorStatus): PresentedRepairCheck {
   const label = CHECK_LABELS[status.detectorId] ?? "Check";
-  if (status.lastError) return { label, note: "Couldn't check this time", failed: true };
-  if (!status.lastRunAt) return { label, note: "Not checked yet", failed: false };
-  if (status.truncated) return { label, note: "Only the newest ones were checked", failed: false };
-  return { label, note: "Checked", failed: false };
+  if (status.lastError) return { label, note: "Couldn't check this time", failed: true, complete: false };
+  if (!status.lastRunAt) return { label, note: "Not checked yet", failed: false, complete: false };
+  if (status.truncated) return { label, note: "Only the newest ones were checked", failed: false, complete: false };
+  return { label, note: "Checked", failed: false, complete: true };
 }
 
 /** Plain words for whether automatic repairs run. An older GoatCitadel sends no status: it only watches. */
@@ -193,10 +195,13 @@ export function presentAutomaticRepairs(status: RuntimeRepairAutomaticStatus | u
 
 export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsPage {
   const automaticOn = snapshot.automatic?.enabled === true;
-  const checks = snapshot.detectors.map(presentRepairCheck);
+  const statuses = new Map(snapshot.detectors.map((status) => [status.detectorId, status]));
+  const checks = RUNTIME_REPAIR_DETECTOR_IDS.map((detectorId) =>
+    presentRepairCheck(statuses.get(detectorId) ?? { detectorId, truncated: false }),
+  );
   const open = snapshot.open.map((item) => presentRepairFinding(item, automaticOn));
   const cleared = snapshot.recentlyCleared.map((item) => presentRepairFinding(item, automaticOn));
-  const failedChecks = checks.filter((check) => check.failed).length;
+  const coverageIncomplete = checks.some((check) => !check.complete);
   const fixed = [...open, ...cleared].filter((item) => item.repaired).length;
   const base = {
     open,
@@ -212,10 +217,8 @@ export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsP
     { term: "Fixed automatically", value: fixed.toLocaleString() },
   ];
   if (!snapshot.ready) return { ...base, state: "first_check_pending", intro: "", metrics };
-  if (!open.length && !failedChecks) return { ...base, state: "all_clear", intro: "", metrics };
-  const failedNote = failedChecks
-    ? `${plural(failedChecks, "check")} couldn't run. Its problems would stay listed until it can check again.`
-    : "";
+  if (!open.length && !coverageIncomplete) return { ...base, state: "all_clear", intro: "", metrics };
+  const coverageNote = coverageIncomplete ? "Some checks are incomplete. See Checks for details." : "";
   // A repaired finding stays open until the next check confirms it is gone; it is not stuck.
   const stuck = open.filter((item) => !item.repaired).length;
   const justFixed = open.length - stuck;
@@ -226,12 +229,10 @@ export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsP
     ? [
         `${plural(stuck, "thing")} look${stuck === 1 ? "s" : ""} stuck as of the last check.`,
         fixedNote,
-        failedNote || "GoatCitadel checks every 5 minutes.",
+        coverageNote || "GoatCitadel checks every 5 minutes.",
       ]
         .filter(Boolean)
         .join(" ")
-    : [justFixed ? "Nothing looks stuck." : "Nothing looked stuck, but", fixedNote, failedNote]
-        .filter(Boolean)
-        .join(" ");
+    : [coverageIncomplete ? coverageNote : "Nothing looks stuck.", fixedNote].filter(Boolean).join(" ");
   return { ...base, state: "findings", intro, metrics };
 }

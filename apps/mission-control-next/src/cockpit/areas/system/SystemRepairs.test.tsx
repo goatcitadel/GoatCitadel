@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
+import { RUNTIME_REPAIR_DETECTOR_IDS, type RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
 import { fetchRuntimeRepairs } from "@goatcitadel/mission-control-shared/api/runtime-repairs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
@@ -20,10 +20,11 @@ const preferences = { activeWorkspaceId: "one", activeCitadelId: "personal", sho
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => preferences }));
 
 const checked = "2026-11-27T12:00:00.000Z";
-const detectors: RuntimeRepairSweepSnapshot["detectors"] = [
-  { detectorId: "approval.resolved-wait-not-woken", lastRunAt: checked, truncated: false },
-  { detectorId: "durable.dead-letter", lastRunAt: checked, truncated: true },
-];
+const detectors = RUNTIME_REPAIR_DETECTOR_IDS.map((detectorId) => ({
+  detectorId,
+  lastRunAt: checked,
+  truncated: false,
+}));
 const withFindings: RuntimeRepairSweepSnapshot = {
   mode: "automatic",
   ready: true,
@@ -37,7 +38,7 @@ const withFindings: RuntimeRepairSweepSnapshot = {
     workflows: ["chat.turn.execute", "memory.maintenance", "curator.tick"],
   },
   settingsProblems: [],
-  detectors,
+  detectors: detectors.map((status) => ({ ...status, truncated: status.detectorId === "durable.dead-letter" })),
   open: [
     {
       findingId: "f-1",
@@ -174,7 +175,7 @@ it("says the first check hasn't run, rather than that nothing is stuck", async (
 });
 
 it("says nothing looks stuck once every check ran, and still lists the checks", async () => {
-  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, open: [] });
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, detectors, open: [] });
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
   expect(container.textContent).toContain("Answered approvals whose run didn't continue");
@@ -185,6 +186,7 @@ it("keeps an automatic repair listed after its finding clears and nothing else i
   const repaired = withFindings.open.find((item) => item.findingId === "f-3")!;
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
     ...withFindings,
+    detectors,
     open: [],
     recentlyCleared: [{ ...repaired, state: "cleared", clearedAt: checked }],
   });
@@ -204,7 +206,7 @@ it("keeps an automatic repair listed after its finding clears and nothing else i
 });
 
 it("shows no repair counts when nothing is open and nothing cleared", async () => {
-  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, open: [], recentlyCleared: [] });
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, detectors, open: [], recentlyCleared: [] });
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
   expect(container.querySelector('dl[aria-label="Repairs"]')).toBeNull();
@@ -217,7 +219,7 @@ it("names a check that couldn't run instead of calling the page clear", async ()
     detectors: [{ detectorId: "approval.expiry-lagging", lastRunAt: checked, truncated: false, lastError: "boom" }],
   });
   await open();
-  await vi.waitFor(() => expect(container.textContent).toContain("1 check couldn't run."));
+  await vi.waitFor(() => expect(container.textContent).toContain("Some checks are incomplete."));
   expect(container.textContent).toContain("Couldn't check this time");
   expect(container.textContent).not.toContain("Nothing looks stuck");
   expect(container.textContent).not.toContain("boom");
@@ -246,4 +248,30 @@ it("shows a failed load as an error with a way to try again", async () => {
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Repairs unavailable"));
   expect(buttons()).toContain("Try again");
+});
+
+it("marks retained findings as stale after a failed refresh and clears the notice after a successful refresh", async () => {
+  vi.mocked(fetchRuntimeRepairs)
+    .mockResolvedValueOnce(withFindings)
+    .mockRejectedValueOnce(new Error("Gateway unreachable"))
+    .mockResolvedValueOnce({ ...withFindings, detectors, open: [] });
+  await open();
+  await vi.waitFor(() => expect(container.querySelector('[aria-label="Open problems"]')).not.toBeNull());
+  const refresh = [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("Refresh repairs"),
+  )!;
+
+  await act(async () => refresh.click());
+  await vi.waitFor(() =>
+    expect(container.querySelector('[role="status"][data-tone="warning"]')?.textContent).toContain(
+      "Showing the last available results.",
+    ),
+  );
+  expect(container.querySelector('[aria-label="Open problems"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("Repairs unavailable");
+
+  await act(async () => refresh.click());
+  await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  expect(container.querySelector('[role="status"][data-tone="warning"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Open problems"]')).toBeNull();
 });

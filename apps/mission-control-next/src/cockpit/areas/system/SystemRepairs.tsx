@@ -5,6 +5,7 @@ import { fetchRuntimeRepairs } from "@goatcitadel/mission-control-shared/api/run
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
+import { Callout } from "../../ui/Callout";
 import { EmptyState } from "../../ui/EmptyState";
 import { MetricList } from "../../ui/MetricList";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
@@ -76,6 +77,9 @@ export function SystemRepairs() {
         ) : null}
       </AreaHeader>
       {query.isPending ? <p className="text-sm text-fg-muted">Loading repairs…</p> : null}
+      {query.isRefetchError ? (
+        <Callout tone="warning">Repairs couldn't refresh. Showing the last available results.</Callout>
+      ) : null}
       {query.data ? <RepairsAutomaticControl status={query.data.automatic} /> : null}
       {query.isError && !page ? (
         <EmptyState

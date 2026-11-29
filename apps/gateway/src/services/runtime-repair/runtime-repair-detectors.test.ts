@@ -291,6 +291,13 @@ describe("runtime repair detectors", () => {
 
   it.each([
     ["HTTP 429 Too Many Requests", true],
+    ["retry_exhausted: provider returned HTTP 503", true],
+    ["upstream status code: 502", true],
+    ["upstream HTTP status=502", true],
+    ["HTTP/2 504", true],
+    ["Validation failed at line 503", false],
+    ["Job 429 failed validation", false],
+    ["HTTP 401 with request ID 502", false],
     ["rate limit exceeded", true],
     ["request timed out after 30000ms", true],
     ["ETIMEDOUT", true],
