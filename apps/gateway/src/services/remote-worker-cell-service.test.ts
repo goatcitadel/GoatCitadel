@@ -19,7 +19,8 @@ import {
   remoteWorkerCellCapacityInventorySha256,
   remoteWorkerAssignmentParentContextSha256,
   remoteWorkerCellProvisioningBindingSha256,
-  remoteWorkerCellProvisioningPlanSha256, REMOTE_WORKER_CELL_PROVISIONING_EXCHANGE_SCHEMA_VERSION,
+  remoteWorkerCellProvisioningPlanSha256,
+  REMOTE_WORKER_CELL_PROVISIONING_EXCHANGE_SCHEMA_VERSION,
   type RemoteWorkerCellCapacityFootprint,
   type RemoteWorkerCellCapacityReservation,
   type RemoteWorkerCellProfile,
@@ -49,7 +50,8 @@ import {
   type WorkerCellCapacityAdmissionInput,
 } from "./remote-worker-cell-service.js";
 import {
-  RemoteWorkerCellProvisioningService, RemoteWorkerCellProvisioningInterruptedError,
+  RemoteWorkerCellProvisioningService,
+  RemoteWorkerCellProvisioningInterruptedError,
   type NativeWorkerCellProvisioningPort,
 } from "./remote-worker-cell-provisioning-service.js";
 import { volumeExchangeFixture } from "../../../../packages/contracts/src/remote-worker-cell-volume-test-fixture.js";
@@ -316,7 +318,9 @@ function promiseBackedRepository(repository: RemoteWorkerCellRepository): Remote
 
 const activeAuthority: WorkerCellAssignmentAuthorityPort = { assertGenerationActive: async () => undefined };
 const deniedAuthority: WorkerCellAssignmentAuthorityPort = {
-  assertGenerationActive: () => { throw new Error("assignment generation is not an active authority"); },
+  assertGenerationActive: () => {
+    throw new Error("assignment generation is not an active authority");
+  },
 };
 
 function capacityPort() {
@@ -331,26 +335,58 @@ function capacityPort() {
 function capacityInput(s: Seeded): WorkerCellCapacityAdmissionInput {
   const cell = s.repo.getCell(s.key)!;
   const credentialAuthority = {
-    registryWorkspaceId: s.key.registryWorkspaceId, bootstrapId: "capacity-bootstrap", workerId: s.profile.workerId,
-    workerGeneration: s.profile.workerGeneration, credentialId: "capacity-credential", credentialGeneration: 1,
-    authorizationCredentialSha256: D("credential"), nodeId: "capacity-node", clientCertificateSha256: D("certificate"),
-    runtimeManifestSha256: D("runtime"), workspaceCeilingSha256: D("workspace"), capabilityCeilingSha256: D("capability"),
-    protectedAdmissionEnvelopeSha256: D("envelope"), protectedAdmissionContextSha256: D("context"), claimsSha256: D("claims"),
+    registryWorkspaceId: s.key.registryWorkspaceId,
+    bootstrapId: "capacity-bootstrap",
+    workerId: s.profile.workerId,
+    workerGeneration: s.profile.workerGeneration,
+    credentialId: "capacity-credential",
+    credentialGeneration: 1,
+    authorizationCredentialSha256: D("credential"),
+    nodeId: "capacity-node",
+    clientCertificateSha256: D("certificate"),
+    runtimeManifestSha256: D("runtime"),
+    workspaceCeilingSha256: D("workspace"),
+    capabilityCeilingSha256: D("capability"),
+    protectedAdmissionEnvelopeSha256: D("envelope"),
+    protectedAdmissionContextSha256: D("context"),
+    claimsSha256: D("claims"),
   };
   return {
-    ...s.key, leaseRevision: 1, leaseTokenSha256: D("lease"),
-    protectedAuthority: { credentialAuthority, meshAdmission: {
-      schemaVersion: REMOTE_WORKER_MESH_NODE_AUTHORITY_FENCE_SCHEMA_VERSION,
-      registryWorkspaceId: s.key.registryWorkspaceId, bootstrapId: credentialAuthority.bootstrapId,
-      workerId: s.profile.workerId, workerGeneration: s.profile.workerGeneration,
-      credentialId: credentialAuthority.credentialId, credentialGeneration: 1, workspaceId: "default",
-      nodeId: credentialAuthority.nodeId, admissionGeneration: 1, joinAuthorityGeneration: 1,
-      joinCredentialSha256: D("join"), protectedAdmissionEnvelopeSha256: D("envelope"), protectedAdmissionContextSha256: D("context"),
-    } },
-    expectedCapacityRevision: cell.capacityRevision, expectedCleanupRevision: cell.cleanupRevision,
+    ...s.key,
+    leaseRevision: 1,
+    leaseTokenSha256: D("lease"),
+    protectedAuthority: {
+      credentialAuthority,
+      meshAdmission: {
+        schemaVersion: REMOTE_WORKER_MESH_NODE_AUTHORITY_FENCE_SCHEMA_VERSION,
+        registryWorkspaceId: s.key.registryWorkspaceId,
+        bootstrapId: credentialAuthority.bootstrapId,
+        workerId: s.profile.workerId,
+        workerGeneration: s.profile.workerGeneration,
+        credentialId: credentialAuthority.credentialId,
+        credentialGeneration: 1,
+        workspaceId: "default",
+        nodeId: credentialAuthority.nodeId,
+        admissionGeneration: 1,
+        joinAuthorityGeneration: 1,
+        joinCredentialSha256: D("join"),
+        protectedAdmissionEnvelopeSha256: D("envelope"),
+        protectedAdmissionContextSha256: D("context"),
+      },
+    },
+    expectedCapacityRevision: cell.capacityRevision,
+    expectedCleanupRevision: cell.cleanupRevision,
     expectedExecutionRevision: cell.executionRevision,
-    observation: { footprint: footprint(), reservation: reservation(), incomingBytes: 1_000,
-      peakDiskBytes: 1_000, peakMemoryBytes: 10, peakFileCount: 1, peakProcessCount: 1, rawOutputBytes: 100 },
+    observation: {
+      footprint: footprint(),
+      reservation: reservation(),
+      incomingBytes: 1_000,
+      peakDiskBytes: 1_000,
+      peakMemoryBytes: 10,
+      peakFileCount: 1,
+      peakProcessCount: 1,
+      rawOutputBytes: 100,
+    },
   };
 }
 
@@ -359,20 +395,40 @@ function capacityFixture(name: string) {
   const cell = s.repo.profileOrReplay({ profile: s.profile, idempotencyKey: "profile", createdAt: s.now }).cell;
   const owner = capacityPort();
   const authority = { assertGenerationActive: vi.fn() };
-  const service = new RemoteWorkerCellService({ repository: promiseBackedRepository(s.repo), assignmentAuthority: authority, capacityAdmission: owner });
+  const service = new RemoteWorkerCellService({
+    repository: promiseBackedRepository(s.repo),
+    assignmentAuthority: authority,
+    capacityAdmission: owner,
+  });
   return { ...s, cell, owner, authority, service, input: capacityInput(s) };
 }
 
 describe("HX-505 cell service composition", () => {
   it("awaits inventory admission with exact frozen capture bytes and derived physical accounting", async () => {
-    const f = capacityFixture("inventory-owner"), inventory = capacityInventoryFixture(f.cell.profileSha256, "gateway-inventory");
-    const input = { ...f.input, expectedBackupRevision: f.cell.backupRevision, inventory,
-      inventoryBinding: { profileSha256: inventory.profileSha256, captureSha256: inventory.captureSha256,
-        inventorySha256: remoteWorkerCellCapacityInventorySha256(inventory) } };
+    const f = capacityFixture("inventory-owner"),
+      inventory = capacityInventoryFixture(f.cell.profileSha256, "gateway-inventory");
+    const input = {
+      ...f.input,
+      expectedBackupRevision: f.cell.backupRevision,
+      inventory,
+      inventoryBinding: {
+        profileSha256: inventory.profileSha256,
+        captureSha256: inventory.captureSha256,
+        inventorySha256: remoteWorkerCellCapacityInventorySha256(inventory),
+      },
+    };
     let finish!: (value: WorkerCellCapacityAdmissionResult) => void;
-    f.owner.admitInventory.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    f.owner.admitInventory.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     let settled = false;
-    const pending = f.service.admitCapacityInventory(input).then(value => { settled = true; return value; });
+    const pending = f.service.admitCapacityInventory(input).then((value) => {
+      settled = true;
+      return value;
+    });
     await Promise.resolve();
     expect(settled).toBe(false);
     const frozen = f.owner.admitInventory.mock.calls[0]![0];
@@ -388,11 +444,21 @@ describe("HX-505 cell service composition", () => {
   });
 
   it("does not substitute partial inventories or fall back after atomic inventory rejection", async () => {
-    const f = capacityFixture("inventory-refused"), inventory = capacityInventoryFixture(f.cell.profileSha256, "gateway-refused");
-    const input = { ...f.input, expectedBackupRevision: f.cell.backupRevision, inventory,
-      inventoryBinding: { profileSha256: inventory.profileSha256, captureSha256: inventory.captureSha256,
-        inventorySha256: remoteWorkerCellCapacityInventorySha256(inventory) } };
-    await expect(f.service.admitCapacityInventory({ ...input, inventory: { ...inventory, areas: inventory.areas.slice(1) } })).rejects.toThrow(/every footprint area/u);
+    const f = capacityFixture("inventory-refused"),
+      inventory = capacityInventoryFixture(f.cell.profileSha256, "gateway-refused");
+    const input = {
+      ...f.input,
+      expectedBackupRevision: f.cell.backupRevision,
+      inventory,
+      inventoryBinding: {
+        profileSha256: inventory.profileSha256,
+        captureSha256: inventory.captureSha256,
+        inventorySha256: remoteWorkerCellCapacityInventorySha256(inventory),
+      },
+    };
+    await expect(
+      f.service.admitCapacityInventory({ ...input, inventory: { ...inventory, areas: inventory.areas.slice(1) } }),
+    ).rejects.toThrow(/every footprint area/u);
     expect(f.owner.admitInventory).not.toHaveBeenCalled();
     f.owner.admitInventory.mockRejectedValue(new Error("capture authority changed"));
     await expect(f.service.admitCapacityInventory(input)).rejects.toThrow("capture authority changed");
@@ -413,9 +479,17 @@ describe("HX-505 cell service composition", () => {
   it("awaits the atomic capacity owner and freezes the complete authority and observation before delivery", async () => {
     const f = capacityFixture("capacity-atomic-owner");
     let finish!: (value: WorkerCellCapacityAdmissionResult) => void;
-    f.owner.admit.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    f.owner.admit.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     let settled = false;
-    const pending = f.service.evaluateCapacityAdmission(f.input).then(value => { settled = true; return value; });
+    const pending = f.service.evaluateCapacityAdmission(f.input).then((value) => {
+      settled = true;
+      return value;
+    });
     await Promise.resolve();
     expect(settled).toBe(false);
     const command = f.owner.admit.mock.calls[0]![0];
@@ -431,7 +505,11 @@ describe("HX-505 cell service composition", () => {
     expect(command.protectedAuthority.meshAdmission.admissionGeneration).toBe(1);
     expect(Object.isFrozen(command)).toBe(true);
     expect(Object.isFrozen(command.protectedAuthority.credentialAuthority)).toBe(true);
-    const result = { decision: "accept" as const, reason: "committed by capacity owner", cell: { ...f.cell, capacityRevision: f.cell.capacityRevision + 1 } };
+    const result = {
+      decision: "accept" as const,
+      reason: "committed by capacity owner",
+      cell: { ...f.cell, capacityRevision: f.cell.capacityRevision + 1 },
+    };
     finish(result);
     expect(await pending).toEqual(result);
     expect(f.authority.assertGenerationActive).not.toHaveBeenCalled();
@@ -459,30 +537,54 @@ describe("HX-505 cell service composition", () => {
     expect(f.owner.readForAssignment).not.toHaveBeenCalled();
   });
 
-  it.each(["authority", "revision", "observation"] as const)("rejects invalid %s before calling storage", async kind => {
-    const f = capacityFixture("capacity-invalid-" + kind);
-    if (kind === "authority") Object.assign(f.input, { protectedAuthority: undefined });
-    else if (kind === "revision") Object.assign(f.input, { expectedExecutionRevision: -1 });
-    else Object.assign(f.input.observation, { peakMemoryBytes: Number.NaN });
-    await expect(f.service.evaluateCapacityAdmission(f.input)).rejects.toThrow();
-    expect(f.owner.admit).not.toHaveBeenCalled();
-    expect(f.owner.readForAssignment).not.toHaveBeenCalled();
-    expect(f.repo.getCell(f.key)).toEqual(f.cell);
-  });
+  it.each(["authority", "revision", "observation"] as const)(
+    "rejects invalid %s before calling storage",
+    async (kind) => {
+      const f = capacityFixture("capacity-invalid-" + kind);
+      if (kind === "authority") Object.assign(f.input, { protectedAuthority: undefined });
+      else if (kind === "revision") Object.assign(f.input, { expectedExecutionRevision: -1 });
+      else Object.assign(f.input.observation, { peakMemoryBytes: Number.NaN });
+      await expect(f.service.evaluateCapacityAdmission(f.input)).rejects.toThrow();
+      expect(f.owner.admit).not.toHaveBeenCalled();
+      expect(f.owner.readForAssignment).not.toHaveBeenCalled();
+      expect(f.repo.getCell(f.key)).toEqual(f.cell);
+    },
+  );
 
   it("seats a cell only for a committed, active assignment generation", async () => {
     const s = seed("service");
-    const denied = new RemoteWorkerCellService({ repository: s.repo, assignmentAuthority: deniedAuthority, capacityAdmission: capacityPort() });
-    await expect(denied.profileCell({ profile: s.profile, idempotencyKey: "cell:idem:1", createdAt: s.now })).rejects.toThrow(/active authority/u);
-    const service = new RemoteWorkerCellService({ repository: promiseBackedRepository(s.repo), assignmentAuthority: activeAuthority, capacityAdmission: capacityPort() });
-    expect((await service.profileCell({ profile: s.profile, idempotencyKey: "cell:idem:1", createdAt: s.now })).disposition).toBe("created");
+    const denied = new RemoteWorkerCellService({
+      repository: s.repo,
+      assignmentAuthority: deniedAuthority,
+      capacityAdmission: capacityPort(),
+    });
+    await expect(
+      denied.profileCell({ profile: s.profile, idempotencyKey: "cell:idem:1", createdAt: s.now }),
+    ).rejects.toThrow(/active authority/u);
+    const service = new RemoteWorkerCellService({
+      repository: promiseBackedRepository(s.repo),
+      assignmentAuthority: activeAuthority,
+      capacityAdmission: capacityPort(),
+    });
+    expect(
+      (await service.profileCell({ profile: s.profile, idempotencyKey: "cell:idem:1", createdAt: s.now })).disposition,
+    ).toBe("created");
   });
 
   it("admits worker egress only through the policy-enforced exact authority", () => {
     const s = seed("egress");
-    const service = new RemoteWorkerCellService({ repository: s.repo, assignmentAuthority: activeAuthority, capacityAdmission: capacityPort() });
-    const config = { allowlists: [["api.example.com:443"]], maxConnections: 8, connectDeadlineMs: 10_000,
-      maxBytesPerConnection: 1_048_576, directSocketBypassProven: true };
+    const service = new RemoteWorkerCellService({
+      repository: s.repo,
+      assignmentAuthority: activeAuthority,
+      capacityAdmission: capacityPort(),
+    });
+    const config = {
+      allowlists: [["api.example.com:443"]],
+      maxConnections: 8,
+      connectDeadlineMs: 10_000,
+      maxBytesPerConnection: 1_048_576,
+      directSocketBypassProven: true,
+    };
     expect(service.assertWorkerEgressAllowed("api.example.com:443", config).host).toBe("api.example.com");
     expect(() => service.assertWorkerEgressAllowed("169.254.169.254:80", config)).toThrow();
   });
@@ -491,32 +593,68 @@ describe("HX-505 cell service composition", () => {
 function nativeCheckpoint(plan: RemoteWorkerCellProvisioningPlan, sequence: number, previous: string): string {
   const bytes = Buffer.alloc(1024);
   const file = (value: number) => "0100000000000000" + value.toString(16).padStart(32, "0");
-  bytes.write("GCCELLP1", 0, "ascii"); bytes.writeUInt32LE(sequence, 8); bytes.writeUInt32LE(sequence, 12);
-  for (const [offset, value] of [[16, previous], [48, plan.assignmentBindingSha256], [80, plan.profileSha256],
-    [112, plan.diskIdentifierHex], [144, plan.parentIdentityHex], [168, file(2)]] as const) Buffer.from(value, "hex").copy(bytes, offset);
-  bytes.writeBigUInt64LE(BigInt(plan.virtualDiskBytes), 128); bytes.writeBigUInt64LE(BigInt(plan.reservedDiskBytes), 136);
-  bytes.write(plan.cellName, 192, "ascii"); bytes.write(plan.ownerSid, 232, "ascii"); bytes.write(plan.controllerSid, 416, "ascii");
-  if (sequence >= 3) for (let index = 0; index < 4; index++) Buffer.from(file(index + 3), "hex").copy(bytes, 600 + index * 24);
+  bytes.write("GCCELLP1", 0, "ascii");
+  bytes.writeUInt32LE(sequence, 8);
+  bytes.writeUInt32LE(sequence, 12);
+  for (const [offset, value] of [
+    [16, previous],
+    [48, plan.assignmentBindingSha256],
+    [80, plan.profileSha256],
+    [112, plan.diskIdentifierHex],
+    [144, plan.parentIdentityHex],
+    [168, file(2)],
+  ] as const)
+    Buffer.from(value, "hex").copy(bytes, offset);
+  bytes.writeBigUInt64LE(BigInt(plan.virtualDiskBytes), 128);
+  bytes.writeBigUInt64LE(BigInt(plan.reservedDiskBytes), 136);
+  bytes.write(plan.cellName, 192, "ascii");
+  bytes.write(plan.ownerSid, 232, "ascii");
+  bytes.write(plan.controllerSid, 416, "ascii");
+  if (sequence >= 3)
+    for (let index = 0; index < 4; index++) Buffer.from(file(index + 3), "hex").copy(bytes, 600 + index * 24);
   if (sequence === 5) Buffer.from(file(7), "hex").copy(bytes, 696);
   createHash("sha256").update(bytes.subarray(0, 992)).digest().copy(bytes, 992);
   return bytes.toString("hex");
 }
 function provisioningFixture(name: string, virtualDiskMiB = 16) {
   const s = seed(name);
-  const profile: RemoteWorkerCellProfile = { ...s.profile, schemaVersion: REMOTE_WORKER_CELL_PROFILE_V2_SCHEMA_VERSION,
-    backend: "windows_native", egressPosture: "deny_all", capacity: { ...s.profile.capacity,
-      logicalDiskBytes: virtualDiskMiB * 1024 * 1024, allocatedDiskBytes: (virtualDiskMiB + 66) * 1024 * 1024 } };
+  const profile: RemoteWorkerCellProfile = {
+    ...s.profile,
+    schemaVersion: REMOTE_WORKER_CELL_PROFILE_V2_SCHEMA_VERSION,
+    backend: "windows_native",
+    egressPosture: "deny_all",
+    capacity: {
+      ...s.profile.capacity,
+      logicalDiskBytes: virtualDiskMiB * 1024 * 1024,
+      allocatedDiskBytes: (virtualDiskMiB + 66) * 1024 * 1024,
+    },
+  };
   s.repo.profileOrReplay({ profile, idempotencyKey: `native:${name}`, createdAt: s.now });
-  const cell = s.repo.claimProvisioning({ ...s.key, provisioningOwner: "native-controller", leaseExpiresAt: FUTURE,
-    detailSha256: D("claim"), now: s.now })!;
+  const cell = s.repo.claimProvisioning({
+    ...s.key,
+    provisioningOwner: "native-controller",
+    leaseExpiresAt: FUTURE,
+    detailSha256: D("claim"),
+    now: s.now,
+  })!;
   const authority = { ...s.key, provisioningOwner: "native-controller", provisioningLeaseExpiresAt: FUTURE };
   const plan: RemoteWorkerCellProvisioningPlan = {
     schemaVersion: REMOTE_WORKER_CELL_PROVISIONING_PLAN_SCHEMA_VERSION,
-    assignmentBindingSha256: remoteWorkerCellProvisioningBindingSha256({ ...authority, cellId: cell.cellId,
-      workerId: cell.workerId, workerGeneration: cell.workerGeneration, profileSha256: cell.profileSha256 }),
-    profileSha256: cell.profileSha256, parentIdentityHex: "0100000000000000" + "1".padStart(32, "0"),
-    cellName: `gc-cell-${"1".repeat(32)}`, ownerSid: "S-1-5-18", controllerSid: "S-1-5-80-1-2-3-4-5",
-    diskIdentifierHex: "3".repeat(32), virtualDiskBytes: virtualDiskMiB * 1024 * 1024, reservedDiskBytes: (virtualDiskMiB + 64) * 1024 * 1024,
+    assignmentBindingSha256: remoteWorkerCellProvisioningBindingSha256({
+      ...authority,
+      cellId: cell.cellId,
+      workerId: cell.workerId,
+      workerGeneration: cell.workerGeneration,
+      profileSha256: cell.profileSha256,
+    }),
+    profileSha256: cell.profileSha256,
+    parentIdentityHex: "0100000000000000" + "1".padStart(32, "0"),
+    cellName: `gc-cell-${"1".repeat(32)}`,
+    ownerSid: "S-1-5-18",
+    controllerSid: "S-1-5-80-1-2-3-4-5",
+    diskIdentifierHex: "3".repeat(32),
+    virtualDiskBytes: virtualDiskMiB * 1024 * 1024,
+    reservedDiskBytes: (virtualDiskMiB + 64) * 1024 * 1024,
   };
   const repository = new RemoteWorkerCellProvisioningRepository(s.db);
   const emitted: string[] = [];
@@ -542,12 +680,26 @@ function provisioningFixture(name: string, virtualDiskMiB = 16) {
 describe("RemoteWorkerCellProvisioningService", () => {
   it("retains volume history and reports unavailable native verification instead of verifying only creation", async () => {
     const s = provisioningFixture("checkpoint-volume-recovery", 64);
-    const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.native });
+    const service = new RemoteWorkerCellProvisioningService({
+      repository: s.repository,
+      assignmentAuthority: activeAuthority,
+      native: s.native,
+    });
     await service.provision(s.input);
-    const volume = volumeExchangeFixture({ schemaVersion: REMOTE_WORKER_CELL_PROVISIONING_EXCHANGE_SCHEMA_VERSION,
-      ...s.key, leaseRevision: 1, plan: s.input.plan, planSha256: remoteWorkerCellProvisioningPlanSha256(s.input.plan), records: s.emitted });
+    const volume = volumeExchangeFixture({
+      schemaVersion: REMOTE_WORKER_CELL_PROVISIONING_EXCHANGE_SCHEMA_VERSION,
+      ...s.key,
+      leaseRevision: 1,
+      plan: s.input.plan,
+      planSha256: remoteWorkerCellProvisioningPlanSha256(s.input.plan),
+      records: s.emitted,
+    });
     for (let index = 0; index < volume.volumeRecords!.length; index++)
-      s.repository.appendVolumeCheckpoint({ ...s.input, expectedSequence: index, recordHex: volume.volumeRecords![index]! });
+      s.repository.appendVolumeCheckpoint({
+        ...s.input,
+        expectedSequence: index,
+        recordHex: volume.volumeRecords![index]!,
+      });
     const result = await service.reconcile(s.key);
     expect(result).toMatchObject({ status: "reconciliation_required", reason: "volume_verification_unavailable" });
     expect(result.snapshot.volumeCheckpoints.map((record) => record.recordHex)).toEqual(volume.volumeRecords);
@@ -556,7 +708,11 @@ describe("RemoteWorkerCellProvisioningService", () => {
   });
   it("commits each native checkpoint before acknowledging it and recovers an exact replay without creating again", async () => {
     const s = provisioningFixture("checkpoint-service");
-    const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.native });
+    const service = new RemoteWorkerCellProvisioningService({
+      repository: s.repository,
+      assignmentAuthority: activeAuthority,
+      native: s.native,
+    });
     expect((await service.provision(s.input)).status).toBe("recorded");
     expect(s.acknowledged).toHaveLength(5);
     expect(s.repo.getCell(s.key)?.executionState).toBe("provisioning");
@@ -565,7 +721,10 @@ describe("RemoteWorkerCellProvisioningService", () => {
     expect(s.native.create).toHaveBeenCalledTimes(1);
     expect(s.native.recover).toHaveBeenCalledTimes(1);
     s.emitted.splice(3);
-    expect(await service.reconcile(s.key)).toMatchObject({ status: "reconciliation_required", reason: "checkpoint_mismatch" });
+    expect(await service.reconcile(s.key)).toMatchObject({
+      status: "reconciliation_required",
+      reason: "checkpoint_mismatch",
+    });
     expect(s.repository.getSnapshot(s.key)?.checkpoints).toHaveLength(5);
   });
 
@@ -576,19 +735,35 @@ describe("RemoteWorkerCellProvisioningService", () => {
       if (input.expectedSequence === 2) throw new Error("fixture storage failure");
       return append(input);
     });
-    const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.native });
+    const service = new RemoteWorkerCellProvisioningService({
+      repository: s.repository,
+      assignmentAuthority: activeAuthority,
+      native: s.native,
+    });
     await expect(service.provision(s.input)).rejects.toBeInstanceOf(RemoteWorkerCellProvisioningInterruptedError);
     expect(s.acknowledged).toHaveLength(2);
     expect(s.emitted).toHaveLength(3);
     expect(s.repository.getSnapshot(s.key)?.checkpoints).toHaveLength(2);
-    expect(await service.provision(s.input)).toMatchObject({ status: "reconciliation_required", reason: "checkpoint_mismatch" });
+    expect(await service.provision(s.input)).toMatchObject({
+      status: "reconciliation_required",
+      reason: "checkpoint_mismatch",
+    });
     expect(s.native.create).toHaveBeenCalledTimes(1);
   });
 
   it("retains prepared intent after authority is withdrawn and never recreates a plan without its native anchor", async () => {
     const s = provisioningFixture("checkpoint-authority");
-    const authority = { assertGenerationActive: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("assignment withdrawn")) };
-    const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: authority, native: s.native });
+    const authority = {
+      assertGenerationActive: vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("assignment withdrawn")),
+    };
+    const service = new RemoteWorkerCellProvisioningService({
+      repository: s.repository,
+      assignmentAuthority: authority,
+      native: s.native,
+    });
     await expect(service.provision(s.input)).rejects.toBeInstanceOf(RemoteWorkerCellProvisioningInterruptedError);
     expect(s.native.create).not.toHaveBeenCalled();
     expect(s.repository.getSnapshot(s.key)?.checkpoints).toHaveLength(0);
@@ -604,45 +779,87 @@ describe("RemoteWorkerCellProvisioningService", () => {
 if (process.env.GOATCITADEL_CELL_PROVISIONING_PROOF) {
   describe("canonical provisioning with the real pinned native process", () => {
     const configuration = JSON.parse(process.env.GOATCITADEL_CELL_PROVISIONING_PROOF) as {
-      output: string; setup: string; guardAddon: string;
+      output: string;
+      setup: string;
+      guardAddon: string;
     };
     async function realFixture(name: string) {
       const s = provisioningFixture(name);
       const parentPath = path.join(configuration.output, `parent-${randomUUID()}`);
-      const setup = spawnSync(configuration.setup, [parentPath], { encoding: "utf8", windowsHide: true,
-        timeout: 10_000, env: { SystemRoot: process.env.SystemRoot } });
-      expect(setup.error).toBeUndefined(); expect(setup.status, setup.stderr).toBe(0);
+      const setup = spawnSync(configuration.setup, [parentPath], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10_000,
+        env: { SystemRoot: process.env.SystemRoot },
+      });
+      expect(setup.error).toBeUndefined();
+      expect(setup.status, setup.stderr).toBe(0);
       const parent = JSON.parse(setup.stdout) as { parentIdentityHex: string; ownerSid: string; controllerSid: string };
-      const input = { ...s.input, plan: { ...s.input.plan, ...parent, cellName: `gc-cell-${randomUUID().replaceAll("-", "")}` } };
+      const input = {
+        ...s.input,
+        plan: { ...s.input.plan, ...parent, cellName: `gc-cell-${randomUUID().replaceAll("-", "")}` },
+      };
       const guard = createRequire(import.meta.url)(configuration.guardAddon) as {
         pinCellProvisioningExecutor(): { executorPath: string; lease: object };
       };
-      const module = await import(pathToFileURL(path.resolve(
-        "../../apps/remote-worker/dist/worker-windows-cell-provisioning.js",
-      )).href) as { createWindowsWorkerCellProvisioning(options: {
-        parentPath: string; wallMs: number; signal: AbortSignal; assertCurrent: () => Promise<void>; imageGuard: typeof guard;
-      }): NativeWorkerCellProvisioningPort };
-      const create = (signal = new AbortController().signal) => module.createWindowsWorkerCellProvisioning({
-        parentPath, wallMs: 10_000, signal, assertCurrent: async () => undefined, imageGuard: guard,
-      });
+      const module = (await import(
+        pathToFileURL(path.resolve("../../apps/remote-worker/dist/worker-windows-cell-provisioning.js")).href
+      )) as {
+        createWindowsWorkerCellProvisioning(options: {
+          parentPath: string;
+          wallMs: number;
+          signal: AbortSignal;
+          assertCurrent: () => Promise<void>;
+          imageGuard: typeof guard;
+        }): NativeWorkerCellProvisioningPort;
+      };
+      const create = (signal = new AbortController().signal) =>
+        module.createWindowsWorkerCellProvisioning({
+          parentPath,
+          wallMs: 10_000,
+          signal,
+          assertCurrent: async () => undefined,
+          imageGuard: guard,
+        });
       const journal = () => fs.readFileSync(path.join(parentPath, `${input.plan.cellName}.provisioning`));
-      const save = () => fs.writeFileSync(path.join(configuration.output, `${name}.json`), JSON.stringify({
-        parentPath, input, snapshot: s.repository.getSnapshot(s.key), journalHex: journal().toString("hex"),
-        platformReady: false, installedService: false, volumeAttached: false,
-      }, null, 2), { flag: "wx" });
+      const save = () =>
+        fs.writeFileSync(
+          path.join(configuration.output, `${name}.json`),
+          JSON.stringify(
+            {
+              parentPath,
+              input,
+              snapshot: s.repository.getSnapshot(s.key),
+              journalHex: journal().toString("hex"),
+              platformReady: false,
+              installedService: false,
+              volumeAttached: false,
+            },
+            null,
+            2,
+          ),
+          { flag: "wx" },
+        );
       return { ...s, input, create, parentPath, journal, save };
     }
     it("commits real native records and verifies them in a fresh recovery process", async () => {
       const s = await realFixture("real-native-complete");
       const driver = s.create();
       const native = { ...driver, create: vi.fn(driver.create) };
-      const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native });
+      const service = new RemoteWorkerCellProvisioningService({
+        repository: s.repository,
+        assignmentAuthority: activeAuthority,
+        native,
+      });
       const completed = await service.provision(s.input);
       expect(completed.status).toBe("recorded");
       expect(completed.snapshot.checkpoints.map((row) => row.recordHex).join("")).toBe(s.journal().toString("hex"));
       expect(s.repo.getCell(s.key)?.executionState).toBe("provisioning");
-      const fresh = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority,
-        native: { ...s.create(), create: native.create } });
+      const fresh = new RemoteWorkerCellProvisioningService({
+        repository: s.repository,
+        assignmentAuthority: activeAuthority,
+        native: { ...s.create(), create: native.create },
+      });
       expect((await fresh.provision(s.input)).status).toBe("recovery_verified");
       expect(native.create).toHaveBeenCalledTimes(1);
       s.save();
@@ -654,13 +871,20 @@ if (process.env.GOATCITADEL_CELL_PROVISIONING_PROOF) {
         if (input.expectedSequence === 2) throw new Error("Fixture canonical commit unavailable");
         return append(input);
       });
-      const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.create() });
+      const service = new RemoteWorkerCellProvisioningService({
+        repository: s.repository,
+        assignmentAuthority: activeAuthority,
+        native: s.create(),
+      });
       await expect(service.provision(s.input)).rejects.toBeInstanceOf(RemoteWorkerCellProvisioningInterruptedError);
       expect(s.repository.getSnapshot(s.key)?.checkpoints).toHaveLength(2);
       expect(s.journal()).toHaveLength(3 * 1024);
       expect(fs.existsSync(path.join(s.parentPath, s.input.plan.cellName, "control", "cell.vhdx"))).toBe(false);
       const before = s.journal();
-      expect(await service.provision(s.input)).toMatchObject({ status: "reconciliation_required", reason: "checkpoint_mismatch" });
+      expect(await service.provision(s.input)).toMatchObject({
+        status: "reconciliation_required",
+        reason: "checkpoint_mismatch",
+      });
       expect(s.journal()).toEqual(before);
       s.save();
     });
@@ -669,15 +893,28 @@ if (process.env.GOATCITADEL_CELL_PROVISIONING_PROOF) {
       const controller = new AbortController();
       const append = s.repository.appendCheckpoint.bind(s.repository);
       vi.spyOn(s.repository, "appendCheckpoint").mockImplementation((input) => {
-        const record = append(input); controller.abort(); return record;
+        const record = append(input);
+        controller.abort();
+        return record;
       });
-      const service = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.create(controller.signal) });
+      const service = new RemoteWorkerCellProvisioningService({
+        repository: s.repository,
+        assignmentAuthority: activeAuthority,
+        native: s.create(controller.signal),
+      });
       await expect(service.provision(s.input)).rejects.toBeInstanceOf(RemoteWorkerCellProvisioningInterruptedError);
       expect(s.repository.getSnapshot(s.key)?.checkpoints).toHaveLength(1);
       expect(s.journal()).toHaveLength(1024);
       expect(fs.existsSync(path.join(s.parentPath, s.input.plan.cellName))).toBe(false);
-      const fresh = new RemoteWorkerCellProvisioningService({ repository: s.repository, assignmentAuthority: activeAuthority, native: s.create() });
-      expect(await fresh.provision(s.input)).toMatchObject({ status: "reconciliation_required", reason: "incomplete_journal" });
+      const fresh = new RemoteWorkerCellProvisioningService({
+        repository: s.repository,
+        assignmentAuthority: activeAuthority,
+        native: s.create(),
+      });
+      expect(await fresh.provision(s.input)).toMatchObject({
+        status: "reconciliation_required",
+        reason: "incomplete_journal",
+      });
       s.save();
     });
   });

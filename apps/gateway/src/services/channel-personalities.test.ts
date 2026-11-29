@@ -10,10 +10,13 @@ import {
 } from "./channel-personalities.js";
 
 const databases: DatabaseClient[] = [];
-afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+afterEach(() => {
+  for (const db of databases.splice(0)) db.close();
+});
 
 function createPersonalityService(initial?: unknown) {
-  const db = createDatabase({ dbPath: ":memory:" }); databases.push(db);
+  const db = createDatabase({ dbPath: ":memory:" });
+  databases.push(db);
   const settings = new SystemSettingsRepository(db);
   if (initial !== undefined) settings.set("personality.catalog.v1", initial);
   return { service: new PersonalityCatalogService(settings as never), settings };
@@ -147,9 +150,13 @@ describe("PersonalityCatalogService", () => {
       systemOverlay: "Be direct.",
       safetyNotes: ["Tone only."],
     });
-    await expect(service.createPersonality({ expectedRevision: (await service.getCatalog()).revision, id: "operator", label: "Duplicate built-in" })).rejects.toThrow(
-      /already exists/,
-    );
+    await expect(
+      service.createPersonality({
+        expectedRevision: (await service.getCatalog()).revision,
+        id: "operator",
+        label: "Duplicate built-in",
+      }),
+    ).rejects.toThrow(/already exists/);
 
     await service.updatePersonality("direct-custom", {
       expectedRevision: (await service.getCatalog()).revision,
