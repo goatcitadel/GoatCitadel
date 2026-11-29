@@ -188,7 +188,8 @@ describe("repairs page model", () => {
         seenCount: 1,
       }),
     );
-    expect(presented.detail).toBe("No Inbox lists it, because the run has no workspace");
+    // The fact also covers a missing run or conflicting workspaces, so the copy names no cause.
+    expect(presented.detail).toBe("No Inbox lists this stopped run");
     expect(presented.link).toEqual({ href: "/work/runs/run-9", label: "Open run" });
   });
 

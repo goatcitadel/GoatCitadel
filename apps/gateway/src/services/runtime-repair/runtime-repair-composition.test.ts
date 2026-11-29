@@ -131,19 +131,33 @@ describe("runtime repair composition", () => {
       letter("dead-1", "run-1"),
       letter("dead-2", "run-2"),
       letter("dead-3", "run-3", "2026-11-28T12:01:00.000Z"),
+      letter("dead-4", "run-4"),
     ]);
     view.durableRuns.getRunsByIds = vi.fn(
-      () => new Map([["run-1", { runId: "run-1", payload: { workspaceId: "one" } } as unknown as DurableRunRecord]]),
+      () =>
+        new Map([
+          ["run-1", { runId: "run-1", payload: { workspaceId: "one" } } as unknown as DurableRunRecord],
+          [
+            "run-4",
+            {
+              runId: "run-4",
+              payload: { workspaceId: "one" },
+              metadata: { workspaceId: "two" },
+            } as unknown as DurableRunRecord,
+          ],
+        ]),
     );
     const listed = await createRuntimeRepairReadPort(view).listDeadLetters(10);
     expect(listed.map((entry) => [entry.deadLetterId, entry.inboxWorkspaceId])).toEqual([
       ["dead-1", "one"],
-      // A run that is gone, or names no workspace, is listed by no Inbox.
+      // A run that is gone is listed by no Inbox.
       ["dead-2", null],
       // A resolved dead letter is left as it is.
       ["dead-3", undefined],
+      // Nor is a run whose payload and metadata name different workspaces (the Inbox's own rule).
+      ["dead-4", null],
     ]);
-    expect(view.durableRuns.getRunsByIds).toHaveBeenCalledWith(["run-1", "run-2"]);
+    expect(view.durableRuns.getRunsByIds).toHaveBeenCalledWith(["run-1", "run-2", "run-4"]);
   });
 
   it("still returns stopped runs when their workspaces cannot be read, just without the Inbox", async () => {

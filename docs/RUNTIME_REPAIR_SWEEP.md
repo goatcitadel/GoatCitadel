@@ -215,7 +215,7 @@ Phase 3 was planned as Tier B proposals created through `GovernedRemediationCoor
 
 So Phase 3 connects the sweep to that existing control instead of adding a parallel one:
 
-- Each `durable.dead-letter` finding records which workspace's Inbox lists the run, by the Inbox's own rule (`runWorkspaceId` from `inbox-projection-model.ts`): `inboxWorkspaceId`, or `inboxListed: false` when the run has no workspace. These are facts, not subject IDs, so they never change a finding's identity, and a failed lookup only drops the link: the finding is still recorded and its detector stays healthy.
+- Each `durable.dead-letter` finding records which workspace's Inbox lists the run, by the Inbox's own rule (`runWorkspaceId` from `inbox-projection-model.ts`): `inboxWorkspaceId`, or `inboxListed: false` when no Inbox lists it (the run is gone, names no workspace, or names two that disagree). These are facts, not subject IDs, so they never change a finding's identity, and a failed lookup only drops the link: the finding is still recorded and its detector stays healthy.
 - On System › Repairs, a stopped-run finding that leaves the next step to the operator (needs a decision, needs you, or could be retried while automatic repairs are off) links "Recover in Inbox" to `/inbox?item=dead_letter:<id>&workspaceId=<workspace>`. A run no Inbox lists says so plainly and links to the run. A run the sweep will retry, or already retried, still opens the run.
 - Approval findings keep their Phase 0 links. `approval.no-inbox` stays Tier C: making such an approval visible would change its linkage, which no approval owner call offers.
 

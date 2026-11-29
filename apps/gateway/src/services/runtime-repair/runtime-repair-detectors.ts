@@ -204,7 +204,8 @@ function detectDeadLetters(observed: RuntimeRepairObservation, settings: Runtime
     if (entry.resolvedAt) return [];
     const transient = classifyTransientFailure(entry.reason, settings.extraTransientMarkers);
     const workspace = entry.inboxWorkspaceId;
-    // The Inbox offers "Recover run" for a stopped run in this workspace; with no workspace, no Inbox lists it.
+    // The Inbox offers "Recover run" for a stopped run in its workspace. `null` means no Inbox lists it: the run is
+    // gone, names no workspace, or names two that disagree.
     const inbox: Record<string, string | boolean> =
       workspace === undefined ? {} : workspace === null ? { inboxListed: false } : { inboxWorkspaceId: workspace };
     return [

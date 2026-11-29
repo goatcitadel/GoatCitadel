@@ -149,9 +149,10 @@ function badgeKindFor(item: RuntimeRepairFinding, automaticOn: boolean): RepairB
 
 export function presentRepairFinding(item: RuntimeRepairFinding, automaticOn = false): PresentedRepairFinding {
   const badgeKind = badgeKindFor(item, automaticOn);
+  // `inboxListed: false` covers a run that is gone, names no workspace, or names two that disagree, so say only that.
   const unlisted =
     item.detectorId === "durable.dead-letter" && item.facts.inboxListed === false && needsOperator(item, badgeKind)
-      ? "no Inbox lists it, because the run has no workspace"
+      ? "no Inbox lists this stopped run"
       : "";
   const detail = [factLine(item), unlisted, item.seenCount > 1 ? `seen ${plural(item.seenCount, "time")}` : ""]
     .filter(Boolean)
