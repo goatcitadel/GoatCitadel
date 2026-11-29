@@ -92,6 +92,10 @@ export function buildUnifiedConfigPayloadFromRuntime(
     ...(runtimeConfig.assistant.browserErrands?.approvalSessionId
       ? { browserErrands: { approvalSessionId: runtimeConfig.assistant.browserErrands.approvalSessionId } }
       : {}),
+    // Kept as written, so a Settings save never drops the operator's repair tuning (the sweep validates it).
+    ...(runtimeConfig.assistant.runtimeRepair !== undefined
+      ? { runtimeRepair: runtimeConfig.assistant.runtimeRepair }
+      : {}),
     auth: {
       mode: runtimeConfig.assistant.auth.mode,
       allowLoopbackBypass: runtimeConfig.assistant.auth.allowLoopbackBypass,

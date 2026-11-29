@@ -3201,18 +3201,26 @@
     {
       "path": "apps/gateway/src/services/runtime-repair/runtime-repair-composition.ts",
       "planStep": "C0",
-      "reason": "Builds the detect-only Runtime Repair Sweep from the route composition port and adapts storage to its read-only and audit ports, so GatewayService only adds two lines.",
-      "evidence": "runtime-repair-composition.test.ts and runtime-repair-sweep.storage.test.ts cover the adapters, throttling and admission. The architecture collector measures 6 accesses and zero host callbacks.",
+      "reason": "Builds the Runtime Repair Sweep from the route composition port: adapts storage to its read-only and audit ports, and wires the automatic-repair gate (flag and deployment profile), settings and the durable owner's dead-letter recovery, so GatewayService only adds two lines.",
+      "evidence": "runtime-repair-composition.test.ts and runtime-repair-sweep.storage.test.ts cover the adapters, the gate, throttling and admission. The architecture collector measures 16 accesses and zero host callbacks.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 6
+      "maxDependencyMemberAccesses": 16
     },
     {
       "path": "apps/gateway/src/services/runtime-repair/runtime-repair-sweep-service.ts",
       "planStep": "C0",
-      "reason": "Owns the detect-only Runtime Repair Sweep: bounded reads of durable-run and approval state, finding transitions in the runtime_repairs audit stream, and rebuild after restart. It never writes to an owner.",
-      "evidence": "runtime-repair-sweep-service.test.ts and runtime-repair-sweep.storage.test.ts cover dedupe, clearing, unreadable sources, audit failures and rebuild. The architecture collector measures 11 accesses and zero host callbacks.",
+      "reason": "Owns the Runtime Repair Sweep: bounded reads of durable-run and approval state, finding transitions and repair state in the runtime_repairs audit stream, settings validation per tick, and rebuild after restart. It never writes to an owner; the recipe runner acts through owner APIs.",
+      "evidence": "runtime-repair-sweep-service.test.ts, runtime-repair-sweep-repairs.test.ts and runtime-repair-sweep.storage.test.ts cover dedupe, clearing, unreadable sources, audit failures, repair state and rebuild. The architecture collector measures 16 accesses and zero host callbacks.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 11
+      "maxDependencyMemberAccesses": 16
+    },
+    {
+      "path": "apps/gateway/src/services/runtime-repair/runtime-repair-recipes.ts",
+      "planStep": "C0",
+      "reason": "Runs the Phase 1 Tier A recipe (recover a temporarily failed dead letter once) through the durable owner's own recovery call: precondition re-read, evidence before action, owner-side verify, per-run budget from the run's history, and the hourly cap.",
+      "evidence": "runtime-repair-recipes.test.ts covers preconditions, drift, double-tick races, evidence-first, verify after a throw, budgets, the hourly pause and rebuild; runtime-repair-sweep.storage.test.ts covers it on real SQLite. The architecture collector measures 18 accesses and zero host callbacks.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 18
     }
   ]
 }

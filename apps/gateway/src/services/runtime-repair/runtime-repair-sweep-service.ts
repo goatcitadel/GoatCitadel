@@ -1,20 +1,25 @@
 /**
- * Runtime Repair Sweep service (Phase 0: detect-only).
+ * Runtime Repair Sweep service.
  *
  * Each tick reads a bounded slice of durable-run and approval state, runs the
- * pure detectors, and records only finding transitions (observed, cleared) in
- * the `runtime_repairs` audit stream. It never writes to any owner and never
- * acts on a finding. Open findings are rebuilt from the audit stream on the
- * first tick after a restart. See docs/RUNTIME_REPAIR_SWEEP.md.
+ * pure detectors, and records finding transitions (observed, cleared) in the
+ * `runtime_repairs` audit stream. When automatic repairs are allowed, the recipe
+ * runner then acts on eligible findings through the owners' own APIs (Phase 1:
+ * one recipe, see runtime-repair-recipes.ts). The sweep itself never writes to
+ * an owner. Open findings and their repair state are rebuilt from the audit
+ * stream on the first tick after a restart. See docs/RUNTIME_REPAIR_SWEEP.md.
  */
 import {
   RUNTIME_REPAIR_DETECTOR_IDS,
+  RUNTIME_REPAIR_RECIPE_IDS,
   type ApprovalRequest,
   type DurableDeadLetterRecord,
   type DurableRunRecord,
   type RuntimeRepairDetectorId,
   type RuntimeRepairDetectorStatus,
+  type RuntimeRepairAttempt,
   type RuntimeRepairFinding,
+  type RuntimeRepairFindingState,
   type RuntimeRepairSweepSnapshot,
 } from "@goatcitadel/contracts";
 import {
@@ -23,6 +28,12 @@ import {
   type RuntimeRepairFindingCandidate,
   type RuntimeRepairObservation,
 } from "./runtime-repair-detectors.js";
+import {
+  RUNTIME_REPAIR_AUDIT_SCHEMA_VERSION,
+  RuntimeRepairRecipeRunner,
+  type RuntimeRepairActionPort,
+} from "./runtime-repair-recipes.js";
+import { resolveRuntimeRepairSettings, type ResolvedRuntimeRepairSettings } from "./runtime-repair-settings.js";
 
 export const RUNTIME_REPAIR_READ_LIMITS = {
   waitingRuns: 500,
@@ -35,7 +46,7 @@ export const RUNTIME_REPAIR_READ_LIMITS = {
   recentlyCleared: 50,
 } as const;
 
-const AUDIT_SCHEMA_VERSION = 1;
+const AUDIT_SCHEMA_VERSION = RUNTIME_REPAIR_AUDIT_SCHEMA_VERSION;
 const APPROVAL_WAIT_WORKFLOW_KEY = "approval.wait";
 
 /** Narrow read-only view of the owners the sweep inspects. */
@@ -66,6 +77,10 @@ export interface RuntimeRepairSweepServiceOptions {
   now?: () => number;
   newId: () => string;
   onError?: (message: string, error: unknown) => void;
+  /** Reads `assistant.runtimeRepair` as configured; validated on every tick. */
+  readSettings?: () => unknown;
+  /** Owner calls for automatic repairs. Without it the sweep stays detect-only. */
+  actions?: RuntimeRepairActionPort;
 }
 
 type SourceKey = keyof Omit<RuntimeRepairObservation, "nowMs">;
@@ -127,6 +142,31 @@ function findingFromObservedEvent(record: Record<string, unknown>): RuntimeRepai
   };
 }
 
+const REPAIR_OUTCOMES: readonly RuntimeRepairAttempt["outcome"][] = ["succeeded", "failed", "not_eligible"];
+const REPAIRED_STATES: readonly RuntimeRepairFindingState[] = ["repaired", "manual_required"];
+
+/** Reads a repair result back from an untrusted audit record. */
+function repairFromFinishedEvent(
+  record: Record<string, unknown>,
+): { fingerprint: string; state: RuntimeRepairFindingState; repair: RuntimeRepairAttempt } | undefined {
+  if (record.event !== "repair_finished" || record.schemaVersion !== AUDIT_SCHEMA_VERSION) return undefined;
+  const { fingerprint, recipeId, outcome, state, detail, finishedAt } = record;
+  if (!isString(fingerprint) || !isString(detail) || !isString(finishedAt)) return undefined;
+  if (!(RUNTIME_REPAIR_RECIPE_IDS as readonly unknown[]).includes(recipeId)) return undefined;
+  if (!(REPAIR_OUTCOMES as readonly unknown[]).includes(outcome)) return undefined;
+  if (!(REPAIRED_STATES as readonly unknown[]).includes(state)) return undefined;
+  return {
+    fingerprint,
+    state: state as RuntimeRepairFindingState,
+    repair: {
+      recipeId: recipeId as RuntimeRepairAttempt["recipeId"],
+      outcome: outcome as RuntimeRepairAttempt["outcome"],
+      at: finishedAt,
+      detail,
+    },
+  };
+}
+
 export class RuntimeRepairSweepService {
   private readonly now: () => number;
   private readonly open = new Map<string, RuntimeRepairFinding>();
@@ -137,16 +177,28 @@ export class RuntimeRepairSweepService {
   private rebuilt = false;
   private ticking = false;
   private lastTickAt: string | undefined;
+  private readonly recipes: RuntimeRepairRecipeRunner | undefined;
+  private resolvedSettings: ResolvedRuntimeRepairSettings = resolveRuntimeRepairSettings(undefined);
 
   public constructor(private readonly options: RuntimeRepairSweepServiceOptions) {
     this.now = options.now ?? Date.now;
+    this.recipes = options.actions
+      ? new RuntimeRepairRecipeRunner({
+          actions: options.actions,
+          audit: options.audit,
+          now: this.now,
+          onError: options.onError,
+        })
+      : undefined;
   }
 
-  /** Runs one detect-only pass. Overlapping calls return immediately. Never throws. */
+  /** Runs one pass: detect, then repair what is allowed. Overlapping calls return immediately. Never throws. */
   public async runTick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      this.resolvedSettings = resolveRuntimeRepairSettings(this.options.readSettings?.());
+      const { settings } = this.resolvedSettings;
       if (!this.rebuilt) await this.rebuildFromAudit();
       const nowMs = this.now();
       const nowIso = new Date(nowMs).toISOString();
@@ -156,8 +208,11 @@ export class RuntimeRepairSweepService {
         ...Object.entries(sources).map(([key, result]) => [key, result.value]),
       ]) as unknown as RuntimeRepairObservation;
       const { healthy, complete } = this.recordDetectorStatus(sources, nowIso);
-      const candidates = detectRuntimeRepairFindings(observation).filter((item) => healthy.has(item.detectorId));
+      const candidates = detectRuntimeRepairFindings(observation, settings).filter((item) =>
+        healthy.has(item.detectorId),
+      );
       await this.applyCandidates(candidates, complete, nowIso);
+      await this.runRecipes();
       this.lastTickAt = nowIso;
     } catch (error) {
       this.options.onError?.("runtime repair sweep tick failed", error);
@@ -169,10 +224,22 @@ export class RuntimeRepairSweepService {
   public snapshot(): RuntimeRepairSweepSnapshot {
     const newestFirst = (a: RuntimeRepairFinding, b: RuntimeRepairFinding) =>
       b.firstSeenAt.localeCompare(a.firstSeenAt);
+    const { settings, problems } = this.resolvedSettings;
+    const automatic = this.recipes?.status(settings) ?? {
+      enabled: false,
+      blockedBy: "flag_off" as const,
+      attemptsLastHour: 0,
+      maxPerHour: settings.automaticRecovery.maxPerHour,
+      maxPerRun: settings.automaticRecovery.maxPerRun,
+      maxAgeHours: settings.automaticRecovery.maxAgeHours,
+      workflows: [...settings.automaticRecovery.workflows],
+    };
     return {
-      mode: "detect_only",
+      mode: automatic.enabled ? "automatic" : "detect_only",
       ready: this.lastTickAt !== undefined,
       ...(this.lastTickAt ? { lastTickAt: this.lastTickAt } : {}),
+      automatic,
+      settingsProblems: [...problems],
       detectors: [...this.detectorStatus.values()].map((status) => ({ ...status })),
       open: [...this.open.values()].map((finding) => ({ ...finding })).sort(newestFirst),
       recentlyCleared: this.recentlyCleared.map((finding) => ({ ...finding })),
@@ -188,16 +255,37 @@ export class RuntimeRepairSweepService {
       this.options.onError?.("runtime repair sweep could not read its audit history", error);
       throw error;
     }
-    for (const record of records) {
-      if (!isPlainRecord(record)) continue;
+    const valid = records.filter(isPlainRecord);
+    for (const record of valid) {
       const observed = findingFromObservedEvent(record);
       if (observed) {
         this.open.set(observed.fingerprint, observed);
-      } else if (record.event === "finding_cleared" && isString(record.fingerprint)) {
+        continue;
+      }
+      if (record.event === "finding_cleared" && isString(record.fingerprint)) {
         this.open.delete(record.fingerprint);
+        continue;
+      }
+      const finished = repairFromFinishedEvent(record);
+      const finding = finished ? this.open.get(finished.fingerprint) : undefined;
+      // A start with no finish leaves the finding observed: the recipe re-checks the owner before acting again.
+      if (finished && finding && finding.findingId === record.findingId) {
+        this.open.set(finished.fingerprint, { ...finding, state: finished.state, repair: finished.repair });
       }
     }
+    this.recipes?.rebuild(valid, { windowFull: records.length >= RUNTIME_REPAIR_READ_LIMITS.auditRebuild });
     this.rebuilt = true;
+  }
+
+  /** Runs the recipes over open findings, oldest first, and records the state each one leaves. */
+  private async runRecipes(): Promise<void> {
+    if (!this.recipes) return;
+    const oldestFirst = [...this.open.values()].sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt));
+    const updates = await this.recipes.run(oldestFirst, this.resolvedSettings.settings);
+    for (const [fingerprint, update] of updates) {
+      const finding = this.open.get(fingerprint);
+      if (finding) this.open.set(fingerprint, { ...finding, state: update.state, repair: update.repair });
+    }
   }
 
   private async readSources(
@@ -295,9 +383,15 @@ export class RuntimeRepairSweepService {
       seen.add(item.fingerprint);
       const existing = this.open.get(item.fingerprint);
       if (existing) {
+        // A repaired run's dead letter is resolved, so seeing it again means the run failed again (storage keeps
+        // one dead-letter row per run and reuses its id). Decide afresh; the run's recovery count stops a loop.
+        const recurred = existing.state === "repaired";
         this.open.set(item.fingerprint, {
           ...existing,
+          ...(recurred ? { state: "observed" as const, repair: undefined } : {}),
+          detectorVersion: item.detectorVersion,
           summary: item.summary,
+          proposedTier: item.proposedTier,
           facts: item.facts,
           lastSeenAt: nowIso,
           seenCount: existing.seenCount + 1,

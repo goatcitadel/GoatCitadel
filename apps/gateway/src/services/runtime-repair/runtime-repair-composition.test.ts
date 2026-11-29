@@ -3,6 +3,7 @@ import { NotFoundError, RUNTIME_REPAIR_AUDIT_STREAM } from "@goatcitadel/contrac
 import {
   RUNTIME_REPAIR_SWEEP_BOOT_DELAY_MS,
   RUNTIME_REPAIR_SWEEP_INTERVAL_MS,
+  createRuntimeRepairActionPort,
   createRuntimeRepairAuditPort,
   createRuntimeRepairReadPort,
   createRuntimeRepairsRuntime,
@@ -16,6 +17,15 @@ function storage(overrides: Partial<RuntimeRepairStorageView["approvals"]> = {})
       getRunsByIds: vi.fn(() => new Map()),
       listDeadLetters: vi.fn(() => []),
       listRuns: vi.fn(() => []),
+      getRun: vi.fn(() => {
+        throw new NotFoundError({ entity: "Durable run", id: "run-1" });
+      }),
+      getDeadLetterById: vi.fn(() => {
+        throw new NotFoundError({ entity: "Durable dead letter", id: "dead-1" });
+      }),
+    },
+    durableRunEvents: {
+      countByRunAndType: vi.fn(() => 2),
     },
     approvals: {
       get: vi.fn(() => {
@@ -31,6 +41,65 @@ function storage(overrides: Partial<RuntimeRepairStorageView["approvals"]> = {})
     },
   };
 }
+
+describe("runtime repair action port", () => {
+  const recoverDeadLetter = vi.fn(async () => ({}) as never);
+
+  it("keeps a hardened installation detect-only whatever the flag says", async () => {
+    const isFeatureEnabled = vi.fn(async () => true);
+    const actions = createRuntimeRepairActionPort({
+      storage: storage(),
+      isFeatureEnabled,
+      deploymentProfile: () => "remote_hardened",
+      recoverDeadLetter,
+    });
+    await expect(actions.automaticRepairGate()).resolves.toEqual({ allowed: false, blockedBy: "remote_hardened" });
+    expect(isFeatureEnabled).not.toHaveBeenCalled();
+  });
+
+  it("follows the flag on other profiles, reading it on every call", async () => {
+    let enabled = false;
+    const actions = createRuntimeRepairActionPort({
+      storage: storage(),
+      isFeatureEnabled: async (flag) => flag === "runtimeRepairSweepV1Enabled" && enabled,
+      deploymentProfile: () => "trusted_local",
+      recoverDeadLetter,
+    });
+    await expect(actions.automaticRepairGate()).resolves.toEqual({ allowed: false, blockedBy: "flag_off" });
+    enabled = true;
+    await expect(actions.automaticRepairGate()).resolves.toEqual({ allowed: true });
+  });
+
+  it("reads missing records as null, counts the run's whole recovery history, and recovers through the owner", async () => {
+    const view = storage();
+    const actions = createRuntimeRepairActionPort({
+      storage: view,
+      isFeatureEnabled: async () => true,
+      deploymentProfile: () => "local_dev",
+      recoverDeadLetter,
+    });
+    await expect(actions.getRun("run-1")).resolves.toBeNull();
+    await expect(actions.getDeadLetter("dead-1")).resolves.toBeNull();
+    await expect(actions.countDeadLetterRecoveries("run-1")).resolves.toBe(2);
+    expect(view.durableRunEvents.countByRunAndType).toHaveBeenCalledWith("run-1", "dead_letter_recovered");
+    await actions.recoverDeadLetter("dead-1", "system:repair-sweep", 4);
+    expect(recoverDeadLetter).toHaveBeenCalledWith("dead-1", "system:repair-sweep", 4);
+  });
+
+  it("passes other read failures through", async () => {
+    const view = storage();
+    view.durableRuns.getRun = vi.fn(() => {
+      throw new Error("database unavailable");
+    });
+    const actions = createRuntimeRepairActionPort({
+      storage: view,
+      isFeatureEnabled: async () => true,
+      deploymentProfile: () => "local_dev",
+      recoverDeadLetter,
+    });
+    await expect(actions.getRun("run-1")).rejects.toThrow("database unavailable");
+  });
+});
 
 describe("runtime repair composition", () => {
   it("reports a missing approval as null", async () => {

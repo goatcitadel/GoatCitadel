@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ApprovalRequest, DurableDeadLetterRecord, DurableRunRecord } from "@goatcitadel/contracts";
 import {
-  RUNTIME_REPAIR_THRESHOLDS,
+  RUNTIME_REPAIR_REASON_CHARACTERS,
   classifyTransientFailure,
   detectRuntimeRepairFindings,
   runtimeRepairFingerprint,
   type RuntimeRepairObservation,
 } from "./runtime-repair-detectors.js";
+import { RUNTIME_REPAIR_DEFAULT_SETTINGS, resolveRuntimeRepairSettings } from "./runtime-repair-settings.js";
 
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -98,13 +99,14 @@ describe("runtime repair detectors", () => {
       expect(findings[0]).toMatchObject({
         detectorId: "approval.resolved-wait-not-woken",
         subject: { runId: "run-1", approvalId: "approval-1", workspaceId: "workspace-1" },
-        proposedTier: "automatic",
+        // Only the approval owner may wake it, so the sweep reports it.
+        proposedTier: "report",
         facts: { approvalStatus: "approved", minutesSinceResolved: 5 },
       });
     });
 
     it("waits out the grace period so a normal wake is not flagged", () => {
-      const resolvedAt = new Date(NOW - RUNTIME_REPAIR_THRESHOLDS.resolvedWaitGraceMs + 1_000).toISOString();
+      const resolvedAt = new Date(NOW - RUNTIME_REPAIR_DEFAULT_SETTINGS.resolvedWaitGraceMs + 1_000).toISOString();
       expect(
         ids(
           observation({
@@ -142,7 +144,7 @@ describe("runtime repair detectors", () => {
       expect(findings[0]).toMatchObject({
         detectorId: "approval.wait-orphaned",
         subject: { runId: "run-1", approvalId: "approval-gone" },
-        proposedTier: "automatic",
+        proposedTier: "report",
       });
     });
 
@@ -244,7 +246,7 @@ describe("runtime repair detectors", () => {
       );
       const reason = String(finding?.facts.reason);
       expect(reason).not.toContain(secret);
-      expect(reason.length).toBeLessThanOrEqual(RUNTIME_REPAIR_THRESHOLDS.reasonCharacters);
+      expect(reason.length).toBeLessThanOrEqual(RUNTIME_REPAIR_REASON_CHARACTERS);
     });
   });
 
@@ -300,5 +302,33 @@ describe("runtime repair detectors", () => {
     ["build 5031 failed", false],
   ])("classifies %j as transient=%s", (reason, transient) => {
     expect(classifyTransientFailure(reason)).toBe(transient);
+  });
+
+  it("matches extra temporary-failure markers from settings as plain text", () => {
+    expect(classifyTransientFailure("Upstream said: try again shortly", ["try again shortly"])).toBe(true);
+    // A marker is text, not a pattern.
+    expect(classifyTransientFailure("anything at all", [".*"])).toBe(false);
+  });
+
+  it("uses the grace periods from settings", () => {
+    const { settings } = resolveRuntimeRepairSettings({ resolvedWaitGraceMinutes: 10 });
+    const observed = observation({
+      approvalWaits: [
+        { run: run(), approvalId: "approval-1", approval: approval({ status: "approved", resolvedAt: minutesAgo(5) }) },
+      ],
+    });
+    expect(detectRuntimeRepairFindings(observed, settings)).toEqual([]);
+    expect(detectRuntimeRepairFindings(observed).map((finding) => finding.detectorId)).toEqual([
+      "approval.resolved-wait-not-woken",
+    ]);
+  });
+
+  it("marks a dead letter temporary when an extra marker from settings matches", () => {
+    const { settings } = resolveRuntimeRepairSettings({ extraTransientMarkers: ["Model Is Warming Up"] });
+    const findings = detectRuntimeRepairFindings(
+      observation({ deadLetters: [deadLetter({ reason: "retry_exhausted: model is warming up" })] }),
+      settings,
+    );
+    expect(findings[0]).toMatchObject({ proposedTier: "automatic", facts: { transient: true } });
   });
 });

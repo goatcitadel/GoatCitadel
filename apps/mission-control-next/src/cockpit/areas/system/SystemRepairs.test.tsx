@@ -9,6 +9,13 @@ import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { SystemRepairs } from "./SystemRepairs";
 
 vi.mock("@goatcitadel/mission-control-shared/api/runtime-repairs", () => ({ fetchRuntimeRepairs: vi.fn() }));
+const settingsApi = vi.hoisted(() => ({ fetchSettings: vi.fn() }));
+vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
+  fetchSettings: settingsApi.fetchSettings,
+  patchSettings: vi.fn(),
+  fetchChangePlan: vi.fn(),
+  isApiRequestError: () => false,
+}));
 const preferences = { activeWorkspaceId: "one", activeCitadelId: "personal", showTechnicalDetails: false };
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => preferences }));
 
@@ -18,9 +25,18 @@ const detectors: RuntimeRepairSweepSnapshot["detectors"] = [
   { detectorId: "durable.dead-letter", lastRunAt: checked, truncated: true },
 ];
 const withFindings: RuntimeRepairSweepSnapshot = {
-  mode: "detect_only",
+  mode: "automatic",
   ready: true,
   lastTickAt: checked,
+  automatic: {
+    enabled: true,
+    attemptsLastHour: 1,
+    maxPerHour: 5,
+    maxPerRun: 1,
+    maxAgeHours: 24,
+    workflows: ["chat.turn.execute", "memory.maintenance", "curator.tick"],
+  },
+  settingsProblems: [],
   detectors,
   open: [
     {
@@ -30,7 +46,7 @@ const withFindings: RuntimeRepairSweepSnapshot = {
       fingerprint: "fp-1",
       subject: { runId: "run-1", approvalId: "approval-1" },
       summary: "An approval was answered, but the run waiting on it never continued.",
-      proposedTier: "automatic",
+      proposedTier: "report",
       facts: { minutesSinceResolved: 12 },
       state: "observed",
       firstSeenAt: "2026-11-27T11:50:00.000Z",
@@ -51,6 +67,26 @@ const withFindings: RuntimeRepairSweepSnapshot = {
       lastSeenAt: checked,
       seenCount: 1,
     },
+    {
+      findingId: "f-3",
+      detectorId: "durable.dead-letter",
+      detectorVersion: 2,
+      fingerprint: "fp-3",
+      subject: { runId: "run-3", deadLetterId: "dead-3" },
+      summary: "A run stopped for good after a temporary failure. Retrying it once would likely work.",
+      proposedTier: "automatic",
+      facts: { transient: true, reason: "HTTP 429" },
+      state: "repaired",
+      firstSeenAt: "2026-11-27T11:10:00.000Z",
+      lastSeenAt: checked,
+      seenCount: 1,
+      repair: {
+        recipeId: "durable.dead-letter.recover-once",
+        outcome: "succeeded",
+        at: checked,
+        detail: "Retried once automatically. The run is queued to run again.",
+      },
+    },
   ],
   recentlyCleared: [],
 };
@@ -59,6 +95,7 @@ let root: Root, container: HTMLDivElement, client: QueryClient;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  settingsApi.fetchSettings.mockResolvedValue({ revision: 2, features: { runtimeRepairSweepV1Enabled: true } });
   preferences.showTechnicalDetails = false;
   container = document.createElement("div");
   document.body.append(container);
@@ -85,16 +122,27 @@ async function open() {
 }
 const links = () =>
   [...container.querySelectorAll<HTMLAnchorElement>("a")].map((a) => [a.textContent?.trim(), a.getAttribute("href")]);
-const buttons = () => [...container.querySelectorAll("button")].map((button) => button.textContent?.trim());
+const buttons = () =>
+  [...container.querySelectorAll("button:not([role=switch])")].map((button) => button.textContent?.trim());
 
-it("lists open findings in plain words, links each to the thing it names, and offers nothing that changes them", async () => {
+it("lists open findings in plain words, links each to the thing it names, and offers only the governed switch", async () => {
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue(withFindings);
   await open();
-  await vi.waitFor(() => expect(container.textContent).toContain("2 things look stuck as of the last check."));
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain(
+      "2 things look stuck as of the last check. 1 thing was fixed automatically and clears on the next check.",
+    ),
+  );
   expect(container.querySelector("h1")?.textContent).toBe("Repairs");
-  expect(container.textContent).toContain("This first version only watches: it hasn't changed anything.");
-  expect(container.textContent).toContain("Can be fixed automatically later");
+  expect(container.textContent).toContain("Stuck work GoatCitadel noticed, and what it fixed by itself.");
+  expect(container.textContent).toContain(
+    "Now: On. A run that stopped after a temporary failure is retried once, at most 5 repairs an hour.",
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
+  expect(container.querySelector("#automatic-repairs [role=switch]")?.getAttribute("aria-checked")).toBe("true");
   expect(container.textContent).toContain("Needs you");
+  expect(container.textContent).toContain("Fixed automatically");
+  expect(container.textContent).toContain("Retried once automatically. The run is queued to run again.");
   expect(container.textContent).toContain("Answered 12 min ago · seen 3 times");
   expect(links()).toEqual(
     expect.arrayContaining([
@@ -102,7 +150,8 @@ it("lists open findings in plain words, links each to the thing it names, and of
       ["Review approval", "/inbox?approvalId=approval-2&shell=cockpit"],
     ]),
   );
-  expect(buttons()).toEqual(["Refresh repairs"]);
+  // Nothing here changes a run or approval: only the refresh and the switch's governed save.
+  expect(buttons()).toEqual(["Refresh repairs", "Save setting"]);
   expect(container.textContent).not.toContain("approval.no-inbox");
   expect(container.textContent).toContain("Only the newest ones were checked");
 });
@@ -112,7 +161,9 @@ it("shows raw ids only in technical details when the operator turned them on", a
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue(withFindings);
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Technical details"));
-  expect(container.querySelector("details")?.textContent).toContain("approval.resolved-wait-not-woken");
+  expect(container.querySelector('ul[aria-label="Open problems"] details')?.textContent).toContain(
+    "approval.resolved-wait-not-woken",
+  );
 });
 
 it("says the first check hasn't run, rather than that nothing is stuck", async () => {
@@ -130,6 +181,35 @@ it("says nothing looks stuck once every check ran, and still lists the checks", 
   expect(container.textContent).not.toContain("Open run");
 });
 
+it("keeps an automatic repair listed after its finding clears and nothing else is open", async () => {
+  const repaired = withFindings.open.find((item) => item.findingId === "f-3")!;
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    open: [],
+    recentlyCleared: [{ ...repaired, state: "cleared", clearedAt: checked }],
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  expect(container.querySelector('ul[aria-label="Cleared problems"]')?.textContent).toContain(
+    "Retried once automatically. The run is queued to run again.",
+  );
+  expect(container.textContent).toContain("Fixed automatically");
+  const metrics = Object.fromEntries(
+    [...container.querySelectorAll('dl[aria-label="Repairs"] dt')].map((term) => [
+      term.textContent,
+      term.nextElementSibling?.textContent,
+    ]),
+  );
+  expect(metrics).toMatchObject({ Open: "0", "Cleared since GoatCitadel started": "1", "Fixed automatically": "1" });
+});
+
+it("shows no repair counts when nothing is open and nothing cleared", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, open: [], recentlyCleared: [] });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  expect(container.querySelector('dl[aria-label="Repairs"]')).toBeNull();
+});
+
 it("names a check that couldn't run instead of calling the page clear", async () => {
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
     ...withFindings,
@@ -141,6 +221,24 @@ it("names a check that couldn't run instead of calling the page clear", async ()
   expect(container.textContent).toContain("Couldn't check this time");
   expect(container.textContent).not.toContain("Nothing looks stuck");
   expect(container.textContent).not.toContain("boom");
+});
+
+it("says when automatic repairs are off, and flags invalid repair settings without showing them by default", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    mode: "detect_only",
+    automatic: { ...withFindings.automatic, enabled: false, blockedBy: "flag_off" },
+    settingsProblems: ["automaticRecovery.maxPerHour must be a whole number from 1 to 20; using 5."],
+    open: [],
+  });
+  await open();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Now: Off. GoatCitadel only watches and lists what looks stuck."),
+  );
+  expect(container.textContent).toContain(
+    "Some repair settings in the config file are invalid, so their defaults are in use.",
+  );
+  expect(container.textContent).not.toContain("maxPerHour");
 });
 
 it("shows a failed load as an error with a way to try again", async () => {

@@ -79,6 +79,16 @@ function fixture(owner: SettingsApprovalOwner): ChangePlanRecord {
       },
       target: { ...base.target, resourceId: "feature:chatThinkingStreamV1Enabled" },
     };
+  if (owner === "automatic-repairs")
+    return {
+      ...base,
+      origin: { surface: "settings", workspaceId: "default" },
+      request: {
+        kind: "runtime_configuration",
+        change: { operation: "feature_flag", flag: "runtimeRepairSweepV1Enabled", enabled: true },
+      },
+      target: { ...base.target, resourceId: "feature:runtimeRepairSweepV1Enabled" },
+    };
   if (owner === "feature-switch")
     return {
       ...base,
@@ -132,6 +142,7 @@ const owners: SettingsApprovalOwner[] = [
   "claude-cli-tool-bridge",
   "claude-cli-warm-continuation",
   "chat-thinking-stream",
+  "automatic-repairs",
   "feature-switch",
   "public-web-address",
   "browser-errand-approvals",
@@ -196,6 +207,13 @@ describe("native Settings exact approval owner binding", () => {
     const warm = fixture("claude-cli-warm-continuation");
     expect(settingsApprovalOwnerBinding(bridge, "claude-cli-warm-continuation", "workspace-a")).toBeNull();
     expect(settingsApprovalOwnerBinding(warm, "claude-cli-tool-bridge", "workspace-a")).toBeNull();
+  });
+  it("keeps the automatic repairs flag apart from the other Settings flags", () => {
+    const repairs = fixture("automatic-repairs");
+    expect(settingsApprovalOwnerBinding(repairs, "chat-thinking-stream", "workspace-a")).toBeNull();
+    expect(
+      settingsApprovalOwnerBinding(fixture("chat-thinking-stream"), "automatic-repairs", "workspace-a"),
+    ).toBeNull();
   });
   it("keeps the model reasoning flag apart from the other Settings flags", () => {
     const thinking = fixture("chat-thinking-stream");

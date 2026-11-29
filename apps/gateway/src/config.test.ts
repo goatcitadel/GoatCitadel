@@ -268,6 +268,59 @@ describe("loadGatewayConfig", () => {
     });
   });
 
+  describe("runtime repair settings", () => {
+    async function loadWithRuntimeRepair(runtimeRepair: unknown) {
+      const { rootDir, configDir } = await createConfigFixture();
+      const assistantPath = path.join(configDir, "assistant.config.json");
+      const assistantConfig = JSON.parse(await readFile(assistantPath, "utf8")) as Record<string, unknown>;
+      await writeJson(assistantPath, { ...assistantConfig, runtimeRepair });
+      return await loadGatewayConfig(rootDir);
+    }
+
+    it("keeps the automatic repairs flag off by default and the section absent", async () => {
+      const { rootDir } = await createConfigFixture();
+      const config = await loadGatewayConfig(rootDir);
+      expect(config.assistant.features.runtimeRepairSweepV1Enabled).not.toBe(true);
+      expect(Object.hasOwn(config.assistant, "runtimeRepair")).toBe(false);
+    });
+
+    it("passes the section through as written, for the sweep to validate", async () => {
+      const section = { resolvedWaitGraceMinutes: 0, automaticRecovery: { maxPerHour: "lots" } };
+      const config = await loadWithRuntimeRepair(section);
+      expect(config.assistant.runtimeRepair).toEqual(section);
+    });
+
+    it("keeps the section when the configuration is saved again", async () => {
+      const section = { resolvedWaitGraceMinutes: 5, automaticRecovery: { maxPerHour: 2 } };
+      const config = await loadWithRuntimeRepair(section);
+      const saved = buildUnifiedConfigPayloadFromRuntime(
+        config,
+        {} as never,
+        {} as never,
+        { jobs: [] },
+        (fullPath) => fullPath,
+      ).assistant as Record<string, unknown>;
+      expect(saved.runtimeRepair).toEqual(section);
+      const { rootDir } = await createConfigFixture();
+      const unset = buildUnifiedConfigPayloadFromRuntime(
+        await loadGatewayConfig(rootDir),
+        {} as never,
+        {} as never,
+        { jobs: [] },
+        (fullPath) => fullPath,
+      ).assistant as Record<string, unknown>;
+      expect(Object.hasOwn(unset, "runtimeRepair")).toBe(false);
+    });
+
+    it.each([[["not", "an", "object"]], [null], ["text"]])(
+      "keeps an invalid section %j for the sweep to report, instead of failing to load",
+      async (section) => {
+        const config = await loadWithRuntimeRepair(section);
+        expect(config.assistant.runtimeRepair).toEqual(section);
+      },
+    );
+  });
+
   describe("public web address", () => {
     async function loadWithAddress(publicWebAddress: unknown) {
       const { rootDir, configDir } = await createConfigFixture();

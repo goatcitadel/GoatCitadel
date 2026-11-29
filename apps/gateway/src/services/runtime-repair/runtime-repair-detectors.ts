@@ -1,10 +1,11 @@
 /**
- * Runtime Repair Sweep detectors (Phase 0: detect-only).
+ * Runtime Repair Sweep detectors.
  *
  * Every detector is a pure function over an observation that the sweep service
  * has already read through bounded owner queries. Detectors never read storage,
  * never act, and never copy payloads: a finding carries typed subject IDs and a
- * few small, secret-free facts. See docs/RUNTIME_REPAIR_SWEEP.md.
+ * few small, secret-free facts. Thresholds come from the validated settings
+ * (runtime-repair-settings.ts). See docs/RUNTIME_REPAIR_SWEEP.md.
  */
 import {
   redactSecretText,
@@ -15,20 +16,13 @@ import {
   type RuntimeRepairProposedTier,
   type RuntimeRepairSubject,
 } from "@goatcitadel/contracts";
+import { RUNTIME_REPAIR_DEFAULT_SETTINGS, type RuntimeRepairSettings } from "./runtime-repair-settings.js";
 
-export const RUNTIME_REPAIR_DETECTOR_VERSION = 1;
+/** 2: approval waits became report-only, and thresholds come from settings. */
+export const RUNTIME_REPAIR_DETECTOR_VERSION = 2;
 
-export const RUNTIME_REPAIR_THRESHOLDS = {
-  /** A resolved approval normally wakes its wait run within seconds. */
-  resolvedWaitGraceMs: 2 * 60_000,
-  /** A wait run is created just before its approval row is linked; give that time to finish. */
-  orphanedWaitGraceMs: 2 * 60_000,
-  /** Approval linkage can be merged shortly after creation. */
-  noInboxGraceMs: 60_000,
-  /** The approval expiry owner reconciles about every second. */
-  expiryLagMs: 60_000,
-  reasonCharacters: 200,
-} as const;
+/** Longest failure reason a finding keeps, after redaction. */
+export const RUNTIME_REPAIR_REASON_CHARACTERS = 200;
 
 export interface RuntimeRepairApprovalWait {
   run: DurableRunRecord;
@@ -69,9 +63,14 @@ export function runtimeRepairFingerprint(detectorId: RuntimeRepairDetectorId, su
 const TRANSIENT_FAILURE_PATTERN =
   /\b(?:429|too many requests|rate[ -]?limit(?:ed)?|timed? ?out|timeout|etimedout|econnreset|econnrefused|eai_again|socket hang up|50[234]|bad gateway|service unavailable|gateway timeout|overloaded|temporarily unavailable)\b/i;
 
-/** True when a failure reason names a cause that usually clears on its own. */
-export function classifyTransientFailure(reason: string): boolean {
-  return TRANSIENT_FAILURE_PATTERN.test(reason);
+/**
+ * True when a failure reason names a cause that usually clears on its own. `extraMarkers` (already lower-case) come
+ * from settings and are matched as plain text, never as patterns.
+ */
+export function classifyTransientFailure(reason: string, extraMarkers: readonly string[] = []): boolean {
+  if (TRANSIENT_FAILURE_PATTERN.test(reason)) return true;
+  const lower = reason.toLowerCase();
+  return extraMarkers.some((marker) => lower.includes(marker));
 }
 
 const RECLAIM_EXHAUSTED_PATTERN = /^The run was restarted (\d+) times after its worker stopped/;
@@ -107,7 +106,7 @@ const wholeMinutes = (ms: number) => Math.floor(ms / 60_000);
 
 function boundedReason(reason: string): string {
   const redacted = redactSecretText(reason).value.replace(/\s+/g, " ").trim();
-  const limit = RUNTIME_REPAIR_THRESHOLDS.reasonCharacters;
+  const limit = RUNTIME_REPAIR_REASON_CHARACTERS;
   return redacted.length <= limit ? redacted : `${redacted.slice(0, limit - 1)}…`;
 }
 
@@ -115,25 +114,26 @@ function workspaceOf(approval: ApprovalRequest | null | undefined): string | und
   return approval?.linkage?.workspaceId?.trim() || undefined;
 }
 
-function detectApprovalWaits(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
+function detectApprovalWaits(observed: RuntimeRepairObservation, settings: RuntimeRepairSettings) {
   return observed.approvalWaits.flatMap(({ run, approvalId, approval }) => {
     if (run.status !== "waiting") return [];
     if (approval === null) {
       const runAge = ageMs(observed.nowMs, run.createdAt);
-      if (runAge === undefined || runAge < RUNTIME_REPAIR_THRESHOLDS.orphanedWaitGraceMs) return [];
+      if (runAge === undefined || runAge < settings.orphanedWaitGraceMs) return [];
       return [
         candidate(
           "approval.wait-orphaned",
           { runId: run.runId, approvalId },
           "A run is waiting on an approval that no longer exists, so it can never continue.",
-          "automatic",
+          // Settling it would decide for the run's parent what a missing approval means: a person's call.
+          "report",
           { minutesWaiting: wholeMinutes(runAge) },
         ),
       ];
     }
     if (approval.status === "pending") return [];
     const sinceResolved = ageMs(observed.nowMs, approval.resolvedAt ?? run.updatedAt);
-    if (sinceResolved === undefined || sinceResolved < RUNTIME_REPAIR_THRESHOLDS.resolvedWaitGraceMs) return [];
+    if (sinceResolved === undefined || sinceResolved < settings.resolvedWaitGraceMs) return [];
     return [
       candidate(
         "approval.resolved-wait-not-woken",
@@ -144,20 +144,22 @@ function detectApprovalWaits(observed: RuntimeRepairObservation): RuntimeRepairF
           workspaceId: workspaceOf(approval),
         },
         "An approval was answered, but the run waiting on it never continued.",
-        "automatic",
+        // Only the approval owner may wake it: its wake follows ordering rules (materialization, delegation, parent
+        // runs) that a direct wake from outside would skip.
+        "report",
         { approvalStatus: approval.status, minutesSinceResolved: wholeMinutes(sinceResolved) },
       ),
     ];
   });
 }
 
-function detectNoInboxApprovals(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
+function detectNoInboxApprovals(observed: RuntimeRepairObservation, settings: RuntimeRepairSettings) {
   return observed.pendingApprovals.flatMap((approval) => {
     // An approval with no linkage is install-wide and every Inbox lists it.
     if (!approval.linkage) return [];
     if (workspaceOf(approval) || approval.linkage.sessionId?.trim()) return [];
     const age = ageMs(observed.nowMs, approval.createdAt);
-    if (age === undefined || age < RUNTIME_REPAIR_THRESHOLDS.noInboxGraceMs) return [];
+    if (age === undefined || age < settings.noInboxGraceMs) return [];
     return [
       candidate(
         "approval.no-inbox",
@@ -170,11 +172,11 @@ function detectNoInboxApprovals(observed: RuntimeRepairObservation): RuntimeRepa
   });
 }
 
-function detectExpiryLag(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
+function detectExpiryLag(observed: RuntimeRepairObservation, settings: RuntimeRepairSettings) {
   return observed.expiredPendingApprovals.flatMap((approval) => {
     if (approval.status !== "pending") return [];
     const pastExpiry = ageMs(observed.nowMs, approval.expiresAt);
-    if (pastExpiry === undefined || pastExpiry < RUNTIME_REPAIR_THRESHOLDS.expiryLagMs) return [];
+    if (pastExpiry === undefined || pastExpiry < settings.expiryLagMs) return [];
     return [
       candidate(
         "approval.expiry-lagging",
@@ -191,10 +193,10 @@ function detectExpiryLag(observed: RuntimeRepairObservation): RuntimeRepairFindi
   });
 }
 
-function detectDeadLetters(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
+function detectDeadLetters(observed: RuntimeRepairObservation, settings: RuntimeRepairSettings) {
   return observed.deadLetters.flatMap((entry) => {
     if (entry.resolvedAt) return [];
-    const transient = classifyTransientFailure(entry.reason);
+    const transient = classifyTransientFailure(entry.reason, settings.extraTransientMarkers);
     return [
       candidate(
         "durable.dead-letter",
@@ -226,13 +228,16 @@ function detectReclaimExhausted(observed: RuntimeRepairObservation): RuntimeRepa
   });
 }
 
-/** Runs every Phase 0 detector over one observation. Order is stable for tests and the audit log. */
-export function detectRuntimeRepairFindings(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
+/** Runs every detector over one observation. Order is stable for tests and the audit log. */
+export function detectRuntimeRepairFindings(
+  observed: RuntimeRepairObservation,
+  settings: RuntimeRepairSettings = RUNTIME_REPAIR_DEFAULT_SETTINGS,
+): RuntimeRepairFindingCandidate[] {
   return [
-    ...detectApprovalWaits(observed),
-    ...detectNoInboxApprovals(observed),
-    ...detectExpiryLag(observed),
-    ...detectDeadLetters(observed),
+    ...detectApprovalWaits(observed, settings),
+    ...detectNoInboxApprovals(observed, settings),
+    ...detectExpiryLag(observed, settings),
+    ...detectDeadLetters(observed, settings),
     ...detectReclaimExhausted(observed),
   ];
 }

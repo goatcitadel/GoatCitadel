@@ -275,7 +275,7 @@ export class DurableOperatorService {
   public async recoverDeadLetter(
     entryId: string,
     actorId = "operator",
-    options?: { maxAttempts?: number },
+    options?: { maxAttempts?: number; expectedRunVersion?: number },
   ): Promise<DurableRunRecord> {
     return this.deps.durableRunService.recoverDurableDeadLetter(entryId, actorId, options);
   }

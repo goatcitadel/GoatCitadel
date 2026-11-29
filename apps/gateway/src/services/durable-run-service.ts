@@ -4208,7 +4208,15 @@ export class DurableRunService {
   async recoverDurableDeadLetter(
     entryId: string,
     actorId = "operator",
-    options?: { maxAttempts?: number },
+    options?: {
+      maxAttempts?: number;
+      /**
+       * The run version the caller decided on. Recovery refuses a run that changed since, and the update below
+       * compares against it in the same transaction. Storage reuses a run's dead-letter row when the run fails
+       * again, so without this a stale decision could recover a later failure.
+       */
+      expectedRunVersion?: number;
+    },
   ): Promise<DurableRunRecord> {
     await this.ctx.requireFeatureEnabled("durableKernelV1Enabled");
     assertNoRawRemoteApprovalBearer(actorId);
@@ -4217,6 +4225,12 @@ export class DurableRunService {
       throw new Error(`Durable dead letter ${entryId} is already resolved`);
     }
     const current = await this.ctx.storage.durableRuns.getRun(deadLetter.runId);
+    const expectedVersion = options?.expectedRunVersion ?? current.version;
+    if (current.version !== expectedVersion) {
+      throw new Error(
+        `Durable run ${deadLetter.runId} changed since it was checked (version ${expectedVersion}, now ${current.version}), so it was not recovered`,
+      );
+    }
     if (current.status !== "dead_lettered") {
       throw new Error(`Durable run ${deadLetter.runId} cannot be recovered from ${current.status}`);
     }
@@ -4245,7 +4259,8 @@ export class DurableRunService {
         clearLease: true,
         clearLastError: true,
         ...(newMaxAttempts ? { maxAttempts: newMaxAttempts } : {}),
-        expectedVersion: current.version,
+        // A version change between the read above and this transaction fails the update and rolls back the resolve.
+        expectedVersion,
       });
       await this.recordDurableTimelineEvent(deadLetter.runId, "dead_letter_recovered", {
         actorId,

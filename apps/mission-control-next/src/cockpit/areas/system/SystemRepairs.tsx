@@ -16,19 +16,26 @@ import {
   buildRepairsPage,
   type PresentedRepairCheck,
   type PresentedRepairFinding,
-  type RepairTierKind,
+  type RepairBadgeKind,
 } from "./repairs-page-model";
+import { RepairsAutomaticControl } from "./RepairsAutomaticControl";
 
 /** The sweep checks every 5 minutes; refreshing every minute shows a new check soon after it lands. */
 const REFRESH_INTERVAL_MS = 60_000;
 
-const TIER_ICONS: Readonly<Record<RepairTierKind, LucideIcon>> = {
+const BADGE_ICONS: Readonly<Record<RepairBadgeKind, LucideIcon>> = {
   automatic: Wand2,
+  automatic_off: Wand2,
+  repaired: CircleCheck,
+  manual: Hand,
   proposed: ShieldCheck,
   report: Hand,
 };
 
-/** Detect-only Runtime Repair Sweep (docs/RUNTIME_REPAIR_SWEEP.md). Read-only: nothing here changes a run or approval. */
+/**
+ * Runtime Repair Sweep (docs/RUNTIME_REPAIR_SWEEP.md). Repairs happen in GoatCitadel's own checks; this page lists
+ * them and holds the governed automatic-repairs switch. Nothing here changes a run or approval.
+ */
 export function SystemRepairs() {
   const query = useQuery({
     queryKey: ["system", "runtime-repairs"],
@@ -40,7 +47,7 @@ export function SystemRepairs() {
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Repairs"
-        description="Stuck work GoatCitadel noticed. This first version only watches: it hasn't changed anything."
+        description="Stuck work GoatCitadel noticed, and what it fixed by itself."
         actions={
           <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
             <RefreshCw aria-hidden="true" className="size-4" /> Refresh repairs
@@ -52,8 +59,24 @@ export function SystemRepairs() {
             <TimeText value={page.lastTickAt} prefix="Checked" />
           </p>
         ) : null}
+        {page?.settingsProblems.length ? (
+          <div className="mt-2 text-sm text-status-failed">
+            <p className="inline-flex items-center gap-1">
+              <CircleAlert aria-hidden="true" className="size-4" />
+              Some repair settings in the config file are invalid, so their defaults are in use.
+            </p>
+            <TechnicalDetails>
+              <ul className="list-inside list-disc space-y-1 text-xs text-fg-secondary">
+                {page.settingsProblems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </TechnicalDetails>
+          </div>
+        ) : null}
       </AreaHeader>
       {query.isPending ? <p className="text-sm text-fg-muted">Loading repairs…</p> : null}
+      {query.data ? <RepairsAutomaticControl status={query.data.automatic} /> : null}
       {query.isError && !page ? (
         <EmptyState
           tone="error"
@@ -74,6 +97,13 @@ export function SystemRepairs() {
             title="Nothing looks stuck"
             description="GoatCitadel checks every 5 minutes. Anything stuck shows up here, with a link to it."
           />
+          {/* What cleared, including what was fixed automatically, stays listed after the last open finding goes. */}
+          {page.cleared.length ? (
+            <>
+              <MetricList label="Repairs" items={page.metrics} />
+              <ClearedSection cleared={page.cleared} />
+            </>
+          ) : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
@@ -92,15 +122,7 @@ export function SystemRepairs() {
               </ul>
             </Section>
           ) : null}
-          {page.cleared.length ? (
-            <Section title="Cleared recently" description="Problems that went away since GoatCitadel last started.">
-              <ul aria-label="Cleared problems" className="divide-y divide-line-subtle">
-                {page.cleared.map((item) => (
-                  <FindingRow key={item.findingId} item={item} cleared />
-                ))}
-              </ul>
-            </Section>
-          ) : null}
+          {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
           <ChecksSection checks={page.checks} />
         </>
       ) : null}
@@ -117,10 +139,11 @@ function FindingRow({ item, cleared = false }: { item: PresentedRepairFinding; c
           {item.summary}
         </p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
-          {cleared ? null : <StatusBadge status={item.tier} icon={TIER_ICONS[item.tierKind]} />}
+          {cleared && !item.repaired ? null : <StatusBadge status={item.badge} icon={BADGE_ICONS[item.badgeKind]} />}
           {item.detail ? <span>{item.detail}</span> : null}
           <TimeText value={item.firstSeenAt} prefix="First noticed" />
         </div>
+        {item.repairNote ? <p className="text-sm text-fg-secondary">{item.repairNote}</p> : null}
         <TechnicalDetails>
           <dl className="space-y-1 text-xs">
             {item.technical.map(([term, value]) => (
@@ -142,6 +165,18 @@ function FindingRow({ item, cleared = false }: { item: PresentedRepairFinding; c
         </NativeOwnerLink>
       ) : null}
     </li>
+  );
+}
+
+function ClearedSection({ cleared }: { cleared: PresentedRepairFinding[] }) {
+  return (
+    <Section title="Cleared recently" description="Problems that went away since GoatCitadel last started.">
+      <ul aria-label="Cleared problems" className="divide-y divide-line-subtle">
+        {cleared.map((item) => (
+          <FindingRow key={item.findingId} item={item} cleared />
+        ))}
+      </ul>
+    </Section>
   );
 }
 

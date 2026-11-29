@@ -15,6 +15,7 @@ export type SettingsApprovalOwner =
   | "claude-cli-tool-bridge"
   | "claude-cli-warm-continuation"
   | "chat-thinking-stream"
+  | "automatic-repairs"
   | "settings-approval-skip"
   | "browser-errands"
   | "browser-errand-approvals"
@@ -151,6 +152,7 @@ export function settingsApprovalOwnerBinding(
     owner === "claude-cli-tool-bridge" ||
     owner === "claude-cli-warm-continuation" ||
     owner === "chat-thinking-stream" ||
+    owner === "automatic-repairs" ||
     owner === "settings-approval-skip" ||
     owner === "browser-errands"
   ) {
@@ -162,9 +164,11 @@ export function settingsApprovalOwnerBinding(
           ? "claudeCliWarmContinuationEnabled"
           : owner === "chat-thinking-stream"
             ? "chatThinkingStreamV1Enabled"
-            : owner === "browser-errands"
-              ? "browserErrandsEnabled"
-              : "settingsApprovalSkipEnabled";
+            : owner === "automatic-repairs"
+              ? "runtimeRepairSweepV1Enabled"
+              : owner === "browser-errands"
+                ? "browserErrandsEnabled"
+                : "settingsApprovalSkipEnabled";
     expectedWorkspace = "default";
     matches =
       plan.kind === "runtime_configuration" &&

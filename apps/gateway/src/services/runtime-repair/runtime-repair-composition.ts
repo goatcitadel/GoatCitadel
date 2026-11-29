@@ -1,19 +1,25 @@
 /**
- * Wires the detect-only Runtime Repair Sweep to Gateway storage. Route
+ * Wires the Runtime Repair Sweep to Gateway storage and owners. Route
  * composition creates the runtime; the Gateway maintenance tick (every 60 s)
  * calls `runIfDue`, which throttles itself to the sweep cadence. This keeps the
  * sweep's lifecycle out of GatewayService: the maintenance scheduler already
  * owns start, stop, closing, and shared-host admission.
+ *
+ * Automatic repairs need `runtimeRepairSweepV1Enabled` and a deployment profile
+ * other than `remote_hardened`; both are read on every tick, so switching the
+ * flag off stops new repairs on the next tick.
  */
 import { randomUUID } from "node:crypto";
 import {
   NotFoundError,
   RUNTIME_REPAIR_AUDIT_STREAM,
   type ApprovalRequest,
+  type DeploymentProfile,
   type DurableDeadLetterRecord,
   type DurableRunRecord,
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
+import type { RuntimeRepairActionPort } from "./runtime-repair-recipes.js";
 import {
   RuntimeRepairSweepService,
   type RuntimeRepairAuditPort,
@@ -35,6 +41,11 @@ export interface RuntimeRepairStorageView {
     getRunsByIds(runIds: string[]): Awaitable<Map<string, DurableRunRecord>>;
     listDeadLetters(limit: number): Awaitable<DurableDeadLetterRecord[]>;
     listRuns(limit: number): Awaitable<DurableRunRecord[]>;
+    getRun(runId: string): Awaitable<DurableRunRecord>;
+    getDeadLetterById(deadLetterId: string): Awaitable<DurableDeadLetterRecord>;
+  };
+  durableRunEvents: {
+    countByRunAndType(runId: string, eventType: "dead_letter_recovered"): Awaitable<number>;
   };
   approvals: {
     get(approvalId: string): Awaitable<ApprovalRequest>;
@@ -66,6 +77,42 @@ export function createRuntimeRepairReadPort(storage: RuntimeRepairStorageView): 
   };
 }
 
+async function orNullWhenMissing<T>(read: () => Awaitable<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof NotFoundError) return null;
+    throw error;
+  }
+}
+
+export interface RuntimeRepairActionInput {
+  storage: RuntimeRepairStorageView;
+  isFeatureEnabled: (flag: "runtimeRepairSweepV1Enabled") => Promise<boolean>;
+  deploymentProfile: () => DeploymentProfile;
+  /** The durable owner's dead-letter recovery, the same call the operator's Recover button makes. */
+  recoverDeadLetter: (deadLetterId: string, actorId: string, expectedRunVersion: number) => Promise<DurableRunRecord>;
+}
+
+export function createRuntimeRepairActionPort(input: RuntimeRepairActionInput): RuntimeRepairActionPort {
+  const { storage } = input;
+  return {
+    automaticRepairGate: async () => {
+      // The profile is checked first: under remote_hardened the sweep stays detect-only whatever the flag says.
+      if (input.deploymentProfile() === "remote_hardened") return { allowed: false, blockedBy: "remote_hardened" };
+      return (await input.isFeatureEnabled("runtimeRepairSweepV1Enabled"))
+        ? { allowed: true }
+        : { allowed: false, blockedBy: "flag_off" };
+    },
+    getDeadLetter: (deadLetterId) => orNullWhenMissing(() => storage.durableRuns.getDeadLetterById(deadLetterId)),
+    getRun: (runId) => orNullWhenMissing(() => storage.durableRuns.getRun(runId)),
+    countDeadLetterRecoveries: async (runId) =>
+      await storage.durableRunEvents.countByRunAndType(runId, "dead_letter_recovered"),
+    recoverDeadLetter: (deadLetterId, actorId, expectedRunVersion) =>
+      input.recoverDeadLetter(deadLetterId, actorId, expectedRunVersion),
+  };
+}
+
 export function createRuntimeRepairAuditPort(storage: RuntimeRepairStorageView): RuntimeRepairAuditPort {
   return {
     append: async (payload) => await storage.audit.append(RUNTIME_REPAIR_AUDIT_STREAM, payload),
@@ -83,12 +130,28 @@ export interface RuntimeRepairsRuntimeInput {
   storage: RuntimeRepairStorageView;
   /** Runs the work only when this Gateway is admitted to background cron work on a shared host. */
   runAdmitted: (label: string, work: () => Promise<void>) => Promise<unknown>;
+  /** Owner calls for automatic repairs; without them the sweep stays detect-only. */
+  actions?: RuntimeRepairActionPort;
+  /** Reads `assistant.runtimeRepair` from the live config. */
+  readSettings?: () => unknown;
   now?: () => number;
 }
 
 /** Route-composition entry point: builds the sweep runtime from the Gateway's composition port. */
 export function composeRuntimeRepairs(gateway: GatewayRouteCompositionPort): RuntimeRepairsRuntime {
-  return createRuntimeRepairsRuntime({ storage: gateway.storage, runAdmitted: gateway.runSharedHostCronWork });
+  const { storage } = gateway;
+  return createRuntimeRepairsRuntime({
+    storage,
+    runAdmitted: gateway.runSharedHostCronWork,
+    readSettings: () => gateway.config.assistant.runtimeRepair,
+    actions: createRuntimeRepairActionPort({
+      storage,
+      isFeatureEnabled: (flag) => gateway.isFeatureEnabled(flag),
+      deploymentProfile: () => gateway.config.assistant.deploymentProfile,
+      recoverDeadLetter: (deadLetterId, actorId, expectedRunVersion) =>
+        gateway.durableOperatorService.recoverDeadLetter(deadLetterId, actorId, { expectedRunVersion }),
+    }),
+  });
 }
 
 export function createRuntimeRepairsRuntime(input: RuntimeRepairsRuntimeInput): RuntimeRepairsRuntime {
@@ -98,6 +161,8 @@ export function createRuntimeRepairsRuntime(input: RuntimeRepairsRuntimeInput): 
     audit: createRuntimeRepairAuditPort(input.storage),
     now,
     newId: randomUUID,
+    readSettings: input.readSettings,
+    actions: input.actions,
     onError: (message, error) =>
       logger.warn(message, { error: error instanceof Error ? error.message : String(error) }),
   });

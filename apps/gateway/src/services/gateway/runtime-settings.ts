@@ -224,6 +224,7 @@ export interface RuntimeSettings {
     improvementModelEvaluationV1Enabled?: boolean;
     /** Managed-source evolution remains opt-in and registration-gated. */
     productSourceEvolutionV1Enabled?: boolean;
+    runtimeRepairSweepV1Enabled?: boolean;
     /** TTS replies on configured audio-capable channels. */
     channelVoiceReplyV1Enabled?: boolean;
     /** Weekly governed memory consolidation (propose-only, approval-gated). */

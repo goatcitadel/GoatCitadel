@@ -189,6 +189,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "improvementLocalObservationV1Enabled",
   "improvementModelEvaluationV1Enabled",
   "productSourceEvolutionV1Enabled",
+  "runtimeRepairSweepV1Enabled",
   "chatTurnInterruptionRecoveryV1Disabled",
   "chatThinkingStreamV1Enabled",
   "chatContextBudgetVisibilityV1Enabled",
