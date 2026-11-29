@@ -93,8 +93,12 @@ describe("remote worker assignment runtime composition", () => {
   });
 
   it("still rejects a callable port without the required method", async () => {
-    const composition = createGatewayRemoteWorkerAssignmentRuntimeComposition(fakeDependencies({ nonceConsumer: () => undefined }));
-    await expect(composition.assignmentProtocol.assertAvailable()).rejects.toThrow("durable nonce consumer is unavailable");
+    const composition = createGatewayRemoteWorkerAssignmentRuntimeComposition(
+      fakeDependencies({ nonceConsumer: () => undefined }),
+    );
+    await expect(composition.assignmentProtocol.assertAvailable()).rejects.toThrow(
+      "durable nonce consumer is unavailable",
+    );
   });
 
   it("builds both owners with a passing structural preflight over canonical stores", async () => {

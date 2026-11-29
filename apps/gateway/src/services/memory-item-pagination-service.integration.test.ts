@@ -16,7 +16,11 @@ afterEach(async () => {
 
 async function createHarness(count = 503) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-memory-pages-"));
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: path.join(root, "transcripts"), auditDir: path.join(root, "audit") });
+  const storage = new Storage({
+    dbPath: ":memory:",
+    transcriptsDir: path.join(root, "transcripts"),
+    auditDir: path.join(root, "audit"),
+  });
   const asyncStorage = createLocalAsyncStorage(storage);
   const enabled = vi.fn(async (_flag: string) => undefined);
   const deps: MemoryLifecycleDependencies = {
@@ -30,7 +34,11 @@ async function createHarness(count = 503) {
       requireFeatureEnabled: enabled,
       publishRealtime: vi.fn(async () => undefined),
       tryParseJson: <T>(raw: string | null | undefined, fallback: T): T => {
-        try { return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
+        try {
+          return raw ? (JSON.parse(raw) as T) : fallback;
+        } catch {
+          return fallback;
+        }
       },
     },
     resolveLearnedMemoryPolicy: async () => ({ allowWrite: false }),
@@ -40,7 +48,8 @@ async function createHarness(count = 503) {
   const app = Fastify();
   app.decorate("gatewayConfig", { assistant: { auth: { mode: "none" } } } as never);
   app.decorate("requireOperatorAuth", async (request, reply) => {
-    if (request.headers.authorization !== "Bearer test-operator") return reply.code(401).send({ error: "Unauthorized" });
+    if (request.headers.authorization !== "Bearer test-operator")
+      return reply.code(401).send({ error: "Unauthorized" });
   });
   app.decorate("services", { memory: new MemoryRouteService(owner) } as never);
   cleanups.push(async () => {
@@ -59,18 +68,29 @@ async function createHarness(count = 503) {
       '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', @workspace)`);
   storage.db.transaction("immediate", () => {
     for (let index = 0; index < count; index += 1) {
-      insert.run({ id: `item-${String(index).padStart(4, "0")}`, workspace: "workspace-a", metadata: "{}", status: "active" });
+      insert.run({
+        id: `item-${String(index).padStart(4, "0")}`,
+        workspace: "workspace-a",
+        metadata: "{}",
+        status: "active",
+      });
     }
     insert.run({ id: "global", workspace: null, metadata: "{}", status: "active" });
     insert.run({ id: "legacy-a", workspace: null, metadata: '{"workspaceId":" workspace-a "}', status: "active" });
-    insert.run({ id: "foreign", workspace: "workspace-b", metadata: '{"workspaceId":"workspace-a"}', status: "active" });
+    insert.run({
+      id: "foreign",
+      workspace: "workspace-b",
+      metadata: '{"workspaceId":"workspace-a"}',
+      status: "active",
+    });
     insert.run({ id: "forgotten", workspace: "workspace-a", metadata: "{}", status: "forgotten" });
   });
-  const get = (input: Record<string, string> = {}, authorized = true) => app.inject({
-    method: "GET",
-    url: `/api/v1/memory/items?${new URLSearchParams({ workspaceId: "workspace-a", namespace: "review", query: "needle", limit: "500", ...input })}`,
-    headers: authorized ? { authorization: "Bearer test-operator" } : {},
-  });
+  const get = (input: Record<string, string> = {}, authorized = true) =>
+    app.inject({
+      method: "GET",
+      url: `/api/v1/memory/items?${new URLSearchParams({ workspaceId: "workspace-a", namespace: "review", query: "needle", limit: "500", ...input })}`,
+      headers: authorized ? { authorization: "Bearer test-operator" } : {},
+    });
   return { get, owner, deps, storage, enabled };
 }
 
@@ -99,23 +119,34 @@ describe("Memory lifecycle enumeration through the operator HTTP route", () => {
     expect(pages).toBe(3);
     expect(snapshots.size).toBe(1);
     expect(items).toHaveLength(1_211);
-    expect(new Set(items.map(item => item.itemId)).size).toBe(1_211);
-    expect(items.every(item => item.status === "active" && item.workspaceId !== "workspace-b")).toBe(true);
-    expect(items.find(item => item.itemId === "legacy-a")?.metadata.workspaceId).toBe(" workspace-a ");
-    expect(items.find(item => item.itemId === "item-0000")?.workspaceId).toBe("workspace-a");
+    expect(new Set(items.map((item) => item.itemId)).size).toBe(1_211);
+    expect(items.every((item) => item.status === "active" && item.workspaceId !== "workspace-b")).toBe(true);
+    expect(items.find((item) => item.itemId === "legacy-a")?.metadata.workspaceId).toBe(" workspace-a ");
+    expect(items.find((item) => item.itemId === "item-0000")?.workspaceId).toBe("workspace-a");
     expect(harness.enabled).toHaveBeenCalledWith("memoryLifecycleAdminV1Enabled");
     expect((await harness.get({ query: "absent" })).json()).toMatchObject({ items: [], total: 0 });
-    expect((await harness.get({ status: "forgotten" })).json()).toMatchObject({ total: 1, items: [{ itemId: "forgotten" }] });
+    expect((await harness.get({ status: "forgotten" })).json()).toMatchObject({
+      total: 1,
+      items: [{ itemId: "forgotten" }],
+    });
   });
 
   it("rejects scope/filter changes while allowing equivalent filters and a different page size", async () => {
     const harness = await createHarness();
     const { nextCursor: cursor } = (await harness.get()).json<MemoryItemListPage>();
     expect(cursor).toBeTruthy();
-    for (const change of [{ workspaceId: "workspace-b" }, { namespace: "elsewhere" }, { query: "other" }, { status: "all" }]) {
+    for (const change of [
+      { workspaceId: "workspace-b" },
+      { namespace: "elsewhere" },
+      { query: "other" },
+      { status: "all" },
+    ]) {
       const response = await harness.get({ cursor: cursor!, ...change });
       expect(response.statusCode).toBe(409);
-      expect(response.json()).toMatchObject({ code: "STATE_CONFLICT", details: { reason: "MEMORY_CURSOR_SCOPE_MISMATCH" } });
+      expect(response.json()).toMatchObject({
+        code: "STATE_CONFLICT",
+        details: { reason: "MEMORY_CURSOR_SCOPE_MISMATCH" },
+      });
       expect(response.json().items).toBeUndefined();
     }
     const equivalent = await harness.get({ cursor: cursor!, query: " NEEDLE ", namespace: " review ", limit: "2" });
@@ -135,15 +166,22 @@ describe("Memory lifecycle enumeration through the operator HTTP route", () => {
       expect(response.statusCode).toBe(400);
       expect(response.json().items).toBeUndefined();
     }
-    await expect(new MemoryLifecycleService(harness.deps).listMemoryItemsPage({
-      workspaceId: "workspace-a", namespace: "review", query: "needle", cursor,
-    })).rejects.toMatchObject({ httpStatus: 400, details: { field: "cursor" } });
+    await expect(
+      new MemoryLifecycleService(harness.deps).listMemoryItemsPage({
+        workspaceId: "workspace-a",
+        namespace: "review",
+        query: "needle",
+        cursor,
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400, details: { field: "cursor" } });
   });
 
   it("maps canonical mutation invalidation to a reloadable conflict and requires operator authentication", async () => {
     const harness = await createHarness();
     const { nextCursor: cursor } = (await harness.get()).json<MemoryItemListPage>();
-    harness.storage.db.prepare("UPDATE memory_items SET content = 'changed needle content' WHERE item_id = 'item-0001'").run();
+    harness.storage.db
+      .prepare("UPDATE memory_items SET content = 'changed needle content' WHERE item_id = 'item-0001'")
+      .run();
     const stale = await harness.get({ cursor: cursor! });
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toMatchObject({ code: "STATE_CONFLICT", details: { reason: "MEMORY_CURSOR_STALE" } });
@@ -157,7 +195,10 @@ describe("Memory lifecycle enumeration through the operator HTTP route", () => {
     const harness = await createHarness(0);
     harness.enabled.mockRejectedValueOnce(new PolicyViolationError({ message: "Memory administration is disabled" }));
     expect((await harness.get()).statusCode).toBe(403);
-    const missing = new MemoryLifecycleService({ ...harness.deps, admin: { ...harness.deps.admin, memoryItemEnumeration: undefined } });
+    const missing = new MemoryLifecycleService({
+      ...harness.deps,
+      admin: { ...harness.deps.admin, memoryItemEnumeration: undefined },
+    });
     await expect(missing.listMemoryItemsPage()).rejects.toMatchObject({ httpStatus: 503 });
     for (const limit of ["0", "501", "1.5", "NaN"]) expect((await harness.get({ limit })).statusCode).toBe(400);
   });

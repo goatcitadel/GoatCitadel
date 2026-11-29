@@ -133,12 +133,10 @@ function harness(options: HarnessOptions = {}) {
       await cursor.store.write(channelKey, connectionId, value, expectedRevision);
     },
   };
-  const processUpdate = vi.fn(
-    async (connectionId: string, update: unknown, _expectedConnectionRevision: string) => {
-      events.push(`process:${(update as { update_id: number }).update_id}`);
-      return options.processUpdate?.(connectionId, update, () => controller.abort());
-    },
-  );
+  const processUpdate = vi.fn(async (connectionId: string, update: unknown, _expectedConnectionRevision: string) => {
+    events.push(`process:${(update as { update_id: number }).update_id}`);
+    return options.processUpdate?.(connectionId, update, () => controller.abort());
+  });
   const deps: TelegramStreamAdapterDeps = {
     fetch: fetchMock as unknown as typeof fetch,
     resolveSecret: vi.fn(() => ("token" in options ? options.token : KEY)),
@@ -415,11 +413,18 @@ describe("telegram stream adapter", () => {
       });
 
       for (let attempt = 0; attempt < 8; attempt += 1) {
-        await expect(h.adapter.run(h.ctx(undefined, first.connectionId, first.revision))).rejects.toThrow("fixture head failure");
+        await expect(h.adapter.run(h.ctx(undefined, first.connectionId, first.revision))).rejects.toThrow(
+          "fixture head failure",
+        );
       }
       expect(storage.systemSettings.get(cursorKey)?.value).toEqual({ cursor: "10", scope: BOT_ID });
       old = h.adapter.run(h.ctx(undefined, first.connectionId, first.revision));
-      await Promise.race([entered.promise, old.then(() => { throw new Error("Old runner never reached the cursor write."); })]);
+      await Promise.race([
+        entered.promise,
+        old.then(() => {
+          throw new Error("Old runner never reached the cursor write.");
+        }),
+      ]);
       current = storage.integrationConnections.update(first.connectionId, {
         expectedRevision: first.revision,
         label: "New revision for the same bot",

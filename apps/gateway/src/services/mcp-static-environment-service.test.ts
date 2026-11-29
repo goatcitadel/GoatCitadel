@@ -27,15 +27,21 @@ afterEach(async () => {
 });
 
 it("enrolls a receipt-bound environment with its registered write identity", async () => {
-  const f = await fixture(), custodyId = "f".repeat(64);
+  const f = await fixture(),
+    custodyId = "f".repeat(64);
   const writes = vi.fn((account: string, value: string, custody: string, writeId?: string) => {
-    expect(custody).toBe(custodyId); expect(writeId).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(custody).toBe(custodyId);
+    expect(writeId).toMatch(/^[a-f0-9-]{36}$/u);
     expect(account).toContain(":environment:receipt-v1:");
     f.secrets.set(account, value);
   });
-  const service = new McpStaticEnvironmentService({ registry: f.store, env: f.env,
+  const service = new McpStaticEnvironmentService({
+    registry: f.store,
+    env: f.env,
     secretStore: { ...f.secretStore, supportsCredentialWriteReceipts: () => true, setSecretForCustody: writes },
-    stageCredentials: (serverId, refs, write) => f.store.stageCredentialVersions(serverId, refs, (writeId) => write(custodyId, writeId), custodyId) });
+    stageCredentials: (serverId, refs, write) =>
+      f.store.stageCredentialVersions(serverId, refs, (writeId) => write(custodyId, writeId), custodyId),
+  });
   const server = await service.enroll(await f.store.requireServer("fixture"));
   await expect(service.capture(server)).resolves.toBeDefined();
   expect(writes).toHaveBeenCalledOnce();
@@ -43,13 +49,19 @@ it("enrolls a receipt-bound environment with its registered write identity", asy
 });
 
 it.each([true, false])("requires captured custody for an enrolled environment: %s", async (available) => {
-  const f = await fixture(), custodyId = "f".repeat(64);
+  const f = await fixture(),
+    custodyId = "f".repeat(64);
   const guarded = vi.fn((account: string, value: string, expected: string) => {
-    expect(expected).toBe(custodyId); f.secrets.set(account, value);
+    expect(expected).toBe(custodyId);
+    f.secrets.set(account, value);
   });
-  const service = new McpStaticEnvironmentService({ registry: f.store, env: f.env,
+  const service = new McpStaticEnvironmentService({
+    registry: f.store,
+    env: f.env,
     secretStore: available ? { ...f.secretStore, setSecretForCustody: guarded } : f.secretStore,
-    stageCredentials: (serverId, refs, write) => f.store.stageCredentialVersions(serverId, refs, () => write(custodyId), custodyId) });
+    stageCredentials: (serverId, refs, write) =>
+      f.store.stageCredentialVersions(serverId, refs, () => write(custodyId), custodyId),
+  });
   const pending = service.enroll(await f.store.requireServer("fixture"));
   if (available) {
     const server = await pending;
@@ -61,9 +73,15 @@ it.each([true, false])("requires captured custody for an enrolled environment: %
 
 it("keeps an acknowledged environment publication successful when cleanup fails", async () => {
   const f = await fixture();
-  const cleanup = vi.fn(async () => { throw new Error("private cleanup failure"); });
-  const service = new McpStaticEnvironmentService({ registry: f.store, secretStore: f.secretStore,
-    env: f.env, reconcileRetiredCredentials: cleanup });
+  const cleanup = vi.fn(async () => {
+    throw new Error("private cleanup failure");
+  });
+  const service = new McpStaticEnvironmentService({
+    registry: f.store,
+    secretStore: f.secretStore,
+    env: f.env,
+    reconcileRetiredCredentials: cleanup,
+  });
   const server = await service.enroll(await f.store.requireServer("fixture"));
   expect(cleanup).toHaveBeenCalledOnce();
   await expect(service.capture(server)).resolves.toBeDefined();
@@ -72,19 +90,34 @@ it("keeps an acknowledged environment publication successful when cleanup fails"
 
 it("recovers a staged environment proof when canonical publication fails", async () => {
   const f = await fixture();
-  const service = new McpStaticEnvironmentService({ secretStore: f.secretStore, env: f.env,
+  const service = new McpStaticEnvironmentService({
+    secretStore: f.secretStore,
+    env: f.env,
     stageCredentials: (...args) => f.store.stageCredentialVersions(...args),
-    registry: { readEnvironmentBinding: (serverId) => f.store.readEnvironmentBinding(serverId),
-      writeEnvironmentBinding: async () => { throw new Error("environment publication failed"); } } });
+    registry: {
+      readEnvironmentBinding: (serverId) => f.store.readEnvironmentBinding(serverId),
+      writeEnvironmentBinding: async () => {
+        throw new Error("environment publication failed");
+      },
+    },
+  });
   await expect(service.enroll(await f.store.requireServer("fixture"))).rejects.toThrow("publication failed");
   expect(f.secrets.size).toBe(1);
   expect(f.secretStore.deleteSecret).not.toHaveBeenCalled();
-  const ctx = { systemSettings: f.storage.systemSettings,
-    runImmediateTransaction: f.storage.runImmediateTransaction.bind(f.storage) };
-  const staging = new McpCredentialStagingStore(ctx, new McpCredentialRetirementStore(ctx), () => Date.now() + 11 * 60_000);
+  const ctx = {
+    systemSettings: f.storage.systemSettings,
+    runImmediateTransaction: f.storage.runImmediateTransaction.bind(f.storage),
+  };
+  const staging = new McpCredentialStagingStore(
+    ctx,
+    new McpCredentialRetirementStore(ctx),
+    () => Date.now() + 11 * 60_000,
+  );
   expect(await staging.reconcile()).toMatchObject({ retired: 1, remaining: 0 });
-  expect(await f.store.reconcileCredentialRetirements((account) => f.secretStore.deleteSecret(account)))
-    .toMatchObject({ deleted: 1, remaining: 0 });
+  expect(await f.store.reconcileCredentialRetirements((account) => f.secretStore.deleteSecret(account))).toMatchObject({
+    deleted: 1,
+    remaining: 0,
+  });
   expect(f.secrets.size).toBe(0);
   expect(await f.store.readEnvironmentBinding("fixture")).toBeUndefined();
 });

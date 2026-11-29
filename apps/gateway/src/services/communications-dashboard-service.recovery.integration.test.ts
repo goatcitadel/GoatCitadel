@@ -22,12 +22,18 @@ it.each(["linked", "persisted-before-link", "persisted-before-link-with-clock-re
   async (boundary) => {
     const directory = await mkdtemp(join(tmpdir(), "gc-mail-recovery-generation-"));
     const storage = createSqliteAsyncStorage(
-      new Storage({ dbPath: ":memory:", transcriptsDir: join(directory, "transcripts"), auditDir: join(directory, "audit") }),
+      new Storage({
+        dbPath: ":memory:",
+        transcriptsDir: join(directory, "transcripts"),
+        auditDir: join(directory, "audit"),
+      }),
     );
     const oldFence = new Date("2026-06-05T12:00:00.000Z");
     const afterGrace = new Date(oldFence.getTime() + INTERRUPTED_SEND_RELEASE_GRACE_MS + 1_000);
     const service = createCommunicationsDashboardService({ mailDrafts: storage.mailDrafts, now: () => afterGrace });
-    const firstLookup = gate(), secondLookup = gate(), approveResponse = gate();
+    const firstLookup = gate(),
+      secondLookup = gate(),
+      approveResponse = gate();
     const snapshotsReady = gate();
     const pending: Promise<unknown>[] = [];
     function track<T>(promise: Promise<T>): Promise<T> {
@@ -75,7 +81,7 @@ it.each(["linked", "persisted-before-link", "persisted-before-link-with-clock-re
 
       const holdLink = boundary !== "linked";
       const sender = createCommunicationsDashboardService({
-        now: () => boundary === "persisted-before-link-with-clock-return" ? oldFence : afterGrace,
+        now: () => (boundary === "persisted-before-link-with-clock-return" ? oldFence : afterGrace),
         mailDrafts: storage.mailDrafts,
         createApproval: async (input, onCreated) => {
           if (holdLink) {
@@ -96,7 +102,8 @@ it.each(["linked", "persisted-before-link", "persisted-before-link-with-clock-re
       await vi.waitFor(async () => expect(await findPersisted(draft.draftId)).toHaveLength(1));
       const [approval] = await findPersisted(draft.draftId);
       expect(approval?.status).toBe("pending");
-      if (!holdLink) expect(await send).toMatchObject({ status: "approval_required", approvalId: approval?.approvalId });
+      if (!holdLink)
+        expect(await send).toMatchObject({ status: "approval_required", approvalId: approval?.approvalId });
       else {
         const unlinked = await storage.mailDrafts.get(draft.draftId);
         expect(unlinked.status).toBe("approval_required");
