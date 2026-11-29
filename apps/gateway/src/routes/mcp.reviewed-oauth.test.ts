@@ -3,13 +3,22 @@ import os from "node:os";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { ValidationError, type McpServerConnectionReview } from "@goatcitadel/contracts";
 import { authPlugin } from "../plugins/auth.js";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { installRouteAccessTracking } from "./route-access.js";
 import { mcpRoutes } from "./mcp.js";
 import { McpRouteService } from "../services/mcp-route-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let storage: AsyncStorage,
   root: string | undefined,
@@ -26,8 +35,7 @@ const server = {
 beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "gc-oauth-route-test-"));
   storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

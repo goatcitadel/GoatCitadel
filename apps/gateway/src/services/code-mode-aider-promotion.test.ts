@@ -28,6 +28,15 @@ import { readCodeModeAiderReplayLink } from "./code-mode-aider-replay.js";
 import { parseCodeModeAiderAdapterResultEnvelope } from "./code-mode-aider-result-contract.js";
 import { captureCodeModeAiderWorkspacePin } from "./code-mode-aider-workspace-pin.js";
 import { captureCodeModeGitWorktreeState } from "./code-mode-worktree-capture.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 const roots: string[] = [];
 const INPUT_HASH = "a".repeat(64);
@@ -42,8 +51,7 @@ let shared: { storage: Storage; asyncStorage: ReturnType<typeof createSqliteAsyn
 function sharedStorage() {
   if (!shared) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-aider-promote-db-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(dir, "transcripts"),
       auditDir: path.join(dir, "audit"),
     });

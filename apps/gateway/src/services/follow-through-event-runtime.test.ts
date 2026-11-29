@@ -2,21 +2,29 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { expect, it, vi } from "vitest";
-import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createLocalAsyncStorage } from "@goatcitadel/storage";
 import { canonicalJsonString, computeEffectiveChatTurnRequestMaterialSha256 } from "@goatcitadel/contracts";
 import {
   followThroughEventCursorKey,
   runFollowThroughEventSweep,
   validateFollowThroughEventSource,
 } from "./follow-through-event-runtime.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 const hash = (value: unknown) => createHash("sha256").update(canonicalJsonString(value)).digest("hex");
 it("persists scoped progress through quiet hours and restart, retaining one canonical occurrence after an unknown outcome", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-event-wake-"));
   expect(path.dirname(path.resolve(root))).toBe(path.resolve(os.tmpdir()));
   expect(path.basename(root)).toMatch(/^gc-event-wake-/u);
-  const storage = new Storage({
-      dbPath: ":memory:",
+  const storage = storages.open({
       transcriptsDir: path.join(root, "t"),
       auditDir: path.join(root, "a"),
     }),

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalJsonString,
   type CapabilityCatalogEntry,
@@ -14,7 +14,7 @@ import {
   type ToolPolicyConfig,
 } from "@goatcitadel/contracts";
 import { ToolPolicyEngine } from "@goatcitadel/policy-engine";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   ToolInvocationCoordinatorService,
   type RequesterScopedMcpDispatchInput,
@@ -52,6 +52,15 @@ import {
 } from "./remote-worker-effect-runtime.js";
 import type { DispatchRemoteWorkerEffectInput } from "./remote-worker-effect-settlement-service.js";
 import { buildToolCallBeforeHookInterpositionBinding } from "./tool-runtime-interposition.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const profileServiceCapture = vi.hoisted(() => ({ deps: [] as unknown[] }));
 
@@ -346,8 +355,7 @@ describe("composeMcpRequesterScopedRuntime (HX-415 slice 7d composed E2E)", () =
       const profile = profileRecordFor("operator-a");
       harness.profiles.set(profile.profileId, profile);
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-composed-native-mcp-"));
-      const storage = new Storage({
-        dbPath: ":memory:",
+      const storage = storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       });

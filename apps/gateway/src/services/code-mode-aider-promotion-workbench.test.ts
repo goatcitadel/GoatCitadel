@@ -21,6 +21,15 @@ import {
   type CodeModeAiderPromotionDeps,
 } from "./code-mode-aider-promotion.js";
 import { captureCodeModeAiderWorkspacePin } from "./code-mode-aider-workspace-pin.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 /**
  * Drives the promotion executor against the REAL guarded Chat workbench patch path on a sub-scoped project
@@ -38,8 +47,7 @@ let shared: { storage: Storage; asyncStorage: ReturnType<typeof createSqliteAsyn
 
 beforeAll(() => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-aider-promote-wb-db-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(dir, "transcripts"),
     auditDir: path.join(dir, "audit"),
   });

@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotFoundError, type IntegrationConnection, type ChatChannelConversation } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   createChatSession,
   ensureInboundIntegrationChatSession,
@@ -13,6 +13,15 @@ import {
   type ChatSessionDependencies,
 } from "./chat-session-service.js";
 import { listChatMessaging, markChatSessionRead, type ChatMessagingDeps } from "./chat-messaging-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const OPERATOR = "token:operator-1";
 
@@ -26,8 +35,7 @@ function readMarkerKey(actor: string, sessionId: string): string {
 
 function createFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-chat-messaging-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

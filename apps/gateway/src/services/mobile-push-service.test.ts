@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage, deriveMobilePushRegistrationId, Storage } from "@goatcitadel/storage";
 import type { RealtimeEvent } from "@goatcitadel/contracts";
 import {
@@ -10,6 +10,15 @@ import {
   MobilePushService,
   type MobilePushProviderPort,
 } from "./mobile-push-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const stores: Storage[] = [];
 
@@ -527,7 +536,7 @@ function createHarness(
   providedSecretStore?: ReturnType<typeof createSecretStore>,
   isGrantActive: (grantId: string) => Promise<boolean> = async () => true,
 ) {
-  const sync = new Storage({ dbPath: ":memory:", transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const sync = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   stores.push(sync);
   const storage = createSqliteAsyncStorage(sync);
   const secrets = providedSecretStore?.values ?? new Map<string, string>();

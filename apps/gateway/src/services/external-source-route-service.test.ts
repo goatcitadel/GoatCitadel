@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   DEFAULT_CITADEL_ID,
   EXTERNAL_SOURCE_SCHEMA_VERSION,
@@ -34,6 +34,15 @@ import {
   createExternalSourceRouteService,
 } from "./external-source-route-service.js";
 import type { ExternalSourcePathVerifierPort } from "./external-source-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const WORKSPACE_ID = "default";
 const SESSION_ID = "session-1";
@@ -84,7 +93,7 @@ interface Harness {
  * storage — the exact composition `gateway-service.buildRouteServices` uses.
  */
 async function createHarness(): Promise<Harness> {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   cleanups.push(() => storage.close());
   const managedRootDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-hx407-route-service-"));
   cleanups.push(() => fs.rmSync(managedRootDir, { recursive: true, force: true }));
@@ -524,7 +533,7 @@ describe("HX-407 C4 external source route-service composition", { timeout: 120_0
   });
 
   it("keeps the chat composition dark when the managed root is not composed", () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     cleanups.push(() => storage.close());
     const service = createExternalSourceRouteService(createSqliteAsyncStorage(storage), stubPathVerifier);
     expect(service.supportsChatAttachments()).toBe(false);

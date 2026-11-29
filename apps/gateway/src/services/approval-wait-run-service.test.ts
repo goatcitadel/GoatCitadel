@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   NotFoundError,
   type ApprovalRequest,
@@ -7,7 +7,16 @@ import {
 } from "@goatcitadel/contracts";
 import { ApprovalWaitRunService } from "./approval-wait-run-service.js";
 import type { ServiceContext } from "./service-context.js";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("ApprovalWaitRunService", () => {
   describe.each(["remote_worker.native_runtime", "remote_worker.native_runtime_install"])(
@@ -16,7 +25,7 @@ describe("ApprovalWaitRunService", () => {
       const nativeApproval = () => createApproval({ kind, linkage: { durableRunId: "parent-run", actionType: kind } });
 
       it("retains two native reviews across service restart under the real unique wait-run constraint", async () => {
-        const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+        const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
         try {
           const parent = storage.durableRuns.createRun({
             runId: "parent-run",

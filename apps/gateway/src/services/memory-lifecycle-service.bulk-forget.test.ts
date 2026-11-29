@@ -1,7 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MemoryForgetRequest } from "@goatcitadel/contracts";
 import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
 import { MemoryLifecycleService, type MemoryForgetApprovalOutcome } from "./memory-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 /**
  * HX-402 P1 (coverage-preserving rewrite): the unapproved criteria-forget
@@ -32,7 +41,7 @@ afterEach(() => {
 });
 
 function createHarness(): Harness {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   const asyncStorage = createLocalAsyncStorage(storage);
   const publishRealtime = vi.fn();
   const service = new MemoryLifecycleService({

@@ -1,18 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { createOptionalInputFixture } from "../../../../packages/storage/src/chat-optional-input-test-fixture.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { readChatOptionalInput, registerChatOptionalInput } from "./chat-optional-user-input.js";
 import { buildDurableChatCanonicalWriteFence } from "./chat-turn-dispatch-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("optional Chat input storage bridge", () => {
   it("reads and answers an issued prompt through the async storage facade on its exact durable turn", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "goat-optional-bridge-"));
-    const raw = new Storage({
-      dbPath: ":memory:",
+    const raw = storages.open({
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     });

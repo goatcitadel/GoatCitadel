@@ -1,14 +1,23 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   buildDelegatedFilesystemScopeControl,
   DelegatedWorkResultService,
   normalizeDelegatedScopeExpansionPaths,
 } from "./delegated-work-result-service.js";
 import { ApprovalEffectsService } from "./approval-resolution-effects-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const roots: string[] = [];
 afterEach(() => {
@@ -71,7 +80,7 @@ describe("delegated filesystem scope expansion", () => {
     for (const folder of ["src", "docs", "packages", ".git", "node_modules"]) {
       fs.mkdirSync(path.join(root, folder));
     }
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     vi.spyOn(storage.audit, "append").mockResolvedValue();
     storage.chatSessionMeta.ensure("parent-session", undefined, "workspace-1");
     storage.chatSessionMeta.ensure("child-session", undefined, "workspace-1");
@@ -230,7 +239,7 @@ describe("delegated filesystem scope expansion", () => {
     fs.writeFileSync(unapprovedPath, "secret", "utf8");
     fs.writeFileSync(outsidePath, "secret", "utf8");
 
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     vi.spyOn(storage.audit, "append").mockResolvedValue();
     storage.chatDelegationRuns.create({
       runId: "delegation-evidence",
@@ -297,7 +306,7 @@ describe("delegated filesystem scope expansion", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-"));
     roots.push(root);
     fs.mkdirSync(path.join(root, "src"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     vi.spyOn(storage.audit, "append").mockResolvedValue();
     const scope = buildDelegatedFilesystemScopeControl({
       rootPath: root,
@@ -376,7 +385,7 @@ describe("delegated filesystem scope expansion", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-atomic-"));
     roots.push(root);
     fs.mkdirSync(path.join(root, "src"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     vi.spyOn(storage.audit, "append").mockResolvedValue();
     const scope = buildDelegatedFilesystemScopeControl({
       rootPath: root,
@@ -490,7 +499,7 @@ describe("delegated filesystem scope expansion", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-"));
     roots.push(root);
     fs.mkdirSync(path.join(root, "src"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     vi.spyOn(storage.audit, "append").mockResolvedValue();
     const approvedScope = buildDelegatedFilesystemScopeControl({
       rootPath: root,
@@ -569,7 +578,7 @@ describe("delegated filesystem scope expansion", () => {
   it("retries an approved scope resume until the persisted delegation actually reacquires dispatch", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-resume-"));
     roots.push(root);
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     const approval = storage.approvals.create({
       kind: "delegation_scope_expansion",
       riskLevel: "danger",
@@ -717,7 +726,7 @@ describe("delegated filesystem scope expansion", () => {
   it("never wakes or resumes a rejected delegated scope request", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-reject-resume-"));
     roots.push(root);
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     const approval = storage.approvals.create({
       kind: "delegation_scope_expansion",
       riskLevel: "danger",

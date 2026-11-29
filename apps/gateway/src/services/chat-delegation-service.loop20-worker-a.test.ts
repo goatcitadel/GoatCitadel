@@ -12,8 +12,8 @@ import type {
   TaskActivityRecord,
 } from "@goatcitadel/contracts";
 import { canonicalJsonString, NotFoundError } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertEligibleReadOnlyExplorerDurableParent,
   ChatDelegationService,
@@ -25,6 +25,15 @@ import {
 } from "./chat-delegation-service.js";
 import { buildDeterministicAgentDurableRunId } from "./chat-turn-entry-service.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-durable-fanout-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function buildPrefs(overrides: Partial<ChatSessionPrefsRecord> = {}): ChatSessionPrefsRecord {
   return {
@@ -1998,7 +2007,7 @@ describe("ChatDelegationService loop 20 coverage", () => {
       ...createIdentifiedChatResponse(running.childSessionId!, identity!).trace!,
       durable: { runId: "durable-legacy-child", status: "completed" },
     });
-    const sqlite = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const sqlite = storages.open({ transcriptsDir: ".", auditDir: "." });
     sqlite.chatDelegationRuns.create(runs.get(waiting.runId)!);
     for (const persisted of steps.values()) sqlite.chatDelegationSteps.create(persisted);
     sqlite.chatTurnTraces.create(traces.get(identity!.turnId)!);

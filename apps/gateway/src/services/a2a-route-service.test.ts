@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   A2AJsonRpcResponse,
   A2AOutboundPeerConfig,
@@ -23,6 +23,15 @@ import {
   type CitadelWardSealedApprovalPayload,
 } from "./citadel-ward-approval.js";
 import { buildCitadelWardApprovalEffectDeps } from "./citadel-ward-approval-effect-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const WARD_VAULT = createCitadelWardRequestVault(async () => randomBytes(32).fill(7));
 
@@ -2263,8 +2272,7 @@ describe("A2ARouteService", () => {
       citadelWardRequests?: CitadelWardRequestVault;
     } = {},
   ) {
-    storage = new Storage({
-      dbPath: ":memory:",
+    storage = storages.open({
       transcriptsDir: ".",
       auditDir: ".",
     });

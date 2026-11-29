@@ -1,15 +1,23 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { buildChannelDeliveryPayload, buildChannelDeliveryIdempotencyKey } from "./gateway/channel-delivery-helpers.js";
 import { NotificationRoutingService } from "./notification-routing-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 it("returns honest queue admission then reads exact settlement without invoking delivery again", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "gc-notification-settlement-"));
-  const raw = new Storage({
-    dbPath: ":memory:",
+  const raw = storages.open({
     transcriptsDir: path.join(directory, "transcripts"),
     auditDir: path.join(directory, "audit"),
   });

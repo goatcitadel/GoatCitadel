@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ApprovalCreateInput,
   ApprovalRequest,
@@ -12,7 +12,7 @@ import type {
 import { invokeIntegrationConnectionAction, type IntegrationActionHost } from "./integration-action-service.js";
 import type { ExternalSideEffectRunStore } from "./external-side-effect-runner-service.js";
 import { approveDryRun, createInMemoryDryRunCommitStore } from "./dry-run-commit-service.js";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   CITADEL_WARD_INTEGRATION_ACTION_APPROVAL_KIND,
   computeCitadelWardIntegrationTargetFingerprint,
@@ -20,6 +20,15 @@ import {
   readCitadelWardApprovalPayload,
   type CitadelWardSealedApprovalPayload,
 } from "./citadel-ward-approval.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function createConnection(overrides: Partial<IntegrationConnection> = {}): IntegrationConnection {
   return {
@@ -2339,8 +2348,7 @@ describe("integration-action-service", () => {
 
       it("commits a strict local-bridge dry-run after its preflight refusal ledger row", async () => {
         const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-local-bridge-dry-run-"));
-        const storage = new Storage({
-          dbPath: ":memory:",
+        const storage = storages.open({
           transcriptsDir: path.join(root, "transcripts"),
           auditDir: path.join(root, "audit"),
         });

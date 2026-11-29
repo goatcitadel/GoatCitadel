@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { RUN_VARIABLE_SCHEMA_VERSION, hashRunVariableSchema } from "@goatcitadel/contracts";
-import { Storage } from "@goatcitadel/storage";
 import { persistChatRunVariableEvidence, resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function createFixture() {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const storage = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   storage.chatSessionMeta.ensure("session-1", undefined, "workspace-1");
   const schema = {
     version: RUN_VARIABLE_SCHEMA_VERSION,

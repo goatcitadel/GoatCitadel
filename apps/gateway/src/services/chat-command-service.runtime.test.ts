@@ -2,11 +2,20 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { listChatCommandCatalog, parseChatCommand, type ChatCommandDependencies } from "./chat-command-service.js";
 import { SkillLearningService, type SkillLearningResult } from "./skill-learning-service.js";
 import { createChatCommandDependencies } from "./chat-command-dependencies.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function learningResult(overrides: Partial<SkillLearningResult> = {}): SkillLearningResult {
   return {
@@ -417,8 +426,7 @@ describe("chat command runtime dispatch", () => {
 
   it("preserves parser correction bytes through the real learning artifact boundary", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-hx401-command-bytes-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });

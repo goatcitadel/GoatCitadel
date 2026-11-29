@@ -1,5 +1,4 @@
-import { describe, expect, it } from "vitest";
-import { Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   readExactGeneralChatPostCommitPendingMarker,
   verifyCheckpointAnchoredChatTurnRuntimeAuthority,
@@ -9,10 +8,19 @@ import {
   DevVerificationRouteService,
 } from "./dev-verification-route-service.js";
 import { parseDurableChatTurnPayload } from "./durable-execution-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("DevVerificationRouteService durable Chat waits", () => {
   it("seeds an admitted checkpoint-anchored user-input wait that resumes canonically", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const service = new DevVerificationRouteService({ storage } as never);
       const now = "2026-07-30T00:00:00.000Z";
@@ -113,7 +121,7 @@ describe("DevVerificationRouteService durable Chat waits", () => {
 
 describe("DevVerificationRouteService Chat attachment evidence", () => {
   it("seeds one idempotent local URL source plus rendered citation and tool truth", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const now = "2026-07-30T02:00:00.000Z";
       const workspaceId = "workspace-attachment-verification";
@@ -198,7 +206,7 @@ describe("DevVerificationRouteService Chat attachment evidence", () => {
   });
 
   it("fails closed for a foreign workspace or incomplete active turn", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const now = "2026-07-30T02:00:00.000Z";
       storage.chatSessionMeta.ensure("session-1", now, "workspace-1");

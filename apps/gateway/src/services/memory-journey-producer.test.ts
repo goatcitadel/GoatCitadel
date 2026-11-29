@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError, type MemoryItemRecord, type MemoryLifecyclePatch } from "@goatcitadel/contracts";
 import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
 import {
@@ -13,6 +13,15 @@ import {
   type MemoryLifecycleApprovalBindingV1,
 } from "./memory-journey-producer.js";
 import { MemoryLifecycleService } from "./memory-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 
@@ -778,8 +787,7 @@ interface Harness {
 
 function createHarness(label: string): Harness {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `goatcitadel-memory-journey-${label}-`));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

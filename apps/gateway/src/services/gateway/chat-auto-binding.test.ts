@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readDurableChatTurnExecutionPayloadAuthority, type ChatSendMessageRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import Fastify from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { idempotencyHeaderPlugin } from "../../plugins/idempotency.js";
 import { registerChatSessionRoutes } from "../../routes/chat.sessions.js";
 import {
@@ -20,6 +20,15 @@ import {
   SessionControlService,
 } from "../session-control-service.js";
 import { createDurableChatTurnPayload } from "./durable-chat-turn-payload.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const sessionId = "session-1";
 const workspaceId = "default";
@@ -52,8 +61,7 @@ afterEach(() => {
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "goatcitadel-chat-auto-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: join(root, "transcripts"),
     auditDir: join(root, "audit"),
   });

@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
 import {
   createChatSession,
@@ -10,6 +10,15 @@ import {
   listChatSessions,
   type ChatSessionDependencies,
 } from "./chat-session-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("forkChatSessionFromTurn", () => {
   const tempDirs: string[] = [];
@@ -18,8 +27,7 @@ describe("forkChatSessionFromTurn", () => {
   it("materializes the selected path and attachment bytes without replaying execution records", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-chat-fork-"));
     tempDirs.push(root);
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });
@@ -136,8 +144,7 @@ describe("forkChatSessionFromTurn", () => {
   });
 
   it("rejects a fork when the selected path contains active work", async () => {
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(os.tmpdir(), "gc-chat-fork-active-transcripts"),
       auditDir: path.join(os.tmpdir(), "gc-chat-fork-active-audit"),
     });
@@ -196,8 +203,7 @@ describe("forkChatSessionFromTurn", () => {
   it("removes the new session and copied files when materializing the fork fails", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-chat-fork-"));
     tempDirs.push(root);
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });

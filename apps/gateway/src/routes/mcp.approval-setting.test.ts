@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import {
   ValidationError,
   type McpServerCreateInput,
@@ -19,6 +19,15 @@ import { authPlugin } from "../plugins/auth.js";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { mcpRoutes } from "./mcp.js";
 import { installRouteAccessTracking } from "./route-access.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 const MONEY_REFUSAL = "This connector can move money, so changes can't be set to run on their own.";
 
@@ -30,8 +39,7 @@ const apps: FastifyInstance[] = [];
 beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-approval-setting-routes-"));
   storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

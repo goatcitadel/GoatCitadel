@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import type { CapabilityArtifactRecord, CodeModeRunRecord } from "@goatcitadel/contracts";
 import {
@@ -13,6 +13,15 @@ import {
   type EvidenceReceipt,
 } from "./evidence-receipt-service.js";
 import { InMemoryEvidenceReceiptSigningKeyProvider } from "./evidence-receipt-signing-key.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const createdRoots: string[] = [];
 const openStorages: Storage[] = [];
@@ -41,7 +50,7 @@ function createStorage(): Storage {
   const auditDir = path.join(root, "audit");
   fs.mkdirSync(transcriptsDir, { recursive: true });
   fs.mkdirSync(auditDir, { recursive: true });
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir, auditDir });
+  const storage = storages.open({ transcriptsDir, auditDir });
   openStorages.push(storage);
   return storage;
 }

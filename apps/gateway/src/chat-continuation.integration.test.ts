@@ -1,21 +1,29 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
-import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createLocalAsyncStorage } from "@goatcitadel/storage";
 import { APPROVAL_EXPIRY_ACTOR_ID, type ChangePlanRecord } from "@goatcitadel/contracts";
 import { EvolutionControlPlaneService } from "./services/evolution-control-plane-service.js";
 import { EvolutionControlPlaneAdapterRegistry } from "./services/evolution-control-plane-adapter.js";
 import { RuntimeConfigurationChangePlanAdapter } from "./services/runtime-configuration-change-plan-adapter.js";
 import { readChangePlanApprovalDisposition } from "./services/evolution-control-plane-approval-disposition.js";
 import { createChatContinuationForGateway } from "./services/chat-continuation-composition.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 it("renews one exact expired setup across tabs, applies only after fresh approval, and never revives old authority", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-chat-continuation-"));
   expect(path.dirname(path.resolve(root))).toBe(path.resolve(os.tmpdir()));
   expect(path.basename(root)).toMatch(/^gc-chat-continuation-/u);
-  const storage = new Storage({
-      dbPath: ":memory:",
+  const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

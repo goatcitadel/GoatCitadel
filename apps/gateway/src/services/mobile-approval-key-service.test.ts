@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSqliteAsyncStorage, deriveMobileApprovalKeyId, Storage } from "@goatcitadel/storage";
 import {
   buildMobileApprovalDecisionSigningPayload,
@@ -7,6 +7,15 @@ import {
   MobileApprovalKeyService,
   normalizeEd25519PublicKey,
 } from "./mobile-approval-key-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const stores: Storage[] = [];
 
@@ -250,7 +259,7 @@ describe("MobileApprovalKeyService", () => {
 });
 
 function createHarness(now?: () => Date, isGrantActive: (grantId: string) => Promise<boolean> = async () => true) {
-  const sync = new Storage({ dbPath: ":memory:", transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const sync = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   stores.push(sync);
   const storage = createSqliteAsyncStorage(sync);
   const service = new MobileApprovalKeyService({ storage, isGrantActive, now });

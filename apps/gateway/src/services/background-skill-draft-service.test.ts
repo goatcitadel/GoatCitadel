@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,15 @@ import {
   resolveBackgroundSkillEvaluationTarget,
 } from "./background-skill-candidate-evidence.js";
 import { SkillEvaluationService } from "./skill-evaluation-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 const resources: { storage: Storage; root: string }[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -38,8 +47,7 @@ const markdown = [
 ].join("\n\n");
 async function fixture(sourceCount = 1, freeze = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-background-skill-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

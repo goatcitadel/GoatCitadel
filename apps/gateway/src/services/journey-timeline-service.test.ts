@@ -3,12 +3,21 @@ import os from "node:os";
 import path from "node:path";
 import type { GovernanceJourneyEventRecord } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   JourneyTimelineService,
   decodeJourneyTimelineCursor,
   encodeJourneyTimelineCursor,
 } from "./journey-timeline-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const created: Array<{ root: string; storage: Storage }> = [];
 const FINGERPRINT = "a".repeat(64);
@@ -372,8 +381,7 @@ describe("JourneyTimelineService HX-402", () => {
 
 async function createHarness(): Promise<{ storage: Storage; service: JourneyTimelineService }> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-hx402-journey-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import Fastify from "fastify";
 import { ConflictError, type ToolInvokeRequest, type ToolPolicyConfig } from "@goatcitadel/contracts";
 import { ToolPolicyEngine } from "@goatcitadel/policy-engine";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerChatSessionRoutes } from "../routes/chat.sessions.js";
 import { ChatAutoActionPolicy, classifyChatAutoAction, type ResolvedAutoAction } from "./chat-auto-action-policy.js";
 import {
@@ -28,6 +28,15 @@ import {
   type RemoteWorkerChatPlacementDependencies,
 } from "./remote-worker-chat-placement-service.js";
 import { createAuthenticatedOperatorAdmissionContext, SessionControlService } from "./session-control-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const action = (toolName: string, overrides: Partial<ResolvedAutoAction> = {}): ResolvedAutoAction => ({
   toolName,
@@ -98,8 +107,7 @@ async function setup(
   mkdirSync(project);
   writeFileSync(file, "const verifiedSearch = 1;\n");
   writeFileSync(protectedFile, "protected\n");
-  const raw = new Storage({
-    dbPath: ":memory:",
+  const raw = storages.open({
     transcriptsDir: join(root, "transcripts"),
     auditDir: join(root, "audit"),
   });

@@ -1,11 +1,20 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ChatMessageRecord, ChatSendMessageRequest } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { prepareAgentChatTurn, type ChatTurnPrepHost } from "./chat-turn-prep-service.js";
 import { freezeChatTurnExecutionRequest } from "./session-control-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const SESSION_ID = "session-preserved-prefs";
 const fixtures: Array<{ storage: AsyncStorage; directory: string }> = [];
@@ -19,8 +28,7 @@ afterEach(async () => {
 async function createFixture() {
   const directory = await mkdtemp(path.join(os.tmpdir(), "goat-prep-prefs-"));
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     }),

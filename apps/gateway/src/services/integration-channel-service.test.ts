@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ConflictError,
   NotFoundError,
@@ -9,7 +9,7 @@ import {
   type DiscordPairingRecord,
   type IntegrationConnection,
 } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { ChannelSecretCustodyService } from "./channel-secret-custody-service.js";
 import {
   IntegrationChannelService,
@@ -20,6 +20,15 @@ import {
   updateIntegrationConnection,
   type IntegrationChannelPort,
 } from "./integration-channel-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function createDeps(): IntegrationChannelPort {
   const connections = new Map<string, IntegrationConnection>();
@@ -608,8 +617,7 @@ describe("integration-channel-service removing a channel", () => {
 
   it("keeps the connection's conversations when it is removed", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-channel-removal-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });

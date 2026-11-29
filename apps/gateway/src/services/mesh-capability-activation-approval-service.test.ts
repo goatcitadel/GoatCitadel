@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MESH_CAPABILITY_EFFECT_DIFF_SCHEMA_VERSION,
   MESH_CAPABILITY_PERMISSION_DIFF_SCHEMA_VERSION,
@@ -16,6 +16,15 @@ import {
   deriveMeshCapabilityActivationApprovalId,
   type CreateMeshCapabilityActivationApprovalInput,
 } from "./mesh-capability-activation-approval-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function expectedDeterministicApprovalId(input: {
   workspaceId: string;
@@ -51,7 +60,7 @@ afterEach(() => {
 });
 
 function createHost(): { storage: AsyncStorage; syncStorage: Storage } {
-  const syncStorage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const syncStorage = storages.open({ transcriptsDir: ".", auditDir: "." });
   openStorage.push(syncStorage);
   return { storage: createLocalAsyncStorage(syncStorage), syncStorage };
 }

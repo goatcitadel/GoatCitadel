@@ -1,9 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EngineeringLearningService } from "./engineering-learning-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -13,7 +21,7 @@ afterEach(() => {
 describe("engineering learning lifecycle", () => {
   it("creates one source-grounded proposal per run and excludes it from context until activation", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     cleanups.push(
       () => storage.close(),
       () => fs.rmSync(root, { recursive: true, force: true }),
@@ -58,7 +66,7 @@ describe("engineering learning lifecycle", () => {
 
   it("marks proposals stale when recorded source evidence changes", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     cleanups.push(
       () => storage.close(),
       () => fs.rmSync(root, { recursive: true, force: true }),
@@ -91,7 +99,7 @@ describe("engineering learning lifecycle", () => {
 
   it("rejects an activation approval when source evidence becomes stale before apply", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     cleanups.push(
       () => storage.close(),
       () => fs.rmSync(root, { recursive: true, force: true }),
@@ -126,7 +134,7 @@ describe("engineering learning lifecycle", () => {
 
   it("rejects ineligible work before persistence", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
     cleanups.push(
       () => storage.close(),
       () => fs.rmSync(root, { recursive: true, force: true }),

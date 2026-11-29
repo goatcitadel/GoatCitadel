@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ExternalSideEffectRunRecord } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import {
   type ExternalSideEffectProbeResult,
   type ExternalSideEffectRunStore,
@@ -11,6 +11,15 @@ import {
   runIdempotentExternalSideEffect,
   runReplaySafeExternalSideEffectWorker,
 } from "./external-side-effect-runner-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const CHECKED_AT = "2026-10-16T00:00:00.000Z";
 const BOUNDARY = "durable_connector_delivery";
@@ -28,8 +37,7 @@ function createStorage(): AsyncStorage {
   const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-reconcile-"));
   tempRoots.push(root);
   return createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

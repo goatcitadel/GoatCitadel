@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +8,20 @@ import { getChatApprovalMode, updateChatApprovalMode } from "./chat-approval-mod
 import { agentSendChatMessage, agentSendChatMessageStream, type ChatTurnEntryHost } from "./chat-turn-entry-service.js";
 import { getSessionControlRuntimeOwner } from "./session-control-runtime-owner.js";
 import { createAuthenticatedOperatorAdmissionContext } from "./session-control-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("Chat turn authenticated heartbeat preemption seam", () => {
   it("refuses a streamed Auto turn when its binding switches to an integration after admission", async () => {
     const root = mkdtempSync(join(tmpdir(), "goatcitadel-auto-stream-binding-"));
-    const raw = new Storage({
-      dbPath: ":memory:",
+    const raw = storages.open({
       transcriptsDir: join(root, "transcripts"),
       auditDir: join(root, "audit"),
     });
@@ -93,8 +101,7 @@ describe("Chat turn authenticated heartbeat preemption seam", () => {
     "rejects %s Auto sends before durable-disabled admission",
     async (variant) => {
       const root = mkdtempSync(join(tmpdir(), "goatcitadel-auto-entry-"));
-      const raw = new Storage({
-        dbPath: ":memory:",
+      const raw = storages.open({
         transcriptsDir: join(root, "transcripts"),
         auditDir: join(root, "audit"),
       });

@@ -12,6 +12,15 @@ import { registerChannelSetupIntegrationRoutes } from "./integrations-channel-se
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { authPlugin } from "../plugins/auth.js";
 import { installRouteAccessTracking } from "./route-access.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let storage: Storage,
   root: string,
@@ -21,8 +30,7 @@ const oldToken = "123456:synthetic_original_token_abcdef",
   nextToken = "123456:synthetic_replaced_token_abcdef";
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-channel-review-routes-"));
-  storage = new Storage({
-    dbPath: ":memory:",
+  storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import {
   NotificationRoutingService,
   accountFromNotificationSecretRef,
   parseAllowedNotificationWebhookUrl,
 } from "./notification-routing-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const openStorage: Storage[] = [];
 
@@ -13,7 +22,7 @@ afterEach(() => {
 });
 
 function harness(statuses: Array<"delivered" | "failed" | "unknown_after_send"> = ["delivered"]) {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const storage = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   openStorage.push(storage);
   let id = 0;
   let nowMs = Date.parse("2026-07-27T20:00:00.000Z");

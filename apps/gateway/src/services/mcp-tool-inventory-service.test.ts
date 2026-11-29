@@ -3,9 +3,18 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { McpServerRecord, McpToolRecord } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { McpServerStore } from "./mcp-server-store.js";
 import { normalizeMcpPolicy } from "./mcp-server-policy.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 const SERVERS_KEY = "mcp_servers_v1";
 const TOOLS_KEY = "mcp_tools_v1";
@@ -19,8 +28,7 @@ describe("MCP tool inventory annotations", () => {
   beforeAll(() => {
     directory = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-tool-inventory-"));
     storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(directory, "transcripts"),
         auditDir: path.join(directory, "audit"),
       }),

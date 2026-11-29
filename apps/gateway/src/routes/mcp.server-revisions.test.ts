@@ -20,6 +20,15 @@ import { authPlugin } from "../plugins/auth.js";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { mcpRoutes } from "./mcp.js";
 import { installRouteAccessTracking } from "./route-access.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let storage: AsyncStorage,
   localStorage: Storage,
@@ -37,8 +46,7 @@ const followUpFailures = [
 ];
 beforeAll(() => {
   const root = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-reviewed-routes-"));
-  localStorage = new Storage({
-    dbPath: ":memory:",
+  localStorage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

@@ -2,10 +2,19 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { canonicalJsonString, ConflictError } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { assertCallerPolicyScopeBound, type ChatPolicyScopeStorage } from "./chat-policy-scope-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const resources: Array<{ root: string; storage: Storage }> = [];
 
@@ -47,8 +56,7 @@ function chatTurnPayload(runId: string, sessionId: string, workspaceId: string):
 
 async function harness() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-policy-scope-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

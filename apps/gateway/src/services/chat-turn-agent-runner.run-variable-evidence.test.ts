@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   RUN_VARIABLE_SCHEMA_VERSION,
   hashRunVariableSchema,
@@ -10,10 +10,19 @@ import {
   type ChatTurnTraceRecord,
   type RunVariableSchema,
 } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { ChatTurnAgentRunner } from "./chat-turn-agent-runner.js";
 import { freezeChatTurnExecutionRequest } from "./session-control-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const fixtures: Array<{ storage: AsyncStorage; directory: string }> = [];
 afterEach(async () => {
@@ -26,8 +35,7 @@ afterEach(async () => {
 async function createFixture() {
   const directory = await mkdtemp(path.join(os.tmpdir(), "goat-run-variable-trace-"));
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     }),

@@ -15,7 +15,7 @@ import {
   Storage,
 } from "@goatcitadel/storage";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ApprovalEffectsService,
   deriveApprovalResolutionEffectsResult,
@@ -65,6 +65,15 @@ import {
   computeEffectiveChatTurnRequestMaterialSha256,
   computeFrozenChatTurnAdmissionMaterialSha256,
 } from "./session-control-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const APPROVAL_TEST_POST_COMMIT_ELIGIBILITY = {
   version: 1 as const,
@@ -77,7 +86,7 @@ describe("approval-resolution-effects-service", () => {
   it.each(["tool.invoke", "code_mode.run"] as const)(
     "terminalizes refused Auto replay for %s without dispatch",
     async (actionType) => {
-      const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+      const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
       try {
         const approvalId = `auto-refused-${actionType}`;
         storage.approvals.createDeterministicDetachedWithTtlDuration(
@@ -124,7 +133,7 @@ describe("approval-resolution-effects-service", () => {
   );
 
   it("yields fanout execution to durable Chat without changing its pending action or replaying the effect after restart", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const approvalId = "fanout-owner-approval";
       storage.approvals.createDeterministicDetachedWithTtlDuration(
@@ -615,7 +624,7 @@ describe("approval-resolution-effects-service", () => {
   it.each(["remote_worker.native_runtime", "remote_worker.native_runtime_install"])(
     "keeps an early %s review waiting until its exact parent wake completes",
     async (kind) => {
-      const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+      const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
       try {
         const scope = {
           registryWorkspaceId: "registry",
@@ -729,7 +738,7 @@ describe("approval-resolution-effects-service", () => {
   );
 
   it("retains worker approval execution across processor restart without waking Chat or changing the request", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const approvalId = "remote-resume-approval";
       storage.approvals.createDeterministicDetachedWithTtlDuration(
@@ -3244,7 +3253,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("keeps legacy v1 Chat runs out of the durable approval-resume path", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-08-06T00:00:00.000Z";
     const runId = "durable-legacy-v1-approval";
     const turnId = "turn-legacy-v1-approval";
@@ -3312,7 +3321,7 @@ describe("approval-resolution-effects-service", () => {
   ])(
     "settles $toolName before resuming Chat with context usage $exposed",
     async ({ toolName, enabled, storedEstimate, exposed }) => {
-      const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+      const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
       const now = "2026-08-06T00:00:00.000Z";
       const runId = "durable-approved-search-resume";
       const turnId = "turn-approved-search-resume";
@@ -3502,7 +3511,7 @@ describe("approval-resolution-effects-service", () => {
   );
 
   it("rolls back durable completion and assistant materialization when the child trace patch fails", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-child-atomic";
     const turnId = "child-turn-atomic";
@@ -3574,7 +3583,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("materializes manual-reconciliation approval truth as failed Chat and durable state", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-approved-unknown";
     const turnId = "turn-approved-unknown";
@@ -3796,7 +3805,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("does not partially rewrite tool approval state when terminal Chat completion wins", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-terminal-before-failure";
     const turnId = "turn-terminal-before-failure";
@@ -3922,7 +3931,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("rolls back durable completion and assistant materialization when the parent trace patch fails", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-parent-atomic";
     const turnId = "parent-turn-atomic";
@@ -4046,7 +4055,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("keeps a delegation parent resumable until every persisted dependency-plan step is terminal", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-parent-fanin";
     const turnId = "parent-turn-fanin";
@@ -4181,7 +4190,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("refuses to seize a receipt-less completed durable run during approval materialization", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-already-completed";
     const turnId = "turn-already-completed";
@@ -4274,7 +4283,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("rolls back approval completion when cancellation wins after the caller snapshot", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-cancelled-after-snapshot";
     const turnId = "turn-cancelled-after-snapshot";
@@ -4349,7 +4358,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("preserves enriched canonical assistant truth on a same-receipt replay without publishing inside the transaction", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const replayAt = "2026-04-11T00:00:02.000Z";
     const runId = "durable-same-receipt-replay";
@@ -4494,7 +4503,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("records completion and installs a fresh approved-turn post-commit generation atomically", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-waiting";
     const turnId = "turn-approved";
@@ -4616,7 +4625,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("converges retries from two child approvals on one delegation-parent materialization identity", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-parent-two-approvals";
     const turnId = "turn-parent-two-approvals";
@@ -4699,7 +4708,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("rejects the same approval provenance for a different delegation-parent aggregate", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-parent-identity-boundary";
     const turnId = "turn-parent-identity-boundary";
@@ -4777,7 +4786,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("fails closed when a competing approval wins the durable completion conflict", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const now = "2026-04-11T00:00:00.000Z";
     const runId = "durable-conflict";
     const turnId = "turn-approved";
@@ -5490,7 +5499,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("lets a restarted worker reclaim and complete a deferred Code Mode effect after the retry lease", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const asyncStorage = createSqliteAsyncStorage(storage);
     const approval = storage.approvals.create({
       kind: "code_mode.run",
@@ -5583,7 +5592,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("dispatches code_mode.aider_promote pending actions through executeCodeModePendingApproval", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const asyncStorage = createSqliteAsyncStorage(storage);
     const approval = storage.approvals.create({
       kind: "code_mode.aider_promote",
@@ -7261,7 +7270,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("enqueues and executes the approved external knowledge-snapshot recovery on the C2-deterministic effect identity", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const { approval, payload } = createApprovedExternalKnowledgeSnapshotApproval(storage);
       const identities = deriveExternalSourceKnowledgeSnapshotMaterializedIdentities(payload);
@@ -7346,7 +7355,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("fails terminal governance denials closed and defers a live policy denial for bounded retry", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const { approval } = createApprovedExternalKnowledgeSnapshotApproval(storage);
       // Expiry (and every other governance denial except policy) is terminal.
@@ -7380,7 +7389,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("defers the external knowledge-snapshot effect for retry while deny-wins policy denies it", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const { approval } = createApprovedExternalKnowledgeSnapshotApproval(storage);
       // The C2 design explicitly supports deny-now/re-allow-later, so a policy
@@ -7425,7 +7434,7 @@ describe("approval-resolution-effects-service", () => {
   });
 
   it("enqueues no external knowledge-snapshot effect for a rejected approval", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const { approvalId } = createExternalKnowledgeSnapshotApprovalRow(storage);
       const rejected = storage.approvals.resolve(approvalId, { decision: "reject", resolvedBy: "operator-1" });
@@ -7781,7 +7790,7 @@ const commsLinkage = (actionType: string, connectorId: string) => ({ actionType,
 
 describe("communications approval effects", () => {
   function createCommsEffectHarness() {
-    const raw = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const raw = storages.open({ transcriptsDir: ".", auditDir: "." });
     const storage = createSqliteAsyncStorage(raw);
     const providerInvokes: string[] = [];
     const host: CommsHost = {
@@ -8188,7 +8197,7 @@ describe("citadel ward approval effects", () => {
   const WARD_KEY = Buffer.alloc(32, 9);
 
   function createWardEffectHarness() {
-    const raw = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const raw = storages.open({ transcriptsDir: ".", auditDir: "." });
     const storage = createSqliteAsyncStorage(raw);
     const a2a = {
       sendOutbound: vi.fn(async () => ({

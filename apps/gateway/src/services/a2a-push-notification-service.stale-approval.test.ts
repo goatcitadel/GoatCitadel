@@ -1,9 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { A2ABridgeTask, A2ABridgeTaskEvent, ApprovalCreateInput, ApprovalRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { A2APushNotificationService } from "./a2a-push-notification-service.js";
 import { buildCitadelWardApprovalEffectDeps } from "./citadel-ward-approval-effect-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const PEER = { peerId: "peer-1", scopes: ["a2a:jsonrpc"] };
 const TASK_ID = "a2a-task-stale";
@@ -34,7 +43,7 @@ describe("A2APushNotificationService stale push approvals", () => {
 
   /** Defers event 5 behind approval A on the original config. */
   async function createPush(afterConfigRead?: () => Promise<void>) {
-    storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     const sync = storage;
     const asyncStorage = createSqliteAsyncStorage(sync);
     const pushConfigs = asyncStorage.a2aTaskPushConfigs;

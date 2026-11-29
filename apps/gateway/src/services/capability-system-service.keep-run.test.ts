@@ -15,6 +15,15 @@ import type {
 import { executeTool } from "@goatcitadel/policy-engine";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CapabilitySystemService, type ApprovedCodeModeRequest } from "./capability-system-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 // Each case spawns a real Code Mode child process; a contended Windows host needs headroom.
 const RUN_TIMEOUT_MS = 60_000;
@@ -28,8 +37,7 @@ let shared: { storage: Storage; asyncStorage: ReturnType<typeof createSqliteAsyn
 function sharedStorage() {
   if (!shared) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-code-mode-request-db-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(dir, "transcripts"),
       auditDir: path.join(dir, "audit"),
     });
