@@ -122,13 +122,13 @@ describe("repairs page model", () => {
       },
     });
     expect(buildRepairsPage(snapshot({ open: [repaired] })).intro).toBe(
-      "Nothing looks stuck. 1 thing was fixed automatically and clears on the next check.",
+      "Nothing looks stuck. 1 thing was fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone.",
     );
     const page = buildRepairsPage(
       snapshot({ open: [repaired, finding()], recentlyCleared: [{ ...repaired, state: "cleared" }] }),
     );
     expect(page.intro).toBe(
-      "1 thing looks stuck as of the last check. 1 thing was fixed automatically and clears on the next check. GoatCitadel checks every 5 minutes.",
+      "1 thing looks stuck as of the last check. 1 thing was fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone. GoatCitadel checks every 5 minutes.",
     );
     expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically (shown here)", value: "2" });
     expect(page.open[0]).toMatchObject({

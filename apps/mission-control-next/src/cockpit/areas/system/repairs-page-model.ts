@@ -223,7 +223,7 @@ export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsP
   const stuck = open.filter((item) => !item.repaired).length;
   const justFixed = open.length - stuck;
   const fixedNote = justFixed
-    ? `${plural(justFixed, "thing")} ${justFixed === 1 ? "was" : "were"} fixed automatically and clear${justFixed === 1 ? "s" : ""} on the next check.`
+    ? `${plural(justFixed, "thing")} ${justFixed === 1 ? "was" : "were"} fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone.`
     : "";
   const intro = stuck
     ? [

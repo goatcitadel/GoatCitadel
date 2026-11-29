@@ -131,7 +131,7 @@ it("lists open findings in plain words, links each to the thing it names, and of
   await open();
   await vi.waitFor(() =>
     expect(container.textContent).toContain(
-      "2 things look stuck as of the last check. 1 thing was fixed automatically and clears on the next check.",
+      "2 things look stuck as of the last check. 1 thing was fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone. Some checks are incomplete.",
     ),
   );
   expect(container.querySelector("h1")?.textContent).toBe("Repairs");
