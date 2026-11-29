@@ -29,7 +29,8 @@ export interface PresentedDesktopRestarts {
 const RESTARTED = "GoatCitadel stopped responding, so the desktop app restarted it.";
 // After restarts the desktop app gives up at its limit or on a startup failure a restart can't fix: name no cause.
 const GAVE_UP = "The desktop app stopped trying to restart GoatCitadel until it was started again.";
-// With no restart yet, the only way it gives up is a startup failure the launcher marked as not worth retrying.
+// `attempt` counts restarts in the watchdog's window, and its limit is at least 1. So a give-up at 0 can only be a
+// startup failure the launcher marked as not worth retrying. Earlier restarts may have fallen out of the window.
 const GAVE_UP_AT_START =
   "GoatCitadel couldn't start, and a restart wouldn't help, so the desktop app didn't restart it.";
 

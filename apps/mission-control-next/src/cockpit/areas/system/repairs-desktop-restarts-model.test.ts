@@ -64,13 +64,14 @@ describe("presentDesktopRestarts", () => {
     expect(new Set(page?.entries.map((entry) => entry.key)).size).toBe(2);
   });
 
-  it("says a give-up before any restart was a startup failure, with no restart count", () => {
+  it("says a give-up with no restart in the watchdog's window was a startup failure, with no restart count", () => {
     const page = presentDesktopRestarts(
       log({
         entries: [{ at: "2026-11-28T11:00:00.000Z", action: "give_up", attempt: 0, maxAttempts: 3, reason: "" }],
       }),
     );
-    // Only a startup failure the launcher marked as not worth retrying makes it give up before restarting.
+    // `attempt` counts restarts in the window and the limit is at least 1, so only a startup failure the launcher
+    // marked as not worth retrying makes it give up at 0.
     expect(page?.entries[0]?.summary).toBe(
       "GoatCitadel couldn't start, and a restart wouldn't help, so the desktop app didn't restart it.",
     );
