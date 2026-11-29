@@ -37,10 +37,16 @@ export interface RuntimeRepairObservation {
   approvalWaits: RuntimeRepairApprovalWait[];
   pendingApprovals: ApprovalRequest[];
   expiredPendingApprovals: ApprovalRequest[];
-  deadLetters: DurableDeadLetterRecord[];
+  deadLetters: RuntimeRepairDeadLetter[];
   /** The most recently created durable runs, any status. */
   recentRuns: DurableRunRecord[];
 }
+
+/**
+ * A dead letter plus which workspace's Inbox lists its run: `null` when no Inbox does, absent when that could not be
+ * read. The workspace only adds facts: it never changes a finding's identity.
+ */
+export type RuntimeRepairDeadLetter = DurableDeadLetterRecord & { inboxWorkspaceId?: string | null };
 
 export interface RuntimeRepairFindingCandidate {
   detectorId: RuntimeRepairDetectorId;
@@ -199,6 +205,11 @@ function detectDeadLetters(observed: RuntimeRepairObservation, settings: Runtime
   return observed.deadLetters.flatMap((entry) => {
     if (entry.resolvedAt) return [];
     const transient = classifyTransientFailure(entry.reason, settings.extraTransientMarkers);
+    const workspace = entry.inboxWorkspaceId;
+    // The Inbox offers "Recover run" for a stopped run in its workspace. `null` means no Inbox lists it: the run is
+    // gone, names no workspace, or names two that disagree.
+    const inbox: Record<string, string | boolean> =
+      workspace === undefined ? {} : workspace === null ? { inboxListed: false } : { inboxWorkspaceId: workspace };
     return [
       candidate(
         "durable.dead-letter",
@@ -207,7 +218,7 @@ function detectDeadLetters(observed: RuntimeRepairObservation, settings: Runtime
           ? "A run stopped for good after a temporary failure. Retrying it once would likely work."
           : "A run stopped for good and needs a decision before it is retried.",
         transient ? "automatic" : "proposed",
-        { transient, reason: boundedReason(entry.reason) },
+        { transient, reason: boundedReason(entry.reason), ...inbox },
       ),
     ];
   });

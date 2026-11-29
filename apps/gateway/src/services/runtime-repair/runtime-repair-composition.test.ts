@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { NotFoundError, RUNTIME_REPAIR_AUDIT_STREAM } from "@goatcitadel/contracts";
+import { NotFoundError, RUNTIME_REPAIR_AUDIT_STREAM, type DurableRunRecord } from "@goatcitadel/contracts";
 import {
   RUNTIME_REPAIR_SWEEP_BOOT_DELAY_MS,
   RUNTIME_REPAIR_SWEEP_INTERVAL_MS,
@@ -115,6 +115,62 @@ describe("runtime repair composition", () => {
     await expect(createRuntimeRepairReadPort(failing).getApproval("approval-1")).rejects.toThrow(
       "database unavailable",
     );
+  });
+
+  it("adds which Inbox lists each unresolved stopped run, by the run's workspace", async () => {
+    const view = storage();
+    const letter = (deadLetterId: string, runId: string, resolvedAt?: string) => ({
+      deadLetterId,
+      runId,
+      reason: "x",
+      payload: {},
+      createdAt: "2026-11-28T12:00:00.000Z",
+      ...(resolvedAt ? { resolvedAt } : {}),
+    });
+    view.durableRuns.listDeadLetters = vi.fn(() => [
+      letter("dead-1", "run-1"),
+      letter("dead-2", "run-2"),
+      letter("dead-3", "run-3", "2026-11-28T12:01:00.000Z"),
+      letter("dead-4", "run-4"),
+    ]);
+    view.durableRuns.getRunsByIds = vi.fn(
+      () =>
+        new Map([
+          ["run-1", { runId: "run-1", payload: { workspaceId: "one" } } as unknown as DurableRunRecord],
+          [
+            "run-4",
+            {
+              runId: "run-4",
+              payload: { workspaceId: "one" },
+              metadata: { workspaceId: "two" },
+            } as unknown as DurableRunRecord,
+          ],
+        ]),
+    );
+    const listed = await createRuntimeRepairReadPort(view).listDeadLetters(10);
+    expect(listed.map((entry) => [entry.deadLetterId, entry.inboxWorkspaceId])).toEqual([
+      ["dead-1", "one"],
+      // A run that is gone is listed by no Inbox.
+      ["dead-2", null],
+      // A resolved dead letter is left as it is.
+      ["dead-3", undefined],
+      // Nor is a run whose payload and metadata name different workspaces (the Inbox's own rule).
+      ["dead-4", null],
+    ]);
+    expect(view.durableRuns.getRunsByIds).toHaveBeenCalledWith(["run-1", "run-2", "run-4"]);
+  });
+
+  it("still returns stopped runs when their workspaces cannot be read, just without the Inbox", async () => {
+    const view = storage();
+    view.durableRuns.listDeadLetters = vi.fn(() => [
+      { deadLetterId: "dead-1", runId: "run-1", reason: "x", payload: {}, createdAt: "2026-11-28T12:00:00.000Z" },
+    ]);
+    view.durableRuns.getRunsByIds = vi.fn(() => {
+      throw new Error("database unavailable");
+    });
+    const [entry] = await createRuntimeRepairReadPort(view).listDeadLetters(10);
+    expect(entry).toMatchObject({ deadLetterId: "dead-1" });
+    expect(entry).not.toHaveProperty("inboxWorkspaceId");
   });
 
   it("reads only waiting runs and only pending approvals", async () => {

@@ -157,6 +157,34 @@ it("lists open findings in plain words, links each to the thing it names, and of
   expect(container.textContent).toContain("Only the newest ones were checked");
 });
 
+it("links a stopped run that needs you to its Inbox recover item", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    open: [
+      {
+        findingId: "f-4",
+        detectorId: "durable.dead-letter",
+        detectorVersion: 2,
+        fingerprint: "fp-4",
+        subject: { runId: "run-4", deadLetterId: "dead-4" },
+        summary: "A run stopped for good and needs a decision before it is retried.",
+        proposedTier: "proposed",
+        facts: { transient: false, reason: "payload rejected", inboxWorkspaceId: "one" },
+        state: "observed",
+        firstSeenAt: "2026-11-27T11:40:00.000Z",
+        lastSeenAt: checked,
+        seenCount: 1,
+      },
+    ],
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Needs your decision"));
+  expect(links()).toContainEqual([
+    "Recover in Inbox",
+    "/inbox?item=dead_letter%3Adead-4&workspaceId=one&shell=cockpit",
+  ]);
+});
+
 it("shows raw ids only in technical details when the operator turned them on", async () => {
   preferences.showTechnicalDetails = true;
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue(withFindings);

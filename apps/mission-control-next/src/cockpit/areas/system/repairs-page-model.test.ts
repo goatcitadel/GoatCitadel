@@ -167,6 +167,55 @@ describe("repairs page model", () => {
     });
   });
 
+  it("sends a stopped run that needs you straight to its Inbox recover item", () => {
+    const dead = {
+      detectorId: "durable.dead-letter" as const,
+      subject: { runId: "run-9", deadLetterId: "dead 1" },
+      proposedTier: "proposed" as const,
+      facts: { transient: false, reason: "payload rejected", inboxWorkspaceId: "team a" },
+    };
+    const presented = presentRepairFinding(finding(dead));
+    expect(presented.link).toEqual({
+      href: "/inbox?item=dead_letter%3Adead+1&workspaceId=team+a",
+      label: "Recover in Inbox",
+    });
+    expect(presented.technical).toContainEqual(["Inbox workspace", "team a"]);
+    // Automatic repairs off: it could be retried, so the operator can recover it now.
+    expect(presentRepairFinding(finding({ ...dead, proposedTier: "automatic" })).link?.label).toBe("Recover in Inbox");
+    // A retry the sweep will make itself, or already made, opens the run instead.
+    expect(presentRepairFinding(finding({ ...dead, proposedTier: "automatic" }), true).link?.label).toBe("Open run");
+    expect(presentRepairFinding(finding({ ...dead, state: "repaired" })).link?.label).toBe("Open run");
+  });
+
+  it("offers no recovery for a stopped run that already cleared", () => {
+    const cleared = {
+      detectorId: "durable.dead-letter" as const,
+      subject: { runId: "run-9", deadLetterId: "dead-1" },
+      proposedTier: "proposed" as const,
+      state: "cleared" as const,
+      seenCount: 1,
+    };
+    const listed = presentRepairFinding(finding({ ...cleared, facts: { transient: false, inboxWorkspaceId: "one" } }));
+    expect(listed.link).toEqual({ href: "/work/runs/run-9", label: "Open run" });
+    const unlisted = presentRepairFinding(finding({ ...cleared, facts: { transient: false, inboxListed: false } }));
+    expect(unlisted.detail).toBe("");
+  });
+
+  it("says plainly when no Inbox lists a stopped run", () => {
+    const presented = presentRepairFinding(
+      finding({
+        detectorId: "durable.dead-letter",
+        subject: { runId: "run-9", deadLetterId: "dead-1" },
+        proposedTier: "proposed",
+        facts: { transient: false, reason: "x", inboxListed: false },
+        seenCount: 1,
+      }),
+    );
+    // The fact also covers a missing run or conflicting workspaces, so the copy names no cause.
+    expect(presented.detail).toBe("No Inbox lists this stopped run");
+    expect(presented.link).toEqual({ href: "/work/runs/run-9", label: "Open run" });
+  });
+
   it("explains whether automatic repairs run", () => {
     const base = snapshot().automatic;
     expect(presentAutomaticRepairs(undefined)).toEqual({
