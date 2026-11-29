@@ -40,7 +40,6 @@ import { addRemoteWorkerRuntimeApprovalSchema } from "./remote-worker-runtime-ap
 import { createIntegrationConnectionRevisionSchema } from "./integration-connection-revision-schema.js";
 /* eslint-disable max-lines */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
@@ -368,9 +367,9 @@ class SqliteDatabaseClient implements DatabaseClient {
 }
 
 // Per-process schema snapshot used by createDatabase when the template is enabled.
-let schemaTemplatePath: string | undefined;
-let schemaTemplateDirectory: string | undefined;
-let schemaTemplateCleanupRegistered = false;
+// It lives in memory only: vitest ends its workers without running "exit"
+// handlers, so a snapshot folder cleaned up on exit outlived every test file.
+let schemaTemplateBytes: Buffer | undefined;
 let schemaTemplateUnavailable = false;
 
 function pathsReferToSameFile(left: string, right: string): boolean {
@@ -395,7 +394,7 @@ export function createDatabase(options: SqliteOptions): DatabaseClient {
   // per database and the storage suite creates about 1,200 of them, so two thirds
   // of that suite was spent rebuilding one identical schema. With the template on,
   // the first fresh database in a process is snapshotted and later ones start from
-  // that file. `migrate` still runs and still validates the ledger — it simply
+  // a copy of it. `migrate` still runs and still validates the ledger — it simply
   // finds every version applied and does no work.
   const templateEnabled = isSchemaTemplateEnabled() && !isEphemeralSqliteLocation(options.dbPath);
   const existedBefore = templateEnabled && fs.existsSync(options.dbPath);
@@ -495,17 +494,39 @@ function isEphemeralSqliteLocation(dbPath: string): boolean {
 }
 
 function seedFromSchemaTemplate(dbPath: string): boolean {
-  if (!schemaTemplatePath) {
+  const template = schemaTemplateBytes;
+  if (!template) {
     return false;
   }
+  let descriptor: number;
   try {
-    fs.copyFileSync(schemaTemplatePath, dbPath);
-    return true;
+    // "wx" refuses a file that appeared after the caller checked, so the template
+    // never overwrites a database this call did not create.
+    descriptor = fs.openSync(dbPath, "wx");
   } catch {
-    // A template that cannot be copied is a lost optimisation, never a failure:
-    // fall through and migrate this database the ordinary way.
     return false;
   }
+  let seeded = false;
+  try {
+    fs.writeFileSync(descriptor, template);
+    seeded = true;
+  } catch {
+    // A template that cannot be written is a lost optimisation, never a failure.
+    // Empty the file this call created: SQLite opens an empty file as a new
+    // database, which then migrates the ordinary way.
+    try {
+      fs.ftruncateSync(descriptor, 0);
+    } catch {
+      // Then opening the partial copy fails loudly; nothing is silently wrong.
+    }
+  } finally {
+    try {
+      fs.closeSync(descriptor);
+    } catch {
+      // Best effort: SQLite reopens the file by its path, not this descriptor.
+    }
+  }
+  return seeded;
 }
 
 /**
@@ -517,60 +538,27 @@ function seedFromSchemaTemplate(dbPath: string): boolean {
  * nobody declared. Paying the migration once per process keeps the cache trivially
  * correct, and the suite creates roughly five databases per test file.
  *
+ * The snapshot is held in memory (about 8 MB) and never written to a folder of
+ * its own, so there is nothing to clean up: it goes when the process does, however
+ * the process ends.
+ *
  * Only called for a database this process just created, so the snapshot holds
  * schema and whatever the migrations themselves seed — never a caller's data.
  */
 function captureSchemaTemplate(db: DatabaseSync, dbPath: string): void {
-  if (schemaTemplatePath || schemaTemplateUnavailable) {
+  if (schemaTemplateBytes || schemaTemplateUnavailable) {
     return;
   }
-  let unownedTemplateDirectory: string | undefined;
   try {
-    // Fold the WAL back into the main file so the copy is self-contained.
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    const templateDir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-schema-template-"));
-    unownedTemplateDirectory = templateDir;
-    const candidate = path.join(templateDir, "schema-template.db");
-    fs.copyFileSync(dbPath, candidate);
-    registerSchemaTemplateCleanup(templateDir);
-    schemaTemplatePath = candidate;
-    unownedTemplateDirectory = undefined;
-  } catch {
-    if (unownedTemplateDirectory) {
-      try {
-        fs.rmSync(unownedTemplateDirectory, { recursive: true, force: true });
-      } catch {
-        // Preserve the ordinary migration result; process temp cleanup is best-effort.
-      }
+    // Fold the WAL back into the main file so its bytes are the whole database.
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: unknown } | undefined;
+    if (Number(checkpoint?.busy) !== 0) {
+      throw new Error("SQLite schema template checkpoint did not complete");
     }
+    schemaTemplateBytes = fs.readFileSync(dbPath);
+  } catch {
     // Never let the accelerator break a caller; just stop trying.
     schemaTemplateUnavailable = true;
-  }
-}
-
-function registerSchemaTemplateCleanup(templateDirectory: string): void {
-  // This exact path comes from mkdtempSync above. Never derive the removal target
-  // from a caller path, environment variable, prefix scan, or glob.
-  schemaTemplateDirectory = templateDirectory;
-  if (schemaTemplateCleanupRegistered) {
-    return;
-  }
-  schemaTemplateCleanupRegistered = true;
-  process.once("exit", cleanupSchemaTemplate);
-}
-
-function cleanupSchemaTemplate(): void {
-  const ownedTemplateDirectory = schemaTemplateDirectory;
-  schemaTemplateDirectory = undefined;
-  schemaTemplatePath = undefined;
-  if (!ownedTemplateDirectory) {
-    return;
-  }
-  try {
-    fs.rmSync(ownedTemplateDirectory, { recursive: true, force: true });
-  } catch {
-    // The process is already exiting; do not replace its real exit status with
-    // best-effort test-accelerator cleanup noise.
   }
 }
 
