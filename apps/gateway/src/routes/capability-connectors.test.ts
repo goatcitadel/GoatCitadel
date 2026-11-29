@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   ConflictError,
@@ -8,13 +8,17 @@ import {
 } from "@goatcitadel/contracts";
 import {
   ChangePlanRepository,
-  createDatabase,
   MutationIdempotencyRepository,
   type ChangePlanRepositoryCreateInput,
   type ChangePlanRepositoryListInput,
   type ChangePlanRepositoryTransitionInput,
 } from "@goatcitadel/storage";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "../services/migrated-database.test-support.js";
 import type { MutationIdempotencyStore } from "../services/mutation-idempotency-store.js";
 import { ConnectorInstallChangePlanAdapter } from "../services/connector-install-change-plan-adapter.js";
 import { EvolutionControlPlaneAdapterRegistry } from "../services/evolution-control-plane-adapter.js";
@@ -336,15 +340,15 @@ describe("capability connectors route", () => {
     });
 
     describe("through the real control plane", () => {
-      const databases: Array<ReturnType<typeof createDatabase>> = [];
+      const databases = new TempMigratedDatabases();
+      beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
       afterEach(() => {
-        for (const database of databases.splice(0)) database.close();
+        databases.cleanup();
       });
 
       /** The real service and install adapter on a migrated SQLite ledger; only the owners and approvals are faked. */
       function controlPlane(skip: boolean, saveFailure?: Error) {
-        const database = createDatabase({ dbPath: ":memory:" });
-        databases.push(database);
+        const database = databases.open();
         const sync = new ChangePlanRepository(database);
         const servers: McpServerRecord[] = [];
         let settings = {

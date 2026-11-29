@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import rateLimit from "@fastify/rate-limit";
 import {
@@ -20,8 +20,13 @@ import {
 } from "@goatcitadel/contracts";
 import { PluginIdReservedError } from "../services/capability-plugin-actions-service.js";
 import { PluginOwnedError } from "../services/plugin-owned-refusal.js";
-import { createDatabase, MutationIdempotencyRepository } from "@goatcitadel/storage";
+import { MutationIdempotencyRepository } from "@goatcitadel/storage";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "../services/migrated-database.test-support.js";
 import {
   CapabilityPluginInspectionService,
   CapabilityPluginManifestRefusedError,
@@ -695,10 +700,11 @@ describe("capability plugin routes", () => {
   });
 
   describe("a retried inspection", () => {
-    const databases: Array<ReturnType<typeof createDatabase>> = [];
+    const databases = new TempMigratedDatabases();
+    beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
     afterEach(() => {
-      for (const database of databases.splice(0)) database.close();
+      databases.cleanup();
     });
 
     /** The plugin store's row, with the system settings repository's own compare-and-set rule. */
@@ -787,8 +793,7 @@ describe("capability plugin routes", () => {
         gatewayVersion: "1.0.0",
       });
       const { service } = routeService({ inspect: (input) => inspection.inspect(input) });
-      const database = createDatabase({ dbPath: ":memory:" });
-      databases.push(database);
+      const database = databases.open();
       const attempts = new MutationIdempotencyRepository(database);
       const { server } = await build(service, {
         ...(actor === undefined ? {} : { actor }),
@@ -966,9 +971,10 @@ describe("capability plugin routes", () => {
 
   describe("POST /api/v1/capabilities/plugins/install", () => {
     const INSTALL_URL = "/api/v1/capabilities/plugins/install";
-    const databases: Array<ReturnType<typeof createDatabase>> = [];
+    const databases = new TempMigratedDatabases();
+    beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
     afterEach(() => {
-      for (const database of databases.splice(0)) database.close();
+      databases.cleanup();
     });
     const INSTALL_BODY = {
       workspaceId: "default",
@@ -1124,8 +1130,7 @@ describe("capability plugin routes", () => {
     it("hands a retry of an answered key to the service as a replay, so it answers from the first plan", async () => {
       const install = vi.fn(async () => ({ planId: "plan-1", outcome: "applied" as const, summary: "Installed it." }));
       const { service } = routeService({ install });
-      const database = createDatabase({ dbPath: ":memory:" });
-      databases.push(database);
+      const database = databases.open();
       const attempts = new MutationIdempotencyRepository(database);
       const { server } = await build(service, {
         mutationStore: {
@@ -1158,9 +1163,10 @@ describe("capability plugin routes", () => {
     const UNINSTALL_URL = "/api/v1/capabilities/plugins/uninstall";
     const UNINSTALL_BODY = { workspaceId: "default", pluginId: "meeting-tools" };
     const UNINSTALL_KEY = { "idempotency-key": "uninstall-7f0c" };
-    const databases: Array<ReturnType<typeof createDatabase>> = [];
+    const databases = new TempMigratedDatabases();
+    beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
     afterEach(() => {
-      for (const database of databases.splice(0)) database.close();
+      databases.cleanup();
     });
 
     it("uninstalls as the operator, 10 a minute, and answers 202 with the outcome", async () => {
@@ -1283,8 +1289,7 @@ describe("capability plugin routes", () => {
         summary: "Removed 1 piece. Hosts it allowed stay in your allowlist.",
       }));
       const { service } = routeService({ uninstall });
-      const database = createDatabase({ dbPath: ":memory:" });
-      databases.push(database);
+      const database = databases.open();
       const attempts = new MutationIdempotencyRepository(database);
       const { server } = await build(service, {
         mutationStore: {

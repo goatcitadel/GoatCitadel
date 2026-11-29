@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError, NotFoundError, RUN_VARIABLE_SCHEMA_VERSION } from "@goatcitadel/contracts";
-import { createDatabase } from "../../../../packages/storage/src/sqlite.js";
 import { PromptPackRepository } from "../../../../packages/storage/src/prompt-pack-repo.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  openMigratedDatabase,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import { PromptPackService } from "./prompt-pack-service.js";
 import { builtinDefinitionRevision, SECURITY_RED_TEAM_PACK_FILE } from "./prompt-pack/builtin-definition.js";
 import { preparePromptPackImport } from "./prompt-pack/prepare-import.js";
@@ -13,6 +17,7 @@ import { renderPromptPackRunVariableSchema } from "./prompt-pack/run-variable-ma
 const packKey = "security-red-team-v6";
 const markdown = "# Review fixture\n\n# Chat\n\n## No Tools\n\n### TEST-C901: Stored definition\n\nAnswer briefly.\n";
 const cleanups: Array<() => void> = [];
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
@@ -24,8 +29,9 @@ function setup() {
       throw new Error("Unexpected fixture path");
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const db = createDatabase({ dbPath: ":memory:" });
-  cleanups.push(() => db.close());
+  const migrated = openMigratedDatabase();
+  cleanups.push(() => migrated.close());
+  const db = migrated.database;
   const repository = new PromptPackRepository(db);
   const file = path.join(root, "eval-assets", SECURITY_RED_TEAM_PACK_FILE);
   fs.mkdirSync(path.dirname(file));

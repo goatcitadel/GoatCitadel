@@ -23,7 +23,7 @@ import {
 import { EvolutionControlPlaneAdapterRegistry } from "./evolution-control-plane-adapter.js";
 import { EvolutionControlPlaneService, type EvolutionControlPlaneActor } from "./evolution-control-plane-service.js";
 import type { McpServerCreateOptions } from "./mcp-server-admin-service.js";
-import { openMigratedLedger } from "./migrated-ledger.test-support.js";
+import { openMigratedDatabase } from "./migrated-database.test-support.js";
 import { allowsOperatorApprovalSkip } from "./operator-approval-skip.js";
 import { PluginInstallChangePlanAdapter, type PluginInstallSources } from "./plugin-install-change-plan-adapter.js";
 import type { SnapshotManifestParse } from "./plugin-snapshot-manifest.js";
@@ -330,7 +330,7 @@ export function pluginInstallHarness(input: PluginInstallFixture = {}) {
     reportSecretsKept: vi.fn((_error: unknown) => undefined),
   } satisfies PluginInstallSources;
 
-  const ledger = openMigratedLedger();
+  const ledger = openMigratedDatabase();
   const { database } = ledger;
   const sync = new ChangePlanRepository(database);
   const adapter = new PluginInstallChangePlanAdapter(sources);

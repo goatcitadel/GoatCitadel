@@ -16,8 +16,13 @@ import type {
   FinalizeRemoteWorkerBootstrapAdmissionOutcome,
   FinalizeRemoteWorkerBootstrapAdmissionWithNonceInput,
 } from "@goatcitadel/storage";
-import { RemoteWorkerAdmissionRepository, createDatabase } from "@goatcitadel/storage";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { RemoteWorkerAdmissionRepository } from "@goatcitadel/storage";
+import { beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  openMigratedDatabase,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import {
   REMOTE_WORKER_BOOTSTRAP_EXCHANGE_METHOD,
   REMOTE_WORKER_BOOTSTRAP_EXCHANGE_OPERATION,
@@ -392,6 +397,8 @@ function service(fixture: Fixture, includeEvidence = true): RemoteWorkerAdmissio
   });
 }
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 describe("RemoteWorkerAdmissionService", () => {
   it("forwards the out-of-band native request signal to trust loading", async () => {
     const fixture = createFixture();
@@ -640,7 +647,8 @@ describe("RemoteWorkerAdmissionService", () => {
 
   it("integrates with the durable admission repository so nonce, generation, and credential commit atomically", async () => {
     const fixture = createFixture();
-    const db = createDatabase({ dbPath: ":memory:" });
+    const migrated = openMigratedDatabase();
+    const db = migrated.database;
     try {
       const repository = new RemoteWorkerAdmissionRepository(db);
       const storedBootstrap = repository.createBootstrap({
@@ -721,7 +729,7 @@ describe("RemoteWorkerAdmissionService", () => {
         ),
       ).toBe(1);
     } finally {
-      db.close();
+      migrated.close();
     }
   });
 

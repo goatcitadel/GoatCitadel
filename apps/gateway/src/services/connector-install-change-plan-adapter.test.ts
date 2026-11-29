@@ -26,27 +26,19 @@ import { EvolutionControlPlaneService, type EvolutionControlPlaneActor } from ".
 import type { McpServerAdminHost } from "./mcp-server-admin-service.js";
 import { MCP_SERVER_TEMPLATES } from "./mcp-server-templates.js";
 import {
-  MIGRATED_LEDGER_WARMUP_TIMEOUT_MS,
-  openMigratedLedger,
-  warmMigratedLedger,
-  type MigratedLedger,
-} from "./migrated-ledger.test-support.js";
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 
-const ledgers: MigratedLedger[] = [];
+const databases = new TempMigratedDatabases();
 
-beforeAll(warmMigratedLedger, MIGRATED_LEDGER_WARMUP_TIMEOUT_MS);
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  for (const ledger of ledgers.splice(0)) ledger.close();
+  databases.cleanup();
 });
-
-/** A fresh migrated ledger for one test, closed after it. */
-function ledgerDatabase() {
-  const ledger = openMigratedLedger();
-  ledgers.push(ledger);
-  return ledger.database;
-}
 
 const POLICY = {
   requireFirstToolApproval: true,
@@ -202,7 +194,7 @@ function owners(
 
 /** The real control plane and adapter on a migrated SQLite ledger, with the approval owner faked. */
 function harness(input: Parameters<typeof owners>[0] & { skip?: boolean } = {}) {
-  const sync = new ChangePlanRepository(ledgerDatabase());
+  const sync = new ChangePlanRepository(databases.open());
   const { state, deps } = owners(input);
   const adapter = new ConnectorInstallChangePlanAdapter(deps);
   let disposition: "approved" | "pending" = "pending";
@@ -830,7 +822,7 @@ describe("connectorInstallDependencies", () => {
       }),
       listMcpServers: async () => servers,
     };
-    const sync = new ChangePlanRepository(ledgerDatabase());
+    const sync = new ChangePlanRepository(databases.open());
     const service = new EvolutionControlPlaneService({
       repository: {
         create: async (create: ChangePlanRepositoryCreateInput) => sync.create(create),
