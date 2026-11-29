@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SecretStoreUnavailableError } from "./secret-store-service.js";
 import {
   INSPECTION_ID,
@@ -9,8 +9,10 @@ import {
   pluginInstallHarness,
   type PluginInstallFixture,
 } from "./capability-plugin-install.test-support.js";
+import { MIGRATED_LEDGER_WARMUP_TIMEOUT_MS, warmMigratedLedger } from "./migrated-ledger.test-support.js";
 
 const harnesses: Array<ReturnType<typeof pluginInstallHarness>> = [];
+beforeAll(warmMigratedLedger, MIGRATED_LEDGER_WARMUP_TIMEOUT_MS);
 afterEach(() => {
   for (const harness of harnesses.splice(0)) harness.close();
 });

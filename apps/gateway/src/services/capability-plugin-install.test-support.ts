@@ -13,7 +13,7 @@ import {
   type McpServerRecord,
   type McpServerTemplateRecord,
 } from "@goatcitadel/contracts";
-import { ChangePlanRepository, createDatabase } from "@goatcitadel/storage";
+import { ChangePlanRepository } from "@goatcitadel/storage";
 import { CapabilityPluginActionsService } from "./capability-plugin-actions-service.js";
 import {
   CapabilityPluginStore,
@@ -23,6 +23,7 @@ import {
 import { EvolutionControlPlaneAdapterRegistry } from "./evolution-control-plane-adapter.js";
 import { EvolutionControlPlaneService, type EvolutionControlPlaneActor } from "./evolution-control-plane-service.js";
 import type { McpServerCreateOptions } from "./mcp-server-admin-service.js";
+import { openMigratedLedger } from "./migrated-ledger.test-support.js";
 import { allowsOperatorApprovalSkip } from "./operator-approval-skip.js";
 import { PluginInstallChangePlanAdapter, type PluginInstallSources } from "./plugin-install-change-plan-adapter.js";
 import type { SnapshotManifestParse } from "./plugin-snapshot-manifest.js";
@@ -329,7 +330,8 @@ export function pluginInstallHarness(input: PluginInstallFixture = {}) {
     reportSecretsKept: vi.fn((_error: unknown) => undefined),
   } satisfies PluginInstallSources;
 
-  const database = createDatabase({ dbPath: ":memory:" });
+  const ledger = openMigratedLedger();
+  const { database } = ledger;
   const sync = new ChangePlanRepository(database);
   const adapter = new PluginInstallChangePlanAdapter(sources);
   // The uninstall plan joins the same control plane in its own harness.
@@ -420,7 +422,7 @@ export function pluginInstallHarness(input: PluginInstallFixture = {}) {
     deny: () => {
       disposition = "denied";
     },
-    close: () => database.close(),
+    close: () => ledger.close(),
   };
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ApprovalRequest,
   ChangePlanRecord,
@@ -32,9 +32,11 @@ import {
   type PluginUninstallFixture,
 } from "./capability-plugin-uninstall.test-support.js";
 import { isAutoResumeOnApprovalPlan } from "./evolution-control-plane-approval-reconciliation.js";
+import { MIGRATED_LEDGER_WARMUP_TIMEOUT_MS, warmMigratedLedger } from "./migrated-ledger.test-support.js";
 import { assertMcpServerRemovalAllowed } from "./plugin-owned-refusal.js";
 
 const harnesses: Array<ReturnType<typeof pluginUninstallHarness>> = [];
+beforeAll(warmMigratedLedger, MIGRATED_LEDGER_WARMUP_TIMEOUT_MS);
 afterEach(() => {
   for (const harness of harnesses.splice(0)) harness.close();
 });
