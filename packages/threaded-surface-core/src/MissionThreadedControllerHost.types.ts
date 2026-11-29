@@ -90,7 +90,7 @@ export interface MissionThreadedDropTargetProps {
   isDragActive: boolean;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onAttachFiles: () => void;
-  onUploadFiles: (files: FileList | null) => void;
+  onUploadFiles: (files: FileList | null) => void | Promise<boolean>;
   onDragEnter: DragEventHandler<HTMLElement>;
   onDragOver: DragEventHandler<HTMLElement>;
   onDragLeave: DragEventHandler<HTMLElement>;

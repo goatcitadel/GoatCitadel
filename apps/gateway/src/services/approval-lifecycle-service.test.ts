@@ -4560,6 +4560,47 @@ describe("resolveChatToolApproval temporary tool allowance", () => {
     },
   );
 
+  it.each([
+    ["session", "session-1"],
+    ["workspace", "workspace-1"],
+  ] as const)("creates one persistent grant at the exact %s scope", async (scope, scopeRef) => {
+    const { host, createGrant } = setup();
+    const listParents = vi.fn(() => new Map([["session-1", { parentSessionId: "parent-session" }]]));
+    Object.assign(host.storage.chatDelegationSteps, { listParentsByChildSessionIds: listParents });
+    const result = await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
+      repeatGrantScope: scope,
+    });
+    expect(createGrant).toHaveBeenCalledTimes(1);
+    expect(listParents).not.toHaveBeenCalled();
+    expect(createGrant.mock.calls[0]?.[0]).toMatchObject({
+      toolPattern: "memory.search",
+      decision: "allow",
+      scope,
+      scopeRef,
+      grantType: "persistent",
+    });
+    expect(result).toMatchObject({ allowScope: scope, resumed: true, grant: { scope, scopeRef } });
+  });
+
+  it.each(["other workspace", "danger", "Google read", "another decision"] as const)(
+    "does not mint a recurring grant for %s",
+    async (testCase) => {
+      const { host, approval, createGrant } = setup();
+      if (testCase === "other workspace") approval.linkage!.workspaceId = "other";
+      if (testCase === "danger") approval.riskLevel = "danger";
+      if (testCase === "Google read") {
+        approval.kind = "calendar.list";
+        approval.preview.googleReadSignInBound = true;
+      }
+      if (testCase === "another decision") approval.status = "rejected";
+      await expect(
+        resolveChatToolApproval(host, "session-1", "approval-1", "approve", { repeatGrantScope: "workspace" }),
+      ).rejects.toThrow();
+      expect(host.resolveApproval).not.toHaveBeenCalled();
+      expect(createGrant).not.toHaveBeenCalled();
+    },
+  );
+
   it("does not create a grant when another approval decision wins the race", async () => {
     const { host, createGrant } = setup();
     host.resolveApproval.mockRejectedValueOnce(new ConflictError({ message: "Already decided" }));

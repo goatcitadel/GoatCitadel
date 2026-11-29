@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import type { ComposerSendBlock } from "./composer-send-block";
 import type { RoutingPreflightRuntimeClass } from "@goatcitadel/contracts";
 import { useModelLabel } from "../../data/use-model-label";
 import { Button } from "../../ui/Button";
@@ -92,4 +94,45 @@ export function ChatComposerNotices({ props, onChooseModel }: { props: Controls;
       />
     </>
   );
+}
+
+export const COMPOSER_SEND_REASON_ID = "cockpit-chat-send-reason";
+
+/** True only once `active` has stayed true for `delayMs`. */
+export function useSettledSendReason(active: boolean, delayMs: number): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setSettled(true), delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      setSettled(false);
+    };
+  }, [active, delayMs]);
+  return active && settled;
+}
+
+export function ChatComposerSendReason({
+  reason,
+  besideSend,
+  onReturnToLatest,
+}: {
+  reason: ComposerSendBlock | null;
+  besideSend: boolean;
+  onReturnToLatest?: () => void;
+}) {
+  return reason ? (
+    <div
+      id={COMPOSER_SEND_REASON_ID}
+      role="status"
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-secondary${besideSend ? " ml-auto justify-end text-right" : ""}`}
+    >
+      <p className="min-w-0">{reason.message}</p>
+      {reason.kind === "historical" && onReturnToLatest ? (
+        <Button size="sm" onClick={onReturnToLatest}>
+          Back to latest
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
 }

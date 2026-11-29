@@ -10,7 +10,11 @@ export function FirstRunAdvanced({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false),
     leave = useDraftLeave();
   return (
-    <section aria-label="Optional setup" className="grid gap-4 border-t border-line-subtle pt-4">
+    <section
+      id="first-run-advanced"
+      aria-label="Optional setup"
+      className="grid gap-4 border-t border-line-subtle pt-4"
+    >
       <div>
         <Button
           aria-expanded={open}

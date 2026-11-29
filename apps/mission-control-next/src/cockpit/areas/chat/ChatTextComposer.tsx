@@ -1,7 +1,7 @@
 import type { ComposerProps } from "./ChatTextComposer.types";
 export type { ComposerProps } from "./ChatTextComposer.types";
 import { getWorkflowSkillCaptureDisplay } from "@goatcitadel/mission-control-shared/components/chat/workflow-skill-capture-display";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
 import { warmControlWave } from "../../ui/use-control-wave";
 import {
@@ -21,7 +21,7 @@ import { ChatRunVariables } from "./ChatRunVariables";
 import { committedCommandDraft, composerSendBlock, type ComposerSendBlock } from "./composer-send-block";
 import { isImeEnter } from "./ime";
 import type { StartupDraftContext } from "./startup-draft-bridge";
-import { NativeStartupDraftGate } from "./NativeStartupDraftGate";
+import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStartupDraftGate";
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
 import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
@@ -32,10 +32,10 @@ import { Dialog } from "../../ui/Dialog";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { ChatLongInputNotice } from "./ChatLongInputNotice";
+import { ChatComposerSendReason, COMPOSER_SEND_REASON_ID, useSettledSendReason } from "./ChatComposerNotices";
 import { useCoarsePointer } from "../../lib/use-coarse-pointer";
 import { useChatSendWave } from "./use-chat-send-wave";
 
-const REASON_ID = "cockpit-chat-send-reason";
 /** Short route checks are not worth announcing; only a check that outlasts this delay is shown. */
 export const ROUTE_CHECK_HINT_DELAY_MS = 700;
 
@@ -47,20 +47,6 @@ const GATEWAY_UNAVAILABLE_BLOCK: ComposerSendBlock = {
   kind: "blocked",
   message: "GoatCitadel is unavailable. Your draft is preserved; send resumes when the connection returns.",
 };
-
-/** True only once `active` has stayed true for `delayMs`. */
-function useSettled(active: boolean, delayMs: number): boolean {
-  const [settled, setSettled] = useState(false);
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setTimeout(() => setSettled(true), delayMs);
-    return () => {
-      window.clearTimeout(timer);
-      setSettled(false);
-    };
-  }, [active, delayMs]);
-  return active && settled;
-}
 
 export function ChatTextComposer({
   props,
@@ -151,25 +137,18 @@ export function ChatTextComposer({
     (Boolean(props.draft.trim() || props.pendingAttachments.length) && ((sendAllowed && !block) || routeCheckingSend)),
   );
   // A route check that settles quickly never flashes or re-announces its hint.
-  const showRouteHint = useSettled(routeChecking, ROUTE_CHECK_HINT_DELAY_MS);
+  const showRouteHint = useSettledSendReason(routeChecking, ROUTE_CHECK_HINT_DELAY_MS);
   const visibleReason = block && (!routeChecking || showRouteHint) ? block : null;
   const submitLabel = composerSubmitLabel(props, { ready: localReady, command });
   // On wider layouts a plain "why not" sits beside Send, where the eye already is; the long form keeps its own line.
   const reasonBesideSend = !phone && visibleReason !== null && visibleReason.kind !== "historical";
-  const reasonNode = visibleReason ? (
-    <div
-      id={REASON_ID}
-      role="status"
-      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-secondary${reasonBesideSend ? " ml-auto justify-end text-right" : ""}`}
-    >
-      <p className="min-w-0">{visibleReason.message}</p>
-      {visibleReason.kind === "historical" && props.onReturnToLatest ? (
-        <Button size="sm" onClick={props.onReturnToLatest}>
-          Back to latest
-        </Button>
-      ) : null}
-    </div>
-  ) : null;
+  const reasonNode = (
+    <ChatComposerSendReason
+      reason={visibleReason}
+      besideSend={reasonBesideSend}
+      onReturnToLatest={props.onReturnToLatest}
+    />
+  );
   const send = () => {
     if (!canSubmit) return;
     if (localReady && command === "/schedule") {
@@ -230,6 +209,19 @@ export function ChatTextComposer({
       />
       {props.sessionControlBanner ? <DeferredSessionControlBanner {...props.sessionControlBanner} /> : null}
       <div className="mx-auto max-w-3xl">
+        <NativeChromeShareDraftGate
+          destination={channelConversation ? undefined : startupDraftContext}
+          allowed={
+            !gatewayUnavailable &&
+            !composing &&
+            !props.editingTurnId &&
+            !props.sending &&
+            !props.hasActiveStream &&
+            !props.historicalReadOnly &&
+            !props.sessionControlBanner
+          }
+          composer={props}
+        />
         {props.editingTurnId ? <ChatComposerEditNotice onCancel={props.onCancelEdit} /> : null}
         <ChatLegacyInputNotice
           workspaceId={props.projectSwitchContext?.workspaceId}
@@ -305,7 +297,7 @@ export function ChatTextComposer({
               Boolean(props.sessionControlBanner) ||
               channelReplyBlock(props.channelReply) !== null
             }
-            aria-describedby={composerDescribedBy(visibleReason ? REASON_ID : null, ownsSuggestions)}
+            aria-describedby={composerDescribedBy(visibleReason ? COMPOSER_SEND_REASON_ID : null, ownsSuggestions)}
             onChange={(event) => {
               setDismissedDraft(null);
               props.onDraftChange(event.target.value);

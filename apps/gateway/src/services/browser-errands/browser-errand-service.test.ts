@@ -1,6 +1,6 @@
 import type { ChatCompletionRequest, ChatCompletionResponse, ChatMessageSourceAuthority } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { ErrandBrowserLaunchError, type ComputerAction, type ErrandBrowser } from "@goatcitadel/policy-engine";
+import { ErrandBrowserLaunchError, type ComputerAction, type ErrandBrowserSession } from "@goatcitadel/policy-engine";
 import {
   BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY,
   BROWSER_ERRAND_BUSY_MESSAGE,
@@ -9,6 +9,7 @@ import {
   BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE,
   BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE,
   BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE,
+  BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE,
   BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY,
   ERRAND_PLANNED_BEFORE_TAKEOVER_MESSAGE,
 } from "./browser-errand-service.js";
@@ -40,14 +41,68 @@ function computerReply(actions: ComputerAction[]): ChatCompletionResponse {
 }
 
 describe("BrowserErrandService", () => {
+  it("refuses an unattested browser before capturing the page or dispatching actions", async () => {
+    const runLoop = vi.fn();
+    const { service, browser, createGate } = buildService(vi.fn, {
+      hasGatewayEgress: () => false,
+      runLoop,
+    });
+    const capture = vi.spyOn(browser, "captureForModel");
+    const actions = vi.spyOn(browser, "runActions");
+    await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
+    expect(runLoop).not.toHaveBeenCalled();
+    expect(createGate).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    expect(actions).not.toHaveBeenCalled();
+    expect(browser.close).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reused browser after its network protection stops", async () => {
+    let verified = true;
+    const runLoop = vi.fn(async () => outcome("done"));
+    const { service, browser, launchBrowser } = buildService(vi.fn, {
+      hasGatewayEgress: () => verified,
+      runLoop,
+    });
+    await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
+    verified = false;
+    await expect(service.run(errandRequest({ toolRunId: "second-run" }))).rejects.toThrow(
+      BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE,
+    );
+    expect(browser.close).toHaveBeenCalledOnce();
+    expect(launchBrowser).toHaveBeenCalledOnce();
+    expect(runLoop).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to dispatch if network protection stops during approval", async () => {
+    let verified = true;
+    const dispatch = vi.fn();
+    const { service, browser } = buildService(vi.fn, {
+      hasGatewayEgress: () => verified,
+      runLoop: async (deps) => {
+        await deps.browser.runActions([{ type: "wait" }], async () => {
+          verified = false;
+          return "proceed";
+        });
+        return outcome("done");
+      },
+    });
+    browser.runActions = async ([action], beforeAction) => {
+      if ((await beforeAction(action!, 0)) === "proceed") dispatch();
+      return { ran: dispatch.mock.calls.length, halted: false };
+    };
+    await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("refuses when the flag is off", async () => {
-    const { service, launchBrowser } = buildService(vi.fn, { isEnabled: async () => false });
+    const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "disabled" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_DISABLED_MESSAGE);
     expect(launchBrowser).not.toHaveBeenCalled();
   });
 
   it("refuses on remote_hardened", async () => {
-    const { service, launchBrowser } = buildService(vi.fn, { deploymentProfile: () => "remote_hardened" });
+    const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "remote_hardened" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE);
     expect(launchBrowser).not.toHaveBeenCalled();
   });
@@ -584,7 +639,7 @@ describe("BrowserErrandService dispose", () => {
     const built = buildService(vi.fn, {
       disposeSettleMs: 20,
       launchBrowser: () =>
-        new Promise<ErrandBrowser>((resolve) => {
+        new Promise<ErrandBrowserSession>((resolve) => {
           finishLaunch = () => resolve(late);
         }),
     });

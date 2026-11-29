@@ -68,6 +68,7 @@ export * from "./sandbox/shell-risk-gate.js";
 export * from "./sandbox/shell-command-syntax.js";
 export * from "./sandbox/argument-risk-gate.js";
 export * from "./policy-axes.js";
+export * from "./chat-tool-batch.js";
 export { validateResearchPresentationArgs } from "./presentation-model.js";
 /** Artifact design request shapes shared with the gateway (brand block → deck/document renderers). */
 export type { ArtifactBrandInput, ArtifactDesignRequest } from "./artifact-design.js";

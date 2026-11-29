@@ -961,6 +961,9 @@ describe("browser tools coverage sweep", () => {
     await expect(
       executeBrowserTool("browser.search", { query: "Kristi Noem latest news", limit: 2 }, config),
     ).rejects.toThrow(/browser\.search failed/i);
+    await expect(
+      executeBrowserTool("browser.search", { query: "example product", limit: 2, allowEmptyResults: true }, config),
+    ).resolves.toMatchObject({ action: "search", results: [] });
   });
 
   it("uses the Ollama search backend when configured", async () => {

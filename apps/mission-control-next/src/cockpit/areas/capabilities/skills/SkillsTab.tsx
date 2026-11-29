@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { useInspector } from "../../../app/inspector";
 import { useCockpitRoute } from "../../../app/use-cockpit-route";
 import { skillListQuery } from "../../../data/capability-skills-query";
 import { recordView } from "../../../data/record-view";
 import { Button } from "../../../ui/Button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../ui/Tabs";
+import { DiscoverSkillDetails } from "./DiscoverSkillDetails";
 import { DiscoverView } from "./DiscoverView";
 import { InstalledView } from "./InstalledView";
 import { skillsHref, skillsViewFromSearch } from "./skill-links";
@@ -40,6 +42,7 @@ export function SkillsTab() {
   const counts = useSkillUsage();
   const panel = useSkillPanel(recordView(query).record?.items, filters.setSearch);
   const installs = useSkillInstallPanel(panel.open);
+  const { open: openInspector } = useInspector();
   const importFromGit = <Button onClick={installs.importFromGit}>Import from Git</Button>;
 
   return (
@@ -74,6 +77,14 @@ export function SkillsTab() {
           onInstall={installs.install}
           onContinue={installs.resume}
           onViewInstalled={panel.open}
+          onViewDetails={(item) =>
+            openInspector({
+              source: `capabilities:skill-discover:${item.id}`,
+              title: item.name,
+              focusOnOpen: true,
+              body: <DiscoverSkillDetails key={item.id} item={item} />,
+            })
+          }
           searchActions={importFromGit}
         />
       </TabsContent>

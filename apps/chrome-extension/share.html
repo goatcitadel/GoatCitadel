@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Share with GoatCitadel</title>
+    <link rel="stylesheet" href="share.css">
+    <script type="module" src="share.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Share with GoatCitadel</h1>
+      <p>Choose the workspace and conversation in GoatCitadel before attaching.</p>
+      <div id="capture" hidden>
+        <label for="preview" id="preview-label">Attachment preview</label>
+        <pre id="preview" tabindex="0" aria-labelledby="preview-label"></pre>
+        <p id="limit" hidden>This preview contains part of the page text.</p>
+        <button id="share" type="button">Open Chat draft</button>
+        <button id="errand" type="button">Hand off to Browser Errands</button>
+        <p>GoatCitadel can read this tab once when you confirm in Chat.</p>
+      </div>
+      <p id="status" role="status" aria-live="polite">Reading this tab…</p>
+    </main>
+  </body>
+</html>

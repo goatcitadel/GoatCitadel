@@ -3,6 +3,13 @@ import fs from "node:fs";
 import { changeRequestApprovalPreview } from "./change-request-approval-preview.js";
 import { knowledgeApprovalPreview } from "./knowledge-approval-preview.js";
 import { browserApprovalPreview } from "./browser-approval-preview.js";
+import {
+  CHAT_TOOL_BATCH,
+  chatToolBatchPreview,
+  readChatToolBatch,
+  selectAmazonSearchListing,
+  amazonToolBatchRelevanceQuery,
+} from "./chat-tool-batch.js";
 import { reviewDefaultChannelSend } from "./default-channel-send-approval.js";
 import { admitNativeRuntimeWithPolicy, type NativeRuntimePolicyAdmissionInput } from "./native-runtime-admission.js";
 import { NATIVE_INSTALLATION_POLICY, snapshotNativeInstallationPolicyRequest } from "./native-installation-policy.js";
@@ -28,6 +35,7 @@ import type {
   ToolRiskLevel,
 } from "@goatcitadel/contracts";
 import {
+  canonicalJsonString,
   evaluateWardsForActions,
   remoteWorkerAssignmentCanonicalSha256,
   HEARTBEAT_PERMISSION_PROFILE_ID,
@@ -416,6 +424,9 @@ export interface ToolPolicyEvaluateOptions {
 }
 
 export interface ToolPolicyInvokeOptions extends ToolPolicyEvaluateOptions {
+  /** Internal only. The engine verifies membership in the stored approval before execution. */
+  chatToolBatchApprovalId?: string;
+  chatToolBatchSearchResult?: Record<string, unknown>;
   /** Display-only annotation supplied by the MCP runtime owner for approval review. */
   mcpReadOnlyHint?: true;
   beforeExecute?: (boundary?: ToolProcessSpawnBoundary) => void | Promise<void>;
@@ -886,6 +897,14 @@ export class ToolPolicyEngine {
     assertNoRawRemoteApprovalBearer(pendingActionRequest);
     const restriction = await this.runtimeHooks.resolveExecutionRestriction?.(request, "proposal");
     if (restriction?.kind === "block") return this.blockRestrictedExecution(request, restriction.reason);
+    const batchApprovalId = options.chatToolBatchApprovalId;
+    if (
+      batchApprovalId &&
+      (restriction ||
+        !(await this.matchesApprovedChatToolBatch(request, batchApprovalId, options.chatToolBatchSearchResult)))
+    ) {
+      return this.blockRestrictedExecution(request, "The action no longer matches the approved Chat tool plan.");
+    }
     // A code_mode.request never rides a re-sent approval reference; it runs only from the operator's decision.
     const directApprovalBypassId =
       request.toolName === CODE_MODE_REQUEST_TOOL_NAME ||
@@ -914,7 +933,7 @@ export class ToolPolicyEngine {
     const evaluation = await this.evaluateInvocationAccess(
       request,
       options,
-      false,
+      Boolean(batchApprovalId),
       restriction?.kind === "review" ? restriction.reason : undefined,
       restriction?.kind !== "execute_managed_file",
       restriction?.kind === "execute_managed_file",
@@ -984,7 +1003,10 @@ export class ToolPolicyEngine {
     // `requiresApproval` first so the approval boundary is the same
     // regardless of dryRun.
 
-    if (evaluation.requiresApproval) {
+    if (batchApprovalId && !isBatchReviewableAccess(evaluation)) {
+      return this.blockRestrictedExecution(request, "This action now requires a separate review.");
+    }
+    if (evaluation.requiresApproval && !batchApprovalId) {
       const channelSend = await reviewDefaultChannelSend(request, this.storage.integrationConnections);
       let invocationAuditPayload: Record<string, unknown> | undefined;
       let invocationOutcome: "approval_required" | "blocked" = "approval_required";
@@ -1248,11 +1270,128 @@ export class ToolPolicyEngine {
       restriction?.kind === "execute_managed_file" ? undefined : evaluation.grantToConsume,
       startedAt,
       evaluation.matchedGrantId,
-      undefined,
+      batchApprovalId,
       evaluation,
       internalCall,
-      options,
+      batchApprovalId
+        ? {
+            ...options,
+            beforeExecute: async (boundary) => {
+              if (
+                !(await this.matchesApprovedChatToolBatch(request, batchApprovalId, options.chatToolBatchSearchResult))
+              ) {
+                throw new ToolExecutionPreconditionError("The Chat tool plan expired before execution.");
+              }
+              await options.beforeExecute?.(boundary);
+            },
+          }
+        : options,
     );
+  }
+
+  public async requestChatToolBatchApproval(request: ToolInvokeRequest): Promise<ApprovalRequest | undefined> {
+    const steps = readChatToolBatch(request.args.steps);
+    if (
+      !steps ||
+      request.toolName !== CHAT_TOOL_BATCH ||
+      request.surface !== "chat" ||
+      !request.turnId ||
+      !request.toolRunId ||
+      !request.runId ||
+      !request.workspaceId
+    )
+      return;
+    const reviews = await Promise.all(
+      steps.map(async (step) => {
+        const member = { ...request, ...step };
+        const restriction = await this.runtimeHooks.resolveExecutionRestriction?.(member, "proposal");
+        if (restriction) return;
+        return this.evaluateAccessInternal(member, {});
+      }),
+    );
+    if (
+      reviews.some((review) => !review?.allowed || !isBatchReviewableAccess(review)) ||
+      (!reviews.some((review) => review?.requiresApproval) && !steps.some(({ args }) => args.fromAmazonSearch === true))
+    )
+      return;
+    const riskLevel = reviews.some((review) => review?.riskLevel === "caution") ? "caution" : "safe";
+    const payload = { steps };
+    const preview = chatToolBatchPreview(steps);
+    const linkage = {
+      ...buildToolApprovalLinkage(request, reviews.find((review) => review !== undefined)!),
+      turnId: request.turnId,
+    };
+    return this.approvals.create(
+      { kind: CHAT_TOOL_BATCH, riskLevel, payload, preview, linkage },
+      async (approval) => {
+        if (
+          !approval.expiresAt ||
+          !isDeepStrictEqual(approval.payload, payload) ||
+          !isDeepStrictEqual(approval.preview, preview) ||
+          Object.entries(linkage).some(([key, value]) => Reflect.get(approval.linkage ?? {}, key) !== value)
+        ) {
+          throw new Error("The combined review must match the written Chat tool plan.");
+        }
+        await this.storage.pendingApprovalActions.upsertPending({
+          approvalId: approval.approvalId,
+          actionType: "tool.invoke",
+          request: toPendingApprovalRequestRecord({ ...request, args: payload }),
+          expiresAt: approval.expiresAt,
+        });
+      },
+      { ttlMs: DEFAULT_APPROVAL_TTL_MS },
+    );
+  }
+
+  private async matchesApprovedChatToolBatch(
+    request: ToolInvokeRequest,
+    approvalId: string,
+    searchResult?: Record<string, unknown>,
+  ): Promise<boolean> {
+    const pending = await this.storage.pendingApprovalActions.findFreshPending(approvalId, DEFAULT_APPROVAL_TTL_MS);
+    if (pending?.actionType !== "tool.invoke" || pending.resolutionStatus !== "pending") return false;
+    const parent = asToolInvokeRequest(pending.request);
+    const approval = await this.storage.approvals.get(approvalId);
+    const steps = readChatToolBatch(parent.args.steps);
+    if (
+      approval.kind !== CHAT_TOOL_BATCH ||
+      approval.status !== "approved" ||
+      parent.toolName !== CHAT_TOOL_BATCH ||
+      !steps ||
+      !isDeepStrictEqual(approval.payload.steps, steps) ||
+      approval.linkage?.turnId !== request.turnId ||
+      approval.linkage?.runId !== request.runId ||
+      approval.linkage?.workspaceId !== request.workspaceId ||
+      approval.linkage?.sessionId !== request.sessionId ||
+      parent.turnId !== request.turnId ||
+      parent.runId !== request.runId ||
+      parent.taskId !== request.taskId ||
+      parent.surface !== "chat" ||
+      request.surface !== "chat" ||
+      request.externalRuntime ||
+      request.dryRun ||
+      parent.workspaceId !== request.workspaceId ||
+      parent.sessionId !== request.sessionId ||
+      parent.policyContext?.authActorId !== request.policyContext?.authActorId ||
+      parent.policyContext?.authActorSource !== request.policyContext?.authActorSource ||
+      parent.permissionProfileId !== request.permissionProfileId ||
+      parent.agentId !== request.agentId ||
+      parent.localOperatorOverrideId !== request.localOperatorOverrideId ||
+      !isDeepStrictEqual(parent.sourceAttribution ?? [], request.sourceAttribution ?? []) ||
+      !isDeepStrictEqual(parent.authContext ?? {}, request.authContext ?? {}) ||
+      parent.citadelId !== request.citadelId
+    )
+      return false;
+    return steps.some((step, index) => {
+      if (request.toolRunId !== `${parent.toolRunId}:step:${index}` || request.toolName !== step.toolName) return false;
+      if (step.args.fromAmazonSearch !== true)
+        return canonicalJsonString(request.args) === canonicalJsonString(step.args);
+      const selected = selectAmazonSearchListing(searchResult, amazonToolBatchRelevanceQuery(steps));
+      const { fromAmazonSearch: _marker, ...approvedArgs } = step.args;
+      return Boolean(
+        selected && canonicalJsonString(request.args) === canonicalJsonString({ ...approvedArgs, url: selected }),
+      );
+    });
   }
 
   public async executeApprovedAction(
@@ -3341,6 +3480,14 @@ function buildScopeCandidates(request: ToolAccessEvaluateRequest): ScopeCandidat
   }
   out.push({ scope: "global", scopeRef: "global" });
   return out;
+}
+
+function isBatchReviewableAccess(access: AccessEvaluation): boolean {
+  return (
+    (access.riskLevel === "safe" || access.riskLevel === "caution") &&
+    !access.reasonCodes.includes("outside_roots_read_requires_approval") &&
+    (!access.wardEffect || access.wardEffect === "allow")
+  );
 }
 
 function buildToolApprovalLinkage(

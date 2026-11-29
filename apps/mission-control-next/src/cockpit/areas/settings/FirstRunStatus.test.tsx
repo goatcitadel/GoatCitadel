@@ -46,11 +46,12 @@ afterEach(() => {
 describe("Settings › Get started status (ST-03)", () => {
   it("shows a compact status and a link to setup instead of the full first-run page", async () => {
     await render();
-    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    await vi.waitFor(() => expect(rows()).toHaveLength(4));
     expect(rows()).toEqual([
       expect.stringMatching(/^Step 1: Choose a model.*Provider A.*Done$/u),
-      expect.stringMatching(/^Step 2: Choose your safety settings.*Current$/u),
-      expect.stringMatching(/^Step 3: Send a test message.*Not started$/u),
+      expect.stringMatching(/^Step 2: Set up web search.*Current$/u),
+      expect.stringMatching(/^Step 3: Choose your safety settings.*Not started$/u),
+      expect.stringMatching(/^Step 4: Send a test message.*Not started$/u),
     ]);
     expect(container.textContent).toContain("Setup isn't finished");
     const link = container.querySelector("a")!;
@@ -63,9 +64,9 @@ describe("Settings › Get started status (ST-03)", () => {
   it("reports a recorded setup and leaves only the test message open", async () => {
     owner = { ...owner, completed: true, completedAt: "2026-09-30T00:00:00.000Z", completedBy: "operator" };
     await render();
-    await vi.waitFor(() => expect(rows()).toHaveLength(3));
-    expect(rows()[1]).toMatch(/Tool approval:.*Done$/u);
-    expect(rows()[2]).toMatch(/Current$/u);
+    await vi.waitFor(() => expect(rows()).toHaveLength(4));
+    expect(rows()[2]).toMatch(/Tool approval:.*Done$/u);
+    expect(rows()[3]).toMatch(/Current$/u);
     expect(container.textContent).toContain("Setup is recorded");
     // The remaining step happens in Chat, so the status links there beside the setup link (ST-R06).
     const links = [...container.querySelectorAll("a")].map((item) => [item.textContent, item.getAttribute("href")]);

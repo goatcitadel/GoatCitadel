@@ -1,5 +1,6 @@
 import { executeMcpRuntime, redactSecretsDeep } from "./mcp-runtime-execution-service.js";
 /* eslint-disable max-lines -- Tool invocation coordination keeps policy, MCP, audit, and grant evidence in one reviewable runtime seam. */
+import type { AsyncStorage } from "@goatcitadel/storage";
 import { randomUUID } from "node:crypto";
 import { posix as posixPath, win32 as winPath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,6 +10,7 @@ import {
   isToolEffectPotentialRecord,
   projectManagedFileToolArgs,
   type ApprovalRequest,
+  type PendingApprovalAction,
   type AutonomousActivationGrantEvaluationInput,
   type AutonomousActivationGrantEvaluationResult,
   type AutonomousActivationRiskLevel,
@@ -30,6 +32,10 @@ import {
   type WardEffect,
 } from "@goatcitadel/contracts";
 import {
+  CHAT_TOOL_BATCH,
+  readChatToolBatch,
+  selectAmazonSearchListing,
+  amazonToolBatchRelevanceQuery,
   ToolExecutionPreconditionError,
   type McpApprovalRelief,
   type McpToolPolicyBinding,
@@ -550,9 +556,12 @@ export interface ToolInvocationCoordinatorHost {
    *  available in the active workspace/citadel scope. Missing wiring fails closed. */
   assertMcpServerInScope?: (request: McpInvokeRequest) => Promise<void>;
   readonly policyEngine: {
+    requestChatToolBatchApproval?(request: ToolInvokeRequest): Promise<ApprovalRequest | undefined>;
     invoke(
       request: ToolInvokeRequest,
       options?: {
+        chatToolBatchApprovalId?: string;
+        chatToolBatchSearchResult?: Record<string, unknown>;
         beforeExecute?: (boundary?: ToolProcessSpawnBoundary) => void | Promise<void>;
         externalSideEffect?: ToolExternalSideEffectBoundary;
         mcpToolBinding?: McpToolPolicyBinding;
@@ -671,6 +680,9 @@ export interface ToolInvocationCoordinatorHost {
 }
 
 export interface ToolInvocationRuntimeOptions {
+  /** Internal, verified against the saved plan by the policy engine. */
+  chatToolBatchApprovalId?: string;
+  chatToolBatchSearchResult?: Record<string, unknown>;
   /** Private profile identity for mesh authority; never accepted from a tool request body. */
   meshTurnContext?: MeshChatTurnContextHandle;
   /** Process-local cancellation signal for fresh workspace-path verification. */
@@ -745,7 +757,130 @@ export interface ApprovedExternalRuntimeInvocationOptions {
   signal?: AbortSignal;
 }
 
+export async function resumeApprovedChatToolBatch(
+  coordinator: ToolInvocationCoordinatorService,
+  storage: Pick<AsyncStorage, "chatTurnTraces">,
+  pending: PendingApprovalAction | undefined,
+  signal?: AbortSignal,
+): Promise<ToolInvokeResult | undefined> {
+  if (pending?.actionType !== "tool.invoke" || pending.request.toolName !== CHAT_TOOL_BATCH) return;
+  const request = pending.request as unknown as ToolInvokeRequest;
+  return coordinator.executeChatToolBatch(pending.approvalId, request, signal, async () => {
+    signal?.throwIfAborted();
+    const trace = request.turnId ? await storage.chatTurnTraces.get(request.turnId) : undefined;
+    if (!trace || trace.sessionId !== request.sessionId || trace.status !== "waiting_for_approval") {
+      throw new Error("The approved Chat tool plan no longer has a waiting turn.");
+    }
+  });
+}
+
 export class ToolInvocationCoordinatorService implements ToolInvocationCoordinator {
+  public async requestChatToolBatchApproval(request: ToolInvokeRequest): Promise<ApprovalRequest | undefined> {
+    const steps = readChatToolBatch(request.args.steps);
+    if (!steps) return;
+    const workspaceId = await this.host.resolveToolHookWorkspaceId(request);
+    const hooks = await this.host.resolveToolCallBeforeHookInterposition?.(workspaceId);
+    if (hooks?.count) return;
+    const members = await Promise.all(
+      steps.map((step) => this.host.normalizeToolInvokeRequest({ ...request, ...step })),
+    );
+    if (members.some((member) => this.host.evaluateToolDeploymentGuard(member))) return;
+    const parent = {
+      ...members[0]!,
+      toolName: CHAT_TOOL_BATCH,
+      args: { steps: members.map(({ toolName, args }) => ({ toolName, args })) },
+    };
+    const approval = await this.host.policyEngine.requestChatToolBatchApproval?.(parent);
+    return approval?.status === "pending"
+      ? this.host.primeToolApprovalLifecycle(approval.approvalId, parent)
+      : approval;
+  }
+
+  public async executeChatToolBatch(
+    approvalId: string,
+    parent: ToolInvokeRequest,
+    signal?: AbortSignal,
+    assertTurnCurrent?: () => Promise<void>,
+  ): Promise<ToolInvokeResult> {
+    const steps = readChatToolBatch(parent.args.steps);
+    if (!steps || !parent.toolRunId || !parent.workspaceId) {
+      return { outcome: "blocked", policyReason: "Invalid saved Chat tool plan.", auditEventId: randomUUID() };
+    }
+    const results: Array<{
+      toolName: string;
+      outcome: ToolInvokeResult["outcome"] | "skipped";
+      policyReason: string;
+      auditEventId: string;
+      result?: Record<string, unknown>;
+      requestedUrl?: string;
+    }> = [];
+    const relevanceQuery = amazonToolBatchRelevanceQuery(steps);
+    let listingSource: Record<string, unknown> | undefined;
+    let listingUrl: string | undefined;
+    for (const [index, step] of steps.entries()) {
+      signal?.throwIfAborted();
+      const { fromAmazonSearch, ...args } = step.args;
+      if ((args.amazonSearchFallback === true || args.amazonCatalogFallback === true) && listingUrl) {
+        results.push({
+          toolName: step.toolName,
+          outcome: "skipped",
+          policyReason: "The web search already found a public Amazon.com product listing.",
+          auditEventId: results[0]!.auditEventId,
+        });
+        continue;
+      }
+      const searchResult = fromAmazonSearch === true ? listingSource : undefined;
+      const requestedUrl = fromAmazonSearch === true ? listingUrl : undefined;
+      if (fromAmazonSearch === true && !requestedUrl) {
+        results.push({
+          toolName: step.toolName,
+          outcome: "blocked",
+          policyReason: "The search did not return a public Amazon.com product listing.",
+          auditEventId: results[0]!.auditEventId,
+        });
+        break;
+      }
+      const result = await this.invokeTool(
+        {
+          ...parent,
+          ...step,
+          args: requestedUrl ? { ...args, url: requestedUrl } : args,
+          toolRunId: `${parent.toolRunId}:step:${index}`,
+          signal,
+        },
+        {
+          chatToolBatchApprovalId: approvalId,
+          chatToolBatchSearchResult: searchResult,
+          workspacePathBridgeSignal: signal,
+          executionFence: assertTurnCurrent,
+        },
+      );
+      results.push({
+        toolName: step.toolName,
+        outcome: result.outcome,
+        policyReason: result.policyReason,
+        auditEventId: result.auditEventId,
+        result: result.result,
+        requestedUrl,
+      });
+      if (result.outcome !== "executed") break;
+      if (!listingUrl) {
+        listingUrl = selectAmazonSearchListing(result.result, relevanceQuery);
+        if (listingUrl) listingSource = result.result;
+      }
+    }
+    const complete =
+      results.length === steps.length &&
+      results.every((step) => step.outcome === "executed" || step.outcome === "skipped");
+    const anyExecuted = results.some((step) => step.outcome === "executed");
+    // Preserve completed step evidence if current policy stops a later step.
+    return {
+      outcome: anyExecuted ? "executed" : "blocked",
+      policyReason: complete ? "Reviewed Chat tool plan completed." : "The Chat tool plan stopped at a blocked action.",
+      auditEventId: results[0]!.auditEventId,
+      result: { steps: results, complete },
+    };
+  }
   public constructor(private readonly host: ToolInvocationCoordinatorHost) {}
 
   /** The Chat tool-closure fence, rechecked at every dispatch boundary; absent outside Chat. */
@@ -1057,8 +1192,19 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
       };
     }
 
+    if (
+      options.chatToolBatchApprovalId &&
+      (await this.host.resolveToolCallBeforeHookInterposition?.(toolHookWorkspaceId))?.count
+    ) {
+      return {
+        outcome: "blocked",
+        policyReason: "A before-tool hook changed after the Chat tool plan was reviewed.",
+        auditEventId: randomUUID(),
+      };
+    }
+
     const beforeHook =
-      isCodeModeWrapperInvocation || isAuto
+      isCodeModeWrapperInvocation || isAuto || options.chatToolBatchApprovalId
         ? { runs: [] }
         : await this.host.hooksService.runInlineHooks<ToolCallHookPatch>({
             workspaceId: toolHookWorkspaceId,
@@ -1258,12 +1404,16 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
             }
           : beforeExecutionFence;
         const policyOptions = {
+          ...(options.chatToolBatchApprovalId ? { chatToolBatchApprovalId: options.chatToolBatchApprovalId } : {}),
+          ...(options.chatToolBatchSearchResult
+            ? { chatToolBatchSearchResult: options.chatToolBatchSearchResult }
+            : {}),
           ...(beforeExecute ? { beforeExecute } : {}),
           ...(options.externalSideEffect ? { externalSideEffect: options.externalSideEffect } : {}),
           ...(ownDelivery ? { ownDelivery } : {}),
         };
         result =
-          beforeExecute || options.externalSideEffect || ownDelivery
+          beforeExecute || options.externalSideEffect || ownDelivery || options.chatToolBatchApprovalId
             ? await this.host.policyEngine.invoke(executionRequest, policyOptions)
             : await this.host.policyEngine.invoke(executionRequest);
       }

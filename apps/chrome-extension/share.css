@@ -1,0 +1,77 @@
+:root {
+  /* Chrome measures the popup before assigning it a viewport. */
+  width: 420px;
+  color-scheme: light dark;
+  --canvas: light-dark(#f0f8ff, #122235);
+  --surface: light-dark(#ffffff, #1a3045);
+  --ink: light-dark(#142536, #f4fbff);
+  --secondary: light-dark(#334a5a, #d3e3ed);
+  --accent: light-dark(#006f85, #5ce9ff);
+  --accent-ink: light-dark(#f6fbff, #0c2530);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+body {
+  margin: 0;
+}
+main {
+  padding: 16px;
+}
+h1 {
+  font-size: 18px;
+  margin: 0;
+}
+p {
+  color: var(--secondary);
+  margin: 8px 0 12px;
+}
+label {
+  font-weight: 600;
+}
+pre {
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  border-radius: 8px;
+  box-sizing: border-box;
+  font: inherit;
+  margin: 4px 0 12px;
+  max-height: 244px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+button {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+button:enabled:hover {
+  filter: brightness(0.91);
+}
+#errand {
+  margin: 4px 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#status:empty {
+  display: none;
+}

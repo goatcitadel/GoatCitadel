@@ -85,7 +85,7 @@ export function FirstRunModelStep({
           </Button>
           <p id="first-run-model-prerequisite" className="text-xs text-fg-muted">
             {canContinue
-              ? "Continue rechecks the ready default model before reviewing safety."
+              ? "Continue rechecks the ready default model before web search setup."
               : "Connect and confirm a ready default model, then use Refresh checks below."}
           </p>
         </div>

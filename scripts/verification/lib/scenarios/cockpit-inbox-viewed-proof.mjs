@@ -9,6 +9,7 @@ export function assertInboxDeliverableProjection({ projection, workspaceId, task
   assert.ok(projection.items.every((item) => item.source.workspaceId === workspaceId));
   assert.equal(task.workspaceId, workspaceId);
   assert.equal(deliverable.taskId, task.taskId);
+  assert.equal(deliverable.deliverableType, "artifact");
   const matches = projection.items.filter((item) => item.id === `task_deliverable:${deliverable.deliverableId}`);
   assert.equal(matches.length, 1);
   const item = matches[0];
@@ -21,10 +22,10 @@ export function assertInboxDeliverableProjection({ projection, workspaceId, task
     kind: "task_deliverable",
     group: "updates",
     title: deliverable.title,
-    summary: `A ${deliverable.deliverableType} deliverable was recorded for ${task.title}. Open Kanban to inspect its current record.`,
+    summary: `A result was added to ‘${task.title}’. Open the task in Work to see it.`,
     createdAt: deliverable.createdAt,
     source: { workspaceId, taskId: task.taskId, deliverableId: deliverable.deliverableId },
-    href: `/ops/kanban?shell=classic&taskId=${encodeURIComponent(task.taskId)}`,
+    href: `/work/kanban?taskId=${encodeURIComponent(task.taskId)}`,
   });
   assert.ok(projection.counts.updates.known >= 1);
   assert.equal(projection.counts.updates.complete, false, "Recent deliverables remain a partial view.");
@@ -34,6 +35,12 @@ export function assertInboxDeliverableProjection({ projection, workspaceId, task
 export function assertInboxOwnerUnchanged(before, after) {
   const stableProjection = ({ generatedAt: _generatedAt, ...projection }) => ({
     ...projection,
+    coverage: projection.coverage.map((source) => {
+      if (source.source !== "backup_trust" || !source.backupTrust) return source;
+      const { observedAt, ...backupTrust } = source.backupTrust;
+      assert.ok(Number.isFinite(Date.parse(observedAt)));
+      return { ...source, backupTrust };
+    }),
     items: projection.items.map((item) => {
       // This rolling coverage warning is authored anew on each Gateway read.
       // All identity, scope, content, coverage, counts and persisted timestamps remain exact.
@@ -216,9 +223,7 @@ export async function runCockpitInboxViewedProof({ context, browser, stack, cita
             exact: true,
           });
           const closeDetails = async () => {
-            await page
-              .getByRole("button", { name: variant === "mobile" ? "Close sheet" : "Close inspector", exact: true })
-              .click();
+            await page.getByRole("button", { name: "Close inspector", exact: true }).click();
             await inspector.waitFor({ state: "hidden" });
           };
           stage = "automatic deep link does not mark viewed";

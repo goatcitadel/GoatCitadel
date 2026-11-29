@@ -381,7 +381,7 @@ export interface CapabilitySkillDiscoverItem {
    * installable, has one; every other item is only a listing and has none.
    */
   install?: CapabilitySkillSource;
-  /** The listing's address. Offered only as "See listing" and in Technical details. */
+  /** The listing's address, shown as provenance in Technical details. */
   listingUrl?: string;
   /** The installed skill's id, at `installed`, when the install can name it. */
   installedSkillId?: string;

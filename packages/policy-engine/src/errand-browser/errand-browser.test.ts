@@ -4,8 +4,10 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Page } from "playwright";
+import { chromium, type Page } from "playwright";
+import { startBrowserEgressProxy } from "../browser-egress-proxy.js";
 import {
+  hasGatewayErrandEgress,
   isErrandFollowablePageUrl,
   launchErrandBrowser,
   ErrandBrowserLaunchError,
@@ -138,6 +140,154 @@ describe("errand browser launcher", () => {
         );
       expect(failure, `${target} should be refused`).toBeDefined();
       expect(failure).not.toMatch(/timeout/i);
+    }
+  }, 60_000);
+
+  it("enforces Gateway egress for signed-in managed Chrome but not for an ordinary Chrome tab", async () => {
+    let privateRequests = 0;
+    let privateImages = 0;
+    let probe = 0;
+    const pixel = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+    const fixture = http.createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      switch (url.pathname) {
+        case "/login":
+          response
+            .writeHead(303, {
+              "Set-Cookie": "disposable-errand-session=signed-in; HttpOnly; SameSite=Lax; Path=/",
+              Location: "/account",
+            })
+            .end();
+          break;
+        case "/account":
+        case "/continue":
+          if (!request.headers.cookie?.includes("disposable-errand-session=signed-in")) {
+            if (request.url === "/continue") {
+              response.writeHead(401).end();
+            } else {
+              response.writeHead(200, { "Content-Type": "text/plain" }).end("Sign-in required");
+            }
+          } else if (request.url === "/continue") {
+            response.writeHead(303, { Location: `${privateOrigin}/private` }).end();
+          } else {
+            response.writeHead(200, { "Content-Type": "text/plain" }).end("Signed-in fixture");
+          }
+          break;
+        case "/private":
+          privateRequests += 1;
+          response.writeHead(200, { "Content-Type": "text/plain" }).end("Private fixture");
+          break;
+        case "/redirect-image":
+          response.writeHead(302, { Location: `${privateOrigin}/private-image${url.search}` }).end();
+          break;
+        case "/private-image":
+          privateImages += 1;
+          response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
+          break;
+        case "/allowed-image":
+          response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
+          break;
+        default:
+          response.writeHead(404).end();
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      fixture.once("error", reject);
+      fixture.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (fixture.address() as AddressInfo).port;
+    const accountOrigin = `http://127.0.0.1:${port}`;
+    // Use distinct origin names at the same disposable HTTP server, without external DNS.
+    const privateOrigin = `http://localhost:${port}`;
+    const loadImages = (page: Page) =>
+      page.evaluate(
+        async (sources) =>
+          Promise.all(
+            sources.map(
+              (source) =>
+                new Promise<string>((resolve) => {
+                  const image = new Image();
+                  const timeout = setTimeout(() => resolve("timeout"), 5_000);
+                  const finish = (result: string) => {
+                    clearTimeout(timeout);
+                    resolve(result);
+                  };
+                  image.onload = () => finish("loaded");
+                  image.onerror = () => finish("blocked");
+                  image.src = source;
+                  document.body.append(image);
+                }),
+            ),
+          ),
+        [
+          `/allowed-image?probe=${++probe}`,
+          `${privateOrigin}/private-image?probe=${probe}-direct`,
+          `/redirect-image?probe=${probe}-redirected`,
+        ],
+      );
+    try {
+      const guarded = await launchErrandBrowser({
+        channel: "chrome",
+        profileDir: makeProfileDir(),
+        headless: HEADLESS,
+        networkAllowlist: ["127.0.0.1", "*"],
+      });
+      openBrowsers.push(guarded);
+      expect(hasGatewayErrandEgress(guarded)).toBe(true);
+      expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
+      const guardedPage = guarded.page();
+      expect((await guardedPage.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+      expect(await guardedPage.textContent("body")).toBe("Signed-in fixture");
+      expect(await loadImages(guardedPage)).toEqual(["loaded", "blocked", "blocked"]);
+      expect(privateImages).toBe(0);
+      await expect(guardedPage.goto(`${accountOrigin}/continue`, { timeout: 8_000 })).rejects.toThrow();
+      expect(privateRequests).toBe(0);
+
+      const ordinary = await chromium.launchPersistentContext(makeProfileDir(), {
+        channel: "chrome",
+        headless: HEADLESS,
+      });
+      try {
+        const tab = ordinary.pages()[0] ?? (await ordinary.newPage());
+        expect((await tab.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+        expect(await tab.textContent("body")).toBe("Signed-in fixture");
+        expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
+        expect(privateImages).toBe(2);
+
+        // Chrome can provision a new network context in the same browser. Confirm that administering that context
+        // leaves the already-signed-in tab's session and traffic alone.
+        const proxy = await startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
+        try {
+          const protectedContext = await ordinary.browser()!.newContext({
+            proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
+            serviceWorkers: "block",
+          });
+          try {
+            const protectedTab = await protectedContext.newPage();
+            expect((await protectedTab.goto(`${accountOrigin}/account`))?.status()).toBe(200);
+            expect(await protectedTab.textContent("body")).toBe("Sign-in required");
+            expect((await protectedTab.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+            expect(await protectedTab.textContent("body")).toBe("Signed-in fixture");
+            expect(await loadImages(protectedTab)).toEqual(["loaded", "blocked", "blocked"]);
+            expect(privateImages).toBe(2);
+
+            expect(await tab.textContent("body")).toBe("Signed-in fixture");
+            expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
+            expect(privateImages).toBe(4);
+          } finally {
+            await protectedContext.close();
+          }
+        } finally {
+          await proxy.close();
+        }
+        expect((await tab.goto(`${accountOrigin}/continue`))?.status()).toBe(200);
+        expect(tab.url()).toBe(`${privateOrigin}/private`);
+        expect(privateRequests).toBe(1);
+      } finally {
+        await ordinary.close();
+      }
+    } finally {
+      await new Promise<void>((resolve) => fixture.close(() => resolve()));
     }
   }, 60_000);
 

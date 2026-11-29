@@ -12,6 +12,8 @@ import { EmptyState } from "../../ui/EmptyState";
 import { ApprovalModeEditor } from "./ApprovalModeControl";
 import { FirstRunModelStep } from "./FirstRunModelStep";
 import { FirstRunAdvanced } from "./FirstRunAdvanced";
+import { FirstRunChecks } from "./FirstRunChecks";
+import { FirstRunWebSearch } from "./FirstRunWebSearch";
 import { McpDraftLeave } from "./McpDraftLeave";
 import { SetupStepBadge } from "./GuidedModelSteps";
 import { firstRunModelSummary, firstRunSafetySummary } from "./first-run-summaries";
@@ -19,6 +21,7 @@ import { useFirstRunSetup, type FirstRunStep } from "./use-first-run-setup";
 
 const STEPS: readonly { id: FirstRunStep; label: string; detail: string }[] = [
   { id: "model", label: "Choose a model", detail: "Use a cloud provider, try the demo, or run a local model." },
+  { id: "search", label: "Set up web search", detail: "Choose search engines and check your Firecrawl connection." },
   { id: "safety", label: "Choose your safety settings", detail: "Review the approval rule before finishing setup." },
   {
     id: "message",
@@ -28,7 +31,7 @@ const STEPS: readonly { id: FirstRunStep; label: string; detail: string }[] = [
 ];
 
 const TITLE = "Get started";
-const DESCRIPTION = "Three steps to connect a model, choose how tools ask for approval, and verify a response.";
+const DESCRIPTION = "Connect a model, set up web search, choose an approval rule, and verify a Chat response.";
 
 /** The guided setup page at Settings › First run. Settings › Get started shows FirstRunStatus instead. */
 export function FirstRunArea() {
@@ -60,11 +63,7 @@ export function FirstRunArea() {
         description={DESCRIPTION}
         actions={<Button onClick={() => go("/settings/models#onboarding")}>Exit setup</Button>}
       />
-      {query.isLoading ? (
-        <p role="status" className="text-sm text-fg-muted">
-          Checking setup state…
-        </p>
-      ) : null}
+      {query.isLoading ? <p className="text-sm text-fg-muted">Checking setup state…</p> : null}
       {query.isError ? (
         <EmptyState
           title="Setup state unavailable"
@@ -75,23 +74,31 @@ export function FirstRunArea() {
       {state && progress ? (
         <>
           <nav aria-label="Setup steps">
-            <ol className="grid gap-1 sm:grid-cols-3">
+            <ol className="grid grid-cols-2 gap-1 lg:grid-cols-4">
               {STEPS.map((item, index) => {
                 const done =
                   item.id === "model"
                     ? progress.modelReady
-                    : item.id === "message"
-                      ? progress.firstResponseVerified
-                      : setup.safetyConfirmed;
+                    : item.id === "search"
+                      ? Boolean(setup.searchReview || state.completed)
+                      : item.id === "message"
+                        ? progress.firstResponseVerified
+                        : setup.safetyConfirmed;
                 const current = step === item.id;
                 // A finished step collapses to what was chosen; the open step and later ones say what they need.
                 const summary =
                   done && !current
                     ? item.id === "model"
                       ? firstRunModelSummary(state)
-                      : item.id === "safety"
-                        ? firstRunSafetySummary(state)
-                        : `First response: ${progress.firstResponseLabel}`
+                      : item.id === "search"
+                        ? setup.searchReview === "reviewed"
+                          ? "Saved search settings reviewed."
+                          : setup.searchReview === "skipped"
+                            ? "Search setup skipped."
+                            : "Open to review saved search settings."
+                        : item.id === "safety"
+                          ? firstRunSafetySummary(state)
+                          : `First response: ${progress.firstResponseLabel}`
                     : item.detail;
                 return (
                   <li key={item.id} className="min-w-0">
@@ -127,11 +134,20 @@ export function FirstRunArea() {
                 state={state}
                 workspaceId={activeWorkspaceId}
                 onReload={setup.refresh}
-                onModelReady={() => setup.setStep(state.completed ? "safety" : "tutorial")}
+                onModelReady={() => setup.setStep("search")}
                 canContinue={Boolean(
                   progress.modelReady && !query.isFetching && !setup.checking && !completion.locked && !approval.locked,
                 )}
                 onContinue={() => void setup.continueModel()}
+              />
+            ) : null}
+            {step === "search" ? (
+              <FirstRunWebSearch
+                settings={approval.settings}
+                scope={activeWorkspaceId ?? "default"}
+                onContinue={(choice) =>
+                  setup.reviewSearch(choice, !state.completed && tutorial === undefined ? "tutorial" : "safety")
+                }
               />
             ) : null}
             {showTutorialChoice ? (
@@ -198,13 +214,17 @@ export function FirstRunArea() {
                 ) : null}
                 {!state.completed ? (
                   <p id="first-run-message-prerequisite" className="text-sm text-fg-secondary">
-                    Finish setup first: choose a model, review the approval rule, then select Finish setup and open
-                    Chat.
+                    Choose a model, review or skip web search, and confirm the approval rule before opening Chat.
                   </p>
                 ) : null}
               </div>
             ) : null}
           </div>
+          <FirstRunChecks
+            state={state}
+            settings={approval.settings.isError ? undefined : approval.settings.data}
+            scope={activeWorkspaceId ?? "default"}
+          />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button
               onClick={() => void setup.refresh()}

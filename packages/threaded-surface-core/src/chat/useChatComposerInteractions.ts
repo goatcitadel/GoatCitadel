@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 import type { ChatAttachmentRecord, ChatMode, ChatSessionPrefsPatch, ChatSessionRecord } from "@goatcitadel/contracts";
 import { uploadChatAttachment } from "@goatcitadel/mission-control-shared/api/client";
-import { getGatewayAccessRevision, getGatewayCallerScope, getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
+import {
+  getGatewayAccessRevision,
+  getGatewayCallerScope,
+  getGatewayCallerScopeRevision,
+} from "@goatcitadel/mission-control-shared/api/access-scope";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import type { UploadAttachmentOptions } from "./multimodal-action-types";
 import type { CommandSuggestionItem } from "../chat-command-suggestions";
@@ -92,19 +104,40 @@ export function useChatComposerInteractions(input: {
 
   const dragDepthRef = useRef(0);
 
-  const [attachmentUpload, setAttachmentUpload] = useState<{ pending: number; error: string | null }>({ pending: 0, error: null });
+  const [attachmentUpload, setAttachmentUpload] = useState<{ pending: number; error: string | null }>({
+    pending: 0,
+    error: null,
+  });
   const workspace = input.workspaceId ?? selectedSession?.workspaceId;
-  const selectedId = input.selectedSessionId === undefined ? selectedSession?.sessionId ?? null : input.selectedSessionId;
+  const selectedId =
+    input.selectedSessionId === undefined ? (selectedSession?.sessionId ?? null) : input.selectedSessionId;
   const selectionRevision = input.selectionRevisionRef?.current ?? 0;
-  const uploadBase = JSON.stringify([getGatewayApiBaseUrl(), getGatewayAccessRevision(),
-    getGatewayCallerScopeRevision(), getGatewayCallerScope(), workspace]);
+  const uploadBase = JSON.stringify([
+    getGatewayApiBaseUrl(),
+    getGatewayAccessRevision(),
+    getGatewayCallerScopeRevision(),
+    getGatewayCallerScope(),
+    workspace,
+  ]);
   type UploadTicket = {
-    generation: number; base: string; revision: number; selectedId: string | null;
-    workspace: string | undefined; recordSeen: boolean; destination?: string;
-    selectionSeen: boolean; confirmationOpen: boolean; revoked: boolean;
+    generation: number;
+    base: string;
+    revision: number;
+    selectedId: string | null;
+    workspace: string | undefined;
+    recordSeen: boolean;
+    destination?: string;
+    selectionSeen: boolean;
+    confirmationOpen: boolean;
+    revoked: boolean;
   };
-  const observed = { base: uploadBase, selectedId, revision: selectionRevision,
-    recordId: selectedSession?.sessionId ?? null, recordWorkspace: selectedSession?.workspaceId };
+  const observed = {
+    base: uploadBase,
+    selectedId,
+    revision: selectionRevision,
+    recordId: selectedSession?.sessionId ?? null,
+    recordWorkspace: selectedSession?.workspaceId,
+  };
   const observedKey = JSON.stringify(observed);
   const ownerStateRef = useRef({ key: observedKey, generation: 0, observed });
   const uploadOwnerRef = useRef<UploadTicket | null>(null);
@@ -120,8 +153,9 @@ export function useChatComposerInteractions(input: {
     if (ticket && allowed) {
       const target = ticket.destination ?? ticket.selectedId;
       const expectedRevision = ticket.revision + (ticket.destination ? 1 : 0);
-      const waitingForOwnSelection = Boolean(ticket.destination && !ticket.selectionSeen &&
-        selectedId === null && selectionRevision === ticket.revision);
+      const waitingForOwnSelection = Boolean(
+        ticket.destination && !ticket.selectionSeen && selectedId === null && selectionRevision === ticket.revision,
+      );
       allowed = waitingForOwnSelection || (selectedId === target && selectionRevision === expectedRevision);
       if (allowed && !waitingForOwnSelection && ticket.destination) ticket.selectionSeen = true;
       if (observed.recordId !== null) {
@@ -133,7 +167,10 @@ export function useChatComposerInteractions(input: {
     if (ticket && !allowed) {
       resetUploadStateRef.current = true;
       ticket.revoked = true;
-      if (uploadOwnerRef.current === ticket) { uploadOwnerRef.current = null; revokedActiveRef.current = true; }
+      if (uploadOwnerRef.current === ticket) {
+        uploadOwnerRef.current = null;
+        revokedActiveRef.current = true;
+      }
     }
     ownerStateRef.current = { key: observedKey, generation, observed };
   }
@@ -144,27 +181,42 @@ export function useChatComposerInteractions(input: {
   liveInputRef.current = input;
   const currentUpload = useCallback((ticket: UploadTicket, publication = false) => {
     const revision = liveInputRef.current.selectionRevisionRef?.current ?? ownerStateRef.current.observed.revision;
-    return mountedRef.current && (publication || latestUploadRef.current === ticket) && !ticket.revoked &&
+    return (
+      mountedRef.current &&
+      (publication || latestUploadRef.current === ticket) &&
+      !ticket.revoked &&
       ticket.generation === ownerStateRef.current.generation &&
-      ticket.base === JSON.stringify([getGatewayApiBaseUrl(), getGatewayAccessRevision(),
-        getGatewayCallerScopeRevision(), getGatewayCallerScope(), ticket.workspace]) &&
+      ticket.base ===
+        JSON.stringify([
+          getGatewayApiBaseUrl(),
+          getGatewayAccessRevision(),
+          getGatewayCallerScopeRevision(),
+          getGatewayCallerScope(),
+          ticket.workspace,
+        ]) &&
       (revision === ticket.revision + (ticket.destination ? 1 : 0) ||
-        Boolean(ticket.destination && !ticket.selectionSeen && revision === ticket.revision));
+        Boolean(ticket.destination && !ticket.selectionSeen && revision === ticket.revision))
+    );
   }, []);
   useEffect(() => {
     mountedRef.current = true;
-    if (ownerStateRef.current.generation !== renderedGenerationRef.current) refreshMountGeneration((value) => value + 1);
+    if (ownerStateRef.current.generation !== renderedGenerationRef.current)
+      refreshMountGeneration((value) => value + 1);
     return () => {
       mountedRef.current = false;
       ownerStateRef.current.generation += 1;
       if (latestUploadRef.current) latestUploadRef.current.revoked = true;
-      if (uploadOwnerRef.current) { revokedActiveRef.current = true; uploadOwnerRef.current = null; liveInputRef.current.setSending(false); }
+      if (uploadOwnerRef.current) {
+        revokedActiveRef.current = true;
+        uploadOwnerRef.current = null;
+        liveInputRef.current.setSending(false);
+      }
     };
   }, []);
   useEffect(() => {
     if (resetUploadStateRef.current && !uploadOwnerRef.current) {
       resetUploadStateRef.current = false;
-      setAttachmentUpload((state) => state.pending || state.error ? { pending: 0, error: null } : state);
+      setAttachmentUpload((state) => (state.pending || state.error ? { pending: 0, error: null } : state));
     }
     if (revokedActiveRef.current && !uploadOwnerRef.current) {
       revokedActiveRef.current = false;
@@ -174,13 +226,34 @@ export function useChatComposerInteractions(input: {
   }, [renderedGeneration, setSending]);
   const uploadAttachments = useCallback(
     async (files: File[], options?: UploadAttachmentOptions): Promise<boolean> => {
-      if (!mountedRef.current || uploadBase !== JSON.stringify([getGatewayApiBaseUrl(), getGatewayAccessRevision(),
-        getGatewayCallerScopeRevision(), getGatewayCallerScope(), workspace]) || ownerStateRef.current.generation !== renderedGeneration ||
+      if (
+        !mountedRef.current ||
+        uploadBase !==
+          JSON.stringify([
+            getGatewayApiBaseUrl(),
+            getGatewayAccessRevision(),
+            getGatewayCallerScopeRevision(),
+            getGatewayCallerScope(),
+            workspace,
+          ]) ||
+        ownerStateRef.current.generation !== renderedGeneration ||
         (input.selectionRevisionRef?.current ?? selectionRevision) !== selectionRevision ||
-        files.length === 0 || sending || uploadOwnerRef.current) return false;
-      const owner: UploadTicket = { generation: renderedGeneration, base: uploadBase,
-        revision: selectionRevision, selectedId, workspace, recordSeen: Boolean(selectedSession),
-        selectionSeen: false, confirmationOpen: true, revoked: false };
+        files.length === 0 ||
+        sending ||
+        uploadOwnerRef.current
+      )
+        return false;
+      const owner: UploadTicket = {
+        generation: renderedGeneration,
+        base: uploadBase,
+        revision: selectionRevision,
+        selectedId,
+        workspace,
+        recordSeen: Boolean(selectedSession),
+        selectionSeen: false,
+        confirmationOpen: true,
+        revoked: false,
+      };
       uploadOwnerRef.current = owner;
       latestUploadRef.current = owner;
       resetUploadStateRef.current = false;
@@ -190,23 +263,44 @@ export function useChatComposerInteractions(input: {
       try {
         const session = await ensureSession((created) => {
           if (!owner.confirmationOpen) return;
-          if (!currentUpload(owner) || owner.destination || owner.selectedId !== null ||
-            owner.recordSeen || !input.selectionRevisionRef || !owner.workspace || created.workspaceId !== owner.workspace || !created.sessionId.trim()) {
-            owner.revoked = true; return;
+          if (
+            !currentUpload(owner) ||
+            owner.destination ||
+            owner.selectedId !== null ||
+            owner.recordSeen ||
+            !input.selectionRevisionRef ||
+            !owner.workspace ||
+            created.workspaceId !== owner.workspace ||
+            !created.sessionId.trim()
+          ) {
+            owner.revoked = true;
+            return;
           }
           const destination = created.sessionId;
-          if (options?.onCreatedSession && options.onCreatedSession({ ...created }) !== true) { owner.revoked = true; return; }
+          if (options?.onCreatedSession && options.onCreatedSession({ ...created }) !== true) {
+            owner.revoked = true;
+            return;
+          }
           owner.destination = destination;
         });
         owner.confirmationOpen = false;
         if (owner.destination && input.selectionRevisionRef?.current !== owner.revision + 1) return false;
         const target = owner.destination ?? owner.selectedId;
-        if (!currentUpload(owner) || !target || session.sessionId !== target || session.workspaceId !== owner.workspace) return false;
-        const uploaded = await Promise.all(files.map((file) => uploadChatAttachment({
-          sessionId: session.sessionId, projectId: session.projectId ?? selectedSession?.projectId ?? undefined, file,
-        })));
+        if (!currentUpload(owner) || !target || session.sessionId !== target || session.workspaceId !== owner.workspace)
+          return false;
+        const uploaded = await Promise.all(
+          files.map((file) =>
+            uploadChatAttachment({
+              sessionId: session.sessionId,
+              projectId: session.projectId ?? selectedSession?.projectId ?? undefined,
+              file,
+            }),
+          ),
+        );
         if (!currentUpload(owner)) return false;
-        setPendingAttachments((attachments) => currentUpload(owner, true) ? [...attachments, ...uploaded] : attachments);
+        setPendingAttachments((attachments) =>
+          currentUpload(owner, true) ? [...attachments, ...uploaded] : attachments,
+        );
         setAttachmentUpload({ pending: 0, error: null });
         return true;
       } catch (err) {
@@ -218,12 +312,24 @@ export function useChatComposerInteractions(input: {
         if (uploadOwnerRef.current === owner) {
           uploadOwnerRef.current = null;
           setSending(false);
-          setAttachmentUpload((state) => state.pending ? { ...state, pending: 0 } : state);
+          setAttachmentUpload((state) => (state.pending ? { ...state, pending: 0 } : state));
         }
       }
     },
-    [currentUpload, ensureSession, input.selectionRevisionRef, renderedGeneration, selectedSession, selectedId,
-      selectionRevision, sending, setPendingAttachments, setSending, uploadBase, workspace],
+    [
+      currentUpload,
+      ensureSession,
+      input.selectionRevisionRef,
+      renderedGeneration,
+      selectedSession,
+      selectedId,
+      selectionRevision,
+      sending,
+      setPendingAttachments,
+      setSending,
+      uploadBase,
+      workspace,
+    ],
   );
 
   const handleComposerKeyDown = useCallback(
@@ -397,7 +503,7 @@ export function useChatComposerInteractions(input: {
   const handleUploadFiles = useCallback(
     (files: FileList | null) => {
       if (!files || files.length === 0) return;
-      void uploadAttachments(Array.from(files));
+      return uploadAttachments(Array.from(files));
     },
     [uploadAttachments],
   );

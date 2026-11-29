@@ -42,12 +42,23 @@ export function FirstRunStatus() {
     );
   if (!state) return <p className="mt-4 text-sm text-fg-muted">Checking setup progress…</p>;
   const progress = projectFirstRunState(state);
-  const done = [progress.modelReady, state.completed && progress.safeApprovalMode, progress.firstResponseVerified];
+  const done = [
+    progress.modelReady,
+    state.completed,
+    state.completed && progress.safeApprovalMode,
+    progress.firstResponseVerified,
+  ];
   const current = done.findIndex((item) => !item);
   const phase = (index: number): SetupStepPhase =>
     done[index] ? "done" : index === current ? "current" : "not_started";
   const steps = [
     { label: "Choose a model", summary: firstRunModelSummary(state) },
+    {
+      label: "Set up web search",
+      summary: state.completed
+        ? "Open setup to review your saved search settings."
+        : "Choose search engines and check Firecrawl.",
+    },
     {
       label: "Choose your safety settings",
       summary: state.completed ? firstRunSafetySummary(state) : "Not reviewed yet.",
@@ -61,7 +72,7 @@ export function FirstRunStatus() {
           ? "Setup is done and your first Chat answer is verified."
           : state.completed
             ? "Setup is recorded. Send a test message in Chat to verify the first answer."
-            : "Setup isn't finished. Open setup to connect a model and choose how tools ask for approval."}
+            : "Setup isn't finished. Open setup to review your model, web search, and approval rule."}
       </p>
       <ol aria-label="Setup progress" className="divide-y divide-line-subtle">
         {steps.map((step, index) => (

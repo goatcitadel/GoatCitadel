@@ -389,7 +389,7 @@ export interface MissionControlActiveSessionSurfaceProps {
   onAttachKnowledgeUrl?: () => void;
   onRemoveAttachment: (attachmentId: string) => void;
   onAttachFiles: () => void;
-  onUploadFiles: (files: FileList | null) => void;
+  onUploadFiles: (files: FileList | null) => void | Promise<boolean>;
   onRunQuickResearch: () => void;
   onMediaControlsOpenChange?: (open: boolean) => void;
   voiceBusy?: boolean;

@@ -241,6 +241,8 @@ interface WorkerRun {
   readonly stderr: string;
 }
 
+export const STOCK_WORKER_NATIVE_BUILD_TIMEOUT_MS = 180_000;
+
 /** Copy built stock JS into an isolated fixture beside its fixed native images. */
 export async function prepareStockWorkerWithNativeFiles(root: string): Promise<string> {
   const worker = join(root, "stock-worker");
@@ -261,7 +263,7 @@ export async function prepareStockWorkerWithNativeFiles(root: string): Promise<s
       "--output-dir",
       join(worker, "native"),
     ],
-    { windowsHide: true, timeout: 180_000 },
+    { windowsHide: true, timeout: STOCK_WORKER_NATIVE_BUILD_TIMEOUT_MS },
   );
   return join(worker, "dist", "main.js");
 }

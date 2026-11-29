@@ -19,6 +19,9 @@ const COPIED_MS = 2000;
 const ChatToolActivityBody = lazy(async () => ({
   default: (await import("./ChatToolActivityBody")).ChatToolActivityBody,
 }));
+const ChatFirecrawlFallbackNotice = lazy(async () => ({
+  default: (await import("./ChatFirecrawlFallbackNotice")).ChatFirecrawlFallbackNotice,
+}));
 const ChatTurnSources = lazy(async () => ({ default: (await import("./ChatTurnSources")).ChatTurnSources }));
 
 type TurnActions = Pick<
@@ -175,8 +178,16 @@ export function ChatTurnDetails({
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const activitySummary = [...counts].map(([label, count]) => `${count} ${label.toLowerCase()}`).join(" · ");
+  const hasSearchReceipts = turn.toolRuns.some(
+    (run) => run.toolName === "browser.search" || run.toolName === "chat.tool_batch",
+  );
   return (
     <div className="mt-3 space-y-2 text-xs text-fg-muted">
+      {hasSearchReceipts ? (
+        <DeferredChatLeaf label="Web search status" identity={turn.turnId} loadingVisible={false}>
+          <ChatFirecrawlFallbackNotice runs={turn.toolRuns} />
+        </DeferredChatLeaf>
+      ) : null}
       {turn.citations.length ? (
         <details onToggle={(event) => event.currentTarget.open && setSourcesOpened(true)}>
           <summary className="cursor-pointer text-accent">{plural(turn.citations.length, "source")}</summary>

@@ -1,20 +1,19 @@
 import { useApprovalDecisionFocus } from "./use-approval-decision-focus";
-import { useChatAllowanceControls } from "./use-chat-allowance-controls";
+import { useChatAllowanceControls, type ChatAllowanceChoice } from "./use-chat-allowance-controls";
+import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import type { SpecialistEvidence } from "./specialist-approval-evidence";
 import { specialistEvidenceKey } from "./specialist-approval-key";
 import { specialistApprovalCode } from "./load-specialist-approval-code";
 import { useDeferredApprovalCode } from "./use-deferred-approval-code";
-import { connectorSetupHref } from "../../app/routes";
-import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { scopeDiffers } from "./installation-settings-approval";
 import {
   canOfferChatToolGrant,
+  canOfferChatToolRepeatGrant,
   canonicalJsonString,
   type ApprovalRequest,
-  type ChatToolGrantDuration,
   type OperatorInboxItem,
   type ToolGrantRecord,
 } from "@goatcitadel/contracts";
@@ -26,12 +25,16 @@ import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { hasExpired, useMinuteClock } from "./use-minute-clock";
 import { approvalReviewRecord, CHANGED_APPROVAL_RECORD, canResolveInboxApproval } from "./inbox-approval-guard";
-import { ApprovalDecisionPreview, ApprovalDecisionHelp } from "./ApprovalDecisionPreview";
+import {
+  ApprovalDecisionPreview,
+  ApprovalDecisionHelp,
+  McpApprovalDecisionNotice,
+  RecordedApprovalDecision,
+} from "./ApprovalDecisionPreview";
 import { ApprovalDecisionStatus } from "./ApprovalDecisionStatus";
-import { ApprovalReviewSummaryContent } from "./ApprovalReviewSummaryContent";
 import { useApprovalReviewEvidence } from "./use-approval-review-evidence";
 import { splitApprovalExplanation } from "./approval-preview";
-import { approvalDecisionMessage, approvalResolutionLine } from "./approval-settlement";
+import { approvalDecisionMessage } from "./approval-settlement";
 import { nullWhenMissing } from "./inbox-record-read";
 import type { PrepareApprove } from "./prepare-approve";
 import {
@@ -200,6 +203,12 @@ function ApprovalDecisionReview({
     !withholdApprove &&
     canOfferChatToolGrant(approval, sessionId, workspaceId),
   );
+  const offerRepeatGrant = Boolean(
+    offerTemporaryGrant &&
+    sessionId &&
+    !isPracticeGateway() &&
+    canOfferChatToolRepeatGrant(approval, sessionId, workspaceId),
+  );
   const specializedReview =
     Boolean(approval.mcpElicitation) || ["remote_worker.native_runtime", "code_mode.run"].includes(approval.kind);
   // One shared minute clock plus a single re-render at the expiry moment, instead of a per-second re-render (IN-05).
@@ -230,13 +239,15 @@ function ApprovalDecisionReview({
     void queryClient.invalidateQueries({ queryKey: ["approval-settlement", workspaceId, approval.approvalId] });
   }
 
-  async function decide(decision: "approve" | "reject", duration?: ChatToolGrantDuration) {
+  async function decide(decision: "approve" | "reject", allowanceChoice?: ChatAllowanceChoice) {
+    const repeat = allowanceChoice === "session" || allowanceChoice === "workspace";
     if (
       !current.current ||
       !access.current() ||
       (!hasPreview && decision !== "reject") ||
       scopeChanged ||
-      (duration && (!offerTemporaryGrant || decision !== "approve" || !sessionId)) ||
+      (allowanceChoice &&
+        (!(repeat ? offerRepeatGrant : offerTemporaryGrant) || decision !== "approve" || !sessionId)) ||
       !canResolveInboxApproval(
         item,
         approval,
@@ -268,7 +279,7 @@ function ApprovalDecisionReview({
         readCurrent,
         isCurrent: () => current.current && access.current(),
         canRecoverConflict: conflictRecovery?.isCurrent,
-        temporaryGrant: duration && sessionId ? { sessionId, duration } : undefined,
+        allowance: allowanceChoice && sessionId ? { sessionId, choice: allowanceChoice } : undefined,
         onError: setError,
         onInvalidated,
       });
@@ -284,7 +295,7 @@ function ApprovalDecisionReview({
         if (conflictRecovery?.isCurrent()) conflictRecovery.onDecision(result.decisionElsewhere, result.message);
       } else {
         if (decision === "approve" && access.current()) onApproved?.();
-        if (duration) onTemporaryGrantResolved?.(result.message, result.grant);
+        if (allowanceChoice) onTemporaryGrantResolved?.(result.message, result.grant);
         else if (current.current) onResolved(result.message);
       }
       invalidateOwnerReads();
@@ -334,6 +345,7 @@ function ApprovalDecisionReview({
   useLayoutEffect(() => deliverDeferredDecision(deferredIntent), [deferredIntent]);
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
+    offerRepeatGrant,
     Boolean(attempt),
     (duration) => void decide("approve", duration),
     approval.kind,
@@ -344,42 +356,23 @@ function ApprovalDecisionReview({
         The selected workspace changed. Open this item again in the current Inbox.
       </p>
     );
-  if (approval.status !== "pending") {
-    const resolution = approvalResolutionLine(approval);
+  if (approval.status !== "pending")
     return (
-      <section aria-label="Recorded approval decision" className="space-y-2">
-        <ApprovalReviewSummaryContent
-          approval={approval}
-          workspaceId={workspaceId}
-          evidence={review.evidence}
-          showExpiry={!expiryShownNearby}
-        />
-        <p role="status">{approvalDecisionMessage(approval)}</p>
-        {resolution ? <p className="text-fg-secondary">{resolution}</p> : null}
-      </section>
+      <RecordedApprovalDecision
+        approval={approval}
+        workspaceId={workspaceId}
+        evidence={review.evidence}
+        showExpiry={!expiryShownNearby}
+      />
     );
-  }
   if (approval.mcpElicitation)
     return (
-      <>
-        <ApprovalReviewSummaryContent
-          approval={approval}
-          workspaceId={workspaceId}
-          evidence={review.evidence}
-          showExpiry={!expiryShownNearby}
-        />
-        <p className="text-fg-muted">
-          This request carries an MCP server question, which can&apos;t be decided here. Pending MCP server requests are
-          listed in Capabilities › Connectors › Advanced setup.{" "}
-          <NativeOwnerLink
-            href={connectorSetupHref("mcp")}
-            scope={[workspaceId, approval.approvalId]}
-            className="font-medium text-accent hover:underline"
-          >
-            Open MCP servers
-          </NativeOwnerLink>
-        </p>
-      </>
+      <McpApprovalDecisionNotice
+        approval={approval}
+        workspaceId={workspaceId}
+        evidence={review.evidence}
+        showExpiry={!expiryShownNearby}
+      />
     );
   if (expired)
     return (
@@ -401,6 +394,7 @@ function ApprovalDecisionReview({
         unavailable={specialist.unavailable}
         showSummary={!compact && !reviewInCard && !summaryShownNearby}
         hasPreview={hasPreview || specializedReview}
+        offersAllowance={offerTemporaryGrant}
         showExpiry={!expiryShownNearby}
       />
       <div
@@ -446,9 +440,8 @@ function ApprovalDecisionReview({
         <Button ref={denyRef} type="button" size="sm" disabled={Boolean(attempt)} onClick={() => void decide("reject")}>
           Deny
         </Button>
-        {allowance.trigger}
       </div>
-      {allowance.panel}
+      {allowance}
       <ApprovalDecisionStatus
         message={attempt?.message ?? notice}
         uncertain={attempt?.phase === "uncertain"}

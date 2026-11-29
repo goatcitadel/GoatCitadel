@@ -69,7 +69,13 @@ function summarize(draft: FirecrawlDraft): string {
 }
 
 /** Firecrawl backend for web search and page reads. The key itself is managed under API keys below. */
-export function FirecrawlSettings({ settings }: { settings: UseQueryResult<RuntimeSettingsResponse> }) {
+export function FirecrawlSettings({
+  settings,
+  showConnectionControls = true,
+}: {
+  settings: UseQueryResult<RuntimeSettingsResponse>;
+  showConnectionControls?: boolean;
+}) {
   const governed = useGovernedRuntimeSetting<string>({
     settings,
     draftKey: "web:system:firecrawl",
@@ -351,11 +357,13 @@ export function FirecrawlSettings({ settings }: { settings: UseQueryResult<Runti
             >
               {governed.busy ? "Saving…" : "Save Firecrawl"}
             </Button>
-            <Button disabled={checking || draft.isDirty} onClick={() => void runCheck()}>
-              {checking ? "Testing…" : "Test connection"}
-            </Button>
+            {showConnectionControls ? (
+              <Button disabled={checking || draft.isDirty} onClick={() => void runCheck()}>
+                {checking ? "Testing…" : "Test connection"}
+              </Button>
+            ) : null}
           </div>
-          {draft.isDirty ? (
+          {showConnectionControls && draft.isDirty ? (
             <p className="text-xs text-fg-muted">Save first: the test uses the saved settings.</p>
           ) : null}
           {check ? (

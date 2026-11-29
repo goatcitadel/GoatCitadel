@@ -1,0 +1,7 @@
+{
+  "name": "com.goatcitadel.chrome_share",
+  "description": "GoatCitadel Chrome share handoff",
+  "path": "GoatCitadel-Mission-Control-Windows.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://bimnklpllhcbciilhblnjgfpcgihklip/"]
+}

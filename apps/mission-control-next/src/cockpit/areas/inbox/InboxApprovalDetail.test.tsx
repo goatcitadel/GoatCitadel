@@ -200,35 +200,42 @@ describe("Inbox approval detail", () => {
     );
   });
 
-  it.each([true, false])("supplies the Chat allowance context only in practice (%s)", async (active) => {
-    practice.active = active;
-    api.fetchApproval.mockResolvedValue({
-      ...approval,
-      kind: "docs.search",
-      preview: { reviewKind: "knowledge.operation", toolName: "docs.search", target: "Workspace", query: "offsite" },
-      linkage: {
-        workspaceId: "default",
-        sessionId: "chat-a",
-        turnId: "turn-a",
-        actionType: "tool.invoke",
-        toolName: "docs.search",
-      },
-    });
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <InboxApprovalDetail item={item} workspaceId="default" />
-        </QueryClientProvider>,
-      ),
-    );
-    await settleUntil(() => Boolean(decisionControls()));
-    expect(actions.props).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        sessionId: active ? "chat-a" : undefined,
-        onTemporaryGrantResolved: active ? expect.any(Function) : undefined,
-      }),
-    );
-  });
+  it.each([
+    { active: false, turnId: "turn-a", expectedSessionId: "chat-a" },
+    { active: false, turnId: undefined, expectedSessionId: undefined },
+    { active: true, turnId: undefined, expectedSessionId: "chat-a" },
+  ])(
+    "supplies the Chat allowance context from a linked turn or practice ($active, $turnId)",
+    async ({ active, turnId, expectedSessionId }) => {
+      practice.active = active;
+      api.fetchApproval.mockResolvedValue({
+        ...approval,
+        kind: "docs.search",
+        preview: { reviewKind: "knowledge.operation", toolName: "docs.search", target: "Workspace", query: "offsite" },
+        linkage: {
+          workspaceId: "default",
+          sessionId: "chat-a",
+          turnId,
+          actionType: "tool.invoke",
+          toolName: "docs.search",
+        },
+      });
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <InboxApprovalDetail item={item} workspaceId="default" />
+          </QueryClientProvider>,
+        ),
+      );
+      await settleUntil(() => Boolean(decisionControls()));
+      expect(actions.props).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sessionId: expectedSessionId,
+          onTemporaryGrantResolved: expectedSessionId ? expect.any(Function) : undefined,
+        }),
+      );
+    },
+  );
   it("explains the recorded commands individually and avoids classifying a shortened command", async () => {
     const longCommand = "echo " + "sample ".repeat(24) + "end marker";
     api.fetchApproval.mockResolvedValue({

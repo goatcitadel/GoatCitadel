@@ -25,6 +25,7 @@ export interface DiscoverViewProps {
   onContinue: (item: CapabilitySkillDiscoverItem) => void;
   /** Opens the installed skill's panel. The name is for a skill the installed list doesn't hold. */
   onViewInstalled: (skillId: string, name: string) => void;
+  onViewDetails: (item: CapabilitySkillDiscoverItem) => void;
   /** The tab's own buttons beside the search box. */
   searchActions?: ReactNode;
 }
@@ -45,6 +46,7 @@ export function DiscoverView({
   onInstall,
   onContinue,
   onViewInstalled,
+  onViewDetails,
   searchActions,
 }: DiscoverViewProps) {
   const term = useSettledTerm(filters.search);
@@ -182,6 +184,7 @@ export function DiscoverView({
                 onInstall={onInstall}
                 onContinue={onContinue}
                 onView={onViewInstalled}
+                onViewDetails={onViewDetails}
               />
             ))}
           </ul>

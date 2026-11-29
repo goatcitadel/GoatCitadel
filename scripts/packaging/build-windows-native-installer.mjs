@@ -252,6 +252,7 @@ Root: HKCU; Subkey: "Software\\Classes\\goatcitadel"; ValueType: string; ValueNa
 Root: HKCU; Subkey: "Software\\Classes\\goatcitadel"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\\Classes\\goatcitadel\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\\{#MyDesktopExe},0"
 Root: HKCU; Subkey: "Software\\Classes\\goatcitadel\\shell\\open\\command"; ValueType: string; ValueName: ""; ValueData: """{app}\\{#MyDesktopExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\\Google\\Chrome\\NativeMessagingHosts\\com.goatcitadel.chrome_share"; ValueType: string; ValueName: ""; ValueData: "{app}\\app\\desktop\\chrome-share-host.json"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\\{#MyDesktopExe}"; Description: "Launch GoatCitadel"; Flags: nowait postinstall skipifsilent

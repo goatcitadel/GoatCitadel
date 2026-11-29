@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
+import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useOnboardingCompletion } from "../../../features/native-routes/settings/use-onboarding-completion";
@@ -11,7 +12,25 @@ import {
 import { useApprovalModeControl } from "./use-approval-mode-control";
 import { projectFirstRunState } from "./first-run-state";
 
-export type FirstRunStep = "model" | "tutorial" | "safety" | "message";
+export type FirstRunStep = "model" | "search" | "tutorial" | "safety" | "message";
+type SearchReviewChoice = "reviewed" | "skipped";
+
+function webSearchBinding(settings: RuntimeSettingsResponse | undefined) {
+  const web = settings?.web;
+  if (!web) return undefined;
+  const firecrawl = web.firecrawl;
+  return JSON.stringify([
+    firecrawl?.enabled,
+    firecrawl?.baseUrl,
+    firecrawl?.baseUrlAllowlisted,
+    firecrawl?.defaultReadBackend,
+    firecrawl?.fallbackToNative,
+    firecrawl?.timeoutMs,
+    web.search?.engineOrder,
+    settings.switchedOffToolGroups?.includes("web_search") ?? false,
+  ]);
+}
+
 export function useFirstRunSetup(workspaceId: string | undefined) {
   const client = useQueryClient();
   const query = useQuery({
@@ -24,12 +43,23 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
   // Until the operator picks a step, a recorded setup opens on the test message instead of the model chooser.
   const [chosenStep, setStep] = useState<FirstRunStep | null>(null);
   const step: FirstRunStep = chosenStep ?? (state?.completed ? "message" : "model");
+  const [reviewedSearch, setReviewedSearch] = useState<{
+    scope: string;
+    choice: SearchReviewChoice;
+    binding?: string;
+  } | null>(null);
   const [confirmed, setConfirmed] = useState<{ scope: string; binding: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const installation = getGatewayApiBaseUrl(),
-    scope = JSON.stringify([installation, workspaceId]);
+    scope = JSON.stringify([installation, workspaceId ?? "default"]);
   const approval = useApprovalModeControl({ scope: `${scope}:${step}`, safeOnly: true });
+  const searchBinding = webSearchBinding(approval.settings.isError ? undefined : approval.settings.data);
+  const searchReview =
+    reviewedSearch?.scope === scope &&
+    (reviewedSearch.choice === "skipped" || (searchBinding && reviewedSearch.binding === searchBinding))
+      ? reviewedSearch.choice
+      : undefined;
   const binding = onboardingCompletionBinding(state);
   const editorIdentity = JSON.stringify([
     scope,
@@ -38,11 +68,23 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     approval.draft.value,
     approval.draft.baseRevision,
     approval.locked,
+    searchReview,
   ]);
-  const live = useRef({ identity: editorIdentity, generation: 0, mounted: true });
+  const modelIdentity = JSON.stringify([scope, step]);
+  const live = useRef({
+    identity: editorIdentity,
+    generation: 0,
+    modelIdentity,
+    modelGeneration: 0,
+    mounted: true,
+  });
   if (live.current.identity !== editorIdentity) {
     live.current.identity = editorIdentity;
     live.current.generation += 1;
+  }
+  if (live.current.modelIdentity !== modelIdentity) {
+    live.current.modelIdentity = modelIdentity;
+    live.current.modelGeneration += 1;
   }
   useLayoutEffect(() => {
     const owner = live.current;
@@ -50,6 +92,7 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     return () => {
       owner.mounted = false;
       owner.generation += 1;
+      owner.modelGeneration += 1;
     };
   }, []);
   const completion = useOnboardingCompletion({
@@ -84,6 +127,7 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     state &&
     !state.completed &&
     progress?.modelReady &&
+    searchReview &&
     safetyConfirmed &&
     approvalReady &&
     completion.ready &&
@@ -105,17 +149,19 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
               ? "Your last approval-rule save isn't confirmed yet. Press Refresh checks to check it."
               : approval.locked
                 ? "Resolve the pending or uncertain approval-rule save before finishing."
-                : approval.draft.isDirty || approval.draft.hasRemoteChanges
-                  ? "Save or reconcile the approval-rule draft, then refresh checks and review the current rule."
-                  : !approvalReady
-                    ? "Refresh checks to confirm the current approval rule and saved settings."
-                    : !progress.safeApprovalMode
-                      ? "Choose and save an approval rule that keeps prompts, then refresh checks and review the current rule."
-                      : !safetyConfirmed
-                        ? "Review the current approval rule in Step 2 and choose Keep current rule before finishing."
-                        : !completion.ready
-                          ? "Refresh checks and review the current model and approval rule before finishing."
-                          : "Ready to finish setup and open Chat. A completed Chat answer verifies the model separately.";
+                : !searchReview
+                  ? "Review web search settings or choose Skip web search setup before finishing."
+                  : approval.draft.isDirty || approval.draft.hasRemoteChanges
+                    ? "Save or reconcile the approval-rule draft, then refresh checks and review the current rule."
+                    : !approvalReady
+                      ? "Refresh checks to confirm the current approval rule and saved settings."
+                      : !progress.safeApprovalMode
+                        ? "Choose and save an approval rule that keeps prompts, then refresh checks and review the current rule."
+                        : !safetyConfirmed
+                          ? "Review the current approval rule under Safety and choose Keep current rule before finishing."
+                          : !completion.ready
+                            ? "Refresh checks and review the current model and approval rule before finishing."
+                            : "Ready to finish setup and open Chat. A completed Chat answer verifies the model separately.";
 
   async function keepCurrentRule() {
     if (!canKeep || !binding || approval.change.isPending()) return;
@@ -147,20 +193,35 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
   }
   async function continueModel() {
     if (!progress?.modelReady || query.isFetching || checking || completion.locked || approval.locked) return;
-    const generation = live.current.generation;
+    // The model check must survive a same-scope safety editor refresh. It still
+    // belongs to the page step and installation that requested it.
+    const generation = live.current.modelGeneration;
+    const current = () =>
+      live.current.mounted && live.current.modelGeneration === generation && getGatewayApiBaseUrl() === installation;
     setChecking(true);
+    setNotice(null);
     try {
       const fresh = await fetchOnboardingState();
-      if (!live.current.mounted || live.current.generation !== generation || getGatewayApiBaseUrl() !== installation)
+      if (!current()) return;
+      const known = client.getQueryData<NonNullable<typeof state>>(["system", "onboarding"]);
+      if (known && fresh.settings.revision < known.settings.revision) {
+        setNotice("Setup changed during the model check. Continue to check the saved model again.");
         return;
+      }
       client.setQueryData(["system", "onboarding"], fresh);
-      if (projectFirstRunState(fresh).modelReady) setStep(fresh.completed ? "safety" : "tutorial");
+      if (projectFirstRunState(fresh).modelReady) setStep("search");
       else setNotice("Model readiness changed. Connect and confirm the current default before continuing.");
     } catch (error) {
-      if (live.current.mounted && live.current.generation === generation) setNotice(describeApiError(error).summary);
+      if (current()) setNotice(describeApiError(error).summary);
     } finally {
       if (live.current.mounted) setChecking(false);
     }
+  }
+  function reviewSearch(choice: SearchReviewChoice, next: "tutorial" | "safety") {
+    setReviewedSearch({ scope, choice, binding: searchBinding });
+    setStep(next);
+    // A governed search settings save may have advanced the owner revision.
+    if (approval.settings.data?.revision !== state?.settings.revision) void refresh();
   }
   async function finish() {
     if (!canFinish || approval.change.isPending()) return false;
@@ -171,6 +232,7 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
   }
   async function refresh() {
     live.current.generation += 1;
+    live.current.modelGeneration += 1;
     await Promise.all([
       query.refetch(),
       approval.settings.refetch(),
@@ -184,6 +246,8 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     progress,
     step,
     setStep,
+    searchReview,
+    reviewSearch,
     approval,
     completion,
     safetyConfirmed,

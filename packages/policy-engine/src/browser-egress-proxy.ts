@@ -34,6 +34,7 @@ export interface BrowserEgressProxyOptions {
 
 export interface BrowserEgressProxy {
   serverUrl: string;
+  isListening: () => boolean;
   close: () => Promise<void>;
 }
 
@@ -143,6 +144,7 @@ export async function startBrowserEgressProxy(options: BrowserEgressProxyOptions
     }
     return {
       serverUrl: `socks5://${LOOPBACK_BIND_HOST}:${address.port}`,
+      isListening: () => !closing && server.listening,
       close,
     };
   } catch (error) {

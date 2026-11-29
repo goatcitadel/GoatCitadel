@@ -10,15 +10,16 @@ import { presentApprovalAction } from "./chat-vocabulary";
 
 type ChatScope = { workspaceId: string; sessionId: string };
 
-function useChatAllowances({ workspaceId, sessionId }: ChatScope) {
+function useChatAllowances({ workspaceId, sessionId }: ChatScope, scope: "session" | "workspace" = "session") {
   const access = useProjectAccess(JSON.stringify([workspaceId, sessionId]));
-  const queryKey = ["tools", "chat-allowances", sessionId, access.identity] as const;
+  const scopeRef = scope === "workspace" ? workspaceId : sessionId;
+  const queryKey = ["tools", "chat-allowances", scopeRef, access.identity, scope] as const;
   const query = useQuery({
     queryKey,
     queryFn: async () => {
-      const { items } = await fetchToolGrants({ scope: "session", scopeRef: sessionId, limit: 500 });
+      const { items } = await fetchToolGrants({ scope, scopeRef, limit: 500 });
       return items.filter(
-        (grant) => grant.decision === "allow" && grant.scope === "session" && grant.scopeRef === sessionId,
+        (grant) => grant.decision === "allow" && grant.scope === scope && grant.scopeRef === scopeRef,
       );
     },
   });
@@ -113,7 +114,7 @@ export function ChatAllowanceReceipt({
   message,
   ...chat
 }: ChatScope & { grant: ToolGrantRecord; message: string }) {
-  const scope = useChatAllowances(chat);
+  const scope = useChatAllowances(chat, grant.scope === "workspace" ? "workspace" : "session");
   const [ended, setEnded] = useState(false);
   const recorded = scope.query.data?.find((item) => item.grantId === grant.grantId);
   const now = Math.max(useMinuteClock(grant.expiresAt), Date.now());
@@ -127,7 +128,7 @@ export function ChatAllowanceReceipt({
         : scope.query.isError
           ? "Approved. Could not check the current allowance."
           : scope.query.data && !recorded
-            ? "Approved. This allowance is no longer listed for this Chat."
+            ? "Approved. This allowance is no longer listed."
             : message;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-fg-secondary">

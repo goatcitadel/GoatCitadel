@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ComponentProps } from "react";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import type { ComposerProps } from "./ChatTextComposer.types";
 import type { StartupDraftContext } from "./startup-draft-bridge";
 
 const StartupDraftBridge = lazy(async () => ({ default: (await import("./startup-draft-bridge")).StartupDraftBridge }));
@@ -30,6 +31,39 @@ export function NativeStartupDraftGate(props: ComponentProps<typeof StartupDraft
   return (
     <Suspense fallback={null}>
       <StartupDraftBridge {...props} />
+    </Suspense>
+  );
+}
+
+const ChromeShareDraft = lazy(async () => ({ default: (await import("./ChromeShareDraft")).ChromeShareDraft }));
+
+function getChromeShareHost() {
+  if (typeof window === "undefined" || window.top !== window || !window.crypto.randomUUID) return;
+  return (window as Window & { chrome?: { webview?: ComponentProps<typeof ChromeShareDraft>["host"] } }).chrome
+    ?.webview;
+}
+
+export function NativeChromeShareDraftGate({
+  destination,
+  allowed,
+  composer,
+}: {
+  destination?: StartupDraftContext;
+  allowed: boolean;
+  composer: Pick<ComposerProps, "composerRef" | "onUploadFiles">;
+}) {
+  const host = getChromeShareHost();
+  if (!host || !destination) return null;
+  return (
+    <Suspense fallback={null}>
+      <ChromeShareDraft
+        key={destination.key}
+        host={host}
+        destination={destination}
+        allowed={allowed}
+        onUploadFiles={composer.onUploadFiles}
+        onReturnToDraft={() => composer.composerRef.current?.focus()}
+      />
     </Suspense>
   );
 }

@@ -61,6 +61,7 @@ import { assertNativeMcpChatToolSchema, type NativeMcpChatToolSchema } from "./g
 import { assertMeshChatToolSchema, type MeshChatToolSchema } from "./gateway/mesh-chat-catalog.js";
 import { type MeshChatTurnContextHandle } from "./gateway/mesh-chat-binding.js";
 import type {
+  ApprovalRequest,
   CapabilityCatalogEntry,
   CodeModeReadiness,
   ChatCitationRecord,
@@ -134,6 +135,7 @@ import {
   extractExternalResearchSubject,
   hasExternalResearchIntent,
   hasLiveDataIntent,
+  hasPublicAmazonLookupIntent,
   hasResearchListIntent,
 } from "../orchestration/live-data-detect.js";
 import { extractExplicitWebUrl } from "../orchestration/web-url-detect.js";
@@ -279,6 +281,10 @@ import {
 } from "./chat-tool-loop.js";
 import {
   listReadOnlyBuiltinToolNames,
+  CHAT_TOOL_BATCH,
+  AMAZON_RESULT_PLACEHOLDER,
+  amazonFallbackSearchQuery,
+  readChatToolBatch,
   validateResearchPresentationArgs,
   RUNTIME_CONFIGURE_TOOL_NAME,
   CODE_MODE_REQUEST_TOOL_NAME,
@@ -924,6 +930,7 @@ type ChatToolAccessProbe = (
 }>;
 
 export interface ChatTurnAgentRunnerDeps {
+  requestChatToolBatchApproval?(request: ToolInvokeRequest): Promise<ApprovalRequest | undefined>;
   restoreMeshAdmissionSchemas?: (handle: MeshChatTurnContextHandle) => Promise<MeshChatToolSchema[]>;
   restoreRequesterAdmissionSchemas?: (
     handle: McpRequesterAdmissionTurnContextHandle,
@@ -2534,10 +2541,9 @@ export class ChatTurnAgentRunner {
         promptLabRepoInspectionAssist ||
         promptLabPrefetchFilePaths.length > 0);
     const desiredPromptLabConcreteReads = resolvePromptLabDesiredConcreteReadCount(promptLabTaskForInspection);
-    const liveCallableEntries =
-      input.capabilityProfile && this.deps.listCapabilityCatalog
-        ? await this.deps.listCapabilityCatalog("callable", input.capabilityProfile.identity.workspaceId)
-        : undefined;
+    const liveCallableEntries = input.capabilityProfile
+      ? await this.deps.listCapabilityCatalog?.("callable", input.capabilityProfile.identity.workspaceId)
+      : undefined;
     const admittedToolSchema =
       planFirstNoTools && !input.capabilityProfile
         ? ({
@@ -2617,7 +2623,9 @@ export class ChatTurnAgentRunner {
     const citations: ChatCitationRecord[] = [];
     await resumeFeatureTurnApprovals(this.deps, input);
     const allPersistedToolRuns = await listProjectedToolRuns();
-    const persistedSettledToolRuns = allPersistedToolRuns.filter(isSettledToolRunContinuationEvidence);
+    const persistedSettledToolRuns = allPersistedToolRuns
+      .filter(isSettledToolRunContinuationEvidence)
+      .flatMap(projectApprovedChatToolBatchResults);
     const persistedUnsettledToolRuns = allPersistedToolRuns.filter((run) => !isSettledToolRunContinuationEvidence(run));
     const toolRuns: ChatToolRunRecord[] = [...persistedSettledToolRuns];
     await this.refreshDiscoveredToolSchema(
@@ -4179,6 +4187,12 @@ export class ChatTurnAgentRunner {
       (detectDirectUrlIntent(input.content) &&
         /\b(?:help me|increase|improve|audit|compare|research|analy[sz]e)\b/i.test(input.content)) ||
       (input.webMode === "deep" && controllerWebLookupIntent);
+    const amazonLookup = hasPublicAmazonLookupIntent(input.content);
+    const hasAmazonPlan = allPersistedToolRuns.some(
+      (run) =>
+        run.toolName === CHAT_TOOL_BATCH &&
+        readChatToolBatch(run.args?.steps)?.some(({ args }) => args.fromAmazonSearch === true),
+    );
     const controllerSeedGateOpen =
       !assistantContent &&
       !approvalPayload &&
@@ -4194,6 +4208,7 @@ export class ChatTurnAgentRunner {
       !localFileIntent &&
       !intents.time &&
       canUseSearchTool &&
+      !hasAmazonPlan &&
       !hasPersistedExecutedSearchEvidence &&
       toolRunCount < executionBudget.maxToolRunsPerTurn;
     const liveDataQuerySourceContent = promptLabHarnessTurn
@@ -4214,8 +4229,93 @@ export class ChatTurnAgentRunner {
     const deepOnlySeed = !intents.webLookup && controllerWebLookupIntent;
     const deepOnlySeedTooThin =
       deepOnlySeed && (!hasSubstantiveSeedQuery(liveDataQuery) || looksLikeContinuationSearchPrompt(liveDataQuery));
+    if (
+      controllerSeedGateOpen &&
+      amazonLookup &&
+      canUseNavigateTool &&
+      !isUnsafeSeedQuery(liveDataQuery) &&
+      toolRunCount + 2 <= executionBudget.maxToolRunsPerTurn
+    ) {
+      const fallbackQuery = amazonFallbackSearchQuery(liveDataQuery);
+      const hasSearchFallback =
+        fallbackQuery !== "Amazon" &&
+        !isUnsafeSeedQuery(fallbackQuery) &&
+        toolRunCount + 3 <= executionBudget.maxToolRunsPerTurn;
+      const batch = await this.requestChatToolBatch(
+        input,
+        [
+          {
+            id: "amazon-search",
+            toolName: "browser.search",
+            args: {
+              query: `site:www.amazon.com ${liveDataQuery}`,
+              maxResults: executionBudget.searchMaxResults,
+              ...(hasSearchFallback ? { allowEmptyResults: true } : {}),
+            },
+          },
+          ...(hasSearchFallback
+            ? [
+                {
+                  id: "amazon-search-fallback",
+                  toolName: "browser.search",
+                  args: { query: fallbackQuery, amazonSearchFallback: true, maxResults: 10 },
+                },
+              ]
+            : []),
+          {
+            id: "amazon-open",
+            toolName: "browser.navigate",
+            args: {
+              url: AMAZON_RESULT_PLACEHOLDER,
+              fromAmazonSearch: true,
+              backend: "native",
+              maxChars: 6000,
+            },
+          },
+        ],
+        toolRuns,
+        localFileIntent,
+      );
+      if (batch) {
+        toolRuns.push(batch.record);
+        yield { type: "tool_result", sessionId: input.sessionId, turnId: input.turnId, toolRun: batch.record };
+        if (batch.approval.status === "pending") {
+          finalStatus = "waiting_for_approval";
+          approvalPayload = {
+            approvalId: batch.approval.approvalId,
+            toolName: CHAT_TOOL_BATCH,
+            reason: "Review the Amazon search and listing visit together.",
+            expiresAt: batch.approval.expiresAt,
+          };
+          await this.upsertInlineApproval(input, {
+            ...approvalPayload,
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+            status: "pending",
+          });
+          finalFailure = buildChatTurnFailureRecord("approval_required", "Approval required for the Amazon lookup.");
+        } else {
+          finalStatus = "partial";
+          assistantContent = "The Amazon search plan was blocked before it ran.";
+          finalFailure = buildChatTurnFailureRecord("tool_blocked", assistantContent);
+        }
+      }
+    }
+    if (hasAmazonPlan) {
+      conversationMessages.push({
+        role: "system",
+        content:
+          "The Amazon search and listing visit have settled. Answer from their results and report any blocked or unverified step. Do not start another web or capability lookup.",
+      });
+    }
     // A seed is never the model's choice, so it must not carry a secret or an internal hostname to a search backend.
-    if (controllerSeedGateOpen && !isUnsafeSeedQuery(liveDataQuery) && !deepOnlySeedTooThin) {
+    if (
+      controllerSeedGateOpen &&
+      !approvalPayload &&
+      !assistantContent &&
+      !isUnsafeSeedQuery(liveDataQuery) &&
+      !deepOnlySeedTooThin
+    ) {
       throwIfChatTurnCancelled(input);
       await this.patchTurnTrace(input, input.turnId, {
         status: "waiting_for_tool",
@@ -5408,6 +5508,52 @@ export class ChatTurnAgentRunner {
             }
           };
 
+          if (
+            toolCalls.length > 1 &&
+            !promptLabHarnessTurn &&
+            !circuitBreakerReason &&
+            toolCalls.reduce(
+              (cost, call) => cost + toolRunBudgetCostForToolCall(call.toolName, call.args),
+              toolRunCount,
+            ) <= executionBudget.maxToolRunsPerTurn &&
+            ensureChatTurnBudgetRemaining(turnBudgetDeadline, input.webMode, effectiveTurnBudgetMs) > 1_000
+          ) {
+            const batch = await this.requestChatToolBatch(input, toolCalls, toolRuns, localFileIntent);
+            if (batch) {
+              const { record, approval } = batch;
+              toolRuns.push(record);
+              yield { type: "tool_result", sessionId: input.sessionId, turnId: input.turnId, toolRun: record };
+              if (approval.status === "pending") {
+                finalStatus = "waiting_for_approval";
+                finalFailure = {
+                  failureClass: "approval_required",
+                  message: "Approval required for the Chat tool plan.",
+                  retryable: true,
+                  recommendedAction: getChatTurnRecoveryAction("approval_required"),
+                };
+                approvalPayload = {
+                  approvalId: approval.approvalId,
+                  toolName: CHAT_TOOL_BATCH,
+                  reason: "Review the planned actions together.",
+                  expiresAt: approval.expiresAt,
+                };
+                await this.upsertInlineApproval(input, {
+                  ...approvalPayload,
+                  sessionId: input.sessionId,
+                  turnId: input.turnId,
+                  status: "pending",
+                });
+                flushSkippedToolCallResults("Waiting for the operator to review the tool plan.");
+              } else {
+                flushSkippedToolCallResults("The tool plan was blocked.");
+                finalStatus = "partial";
+                finalFailure = buildChatTurnFailureRecord("tool_blocked", "The tool plan was blocked.");
+                assistantContent = "The tool plan was blocked before any actions ran.";
+              }
+              break;
+            }
+          }
+
           let shortCircuitedOnBudget = false;
           let retryPromptLabSynthesisOnly = false;
           let coworkToolRunBudgetCheckpoint = false;
@@ -5420,6 +5566,8 @@ export class ChatTurnAgentRunner {
             remainingToolBudget: executionBudget.maxToolRunsPerTurn - toolRunCount,
             maxParallel: MAX_PARALLEL_TOOL_CALLS,
           });
+          const isChatDiscovery = (toolName: string): boolean =>
+            input.mode === "chat" && !promptLabHarnessTurn && toolName === "capabilities.search";
           // Approval-capable batches stay serial: without an access evaluator
           // we cannot prove the batch is approval-free, and a runtime profile
           // (approve_all, outside-roots grants) can approval-gate even
@@ -5457,6 +5605,8 @@ export class ChatTurnAgentRunner {
           if (
             parallelBatchDecision.parallel &&
             !circuitBreakerReason &&
+            // Discovery can update the callable schemas for the next step.
+            toolCalls.every((call) => !isChatDiscovery(call.toolName)) &&
             // Any loop-guard hit falls back to the serial path so trip
             // handling stays in exactly one place (the loop below).
             toolCalls.every((call) => !detectToolLoopRisk(loopGuardState, call.toolName, call.args)) &&
@@ -5637,6 +5787,28 @@ export class ChatTurnAgentRunner {
                 content: serializeToolResultForModel(reusableSearchEvidence.run.result),
               } as ChatCompletionMessage);
               continue;
+            }
+            if (isChatDiscovery(toolCall.toolName)) {
+              const discoveryRuns = toolRuns.filter((run) => isChatDiscovery(run.toolName));
+              // Allow a corrected lookup after an empty search, but prevent
+              // rephrases from repeatedly asking the operator for the same discovery.
+              if (
+                discoveryRuns.length >= 2 ||
+                discoveryRuns.some(
+                  (run) => run.status !== "executed" || discoveredToolNamesFromResult(run.result).length > 0,
+                )
+              ) {
+                answeredToolCallIds.add(toolCall.id);
+                conversationMessages.push({
+                  role: "tool",
+                  tool_call_id: toolCall.id,
+                  content: serializeToolResultForModel({
+                    error:
+                      "Capability discovery has finished for this turn. Use the tools available to you or explain which step remains blocked.",
+                  }),
+                } as ChatCompletionMessage);
+                continue;
+              }
             }
             const toolRunBudgetCost = toolRunBudgetCostForToolCall(toolCall.toolName, toolCall.args);
             if (codingState && codingTotalToolRuns + toolRunBudgetCost > SUSTAINED_LOCAL_CODING_TOOL_RUN_LIMIT) {
@@ -8098,6 +8270,91 @@ export class ChatTurnAgentRunner {
       throw new Error("Read-only explorer tool execution requires a current server-owned filesystem scope.");
     }
     return step.scopeControl.rootPath;
+  }
+
+  private async requestChatToolBatch(
+    input: ChatTurnAgentRunnerInput,
+    calls: Array<{ id: string; toolName: string; args: Record<string, unknown> }>,
+    priorToolRuns: ChatToolRunRecord[],
+    localFileIntent: boolean,
+  ): Promise<{ approval: ApprovalRequest; record: ChatToolRunRecord } | undefined> {
+    const requestApproval = this.deps.requestChatToolBatchApproval;
+    const runId = input.canonicalDurableRunId ?? input.policyRunId;
+    const workspaceId = input.workspaceId ?? input.capabilityProfile?.identity.workspaceId;
+    if (
+      !requestApproval ||
+      input.mode !== "chat" ||
+      input.parentDelegationStepId ||
+      !runId ||
+      !workspaceId ||
+      input.toolAutonomy === "manual" ||
+      isRestrictedAutonomousPermissionProfile(input.permissionProfileId) ||
+      new Set(calls.map((call) => call.id)).size !== calls.length ||
+      !readChatToolBatch(calls)
+    )
+      return;
+    const steps = [];
+    for (const call of calls) {
+      const normalized = this.preflightToolInvocation({
+        toolName: call.toolName,
+        rawArgs: call.args,
+        userContent: input.content,
+        historyMessages: input.historyMessages,
+        webMode: input.webMode,
+        localFileIntent,
+        mode: input.mode,
+        priorToolRuns,
+      });
+      if (
+        normalized.toolName !== call.toolName ||
+        normalized.blockedReason ||
+        normalized.failureReason ||
+        findReusableApprovedToolRun(priorToolRuns, normalized.toolName, normalized.args)
+      )
+        return;
+      const access = await this.resolveCapabilityProfileInvocationDecision(input, normalized);
+      if (access.blockedReason) return;
+      steps.push({ toolName: normalized.toolName, args: normalized.args });
+    }
+    if (!readChatToolBatch(steps)) return;
+    throwIfChatTurnCancelled(input);
+    const toolRunId = randomUUID();
+    const approval = await requestApproval({
+      toolName: CHAT_TOOL_BATCH,
+      args: { steps },
+      sessionId: input.sessionId,
+      agentId: "assistant",
+      turnId: input.turnId,
+      toolRunId,
+      workspaceId,
+      runId,
+      taskId: input.policyTaskId,
+      surface: "chat",
+      signal: input.signal,
+      permissionProfileId: input.permissionProfileId,
+      localOperatorOverrideId: input.localOperatorOverrideId,
+      policyContext: buildTurnToolPolicyContext(input, { runId }),
+      sourceAttribution: collectSourceAttributionFromToolRuns(priorToolRuns),
+    });
+    if (!approval) return;
+    const now = new Date().toISOString();
+    const pending = approval.status === "pending";
+    const record = await this.createToolRun(input, {
+      toolRunId,
+      turnId: input.turnId,
+      sessionId: input.sessionId,
+      toolName: CHAT_TOOL_BATCH,
+      status: pending ? "approval_required" : "blocked",
+      approvalId: approval.approvalId,
+      args: approval.payload,
+      ...this.buildToolEffectPatch({
+        potential: this.resolveToolEffectPotential(input, CHAT_TOOL_BATCH),
+        phase: pending ? "approval_wait" : "pre_dispatch_blocked",
+      }),
+      startedAt: now,
+      finishedAt: now,
+    });
+    return { approval, record };
   }
 
   private async executeToolCallInternal(input: {
@@ -16590,6 +16847,31 @@ function isToolEffectReceiptCorrelated(
     receipt.runId === context.runId &&
     receipt.idempotencyKey === context.idempotencyKey
   );
+}
+
+function projectApprovedChatToolBatchResults(run: ChatToolRunRecord): ChatToolRunRecord[] {
+  if (run.toolName !== CHAT_TOOL_BATCH) return [run];
+  const steps = readChatToolBatch(run.args?.steps);
+  const results = run.result?.steps;
+  if (!steps || (run.status === "executed" && !Array.isArray(results))) return [run];
+  return steps.flatMap((step, index) => {
+    const receipt = (Array.isArray(results) ? results[index] : undefined) as
+      | { outcome?: string; result?: Record<string, unknown>; policyReason?: string; requestedUrl?: string }
+      | undefined;
+    if (receipt?.outcome === "skipped") return [];
+    return {
+      ...run,
+      toolRunId: `${run.toolRunId}:step:${index}`,
+      toolName: step.toolName,
+      args: step.args.fromAmazonSearch === true ? { url: receipt?.requestedUrl } : step.args,
+      status: receipt?.outcome === "executed" ? "executed" : "blocked",
+      result: receipt?.result ?? (run.status !== "executed" ? run.result : undefined),
+      error:
+        receipt?.outcome === "executed"
+          ? undefined
+          : (receipt?.policyReason ?? run.error ?? "The tool plan stopped before this action ran."),
+    };
+  });
 }
 
 function findReusableApprovedToolRun(

@@ -171,6 +171,8 @@ public sealed partial class MainWindow
     {
         _profileRecoveryChanging = true;
         ResetStartupDraftDestination(clearText: true);
+        _chromeShareDestination = null;
+        ClearChromeShare();
         StartupDraftBox.IsEnabled = false;
         var observation = _runtimeLifecycle.BeginStop();
         _deferredRoutes.MarkUnavailable();

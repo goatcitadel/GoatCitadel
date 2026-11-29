@@ -8,7 +8,7 @@ import type {
   ModelUsageAttributionContext,
   RealtimeEvent,
 } from "@goatcitadel/contracts";
-import { launchErrandBrowser } from "@goatcitadel/policy-engine";
+import { hasGatewayErrandEgress, launchErrandBrowser } from "@goatcitadel/policy-engine";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
@@ -61,8 +61,11 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
   // Read only once an approval escalates, after the service below exists.
   const escalate = createGatewayErrandEscalation(inputs, () => errandService);
   const errandService: BrowserErrandService = new BrowserErrandService({
-    isEnabled: () => inputs.isEnabled(),
-    deploymentProfile: () => config.assistant.deploymentProfile,
+    readAvailability: async () => {
+      if (!(await inputs.isEnabled())) return "disabled";
+      return config.assistant.deploymentProfile === "remote_hardened" ? "remote_hardened" : "available";
+    },
+    hasGatewayEgress: hasGatewayErrandEgress,
     origin,
     // APPROVE / DENY / STOP replies: the service's own deliveries, the owner rule, the approval runtime, a plain send.
     channelReplies: (service): ErrandChannelReplies => {

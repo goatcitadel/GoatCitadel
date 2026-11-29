@@ -26,7 +26,6 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { ApprovalDecisionHelp } from "../inbox/ApprovalDecisionHelp";
 import { hasExpired, useMinuteClock } from "../inbox/use-minute-clock";
-import { DeferredOutsideRootWriteGrantOptions } from "./DeferredOutsideRootWriteGrantOptions";
 import { ChatApprovalPausedFieldset } from "./ChatApprovalPausedFieldset";
 import { importChatApprovalRendererBody, importChatApprovalSettlement } from "./load-chat-approval-renderer";
 
@@ -350,7 +349,7 @@ export function ChatApprovalRenderer({
                 }
               />
               {decisionProps.sessionId ? (
-                <DeferredOutsideRootWriteGrantOptions
+                <code.DeferredOutsideRootWriteGrantOptions
                   key={`folder-${scope}`}
                   approval={record}
                   workspaceId={decisionProps.workspaceId}

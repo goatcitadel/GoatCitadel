@@ -1024,8 +1024,8 @@ it.each([
         </QueryClientProvider>,
       ),
     );
-    await vi.waitFor(() => expect(findButton("Allow this tool in this Chat")).toBeDefined());
-    await act(async () => findButton("Allow this tool in this Chat")!.click());
+    await vi.waitFor(() => expect(findButton("More approval options")).toBeDefined());
+    await act(async () => findButton("More approval options")!.click());
     if (timely === "before") {
       api.fetchApproval.mockResolvedValue(settled);
     } else {

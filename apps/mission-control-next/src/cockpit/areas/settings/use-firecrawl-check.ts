@@ -10,20 +10,21 @@ import { checkFirecrawlConnection } from "@goatcitadel/mission-control-shared/ap
  */
 export function useFirecrawlCheck(settingsKey: string) {
   const [stored, setStored] = useState<{ key: string; result: FirecrawlConnectionCheck }>();
-  const [checkError, setCheckError] = useState<string>();
+  const [failure, setFailure] = useState<{ key: string; message: string }>();
   const [checking, setChecking] = useState(false);
   async function runCheck() {
     setChecking(true);
-    setCheckError(undefined);
+    setStored(undefined);
+    setFailure(undefined);
     try {
       setStored({ key: settingsKey, result: await checkFirecrawlConnection() });
     } catch (error) {
-      setStored(undefined);
-      setCheckError(describeApiError(error).summary);
+      setFailure({ key: settingsKey, message: describeApiError(error).summary });
     } finally {
       setChecking(false);
     }
   }
   const check = stored?.key === settingsKey ? stored.result : undefined;
+  const checkError = failure?.key === settingsKey ? failure.message : undefined;
   return { check, checkError, checking, runCheck };
 }

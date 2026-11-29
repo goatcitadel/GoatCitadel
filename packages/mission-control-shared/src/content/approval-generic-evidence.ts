@@ -170,6 +170,20 @@ function collectApprovalEvidence(
     }
 
     const record = current as Record<string, unknown>;
+    if (record.reviewKind === "chat.tool_batch" && Array.isArray(record.reviewedSteps)) {
+      for (const [index, step] of record.reviewedSteps.entries()) {
+        if (!step || typeof step.title !== "string" || typeof step.input !== "string") continue;
+        pushEvidenceBlock(
+          collector.changes,
+          collector.seenBlocks,
+          `${index + 1}. ${step.title}`,
+          step.input,
+          collector.exact,
+          true,
+        );
+      }
+      continue;
+    }
     if (record.reviewKind === "memory.lifecycle.batch" && Array.isArray(record.reviewedItems)) {
       record.reviewedItems.forEach((item, index) => {
         if (!item || typeof item !== "object") return;

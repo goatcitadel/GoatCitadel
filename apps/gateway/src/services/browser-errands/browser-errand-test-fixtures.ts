@@ -1,6 +1,6 @@
 /** Fakes for the browser errand service and route tests: a scripted browser, gate and loop. */
 import type { ToolInvokeRequest } from "@goatcitadel/contracts";
-import type { ErrandBrowser, ErrandOverlayEvent } from "@goatcitadel/policy-engine";
+import type { ErrandBrowserSession, ErrandOverlayEvent } from "@goatcitadel/policy-engine";
 import type { ErrandApprovalGate, ErrandApprovalGateDeps } from "./errand-approval-gate.js";
 import type { ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandLoopDeps, ErrandOutcome } from "./errand-loop.js";
@@ -10,7 +10,7 @@ import { BrowserErrandService, type BrowserErrandServiceDeps } from "./browser-e
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spies wrap any function shape
 export type Spy = <T extends (...args: any[]) => any>(impl: T) => T;
 
-export interface FakeBrowser extends ErrandBrowser {
+export interface FakeBrowser extends ErrandBrowserSession {
   fireOverlay(event: ErrandOverlayEvent): void;
   fireClosed(): void;
   renders: unknown[];
@@ -23,9 +23,6 @@ export function fakeBrowser(spy: Spy): FakeBrowser {
   const renders: unknown[] = [];
   const browser = {
     renders,
-    page: () => {
-      throw new Error("no page in tests");
-    },
     currentUrl: () => "https://shop.example/",
     captureForModel: async () => Buffer.from("model-png"),
     captureForPeople: async () => Buffer.from("people-png"),
@@ -119,12 +116,12 @@ export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDe
   const gate = fakeGate(spy);
   const uploads: Array<{ fileName: string; bytes: Buffer }> = [];
   const createGate = spy((_deps: ErrandApprovalGateDeps) => gate);
-  const launchBrowser = spy(async () => browser as ErrandBrowser);
+  const launchBrowser = spy(async (): Promise<ErrandBrowserSession> => browser);
   const deps: BrowserErrandServiceDeps = {
-    isEnabled: async () => true,
-    deploymentProfile: () => "trusted_local",
+    readAvailability: async () => "available",
     origin: missionOrigin(),
     launchBrowser,
+    hasGatewayEgress: () => true,
     callModel: spy(async () => {
       throw new Error("the fake loop never calls the model");
     }),

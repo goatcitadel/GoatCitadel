@@ -13,12 +13,14 @@ const api = vi.hoisted(() => ({
   fetchApproval: vi.fn(),
   resolveApproval: vi.fn(),
   approveChatToolTemporarily: vi.fn(),
+  approveChatToolRepeatedly: vi.fn(),
 }));
 const preferences = vi.hoisted(() => ({ activeWorkspaceId: "default", showTechnicalDetails: false }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({ resolveApproval: api.resolveApproval }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({ fetchApproval: api.fetchApproval }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", () => ({
   approveChatToolTemporarily: api.approveChatToolTemporarily,
+  approveChatToolRepeatedly: api.approveChatToolRepeatedly,
 }));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => preferences }));
 // The review summary names workspaces from the workspace list.
@@ -43,6 +45,7 @@ beforeEach(() => {
   api.fetchApproval.mockReset().mockResolvedValue(approval);
   api.resolveApproval.mockReset();
   api.approveChatToolTemporarily.mockReset();
+  api.approveChatToolRepeatedly.mockReset();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -73,6 +76,31 @@ const renderBar = async (record: ApprovalRequest, expiryShownNearby = false) =>
     ),
   );
 
+it("reviews two planned Chat actions with one Approve once control", async () => {
+  const record: ApprovalRequest = {
+    ...approval,
+    kind: "chat.tool_batch",
+    riskLevel: "safe",
+    preview: {
+      reviewKind: "chat.tool_batch",
+      reviewedSteps: [
+        { title: "List files", input: "Workspace folder" },
+        { title: "Inspect a file", input: "Workspace report.txt" },
+      ],
+    },
+  };
+  api.fetchApproval.mockResolvedValue(record);
+  api.resolveApproval.mockResolvedValue({ approval: { ...record, status: "approved" }, effects: [] });
+  await renderBar(record);
+  expect(document.body.textContent).toContain("List files");
+  expect(document.body.textContent).toContain("Inspect a file");
+  expect(
+    [...container.querySelectorAll("button")].filter((control) => control.textContent === "Approve once"),
+  ).toHaveLength(1);
+  await act(async () => button("Approve once").click());
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledTimes(1));
+});
+
 it("denies in one neutral click, because denying is the safe choice", async () => {
   await act(async () =>
     root.render(
@@ -92,10 +120,14 @@ it("denies in one neutral click, because denying is the safe choice", async () =
 });
 
 it.each([
-  { tool: "memory.search", preset: "8h", trigger: "Allow this tool in this Chat", longer: [] },
-  { tool: "calendar.list", preset: "7d", trigger: "Approve for a duration", longer: ["24 hours", "7 days"] },
-])("shows and submits the timed allowance for $tool", async ({ tool, preset, trigger, longer }) => {
+  { tool: "memory.search", preset: "8h", trigger: "More approval options", longer: [] },
+  { tool: "memory.search", preset: "session", trigger: "More approval options", longer: [] },
+  { tool: "memory.search", preset: "workspace", trigger: "More approval options", longer: [] },
+  { tool: "calendar.list", preset: "7d", trigger: "More approval options", longer: ["24 hours", "7 days"] },
+])("shows and submits the $preset allowance for $tool", async ({ tool, preset, trigger, longer }) => {
   const calendar = tool === "calendar.list";
+  const repeat = preset === "session" || preset === "workspace";
+  const scopeRef = preset === "workspace" ? "default" : "chat-1";
   const record: ApprovalRequest = {
     ...approval,
     kind: tool,
@@ -118,15 +150,16 @@ it.each([
   };
   const onTemporaryGrantResolved = vi.fn();
   api.fetchApproval.mockResolvedValueOnce(record).mockResolvedValueOnce({ ...record, status: "approved" });
-  api.approveChatToolTemporarily.mockResolvedValue({
+  const approveAllowance = repeat ? api.approveChatToolRepeatedly : api.approveChatToolTemporarily;
+  approveAllowance.mockResolvedValue({
     approvalId: record.approvalId,
     grant: {
       toolPattern: record.kind,
       decision: "allow",
-      scope: "session",
-      scopeRef: "chat-1",
-      grantType: "ttl",
-      expiresAt: "2099-01-01T00:00:00Z",
+      scope: preset === "workspace" ? "workspace" : "session",
+      scopeRef,
+      grantType: repeat ? "persistent" : "ttl",
+      expiresAt: repeat ? undefined : "2099-01-01T00:00:00Z",
     },
   });
   const render = (sessionId: string) =>
@@ -148,23 +181,40 @@ it.each([
   expect(button(trigger)).toBeUndefined();
   await render("chat-1");
   expect(button("Approve once")).toBeDefined();
+  expect(button("Deny")).toBeDefined();
+  expect(button(trigger).closest('[aria-label="Approval decisions"]')).toBeNull();
+  expect(button(trigger).getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelector("select")).toBeNull();
   await act(async () => button(trigger).click());
+  expect(button(trigger).getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   const duration = container.querySelector("select")!;
-  expect(Array.from(duration.options, (option) => option.text)).toEqual(["15 minutes", "1 hour", "8 hours", ...longer]);
+  expect(Array.from(duration.querySelectorAll("optgroup"), (group) => group.label)).toEqual(
+    calendar ? ["For a set time in this thread"] : ["For a set time in this thread", "Until you end the allowance"],
+  );
+  expect(Array.from(duration.options, (option) => option.text)).toEqual([
+    "15 minutes",
+    "1 hour",
+    "8 hours",
+    ...longer,
+    ...(calendar ? [] : ["Don't ask me again for this thread", "Don't ask me again for this workspace"]),
+  ]);
   await act(async () => {
     duration.value = preset;
     duration.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  expect(api.approveChatToolTemporarily).not.toHaveBeenCalled();
+  expect(container.querySelector('[aria-label="Tool allowance"]')?.textContent).toContain(
+    repeat ? "until you end the allowance" : calendar ? "for 7 days" : "for 8 hours",
+  );
+  expect(approveAllowance).not.toHaveBeenCalled();
   await act(async () => button("Approve and allow").click());
   await vi.waitFor(() =>
     expect(onTemporaryGrantResolved).toHaveBeenCalledWith(
-      expect.stringContaining("allowed in this Chat until"),
-      expect.objectContaining({ scopeRef: "chat-1" }),
+      expect.stringContaining(repeat ? "until you end the allowance" : "allowed in this Chat until"),
+      expect.objectContaining({ scopeRef }),
     ),
   );
-  expect(api.approveChatToolTemporarily).toHaveBeenCalledExactlyOnceWith("chat-1", record.approvalId, preset);
+  expect(approveAllowance).toHaveBeenCalledExactlyOnceWith("chat-1", record.approvalId, preset);
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
 

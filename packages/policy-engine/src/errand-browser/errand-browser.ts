@@ -38,8 +38,8 @@ export interface ErrandBrowserLaunchOptions {
   signal?: AbortSignal;
 }
 
-export interface ErrandBrowser {
-  page(): Page;
+/** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
+export interface ErrandBrowserSession {
   currentUrl(): string;
   /** A PNG of the page for the model. GoatCitadel's overlay is hidden for this capture, so the model sees the page. */
   captureForModel(): Promise<Buffer>;
@@ -81,6 +81,11 @@ export interface ErrandBrowser {
   ): Promise<{ ran: number; halted: boolean; error?: string }>;
 }
 
+/** The managed browser also exposes its Playwright page for inspection by its callers. */
+export interface ErrandBrowser extends ErrandBrowserSession {
+  page(): Page;
+}
+
 const VIEWPORT = { width: 1280, height: 800 } as const;
 /** The pause after an action batch so the page can react before the next screenshot. */
 const ACTION_SETTLE_MS = 300;
@@ -94,6 +99,13 @@ const CHROME_MISSING_PATTERN = /executable doesn't exist|distribution '?chrome'?
  */
 export function isErrandFollowablePageUrl(url: string): boolean {
   return url === "" || url === "about:blank" || /^https?:\/\//iu.test(url);
+}
+
+const guardedErrandBrowsers = new WeakMap<ErrandBrowserSession, BrowserEgressProxy>();
+
+/** Only the in-process launcher can attest that it installed the Gateway's network boundary. */
+export function hasGatewayErrandEgress(browser: ErrandBrowserSession): boolean {
+  return guardedErrandBrowsers.get(browser)?.isListening() === true && !browser.isClosed();
 }
 
 export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): Promise<ErrandBrowser> {
@@ -131,6 +143,10 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
     if (proxyLifetime.signal.aborted) {
       throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
     }
+    if (!egress.isListening()) {
+      throw new ErrandBrowserLaunchError("launch_failed", "The Browser Errands network proxy is unavailable.");
+    }
+    guardedErrandBrowsers.set(browser, egress);
     return browser;
   } catch (error) {
     await context?.close().catch(() => undefined);
@@ -398,7 +414,10 @@ async function createErrandBrowser(
         // Every mouse and keyboard action goes through the overlay's automation guard so Esc and the overlay's own
         // controls never mistake it for the operator.
         try {
-          await overlay.withAutomationInput(() => dispatchComputerAction(activePage, action));
+          await overlay.withAutomationInput(() => {
+            if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+            return dispatchComputerAction(activePage, action);
+          });
         } catch (error) {
           const detail = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() ?? "";
           return await settle(ran, false, `action ${index + 1} (${action.type}) failed: ${detail}`);

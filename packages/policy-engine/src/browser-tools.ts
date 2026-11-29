@@ -360,6 +360,7 @@ async function executeBrowserSearchNative(
 ): Promise<Record<string, unknown>> {
   const attemptedEngines: string[] = [];
   const failures: string[] = [];
+  let emptyResult: Record<string, unknown> | undefined;
 
   for (const engine of resolveWebSearchEngineCandidates(requestedEngine, args.searchEngineOrder)) {
     attemptedEngines.push(engine);
@@ -472,6 +473,7 @@ async function executeBrowserSearchNative(
       }
 
       failures.push(`${engine}: no usable results from browser page`);
+      emptyResult = normalizedSnapshot;
     } catch (playwrightError) {
       failures.push(`${engine}: ${(playwrightError as Error).message}`);
     }
@@ -519,6 +521,12 @@ async function executeBrowserSearchNative(
     }
   }
 
+  // A reviewed alternate query can run when an enabled engine returned an
+  // empty result set. Policy refusals and runs with no response still fail.
+  executionContext?.signal?.throwIfAborted();
+  if (args.allowEmptyResults === true && emptyResult) {
+    return { ...emptyResult, action: "search", attemptedEngines, fallbackUsed: false };
+  }
   throw new Error(`browser.search failed: ${failures.join(" | ")}`);
 }
 
@@ -613,9 +621,26 @@ async function executeBrowserNavigateNative(
       const weather = domWeather ?? visualWeather?.weather;
       const bodyText = await extractText(page, "body", maxChars);
       const textSnippet = weather ? `${weather.summary}\n\n${bodyText}`.slice(0, maxChars) : bodyText;
+      const productLinks =
+        args.collectAmazonProductLinks === true
+          ? await page.evaluate(
+              () =>
+                Array.from(document.links)
+                  .filter(
+                    (link) =>
+                      link.protocol === "https:" &&
+                      link.hostname === "www.amazon.com" &&
+                      /\/(?:dp|gp\/(?:product|aw\/d))\/[a-z0-9]{10}(?:\/|$)/i.test(link.pathname),
+                  )
+                  .slice(0, 10)
+                  .map((link) => ({ url: link.href })),
+              undefined,
+            )
+          : undefined;
       return {
         action: "navigate",
         title,
+        ...(productLinks ? { results: productLinks } : {}),
         status: responseStatus,
         textSnippet,
         weather,

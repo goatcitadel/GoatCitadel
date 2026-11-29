@@ -341,7 +341,7 @@ export function createChatComposerActionProps({
       if (!blockHistoricalMutation()) coordination.fileInputRef.current?.click();
     },
     onUploadFiles: (files) => {
-      if (!blockHistoricalMutation()) handleUploadFiles(files);
+      if (!blockHistoricalMutation()) return handleUploadFiles(files);
     },
     onRunQuickResearch: () => {
       if (!blockHistoricalMutation()) void handleRunQuickResearch();

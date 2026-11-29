@@ -200,7 +200,8 @@ describe("GoatCitadel's own deliveries while a tool group is off", { timeout: 12
     };
 
     // Control: with Messaging on, the approved AI send reaches Discord.
-    expect((await approveAndSettle(live, await approvedSend("Approved while on")))?.resolutionStatus).toBe("executed");
+    const control = await approveAndSettle(live, await approvedSend("Approved while on"));
+    expect(control?.resolutionStatus, JSON.stringify(control?.result)).toBe("executed");
     expect(fakeDiscord!.requests).toHaveLength(1);
 
     // The AI's send asks first; the operator approves it while Messaging is off: the AI's send stays stopped.

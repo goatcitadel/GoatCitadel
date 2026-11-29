@@ -107,6 +107,9 @@ describe("ordinary Chat bounded tool exposure", () => {
     expect(schema.canonicalToModel.has("session.search")).toBe(true);
     expect(schema.canonicalToModel.has("session.history")).toBe(true);
 
+    const previousWeek = await runner.resolveCapabilityToolSchema(input("What did we decide about Aurora last week?"));
+    expect(previousWeek.canonicalToModel.has("session.search")).toBe(true);
+
     const currentWork = await runner.resolveCapabilityToolSchema(input("Help me decide how to roll out Aurora."));
     expect(currentWork.canonicalToModel.has("session.search")).toBe(false);
 

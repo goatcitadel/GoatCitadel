@@ -758,6 +758,7 @@ import { createDurableChatTurnPayload } from "./gateway/durable-chat-turn-payloa
 import { createChatCompactionBreakerActionServiceForGateway } from "./chat-compaction-breaker-runtime-service.js";
 import type { ChatCompactionBreakerActionService } from "./chat-compaction-breaker-action-service.js";
 import {
+  resumeApprovedChatToolBatch,
   ToolInvocationCoordinatorService,
   type ToolInvocationRuntimeOptions,
 } from "./tool-invocation-coordinator-service.js";
@@ -1999,6 +2000,7 @@ export class GatewayService {
           : undefined,
       invokeTool: async (request, options) => await this.invokeTool(request, options),
       invokeToolWithEffectTruth: async (request, options) => await this.invokeTool(request, options),
+      requestChatToolBatchApproval: (request) => this.toolInvocationCoordinator.requestChatToolBatchApproval(request),
       persistToolArtifact: (input) => chatToolArtifactService.persistChatToolArtifact(this, input),
       evaluateToolAccess: async (request, options) => await this.evaluateToolAccess(request, options),
       // Chat prefers this non-materializing probe; the durable profile freezes
@@ -9496,11 +9498,20 @@ export class GatewayService {
       return undefined;
     }
     const pending = await this.storage.pendingApprovalActions.find(approvalId);
+    const batch = await resumeApprovedChatToolBatch(this.toolInvocationCoordinator, this.storage, pending, signal);
+    if (batch) return batch;
     if (pending?.actionType === "tool.invoke" && pending.request.toolName === "agent.fanout") {
       throw new ChatFanoutApprovalResumeRequiredError();
     }
     if (pending?.actionType === "integration.dry_run_commit") {
-      return await this.executeApprovedIntegrationDryRunCommit(approvalId, pending);
+      return await executeApprovedIntegrationDryRunCommit(
+        {
+          storage: this.storage,
+          actionHost: buildIntegrationActionHostForGateway(this.getRouteCompositionPort()),
+        },
+        approvalId,
+        pending,
+      );
     }
     if (needsExternalReplay(pending) && !(await isAutoOverwrite(this.storage.approvalEvents, pending))) {
       return assertScheduledReplayCurrent
@@ -9516,25 +9527,6 @@ export class GatewayService {
     return assertScheduledReplayCurrent
       ? this.policyEngine.executeApprovedAction(approvalId, signal, { beforeExecute: assertScheduledReplayCurrent })
       : this.policyEngine.executeApprovedAction(approvalId, signal);
-  }
-
-  /**
-   * Approved dry-run commit replay (integration operator actions, dry-run Stage 2).
-   * Marks the operator approval on the persisted preview, then re-invokes the SAME
-   * action in commit mode: the owning write path rebuilds the planned action from
-   * live state and `commitDryRun` refuses pre-boundary unless its hash matches the
-   * approved preview byte-for-byte. Ward effects are re-evaluated on replay, so a
-   * deny that landed after the preview still wins over the approval.
-   */
-  private async executeApprovedIntegrationDryRunCommit(approvalId: string, pending: PendingApprovalAction) {
-    return executeApprovedIntegrationDryRunCommit(
-      {
-        storage: this.storage,
-        actionHost: buildIntegrationActionHostForGateway(this.getRouteCompositionPort()),
-      },
-      approvalId,
-      pending,
-    );
   }
 
   private async executeApprovedExternalRuntimePendingAction(

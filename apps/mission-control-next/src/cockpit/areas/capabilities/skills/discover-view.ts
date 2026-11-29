@@ -81,21 +81,12 @@ export type DiscoverAction =
   | { kind: "install" }
   | { kind: "continue" }
   | { kind: "view"; skillId: string }
-  | { kind: "listing"; href: string }
+  | { kind: "details" }
   | { kind: "none" };
-
-function isHttps(url: string): boolean {
-  try {
-    return new URL(url).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The action of a row, from the state the Gateway gave it. An installed source that can't name its skill has nothing
- * to open, and a listing is only linked when it is an https address (the Gateway sends no other, and a link is never
- * built from one that is not).
+ * to open. A view-only result can show its catalog details even when it has no listing address.
  */
 export function discoverAction(item: CapabilitySkillDiscoverItem): DiscoverAction {
   switch (item.state) {
@@ -106,8 +97,6 @@ export function discoverAction(item: CapabilitySkillDiscoverItem): DiscoverActio
     case "installed":
       return item.installedSkillId ? { kind: "view", skillId: item.installedSkillId } : { kind: "none" };
     case "view_only":
-      return item.listingUrl && isHttps(item.listingUrl)
-        ? { kind: "listing", href: item.listingUrl }
-        : { kind: "none" };
+      return { kind: "details" };
   }
 }

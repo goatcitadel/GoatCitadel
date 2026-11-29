@@ -3,6 +3,7 @@ import type {
   ChatSendMessageRequest,
   ChatTurnExecutionProfile,
 } from "@goatcitadel/contracts";
+import { hasPublicAmazonLookupIntent } from "../orchestration/live-data-detect.js";
 
 export interface ResolveChatTurnExecutionProfileInput {
   readonly request: ChatSendMessageRequest;
@@ -86,6 +87,7 @@ export function shouldUseQuickWebProfile(input: ResolveChatTurnExecutionProfileI
   }
   if (
     DIRECT_URL_RE.test(content) ||
+    hasPublicAmazonLookupIntent(content) ||
     DEEP_RESEARCH_RE.test(content) ||
     CODE_OR_REPO_RE.test(content) ||
     LOCAL_FILE_RE.test(content) ||
