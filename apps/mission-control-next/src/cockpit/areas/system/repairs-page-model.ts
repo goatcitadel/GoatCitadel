@@ -9,6 +9,7 @@ import {
 import { formatDuration, plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { StatusPresentation } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import type { Metric } from "../../ui/MetricList";
+import { presentDesktopRestarts, type PresentedDesktopRestarts } from "./repairs-desktop-restarts-model";
 
 /** Plain names for the sweep's checks; the detector ids stay in technical details. */
 const CHECK_LABELS: Readonly<Record<RuntimeRepairDetectorId, string>> = {
@@ -75,6 +76,8 @@ export interface RepairsPage {
   open: PresentedRepairFinding[];
   cleared: PresentedRepairFinding[];
   checks: PresentedRepairCheck[];
+  /** The Windows app's restarts; null hides the section. Shown in every state, even before the first check. */
+  desktopRestarts: PresentedDesktopRestarts | null;
   lastTickAt?: string;
 }
 
@@ -235,6 +238,7 @@ export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsP
     lastTickAt: snapshot.lastTickAt,
     automatic: presentAutomaticRepairs(snapshot.automatic),
     settingsProblems: snapshot.settingsProblems ?? [],
+    desktopRestarts: presentDesktopRestarts(snapshot.desktopRestarts),
   };
   const metrics: Metric[] = [
     { term: "Open", value: open.length.toLocaleString() },

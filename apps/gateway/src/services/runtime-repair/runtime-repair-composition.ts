@@ -19,7 +19,9 @@ import {
   type DurableRunRecord,
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
+import { STARTUP_FAILURE_FILE_ENV } from "../../startup-failure-record.js";
 import { runWorkspaceId } from "../inbox-projection-model.js";
+import { desktopWatchdogLogPath, withDesktopRestarts } from "./runtime-repair-desktop-restarts.js";
 import type { RuntimeRepairActionPort } from "./runtime-repair-recipes.js";
 import type { RuntimeRepairDeadLetter } from "./runtime-repair-detectors.js";
 import {
@@ -171,7 +173,7 @@ export interface RuntimeRepairsRuntimeInput {
 /** Route-composition entry point: builds the sweep runtime from the Gateway's composition port. */
 export function composeRuntimeRepairs(gateway: GatewayRouteCompositionPort): RuntimeRepairsRuntime {
   const { storage } = gateway;
-  return createRuntimeRepairsRuntime({
+  const runtime = createRuntimeRepairsRuntime({
     storage,
     runAdmitted: gateway.runSharedHostCronWork,
     readSettings: () => gateway.config.assistant.runtimeRepair,
@@ -183,6 +185,12 @@ export function composeRuntimeRepairs(gateway: GatewayRouteCompositionPort): Run
         gateway.durableOperatorService.recoverDeadLetter(deadLetterId, actorId, { expectedRunVersion }),
     }),
   });
+  // The launcher names its startup-failure file in <install>/runtime/logs; the desktop watchdog writes beside it.
+  const desktopRestartLog = desktopWatchdogLogPath(process.env[STARTUP_FAILURE_FILE_ENV]);
+  return {
+    ...runtime,
+    snapshot: async () => await withDesktopRestarts(await runtime.snapshot(), desktopRestartLog, Date.now()),
+  };
 }
 
 export function createRuntimeRepairsRuntime(input: RuntimeRepairsRuntimeInput): RuntimeRepairsRuntime {

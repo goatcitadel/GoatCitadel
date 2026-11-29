@@ -271,6 +271,102 @@ it("says when automatic repairs are off, and flags invalid repair settings witho
   expect(container.textContent).not.toContain("maxPerHour");
 });
 
+const restartLog: NonNullable<RuntimeRepairSweepSnapshot["desktopRestarts"]> = {
+  state: "available",
+  windowDays: 7,
+  skippedLines: 0,
+  entries: [
+    {
+      at: "2026-11-27T11:30:00.000Z",
+      action: "give_up",
+      attempt: 3,
+      maxAttempts: 3,
+      reason: "It stopped responding 3 times in 30 minutes.",
+    },
+    { at: "2026-11-27T11:00:00.000Z", action: "restart", attempt: 1, maxAttempts: 3, reason: "health check timed out" },
+  ],
+};
+const sectionTitles = () => [...container.querySelectorAll("h2")].map((heading) => heading.textContent);
+
+it("lists the desktop app's restarts after the findings and before the checks, with the raw reason kept back", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    detectors,
+    open: [],
+    desktopRestarts: restartLog,
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Restarted by the desktop app"));
+  expect(sectionTitles().slice(-2)).toEqual(["Restarted by the desktop app", "Checks"]);
+  const list = container.querySelector('ul[aria-label="Desktop app restarts"]');
+  expect(list?.querySelectorAll("li")).toHaveLength(2);
+  expect(list?.textContent).toContain("GoatCitadel stopped responding, so the desktop app restarted it.");
+  expect(list?.textContent).toContain("Restart 1 of 3");
+  expect(list?.textContent).toContain("Gave up");
+  expect(list?.textContent).toContain("After 3 restarts");
+  expect(container.textContent).toContain("Nothing looks stuck");
+  expect(container.textContent).not.toContain("health check timed out");
+});
+
+it("puts the desktop app's restarts after open findings when something is stuck", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, desktopRestarts: restartLog });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Restarted by the desktop app"));
+  expect(sectionTitles()).toEqual(expect.arrayContaining(["Open", "Restarted by the desktop app", "Checks"]));
+  const titles = sectionTitles();
+  expect(titles.indexOf("Open")).toBeLessThan(titles.indexOf("Restarted by the desktop app"));
+  expect(titles.indexOf("Restarted by the desktop app")).toBe(titles.indexOf("Checks") - 1);
+});
+
+it("shows the restart reason in technical details when the operator turned them on", async () => {
+  preferences.showTechnicalDetails = true;
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    detectors,
+    open: [],
+    desktopRestarts: restartLog,
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("Restarted by the desktop app"));
+  const details = [...container.querySelectorAll('ul[aria-label="Desktop app restarts"] details')].map(
+    (item) => item.textContent,
+  );
+  expect(details).toHaveLength(2);
+  expect(details[1]).toContain("health check timed out");
+});
+
+it("lists the desktop app's restarts before the first check has run", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    ready: false,
+    lastTickAt: undefined,
+    open: [],
+    desktopRestarts: restartLog,
+  });
+  await open();
+  await vi.waitFor(() => expect(container.textContent).toContain("The first check hasn't run yet"));
+  expect(container.querySelector('ul[aria-label="Desktop app restarts"]')).not.toBeNull();
+});
+
+it("says when the desktop app's restart log couldn't be read, and shows nothing when GoatCitadel has none", async () => {
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    desktopRestarts: { ...restartLog, state: "unreadable", entries: [] },
+  });
+  await open();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Couldn't read the desktop app's restart log this time."),
+  );
+  expect(container.querySelector('ul[aria-label="Desktop app restarts"]')).toBeNull();
+
+  vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
+    ...withFindings,
+    desktopRestarts: { ...restartLog, state: "unsupported", entries: [] },
+  });
+  await act(async () => void (await client.refetchQueries()));
+  await vi.waitFor(() => expect(container.textContent).not.toContain("Restarted by the desktop app"));
+});
+
 it("shows a failed load as an error with a way to try again", async () => {
   vi.mocked(fetchRuntimeRepairs).mockRejectedValue(new Error("Gateway unreachable"));
   await open();

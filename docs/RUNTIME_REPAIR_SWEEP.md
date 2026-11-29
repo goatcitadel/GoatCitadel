@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-29
 
-Status: **experimental.** The source on main includes the detect-only sweep ([Phase 0 as Built](#phase-0-as-built)), its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) and the link from findings to the Inbox's own recovery control ([Phase 3 as Built](#phase-3-as-built)). Installed-app validation remains open. The earlier design sections capture proposed behavior. The as-built sections describe the implementation.
+Status: **experimental.** The source on main includes the detect-only sweep ([Phase 0 as Built](#phase-0-as-built)), its first automatic repair ([Phase 1 as Built](#phase-1-as-built)), the link from findings to the Inbox's own recovery control ([Phase 3 as Built](#phase-3-as-built)) and the desktop app's restarts on System › Repairs ([Phase 4 as Built](#phase-4-as-built)). Installed-app validation remains open. The earlier design sections capture proposed behavior. The as-built sections describe the implementation.
 
 ## Purpose
 
@@ -174,6 +174,7 @@ Following progressive disclosure:
 | 1 | Tier A recipes for the detectors Phase 0 showed are real, with budgets, flap detection, audit, and the flag | Per-recipe tests including precondition drift and double-tick races; `verify:durable:recovery`; `verify:runtime:truth` |
 | 2 | Windows host watchdog plus restart records | `verify:desktop`; a packaged-install kill test showing restart, backoff, and give-up |
 | 3 | Tier B proposals. Built for stopped runs as a link to the Inbox's existing "Recover run" control (see Phase 3 as Built); Change Plans through `GovernedRemediationCoordinator` wait for a Tier B repair that has no existing operator control | Sweep, real-SQLite and page tests; rendered check of the link into the Inbox |
+| 4 | The Windows watchdog's restarts and give-ups on System › Repairs, read from its restart log (see Phase 4 as Built) | Log reader tests on real files; page tests; rendered check with a seeded log; a packaged-install check after a watchdog restart |
 
 ## Phase 0 as Built
 
@@ -220,6 +221,15 @@ So Phase 3 connects the sweep to that existing control instead of adding a paral
 - Approval findings keep their Phase 0 links. `approval.no-inbox` stays Tier C: making such an approval visible would change its linkage, which no approval owner call offers.
 
 A Change Plan path is still the right shape for a Tier B repair that has no existing operator control, such as restarting a GoatCitadel-owned service. It is deferred until such a detector exists, and will need the production coordinator composition or a narrow adapter of its own, the kind migration on both databases, and an explicit rule for a system actor confirming its own plan.
+
+## Phase 4 as Built
+
+Phase 4 finishes the last step of the [Outside Watchdog](#outside-watchdog-native-windows) design: record each restart where the Gateway can read it after boot. It adds no detector and no action.
+
+- **Where the record is.** The Windows app's watchdog already appends each restart and give-up to `runtime/logs/desktop-watchdog.jsonl` under the install root, keeping the newest 200 entries. The Gateway finds that folder from the launcher's `GOATCITADEL_STARTUP_FAILURE_FILE`, which names `runtime/logs/gateway-startup-failure.json` beside it. It reads the log only when that path has the shape the startup-failure guard accepts. No launcher change and no new setting. A Gateway the launcher didn't start, such as Docker or a dev run, reports `unsupported`, and the page shows nothing.
+- **Reading.** Each `GET /api/v1/ops/runtime-repairs` reads the newest 256 KiB of the log. It keeps valid `schemaVersion: 1` records from the last 7 days, newest first, at most 20. Lines that aren't valid records are counted and skipped. A missing file means no restarts. A read error, or a folder in place of the file, is `unreadable`, never "no restarts". Each reason is flattened, has secrets and home folders removed, and is cut to 300 characters; the desktop app's process id is dropped. The read happens per request and outside the sweep's check, so it can't slow down or fail a check.
+- **Page.** System › Repairs shows "Restarted by the desktop app" after the findings and before Checks. It shows in every state, including before the first check, because right after a watchdog restart the first check hasn't run yet. Each row says what happened in plain words, with a "Restarted" or "Gave up" badge, "Restart N of M" or "After N restarts", and the time. What the watchdog saw is in technical details. The give-up wording names no cause: the watchdog also gives up without restarting when a startup failure is one a restart can't fix. A log that couldn't be read, or lines that couldn't, say so. The section is hidden when nothing falls in the window.
+- **Not findings.** Restarts don't count toward Open or Cleared and are not written to the `runtime_repairs` audit stream. Readiness-based restarts under Docker stay deferred.
 
 ## Open Questions
 

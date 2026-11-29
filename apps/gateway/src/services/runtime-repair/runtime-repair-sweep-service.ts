@@ -69,7 +69,7 @@ export interface RuntimeRepairAuditPort {
 
 /** What the read-only Ops route needs from the sweep. */
 export interface RuntimeRepairsRouteService {
-  snapshot(): RuntimeRepairSweepSnapshot;
+  snapshot(): RuntimeRepairSweepSnapshot | Promise<RuntimeRepairSweepSnapshot>;
 }
 
 export interface RuntimeRepairSweepServiceOptions {

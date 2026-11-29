@@ -84,7 +84,7 @@ The WinUI host restarts a runtime that stops responding. It already polls `goatc
 The watchdog never undoes a deliberate stop. Stopping from the desktop app or the tray pauses it, and a runtime stopped elsewhere (for example `goatcitadel stop` in a terminal, which removes the launcher's process record) is not treated as a crash. A crash leaves that record behind and is.
 
 - Limits can be tuned without a rebuild in `%LOCALAPPDATA%\GoatCitadel\runtime\desktop\watchdog.json` (`enabled`, `failedChecksBeforeRestart`, `backoffSeconds`, `maxRestartsPerWindow`, `windowMinutes`). Values are clamped (2–10 checks, 5 s–10 min per backoff step with at most 5 steps, 1–5 restarts, a 1–60 minute window); an unreadable or wrong-typed value falls back to its default, and only a literal `"enabled": false` turns the watchdog off.
-- Each restart and give-up is appended to `%LOCALAPPDATA%\GoatCitadel\runtime\logs\desktop-watchdog.jsonl` (newest 200 entries, no credentials or URLs).
+- Each restart and give-up is appended to `%LOCALAPPDATA%\GoatCitadel\runtime\logs\desktop-watchdog.jsonl` (newest 200 entries, no credentials or URLs). System › Repairs lists the ones from the last 7 days under "Restarted by the desktop app".
 - The watchdog runs only while the desktop app is open. It does not supervise a runtime started from a terminal without the app, and Docker installs rely on the container restart policy instead.
 
 ## macOS packaging
