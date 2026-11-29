@@ -212,11 +212,15 @@ it("says nothing looks stuck once every check ran, and still lists the checks", 
 
 it("keeps an automatic repair listed after its finding clears and nothing else is open", async () => {
   const repaired = withFindings.open.find((item) => item.findingId === "f-3")!;
+  const reported = withFindings.open.find((item) => item.findingId === "f-2")!;
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue({
     ...withFindings,
     detectors,
     open: [],
-    recentlyCleared: [{ ...repaired, state: "cleared", clearedAt: checked }],
+    recentlyCleared: [
+      { ...repaired, state: "cleared", clearedAt: checked },
+      { ...reported, state: "cleared", clearedAt: checked },
+    ],
   });
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
@@ -224,13 +228,15 @@ it("keeps an automatic repair listed after its finding clears and nothing else i
     "Retried once automatically. The run is queued to run again.",
   );
   expect(container.textContent).toContain("Fixed automatically");
+  expect(container.textContent).toContain(reported.summary);
+  expect(container.textContent).not.toContain("Needs you");
   const metrics = Object.fromEntries(
     [...container.querySelectorAll('dl[aria-label="Repairs"] dt')].map((term) => [
       term.textContent,
       term.nextElementSibling?.textContent,
     ]),
   );
-  expect(metrics).toMatchObject({ Open: "0", "Cleared recently": "1", "Fixed automatically (shown here)": "1" });
+  expect(metrics).toMatchObject({ Open: "0", "Cleared recently": "2", "Fixed automatically (shown here)": "1" });
 });
 
 it("shows no repair counts when nothing is open and nothing cleared", async () => {

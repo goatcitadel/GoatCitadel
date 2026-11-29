@@ -157,8 +157,14 @@ describe("repairs page model", () => {
     );
     expect(manual).toMatchObject({ badgeKind: "manual", badge: { label: "Needs you" }, repaired: false });
     expect(manual.technical).toContainEqual(["Repair result", "not_eligible"]);
-    // A cleared finding whose repair did not run is not shown as fixed.
-    expect(presentRepairFinding(finding({ ...dead, state: "cleared" })).repaired).toBe(false);
+  });
+
+  it.each(["automatic", "report"] as const)("marks cleared %s findings as resolved", (proposedTier) => {
+    expect(presentRepairFinding(finding({ proposedTier, state: "cleared" }), true)).toMatchObject({
+      badgeKind: "cleared",
+      badge: { label: "Cleared", tone: "neutral" },
+      repaired: false,
+    });
   });
 
   it("sends a stopped run that needs you straight to its Inbox recover item", () => {

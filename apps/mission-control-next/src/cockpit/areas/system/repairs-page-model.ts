@@ -23,14 +23,15 @@ const CHECK_LABELS: Readonly<Record<RuntimeRepairDetectorId, string>> = {
 
 /**
  * Where a finding stands. `automatic`: the next check retries it. `automatic_off`: it could be, but automatic repairs
- * are off. `repaired` and `manual` follow an automatic decision; `proposed` and `report` never had one.
+ * are off. `repaired` and `manual` follow an automatic decision. A `cleared` finding needs no action.
  */
-export type RepairBadgeKind = "automatic" | "automatic_off" | "repaired" | "manual" | "proposed" | "report";
+export type RepairBadgeKind = "automatic" | "automatic_off" | "repaired" | "cleared" | "manual" | "proposed" | "report";
 
 export const REPAIR_BADGES: Readonly<Record<RepairBadgeKind, StatusPresentation>> = {
   automatic: { label: "Will be retried automatically", tone: "neutral" },
   automatic_off: { label: "Can be retried automatically", tone: "neutral" },
   repaired: { label: "Fixed automatically", tone: "done" },
+  cleared: { label: "Cleared", tone: "neutral" },
   manual: { label: "Needs you", tone: "waiting" },
   proposed: { label: "Needs your decision", tone: "waiting" },
   report: { label: "Needs you", tone: "waiting" },
@@ -147,6 +148,7 @@ const TECHNICAL_SUBJECT_LABELS: ReadonlyArray<[keyof RuntimeRepairFinding["subje
 function badgeKindFor(item: RuntimeRepairFinding, automaticOn: boolean): RepairBadgeKind {
   if (item.state === "repaired" || (item.state === "cleared" && item.repair?.outcome === "succeeded"))
     return "repaired";
+  if (item.state === "cleared") return "cleared";
   if (item.state === "manual_required") return "manual";
   if (item.proposedTier === "automatic") return automaticOn ? "automatic" : "automatic_off";
   return item.proposedTier;

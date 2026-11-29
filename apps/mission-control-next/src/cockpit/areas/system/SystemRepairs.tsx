@@ -25,7 +25,7 @@ import { RepairsDesktopRestarts } from "./RepairsDesktopRestarts";
 /** The sweep checks every 5 minutes; refreshing every minute shows a new check soon after it lands. */
 const REFRESH_INTERVAL_MS = 60_000;
 
-const BADGE_ICONS: Readonly<Record<RepairBadgeKind, LucideIcon>> = {
+const BADGE_ICONS: Readonly<Record<Exclude<RepairBadgeKind, "cleared">, LucideIcon>> = {
   automatic: Wand2,
   automatic_off: Wand2,
   repaired: CircleCheck,
@@ -152,7 +152,7 @@ function FindingRow({ item, cleared = false }: { item: PresentedRepairFinding; c
           {item.summary}
         </p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
-          {cleared && !item.repaired ? null : <StatusBadge status={item.badge} icon={BADGE_ICONS[item.badgeKind]} />}
+          {item.badgeKind === "cleared" ? null : <StatusBadge status={item.badge} icon={BADGE_ICONS[item.badgeKind]} />}
           {item.detail ? <span>{item.detail}</span> : null}
           <TimeText value={item.firstSeenAt} prefix="First noticed" />
         </div>
