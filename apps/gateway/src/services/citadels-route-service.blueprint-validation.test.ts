@@ -2,10 +2,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftBlueprintFromAnswers } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CitadelsRouteService } from "./citadels-route-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 let root: string;
 let storage: Storage | undefined;
@@ -14,8 +23,7 @@ const citadelId = "blueprint-validation";
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-blueprint-validation-"));
-  storage = new Storage({
-    dbPath: ":memory:",
+  storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

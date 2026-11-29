@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EventIngestService, resolveSessionRoute } from "@goatcitadel/gateway-core";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import {
@@ -51,6 +51,15 @@ import {
   type ErrandChannelReplies,
   type ErrandReplyHandlerOptions,
 } from "./browser-errands/errand-channel-replies.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("InboundChannelEventService", () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -240,8 +249,7 @@ describe("InboundChannelEventService", () => {
 
   it("initializes the first Discord route as canonical Chat state before turn admission", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "discord-inbound-session-"));
-    const rawStorage = new Storage({
-      dbPath: ":memory:",
+    const rawStorage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });
@@ -2208,8 +2216,7 @@ describe("InboundChannelEventService", () => {
     >;
   }> {
     const root = await mkdtemp(path.join(tmpdir(), "inbound-channel-events-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });

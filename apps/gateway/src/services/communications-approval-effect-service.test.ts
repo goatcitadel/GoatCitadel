@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NotFoundError, type IntegrationConnection, type ToolInvokeRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { commsCalendarCreate, commsGmailSend, commsSmtpSend, type CommsHost } from "./comms-service.js";
 import {
   COMMUNICATIONS_IDEMPOTENCY_PREFIX,
@@ -17,6 +17,15 @@ import {
   runCommunicationsApprovalEffect,
   type CommunicationsApprovalEffectSettlement,
 } from "./communications-approval-effect-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const openStorages: Storage[] = [];
 
@@ -36,7 +45,7 @@ const CONNECTIONS: Record<string, Pick<IntegrationConnection, "catalogId" | "key
 const APPROVED_REVISION = "rev-approved";
 
 function createHarness(respond?: (request: ToolInvokeRequest) => Record<string, unknown>) {
-  const raw = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const raw = storages.open({ transcriptsDir: ".", auditDir: "." });
   openStorages.push(raw);
   const storage = createSqliteAsyncStorage(raw);
   const invokes: ToolInvokeRequest[] = [];

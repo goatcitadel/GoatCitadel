@@ -13,6 +13,15 @@ import { authPlugin } from "../plugins/auth.js";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { installRouteAccessTracking } from "./route-access.js";
 import { capabilityScopeRoutes } from "./capability-scope-routes.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let local: Storage,
   storage: AsyncStorage,
@@ -22,8 +31,7 @@ let local: Storage,
 const apps: FastifyInstance[] = [];
 beforeAll(() => {
   temp = mkdtempSync(path.join(os.tmpdir(), "gc-scope-routes-"));
-  local = new Storage({
-    dbPath: ":memory:",
+  local = storages.open({
     transcriptsDir: path.join(temp, "transcripts"),
     auditDir: path.join(temp, "audit"),
   });

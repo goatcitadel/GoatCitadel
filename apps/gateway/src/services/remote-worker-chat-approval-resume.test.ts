@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { remoteWorkerInferenceCanonicalSha256 as digest } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { prepareChatOfferFixture } from "../../../../packages/storage/src/remote-worker-chat-offer-fixture.js";
 import { seedRemoteWorkerInferenceAuthority } from "../../../../packages/storage/src/remote-worker-inference-fixture.js";
 import { RemoteWorkerChatResumeLedger } from "../../../../packages/storage/src/remote-worker-chat-resume-ledger.js";
@@ -18,6 +18,15 @@ import { RemoteWorkerChatExecutionService } from "./remote-worker-chat-execution
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 import type { ServiceContext } from "./service-context.js";
 import type { ApprovalEffectRecord } from "@goatcitadel/contracts";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -35,7 +44,7 @@ function fixture(
   } = {},
 ) {
   const decision = options.decision ?? "approve";
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   cleanups.push(() => storage.close());
   const asyncStorage = createSqliteAsyncStorage(storage);
   const workerSeed = seedRemoteWorkerInferenceAuthority(storage.db, "handoff-worker");

@@ -1,16 +1,25 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   retainRemoteWorkerChatApprovalWait,
   findRemoteWorkerChatApprovalWait,
 } from "./remote-worker-chat-approval-wait.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const stores: Storage[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
 });
 function fixture() {
-  const db = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const db = storages.open({ transcriptsDir: ".", auditDir: "." });
   stores.push(db);
   const scope = {
     registryWorkspaceId: "registry",

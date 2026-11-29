@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { governedRemediationApprovalKind } from "@goatcitadel/contracts";
 import {
   createRemediationParentFixture,
@@ -11,13 +11,22 @@ import {
   buildGovernedRemediationApprovalPayload,
   GovernedRemediationApprovalAuthority,
 } from "./governed-remediation-approval-authority.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
   for (const close of cleanups.splice(0)) close();
 });
 function fixture(withReceipts = false) {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   cleanups.push(() => storage.close());
   const seed = withReceipts ? createRemediationResumeFixture(storage.db) : createRemediationParentFixture(storage.db);
   const state = storage.governedRemediations.getState(seed.input.remediationId);

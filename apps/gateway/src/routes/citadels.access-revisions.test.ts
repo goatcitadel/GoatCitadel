@@ -7,6 +7,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CitadelsRouteService } from "../services/citadels-route-service.js";
 import { citadelsRoutes } from "./citadels.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let root: string;
 let storage: Storage;
@@ -14,8 +23,7 @@ let serial = 0;
 const apps: FastifyInstance[] = [];
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-access-routes-"));
-  storage = new Storage({
-    dbPath: ":memory:",
+  storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

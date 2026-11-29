@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_APPROVAL_TTL_MS,
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_CONSEQUENCE,
@@ -46,6 +46,15 @@ import {
 } from "./external-source-knowledge-effect-service.js";
 import { readKnowledgeApprovalResult } from "./knowledge-approval-result.js";
 import { KnowledgeFacadeService } from "./memory-facade-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const WORKSPACE_ID = "default";
 const SESSION_ID = "session-1";
@@ -106,8 +115,7 @@ async function createHarness(): Promise<Harness> {
   // Audit/transcript writers (the governed retrieval suite drives the policy
   // engine) stay inside a disposable root, never the package directory.
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-hx407-knowledge-storage-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(storageDir, "transcripts"),
     auditDir: path.join(storageDir, "audit"),
   });

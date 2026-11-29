@@ -2,15 +2,23 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { Storage } from "@goatcitadel/storage";
 import {
   commitMutationIdempotencyAlongsideCanonicalWrite,
   idempotencyHeaderPlugin,
   markMutationCommitted,
   markMutationCommittedFromError,
 } from "./idempotency.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 type MutationStatus = "pending" | "completed" | "failed";
 
@@ -309,8 +317,7 @@ describe("idempotencyHeaderPlugin", () => {
     "reclaims a crash-stale real SQLite Chat SSE %s claim with a new response token",
     async (label, routePath, url) => {
       const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-http-idempotency-stale-"));
-      const storage = new Storage({
-        dbPath: ":memory:",
+      const storage = storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       });

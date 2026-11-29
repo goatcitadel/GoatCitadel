@@ -3,7 +3,7 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError } from "@goatcitadel/contracts";
 import { createUntrustedContentEnvelope } from "@goatcitadel/policy-engine";
 import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
@@ -18,6 +18,15 @@ import {
   deriveMemoryLifecycleApprovalId,
 } from "./memory-domain-journey-producer.js";
 import { MemoryLifecycleService } from "./memory-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const approvalFirstCleanups: Array<() => void> = [];
 
@@ -2455,8 +2464,7 @@ interface ApprovalFirstMemoryHarness {
  */
 function createApprovalFirstMemoryHarness(label: string): ApprovalFirstMemoryHarness {
   const root = fsSync.mkdtempSync(path.join(os.tmpdir(), `goatcitadel-memory-approval-${label}-`));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

@@ -2,12 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PolicyViolationError, type MemoryItemListPage } from "@goatcitadel/contracts";
-import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
+import { createLocalAsyncStorage } from "@goatcitadel/storage";
 import { memoryRoutes } from "../routes/memory.js";
 import { MemoryLifecycleService, type MemoryLifecycleDependencies } from "./memory-lifecycle-service.js";
 import { MemoryRouteService } from "./memory-route-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -16,8 +25,7 @@ afterEach(async () => {
 
 async function createHarness(count = 503) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-memory-pages-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

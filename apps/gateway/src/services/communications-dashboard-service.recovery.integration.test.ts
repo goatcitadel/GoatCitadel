@@ -1,13 +1,22 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   createCommunicationsDashboardService,
   INTERRUPTED_SEND_RELEASE_GRACE_MS,
 } from "./communications-dashboard-service.js";
 import { COMMUNICATIONS_MAIL_SEND_APPROVAL_KIND } from "./communications-approval-effect-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function gate() {
   let release!: () => void;
@@ -22,8 +31,7 @@ it.each(["linked", "persisted-before-link", "persisted-before-link-with-clock-re
   async (boundary) => {
     const directory = await mkdtemp(join(tmpdir(), "gc-mail-recovery-generation-"));
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: join(directory, "transcripts"),
         auditDir: join(directory, "audit"),
       }),

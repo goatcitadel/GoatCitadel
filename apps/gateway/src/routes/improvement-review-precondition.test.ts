@@ -2,11 +2,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { ImprovementCandidateDecisionPostCommitError } from "../services/improvement-review-precondition.js";
 import { improvementRoutes } from "./improvement.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 let app: FastifyInstance | undefined;
 let storage: Storage | undefined;
@@ -35,8 +44,7 @@ async function setup(withIdempotency = false) {
   } as never);
   if (withIdempotency) {
     storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gc-improvement-review-idempotency-"));
-    storage = new Storage({
-      dbPath: ":memory:",
+    storage = storages.open({
       transcriptsDir: path.join(storageRoot, "transcripts"),
       auditDir: path.join(storageRoot, "audit"),
     });

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { canonicalJsonString } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   createRemediationParentFixture,
   createRemediationResumeFixture,
@@ -8,6 +8,15 @@ import {
 import { buildChatTurnRuntimeAuthoritySeal } from "./chat-durable-runtime-authority.js";
 import { GENERAL_CHAT_POST_COMMIT_EFFECTS } from "./chat-durable-run-service.js";
 import { GovernedRemediationDurableParentAdapter } from "./governed-remediation-durable-parent-adapter.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -15,7 +24,7 @@ afterEach(() => {
 });
 
 function fixture(resuming = false) {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   cleanups.push(() => storage.close());
   const seed = resuming ? createRemediationResumeFixture(storage.db) : createRemediationParentFixture(storage.db);
   const run = storage.durableRuns.getRun(seed.runId);

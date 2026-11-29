@@ -1,10 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   createGatewayRemoteWorkerAssignmentRuntimeComposition,
   remoteWorkerAssignmentRuntimeActivated,
   type RemoteWorkerAssignmentRuntimeCompositionDependencies,
 } from "./remote-worker-assignment-runtime-composition.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function fakeExecutionOwners(overrides: Partial<Record<"inference" | "settlement", unknown>> = {}): unknown {
   const noop = (): never => {
@@ -73,7 +82,7 @@ describe("remote worker assignment runtime activation flag", () => {
 
 describe("remote worker assignment runtime composition", () => {
   it("accepts the canonical callable async repository facade", async () => {
-    const syncStorage = new Storage({ dbPath: ":memory:", transcriptsDir: ".tmp", auditDir: ".tmp" });
+    const syncStorage = storages.open({ transcriptsDir: ".tmp", auditDir: ".tmp" });
     const storage = createSqliteAsyncStorage(syncStorage);
     try {
       const composition = createGatewayRemoteWorkerAssignmentRuntimeComposition({

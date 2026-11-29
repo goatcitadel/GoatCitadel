@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   MESH_CAPABILITY_PERMISSION_SCHEMA_VERSION,
@@ -20,6 +20,15 @@ import {
   MeshCapabilityPublicationService,
 } from "../services/mesh-capability-publication-service.js";
 import { meshCapabilityRoutes } from "./mesh-capabilities.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const migratedStorages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => migratedStorages.cleanup());
 
 const OPERATOR_TOKEN = "operator-token";
 const NODE_TOKEN = "join-node-a";
@@ -42,7 +51,7 @@ afterEach(async () => {
 });
 
 function createStorage(): Storage {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = migratedStorages.open({ transcriptsDir: ".", auditDir: "." });
   storages.push(storage);
   return storage;
 }

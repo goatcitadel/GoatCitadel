@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MESH_CAPABILITY_PERMISSION_SCHEMA_VERSION,
   REMOTE_WORKER_MESH_NODE_AUTHORITY_FENCE_SCHEMA_VERSION,
@@ -37,6 +37,15 @@ import {
   MeshCapabilityPublicationService,
   type MeshCapabilityAuthenticatedNodeIdentity,
 } from "./mesh-capability-publication-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const migratedStorages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => migratedStorages.cleanup());
 
 const storages: Storage[] = [];
 const fixtureRoots: string[] = [];
@@ -74,8 +83,7 @@ interface Harness {
 async function createHarness(): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-mesh-invocation-"));
   fixtureRoots.push(root);
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = migratedStorages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

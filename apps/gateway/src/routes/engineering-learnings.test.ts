@@ -3,10 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
-import { Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EngineeringLearningService } from "../services/engineering-learning-service.js";
 import { engineeringLearningRoutes } from "./engineering-learnings.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -15,7 +23,7 @@ afterEach(async () => {
 
 async function buildApp(): Promise<{ app: FastifyInstance; service: EngineeringLearningService }> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-routes-"));
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: root, auditDir: root });
+  const storage = storages.open({ transcriptsDir: root, auditDir: root });
   cleanups.push(
     () => fs.rmSync(root, { recursive: true, force: true }),
     () => storage.close(),

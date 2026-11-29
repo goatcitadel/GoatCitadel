@@ -3,9 +3,9 @@ import { mkdtempSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { McpServerRecord } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { McpServerStore } from "./mcp-server-store.js";
 import { McpCredentialStagingStore } from "./mcp-credential-staging-store.js";
 import { McpCredentialRetirementStore } from "./mcp-credential-retirement-store.js";
@@ -20,6 +20,15 @@ import {
   readMcpStaticEnvironment,
   type McpStaticEnvironmentHandle,
 } from "./mcp-static-environment-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const opened: AsyncStorage[] = [];
 afterEach(async () => {
@@ -471,8 +480,7 @@ async function withLoopbackServer(
 async function fixture(authType: McpServerRecord["authType"] = "token", patch: Partial<McpServerRecord> = {}) {
   const directory = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-environment-"));
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     }),

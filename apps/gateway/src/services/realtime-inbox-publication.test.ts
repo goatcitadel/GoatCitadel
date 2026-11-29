@@ -1,8 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RealtimeEvent } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { RealtimeEventService, IDEMPOTENT_REALTIME_ENVELOPE_KEY } from "./realtime-event-service.js";
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const stores: Storage[] = [];
 afterEach(() => {
@@ -11,7 +20,7 @@ afterEach(() => {
 });
 
 function harness() {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   stores.push(storage);
   const asyncStorage = createSqliteAsyncStorage(storage);
   const originalAppend = asyncStorage.realtimeEvents.appendIdempotent.bind(asyncStorage.realtimeEvents);

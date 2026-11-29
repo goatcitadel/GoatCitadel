@@ -1,8 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Storage } from "@goatcitadel/storage";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection } from "@goatcitadel/contracts";
 import {
   CHANNEL_STREAM_CURSOR_SETTING_PREFIX,
@@ -12,6 +11,15 @@ import {
 import { ChannelStreamAuthError, type ChannelStreamRunContext } from "../channel-stream-runtime-service.js";
 import { TelegramPollRevisionChangedError } from "../telegram-update-processor.js";
 import { createTelegramStreamAdapter, type TelegramStreamAdapterDeps } from "./telegram-stream-adapter.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const KEY = "123:abc";
 const BOT_ID = "123";
@@ -375,8 +383,7 @@ describe("telegram stream adapter", () => {
 
   it("keeps an exhausted head pending when the same bot changes revision before the poison cursor write", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "telegram-poison-fence-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });
