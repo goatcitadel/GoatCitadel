@@ -1,7 +1,9 @@
+/* global HTMLElement, Node, NodeFilter, URL, document, getComputedStyle, location, window */
 // This function is serialized by Chrome and runs in the selected document's isolated world.
 export function capturePage(expectedUrl) {
   if (expectedUrl && location.href !== expectedUrl) return null;
-  const excluded = "script,style,noscript,template,iframe,object,embed,svg,canvas,input,textarea,select,option,[contenteditable],[role=textbox],[hidden],[inert],[aria-hidden=true]";
+  const excluded =
+    "script,style,noscript,template,iframe,object,embed,svg,canvas,input,textarea,select,option,[contenteditable],[role=textbox],[hidden],[inert],[aria-hidden=true]";
   const visible = new WeakMap();
   const clips = new WeakMap();
   function isReadable(element) {
@@ -11,9 +13,15 @@ export function capturePage(expectedUrl) {
     const closedDetails = parent?.matches("details:not([open])");
     const shownInDetails = !closedDetails || parent.querySelector(":scope > summary") === element;
     const style = getComputedStyle(element);
-    const allowed = shownInDetails && !element.matches(excluded) && style.display !== "none" &&
-      style.visibility === "visible" && style.opacity !== "0" &&
-      style.contentVisibility !== "hidden" && style.clip === "auto" && style.clipPath === "none" &&
+    const allowed =
+      shownInDetails &&
+      !element.matches(excluded) &&
+      style.display !== "none" &&
+      style.visibility === "visible" &&
+      style.opacity !== "0" &&
+      style.contentVisibility !== "hidden" &&
+      style.clip === "auto" &&
+      style.clipPath === "none" &&
       isReadable(parent);
     visible.set(element, allowed);
     return allowed;
@@ -68,9 +76,18 @@ export function capturePage(expectedUrl) {
     bounds.setEnd(node, end);
     const clip = clippingBounds(parent);
     const boxes = Array.from(bounds.getClientRects()).filter((box) => box.width > 0 && box.height > 0);
-    if (!boxes.length || (clip && !boxes.every((box) =>
-      box.left >= clip.left - 0.5 && box.right <= clip.right + 0.5 &&
-      box.top >= clip.top - 0.5 && box.bottom <= clip.bottom + 0.5))) continue;
+    if (
+      !boxes.length ||
+      (clip &&
+        !boxes.every(
+          (box) =>
+            box.left >= clip.left - 0.5 &&
+            box.right <= clip.right + 0.5 &&
+            box.top >= clip.top - 0.5 &&
+            box.bottom <= clip.bottom + 0.5,
+        ))
+    )
+      continue;
     const value = node.data.slice(start, Math.min(end, start + maxText + 1)).replace(/\s+/gu, " ");
     if (!value.trim()) {
       if (text && value && !text.endsWith(" ")) text += " ";
@@ -84,7 +101,9 @@ export function capturePage(expectedUrl) {
 
   const url = new URL(location.href);
   if (!/^https?:$/u.test(url.protocol)) return null;
-  const cleanText = (value) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "");
+  const cleanText = (value) =>
+    // eslint-disable-next-line no-control-regex -- Drop control characters before handing text to the app.
+    value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "");
   const textPreview = cleanText(text.slice(0, maxText)).trim();
   if (!textPreview) return null;
   const title = cleanText(document.title).replace(/\s+/gu, " ").trim().slice(0, 240);

@@ -1,3 +1,4 @@
+/* global chrome, clearTimeout, setTimeout */
 import { capturePage } from "./capture.js";
 
 let current;

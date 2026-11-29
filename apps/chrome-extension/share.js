@@ -1,3 +1,4 @@
+/* global chrome, crypto, document, location */
 import { capturePage } from "./capture.js";
 
 const capturePanel = document.querySelector("#capture");
@@ -64,13 +65,15 @@ share.addEventListener("click", async () => {
       capturePanel.hidden = true;
       status.textContent = "Ready to review in GoatCitadel. Open Chat and choose the conversation.";
     } else {
-      status.textContent = result?.status === "busy"
-        ? "Finish or dismiss the previous share in GoatCitadel, then retry."
-        : "GoatCitadel isn’t ready. Open the Windows app and retry.";
+      status.textContent =
+        result?.status === "busy"
+          ? "Finish or dismiss the previous share in GoatCitadel, then retry."
+          : "GoatCitadel isn’t ready. Open the Windows app and retry.";
       share.disabled = false;
     }
   } catch {
-    status.textContent = "GoatCitadel’s Chrome connection is unavailable. Open the installed Windows app or check setup, then retry.";
+    status.textContent =
+      "GoatCitadel’s Chrome connection is unavailable. Open the installed Windows app or check setup, then retry.";
     share.disabled = false;
   }
 });

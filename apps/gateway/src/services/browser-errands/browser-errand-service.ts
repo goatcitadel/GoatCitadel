@@ -90,8 +90,7 @@ export interface BrowserErrandToolResult extends Record<string, unknown> {
 type GateDeps = Pick<ErrandApprovalGateDeps, "approvals" | "storage" | "attachments" | "realtime" | "escalate">;
 
 export interface BrowserErrandServiceDeps {
-  isEnabled(): Promise<boolean>;
-  deploymentProfile(): string;
+  readAvailability(): Promise<"available" | "disabled" | "remote_hardened">;
   /** Reads where a turn came from and who sent it, for the owner rule. */
   origin: ErrandOriginDeps;
   launchBrowser(signal: AbortSignal): Promise<ErrandBrowserSession>;
@@ -436,14 +435,19 @@ export class BrowserErrandService {
 
   /** Chrome text reads share the feature gate but never acquire a browser or open an action session. */
   public async canReadChromeHandoff(): Promise<boolean> {
-    return !this.disposed && this.deps.deploymentProfile() !== "remote_hardened" && (await this.deps.isEnabled());
+    return !this.disposed && (await this.readAvailability()) === "available";
+  }
+
+  private readAvailability() {
+    return this.deps.readAvailability();
   }
 
   private async assertAllowed(): Promise<void> {
-    if (!(await this.deps.isEnabled())) {
+    const availability = await this.readAvailability();
+    if (availability === "disabled") {
       throw new Error(BROWSER_ERRAND_DISABLED_MESSAGE);
     }
-    if (this.deps.deploymentProfile() === "remote_hardened") {
+    if (availability === "remote_hardened") {
       throw new Error(BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE);
     }
   }
@@ -452,7 +456,7 @@ export class BrowserErrandService {
     this.clearIdleTimer();
     if (this.browser && !this.browser.isClosed()) {
       const cached = this.browser;
-      if (this.deps.hasGatewayEgress(cached)) return cached;
+      if (this.hasVerifiedGatewayEgress(cached)) return cached;
       this.browser = undefined;
       await cached.close().catch(() => undefined);
       throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
@@ -479,9 +483,7 @@ export class BrowserErrandService {
       await launched.close().catch(() => undefined);
       throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
     }
-    if (!this.deps.hasGatewayEgress(launched)) {
-      throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
-    }
+    this.assertGatewayEgress(launched);
     this.browser = launched;
     return launched;
   }
@@ -698,8 +700,12 @@ export class BrowserErrandService {
     };
   }
 
+  private hasVerifiedGatewayEgress(browser: ErrandBrowserSession): boolean {
+    return this.deps.hasGatewayEgress(browser);
+  }
+
   private assertGatewayEgress(browser: ErrandBrowserSession): void {
-    if (!this.deps.hasGatewayEgress(browser)) {
+    if (!this.hasVerifiedGatewayEgress(browser)) {
       throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
     }
   }

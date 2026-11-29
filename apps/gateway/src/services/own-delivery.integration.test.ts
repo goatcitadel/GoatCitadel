@@ -191,9 +191,7 @@ describe("GoatCitadel's own deliveries while a tool group is off", { timeout: 12
     const { live, connection } = await startGateway();
     live.config.toolPolicy.tools.allow.push("channel.send");
     const approvedSend = async (message: string) => {
-      const asked = await live.invokeTool(
-        aiCall("channel.send", { connectionId: connection.connectionId, target: DISCORD_TARGET, message }),
-      );
+      const asked = await live.invokeTool(aiCall("channel.send", { connectionId: connection.connectionId, message }));
       expect(asked.outcome, asked.policyReason).toBe("approval_required");
       const approval = await live.storage.approvals.get(asked.approvalId!);
       expect(approval.preview).toMatchObject({ target: "Discord webhook", input: message });

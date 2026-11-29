@@ -1,5 +1,6 @@
 import { executeMcpRuntime, redactSecretsDeep } from "./mcp-runtime-execution-service.js";
 /* eslint-disable max-lines -- Tool invocation coordination keeps policy, MCP, audit, and grant evidence in one reviewable runtime seam. */
+import type { AsyncStorage } from "@goatcitadel/storage";
 import { randomUUID } from "node:crypto";
 import { posix as posixPath, win32 as winPath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,6 +10,7 @@ import {
   isToolEffectPotentialRecord,
   projectManagedFileToolArgs,
   type ApprovalRequest,
+  type PendingApprovalAction,
   type AutonomousActivationGrantEvaluationInput,
   type AutonomousActivationGrantEvaluationResult,
   type AutonomousActivationRiskLevel,
@@ -753,6 +755,23 @@ export interface ToolInvocationCoordinator {
 export interface ApprovedExternalRuntimeInvocationOptions {
   /** Process-local approval-worker cancellation authority; never deserialize from model input. */
   signal?: AbortSignal;
+}
+
+export async function resumeApprovedChatToolBatch(
+  coordinator: ToolInvocationCoordinatorService,
+  storage: Pick<AsyncStorage, "chatTurnTraces">,
+  pending: PendingApprovalAction | undefined,
+  signal?: AbortSignal,
+): Promise<ToolInvokeResult | undefined> {
+  if (pending?.actionType !== "tool.invoke" || pending.request.toolName !== CHAT_TOOL_BATCH) return;
+  const request = pending.request as unknown as ToolInvokeRequest;
+  return coordinator.executeChatToolBatch(pending.approvalId, request, signal, async () => {
+    signal?.throwIfAborted();
+    const trace = request.turnId ? await storage.chatTurnTraces.get(request.turnId) : undefined;
+    if (!trace || trace.sessionId !== request.sessionId || trace.status !== "waiting_for_approval") {
+      throw new Error("The approved Chat tool plan no longer has a waiting turn.");
+    }
+  });
 }
 
 export class ToolInvocationCoordinatorService implements ToolInvocationCoordinator {

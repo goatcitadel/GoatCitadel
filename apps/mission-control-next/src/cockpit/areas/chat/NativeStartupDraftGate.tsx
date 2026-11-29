@@ -33,3 +33,32 @@ export function NativeStartupDraftGate(props: ComponentProps<typeof StartupDraft
     </Suspense>
   );
 }
+
+const ChromeShareDraft = lazy(async () => ({ default: (await import("./ChromeShareDraft")).ChromeShareDraft }));
+
+function getChromeShareHost() {
+  if (typeof window === "undefined" || window.top !== window || !window.crypto.randomUUID) return;
+  return (window as Window & { chrome?: { webview?: ComponentProps<typeof ChromeShareDraft>["host"] } }).chrome
+    ?.webview;
+}
+
+export function NativeChromeShareDraftGate({
+  destination,
+  allowed,
+  composer,
+}: ComponentProps<typeof StartupDraftBridge>) {
+  const host = getChromeShareHost();
+  if (!host || !destination) return null;
+  return (
+    <Suspense fallback={null}>
+      <ChromeShareDraft
+        key={destination.key}
+        host={host}
+        destination={destination}
+        allowed={allowed}
+        onUploadFiles={composer.onUploadFiles}
+        onReturnToDraft={() => composer.composerRef.current?.focus()}
+      />
+    </Suspense>
+  );
+}

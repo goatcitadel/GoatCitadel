@@ -118,8 +118,7 @@ export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDe
   const createGate = spy((_deps: ErrandApprovalGateDeps) => gate);
   const launchBrowser = spy(async (): Promise<ErrandBrowserSession> => browser);
   const deps: BrowserErrandServiceDeps = {
-    isEnabled: async () => true,
-    deploymentProfile: () => "trusted_local",
+    readAvailability: async () => "available",
     origin: missionOrigin(),
     launchBrowser,
     hasGatewayEgress: () => true,

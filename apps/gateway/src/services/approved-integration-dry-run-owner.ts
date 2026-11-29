@@ -11,7 +11,14 @@ export interface ApprovedIntegrationDryRunHost {
   actionHost: IntegrationActionHost;
 }
 
-/** The integration action owner still reconstructs and verifies the approved hash before dispatch. */
+/**
+ * Approved dry-run commit replay (integration operator actions, dry-run Stage 2).
+ * Marks the operator approval on the persisted preview, then re-invokes the SAME
+ * action in commit mode: the owning write path rebuilds the planned action from
+ * live state and `commitDryRun` refuses pre-boundary unless its hash matches the
+ * approved preview byte-for-byte. Ward effects are re-evaluated on replay, so a
+ * deny that landed after the preview still wins over the approval.
+ */
 export async function executeApprovedIntegrationDryRunCommit(
   host: ApprovedIntegrationDryRunHost,
   approvalId: string,

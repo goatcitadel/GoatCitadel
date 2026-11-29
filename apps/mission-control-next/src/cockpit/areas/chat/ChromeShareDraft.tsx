@@ -14,11 +14,6 @@ interface Host {
   removeEventListener(type: "message", listener: (event: MessageEvent) => void): void;
 }
 
-export function getChromeShareHost() {
-  if (typeof window === "undefined" || window.top !== window || !window.crypto.randomUUID) return;
-  return (window as Window & { chrome?: { webview?: Host } }).chrome?.webview;
-}
-
 export function ChromeShareDraft({
   host,
   destination,

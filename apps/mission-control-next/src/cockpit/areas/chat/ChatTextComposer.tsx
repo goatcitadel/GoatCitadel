@@ -21,8 +21,7 @@ import { ChatRunVariables } from "./ChatRunVariables";
 import { committedCommandDraft, composerSendBlock, type ComposerSendBlock } from "./composer-send-block";
 import { isImeEnter } from "./ime";
 import type { StartupDraftContext } from "./startup-draft-bridge";
-import { NativeStartupDraftGate } from "./NativeStartupDraftGate";
-import { ChromeShareDraft, getChromeShareHost } from "./ChromeShareDraft";
+import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStartupDraftGate";
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
 import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
@@ -72,7 +71,6 @@ export function ChatTextComposer({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const modelOptionsRequest: ModelOptionsRequest = useRef(null);
   const channelConversation = Boolean(props.channelReply || props.channelCheck);
-  const chromeShareHost = getChromeShareHost();
   const sources = useComposerSources(
     JSON.stringify([props.selectedSessionId, phone, channelConversation, Boolean(props.externalSourceControls)]),
     sourcesPanelId,
@@ -211,24 +209,19 @@ export function ChatTextComposer({
       />
       {props.sessionControlBanner ? <DeferredSessionControlBanner {...props.sessionControlBanner} /> : null}
       <div className="mx-auto max-w-3xl">
-        {chromeShareHost && startupDraftContext && !channelConversation ? (
-          <ChromeShareDraft
-            key={startupDraftContext.key}
-            host={chromeShareHost}
-            destination={startupDraftContext}
-            allowed={
-              !gatewayUnavailable &&
-              !composing &&
-              !props.editingTurnId &&
-              !props.sending &&
-              !props.hasActiveStream &&
-              !props.historicalReadOnly &&
-              !props.sessionControlBanner
-            }
-            onUploadFiles={props.onUploadFiles}
-            onReturnToDraft={() => props.composerRef.current?.focus()}
-          />
-        ) : null}
+        <NativeChromeShareDraftGate
+          destination={channelConversation ? undefined : startupDraftContext}
+          allowed={
+            !gatewayUnavailable &&
+            !composing &&
+            !props.editingTurnId &&
+            !props.sending &&
+            !props.hasActiveStream &&
+            !props.historicalReadOnly &&
+            !props.sessionControlBanner
+          }
+          composer={props}
+        />
         {props.editingTurnId ? <ChatComposerEditNotice onCancel={props.onCancelEdit} /> : null}
         <ChatLegacyInputNotice
           workspaceId={props.projectSwitchContext?.workspaceId}

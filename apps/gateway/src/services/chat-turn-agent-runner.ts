@@ -2541,10 +2541,9 @@ export class ChatTurnAgentRunner {
         promptLabRepoInspectionAssist ||
         promptLabPrefetchFilePaths.length > 0);
     const desiredPromptLabConcreteReads = resolvePromptLabDesiredConcreteReadCount(promptLabTaskForInspection);
-    const liveCallableEntries =
-      input.capabilityProfile && this.deps.listCapabilityCatalog
-        ? await this.deps.listCapabilityCatalog("callable", input.capabilityProfile.identity.workspaceId)
-        : undefined;
+    const liveCallableEntries = input.capabilityProfile
+      ? await this.deps.listCapabilityCatalog?.("callable", input.capabilityProfile.identity.workspaceId)
+      : undefined;
     const admittedToolSchema =
       planFirstNoTools && !input.capabilityProfile
         ? ({
@@ -5510,7 +5509,6 @@ export class ChatTurnAgentRunner {
           };
 
           if (
-            this.deps.requestChatToolBatchApproval &&
             toolCalls.length > 1 &&
             !promptLabHarnessTurn &&
             !circuitBreakerReason &&

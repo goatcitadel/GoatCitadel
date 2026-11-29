@@ -96,13 +96,13 @@ describe("BrowserErrandService", () => {
   });
 
   it("refuses when the flag is off", async () => {
-    const { service, launchBrowser } = buildService(vi.fn, { isEnabled: async () => false });
+    const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "disabled" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_DISABLED_MESSAGE);
     expect(launchBrowser).not.toHaveBeenCalled();
   });
 
   it("refuses on remote_hardened", async () => {
-    const { service, launchBrowser } = buildService(vi.fn, { deploymentProfile: () => "remote_hardened" });
+    const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "remote_hardened" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE);
     expect(launchBrowser).not.toHaveBeenCalled();
   });

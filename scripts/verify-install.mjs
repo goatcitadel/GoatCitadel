@@ -249,7 +249,8 @@ async function main() {
             const page = await browserContext.newPage();
             await page.goto(`${stack.uiUrl}/settings/first-run?shell=cockpit`, { waitUntil: "domcontentloaded" });
             await page.getByRole("heading", { name: "Get started" }).waitFor({ timeout: 30_000 });
-            await page.getByRole("button", { name: /Step 2.*Choose your safety settings/u }).click();
+            await page.getByRole("button", { name: /Step 2.*Set up web search/u }).click();
+            await page.getByRole("button", { name: "Skip web search setup", exact: true }).click();
             await page.getByRole("button", { name: "Skip tutorial", exact: true }).click();
             await page.getByRole("button", { name: "Keep current rule" }).click();
             await page.getByRole("button", { name: "Finish setup and open Chat" }).click();
