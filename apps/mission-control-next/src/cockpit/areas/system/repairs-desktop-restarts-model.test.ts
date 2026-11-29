@@ -45,8 +45,7 @@ describe("presentDesktopRestarts", () => {
     expect(page?.note).toBe("");
     expect(page?.entries.map(({ summary, badge, detail, gaveUp }) => ({ summary, badge, detail, gaveUp }))).toEqual([
       {
-        summary:
-          "GoatCitadel stopped responding and the desktop app couldn't restart it, so it stopped trying until GoatCitadel was started again.",
+        summary: "The desktop app stopped trying to restart GoatCitadel until it was started again.",
         badge: { label: "Gave up", tone: "failed" },
         detail: "After 3 restarts",
         gaveUp: true,
@@ -65,11 +64,15 @@ describe("presentDesktopRestarts", () => {
     expect(new Set(page?.entries.map((entry) => entry.key)).size).toBe(2);
   });
 
-  it("gives no restart count for a give-up that came before any restart", () => {
+  it("says a give-up before any restart was a startup failure, with no restart count", () => {
     const page = presentDesktopRestarts(
       log({
         entries: [{ at: "2026-11-28T11:00:00.000Z", action: "give_up", attempt: 0, maxAttempts: 3, reason: "" }],
       }),
+    );
+    // Only a startup failure the launcher marked as not worth retrying makes it give up before restarting.
+    expect(page?.entries[0]?.summary).toBe(
+      "GoatCitadel couldn't start, and a restart wouldn't help, so the desktop app didn't restart it.",
     );
     expect(page?.entries[0]?.detail).toBe("");
     expect(page?.entries[0]?.technical).toEqual([["Recorded", "2026-11-28T11:00:00.000Z"]]);

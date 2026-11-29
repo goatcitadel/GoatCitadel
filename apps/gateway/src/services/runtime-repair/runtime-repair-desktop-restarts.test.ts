@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUNTIME_REPAIR_DESKTOP_RESTART_LIMIT, type RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
+import { logger } from "@goatcitadel/gateway-core";
 import {
   DESKTOP_WATCHDOG_LOG_FILE,
   DESKTOP_WATCHDOG_LOG_READ_BYTES,
@@ -143,6 +144,20 @@ describe("readDesktopRestarts", () => {
     expect(result.skippedLines).toBe(0);
   });
 
+  it("leaves out a record dated after now, so it can't push real restarts out of the list", async () => {
+    await fs.writeFile(
+      log,
+      [
+        watchdogLine({ at: new Date(NOW + HOUR).toISOString(), attempt: 3 }),
+        watchdogLine({ at: new Date(NOW).toISOString(), attempt: 2 }),
+      ].join("\n"),
+    );
+    const result = await readDesktopRestarts(log, NOW);
+    // The window includes now itself; the future record is outside it, not a damaged line.
+    expect(result.entries.map((entry) => entry.attempt)).toEqual([2]);
+    expect(result.skippedLines).toBe(0);
+  });
+
   it("reads only the newest part of an oversized log and drops the line it starts inside", async () => {
     const filler = `${"#".repeat(DESKTOP_WATCHDOG_LOG_READ_BYTES + 1024)}\n`;
     await fs.writeFile(log, `${filler}${watchdogLine()}\n`);
@@ -165,9 +180,17 @@ describe("readDesktopRestarts", () => {
     expect(long?.reason.endsWith("…")).toBe(true);
   });
 
-  it("says the log could not be read instead of reporting no restarts", async () => {
-    await fs.mkdir(log);
-    expect(await readDesktopRestarts(log, NOW)).toMatchObject({ state: "unreadable", entries: [] });
+  it("says the log could not be read instead of reporting no restarts, and logs only an error code", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      await fs.mkdir(log);
+      expect(await readDesktopRestarts(log, NOW)).toMatchObject({ state: "unreadable", entries: [] });
+      expect(warn).toHaveBeenCalledWith("runtime repair could not read the desktop restart log", { code: "ENOTFILE" });
+      // The log's path can name the operator's home folder, so it is never logged.
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(root);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

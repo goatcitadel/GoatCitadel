@@ -14,6 +14,7 @@ import {
   type RuntimeRepairDesktopRestarts,
   type RuntimeRepairSweepSnapshot,
 } from "@goatcitadel/contracts";
+import { logger } from "@goatcitadel/gateway-core";
 import { isStartupFailureRecordPath } from "../../startup-failure-record.js";
 import { redactLocalHomePaths } from "../user-facing-failure-text.js";
 
@@ -26,6 +27,13 @@ const MAX_REASON_LENGTH = 300;
 const MAX_ATTEMPT = 100;
 const SCHEMA_VERSION = 1;
 const DAY_MS = 24 * 60 * 60_000;
+const NOT_A_FILE = "ENOTFILE";
+
+/** A system error code such as `EACCES`, or `unknown`: never the message, which can carry the log's path. */
+function readFailureCode(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && /^E[A-Z]{2,15}$/u.test(code) ? code : "unknown";
+}
 
 /**
  * The watchdog log beside the launcher's startup-failure file, or undefined when the launcher did not start this
@@ -56,7 +64,9 @@ export async function readDesktopRestarts(
   let text: string | null;
   try {
     text = await readTail(logPath, DESKTOP_WATCHDOG_LOG_READ_BYTES);
-  } catch {
+  } catch (error) {
+    // Only a bounded code: the path and message can name the operator's home folder.
+    logger.warn("runtime repair could not read the desktop restart log", { code: readFailureCode(error) });
     return { state: "unreadable", ...empty };
   }
   // No log yet: the watchdog has never restarted anything.
@@ -71,7 +81,8 @@ export async function readDesktopRestarts(
       skippedLines += 1;
       continue;
     }
-    if (entry.atMs >= since) entries.push(entry);
+    // A record dated after now (a clock change, a damaged line) would sort first and push real ones out.
+    if (entry.atMs >= since && entry.atMs <= nowMs) entries.push(entry);
   }
   const newest = entries
     .sort((left, right) => right.atMs - left.atMs)
@@ -92,7 +103,8 @@ async function readTail(filePath: string, maxBytes: number): Promise<string | nu
   try {
     const stats = await handle.stat();
     // Windows opens a folder for reading; anything but a regular file is not a log this reader can trust.
-    if (!stats.isFile()) throw new Error("The desktop restart log is not a regular file.");
+    if (!stats.isFile())
+      throw Object.assign(new Error("The desktop restart log is not a regular file."), { code: NOT_A_FILE });
     const { size } = stats;
     const length = Math.min(size, maxBytes);
     const buffer = Buffer.alloc(length);

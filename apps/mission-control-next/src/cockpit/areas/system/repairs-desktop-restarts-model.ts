@@ -27,9 +27,11 @@ export interface PresentedDesktopRestarts {
 }
 
 const RESTARTED = "GoatCitadel stopped responding, so the desktop app restarted it.";
-// The desktop app also gives up without restarting, on a startup failure a restart can't fix, so this names no cause.
-const GAVE_UP =
-  "GoatCitadel stopped responding and the desktop app couldn't restart it, so it stopped trying until GoatCitadel was started again.";
+// After restarts the desktop app gives up at its limit or on a startup failure a restart can't fix: name no cause.
+const GAVE_UP = "The desktop app stopped trying to restart GoatCitadel until it was started again.";
+// With no restart yet, the only way it gives up is a startup failure the launcher marked as not worth retrying.
+const GAVE_UP_AT_START =
+  "GoatCitadel couldn't start, and a restart wouldn't help, so the desktop app didn't restart it.";
 
 function presentEntry(entry: RuntimeRepairDesktopRestart, index: number): PresentedDesktopRestart {
   const gaveUp = entry.action === "give_up";
@@ -44,7 +46,7 @@ function presentEntry(entry: RuntimeRepairDesktopRestart, index: number): Presen
   return {
     key: `${entry.at}-${entry.action}-${index}`,
     gaveUp,
-    summary: gaveUp ? GAVE_UP : RESTARTED,
+    summary: gaveUp ? (entry.attempt > 0 ? GAVE_UP : GAVE_UP_AT_START) : RESTARTED,
     badge: DESKTOP_RESTART_BADGES[entry.action],
     detail,
     at: entry.at,
