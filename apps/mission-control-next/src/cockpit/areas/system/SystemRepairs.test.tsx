@@ -202,7 +202,7 @@ it("keeps an automatic repair listed after its finding clears and nothing else i
       term.nextElementSibling?.textContent,
     ]),
   );
-  expect(metrics).toMatchObject({ Open: "0", "Cleared since GoatCitadel started": "1", "Fixed automatically": "1" });
+  expect(metrics).toMatchObject({ Open: "0", "Cleared recently": "1", "Fixed automatically (shown here)": "1" });
 });
 
 it("shows no repair counts when nothing is open and nothing cleared", async () => {
@@ -263,7 +263,7 @@ it("marks retained findings as stale after a failed refresh and clears the notic
 
   await act(async () => refresh.click());
   await vi.waitFor(() =>
-    expect(container.querySelector('[role="status"][data-tone="warning"]')?.textContent).toContain(
+    expect(container.querySelector('[data-tone="warning"]')?.textContent).toContain(
       "Showing the last available results.",
     ),
   );
@@ -272,6 +272,6 @@ it("marks retained findings as stale after a failed refresh and clears the notic
 
   await act(async () => refresh.click());
   await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
-  expect(container.querySelector('[role="status"][data-tone="warning"]')).toBeNull();
+  expect(container.querySelector('[data-tone="warning"]')).toBeNull();
   expect(container.querySelector('[aria-label="Open problems"]')).toBeNull();
 });

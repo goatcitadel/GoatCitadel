@@ -181,7 +181,7 @@ export function presentAutomaticRepairs(status: RuntimeRepairAutomaticStatus | u
     case "hourly_cap":
       return {
         on: false,
-        note: `Paused: ${plural(status.maxPerHour, "repair")} already ran in the last hour. Repairs start again within the hour.`,
+        note: `Paused. ${plural(status.attemptsLastHour, "repair attempt")} started in the last hour. The hourly limit is ${status.maxPerHour}.`,
       };
     case "history_unknown":
       return {
@@ -213,8 +213,8 @@ export function buildRepairsPage(snapshot: RuntimeRepairSweepSnapshot): RepairsP
   };
   const metrics: Metric[] = [
     { term: "Open", value: open.length.toLocaleString() },
-    { term: "Cleared since GoatCitadel started", value: cleared.length.toLocaleString() },
-    { term: "Fixed automatically", value: fixed.toLocaleString() },
+    { term: "Cleared recently", value: cleared.length.toLocaleString() },
+    { term: "Fixed automatically (shown here)", value: fixed.toLocaleString() },
   ];
   if (!snapshot.ready) return { ...base, state: "first_check_pending", intro: "", metrics };
   if (!open.length && !coverageIncomplete) return { ...base, state: "all_clear", intro: "", metrics };

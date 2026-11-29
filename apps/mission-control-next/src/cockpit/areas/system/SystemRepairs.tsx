@@ -78,7 +78,9 @@ export function SystemRepairs() {
       </AreaHeader>
       {query.isPending ? <p className="text-sm text-fg-muted">Loading repairs…</p> : null}
       {query.isRefetchError ? (
-        <Callout tone="warning">Repairs couldn't refresh. Showing the last available results.</Callout>
+        <Callout tone="warning" announce={false}>
+          Repairs couldn't refresh. Showing the last available results.
+        </Callout>
       ) : null}
       {query.data ? <RepairsAutomaticControl status={query.data.automatic} /> : null}
       {query.isError && !page ? (
@@ -174,7 +176,7 @@ function FindingRow({ item, cleared = false }: { item: PresentedRepairFinding; c
 
 function ClearedSection({ cleared }: { cleared: PresentedRepairFinding[] }) {
   return (
-    <Section title="Cleared recently" description="Problems that went away since GoatCitadel last started.">
+    <Section title="Cleared recently">
       <ul aria-label="Cleared problems" className="divide-y divide-line-subtle">
         {cleared.map((item) => (
           <FindingRow key={item.findingId} item={item} cleared />

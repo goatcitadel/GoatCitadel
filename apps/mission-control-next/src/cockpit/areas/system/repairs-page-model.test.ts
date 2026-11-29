@@ -103,8 +103,8 @@ describe("repairs page model", () => {
     expect(page.intro).toBe("2 things look stuck as of the last check. GoatCitadel checks every 5 minutes.");
     expect(page.metrics.map((metric) => [metric.term, metric.value])).toEqual([
       ["Open", "2"],
-      ["Cleared since GoatCitadel started", "1"],
-      ["Fixed automatically", "0"],
+      ["Cleared recently", "1"],
+      ["Fixed automatically (shown here)", "0"],
     ]);
   });
 
@@ -130,7 +130,7 @@ describe("repairs page model", () => {
     expect(page.intro).toBe(
       "1 thing looks stuck as of the last check. 1 thing was fixed automatically and clears on the next check. GoatCitadel checks every 5 minutes.",
     );
-    expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically", value: "2" });
+    expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically (shown here)", value: "2" });
     expect(page.open[0]).toMatchObject({
       badgeKind: "repaired",
       badge: { label: "Fixed automatically", tone: "done" },
@@ -175,7 +175,9 @@ describe("repairs page model", () => {
     expect(presentAutomaticRepairs({ ...base, blockedBy: "remote_hardened" }).note).toContain(
       "hardened remote profile",
     );
-    expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap" }).note).toContain("Paused");
+    expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap", attemptsLastHour: 5, maxPerHour: 1 }).note).toBe(
+      "Paused. 5 repair attempts started in the last hour. The hourly limit is 1.",
+    );
     expect(presentAutomaticRepairs({ ...base, enabled: true, blockedBy: undefined, maxPerRun: 2 }).note).toBe(
       "On. A run that stopped after a temporary failure is retried up to 2 times, at most 5 repairs an hour.",
     );
