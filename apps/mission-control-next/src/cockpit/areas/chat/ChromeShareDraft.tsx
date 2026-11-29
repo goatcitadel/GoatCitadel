@@ -135,12 +135,13 @@ export function ChromeShareDraft({
     };
   }, [host, destination.key]);
 
-  if (!offer)
-    return readNotice ? (
-      <p className="mb-2 text-sm text-fg-secondary" role="status">
-        {readNotice}
-      </p>
-    ) : null;
+  const notice = readNotice || (offer && error ? "Couldn’t attach the Chrome page. Try again." : "");
+  const noticeNode = notice ? (
+    <p className={`${offer ? "" : "mb-2 "}text-sm text-fg-secondary`} role="status">
+      {notice}
+    </p>
+  ) : null;
+  if (!offer) return noticeNode;
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-subtle pb-3">
       <div className="min-w-0 grow">
@@ -163,11 +164,7 @@ export function ChromeShareDraft({
         {readOnly ? (
           <p className="text-sm text-fg-secondary">Read once and attach the visible text to this draft.</p>
         ) : null}
-        {readNotice || error ? (
-          <p className="text-sm text-fg-secondary" role="status">
-            {readNotice || "Couldn’t attach the Chrome page. Try again."}
-          </p>
-        ) : null}
+        {noticeNode}
       </div>
       {!interruptedDestination ? (
         <Button
@@ -189,7 +186,7 @@ export function ChromeShareDraft({
               if (!allowedByGateway || !live.current.allowed) {
                 requested.current = null;
                 setAttaching(false);
-                setReadNotice("The local Gateway didn’t allow the read. Check that Browser Errands is on.");
+                setReadNotice("GoatCitadel didn’t allow the read. Check that Browser Errands is on.");
                 return;
               }
             }

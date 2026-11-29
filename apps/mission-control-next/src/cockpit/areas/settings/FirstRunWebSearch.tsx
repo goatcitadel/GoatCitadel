@@ -42,19 +42,19 @@ export function FirstRunWebSearch({
       <h2 id="first-run-search-title" className="text-lg font-semibold text-fg">
         Set up web search
       </h2>
-      {settings.isLoading ? (
-        <p role="status" className="text-sm text-fg-muted">
-          Reading your saved search settings…
-        </p>
-      ) : null}
+      {settings.isLoading ? <p className="text-sm text-fg-muted">Reading your saved search settings…</p> : null}
       {settings.isError ? (
-        <Callout tone="error">Search settings are unavailable. {describeApiError(settings.error).summary}</Callout>
+        <Callout announce={false} tone="error">
+          Search settings are unavailable. {describeApiError(settings.error).summary}
+        </Callout>
       ) : null}
       {saved && !firecrawl ? (
-        <Callout tone="warning">GoatCitadel did not report its web search settings.</Callout>
+        <Callout announce={false} tone="warning">
+          GoatCitadel did not report its web search settings.
+        </Callout>
       ) : null}
       {searchOff ? (
-        <Callout tone="warning">
+        <Callout announce={false} tone="warning">
           Web search tools are turned off.{" "}
           <NativeOwnerLink href={toolGroupItemHref("web_search")} scope={scope}>
             Open web search tools
@@ -62,17 +62,17 @@ export function FirstRunWebSearch({
         </Callout>
       ) : null}
       {firecrawl ? (
-        <dl className="grid gap-x-4 gap-y-1 break-words text-sm text-fg-secondary sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="grid gap-x-4 gap-y-1 break-words text-sm text-fg-secondary sm:grid-cols-3">
           <dt className="font-medium text-fg">Saved search provider</dt>
-          <dd>{usesFirecrawl ? "Firecrawl" : "Built-in browser"}</dd>
+          <dd className="min-w-0 sm:col-span-2">{usesFirecrawl ? "Firecrawl" : "Built-in browser"}</dd>
           {usesFirecrawl ? (
             <>
               <dt className="font-medium text-fg">Firecrawl server</dt>
-              <dd className="break-all">{firecrawl.baseUrl}</dd>
+              <dd className="min-w-0 break-all sm:col-span-2">{firecrawl.baseUrl}</dd>
             </>
           ) : null}
           <dt className="font-medium text-fg">{usesFirecrawl ? "Built-in backup" : "Search order"}</dt>
-          <dd>
+          <dd className="min-w-0 sm:col-span-2">
             {usesFirecrawl && !firecrawl.fallbackToNative
               ? "Off"
               : order
@@ -82,13 +82,16 @@ export function FirstRunWebSearch({
         </dl>
       ) : null}
       {usesFirecrawl && firecrawl.baseUrlAllowlisted === false && !check ? (
-        <Callout tone="warning">
+        <Callout announce={false} tone="warning">
           GoatCitadel cannot use the saved Firecrawl address. Open the search settings below to review access to this
           server.
         </Callout>
       ) : null}
-      {check ? <Callout tone={check.status === "ok" ? "info" : "warning"}>{check.message}</Callout> : null}
-      {checkError ? <Callout tone="error">Could not check Firecrawl. {checkError}</Callout> : null}
+      {checkError || check ? (
+        <Callout tone={checkError ? "error" : check?.status === "ok" ? "info" : "warning"}>
+          {checkError ? `Could not check Firecrawl. ${checkError}` : check?.message}
+        </Callout>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         {usesFirecrawl ? (
           <Button

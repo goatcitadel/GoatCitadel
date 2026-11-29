@@ -8,7 +8,7 @@ const ChatOpenCodeEvidence = lazy(async () => ({
 import { ChatTurnActions } from "./ChatTurnActions";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
 import { useAutoOpenDisclosure } from "./use-auto-open-disclosure";
-import { isTurnWorkingStatus, summarizeFirecrawlSearchFallback, summarizeTurnToolRuns } from "./chat-tool-run-summary";
+import { isTurnWorkingStatus, summarizeTurnToolRuns } from "./chat-tool-run-summary";
 import { presentToolRunStatus } from "./chat-vocabulary";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useCoarsePointer } from "../../lib/use-coarse-pointer";
@@ -18,6 +18,9 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 const COPIED_MS = 2000;
 const ChatToolActivityBody = lazy(async () => ({
   default: (await import("./ChatToolActivityBody")).ChatToolActivityBody,
+}));
+const ChatFirecrawlFallbackNotice = lazy(async () => ({
+  default: (await import("./ChatFirecrawlFallbackNotice")).ChatFirecrawlFallbackNotice,
 }));
 const ChatTurnSources = lazy(async () => ({ default: (await import("./ChatTurnSources")).ChatTurnSources }));
 
@@ -175,13 +178,15 @@ export function ChatTurnDetails({
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const activitySummary = [...counts].map(([label, count]) => `${count} ${label.toLowerCase()}`).join(" · ");
-  const firecrawlFallback = summarizeFirecrawlSearchFallback(turn.toolRuns);
+  const hasSearchReceipts = turn.toolRuns.some(
+    (run) => run.toolName === "browser.search" || run.toolName === "chat.tool_batch",
+  );
   return (
     <div className="mt-3 space-y-2 text-xs text-fg-muted">
-      {firecrawlFallback ? (
-        <p className="text-status-waiting" role={latest ? "status" : "note"}>
-          {firecrawlFallback}
-        </p>
+      {hasSearchReceipts ? (
+        <DeferredChatLeaf label="Web search status" identity={turn.turnId} loadingVisible={false}>
+          <ChatFirecrawlFallbackNotice runs={turn.toolRuns} />
+        </DeferredChatLeaf>
       ) : null}
       {turn.citations.length ? (
         <details onToggle={(event) => event.currentTarget.open && setSourcesOpened(true)}>

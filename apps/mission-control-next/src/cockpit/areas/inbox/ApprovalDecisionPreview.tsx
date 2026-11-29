@@ -69,7 +69,7 @@ export function RecordedApprovalDecision({
         evidence={evidence}
         showExpiry={showExpiry}
       />
-      <p role="status">{approvalDecisionMessage(approval)}</p>
+      <p>{approvalDecisionMessage(approval)}</p>
       {resolution ? <p className="text-fg-secondary">{resolution}</p> : null}
     </section>
   );

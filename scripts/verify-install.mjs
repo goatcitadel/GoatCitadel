@@ -298,7 +298,7 @@ async function main() {
             if (elapsedMs >= 180_000)
               throw new Error(`Isolated runtime first answer took ${Math.round(elapsedMs)}ms. The target is 180000ms.`);
             await page.goto(`${stack.uiUrl}/settings/first-run?shell=cockpit`, { waitUntil: "domcontentloaded" });
-            await page.getByRole("button", { name: /Step 3.*Send a test message/u }).click();
+            await page.getByRole("button", { name: /Send a test message/u }).click();
             await page.getByText("First response: Verified", { exact: false }).waitFor({ timeout: 30_000 });
             const screenshotDir = path.join(context.artifactRoot, "screenshots");
             await mkdir(screenshotDir, { recursive: true });

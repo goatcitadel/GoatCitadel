@@ -18,13 +18,13 @@ export function DiscoverSkillDetails({ item }: { item: CapabilitySkillDiscoverIt
         </p>
       </section>
       <dl className="space-y-2 border-t border-line-subtle pt-3 text-sm">
-        <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <dt className="font-medium text-fg">Category</dt>
-          <dd className="text-fg-secondary">{skillCategoryLabel(item.category)}</dd>
+          <dd className="col-span-2 min-w-0 text-fg-secondary">{skillCategoryLabel(item.category)}</dd>
         </div>
-        <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <dt className="font-medium text-fg">Availability</dt>
-          <dd className="text-fg-secondary">{VIEW_ONLY_NOTE}</dd>
+          <dd className="col-span-2 min-w-0 text-fg-secondary">{VIEW_ONLY_NOTE}</dd>
         </div>
       </dl>
       {item.listingUrl ? (

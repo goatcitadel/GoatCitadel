@@ -1,9 +1,9 @@
+import { summarizeFirecrawlSearchFallback } from "./ChatFirecrawlFallbackNotice";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
   isAwaitingApprovedReceipt,
   mayChangeThingsOnRetry,
-  summarizeFirecrawlSearchFallback,
   summarizeTurnToolRuns,
   toolRunTarget,
 } from "./chat-tool-run-summary";

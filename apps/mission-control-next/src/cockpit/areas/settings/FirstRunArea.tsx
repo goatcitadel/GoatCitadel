@@ -63,11 +63,7 @@ export function FirstRunArea() {
         description={DESCRIPTION}
         actions={<Button onClick={() => go("/settings/models#onboarding")}>Exit setup</Button>}
       />
-      {query.isLoading ? (
-        <p role="status" className="text-sm text-fg-muted">
-          Checking setup state…
-        </p>
-      ) : null}
+      {query.isLoading ? <p className="text-sm text-fg-muted">Checking setup state…</p> : null}
       {query.isError ? (
         <EmptyState
           title="Setup state unavailable"

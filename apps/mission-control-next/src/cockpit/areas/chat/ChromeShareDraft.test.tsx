@@ -166,7 +166,7 @@ it("requires Gateway permission before requesting a read and stages a read-only 
   await act(async () => {
     read();
   });
-  expect(container.textContent).toContain("The local Gateway didn’t allow the read.");
+  expect(container.textContent).toContain("GoatCitadel didn’t allow the read.");
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: "attach" }));
   await act(async () => {
     read();
