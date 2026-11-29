@@ -26,9 +26,8 @@ import {
   RemoteWorkerAssignmentRepository,
   RemoteWorkerInferenceRepository,
   TaskRepository,
-  createDatabase,
 } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type {
   RemoteWorkerInferenceDispatchOutcome,
   RemoteWorkerInferenceDispatchRequest,
@@ -45,8 +44,15 @@ import {
   type RemoteWorkerInferenceResolvedAuthority,
   type RemoteWorkerInferenceRoutingPort,
 } from "./remote-worker-inference-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
-const clients: DatabaseClient[] = [];
+// Each seed needs only a migrated database; a Storage over the migrated snapshot gives one without replaying every
+// migration (several seeds in one test used to run past the 15 s timeout on CI under coverage).
+const storages = new TempMigratedStorages();
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const AUTHORITY_SECRET_CANARY = "Bearer rw-authority-secret-canary";
 const BUDGET_RESERVE_SECRET_CANARY = "Bearer rw-budget-reserve-secret-canary";
@@ -60,9 +66,8 @@ const D = (value: string): string => createHash("sha256").update(value, "utf8").
 const ROUTED_CONTEXT = D("routed-context");
 const CAPABILITY_PROFILE = D("capability-profile");
 
-afterEach(() => {
-  for (const client of clients.splice(0)) client.close();
-});
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 interface Harness {
   db: DatabaseClient;
@@ -73,8 +78,7 @@ interface Harness {
 }
 
 function seed(seedName: string): Harness {
-  const db = createDatabase({ dbPath: ":memory:" });
-  clients.push(db);
+  const db = storages.open().db;
   const durableRuns = new DurableRunRepository(db);
   const now = durableRuns.readDatabaseNow();
   const taskId = `task-${seedName}`;
