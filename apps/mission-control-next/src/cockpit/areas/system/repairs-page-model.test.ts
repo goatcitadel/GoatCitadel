@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { RuntimeRepairFinding, RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
+import {
+  RUNTIME_REPAIR_DETECTOR_IDS,
+  type RuntimeRepairFinding,
+  type RuntimeRepairSweepSnapshot,
+} from "@goatcitadel/contracts";
 import {
   buildRepairsPage,
   presentAutomaticRepairs,
@@ -40,10 +44,11 @@ function snapshot(overrides: Partial<RuntimeRepairSweepSnapshot> = {}): RuntimeR
       workflows: ["chat.turn.execute"],
     },
     settingsProblems: [],
-    detectors: [
-      { detectorId: "approval.resolved-wait-not-woken", lastRunAt: "2026-11-27T12:00:00.000Z", truncated: false },
-      { detectorId: "durable.dead-letter", lastRunAt: "2026-11-27T12:00:00.000Z", truncated: true },
-    ],
+    detectors: RUNTIME_REPAIR_DETECTOR_IDS.map((detectorId) => ({
+      detectorId,
+      lastRunAt: "2026-11-27T12:00:00.000Z",
+      truncated: false,
+    })),
     open: [],
     recentlyCleared: [],
     ...overrides,
@@ -73,9 +78,21 @@ describe("repairs page model", () => {
       }),
     );
     expect(page.state).toBe("findings");
-    expect(page.intro).toBe(
-      "Nothing looked stuck, but 1 check couldn't run. Its problems would stay listed until it can check again.",
-    );
+    expect(page.intro).toBe("Some checks are incomplete. See Checks for details.");
+  });
+
+  it.each([
+    ["truncated", { truncated: true }, "Only the newest ones were checked"],
+    ["not yet run", { lastRunAt: undefined }, "Not checked yet"],
+    ["missing", null, "Not checked yet"],
+  ] as const)("reports incomplete coverage when a check is %s", (_state, override, note) => {
+    const current = snapshot();
+    const [first, ...remaining] = current.detectors;
+    const detectors = override ? [{ ...first!, ...override }, ...remaining] : remaining;
+    const page = buildRepairsPage({ ...current, detectors });
+    expect(page.state).toBe("findings");
+    expect(page.intro).toBe("Some checks are incomplete. See Checks for details.");
+    expect(page.checks[0]?.note).toBe(note);
   });
 
   it("leads with a sentence and counts that say what they mean", () => {
@@ -86,8 +103,8 @@ describe("repairs page model", () => {
     expect(page.intro).toBe("2 things look stuck as of the last check. GoatCitadel checks every 5 minutes.");
     expect(page.metrics.map((metric) => [metric.term, metric.value])).toEqual([
       ["Open", "2"],
-      ["Cleared since GoatCitadel started", "1"],
-      ["Fixed automatically", "0"],
+      ["Cleared recently", "1"],
+      ["Fixed automatically (shown here)", "0"],
     ]);
   });
 
@@ -105,15 +122,15 @@ describe("repairs page model", () => {
       },
     });
     expect(buildRepairsPage(snapshot({ open: [repaired] })).intro).toBe(
-      "Nothing looks stuck. 1 thing was fixed automatically and clears on the next check.",
+      "Nothing looks stuck. 1 thing was fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone.",
     );
     const page = buildRepairsPage(
       snapshot({ open: [repaired, finding()], recentlyCleared: [{ ...repaired, state: "cleared" }] }),
     );
     expect(page.intro).toBe(
-      "1 thing looks stuck as of the last check. 1 thing was fixed automatically and clears on the next check. GoatCitadel checks every 5 minutes.",
+      "1 thing looks stuck as of the last check. 1 thing was fixed automatically. GoatCitadel clears each repair once a check confirms the problem is gone. GoatCitadel checks every 5 minutes.",
     );
-    expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically", value: "2" });
+    expect(page.metrics.at(-1)).toEqual({ term: "Fixed automatically (shown here)", value: "2" });
     expect(page.open[0]).toMatchObject({
       badgeKind: "repaired",
       badge: { label: "Fixed automatically", tone: "done" },
@@ -207,7 +224,9 @@ describe("repairs page model", () => {
     expect(presentAutomaticRepairs({ ...base, blockedBy: "remote_hardened" }).note).toContain(
       "hardened remote profile",
     );
-    expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap" }).note).toContain("Paused");
+    expect(presentAutomaticRepairs({ ...base, blockedBy: "hourly_cap", attemptsLastHour: 5, maxPerHour: 1 }).note).toBe(
+      "Paused. 5 repair attempts started in the last hour. The hourly limit is 1.",
+    );
     expect(presentAutomaticRepairs({ ...base, enabled: true, blockedBy: undefined, maxPerRun: 2 }).note).toBe(
       "On. A run that stopped after a temporary failure is retried up to 2 times, at most 5 repairs an hour.",
     );
@@ -274,7 +293,12 @@ describe("repairs page model", () => {
   it("describes each check in plain words, including partial and failed reads", () => {
     expect(
       presentRepairCheck({ detectorId: "durable.dead-letter", lastRunAt: "2026-11-27T12:00:00.000Z", truncated: true }),
-    ).toEqual({ label: "Runs that stopped for good", note: "Only the newest ones were checked", failed: false });
+    ).toEqual({
+      label: "Runs that stopped for good",
+      note: "Only the newest ones were checked",
+      failed: false,
+      complete: false,
+    });
     expect(
       presentRepairCheck({
         detectorId: "approval.expiry-lagging",
@@ -282,11 +306,17 @@ describe("repairs page model", () => {
         truncated: false,
         lastError: "connection refused",
       }),
-    ).toEqual({ label: "Approvals past their expiry", note: "Couldn't check this time", failed: true });
+    ).toEqual({
+      label: "Approvals past their expiry",
+      note: "Couldn't check this time",
+      failed: true,
+      complete: false,
+    });
     expect(presentRepairCheck({ detectorId: "approval.no-inbox", truncated: false })).toEqual({
       label: "Approvals no Inbox shows",
       note: "Not checked yet",
       failed: false,
+      complete: false,
     });
   });
 });

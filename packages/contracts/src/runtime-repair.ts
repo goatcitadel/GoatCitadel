@@ -31,8 +31,8 @@ export const RUNTIME_REPAIR_RECIPE_IDS = ["durable.dead-letter.recover-once"] as
 export type RuntimeRepairRecipeId = (typeof RUNTIME_REPAIR_RECIPE_IDS)[number];
 
 /**
- * Durable workflows the dead-letter recipe may recover. Each re-checks its own recoverability before it runs again
- * and has no external side effect that a retry could send twice. Settings may narrow this list, never widen it.
+ * Durable workflows the dead-letter recipe may recover. Recovery checks the run's current eligibility.
+ * A recovered chat turn starts again and may repeat tool calls. Settings may narrow this allowlist.
  */
 export const RUNTIME_REPAIR_RECOVERABLE_WORKFLOWS = [
   "chat.turn.execute",

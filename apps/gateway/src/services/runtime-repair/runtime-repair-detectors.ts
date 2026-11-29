@@ -67,14 +67,16 @@ export function runtimeRepairFingerprint(detectorId: RuntimeRepairDetectorId, su
 }
 
 const TRANSIENT_FAILURE_PATTERN =
-  /\b(?:429|too many requests|rate[ -]?limit(?:ed)?|timed? ?out|timeout|etimedout|econnreset|econnrefused|eai_again|socket hang up|50[234]|bad gateway|service unavailable|gateway timeout|overloaded|temporarily unavailable)\b/i;
+  /\b(?:too many requests|rate[ -]?limit(?:ed)?|timed? ?out|timeout|etimedout|econnreset|econnrefused|eai_again|socket hang up|bad gateway|service unavailable|gateway timeout|overloaded|temporarily unavailable)\b/i;
+const TRANSIENT_HTTP_STATUS_PATTERN =
+  /\b(?:HTTP(?:\/\d+(?:\.\d+)?)?(?:\s+status(?:\s+code)?)?|status(?:\s+code)?)(?:\s*[:=]\s*|\s+)(?:429|50[234])\b/i;
 
 /**
  * True when a failure reason names a cause that usually clears on its own. `extraMarkers` (already lower-case) come
  * from settings and are matched as plain text, never as patterns.
  */
 export function classifyTransientFailure(reason: string, extraMarkers: readonly string[] = []): boolean {
-  if (TRANSIENT_FAILURE_PATTERN.test(reason)) return true;
+  if (TRANSIENT_FAILURE_PATTERN.test(reason) || TRANSIENT_HTTP_STATUS_PATTERN.test(reason)) return true;
   const lower = reason.toLowerCase();
   return extraMarkers.some((marker) => lower.includes(marker));
 }

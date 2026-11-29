@@ -1,14 +1,14 @@
 # Runtime Repair Sweep
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
-Status: **design draft; Phases 0 to 3 in progress.** The detect-only sweep ([Phase 0 as Built](#phase-0-as-built)), its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) and the link from findings to the Inbox's own recovery control ([Phase 3 as Built](#phase-3-as-built)) are implemented; Phase 0 and the Windows watchdog are merged, the rest is on branches and none of it is proven in a live install. Nothing else in this document is shipped behavior. It must not be cited as a product claim until the phases below land with their named proof.
+Status: **experimental.** The source on main includes the detect-only sweep ([Phase 0 as Built](#phase-0-as-built)), its first automatic repair ([Phase 1 as Built](#phase-1-as-built)) and the link from findings to the Inbox's own recovery control ([Phase 3 as Built](#phase-3-as-built)). Installed-app validation remains open. The earlier design sections capture proposed behavior. The as-built sections describe the implementation.
 
 ## Purpose
 
 GoatCitadel already recovers from many failures on its own, but each recovery lives inside one owner and runs only when that owner happens to look. Nothing watches *across* owners for work that has fallen between them: a run waiting on an approval that no longer exists, an approval that was answered but whose run never woke, a dead-lettered run whose cause was a five-minute provider outage, or a Gateway that has stopped answering at all.
 
-The Runtime Repair Sweep is a Gateway background job that finds those stuck states, fixes the ones that have a known, safe, pre-written fix, and turns everything else into a visible proposal or report. A small watchdog outside the Gateway restarts the Gateway itself when it dies.
+The Runtime Repair Sweep is a Gateway background job that reports stuck states and can retry eligible dead-lettered runs through the durable owner. A separate watchdog is proposed for restarting an unresponsive Gateway.
 
 ## Relationship to Existing Repair Work
 
@@ -50,7 +50,7 @@ What is missing:
 
 1. **In-turn recovery** (exists). Fixes inside a single Chat turn. Unchanged by this design.
 2. **Runtime Repair Sweep** (new, inside the Gateway). Finds and fixes stuck state across owners while the Gateway is healthy.
-3. **Outside watchdog** (new for native Windows; Docker already has it). Restarts the Gateway when it is down or not answering. A process cannot restart itself once it is dead, so this is the only part that must live outside the Gateway.
+3. **Outside watchdog** (proposed for native Windows). A supervisor outside the Gateway would restart an owned process after repeated readiness failures. Docker Compose already handles container exits.
 
 ## Sweep Model
 
@@ -67,7 +67,7 @@ A durable, secret-free record:
 - `state`: `observed | repairing | repaired | proposed | manual_required | suppressed | cleared`;
 - `recipeId`, `recipeVersion`, attempt count, and the last sanitized outcome.
 
-A finding clears on its own when a later tick no longer sees the condition, whether or not the sweep fixed it.
+A finding clears when a complete detector read confirms the condition is gone.
 
 ### Recipe
 
@@ -88,7 +88,7 @@ If a recipe cannot state all four, the finding is `manual_required`.
 | **B: Proposed** | Anything that changes config, restarts a service, re-sends an external side effect, or retries a run that already used its automatic attempt | Restart an owned service; recover a dead letter whose cause is not transient; re-deliver a channel message | One-click approval in place, details on demand; created as a remediation through `GovernedRemediationCoordinator` |
 | **C: Report** | No safe fix exists, or the fix is a human decision | An approval nobody can see; a run finalized after 8 reclaims; a crash loop | Shown in the repair log with the next safe action |
 
-Tier A must never cover an action with an external side effect that could happen twice. Re-entering durable execution is allowed only where durable replay already guarantees that settled effects are not repeated.
+The original Tier A design required durable replay to prevent duplicate external effects. The shipped Phase 1 recipe excludes dedicated delivery and external-effect replay workflows. A recovered Chat turn starts again and may repeat tool calls, so enabling the recipe requires operator opt-in.
 
 ## Candidate Detectors
 
@@ -134,7 +134,7 @@ The Windows host is the natural supervisor because it already launches the Gatew
 - Restart only a Gateway the host can prove it owns (process identity and lease), matching the "GoatCitadel-owned service" class in the governed self-configuration doc.
 - Record each restart where the Gateway can read it after boot, so the sweep's repair log shows "restarted by the desktop host at 14:02 after 3 failed health checks."
 
-Docker already restarts the container (`restart: unless-stopped`). Under Docker, the remaining work is only to make restarts visible in the repair log.
+Docker Compose uses `restart: unless-stopped` to restart a container after it exits. A Gateway container can stay running while its readiness checks fail. Readiness-based restart and repair-log integration under Docker are deferred.
 
 ## What Cannot Repair Itself
 
@@ -179,7 +179,7 @@ Following progressive disclosure:
 
 Phase 0 differs from the general model above in these deliberate ways:
 
-- **Storage.** Findings are not a new table. Each transition (`finding_observed`, `finding_cleared`) is one record in a new `runtime_repairs` audit stream, which works unchanged on SQLite (a JSONL file) and PostgreSQL (`audit_events`, which has no stream-name constraint). Open findings and their `seenCount` live in memory and are rebuilt from the newest 1,000 stream records on the first tick after a restart. A dedicated table with revisioned state arrives in Phase 1, when recipes need compare-and-swap.
+- **Storage.** Each transition (`finding_observed`, `finding_cleared`) is one record in the `runtime_repairs` audit stream, which works unchanged on SQLite (a JSONL file) and PostgreSQL (`audit_events`, which has no stream-name constraint). Open findings and their `seenCount` live in memory and are rebuilt from the newest 1,000 stream records on the first tick after a restart. The original Phase 1 design proposed a revisioned findings table. The shipped recipe uses the durable run owner's version check and history, as described below.
 - **States.** Only `observed` and `cleared` exist. A finding is cleared only when its check read its whole source and no longer reports it. If the source could not be read, or the read hit its limit, the finding stays open: a newest-first slice can push a still-stuck item out of view.
 - **Detectors.** Six ship: `approval.resolved-wait-not-woken`, `approval.wait-orphaned`, `approval.no-inbox`, `approval.expiry-lagging`, `durable.dead-letter` (transient or not), and `durable.reclaim-exhausted`. `durable.waiting-too-long` and `channel.delivery-parked-too-long` are deferred: neither has a cheap bounded read today, and an approval wait legitimately lasts until its approval expires.
 - **Reads.** Every source is a bounded owner query (500 waiting runs, 200 approval waits, 200 pending approvals, 100 expired-pending approvals, 200 dead letters, 200 most recent runs). A detector whose source hit its limit reports `truncated`.
@@ -194,13 +194,13 @@ Phase 0 differs from the general model above in these deliberate ways:
 Phase 1 adds one Tier A recipe and the guardrails around it. It was built before a week of Phase 0 findings was reviewed, so it covers only the case whose fix already has an operator-facing owner call; the rest stays report-only until real findings show a need.
 
 - **One recipe.** `durable.dead-letter.recover-once` recovers a dead-lettered run whose failure looks temporary, through `DurableOperatorService.recoverDeadLetter`, the same call as the operator's Recover action, with actor `system:repair-sweep`. The recipe passes the run version it checked (`expectedRunVersion`), and the owner refuses a run that changed since, inside its recovery transaction: otherwise a run recovered and dead-lettered again in between (same dead-letter id) could be recovered a second time on a stale decision. The owner also checks the workflow's own recoverability (`isWorkflowRecoverable`; a Chat turn that already emitted output refuses).
-- **Eligible workflows.** Only `chat.turn.execute`, `memory.maintenance` and `curator.tick` (`RUNTIME_REPAIR_RECOVERABLE_WORKFLOWS`). Workflows with external side effects (`connector.delivery`, `hook.delivery`, `external_side_effect.replay`) and orchestration, proactive and approval-wait runs are never retried automatically. Settings may narrow this list, never widen it.
+- **Eligible workflows.** Only `chat.turn.execute`, `memory.maintenance` and `curator.tick` (`RUNTIME_REPAIR_RECOVERABLE_WORKFLOWS`). The allowlist excludes dedicated external-effect workflows (`connector.delivery`, `hook.delivery`, `external_side_effect.replay`) and orchestration, proactive and approval-wait runs. A recovered Chat turn can repeat tool calls. Settings may narrow the allowlist.
 - **Approval waits are report-only.** An answered approval wakes its wait run through an approval effect whose worker defers the wake for materialization, delegation scope, native-runtime parents and orchestration parents. A direct wake from the sweep would skip those rules, and the effects owner has no re-drive call, so `approval.resolved-wait-not-woken` became Tier C. `approval.wait-orphaned` became Tier C too: deciding what a missing approval means for a parent run is a person's call. Detector version 2 records the change.
-- **Preconditions** at apply time, read between two reads of the run so the failure classified and the version handed to the owner belong to the same run generation: the dead letter is still unresolved, the run is still `dead_lettered`, the failure still reads as temporary, the workflow is eligible, the run stopped within `maxAgeHours` (24), and the run's whole history holds fewer than `maxPerRun` (1) `dead_letter_recovered` events, the operator's included. Storage keeps one dead-letter row per run and reuses its id when the run fails again, so the age uses the later of the dead letter's creation and the run's last update, and a repaired finding seen again is decided afresh: the run's history then sends it to the operator.
+- **Preconditions** at apply time, read between two reads of the run so the failure classified and the version handed to the owner belong to the same run generation: the dead letter is still unresolved, the run is still `dead_lettered`, the failure still reads as temporary, the workflow is eligible, and the run stopped within `maxAgeHours` (default 24). The run's history must hold fewer than `maxPerRun` (default 1) `dead_letter_recovered` events, including operator recoveries. Storage reuses the dead-letter ID when the run fails again, so the age uses the later of the dead letter's creation and the run's last update. If the repaired finding returns, the recipe checks eligibility and the remaining budget again.
 - **Evidence first.** `repair_started` is written to the `runtime_repairs` stream before the owner call; if that write fails, nothing happens. `repair_finished` records the outcome (`succeeded`, `failed`, `not_eligible`), the new finding state and what was verified.
 - **Verify.** After the call, whether or not it threw, the recipe re-reads the dead letter and the run; it counts as repaired only when the dead letter is resolved and the run left `dead_lettered`.
-- **Budgets and flapping.** The per-run budget lives in the owner's own history, so it survives restarts and holds across processes. A rolling hourly cap (`maxPerHour`, default 5) pauses every automatic repair for the rest of the hour and records one `automatic_repairs_paused` record; the count is rebuilt from `repair_started` records after a restart. If that read hit its 1,000-record limit and the oldest record it returned is less than an hour old, earlier starts may be missing, so every automatic repair stays paused (`history_unknown`) until that record is an hour old. With a lowered cap, repairs resume when enough starts age out to bring the count below it. With one recipe the per-recipe and global caps are the same cap. Flap detection is the per-run budget: a run repaired and broken again goes to the operator.
-- **States.** Findings now move through `observed`, `repaired` or `manual_required`, and `cleared`. A repaired finding stays open until the next check confirms its dead letter is resolved. Repair state is rebuilt from `repair_finished` records after a restart. `repairing` is reserved; Phase 1 holds no finding in it between ticks.
+- **Budgets and flapping.** The per-run budget lives in the owner's own history, so it survives restarts and holds across processes. A recurring failure goes to the operator once the configured per-run budget is exhausted. The rolling hourly cap (`maxPerHour`, default 5) pauses automatic repairs until enough starts age out of the last hour to bring the count below the cap. The sweep records the pause once and rebuilds the count from `repair_started` records after a restart. If that read hits its 1,000-record limit and the oldest record is less than an hour old, the sweep stays paused (`history_unknown`) until that record is an hour old. With one recipe, the per-recipe and global caps are the same.
+- **States.** Findings now move through `observed`, `repaired` or `manual_required`, and `cleared`. A repaired finding stays open until a complete detector read confirms that the dead letter is resolved. Repair state is rebuilt from `repair_finished` records after a restart. The `repairing` state is reserved for a later phase.
 - **Flag and profile.** `runtimeRepairSweepV1Enabled` (off by default, labelled "Automatic repairs") gates every action and is read on every tick, so switching it off stops new repairs on the next tick. Under `remote_hardened` the sweep stays detect-only whatever the flag says. Detection keeps running without the flag.
 - **Settings.** Thresholds and budgets moved from constants to `assistant.runtimeRepair` in the config file: `resolvedWaitGraceMinutes`, `orphanedWaitGraceMinutes`, `noInboxGraceMinutes`, `expiryLagMinutes` (1–60), `extraTransientMarkers` (up to 20 plain-text markers, 3–60 characters, matched case-insensitively, never as patterns), and `automaticRecovery.{workflows, maxPerRun (1–3), maxPerHour (1–20), maxAgeHours (1–168)}`. They are validated on every tick, one value at a time: an invalid value falls back to its default and is listed on the Repairs page, so a bad file never stops the sweep or the Gateway. The config loader passes the section through as written, even when it is not an object, and a Settings save writes it back unchanged. Problem messages never repeat a rejected value.
 - **No findings table.** The planned table was for compare-and-swap; the owner's version check and history give that, so findings stay in the audit stream and no migration is needed.
