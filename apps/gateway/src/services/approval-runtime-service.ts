@@ -7,6 +7,7 @@ import type {
   ApprovalRequest,
   ApprovalResolveInput,
   ChatToolGrantDuration,
+  ChatToolRepeatGrantScope,
   ToolGrantCreateInput,
   ToolGrantRecord,
   ToolGrantScope,
@@ -87,6 +88,7 @@ export interface ApprovalRuntime {
       resolvedBy?: string;
       writeGrant?: ChatApprovalWriteGrantChoice;
       temporaryGrantDuration?: ChatToolGrantDuration;
+      repeatGrantScope?: ChatToolRepeatGrantScope;
     },
   ): Promise<{
     allowScope: "once" | "session" | "workspace";
@@ -219,6 +221,7 @@ export class ApprovalRuntimeService implements ApprovalRuntime {
       resolvedBy?: string;
       writeGrant?: ChatApprovalWriteGrantChoice;
       temporaryGrantDuration?: ChatToolGrantDuration;
+      repeatGrantScope?: ChatToolRepeatGrantScope;
     },
   ): Promise<{
     allowScope: "once" | "session" | "workspace";

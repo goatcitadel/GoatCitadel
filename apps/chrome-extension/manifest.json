@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "GoatCitadel",
+  "description": "Preview and share text from this tab to a GoatCitadel Chat draft on Windows.",
+  "version": "1.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyMmsd/my1HtCQUVtsueqvrAjexTvx1H1AJatCo1Lv8EuY1EUoNRR/ZZJO6EZiC9xcgUq/EPO0IV9q382CxV4odpiQeYbXjL8ptaWOO7PIDxTxjvP2m7fp7BxavhY2+BZ+9Lziyw65ATfXrD9vzF0zEHlAeP7JIluDIImTEZZ7rY5sIkL2WgIjwycclsAa+UiC5JQ2nE+3x/ON9DmebFTWJgmdGShW+IaAFrs20EWnEYF6rYiW10TrGvwnLsUfRNkFCShpWVBxMQ/AyqUnaQnCT0iasxAODcQNL7/2C+RhMm7rOFeHCJyGuWx0XQ7jpNGr7n0UY/MHUSIUP1kPXoB5wIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "background": { "service_worker": "errand-handoff.js", "type": "module" },
+  "action": { "default_title": "Share with GoatCitadel", "default_popup": "share.html" }
+}

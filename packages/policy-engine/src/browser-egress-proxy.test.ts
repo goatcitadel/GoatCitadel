@@ -154,7 +154,9 @@ describe("browser egress proxy", () => {
     const port = new URL(proxy.serverUrl).port;
     const closed = expectSocketClose(held);
 
+    expect(proxy.isListening()).toBe(true);
     controller.abort();
+    expect(proxy.isListening()).toBe(false);
     await closed;
     await proxy.close();
 

@@ -8,7 +8,7 @@ const ChatOpenCodeEvidence = lazy(async () => ({
 import { ChatTurnActions } from "./ChatTurnActions";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
 import { useAutoOpenDisclosure } from "./use-auto-open-disclosure";
-import { isTurnWorkingStatus, summarizeTurnToolRuns } from "./chat-tool-run-summary";
+import { isTurnWorkingStatus, summarizeFirecrawlSearchFallback, summarizeTurnToolRuns } from "./chat-tool-run-summary";
 import { presentToolRunStatus } from "./chat-vocabulary";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useCoarsePointer } from "../../lib/use-coarse-pointer";
@@ -175,8 +175,14 @@ export function ChatTurnDetails({
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const activitySummary = [...counts].map(([label, count]) => `${count} ${label.toLowerCase()}`).join(" · ");
+  const firecrawlFallback = summarizeFirecrawlSearchFallback(turn.toolRuns);
   return (
     <div className="mt-3 space-y-2 text-xs text-fg-muted">
+      {firecrawlFallback ? (
+        <p className="text-status-waiting" role={latest ? "status" : "note"}>
+          {firecrawlFallback}
+        </p>
+      ) : null}
       {turn.citations.length ? (
         <details onToggle={(event) => event.currentTarget.open && setSourcesOpened(true)}>
           <summary className="cursor-pointer text-accent">{plural(turn.citations.length, "source")}</summary>

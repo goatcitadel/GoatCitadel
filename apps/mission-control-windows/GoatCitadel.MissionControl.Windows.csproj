@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\tray.ico" LogicalName="GoatCitadel.MissionControl.Windows.Assets.tray.ico" />
+    <Content Include="..\chrome-extension\native-host.json" Link="chrome-share-host.json"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- AppNotificationManager.Register loads this DLL beside the executable.

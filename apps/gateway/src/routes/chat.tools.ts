@@ -31,6 +31,14 @@ const temporaryChatToolApprovalSchema = z
   })
   .strict();
 
+const repeatChatToolApprovalSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    approvalId: z.string().min(1),
+    scope: z.enum(["session", "workspace"]),
+  })
+  .strict();
+
 const chatToolApprovalsQuerySchema = z.object({
   sessionId: z.string().min(1),
 });
@@ -132,6 +140,29 @@ export function registerChatToolRoutes(fastify: FastifyInstance): void {
         const result = await fastify.services.chatTools.resolveChatToolApproval(sessionId, approvalId, "approve", {
           allowScope: "session",
           temporaryGrantDuration: duration,
+          resolvedBy: resolveActorId(request),
+        });
+        await markMutationCommitted(request);
+        return reply.send({ ok: true, approvalId, ...result });
+      } catch (error) {
+        await markMutationCommittedFromError(request, error);
+        return reply.code(error instanceof ConflictError ? 409 : 400).send({ error: (error as Error).message });
+      }
+    },
+  );
+
+  fastify.post(
+    "/api/v1/chat/tools/approve-repeatedly",
+    { preHandler: fastify.requireOperatorAuth },
+    async (request, reply) => {
+      const body = repeatChatToolApprovalSchema.safeParse(request.body);
+      if (!body.success) {
+        return reply.code(400).send({ error: body.error.flatten() });
+      }
+      const { sessionId, approvalId, scope } = body.data;
+      try {
+        const result = await fastify.services.chatTools.resolveChatToolApproval(sessionId, approvalId, "approve", {
+          repeatGrantScope: scope,
           resolvedBy: resolveActorId(request),
         });
         await markMutationCommitted(request);

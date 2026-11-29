@@ -10,10 +10,11 @@ public static class NavigationPolicy
 {
     /// <summary>
     /// Decides how a WebView2 <c>NewWindowRequested</c> target (window.open / target=_blank)
-    /// should be handled. Loopback targets and the OpenAI authorization endpoint open in
-    /// the system browser. In-WebView navigation remains local.
+    /// should be handled. Clicked web links, loopback targets, and the OpenAI
+    /// authorization endpoint open in the system browser.
     /// </summary>
-    public static NewWindowDisposition ClassifyNewWindowTarget(string? target, out Uri uri, out string error)
+    public static NewWindowDisposition ClassifyNewWindowTarget(
+        string? target, bool isUserInitiated, out Uri uri, out string error)
     {
         uri = new Uri("about:blank");
         error = "";
@@ -26,6 +27,13 @@ public static class NavigationPolicy
         if (TryValidateBrowserTarget(target, out uri, out error))
         {
             return NewWindowDisposition.OpenInBrowser;
+        }
+
+        if (isUserInitiated)
+        {
+            return TryValidateWebUrl(target, out uri, out error)
+                ? NewWindowDisposition.OpenInBrowser
+                : NewWindowDisposition.Reject;
         }
 
         if (!target.Any(char.IsControl) &&
@@ -46,6 +54,34 @@ public static class NavigationPolicy
     }
 
     public static bool TryValidateBrowserTarget(string target, out Uri uri, out string error)
+    {
+        if (!TryValidateWebUrl(target, out var parsed, out error) || !IsAllowedLocalHost(parsed.Host))
+        {
+            uri = new Uri("about:blank");
+            if (error.Length == 0)
+                error = "Browser target host is not an allowed local GoatCitadel host.";
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    public static bool TryGetExternalNavigationTarget(
+        string target, bool isUserInitiated, bool isRedirected, out Uri uri)
+    {
+        uri = new Uri("about:blank");
+        if (!isUserInitiated || isRedirected ||
+            !TryValidateWebUrl(target, out var parsed, out _) || IsAllowedLocalHost(parsed.Host))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    private static bool TryValidateWebUrl(string target, out Uri uri, out string error)
     {
         uri = new Uri("about:blank");
         error = "";
@@ -71,12 +107,6 @@ public static class NavigationPolicy
         if (parsed.Scheme is not ("http" or "https"))
         {
             error = "Browser target must use http or https.";
-            return false;
-        }
-
-        if (!IsAllowedLocalHost(parsed.Host))
-        {
-            error = "Browser target host is not an allowed local GoatCitadel host.";
             return false;
         }
 

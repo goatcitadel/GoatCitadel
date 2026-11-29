@@ -236,4 +236,25 @@ describe("chat tool routes", () => {
       });
     },
   );
+
+  it.each(["session", "workspace"])("requires an operator and an exact %s repeat scope", async (scope) => {
+    const resolveChatToolApproval = vi.fn(async () => ({ allowScope: scope, resumed: true }));
+    const gateway = createApp({ resolveChatToolApproval });
+    const url = "/api/v1/chat/tools/approve-repeatedly";
+    const payload = { sessionId: "session-1", approvalId: "approval-1", scope };
+    expect((await gateway.inject({ method: "POST", url, payload: { ...payload, scope: "global" } })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await gateway.inject({ method: "POST", url, payload: { ...payload, workspaceId: "other" } })).statusCode,
+    ).toBe(400);
+    expect(
+      (await gateway.inject({ method: "POST", url, payload, headers: { authorization: "non-operator" } })).statusCode,
+    ).toBe(403);
+    expect((await gateway.inject({ method: "POST", url, payload })).statusCode).toBe(200);
+    expect(resolveChatToolApproval).toHaveBeenCalledExactlyOnceWith("session-1", "approval-1", "approve", {
+      repeatGrantScope: scope,
+      resolvedBy: "operator-test",
+    });
+  });
 });

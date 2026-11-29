@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => CleanupForExit();
         _ = LaunchRuntimeAsync();
         InitializeUpdates();
+        InitializeChromeShare();
     }
 
     public void ShowAndFocus()
@@ -233,17 +234,27 @@ public sealed partial class MainWindow : Window
                 if (ReferenceEquals(view, MissionWebView)) MissionWebView_WebMessageReceived(sender, args);
             };
             view.CoreWebView2.WebMessageReceived += _webMessageReceived;
-            view.CoreWebView2.NavigationStarting += (_, args) =>
+            view.CoreWebView2.NavigationStarting += (sender, args) =>
             {
                 if (!ReferenceEquals(view, MissionWebView)) { args.Cancel = true; return; }
-                _webViewNavigationSucceeded = false;
-                _startupDiagnostics?.RecordPhase("navigating");
-                if (!NavigationPolicy.TryValidateBrowserTarget(args.Uri, out var ignoredUri, out var error))
+                if (!NavigationPolicy.TryValidateBrowserTarget(args.Uri, out _, out var error))
                 {
                     args.Cancel = true;
-                    ShowToast(error);
+                    TryAction(() =>
+                    {
+                        if (!OpenTargetService.TryOpenExternalNavigation(args.Uri, args.IsUserInitiated, args.IsRedirected))
+                            ShowToast(error);
+                    });
+                    return;
                 }
-                else ResetStartupDraftDestination();
+
+                _webViewNavigationSucceeded = false;
+                _startupDiagnostics?.RecordPhase("navigating");
+                ResetStartupDraftDestination();
+            };
+            view.CoreWebView2.ContentLoading += (_, _) =>
+            {
+                if (ReferenceEquals(view, MissionWebView)) InvalidateChromeShareDocument();
             };
             view.CoreWebView2.NavigationCompleted += (_, args) =>
             {
@@ -259,7 +270,8 @@ public sealed partial class MainWindow : Window
             {
                 // Never let window.open / target=_blank spawn an off-allowlist popup WebView.
                 args.Handled = true;
-                if (ReferenceEquals(view, MissionWebView)) TryAction(() => OpenTargetService.OpenBrowserPopup(args.Uri));
+                if (ReferenceEquals(view, MissionWebView))
+                    TryAction(() => OpenTargetService.OpenBrowserPopup(args.Uri, args.IsUserInitiated));
             };
             _webViewReady = true;
         }
@@ -300,6 +312,7 @@ public sealed partial class MainWindow : Window
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var root = document.RootElement;
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
+            if (TryHandleChromeShare(sender, args.Source, root)) return;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("type", out var type)
                 || type.GetString() != "goatcitadel.evolution.pick_source"

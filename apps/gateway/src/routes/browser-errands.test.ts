@@ -78,4 +78,20 @@ describe("browser errand routes", () => {
     const response = await fastify.inject({ method: "GET", url: "/api/v1/browser-errands/by-tool-run/nope" });
     expect(response.statusCode).toBe(404);
   });
+
+  it("checks the Browser Errands setting for a local Chrome read without launching a browser", async () => {
+    let enabled = false;
+    const { service: errands, launchBrowser } = buildService(vi.fn, { isEnabled: async () => enabled });
+    const fastify = await buildApp(errands);
+    const endpoint = "/api/v1/browser-errands/chrome-read";
+    const address = await fastify.listen({ port: 0, host: "127.0.0.1" });
+
+    const disabled = await fetch(address + endpoint);
+    expect(await disabled.json()).toEqual({ allowed: false });
+    enabled = true;
+    const allowed = await fetch(address + endpoint);
+    expect(await allowed.json()).toEqual({ allowed: true });
+    expect(allowed.headers.get("cache-control")).toBe("no-store");
+    expect(launchBrowser).not.toHaveBeenCalled();
+  });
 });

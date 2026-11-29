@@ -32,7 +32,7 @@ export interface GatewayRuntimePort {
     sessionId: string,
     actorId: string,
   ): ReturnType<BrowserSessionRuntimeService["provisionForChat"]>;
-  readonly browserErrandService: Pick<BrowserErrandService, "getStatus" | "stop">;
+  readonly browserErrandService: Pick<BrowserErrandService, "getStatus" | "stop" | "canReadChromeHandoff">;
   readonly localMcpFixtureTest: LocalMcpFixtureTestService;
   readonly mutationIdempotencyStore: MutationIdempotencyStore;
   readonly reviewReadinessService: ReviewReadinessService;

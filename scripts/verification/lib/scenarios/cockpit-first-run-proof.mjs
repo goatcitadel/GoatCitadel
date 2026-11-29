@@ -173,7 +173,8 @@ export async function runCockpitFirstRunGuardProof({ context, stack, requestJson
               await area.getByRole("button", { name: "Finish setup and open Chat", exact: true }).isDisabled(),
               true,
             );
-            await area.getByRole("button", { name: /Step 2.*Choose your safety settings/u }).click();
+            await area.getByRole("button", { name: /Step 2.*Set up web search/u }).click();
+            await area.getByRole("button", { name: "Skip web search setup", exact: true }).click();
             await area.getByRole("button", { name: "Skip tutorial", exact: true }).click();
             const approval = area.getByRole("combobox", { name: "Approval rule", exact: true });
             await approval.selectOption("approve_risky");

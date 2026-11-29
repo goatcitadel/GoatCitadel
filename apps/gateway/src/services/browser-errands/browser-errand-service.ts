@@ -5,7 +5,11 @@ import type {
   ConnectorDeliveryWorkflowPayload,
   ToolInvokeRequest,
 } from "@goatcitadel/contracts";
-import { ErrandBrowserLaunchError, type ErrandBrowser, type ErrandOverlayEvent } from "@goatcitadel/policy-engine";
+import {
+  ErrandBrowserLaunchError,
+  type ErrandBrowserSession,
+  type ErrandOverlayEvent,
+} from "@goatcitadel/policy-engine";
 import {
   createErrandApprovalGate,
   errandLoopApprovalHooks,
@@ -38,6 +42,8 @@ export const BROWSER_ERRAND_CHROME_MISSING_MESSAGE =
   "GoatCitadel couldn't find Google Chrome on this PC. Install Chrome and try again.";
 export const BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE = "The errand browser didn't start. Try again.";
 export const BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE = "GoatCitadel is shutting down, so the errand can't start.";
+export const BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE =
+  "GoatCitadel couldn't verify network protection for this browser session. Browser Errands stopped before taking control.";
 /** How long Gateway shutdown waits for a running errand to withdraw its approval and settle before closing Chrome. */
 export const ERRAND_DISPOSE_SETTLE_MS = 5_000;
 export const BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY = "The errand window was closed.";
@@ -88,7 +94,8 @@ export interface BrowserErrandServiceDeps {
   deploymentProfile(): string;
   /** Reads where a turn came from and who sent it, for the owner rule. */
   origin: ErrandOriginDeps;
-  launchBrowser(signal: AbortSignal): Promise<ErrandBrowser>;
+  launchBrowser(signal: AbortSignal): Promise<ErrandBrowserSession>;
+  hasGatewayEgress(browser: ErrandBrowserSession): boolean;
   callModel(
     request: ChatCompletionRequest,
     lineage: { errandId: string; sessionId: string; turnId: string; workspaceId?: string },
@@ -169,7 +176,7 @@ function stopApprovalUnrecorded(errand: ActiveErrand, error: unknown): void {
 /** Runs one browser errand at a time in GoatCitadel's own Chrome window, for the `browser.errand` tool. */
 export class BrowserErrandService {
   private active: ActiveErrand | undefined;
-  private browser: ErrandBrowser | undefined;
+  private browser: ErrandBrowserSession | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Map<string, ErrandStatusView>();
   private readonly gateDependencies: GateDeps;
@@ -427,6 +434,11 @@ export class BrowserErrandService {
     }
   }
 
+  /** Chrome text reads share the feature gate but never acquire a browser or open an action session. */
+  public async canReadChromeHandoff(): Promise<boolean> {
+    return !this.disposed && this.deps.deploymentProfile() !== "remote_hardened" && (await this.deps.isEnabled());
+  }
+
   private async assertAllowed(): Promise<void> {
     if (!(await this.deps.isEnabled())) {
       throw new Error(BROWSER_ERRAND_DISABLED_MESSAGE);
@@ -436,21 +448,19 @@ export class BrowserErrandService {
     }
   }
 
-  private async acquireBrowser(signal: AbortSignal): Promise<ErrandBrowser> {
+  private async acquireBrowser(signal: AbortSignal): Promise<ErrandBrowserSession> {
     this.clearIdleTimer();
     if (this.browser && !this.browser.isClosed()) {
-      return this.browser;
+      const cached = this.browser;
+      if (this.deps.hasGatewayEgress(cached)) return cached;
+      this.browser = undefined;
+      await cached.close().catch(() => undefined);
+      throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
     }
     this.browser = undefined;
+    let launched: ErrandBrowserSession;
     try {
-      const launched = await this.deps.launchBrowser(signal);
-      if (this.disposed) {
-        // Shutdown began while Chrome was starting: close it now so it never holds the profile past shutdown.
-        await launched.close().catch(() => undefined);
-        throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
-      }
-      this.browser = launched;
-      return launched;
+      launched = await this.deps.launchBrowser(signal);
     } catch (error) {
       if (error instanceof ErrandBrowserLaunchError) {
         throw new Error(
@@ -462,16 +472,23 @@ export class BrowserErrandService {
           { cause: error },
         );
       }
-      if (error instanceof Error && error.message === BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE) {
-        throw error;
-      }
       throw new Error(BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE, { cause: error });
     }
+    if (this.disposed) {
+      // Shutdown began while Chrome was starting: close it now so it never holds the profile past shutdown.
+      await launched.close().catch(() => undefined);
+      throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
+    }
+    if (!this.deps.hasGatewayEgress(launched)) {
+      throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
+    }
+    this.browser = launched;
+    return launched;
   }
 
   private async runWithBrowser(
     errand: ActiveErrand,
-    browser: ErrandBrowser,
+    browser: ErrandBrowserSession,
     ids: { request: ToolInvokeRequest; goal: string; turnId: string; toolRunId: string },
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
@@ -627,7 +644,7 @@ export class BrowserErrandService {
   }
 
   /** While the operator has taken over, the loop waits before it looks at or touches the page again. */
-  private pausable(errand: ActiveErrand, browser: ErrandBrowser): ErrandLoopDeps["browser"] {
+  private pausable(errand: ActiveErrand, browser: ErrandBrowserSession): ErrandLoopDeps["browser"] {
     const untilHandedBack = async (): Promise<void> => {
       if (errand.takenOverSince !== undefined && !errand.controller.signal.aborted) {
         await new Promise<"resumed" | "stopped">((resolve) => errand.handBackWaiters.add(resolve));
@@ -641,11 +658,13 @@ export class BrowserErrandService {
       captureForPeople: () => browser.captureForPeople(),
       captureForModel: async () => {
         await untilHandedBack();
+        this.assertGatewayEgress(browser);
         errand.takeoversAtCapture = errand.takeovers;
         return await browser.captureForModel();
       },
       runActions: async (actions, beforeAction) => {
         await untilHandedBack();
+        this.assertGatewayEgress(browser);
         if (errand.takeovers !== errand.takeoversAtCapture) {
           // The operator took over after the screenshot this batch was planned from, so the page may have changed:
           // none of it runs, and the loop looks again before the next plan.
@@ -662,6 +681,7 @@ export class BrowserErrandService {
           }
           const takeoversBefore = errand.takeovers;
           const decision = await beforeAction(action, index);
+          this.assertGatewayEgress(browser);
           // Re-checked after the (possibly long) approval wait, right before the action is dispatched.
           if (errand.stopping) {
             return "halt";
@@ -678,7 +698,18 @@ export class BrowserErrandService {
     };
   }
 
-  private onOverlayEvent(errand: ActiveErrand, browser: ErrandBrowser, event: ErrandOverlayEvent, now: () => number) {
+  private assertGatewayEgress(browser: ErrandBrowserSession): void {
+    if (!this.deps.hasGatewayEgress(browser)) {
+      throw new Error(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
+    }
+  }
+
+  private onOverlayEvent(
+    errand: ActiveErrand,
+    browser: ErrandBrowserSession,
+    event: ErrandOverlayEvent,
+    now: () => number,
+  ) {
     switch (event.type) {
       case "stop":
         void this.stop(errand.view.errandId, ERRAND_WINDOW_ACTOR_ID).catch(() => undefined);
@@ -711,7 +742,7 @@ export class BrowserErrandService {
 
   private async waitForHandBack(
     errand: ActiveErrand,
-    browser: ErrandBrowser,
+    browser: ErrandBrowserSession,
     reason: "sign_in" | "bot_check" | "operator",
   ): Promise<"resumed" | "stopped"> {
     if (errand.controller.signal.aborted) {
@@ -792,7 +823,7 @@ export class BrowserErrandService {
   }
 
   /** Never rejects. */
-  private async renderDriving(browser: ErrandBrowser, bannerText: string): Promise<void> {
+  private async renderDriving(browser: ErrandBrowserSession, bannerText: string): Promise<void> {
     await browser.overlay
       .render({ mode: "driving", bannerText, cursor: { ...VIEWPORT_CENTER } })
       // Best-effort: the banner is cosmetic and never stops the errand.

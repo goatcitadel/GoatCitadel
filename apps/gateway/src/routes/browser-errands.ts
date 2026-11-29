@@ -17,6 +17,17 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
   const resolveActorId = (request: { authActorId?: string; ip?: string }) =>
     request.authActorId?.trim() || `ip:${request.ip ?? "unknown"}`;
 
+  fastify.get("/api/v1/browser-errands/chrome-read", operatorOnly, async (request, reply) => {
+    try {
+      const peer = request.raw.socket.remoteAddress;
+      const local = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+      const allowed = local && (await fastify.gatewayRuntime.browserErrandService.canReadChromeHandoff());
+      return reply.header("Cache-Control", "no-store").send({ allowed });
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.get("/api/v1/browser-errands/by-tool-run/:toolRunId", operatorOnly, async (request, reply) => {
     try {
       const { toolRunId } = toolRunParamsSchema.parse(request.params);

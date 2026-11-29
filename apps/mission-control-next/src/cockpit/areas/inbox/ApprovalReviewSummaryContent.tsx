@@ -19,11 +19,13 @@ export function ApprovalReviewSummaryContent({
   approval,
   evidence,
   workspaceId,
+  offersAllowance = false,
   showExpiry = true,
 }: {
   approval: ApprovalRequest;
   evidence: ApprovalEvidenceModel | null;
   workspaceId: string;
+  offersAllowance?: boolean;
   showExpiry?: boolean;
 }) {
   const { activeCitadelId } = useUiPreferences();
@@ -98,7 +100,11 @@ export function ApprovalReviewSummaryContent({
       ) : null}
       <p>
         <strong>Scope:</strong>{" "}
-        {memoryWrite ? "Approval permits this write once." : `${scope} This decision authorizes this request once.`}
+        {memoryWrite
+          ? "Approval permits this write once."
+          : offersAllowance
+            ? `${scope} Approve once authorizes only this request.`
+            : `${scope} This decision authorizes this request once.`}
       </p>
       {showExpiry ? (
         <p>

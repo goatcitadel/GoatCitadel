@@ -118,6 +118,7 @@ export {
   submitChatSecureConfiguration,
   approveChatTool,
   approveChatToolTemporarily,
+  approveChatToolRepeatedly,
   denyChatTool,
   selectChatBranchTurn,
   createChatSpecialistCandidate,

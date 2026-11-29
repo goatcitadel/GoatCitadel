@@ -191,7 +191,9 @@ describe("GoatCitadel's own deliveries while a tool group is off", { timeout: 12
     const { live, connection } = await startGateway();
     live.config.toolPolicy.tools.allow.push("channel.send");
     const approvedSend = async (message: string) => {
-      const asked = await live.invokeTool(aiCall("channel.send", { connectionId: connection.connectionId, message }));
+      const asked = await live.invokeTool(
+        aiCall("channel.send", { connectionId: connection.connectionId, target: DISCORD_TARGET, message }),
+      );
       expect(asked.outcome, asked.policyReason).toBe("approval_required");
       const approval = await live.storage.approvals.get(asked.approvalId!);
       expect(approval.preview).toMatchObject({ target: "Discord webhook", input: message });
@@ -200,7 +202,8 @@ describe("GoatCitadel's own deliveries while a tool group is off", { timeout: 12
     };
 
     // Control: with Messaging on, the approved AI send reaches Discord.
-    expect((await approveAndSettle(live, await approvedSend("Approved while on")))?.resolutionStatus).toBe("executed");
+    const control = await approveAndSettle(live, await approvedSend("Approved while on"));
+    expect(control?.resolutionStatus, JSON.stringify(control?.result)).toBe("executed");
     expect(fakeDiscord!.requests).toHaveLength(1);
 
     // The AI's send asks first; the operator approves it while Messaging is off: the AI's send stays stopped.

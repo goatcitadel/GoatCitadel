@@ -1,4 +1,3 @@
-import { ExternalLink } from "lucide-react";
 import type { CapabilitySkillDiscoverItem } from "@goatcitadel/contracts";
 import { Button } from "../../../ui/Button";
 import { StatusBadge } from "../../../ui/StatusBadge";
@@ -15,19 +14,18 @@ export interface DiscoverRowProps {
   onContinue: (item: CapabilitySkillDiscoverItem) => void;
   /** Opens the installed skill's panel. */
   onView: (skillId: string, name: string) => void;
+  onViewDetails: (item: CapabilitySkillDiscoverItem) => void;
 }
 
 /**
  * One skill on offer as a row card: its letter icon, name and where it came from, a one-line description, the state the
- * Gateway gave it and one action. The action is a button (the card itself is not a click target), or for a listing the
- * Gateway says can't be installed from here, a link to the listing. Every button's accessible name starts with its
- * visible word and ends with the skill's name.
+ * Gateway gave it and one action. The details button extends its click target across a view-only card.
  */
-export function DiscoverRow({ item, onInstall, onContinue, onView }: DiscoverRowProps) {
+export function DiscoverRow({ item, onInstall, onContinue, onView, onViewDetails }: DiscoverRowProps) {
   const state = presentDiscoverState(item.state);
   const action = discoverAction(item);
   return (
-    <li className="min-w-0 rounded-lg border border-line-subtle bg-raised p-3">
+    <li className="relative min-w-0 rounded-lg border border-line-subtle bg-raised p-3">
       <div className="flex min-w-0 items-start gap-3">
         <LetterIcon name={item.name} />
         <div className="min-w-0 flex-1">
@@ -40,7 +38,7 @@ export function DiscoverRow({ item, onInstall, onContinue, onView }: DiscoverRow
             <StatusBadge status={state} />
             {item.state === "view_only" ? <span className="text-sm text-fg-secondary">{VIEW_ONLY_NOTE}</span> : null}
           </div>
-          {item.listingUrl ? (
+          {item.listingUrl && action.kind !== "details" ? (
             <div className="mt-1">
               <TechnicalDetails>
                 <p className="font-mono">{item.listingUrl}</p>
@@ -64,17 +62,16 @@ export function DiscoverRow({ item, onInstall, onContinue, onView }: DiscoverRow
             View
           </Button>
         ) : null}
-        {action.kind === "listing" ? (
-          <a
-            href={action.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`See listing for ${item.name}`}
-            className="inline-flex shrink-0 items-center gap-1 text-sm text-accent underline-offset-2 hover:underline"
+        {action.kind === "details" ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`View details for ${item.name}`}
+            className="shrink-0 cursor-pointer text-accent after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-accent"
+            onClick={() => onViewDetails(item)}
           >
-            See listing
-            <ExternalLink aria-hidden="true" className="size-3.5" />
-          </a>
+            View details
+          </Button>
         ) : null}
       </div>
     </li>

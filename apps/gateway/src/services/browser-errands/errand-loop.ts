@@ -3,7 +3,7 @@ import {
   ErrandOverlayError,
   normalizeComputerActions,
   type ComputerAction,
-  type ErrandBrowser,
+  type ErrandBrowserSession,
   type ErrandTargetInfo,
 } from "@goatcitadel/policy-engine";
 import { classifyErrandAction, type ErrandRiskCategory } from "./errand-action-classifier.js";
@@ -57,7 +57,7 @@ export interface ErrandOutcome {
 export interface ErrandLoopDeps {
   callModel(request: ChatCompletionRequest): Promise<ChatCompletionResponse>;
   browser: Pick<
-    ErrandBrowser,
+    ErrandBrowserSession,
     | "captureForModel"
     | "captureForPeople"
     | "currentUrl"
@@ -481,7 +481,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
         return "halt";
       }
       const point = actionPoint(action);
-      const destinationPoint = action.type === "drag" ? action.path.at(-1) ?? null : point;
+      const destinationPoint = action.type === "drag" ? (action.path.at(-1) ?? null) : point;
       const isKeyboard = action.type === "type" || action.type === "keypress";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       const inspect = async () => {
@@ -490,7 +490,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
           points.map((location) => (location ? browser.describeTarget(location.x, location.y) : null)),
         );
         const target = targets.at(-1) ?? null;
-        const dragSource = action.type === "drag" ? targets[0] ?? null : undefined;
+        const dragSource = action.type === "drag" ? (targets[0] ?? null) : undefined;
         // Re-read right before each keyboard action: an earlier click may have moved focus.
         const focused = isKeyboard ? await browser.describeFocused() : null;
         const pageUrl = browser.currentUrl();
@@ -505,10 +505,8 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
             ...(modelDeclared ? { modelDeclared } : {}),
           }),
         );
-        const verdict =
-          verdicts.find((value) => value.kind === "handover") ??
-          verdicts.find((value) => value.kind === "ask") ??
-          { kind: "go" as const };
+        const verdict = verdicts.find((value) => value.kind === "handover") ??
+          verdicts.find((value) => value.kind === "ask") ?? { kind: "go" as const };
         return { target, focused, dragSource, verdict };
       };
       const handOver = async (): Promise<"halt"> => {

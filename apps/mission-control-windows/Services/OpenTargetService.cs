@@ -14,14 +14,25 @@ public static class OpenTargetService
         OpenShellTarget(uri.ToString());
     }
 
-    public static void OpenBrowserPopup(string target)
+    public static void OpenBrowserPopup(string target, bool isUserInitiated)
     {
-        if (NavigationPolicy.ClassifyNewWindowTarget(target, out var uri, out var error) != NewWindowDisposition.OpenInBrowser)
+        if (NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated, out var uri, out var error) != NewWindowDisposition.OpenInBrowser)
         {
             throw new InvalidOperationException(error);
         }
 
         OpenShellTarget(uri.AbsoluteUri);
+    }
+
+    public static bool TryOpenExternalNavigation(string target, bool isUserInitiated, bool isRedirected)
+    {
+        if (!NavigationPolicy.TryGetExternalNavigationTarget(target, isUserInitiated, isRedirected, out var uri))
+        {
+            return false;
+        }
+
+        OpenShellTarget(uri.AbsoluteUri);
+        return true;
     }
 
     public static void OpenExistingPath(string path)

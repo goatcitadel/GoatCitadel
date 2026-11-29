@@ -50,3 +50,10 @@ export function stopBrowserErrand(errandId: string): Promise<{ stopped: boolean 
     method: "POST",
   });
 }
+
+export async function canReadChromeHandoff(): Promise<boolean> {
+  const { allowed } = await request<{ allowed: boolean }>("/api/v1/browser-errands/chrome-read", {
+    cache: "no-store",
+  });
+  return allowed === true;
+}

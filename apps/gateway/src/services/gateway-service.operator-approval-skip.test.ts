@@ -127,6 +127,8 @@ describe("GatewayService operator approval skip for Capabilities installs", () =
 describe("GatewayService tool group switches", () => {
   let fixture: GatewayFixture | undefined;
   let gateway: GatewayService | undefined;
+  // Switching a group off and back on commits and reconciles two real config generations.
+  const roundTripTimeoutMs = 30_000;
   const settingsActor = { workspaceId: "default", actorId: "operator-settings", surface: "settings" as const };
   const chatActor = {
     workspaceId: "default",
@@ -204,24 +206,28 @@ describe("GatewayService tool group switches", () => {
     expect(await switchedOffGroups()).toEqual(["git"]);
   });
 
-  it("takes effect in the running policy engine without a restart, and lifts when switched back on", async () => {
-    expect(await reasonCodesFor("memory.read")).not.toContain("tool_group_off");
+  it(
+    "takes effect in the running policy engine without a restart, and lifts when switched back on",
+    async () => {
+      expect(await reasonCodesFor("memory.read")).not.toContain("tool_group_off");
 
-    await saveGroupSwitch({ groupId: "memory", enabled: false });
+      await saveGroupSwitch({ groupId: "memory", enabled: false });
 
-    // The engine reads the same config object the save changed, so the next evaluation already sees the switch.
-    expect(await reasonCodesFor("memory.read")).toContain("tool_group_off");
-    expect(await reasonCodesFor("memory.write")).toContain("tool_group_off");
-    // Other groups and Core are untouched.
-    expect(await reasonCodesFor("fs.stat")).not.toContain("tool_group_off");
-    expect(await reasonCodesFor("session.status")).not.toContain("tool_group_off");
-    expect(await reasonCodesFor("mcp.invoke")).not.toContain("tool_group_off");
+      // The engine reads the same config object the save changed, so the next evaluation already sees the switch.
+      expect(await reasonCodesFor("memory.read")).toContain("tool_group_off");
+      expect(await reasonCodesFor("memory.write")).toContain("tool_group_off");
+      // Other groups and Core are untouched.
+      expect(await reasonCodesFor("fs.stat")).not.toContain("tool_group_off");
+      expect(await reasonCodesFor("session.status")).not.toContain("tool_group_off");
+      expect(await reasonCodesFor("mcp.invoke")).not.toContain("tool_group_off");
 
-    // The operator's skip is on in this suite, so switching back on applies at once.
-    await saveGroupSwitch({ groupId: "memory", enabled: true });
-    expect(await reasonCodesFor("memory.read")).not.toContain("tool_group_off");
-    expect(await reasonCodesFor("memory.write")).not.toContain("tool_group_off");
-  });
+      // The operator's skip is on in this suite, so switching back on applies at once.
+      await saveGroupSwitch({ groupId: "memory", enabled: true });
+      expect(await reasonCodesFor("memory.read")).not.toContain("tool_group_off");
+      expect(await reasonCodesFor("memory.write")).not.toContain("tool_group_off");
+    },
+    roundTripTimeoutMs,
+  );
 
   it("waits in Inbox to switch on when the approval skip is off", async () => {
     await saveGroupSwitch({ groupId: "webhooks", enabled: false });
@@ -269,21 +275,25 @@ describe("GatewayService tool group switches", () => {
     }
   }, 30_000);
 
-  it("switches on straight away when the approval skip is on", async () => {
-    await saveGroupSwitch({ groupId: "schedules", enabled: false });
-    expect(await reasonCodesFor("schedule.manage")).toContain("tool_group_off");
-    await setApprovalSkip(true);
+  it(
+    "switches on straight away when the approval skip is on",
+    async () => {
+      await saveGroupSwitch({ groupId: "schedules", enabled: false });
+      expect(await reasonCodesFor("schedule.manage")).toContain("tool_group_off");
+      await setApprovalSkip(true);
 
-    const settled = await saveGroupSwitch({ groupId: "schedules", enabled: true });
+      const settled = await saveGroupSwitch({ groupId: "schedules", enabled: true });
 
-    expect(settled.risk).toBe("caution");
-    expect(settled.status).toBe("completed");
-    expect(settled.result?.summary).toBe("The Schedules tools are back on. Other safety rules still apply.");
-    expect(await planEventTypes(gateway!, settled.planId)).toContain("operator_approval_skipped");
-    expect(await switchedOffGroups()).not.toContain("schedules");
-    // Switching back on lifts only the group's switch; the engine decides the rest as it did before.
-    expect(await reasonCodesFor("schedule.manage")).not.toContain("tool_group_off");
-  });
+      expect(settled.risk).toBe("caution");
+      expect(settled.status).toBe("completed");
+      expect(settled.result?.summary).toBe("The Schedules tools are back on. Other safety rules still apply.");
+      expect(await planEventTypes(gateway!, settled.planId)).toContain("operator_approval_skipped");
+      expect(await switchedOffGroups()).not.toContain("schedules");
+      // Switching back on lifts only the group's switch; the engine decides the rest as it did before.
+      expect(await reasonCodesFor("schedule.manage")).not.toContain("tool_group_off");
+    },
+    roundTripTimeoutMs,
+  );
 
   it("always asks to switch on under remote_hardened", async () => {
     await saveGroupSwitch({ groupId: "subagents", enabled: false });

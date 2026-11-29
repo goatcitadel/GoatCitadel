@@ -28,6 +28,13 @@ describe("live data detection", () => {
     expect(hasLiveDataKeywords("Compare the latest price of ETH and BTC.")).toBe(true);
   });
 
+  it("detects public storefront lookups and leaves signed-in account tasks out of public search routing", () => {
+    expect(hasLiveDataKeywords("Look up gift ideas for a toddler and find a good match on Amazon.")).toBe(true);
+    expect(hasLiveDataKeywords("Find the wooden stacking toy on Etsy.")).toBe(true);
+    expect(hasLiveDataKeywords("Find my order on Amazon.")).toBe(false);
+    expect(hasLiveDataKeywords("Look up the toys in my cart on Amazon.")).toBe(false);
+  });
+
   it("does not treat recently changed repo context as live-data intent", () => {
     expect(hasLiveDataKeywords("One config file was recently changed and tests failed.")).toBe(false);
     expect(hasLiveDataKeywords("Plan tests for recently added repo functionality.")).toBe(false);

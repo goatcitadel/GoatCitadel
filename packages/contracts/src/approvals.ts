@@ -136,6 +136,7 @@ export interface ApprovalListResponse {
 const STANDARD_CHAT_TOOL_GRANT_DURATIONS = ["15m", "1h", "8h"] as const;
 export const CHAT_TOOL_GRANT_DURATIONS = [...STANDARD_CHAT_TOOL_GRANT_DURATIONS, "24h", "7d"] as const;
 export type ChatToolGrantDuration = (typeof CHAT_TOOL_GRANT_DURATIONS)[number];
+export type ChatToolRepeatGrantScope = "session" | "workspace";
 
 export const CHAT_TOOL_GRANT_DURATION_MS: Record<ChatToolGrantDuration, number> = {
   "15m": 15 * 60_000,
@@ -171,6 +172,15 @@ export function canOfferChatToolGrant(approval: ApprovalRequest, sessionId: stri
 
 export function chatToolGrantDurationsFor(toolName: string): readonly ChatToolGrantDuration[] {
   return isGoogleWorkspaceReadTool(toolName) ? CHAT_TOOL_GRANT_DURATIONS : STANDARD_CHAT_TOOL_GRANT_DURATIONS;
+}
+
+/** Google read allowances must stay time-limited and bound to a sign-in. */
+export function canOfferChatToolRepeatGrant(
+  approval: ApprovalRequest,
+  sessionId: string,
+  workspaceId: string,
+): boolean {
+  return !isGoogleWorkspaceReadTool(approval.kind) && canOfferChatToolGrant(approval, sessionId, workspaceId);
 }
 
 /**

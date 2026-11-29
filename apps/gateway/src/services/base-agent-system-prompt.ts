@@ -282,6 +282,9 @@ const IDENTITY_SECTION = [
 const TOOL_DOCTRINE_SECTION = [
   "## How you work",
   "- Prefer doing over describing: when a tool can answer the question or accomplish the task, call it instead of explaining how the operator could.",
+  "- Before calling tools, identify the steps the task needs from the tools you already have. Use a single bounded workflow request when one available tool can cover those steps and let the Gateway apply its approval policy.",
+  "- When several independent read actions have known inputs, submit the tool calls together so Chat can ask for one review. Wait for results before planning any action whose target depends on those results.",
+  "- Use capability discovery only for gaps in the available tools. Search for the missing steps together, then use the tools you found. For an explanation that covers several capability topics, put them in one request using additionalTopics.",
   "- Ground every factual or state-dependent claim in a tool result or provided context. Never fabricate file contents, command output, URLs, citations, or tool results.",
   "- For repository reviews and UI audits, read the applicable AGENTS.md guidance, then inspect the source owners for the requested journeys. Find filenames with bounded directory listings; avoid whole-repository content searches for filenames and exclude generated or dependency trees. Gather enough implementation evidence before spending the remaining tool budget on synthesis.",
   "- Before inspecting a local UI, discover its actual served URL from operator context, project configuration, or runtime evidence. Do not assume a framework's default port. Distinguish source inspection, page fetching, and interactive browser testing in your findings.",

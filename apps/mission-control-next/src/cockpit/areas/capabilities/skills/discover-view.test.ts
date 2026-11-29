@@ -123,22 +123,10 @@ describe("what a row says and offers", () => {
     expect(discoverAction(item({ id: "pack:a", state: "installed" }))).toEqual({ kind: "none" });
   });
 
-  it("offers See listing for a source it can't install, and nothing when it has no listing", () => {
+  it("offers in-app details for view-only sources with or without a listing address", () => {
     expect(
       discoverAction(item({ id: "source:a", state: "view_only", listingUrl: "https://agentskill.sh/skills/a" })),
-    ).toEqual({ kind: "listing", href: "https://agentskill.sh/skills/a" });
-    expect(discoverAction(item({ id: "source:a", state: "view_only" }))).toEqual({ kind: "none" });
-  });
-
-  it("never offers a listing link that isn't https", () => {
-    for (const listingUrl of [
-      "http://agentskill.sh/skills/a",
-      "javascript:alert(1)",
-      "data:text/html,x",
-      "not a url",
-      "",
-    ]) {
-      expect(discoverAction(item({ id: "source:a", state: "view_only", listingUrl }))).toEqual({ kind: "none" });
-    }
+    ).toEqual({ kind: "details" });
+    expect(discoverAction(item({ id: "source:a", state: "view_only" }))).toEqual({ kind: "details" });
   });
 });

@@ -10,6 +10,18 @@ const RECENCY_EVENT_REGEX =
 
 const PRICE_LOOKUP_REGEX =
   /\b(price of|stock price|share price|market price|crypto price|bitcoin price|btc price|eth price|gas price|oil price|latest price|current price)\b/i;
+const STOREFRONT_LOOKUP_REGEX =
+  /\b(?:look\s+up|find|search(?:\s+for)?|compare|look\s+for)\b[^.!?\n]{0,160}\b(?:on|at|from)\s+(?:amazon|ebay|etsy|walmart|best\s+buy|home\s+depot)\b/i;
+const PRIVATE_STOREFRONT_LOOKUP_REGEX =
+  /\b(?:my|our|signed[- ]in)\s+(?:(?:amazon|ebay|etsy|walmart)\s+)?(?:accounts?|carts?|orders?|purchases?|invoices?)\b/i;
+
+export function hasPublicAmazonLookupIntent(objective: string): boolean {
+  return (
+    STOREFRONT_LOOKUP_REGEX.test(objective) &&
+    /\b(?:on|at|from)\s+amazon\b/i.test(objective) &&
+    !PRIVATE_STOREFRONT_LOOKUP_REGEX.test(objective)
+  );
+}
 
 const LOCAL_RESEARCH_LOCATION_REGEX =
   /\b(?:near\s+me|nearby|within\s+\d+(?:\.\d+)?\s*(?:mi|mile|miles|km|kilometers?)|around\s+(?:zip\s+)?\d{5}(?:-\d{4})?|(?:zip|postal)\s+code\s+\d{5}(?:-\d{4})?|\b\d{5}(?:-\d{4})?\b)\b/i;
@@ -68,6 +80,7 @@ export function hasLiveDataKeywords(objective: string): boolean {
     RIGHT_NOW_EVENT_REGEX.test(objective) ||
     RECENCY_EVENT_REGEX.test(objective) ||
     PRICE_LOOKUP_REGEX.test(objective) ||
+    (STOREFRONT_LOOKUP_REGEX.test(objective) && !PRIVATE_STOREFRONT_LOOKUP_REGEX.test(objective)) ||
     CURRENT_EVENT_REGEX.test(objective) ||
     TEMPORAL_EVENT_REGEX.test(objective) ||
     hasResearchListIntent(objective) ||

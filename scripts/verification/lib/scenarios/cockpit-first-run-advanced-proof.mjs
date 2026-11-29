@@ -126,11 +126,11 @@ export async function runCockpitFirstRunAdvancedProof({ context, browser, stack,
             waitUntil: "domcontentloaded",
           });
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
-          // Defaults sit behind "Optional bootstrap defaults" in Optional setup; the demo is Step 1's "Try the demo".
+          // Defaults are optional, while the demo is a model setup choice.
           const firstRun = page.getByRole("region", { name: "First-run setup", exact: true });
           const advanced = firstRun
             .getByRole("region", { name: "Optional setup", exact: true })
-            .getByRole("button", { name: "Optional bootstrap defaults", exact: true });
+            .getByRole("button", { name: "Change installation defaults", exact: true });
           const demoChoice = firstRun
             .getByRole("group", { name: "How to start", exact: true })
             .getByRole("button", { name: "Try the demo", exact: true });

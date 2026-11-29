@@ -8,7 +8,7 @@ import type {
   ModelUsageAttributionContext,
   RealtimeEvent,
 } from "@goatcitadel/contracts";
-import { launchErrandBrowser } from "@goatcitadel/policy-engine";
+import { hasGatewayErrandEgress, launchErrandBrowser } from "@goatcitadel/policy-engine";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
@@ -62,6 +62,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
   const escalate = createGatewayErrandEscalation(inputs, () => errandService);
   const errandService: BrowserErrandService = new BrowserErrandService({
     isEnabled: () => inputs.isEnabled(),
+    hasGatewayEgress: hasGatewayErrandEgress,
     deploymentProfile: () => config.assistant.deploymentProfile,
     origin,
     // APPROVE / DENY / STOP replies: the service's own deliveries, the owner rule, the approval runtime, a plain send.

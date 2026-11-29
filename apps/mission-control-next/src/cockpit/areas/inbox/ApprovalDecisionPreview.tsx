@@ -1,3 +1,6 @@
+import { connectorSetupHref } from "../../app/routes";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
+import { approvalDecisionMessage, approvalResolutionLine } from "./approval-settlement";
 import { isGoogleWorkspaceReadTool, type ApprovalRequest } from "@goatcitadel/contracts";
 import { ApprovalReviewSummaryContent } from "./ApprovalReviewSummaryContent";
 import type { useApprovalReviewEvidence } from "./use-approval-review-evidence";
@@ -10,6 +13,7 @@ export function ApprovalDecisionPreview({
   unavailable,
   showSummary,
   hasPreview,
+  offersAllowance,
   showExpiry,
 }: {
   approval: ApprovalRequest;
@@ -19,6 +23,7 @@ export function ApprovalDecisionPreview({
   unavailable: boolean;
   showSummary: boolean;
   hasPreview: boolean;
+  offersAllowance?: boolean;
   showExpiry: boolean;
 }) {
   return review.loading || loading ? (
@@ -36,9 +41,70 @@ export function ApprovalDecisionPreview({
       approval={approval}
       workspaceId={workspaceId}
       evidence={review.evidence}
+      offersAllowance={offersAllowance}
       showExpiry={showExpiry}
     />
   );
 }
 
 export { ApprovalDecisionHelp } from "./ApprovalDecisionHelp";
+
+export function RecordedApprovalDecision({
+  approval,
+  workspaceId,
+  evidence,
+  showExpiry,
+}: {
+  approval: ApprovalRequest;
+  workspaceId: string;
+  evidence: ReturnType<typeof useApprovalReviewEvidence>["evidence"];
+  showExpiry: boolean;
+}) {
+  const resolution = approvalResolutionLine(approval);
+  return (
+    <section aria-label="Recorded approval decision" className="space-y-2">
+      <ApprovalReviewSummaryContent
+        approval={approval}
+        workspaceId={workspaceId}
+        evidence={evidence}
+        showExpiry={showExpiry}
+      />
+      <p role="status">{approvalDecisionMessage(approval)}</p>
+      {resolution ? <p className="text-fg-secondary">{resolution}</p> : null}
+    </section>
+  );
+}
+
+export function McpApprovalDecisionNotice({
+  approval,
+  workspaceId,
+  evidence,
+  showExpiry,
+}: {
+  approval: ApprovalRequest;
+  workspaceId: string;
+  evidence: ReturnType<typeof useApprovalReviewEvidence>["evidence"];
+  showExpiry: boolean;
+}) {
+  return (
+    <>
+      <ApprovalReviewSummaryContent
+        approval={approval}
+        workspaceId={workspaceId}
+        evidence={evidence}
+        showExpiry={showExpiry}
+      />
+      <p className="text-fg-muted">
+        This request carries an MCP server question, which can&apos;t be decided here. Pending MCP server requests are
+        listed in Capabilities › Connectors › Advanced setup.{" "}
+        <NativeOwnerLink
+          href={connectorSetupHref("mcp")}
+          scope={[workspaceId, approval.approvalId]}
+          className="font-medium text-accent hover:underline"
+        >
+          Open MCP servers
+        </NativeOwnerLink>
+      </p>
+    </>
+  );
+}

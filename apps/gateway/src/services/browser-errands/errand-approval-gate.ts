@@ -6,7 +6,7 @@ import type {
   ChatAttachmentRecord,
   RealtimeEvent,
 } from "@goatcitadel/contracts";
-import type { ErrandBrowser, ErrandOverlayPoint, ErrandTargetInfo } from "@goatcitadel/policy-engine";
+import type { ErrandBrowserSession, ErrandOverlayPoint, ErrandTargetInfo } from "@goatcitadel/policy-engine";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ApprovalCreateCommitHook } from "../approval-lifecycle-service.js";
 import { withCanonicalApprovalOutcome } from "../approval-canonical-outcome.js";
@@ -61,7 +61,7 @@ export interface ErrandApprovalGateDeps {
   toolRunId: string;
   workspaceId?: string;
   browser: Pick<
-    ErrandBrowser,
+    ErrandBrowserSession,
     "overlay" | "describeTargetBeneathOverlay" | "describeFocusedBeneathOverlay" | "currentUrl" | "captureForPeople"
   >;
   approvals: ErrandApprovalRuntime;

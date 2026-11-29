@@ -10,6 +10,7 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (ChromeShareHost.TryRun(args)) return;
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
         var currentInstance = AppInstance.GetCurrent();

@@ -39,7 +39,7 @@ public sealed class NavigationPolicyTests
     public void RoutesOpenAIAuthorizationOnlyAsAnExternalPopup(string target)
     {
         Assert.AreEqual(NewWindowDisposition.OpenInBrowser,
-            NavigationPolicy.ClassifyNewWindowTarget(target, out _, out var error), error);
+            NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated: false, out _, out var error), error);
         Assert.IsFalse(NavigationPolicy.TryValidateBrowserTarget(target, out _, out _));
     }
 
@@ -65,7 +65,7 @@ public sealed class NavigationPolicyTests
     {
         Assert.AreEqual(
             NewWindowDisposition.OpenInBrowser,
-            NavigationPolicy.ClassifyNewWindowTarget(target, out var uri, out var error),
+            NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated: false, out var uri, out var error),
             error);
         // The routed URI must itself re-validate as an allowed loopback browser target.
         Assert.IsTrue(NavigationPolicy.TryValidateBrowserTarget(uri.ToString(), out _, out _));
@@ -78,11 +78,53 @@ public sealed class NavigationPolicyTests
     [DataRow("http://user:pass@127.0.0.1:5173")]
     [DataRow("")]
     [DataRow("   ")]
-    public void RejectsNonLoopbackOrEmptyPopups(string? target)
+    [DataRow("http://auth.openai.com/oauth/authorize")]
+    [DataRow("https://auth.openai.com:444/oauth/authorize")]
+    [DataRow("https://auth.openai.com.evil.test/oauth/authorize")]
+    [DataRow("https://auth.openai.com/oauth/token")]
+    [DataRow("https://auth.openai.com/oauth/authorize#fragment")]
+    public void RejectsUnapprovedProgrammaticPopups(string? target)
     {
         Assert.AreEqual(
             NewWindowDisposition.Reject,
-            NavigationPolicy.ClassifyNewWindowTarget(target, out _, out var error));
+            NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated: false, out _, out var error));
         Assert.IsFalse(string.IsNullOrEmpty(error));
+    }
+
+    [DataTestMethod]
+    [DataRow("https://example.com/source?q=a%20b#section")]
+    [DataRow("http://example.com/source")]
+    public void OpensClickedWebLinksInTheSystemBrowser(string target)
+    {
+        Assert.AreEqual(NewWindowDisposition.OpenInBrowser,
+            NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated: true, out var popup, out var error), error);
+        Assert.IsTrue(NavigationPolicy.TryGetExternalNavigationTarget(
+            target, isUserInitiated: true, isRedirected: false, out var navigation));
+        Assert.AreEqual(target, popup.AbsoluteUri);
+        Assert.AreEqual(target, navigation.AbsoluteUri);
+        Assert.IsFalse(NavigationPolicy.TryValidateBrowserTarget(target, out _, out _));
+    }
+
+    [DataTestMethod]
+    [DataRow("file:///C:/Windows/System32/calc.exe")]
+    [DataRow("javascript:void(0)")]
+    [DataRow("https://user:pass@example.com/source")]
+    [DataRow("https://exam\nple.com/source")]
+    public void RejectsUnsafeClickedTargets(string target)
+    {
+        Assert.AreEqual(NewWindowDisposition.Reject,
+            NavigationPolicy.ClassifyNewWindowTarget(target, isUserInitiated: true, out _, out _));
+        Assert.IsFalse(NavigationPolicy.TryGetExternalNavigationTarget(
+            target, isUserInitiated: true, isRedirected: false, out _));
+    }
+
+    [DataTestMethod]
+    [DataRow("https://example.com/source", false, false)]
+    [DataRow("https://example.com/source", true, true)]
+    [DataRow("http://127.0.0.1:5173/chat", true, false)]
+    public void KeepsAutomaticAndLocalNavigationOutOfTheSystemBrowser(
+        string target, bool isUserInitiated, bool isRedirected)
+    {
+        Assert.IsFalse(NavigationPolicy.TryGetExternalNavigationTarget(target, isUserInitiated, isRedirected, out _));
     }
 }

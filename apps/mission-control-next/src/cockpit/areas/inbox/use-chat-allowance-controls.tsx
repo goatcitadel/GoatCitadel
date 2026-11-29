@@ -1,71 +1,96 @@
 import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import {
   chatToolGrantDurationsFor,
   isGoogleWorkspaceReadTool,
   type ChatToolGrantDuration,
+  type ChatToolRepeatGrantScope,
 } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 
-const DURATION_LABELS: Record<ChatToolGrantDuration, string> = {
+export type ChatAllowanceChoice = ChatToolGrantDuration | ChatToolRepeatGrantScope;
+
+const ALLOWANCE_LABELS: Record<ChatAllowanceChoice, string> = {
   "15m": "15 minutes",
   "1h": "1 hour",
   "8h": "8 hours",
   "24h": "24 hours",
   "7d": "7 days",
+  session: "Don't ask me again for this thread",
+  workspace: "Don't ask me again for this workspace",
 };
 
 export function useChatAllowanceControls(
   offerTemporaryGrant: boolean,
+  offerRepeatGrant: boolean,
   pending: boolean,
-  approve: (duration: ChatToolGrantDuration) => void,
+  approve: (choice: ChatAllowanceChoice) => void,
   toolName: string,
 ) {
-  const [grantDuration, setGrantDuration] = useState<ChatToolGrantDuration>();
+  const [choice, setChoice] = useState<ChatAllowanceChoice>();
   const grantPanelId = useId();
   const googleRead = isGoogleWorkspaceReadTool(toolName);
-  return {
-    trigger: offerTemporaryGrant ? (
+  const selected = !offerRepeatGrant && (choice === "session" || choice === "workspace") ? "15m" : choice;
+  if (!offerTemporaryGrant) return null;
+  return (
+    <div>
       <Button
         type="button"
         size="sm"
+        variant="ghost"
+        className="-ml-2"
         disabled={pending}
-        aria-expanded={Boolean(grantDuration)}
+        aria-expanded={Boolean(selected)}
         aria-controls={grantPanelId}
-        onClick={() => setGrantDuration(grantDuration ? undefined : "15m")}
+        onClick={() => setChoice(selected ? undefined : "15m")}
       >
-        {googleRead ? "Approve for a duration" : "Allow this tool in this Chat"}
+        <ChevronDown size={14} aria-hidden className={selected ? "" : "-rotate-90"} />
+        More approval options
       </Button>
-    ) : null,
-    panel:
-      offerTemporaryGrant && grantDuration ? (
-        <section id={grantPanelId} aria-label="Temporary tool allowance" className="space-y-2">
-          <p className="text-xs text-fg-muted">
-            {googleRead
-              ? "Approve this request and allow future reads from the same Google sign-in in this Chat until the allowance expires."
-              : "Approve this request and allow future calls to this tool in this Chat until the allowance expires."}{" "}
-            Policy and required safety checks still apply.
-          </p>
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="text-xs text-fg-secondary">
-              For how long
-              <select
-                className="ml-2 rounded-md border border-line bg-raised p-1 text-fg"
-                value={grantDuration}
-                disabled={pending}
-                onChange={(event) => setGrantDuration(event.target.value as ChatToolGrantDuration)}
-              >
-                {chatToolGrantDurationsFor(toolName).map((duration) => (
-                  <option key={duration} value={duration}>
-                    {DURATION_LABELS[duration]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button type="button" size="sm" disabled={pending} onClick={() => approve(grantDuration)}>
-              Approve and allow
-            </Button>
-          </div>
-        </section>
-      ) : null,
-  };
+      <div id={grantPanelId} hidden={!selected}>
+        {selected ? (
+          <section aria-label="Tool allowance" className="mt-2 space-y-2 border-t border-line-subtle pt-2">
+            <p className="text-xs text-fg-muted">
+              {googleRead
+                ? `Approve this request and allow future reads from the same Google sign-in in this thread for ${ALLOWANCE_LABELS[selected]}.`
+                : selected === "workspace"
+                  ? "Approve this request and allow future calls to this tool across this workspace until you end the allowance."
+                  : selected === "session"
+                    ? "Approve this request and allow future calls to this tool in this thread until you end the allowance."
+                    : `Approve this request and allow future calls to this tool in this thread for ${ALLOWANCE_LABELS[selected]}.`}{" "}
+              Policy and required safety checks still apply.
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 max-w-full text-xs text-fg-secondary">
+                Allowance
+                <select
+                  className="block w-full max-w-full rounded-md border border-line bg-raised p-1 text-fg"
+                  value={selected}
+                  disabled={pending}
+                  onChange={(event) => setChoice(event.target.value as ChatAllowanceChoice)}
+                >
+                  <optgroup label="For a set time in this thread">
+                    {chatToolGrantDurationsFor(toolName).map((option) => (
+                      <option key={option} value={option}>
+                        {ALLOWANCE_LABELS[option]}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {offerRepeatGrant ? (
+                    <optgroup label="Until you end the allowance">
+                      <option value="session">{ALLOWANCE_LABELS.session}</option>
+                      <option value="workspace">{ALLOWANCE_LABELS.workspace}</option>
+                    </optgroup>
+                  ) : null}
+                </select>
+              </label>
+              <Button type="button" size="sm" disabled={pending} onClick={() => approve(selected)}>
+                Approve and allow
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </div>
+    </div>
+  );
 }

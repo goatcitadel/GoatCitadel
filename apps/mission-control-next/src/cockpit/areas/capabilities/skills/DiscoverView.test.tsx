@@ -155,8 +155,6 @@ const button = (label: string, within: ParentNode = container) =>
   [...within.querySelectorAll<HTMLButtonElement>("button")].find(
     (entry) => entry.textContent === label || entry.getAttribute("aria-label") === label,
   );
-const link = (label: string, within: ParentNode = container) =>
-  [...within.querySelectorAll<HTMLAnchorElement>("a")].find((entry) => entry.textContent?.trim() === label);
 const searchBox = () => container.querySelector<HTMLInputElement>('[role="search"] input')!;
 const tab = (label: string) =>
   [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((entry) => entry.textContent === label)!;
@@ -313,32 +311,43 @@ describe("Discover", () => {
     expect(discoverCalls()).toHaveLength(2);
   });
 
-  it("offers See listing for a source it can't install", async () => {
+  it("opens the in-app inspector for a view-only skill", async () => {
     await render();
 
     const row = rowOf("Design review");
-    const listing = link("See listing", row)!;
-    expect(listing.getAttribute("href")).toBe("https://agentskill.sh/skills/design-review");
-    expect(listing.getAttribute("target")).toBe("_blank");
-    expect(listing.getAttribute("rel")?.split(" ").sort()).toEqual(["noopener", "noreferrer"]);
-    // The accessible name starts with the visible words and names the skill.
-    expect(listing.getAttribute("aria-label")).toBe("See listing for Design review");
+    const details = button("View details for Design review", row);
+    expect(details?.textContent).toBe("View details");
+    expect(row.querySelector("a")).toBeNull();
     expect(row.textContent).toContain("Can't be installed from here");
     expect(button("Install Design review", row)).toBeUndefined();
     // The address is not printed; it appears only in Technical details.
     expect(row.textContent).not.toContain("agentskill.sh");
     expect(row.querySelector("details")).toBeNull();
-    // Nothing else links out: the other rows have no listing to see.
-    expect(link("See listing", rowOf("Himalaya"))).toBeUndefined();
+    await click(details);
+    expect(route.navigate).not.toHaveBeenCalled();
+    expect(inspector.open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: REVIEW.name, focusOnOpen: true }),
+    );
+    const panel = inspector.open.mock.calls[0]![0] as { body: ReactNode };
+    await act(async () => root.render(panel.body));
+    expect(text()).toContain("What it does");
+    expect(text()).toContain(REVIEW.description);
+    expect(text()).toContain("From AgentSkill");
+    expect(text()).toContain("View only");
+    expect(text()).toContain("Can't be installed from here");
+    expect(container.querySelector("a, details")).toBeNull();
   });
 
   it("prints a listing's address only inside Technical details", async () => {
     prefs.showTechnicalDetails = true;
     await render();
 
-    const details = rowOf("Design review").querySelector("details");
+    await click(button("View details for Design review"));
+    const panel = inspector.open.mock.calls[0]![0] as { body: ReactNode };
+    await act(async () => root.render(panel.body));
+    const details = container.querySelector("details");
     expect(details?.textContent).toContain("https://agentskill.sh/skills/design-review");
-    expect(rowOf("Himalaya").querySelector("details")).toBeNull();
+    expect(details?.querySelector("a")).toBeNull();
   });
 
   it("names the sites that couldn't be searched and keeps the rest", async () => {
@@ -625,6 +634,7 @@ describe("the actions", () => {
         onInstall={onInstall}
         onContinue={onContinue}
         onViewInstalled={onViewInstalled}
+        onViewDetails={vi.fn()}
       />
     );
   }
@@ -670,7 +680,7 @@ describe("the actions", () => {
     expect(rowOf("GitHub CLI").querySelectorAll("button")).toHaveLength(1);
     expect(rowOf("Staged pack").querySelectorAll("button")).toHaveLength(1);
     expect(rowOf("Himalaya").querySelectorAll("button")).toHaveLength(1);
-    expect(rowOf("Design review").querySelectorAll("button")).toHaveLength(0);
+    expect(rowOf("Design review").querySelectorAll("button")).toHaveLength(1);
 
     await click(button("View GitHub CLI"));
     expect(onViewInstalled).toHaveBeenCalledExactlyOnceWith("extra:github-cli", "GitHub CLI");

@@ -28,10 +28,10 @@ function fixture() {
         kind: "task_deliverable",
         group: "updates",
         title: "Report",
-        summary: "A artifact deliverable was recorded for Task. Open Kanban to inspect its current record.",
+        summary: "A result was added to ‘Task’. Open the task in Work to see it.",
         createdAt: deliverable.createdAt,
         source: { workspaceId, taskId: task.taskId, deliverableId: deliverable.deliverableId },
-        href: "/ops/kanban?shell=classic&taskId=task-a",
+        href: "/work/kanban?taskId=task-a",
       },
     ],
     counts: { updates: { known: 1, complete: false } },
@@ -85,7 +85,7 @@ describe("Inbox viewed browser owner assertions", () => {
     value.task.title = "New title";
     assert.throws(() => assertInboxDeliverableProjection(value));
     value.projection.items[0].summary =
-      "A artifact deliverable was recorded for New title. Open Kanban to inspect its current record.";
+      "A result was added to ‘New title’. Open the task in Work to see it.";
     assertInboxDeliverableProjection(value);
   });
   it("rejects foreign, duplicate, risky and mismatched owner evidence", () => {
@@ -106,6 +106,9 @@ describe("Inbox viewed browser owner assertions", () => {
         value.projection.items[0].source.deliverableId = "other";
       },
       (value) => {
+        value.projection.items[0].href = "/ops/kanban?shell=classic&taskId=task-a";
+      },
+      (value) => {
         value.projection.counts.updates.complete = true;
       },
     ]) {
@@ -114,8 +117,14 @@ describe("Inbox viewed browser owner assertions", () => {
       assert.throws(() => assertInboxDeliverableProjection(value));
     }
   });
-  it("permits only generation and rolling coverage warning timestamps to change during local viewing", () => {
+  it("permits fresh projection and coverage observation timestamps while retaining Inbox owner evidence", () => {
     const before = fixture().projection;
+    before.coverage.push({
+      source: "backup_trust",
+      state: "not_enabled",
+      affectedGroups: ["needs_attention"],
+      backupTrust: { state: "none", observedAt: before.generatedAt },
+    });
     before.items.push({
       id: "spend_coverage:seven_days",
       kind: "spend_coverage",
@@ -129,6 +138,7 @@ describe("Inbox viewed browser owner assertions", () => {
     const after = structuredClone(before);
     after.generatedAt = "2026-09-30T00:01:00Z";
     after.items[1].createdAt = after.generatedAt;
+    after.coverage.at(-1).backupTrust.observedAt = after.generatedAt;
     assertInboxOwnerUnchanged(before, after);
     for (const mutate of [
       (value) => {
@@ -142,6 +152,12 @@ describe("Inbox viewed browser owner assertions", () => {
       },
       (value) => {
         value.coverage[0].state = "current";
+      },
+      (value) => {
+        value.coverage.at(-1).backupTrust.state = "verified";
+      },
+      (value) => {
+        value.coverage.at(-1).backupTrust.observedAt = "invalid";
       },
       (value) => {
         value.items[0].createdAt = after.generatedAt;

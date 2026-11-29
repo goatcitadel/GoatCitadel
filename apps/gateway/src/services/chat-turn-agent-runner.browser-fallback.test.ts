@@ -10,6 +10,13 @@ import type {
   ToolInvokeRequest,
   ToolInvokeResult,
 } from "@goatcitadel/contracts";
+import {
+  AMAZON_RESULT_PLACEHOLDER,
+  amazonFallbackSearchQuery,
+  createDefaultToolRegistry,
+  readChatToolBatch,
+  selectAmazonSearchListing,
+} from "@goatcitadel/policy-engine";
 import { CHAT_COMPLETION_TIMEOUT_MS_BY_MODE } from "./chat-agent-budget.js";
 import {
   EffectAwareChatTurnAgentRunner as ChatTurnAgentRunner,
@@ -29,6 +36,259 @@ import {
 } from "./mcp-requester-resolution-service.js";
 
 describe("ChatTurnAgentRunner browser fallback behavior", () => {
+  it.each([
+    [
+      "My nephew is about to turn 2 on Dec 2. I need to get something on amazon but not really sure what. Can you please look up some good gift ideas for a 2 year old boy and then find a good match on amazon?",
+      "gift ideas for a 2 year old boy Amazon",
+    ],
+    [
+      'Please find the product listing for the "AeroPress Original coffee maker" on Amazon and open it.',
+      "AeroPress Original coffee maker Amazon",
+    ],
+  ])("reviews the Amazon search, alternate search, and listing before any dispatch for %s", async (content, query) => {
+    const invokeTool = vi.fn();
+    const requestApproval = vi.fn(async (request: ToolInvokeRequest) => ({
+      approvalId: "amazon-plan",
+      kind: "chat.tool_batch",
+      riskLevel: "caution" as const,
+      status: "pending" as const,
+      payload: request.args,
+      preview: {},
+      createdAt: new Date().toISOString(),
+    }));
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => createDefaultToolRegistry().toCatalog(),
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      requestChatToolBatchApproval: requestApproval,
+      createChatCompletion: vi.fn(),
+      invokeTool,
+    });
+    const turn = await runner.run({
+      sessionId: "sess-amazon-plan",
+      turnId: randomUUID(),
+      userMessageId: "msg-amazon-plan",
+      canonicalDurableRunId: "durable-amazon-plan",
+      workspaceId: "default",
+      content,
+      mode: "chat",
+      executionProfile: "standard",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "off",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+    expect(turn.requiresApproval).toMatchObject({ approvalId: "amazon-plan", toolName: "chat.tool_batch" });
+    expect(requestApproval).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        args: {
+          steps: [
+            expect.objectContaining({
+              toolName: "browser.search",
+              args: expect.objectContaining({ query: expect.stringMatching(/^site:www\.amazon\.com /) }),
+            }),
+            expect.objectContaining({
+              toolName: "browser.search",
+              args: expect.objectContaining({
+                query,
+                amazonSearchFallback: true,
+              }),
+            }),
+            expect.objectContaining({
+              toolName: "browser.navigate",
+              args: expect.objectContaining({ fromAmazonSearch: true, url: AMAZON_RESULT_PLACEHOLDER }),
+            }),
+          ],
+        },
+      }),
+    );
+    expect(invokeTool).not.toHaveBeenCalled();
+  });
+
+  it("binds the Amazon fallback query to the primary search in the approved plan", () => {
+    const topic = "a manual coffee maker on Amazon";
+    const search = { toolName: "browser.search", args: { query: `site:www.amazon.com ${topic}` } };
+    const fallback = {
+      toolName: "browser.search",
+      args: { query: amazonFallbackSearchQuery(topic), amazonSearchFallback: true },
+    };
+    const listing = {
+      toolName: "browser.navigate",
+      args: { url: AMAZON_RESULT_PLACEHOLDER, fromAmazonSearch: true },
+    };
+    expect(readChatToolBatch([search, fallback, listing])).toEqual([search, fallback, listing]);
+    expect(
+      readChatToolBatch([search, { ...fallback, args: { ...fallback.args, query: "other item" } }, listing]),
+    ).toBeUndefined();
+    expect(readChatToolBatch([search, listing, fallback])).toBeUndefined();
+  });
+
+  it("only selects an Amazon product from the actual search result URLs", () => {
+    expect(
+      selectAmazonSearchListing({
+        results: [
+          { url: "https://www.amazon.com.example.com/dp/B0EXAMPLE1" },
+          { url: "https://www.amazon.com/s?k=toy" },
+          { url: "https://www.amazon.com/Toddler-Toy/dp/B0EXAMPLE1?tag=example" },
+        ],
+      }),
+    ).toBe("https://www.amazon.com/gp/aw/d/B0EXAMPLE1");
+    expect(
+      selectAmazonSearchListing({ results: [{ url: "https://www.amazon.com/gp/cart/view.html" }] }),
+    ).toBeUndefined();
+    const unrelated = { url: "https://www.amazon.com/Camping-Stove/dp/B0EXAMPLE1" };
+    const matching = { url: "https://www.amazon.com/AeroPress-Original-Coffee-Press/dp/B0EXAMPLE2" };
+    const query = "AeroPress Original coffee maker Amazon";
+    expect(selectAmazonSearchListing({ results: [unrelated] }, query)).toBeUndefined();
+    expect(selectAmazonSearchListing({ results: [unrelated, matching] }, query)).toBe(
+      "https://www.amazon.com/gp/aw/d/B0EXAMPLE2",
+    );
+  });
+
+  it.each([false, true])(
+    "routes the Amazon gift lookup directly (search approval required: %s)",
+    async (requiresApproval) => {
+      const content =
+        "My nephew is about to turn 2 on Dec 2. I need to get something on amazon but not really sure what. Can you please look up some good gift ideas for a 2 year old boy and then find a good match on amazon?";
+      const productUrl = "https://www.amazon.com/dp/B0EXAMPLE1";
+      const invokeTool = vi.fn(async ({ toolName }: ToolInvokeRequest): Promise<ToolInvokeResult> => {
+        expect(toolName).toBe("browser.search");
+        if (requiresApproval) {
+          return {
+            outcome: "approval_required",
+            policyReason: "operator approval is required",
+            auditEventId: "amazon-search-approval",
+            approvalId: "approve-amazon-search",
+            expiresAt: new Date(Date.now() + 300_000).toISOString(),
+          };
+        }
+        return {
+          outcome: "executed",
+          policyReason: "allowed",
+          auditEventId: "amazon-search",
+          result: {
+            results: [{ title: "Toddler shape sorter", url: productUrl, snippet: "Ages 18 months and up" }],
+          },
+        };
+      });
+      const createChatCompletion = vi.fn(async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
+        expect(request.messages.find(({ role }) => role === "tool")?.content).toContain(productUrl);
+        return {
+          model: "glm-5",
+          choices: [
+            { index: 0, message: { role: "assistant", content: `I found a [toddler shape sorter](${productUrl}).` } },
+          ],
+        };
+      });
+      const runner = new ChatTurnAgentRunner({
+        storage: createMockStorage() as never,
+        listToolCatalog: () =>
+          createDefaultToolRegistry()
+            .toCatalog()
+            .filter(({ toolName }) =>
+              ["browser.search", "browser.navigate", "capabilities.search", "capabilities.explain"].includes(toolName),
+            ),
+        boundedToolExposureV1Enabled: async () => true,
+        inspectToolAccess: async ({ toolName }) => ({
+          allowed: true,
+          requiresApproval: toolName === "browser.search" && requiresApproval,
+          reasonCodes: [],
+        }),
+        createChatCompletion,
+        invokeTool,
+      });
+
+      const turn = await runner.run({
+        sessionId: "sess-amazon-gift-research",
+        turnId: randomUUID(),
+        userMessageId: "msg-amazon-gift-research",
+        content,
+        mode: "chat",
+        executionProfile: "standard",
+        providerId: "glm",
+        model: "glm-5",
+        webMode: "auto",
+        memoryMode: "off",
+        thinkingLevel: "off",
+        toolAutonomy: "safe_auto",
+        historyMessages: [{ role: "user", content }],
+      });
+
+      expect(invokeTool).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          toolName: "browser.search",
+          args: expect.objectContaining({ query: expect.stringMatching(/gift ideas.*amazon/i) }),
+        }),
+      );
+      if (requiresApproval) {
+        expect(createChatCompletion).not.toHaveBeenCalled();
+        expect(turn.turnTrace.status).toBe("waiting_for_approval");
+        expect(turn.requiresApproval).toMatchObject({
+          approvalId: "approve-amazon-search",
+          toolName: "browser.search",
+        });
+      } else {
+        expect(turn.requiresApproval).toBeUndefined();
+        expect(turn.assistantContent).toContain(productUrl);
+      }
+    },
+  );
+
+  it("uses a settled capability lookup instead of executing differently worded catalog queries", async () => {
+    const content = "Find the tool that can inspect my earlier conversation.";
+    const createChatCompletion = vi
+      .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "chat history" }))
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "read old conversations" }))
+      .mockResolvedValue({
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "I found the conversation history tool." } }],
+      });
+    const invokeTool = vi.fn(
+      async (): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "catalog-lookup",
+        result: { discoveryOnly: true, capabilities: [{ kind: "tool", toolName: "session.history" }] },
+      }),
+    );
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () =>
+        createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) => ["capabilities.search", "session.history"].includes(toolName)),
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool,
+    });
+
+    const turn = await runner.run({
+      sessionId: "sess-capability-lookup-rephrase",
+      turnId: randomUUID(),
+      userMessageId: "msg-capability-lookup-rephrase",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "off",
+      memoryMode: "off",
+      thinkingLevel: "off",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    expect(createChatCompletion).toHaveBeenCalledTimes(3);
+    expect(invokeTool).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ toolName: "capabilities.search", args: { query: "chat history" } }),
+    );
+    expect(turn.assistantContent).toContain("conversation history tool");
+  });
+
   it("reuses deterministic pre-search evidence only for the same normalized query", async () => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()

@@ -1,12 +1,7 @@
-import type {
-  ApprovalRequest,
-  ChatToolGrantDuration,
-  OperatorInboxItem,
-  ToolGrantRecord,
-} from "@goatcitadel/contracts";
+import type { ApprovalRequest, OperatorInboxItem, ToolGrantRecord } from "@goatcitadel/contracts";
 import { formatAbsoluteTime } from "@goatcitadel/mission-control-shared/content/format";
 import { resolveApproval } from "@goatcitadel/mission-control-shared/api/client";
-import { approveChatToolTemporarily } from "@goatcitadel/mission-control-shared/api/chat";
+import { approveChatToolRepeatedly, approveChatToolTemporarily } from "@goatcitadel/mission-control-shared/api/chat";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import type { ReactNode } from "react";
@@ -16,6 +11,7 @@ import { CHANGED_APPROVAL_RECORD, canResolveInboxApproval, matchesInboxApprovalD
 import { runPrepareApprove, type PrepareApprove } from "./prepare-approve";
 import type { SpecialistEvidence } from "./specialist-approval-evidence";
 import { specialistEvidenceKey } from "./specialist-approval-key";
+import type { ChatAllowanceChoice } from "./use-chat-allowance-controls";
 
 type Submission = {
   approval: ApprovalRequest;
@@ -31,7 +27,7 @@ type Submission = {
   readCurrent: () => Promise<ApprovalRequest | null>;
   isCurrent: () => boolean;
   canRecoverConflict?: () => boolean;
-  temporaryGrant?: { sessionId: string; duration: ChatToolGrantDuration };
+  allowance?: { sessionId: string; choice: ChatAllowanceChoice };
   onError: (line: ReactNode) => void;
   onInvalidated: (message?: string, line?: ReactNode) => void;
 };
@@ -56,7 +52,7 @@ export async function submitInboxApproval({
   readCurrent,
   isCurrent,
   canRecoverConflict,
-  temporaryGrant,
+  allowance,
   onError,
   onInvalidated,
 }: Submission): Promise<ApprovalSubmission | undefined> {
@@ -141,12 +137,14 @@ export async function submitInboxApproval({
       "Recording the approval decision…",
     );
     mutationAttempted = true;
-    if (temporaryGrant) {
-      const result = await approveChatToolTemporarily(
-        temporaryGrant.sessionId,
-        approval.approvalId,
-        temporaryGrant.duration,
-      );
+    if (allowance) {
+      const { choice, sessionId } = allowance;
+      const repeat = choice === "session" || choice === "workspace";
+      const scope = repeat ? choice : "session";
+      const scopeRef = scope === "workspace" ? workspaceId : sessionId;
+      const result = repeat
+        ? await approveChatToolRepeatedly(sessionId, approval.approvalId, choice)
+        : await approveChatToolTemporarily(sessionId, approval.approvalId, choice);
       const settled = await readCurrent();
       if (!matchesInboxApprovalDecision(item, approval, settled ?? undefined, workspaceId, "approve")) {
         throw new Error("The recorded decision does not match the reviewed action.");
@@ -155,18 +153,23 @@ export async function submitInboxApproval({
       const expires = Date.parse(grant?.expiresAt ?? "");
       if (
         grant &&
-        (grant.scope !== "session" ||
-          grant.scopeRef !== temporaryGrant.sessionId ||
+        (grant.scope !== scope ||
+          grant.scopeRef !== scopeRef ||
           grant.toolPattern !== approval.kind ||
           grant.decision !== "allow" ||
-          grant.grantType !== "ttl" ||
-          !Number.isFinite(expires))
+          (repeat
+            ? grant.grantType !== "persistent" || Boolean(grant.expiresAt)
+            : grant.grantType !== "ttl" || !Number.isFinite(expires)))
       ) {
-        throw new Error("The recorded allowance does not match this Chat and tool.");
+        throw new Error("The recorded allowance does not match the selected scope and tool.");
       }
       const message = grant
-        ? `Approved. This tool is allowed in this Chat until ${formatAbsoluteTime(expires)}.`
-        : "Approved once. The temporary allowance could not be created.";
+        ? repeat
+          ? `Approved. This tool is allowed in this ${scope === "workspace" ? "workspace" : "thread"} until you end the allowance.`
+          : `Approved. This tool is allowed in this Chat until ${formatAbsoluteTime(expires)}.`
+        : repeat
+          ? "Approved once. The recurring allowance could not be created."
+          : "Approved once. The temporary allowance could not be created.";
       updateInboxApprovalAttempt(workspaceId, approval.approvalId, token, "resolved", message);
       return { message, grant };
     }

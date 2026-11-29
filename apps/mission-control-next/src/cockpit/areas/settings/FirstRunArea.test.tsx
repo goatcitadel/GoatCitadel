@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   fetchOnboardingState: vi.fn(),
   completeOnboarding: vi.fn(),
   fetchSettings: vi.fn(),
+  checkFirecrawlConnection: vi.fn(),
   patchSettings: vi.fn(),
   fetchChangePlan: vi.fn(),
   fetchChangePlans: vi.fn(),
@@ -25,6 +26,10 @@ const api = vi.hoisted(() => ({
   workspace: "workspace-a",
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({ ...api, isApiRequestError: () => false }));
+vi.mock("@goatcitadel/mission-control-shared/api/web-search-settings", () => ({
+  checkFirecrawlConnection: api.checkFirecrawlConnection,
+  fetchWebSearchCredentials: async () => ({ items: [] }),
+}));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: api.workspace }),
 }));
@@ -69,10 +74,16 @@ async function render() {
   );
   await vi.waitFor(() => expect(container.querySelector('nav[aria-label="Setup steps"]')).not.toBeNull());
 }
+const stepButton = (label: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Setup steps"] button')].find((item) =>
+    item.textContent?.includes(label),
+  )!;
+async function reviewSearch() {
+  await act(async () => stepButton("Set up web search").click());
+  await click("Skip web search setup");
+}
 async function safety() {
-  await act(async () =>
-    [...container.querySelectorAll("button")].find((item) => item.textContent?.includes("Step 2"))!.click(),
-  );
+  await reviewSearch();
   if (button("Skip tutorial")) await click("Skip tutorial");
   await vi.waitFor(() => expect(button("Keep current rule").disabled).toBe(false));
 }
@@ -93,6 +104,17 @@ beforeEach(() => {
     ...gatewayAuthSettingsFixture(),
     revision: owner.settings.revision,
     toolApprovalMode: owner.settings.toolApprovalMode,
+    writeJailRoots: ["C:/workspace"],
+    web: {
+      firecrawl: {
+        enabled: false,
+        baseUrl: "http://127.0.0.1:3002",
+        defaultReadBackend: "native",
+        fallbackToNative: true,
+        timeoutMs: 20_000,
+      },
+      search: { engineOrder: ["duckduckgo", "bing"] },
+    },
   }));
   api.completeOnboarding.mockImplementation(async () => {
     owner = { ...owner, completed: true, completedAt: "2026-09-30T12:00:00.000Z", completedBy: "operator" };
@@ -133,10 +155,54 @@ describe("native first-run setup", () => {
     await render();
     expect(button("Continue setup").disabled).toBe(false);
     await click("Continue setup");
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Set up web search");
+    expect(container.textContent).toContain("DuckDuckGo, then Bing");
+    await click("Continue to safety settings");
     expect(button("Take the tutorial")).toBeDefined();
     await click("Skip tutorial");
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose your safety settings");
     expect(api.completeOnboarding).not.toHaveBeenCalled();
+  });
+  it("reports a failed saved Firecrawl connection before letting setup proceed", async () => {
+    const firecrawl = {
+      enabled: true,
+      baseUrl: "http://192.168.1.20:3002",
+      baseUrlAllowlisted: true,
+      defaultReadBackend: "firecrawl",
+      fallbackToNative: true,
+      timeoutMs: 20_000,
+    };
+    api.fetchSettings.mockImplementation(async () => ({
+      ...gatewayAuthSettingsFixture(),
+      revision: owner.settings.revision,
+      toolApprovalMode: owner.settings.toolApprovalMode,
+      writeJailRoots: ["C:/workspace"],
+      web: { firecrawl, search: { engineOrder: ["duckduckgo", "bing"] } },
+    }));
+    api.checkFirecrawlConnection
+      .mockResolvedValueOnce({
+        status: "unreachable",
+        baseUrl: firecrawl.baseUrl,
+        message: "Nothing answered at the saved Firecrawl address.",
+      })
+      .mockResolvedValueOnce({
+        status: "ok",
+        baseUrl: firecrawl.baseUrl,
+        message: "Firecrawl answered and accepted the request.",
+      });
+    await render();
+    await click("Continue setup");
+    expect(container.textContent).toContain(firecrawl.baseUrl);
+    expect(button("Continue to safety settings")).toBeUndefined();
+    await click("Test Firecrawl connection");
+    expect(container.textContent).toContain("Nothing answered at the saved Firecrawl address.");
+    expect(button("Skip web search setup")).toBeDefined();
+    expect(button("Continue to safety settings")).toBeUndefined();
+    await click("Test Firecrawl connection");
+    expect(container.textContent).toContain("Firecrawl answered and accepted the request.");
+    await click("Continue to safety settings");
+    expect(button("Take the tutorial")).toBeDefined();
+    expect(api.patchSettings).not.toHaveBeenCalled();
   });
   it("does not continue when the fresh model read loses readiness", async () => {
     await render();
@@ -154,6 +220,18 @@ describe("native first-run setup", () => {
     expect(button("Continue setup").disabled).toBe(true);
     expect(container.querySelector("#first-run-finish-prerequisite")?.textContent).toContain("Connect a provider");
     expect(api.completeOnboarding).not.toHaveBeenCalled();
+  });
+  it("continues a fresh model check when only the same-workspace settings editor refreshes", async () => {
+    await render();
+    const fresh = deferred<OnboardingState>();
+    api.fetchOnboardingState.mockReturnValueOnce(fresh.promise);
+    await click("Continue setup");
+    const saved = await api.fetchSettings();
+    await act(async () => {
+      queryClient.setQueryData(["system", "settings-approval-mode"], { ...saved, revision: saved.revision + 1 });
+    });
+    await act(async () => fresh.resolve(owner));
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Set up web search");
   });
   it("explains pending completion and prevents a duplicate Finish", async () => {
     await render();
@@ -177,6 +255,7 @@ describe("native first-run setup", () => {
     await click("Advanced: edit provider profiles");
     expect(api.navigate).toHaveBeenCalledWith("/settings/models#providers");
     await click("Guided model owner ready");
+    await click("Skip web search setup");
     expect(button("Take the tutorial")).toBeDefined();
     await click("Skip tutorial");
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose your safety settings");
@@ -195,6 +274,7 @@ describe("native first-run setup", () => {
     openTutorial.mockReturnValue(true);
     await render();
     await click("Continue setup");
+    await click("Skip web search setup");
     await click("Take the tutorial");
     expect(openTutorial).not.toHaveBeenCalled();
     await click("Keep current rule");
@@ -207,6 +287,7 @@ describe("native first-run setup", () => {
     openTutorial.mockReturnValueOnce(false).mockReturnValueOnce(true);
     await render();
     await click("Continue setup");
+    await click("Skip web search setup");
     await click("Take the tutorial");
     await click("Keep current rule");
     await click("Finish setup and start tutorial");
@@ -220,7 +301,7 @@ describe("native first-run setup", () => {
     await render();
     expect(button("Finish setup and open Chat").disabled).toBe(true);
     expect(container.querySelector("#first-run-finish-prerequisite")?.textContent).toContain(
-      "Review the current approval rule",
+      "Review web search settings",
     );
     // The always-present prerequisite describes the disabled button; it is not a live region.
     expect(button("Finish setup and open Chat").getAttribute("aria-describedby")).toBe("first-run-finish-prerequisite");
@@ -234,6 +315,46 @@ describe("native first-run setup", () => {
     expect(api.completeOnboarding).toHaveBeenCalledExactlyOnceWith("operator");
     expect(api.fetchOnboardingState).toHaveBeenCalledTimes(4);
     expect(api.navigate).toHaveBeenCalledExactlyOnceWith("/chat");
+  });
+  it("surfaces known setup issues and keeps a direct visit to Safety from skipping web setup", async () => {
+    owner = {
+      ...owner,
+      setupReadiness: {
+        ...owner.setupReadiness!,
+        items: [
+          ...owner.setupReadiness!.items,
+          { id: "outbound_allowlist", label: "Outbound allowlist", status: "needs_input", detail: "", value: "" },
+          { id: "release_proof", label: "Release proof", status: "unknown", detail: "", value: "" },
+        ],
+      },
+    };
+    await render();
+    expect(container.textContent).toContain("Setup checks that need attention");
+    expect(container.textContent).toContain("Review the outbound allowlist before using network tools");
+    expect(container.textContent).not.toContain("Release proof");
+    await act(async () => stepButton("Choose your safety settings").click());
+    await click("Skip tutorial");
+    await vi.waitFor(() => expect(button("Keep current rule").disabled).toBe(false));
+    await click("Keep current rule");
+    expect(button("Finish setup and open Chat").disabled).toBe(true);
+    await reviewSearch();
+    await vi.waitFor(() => expect(button("Finish setup and open Chat").disabled).toBe(false));
+  });
+  it("requires a new review when the saved search order changes", async () => {
+    await render();
+    await click("Continue setup");
+    await click("Continue to safety settings");
+    await click("Skip tutorial");
+    await click("Keep current rule");
+    expect(button("Finish setup and open Chat").disabled).toBe(false);
+    const saved = await api.fetchSettings();
+    api.fetchSettings.mockResolvedValue({
+      ...saved,
+      web: { ...saved.web, search: { engineOrder: ["bing", "duckduckgo"] } },
+    });
+    await click("Refresh checks");
+    await vi.waitFor(() => expect(button("Finish setup and open Chat").disabled).toBe(true));
+    expect(container.querySelector("#first-run-finish-prerequisite")?.textContent).toContain("Review web search");
   });
   it("keeps completion disabled for a changed draft and never permits prompt skipping", async () => {
     await render();
@@ -374,10 +495,9 @@ describe("native first-run setup", () => {
       },
     };
     await render();
-    const steps = container.querySelectorAll('nav[aria-label="Setup steps"] button');
-    expect(steps[1]?.textContent).toContain("Done");
-    expect(steps[2]?.textContent).toContain("Done");
-    await act(async () => (steps[2] as HTMLButtonElement).click());
+    expect(stepButton("Choose your safety settings").textContent).toContain("Done");
+    expect(stepButton("Send a test message").textContent).toContain("Done");
+    await act(async () => stepButton("Send a test message").click());
     expect(container.textContent).toContain("Your first Chat answer is recorded");
     expect(button("Finish setup and open Chat")).toBeUndefined();
   });
@@ -385,11 +505,10 @@ describe("native first-run setup", () => {
     owner = { ...owner, completed: true, completedAt: "2026-09-30T00:00:00.000Z", completedBy: "operator" };
     await render();
     const steps = [...container.querySelectorAll('nav[aria-label="Setup steps"] button')];
-    expect(steps.map((step) => step.getAttribute("aria-current"))).toEqual([null, null, "step"]);
+    expect(steps.map((step) => step.getAttribute("aria-current"))).toEqual([null, null, null, "step"]);
     expect(steps[0]?.textContent).toContain("DoneChoose a modelmodel-a · Provider A");
-    expect(steps[1]?.textContent).toContain("Tool approval:");
-    expect(steps[2]?.textContent).toContain("Current");
-    expect(steps.map((step) => step.textContent)).not.toContainEqual(expect.stringContaining("Open"));
+    expect(stepButton("Choose your safety settings").textContent).toContain("Tool approval:");
+    expect(stepButton("Send a test message").textContent).toContain("Current");
     expect(button("Continue setup")).toBeUndefined();
     expect(container.textContent).not.toContain("Setup is already recorded");
     const primaries = [...container.querySelectorAll("button")].filter((item) => item.className.includes("bg-accent"));
@@ -401,13 +520,11 @@ describe("native first-run setup", () => {
   });
   it("explains why the test message waits for setup (ST-18)", async () => {
     await render();
-    await act(async () =>
-      [...container.querySelectorAll("button")].find((item) => item.textContent?.includes("Step 3"))!.click(),
-    );
+    await act(async () => stepButton("Send a test message").click());
     const send = button("Send a test message");
     expect(send.disabled).toBe(true);
     expect(document.getElementById(send.getAttribute("aria-describedby")!)?.textContent).toContain(
-      "Finish setup first",
+      "review or skip web search",
     );
   });
   it("offers a cloud provider and the demo first, as one flat stepper (ST-03)", async () => {

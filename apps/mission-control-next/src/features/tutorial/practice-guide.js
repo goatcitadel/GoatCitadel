@@ -8,7 +8,7 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
   const focusRing = document.createElement("div");
   const hint = document.createElement("aside");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const anchorHelp = "Allow this tool in this Chat";
+  const anchorHelp = "More approval options";
   const letters = {
     left: '<path d="m15 18-6-6 6-6"/>',
     right: '<path d="m9 18 6-6-6-6"/>',
@@ -220,7 +220,7 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     if (index === 1 && inspector) {
       return [
         "Check what the request will search and where. <strong>Approve once</strong> runs this search. <strong>Deny</strong> stops it.",
-        "Open <strong>Allow this tool in this Chat</strong> to see the timed choices you may get with eligible tools.",
+        "Open <strong>More approval options</strong> to see the timed choices you may get with eligible tools.",
       ];
     }
     if (index === 3 && decision === "rejected") {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isAwaitingApprovedReceipt,
   mayChangeThingsOnRetry,
+  summarizeFirecrawlSearchFallback,
   summarizeTurnToolRuns,
   toolRunTarget,
 } from "./chat-tool-run-summary";
@@ -25,6 +26,88 @@ const run = (toolName: string, args: Record<string, unknown> = {}, status: ChatT
     startedAt: "2026-10-28T00:00:00.000Z",
     finishedAt: "2026-10-28T00:00:02.000Z",
   }) as ChatToolRunRecord;
+
+describe("summarizeFirecrawlSearchFallback", () => {
+  const firecrawlFailed = { requestedBackend: "firecrawl", backend: "native", fallbackUsed: true };
+  const exhausted =
+    "execution error: browser.search failed: duckduckgo: fetch failed | bing: fetch failed | google: fetch failed";
+  const outageNotice = "Firecrawl was unavailable. The backup search engines couldn’t complete the search.";
+
+  it("names the backup search engine from an executed call", () => {
+    const search = { ...run("browser.search"), result: { ...firecrawlFailed, engine: "duckduckgo" } };
+    expect(summarizeFirecrawlSearchFallback([search])).toBe(
+      "Firecrawl was unavailable. Used DuckDuckGo for web search.",
+    );
+  });
+
+  it("combines executed search steps and ignores skipped steps, page reads, and duplicate engines", () => {
+    const duck = { ...firecrawlFailed, engine: "duckduckgo" };
+    const bing = { ...firecrawlFailed, engine: "bing" };
+    const batch = {
+      ...run("chat.tool_batch"),
+      result: {
+        steps: [
+          { toolName: "browser.search", outcome: "executed", result: duck },
+          { toolName: "browser.search", outcome: "executed", result: bing },
+          { toolName: "browser.search", outcome: "executed", result: duck },
+          { toolName: "browser.search", outcome: "skipped", result: { ...firecrawlFailed, engine: "google" } },
+          { toolName: "browser.navigate", outcome: "executed", result: { ...firecrawlFailed, engine: "google" } },
+        ],
+      },
+    };
+    expect(summarizeFirecrawlSearchFallback([batch])).toBe(
+      "Firecrawl was unavailable. Used DuckDuckGo and Bing for web search.",
+    );
+  });
+
+  it("omits the notice when the search did not run or never fell back from Firecrawl", () => {
+    expect(
+      summarizeFirecrawlSearchFallback([
+        { ...run("browser.search", {}, "approval_required"), result: firecrawlFailed },
+        { ...run("browser.search"), result: { backend: "firecrawl", fallbackUsed: false } },
+        { ...run("browser.search"), result: { backend: "native", fallbackUsed: true, engine: "bing" } },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("reports the backup without showing a raw backend name or error", () => {
+    const search = {
+      ...run("browser.search"),
+      result: { ...firecrawlFailed, engine: "unknown", fallbackReason: "private error" },
+    };
+    expect(summarizeFirecrawlSearchFallback([search])).toBe("Firecrawl was unavailable. Used backup web search.");
+  });
+
+  it("explains an exhausted Firecrawl search inside a combined approval", () => {
+    const batch = {
+      ...run("chat.tool_batch", { steps: [{ toolName: "browser.search", args: { backend: "firecrawl" } }] }, "blocked"),
+      result: { steps: [{ toolName: "browser.search", outcome: "blocked", policyReason: exhausted }] },
+    };
+    expect(summarizeFirecrawlSearchFallback([batch])).toBe(outageNotice);
+  });
+
+  it("explains an exhausted standalone Firecrawl search", () => {
+    const search = { ...run("browser.search", { backend: "firecrawl" }, "failed"), error: exhausted };
+    expect(summarizeFirecrawlSearchFallback([search])).toBe(outageNotice);
+  });
+
+  it.each([{ backend: "native" }, { backend: "firecrawl", firecrawlFallbackToNative: false }, {}])(
+    "requires recorded Firecrawl fallback for an exhausted search (%j)",
+    (args) => {
+      const search = { ...run("browser.search", args, "failed"), error: exhausted };
+      expect(summarizeFirecrawlSearchFallback([search])).toBeUndefined();
+    },
+  );
+
+  it("keeps unrelated failures and a recovered search distinct from a total outage", () => {
+    const blocked = run("browser.search", { backend: "firecrawl" }, "blocked");
+    expect(summarizeFirecrawlSearchFallback([{ ...blocked, error: "Tool group switched off" }])).toBeUndefined();
+    const recovered = { ...run("browser.search"), result: { ...firecrawlFailed, engine: "bing" } };
+    expect(summarizeFirecrawlSearchFallback([{ ...blocked, error: exhausted }, recovered])).toBe(
+      "Firecrawl was unavailable. Used Bing for web search.",
+    );
+  });
+});
 
 describe("summarizeShellCommand", () => {
   it.each([

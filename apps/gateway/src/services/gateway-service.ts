@@ -84,6 +84,7 @@ const durableRunLogger: DurableRunServiceLogger = {
 import { MeshService } from "@goatcitadel/mesh-core";
 import { OrchestrationEngine } from "@goatcitadel/orchestration";
 import {
+  CHAT_TOOL_BATCH,
   type ApprovalCreateAuthority,
   ToolPolicyEngine,
   assertWritePathInJail,
@@ -1999,6 +2000,7 @@ export class GatewayService {
           : undefined,
       invokeTool: async (request, options) => await this.invokeTool(request, options),
       invokeToolWithEffectTruth: async (request, options) => await this.invokeTool(request, options),
+      requestChatToolBatchApproval: (request) => this.toolInvocationCoordinator.requestChatToolBatchApproval(request),
       persistToolArtifact: (input) => chatToolArtifactService.persistChatToolArtifact(this, input),
       evaluateToolAccess: async (request, options) => await this.evaluateToolAccess(request, options),
       // Chat prefers this non-materializing probe; the durable profile freezes
@@ -9496,6 +9498,16 @@ export class GatewayService {
       return undefined;
     }
     const pending = await this.storage.pendingApprovalActions.find(approvalId);
+    if (pending?.actionType === "tool.invoke" && pending.request.toolName === CHAT_TOOL_BATCH) {
+      const request = pending.request as unknown as ToolInvokeRequest;
+      return this.toolInvocationCoordinator.executeChatToolBatch(approvalId, request, signal, async () => {
+        signal?.throwIfAborted();
+        const trace = request.turnId ? await this.storage.chatTurnTraces.get(request.turnId) : undefined;
+        if (!trace || trace.sessionId !== request.sessionId || trace.status !== "waiting_for_approval") {
+          throw new Error("The approved Chat tool plan no longer has a waiting turn.");
+        }
+      });
+    }
     if (pending?.actionType === "tool.invoke" && pending.request.toolName === "agent.fanout") {
       throw new ChatFanoutApprovalResumeRequiredError();
     }

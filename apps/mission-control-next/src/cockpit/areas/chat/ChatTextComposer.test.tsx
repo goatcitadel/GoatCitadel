@@ -33,6 +33,10 @@ vi.mock("../../data/use-model-label", () => ({
   useProviderLabelLookup: () => () => undefined,
 }));
 vi.mock("./use-chat-model-labels", () => ({ useChatModelLabels: () => (modelId: string) => modelId }));
+vi.mock(import("../../data/use-workspace-name"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useActiveWorkspaceLabel: () => "Test workspace",
+}));
 // Width and pointer are off by default (a desktop with a keyboard); the phone and touch tests switch them on.
 const media = vi.hoisted(() => ({ phone: false, coarse: false }));
 const phoneOptions = vi.hoisted(() => ({ load: vi.fn<() => Promise<void> | undefined>() }));
@@ -284,8 +288,14 @@ describe("cockpit text composer", () => {
       await act(async () => root.render(<ReadyComposer />));
       expect(container.querySelector("#cockpit-chat-send-reason")).toBeNull();
       const offer = "4565d705-636c-44f8-81ba-1f7b95b100d7";
-      await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ action: "ready" })));
-      const ready = postMessage.mock.calls.find(([message]) => message.action === "ready")?.[0];
+      await vi.waitFor(() =>
+        expect(postMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ type: "goatcitadel.startup-draft", action: "ready" }),
+        ),
+      );
+      const ready = postMessage.mock.calls.find(
+        ([message]) => message.type === "goatcitadel.startup-draft" && message.action === "ready",
+      )?.[0];
       await act(async () => {
         webview.dispatchEvent(
           new MessageEvent("message", {
