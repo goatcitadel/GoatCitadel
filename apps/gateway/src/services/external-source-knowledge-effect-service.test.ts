@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_APPROVAL_TTL_MS,
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_CONSEQUENCE,
@@ -46,6 +46,15 @@ import {
 } from "./external-source-knowledge-effect-service.js";
 import { readKnowledgeApprovalResult } from "./knowledge-approval-result.js";
 import { KnowledgeFacadeService } from "./memory-facade-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const WORKSPACE_ID = "default";
 const SESSION_ID = "session-1";
@@ -106,8 +115,7 @@ async function createHarness(): Promise<Harness> {
   // Audit/transcript writers (the governed retrieval suite drives the policy
   // engine) stay inside a disposable root, never the package directory.
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-hx407-knowledge-storage-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(storageDir, "transcripts"),
     auditDir: path.join(storageDir, "audit"),
   });
@@ -428,23 +436,48 @@ describe("ExternalSourceKnowledgeEffectService", () => {
     const material = await harness.attachmentService.buildKnowledgeSnapshotRequest(input, ACTOR, signal());
     const { review: _review, ...legacyPreview } = material.preview;
     const approvalId = deriveExternalSourceKnowledgeSnapshotApprovalId(material.payload);
-    const original = harness.storage.approvals.createDeterministicDetachedWithTtlDuration({
-      approvalId, kind: material.approvalKind, riskLevel: "danger", payload: { ...material.payload },
-      preview: legacyPreview, linkage: { workspaceId: WORKSPACE_ID, sessionId: SESSION_ID, operatorId: ACTOR.actorId, authActorId: ACTOR.actorId, authActorSource: ACTOR.source },
-    }, EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_APPROVAL_TTL_MS).approval;
+    const original = harness.storage.approvals.createDeterministicDetachedWithTtlDuration(
+      {
+        approvalId,
+        kind: material.approvalKind,
+        riskLevel: "danger",
+        payload: { ...material.payload },
+        preview: legacyPreview,
+        linkage: {
+          workspaceId: WORKSPACE_ID,
+          sessionId: SESSION_ID,
+          operatorId: ACTOR.actorId,
+          authActorId: ACTOR.actorId,
+          authActorSource: ACTOR.source,
+        },
+      },
+      EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_APPROVAL_TTL_MS,
+    ).approval;
     const before = canonicalJsonString(original);
     const replay = await harness.service.createApprovalRequest(input, ACTOR, signal());
     expect(replay.material.preview).toEqual(legacyPreview);
     expect(canonicalJsonString(harness.storage.approvals.get(approvalId))).toBe(before);
     expect(harness.countRows().knowledge_documents).toBe(0);
     harness.storage.approvals.resolve(approvalId, { decision: "approve", resolvedBy: ACTOR.actorId });
-    const applied = await harness.service.applyApprovedSnapshot({ workspaceId: WORKSPACE_ID, approvalId }, ACTOR, signal());
+    const applied = await harness.service.applyApprovedSnapshot(
+      { workspaceId: WORKSPACE_ID, approvalId },
+      ACTOR,
+      signal(),
+    );
     expect(applied.disposition).toBe("created");
-    expect((await harness.service.applyApprovedSnapshot({ workspaceId: WORKSPACE_ID, approvalId }, ACTOR, signal())).disposition).toBe("replayed");
+    expect(
+      (await harness.service.applyApprovedSnapshot({ workspaceId: WORKSPACE_ID, approvalId }, ACTOR, signal()))
+        .disposition,
+    ).toBe("replayed");
     expect(harness.countRows().knowledge_documents).toBe(1);
     expect(harness.countRows().approval_effects).toBe(1);
     expect(harness.storage.approvals.get(approvalId).preview).toEqual(legacyPreview);
-    expect(applied.link).toMatchObject({ approvalId, importId: material.payload.importId, itemId: material.payload.itemId, normalizedArtifactSha256: material.payload.normalizedArtifactSha256 });
+    expect(applied.link).toMatchObject({
+      approvalId,
+      importId: material.payload.importId,
+      itemId: material.payload.itemId,
+      normalizedArtifactSha256: material.payload.normalizedArtifactSha256,
+    });
   });
   it("refuses a changed new review or foreign caller without replacing the stored approval", async () => {
     const harness = await createHarness();
@@ -452,11 +485,19 @@ describe("ExternalSourceKnowledgeEffectService", () => {
     const input = harness.requestInput(attachmentId);
     const created = await harness.service.createApprovalRequest(input, ACTOR, signal());
     const original = canonicalJsonString(created.approval);
-    await expect(harness.service.createApprovalRequest(input, { ...ACTOR, actorId: "foreign" }, signal())).rejects.toThrow();
+    await expect(
+      harness.service.createApprovalRequest(input, { ...ACTOR, actorId: "foreign" }, signal()),
+    ).rejects.toThrow();
     const spy = vi.spyOn(harness.attachmentService, "buildKnowledgeSnapshotRequest").mockResolvedValue({
-      ...created.material, preview: { ...created.material.preview, review: {
-        ...created.material.preview.review!, sourceLabel: "Later label", target: "Later target",
-      } },
+      ...created.material,
+      preview: {
+        ...created.material.preview,
+        review: {
+          ...created.material.preview.review!,
+          sourceLabel: "Later label",
+          target: "Later target",
+        },
+      },
     });
     await expectEffectError(harness.service.createApprovalRequest(input, ACTOR, signal()), "approval_conflict");
     spy.mockRestore();
@@ -472,12 +513,17 @@ describe("ExternalSourceKnowledgeEffectService", () => {
     for (const patch of [{ sourceId: "foreign" }, { scanId: "later-scan" }, { rawSha256: "f".repeat(64) }]) {
       const spy = vi.spyOn(harness.storage.externalSourceScans, "getItem").mockReturnValue({ ...original, ...patch });
       await expect(harness.service.createApprovalRequest(input, ACTOR, signal())).rejects.toMatchObject({
-        name: "ExternalSourceAttachmentServiceError", code: "conflict",
+        name: "ExternalSourceAttachmentServiceError",
+        code: "conflict",
       });
       spy.mockRestore();
     }
-    const missing = vi.spyOn(harness.storage.externalSourceScans, "getItem").mockImplementation(() => { throw new Error("Missing sealed catalog item"); });
-    await expect(harness.service.createApprovalRequest(input, ACTOR, signal())).rejects.toThrow("Missing sealed catalog item");
+    const missing = vi.spyOn(harness.storage.externalSourceScans, "getItem").mockImplementation(() => {
+      throw new Error("Missing sealed catalog item");
+    });
+    await expect(harness.service.createApprovalRequest(input, ACTOR, signal())).rejects.toThrow(
+      "Missing sealed catalog item",
+    );
     missing.mockRestore();
     expect(harness.storage.approvals.list()).toHaveLength(0);
     expect(harness.countRows().knowledge_documents).toBe(0);
@@ -498,9 +544,12 @@ describe("ExternalSourceKnowledgeEffectService", () => {
     expect(created.approval.payload).toEqual(created.material.payload);
     expect(created.approval.preview).toEqual(created.material.preview);
     expect(created.material.preview.review).toEqual({
-      version: 1, sourceLabel: "Synthetic source-1", itemPath: "sessions/2026/07/14/synthetic-1.jsonl",
+      version: 1,
+      sourceLabel: "Synthetic source-1",
+      itemPath: "sessions/2026/07/14/synthetic-1.jsonl",
       target: "Knowledge copy of sessions/2026/07/14/synthetic-1.jsonl from Synthetic source-1",
-      scopeSummary: "Workspace default; conversation session-1.", consequence: EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_CONSEQUENCE,
+      scopeSummary: "Workspace default; conversation session-1.",
+      consequence: EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_CONSEQUENCE,
     });
     expect(created.approval.linkage).toMatchObject({
       workspaceId: WORKSPACE_ID,

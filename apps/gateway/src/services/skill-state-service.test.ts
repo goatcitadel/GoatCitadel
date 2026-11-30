@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { APPROVAL_EXPIRY_ACTOR_ID, ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
@@ -12,6 +12,15 @@ import {
   type SkillStateServiceHost,
 } from "./skill-state-service.js";
 import { SkillLifecycleApplyError } from "./skill-governance-journey-producer.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 
@@ -29,7 +38,7 @@ interface Harness {
 }
 
 function createHarness(options?: { skills?: string[]; withoutAuthority?: boolean }): Harness {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   const asyncStorage = createSqliteAsyncStorage(storage);
   cleanups.push(() => storage.close());
   const publishRealtime = vi.fn();

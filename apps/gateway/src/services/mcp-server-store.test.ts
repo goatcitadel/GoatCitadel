@@ -4,12 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServerRecord, McpToolRecord } from "@goatcitadel/contracts";
-import {
-  Storage,
-  createSqliteAsyncStorage,
-  createPostgresRemoteStorage,
-  type AsyncStorage,
-} from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, createPostgresRemoteStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { Pool } from "pg";
 import { GATEWAY_OWNED_MCP_SERVER_IDS, McpServerStore } from "./mcp-server-store.js";
 import { normalizeMcpPolicy } from "./mcp-server-policy.js";
@@ -19,6 +14,15 @@ import {
   type McpAuthStateRecord,
   type McpServerAdminHost,
 } from "./mcp-server-admin-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 const KEY = "mcp_servers_v1";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -29,8 +33,7 @@ describe("McpServerStore configuration authority", () => {
   beforeAll(() => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-registry-"));
     storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(directory, "transcripts"),
         auditDir: path.join(directory, "audit"),
       }),

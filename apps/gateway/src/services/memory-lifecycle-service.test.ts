@@ -3,7 +3,7 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError } from "@goatcitadel/contracts";
 import { createUntrustedContentEnvelope } from "@goatcitadel/policy-engine";
 import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
@@ -18,6 +18,15 @@ import {
   deriveMemoryLifecycleApprovalId,
 } from "./memory-domain-journey-producer.js";
 import { MemoryLifecycleService } from "./memory-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const approvalFirstCleanups: Array<() => void> = [];
 
@@ -621,8 +630,21 @@ describe("MemoryLifecycleService", () => {
       subjectKind: "memory_item_batch",
       itemIds: ["batch-1", "batch-2"],
     });
-    expect(harness.storage.approvals.get(envelope.pendingApproval.approvalId)?.preview).toMatchObject({ reviewKind: "memory.lifecycle.batch", reviewedItems: [ { itemId: "batch-1", target: "Original title", requestedTitle: "Updated batch title", pinnedSummary: "Pin item" }, { itemId: "batch-2", consequence: "Forget this item from active recall." } ] });
-    expect(JSON.stringify(harness.storage.approvals.get(envelope.pendingApproval.approvalId)?.preview)).not.toContain("sk-should-not-enter-ledger");
+    expect(harness.storage.approvals.get(envelope.pendingApproval.approvalId)?.preview).toMatchObject({
+      reviewKind: "memory.lifecycle.batch",
+      reviewedItems: [
+        {
+          itemId: "batch-1",
+          target: "Original title",
+          requestedTitle: "Updated batch title",
+          pinnedSummary: "Pin item",
+        },
+        { itemId: "batch-2", consequence: "Forget this item from active recall." },
+      ],
+    });
+    expect(JSON.stringify(harness.storage.approvals.get(envelope.pendingApproval.approvalId)?.preview)).not.toContain(
+      "sk-should-not-enter-ledger",
+    );
     expect(readApprovalFirstItem(harness, "batch-1")).toMatchObject({ title: "Original title" });
 
     harness.storage.approvals.resolve(envelope.pendingApproval.approvalId, {
@@ -2442,8 +2464,7 @@ interface ApprovalFirstMemoryHarness {
  */
 function createApprovalFirstMemoryHarness(label: string): ApprovalFirstMemoryHarness {
   const root = fsSync.mkdtempSync(path.join(os.tmpdir(), `goatcitadel-memory-approval-${label}-`));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });
@@ -2537,19 +2558,29 @@ describe("exact lifecycle patch approval review", () => {
   ])("persists readable immutable changes: %s", async (_label, content) => {
     const harness = createApprovalFirstMemoryHarness("readable-preview");
     insertApprovalFirstMemoryItem(harness, { itemId: "review-values" });
-    const patch = { title: "Requested title", content, pinned: false, ttlOverrideSeconds: null, metadata: { privateField: "withheld-value" } };
+    const patch = {
+      title: "Requested title",
+      content,
+      pinned: false,
+      ttlOverrideSeconds: null,
+      metadata: { privateField: "withheld-value" },
+    };
     const result = await harness.service.requestMemoryItemPatchApproval("review-values", patch, harness.requesterId);
     const approval = harness.storage.approvals.get(result.pendingApproval.approvalId);
     expect(approval.preview).toMatchObject({
-      target: "Original title", requestedTitle: "Requested title",
+      target: "Original title",
+      requestedTitle: "Requested title",
       requestedContent: content.replace("private-review-value", "[REDACTED]"),
-      pinnedSummary: "Requested pinned state: unpinned", ttlSummary: "Requested TTL: clear override",
+      pinnedSummary: "Requested pinned state: unpinned",
+      ttlSummary: "Requested TTL: clear override",
     });
     expect(JSON.stringify(approval.preview)).not.toContain("withheld-value");
     expect(JSON.stringify(approval.preview)).not.toContain("private-review-value");
     expect(approval.preview.withheldSummary).toMatch(/metadata/i);
     patch.content = "changed after capture";
-    expect(JSON.stringify(harness.storage.approvals.get(result.pendingApproval.approvalId).preview)).not.toContain("changed after capture");
+    expect(JSON.stringify(harness.storage.approvals.get(result.pendingApproval.approvalId).preview)).not.toContain(
+      "changed after capture",
+    );
     expect(readApprovalFirstItem(harness, "review-values").content).toBe("Original content");
   });
 });
@@ -2698,25 +2729,40 @@ describe("quality scan trusted actor provenance", () => {
     insertApprovalFirstMemoryItem(h, { itemId: "quality-b" });
     const result = await h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor);
     expect(result.createdCount).toBeGreaterThan(0);
-    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "near_duplicate", metadata: expect.objectContaining({ scannedBy: actor }) }));
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ kind: "near_duplicate", metadata: expect.objectContaining({ scannedBy: actor }) }),
+    );
     const persisted = await h.service.listMemoryQualityIssues({ workspaceId: h.workspaceId });
     expect(persisted).toEqual(result.issues);
     const repeated = await h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor);
     expect(repeated.createdCount).toBe(0);
     expect(repeated.updatedCount).toBe(result.issueCount);
   });
-  it.each(["title", "namespace"])("still rejects secret-like user %s before quality persistence", async field => {
+  it.each(["title", "namespace"])("still rejects secret-like user %s before quality persistence", async (field) => {
     const h = createApprovalFirstMemoryHarness("quality-user-secret");
     insertApprovalFirstMemoryItem(h, { itemId: "quality-secret", expiresAt: "2020-01-01T00:00:00.000Z" });
     const value = "token:0123456789abcdef";
-    h.storage.gatewaySql.prepare(field === "title" ? "UPDATE memory_items SET title = ? WHERE item_id = ?" : "UPDATE memory_items SET namespace = ? WHERE item_id = ?").run(value, "quality-secret");
-    await expect(h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor)).rejects.toThrow(/secret-like payloads/);
+    h.storage.gatewaySql
+      .prepare(
+        field === "title"
+          ? "UPDATE memory_items SET title = ? WHERE item_id = ?"
+          : "UPDATE memory_items SET namespace = ? WHERE item_id = ?",
+      )
+      .run(value, "quality-secret");
+    await expect(h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor)).rejects.toThrow(
+      /secret-like payloads/,
+    );
     expect(await h.service.listMemoryQualityIssues({ workspaceId: h.workspaceId })).toEqual([]);
   });
   it("does not exempt user metadata named scannedBy or secret-bearing feedback", async () => {
     const h = createApprovalFirstMemoryHarness("quality-feedback-secret");
     for (const input of [{ note: "password=synthetic-private-value" }, { metadata: { scannedBy: actor } }]) {
-      await expect(h.service.recordMemoryFeedback({ workspaceId: h.workspaceId, kind: "missing", targetKind: "context", ...input }, actor)).rejects.toThrow(/secret-like payloads/);
+      await expect(
+        h.service.recordMemoryFeedback(
+          { workspaceId: h.workspaceId, kind: "missing", targetKind: "context", ...input },
+          actor,
+        ),
+      ).rejects.toThrow(/secret-like payloads/);
     }
     expect(await h.service.listMemoryFeedback({ workspaceId: h.workspaceId })).toEqual([]);
   });
@@ -2724,8 +2770,12 @@ describe("quality scan trusted actor provenance", () => {
     const h = createApprovalFirstMemoryHarness("quality-browser-guard");
     insertApprovalFirstMemoryItem(h, { itemId: "quality-browser", expiresAt: "2020-01-01T00:00:00.000Z" });
     const envelope = createUntrustedContentEnvelope("browser.extract", "Untrusted page text");
-    h.storage.gatewaySql.prepare("UPDATE memory_items SET title = ? WHERE item_id = ?").run(envelope.canary, "quality-browser");
-    await expect(h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor)).rejects.toThrow(/Browser content guard/);
+    h.storage.gatewaySql
+      .prepare("UPDATE memory_items SET title = ? WHERE item_id = ?")
+      .run(envelope.canary, "quality-browser");
+    await expect(h.service.runMemoryQualityScan({ workspaceId: h.workspaceId }, actor)).rejects.toThrow(
+      /Browser content guard/,
+    );
     expect(await h.service.listMemoryQualityIssues({ workspaceId: h.workspaceId })).toEqual([]);
   });
 });

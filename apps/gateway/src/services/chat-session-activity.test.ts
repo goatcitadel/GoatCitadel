@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
 import {
   createChatSession,
@@ -13,6 +13,15 @@ import {
 } from "./chat-session-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { projectChatSessionForPublic } from "./chat-secret-projection.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -21,8 +30,7 @@ afterEach(() => {
 
 function harness() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-chat-activity-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });
@@ -38,9 +46,15 @@ function harness() {
     normalizeWorkspaceId: (value?: string) => value?.trim() || "workspace-1",
     ensureChatSessionRuntimeGrants() {},
     requireChatSession: async (sessionId: string) =>
-      (await Promise.all(["workspace-1", "workspace-other"].map((workspaceId) => listChatSessions(deps, { workspaceId, view: "all", includeHidden: true })))).flat().find(
-        (item) => item.sessionId === sessionId,
-      )!,
+      (
+        await Promise.all(
+          ["workspace-1", "workspace-other"].map((workspaceId) =>
+            listChatSessions(deps, { workspaceId, view: "all", includeHidden: true }),
+          ),
+        )
+      )
+        .flat()
+        .find((item) => item.sessionId === sessionId)!,
     getSession: (sessionId: string) => asyncStorage.sessions.getBySessionId(sessionId),
     async publishRealtime() {},
     clearChatTurnWriteLease() {},
@@ -137,7 +151,17 @@ describe("sessions list activity (CH-08)", () => {
     const first = await createChatSession(deps, { workspaceId: "workspace-1" });
     const empty = await createChatSession(deps, { workspaceId: "workspace-1" });
     const other = await createChatSession(deps, { workspaceId: "workspace-other" });
-    const write = (sessionId: string, messageId: string, role: "user" | "assistant" | "system", content: string) => deps.storage.chatMessages.upsert({ sessionId, messageId, role, content, actorType: "user", actorId: "operator", sourceAuthority: "operator", timestamp: new Date().toISOString() });
+    const write = (sessionId: string, messageId: string, role: "user" | "assistant" | "system", content: string) =>
+      deps.storage.chatMessages.upsert({
+        sessionId,
+        messageId,
+        role,
+        content,
+        actorType: "user",
+        actorId: "operator",
+        sourceAuthority: "operator",
+        timestamp: new Date().toISOString(),
+      });
     await write(first.sessionId, "first-visible", "user", "Older message");
     await write(first.sessionId, "last-visible", "assistant", "Visible answer " + "a".repeat(180));
     await write(first.sessionId, "private-system", "system", "PRIVATE TOOL PAYLOAD");
@@ -146,7 +170,9 @@ describe("sessions list activity (CH-08)", () => {
     const rows = await listChatSessions(deps, { workspaceId: "workspace-1" });
     expect(batch).toHaveBeenCalledOnce();
     expect(batch.mock.calls[0]?.[0].sort()).toEqual([first.sessionId, empty.sessionId].sort());
-    expect(rows.find((item) => item.sessionId === first.sessionId)?.lastMessagePreview).toBe(("Visible answer " + "a".repeat(180)).slice(0, 160));
+    expect(rows.find((item) => item.sessionId === first.sessionId)?.lastMessagePreview).toBe(
+      ("Visible answer " + "a".repeat(180)).slice(0, 160),
+    );
     expect(rows.find((item) => item.sessionId === empty.sessionId)?.lastMessagePreview).toBeUndefined();
     expect(JSON.stringify(rows)).not.toMatch(/PRIVATE TOOL|FOREIGN WORKSPACE/);
   });
@@ -162,7 +188,6 @@ describe("sessions list activity (CH-08)", () => {
   });
 });
 
-
 it("verifies bounded retained membership through canonical workspace, history, search and deletion owners", async () => {
   const { deps, storage } = harness();
   const a = await createChatSession(deps, { workspaceId: "workspace-1", title: "Needle keep" });
@@ -172,15 +197,25 @@ it("verifies bounded retained membership through canonical workspace, history, s
   const e = await createChatSession(deps, { workspaceId: "workspace-1", title: "Needle rename" });
   const ids = [a, b, c, d, e].map((item) => item.sessionId);
   const query = { workspaceId: "workspace-1", sessionIds: ids, q: "Needle", includeActivity: true };
-  expect((await listChatSessions(deps, query)).map((item) => item.sessionId).sort()).toEqual([a, b, c, e].map((item) => item.sessionId).sort());
+  expect((await listChatSessions(deps, query)).map((item) => item.sessionId).sort()).toEqual(
+    [a, b, c, e].map((item) => item.sessionId).sort(),
+  );
   storage.chatSessionMeta.patch(b.sessionId, { lifecycleStatus: "archived" });
   storage.chatSessionMeta.patch(e.sessionId, { title: "Unrelated" });
   await deleteChatSession(deps, c.sessionId, c.revision);
   const fresh = await createChatSession(deps, { workspaceId: "workspace-1", title: "Needle new" });
   expect((await listChatSessions(deps, query)).map((item) => item.sessionId)).toEqual([a.sessionId]);
-  expect((await listChatSessions(deps, { workspaceId: "workspace-1", q: "Needle" })).map((item) => item.sessionId)).toContain(fresh.sessionId);
-  expect((await listChatSessions(deps, { ...query, view: "archived" })).map((item) => item.sessionId)).toEqual([b.sessionId]);
-  expect((await listChatSessions(deps, { ...query, q: undefined })).map((item) => item.sessionId).sort()).toEqual([a.sessionId, e.sessionId].sort());
-  await expect(listChatSessions(deps, { ...query, sessionIds: Array(101).fill(a.sessionId) })).rejects.toThrow("1 to 100");
+  expect(
+    (await listChatSessions(deps, { workspaceId: "workspace-1", q: "Needle" })).map((item) => item.sessionId),
+  ).toContain(fresh.sessionId);
+  expect((await listChatSessions(deps, { ...query, view: "archived" })).map((item) => item.sessionId)).toEqual([
+    b.sessionId,
+  ]);
+  expect((await listChatSessions(deps, { ...query, q: undefined })).map((item) => item.sessionId).sort()).toEqual(
+    [a.sessionId, e.sessionId].sort(),
+  );
+  await expect(listChatSessions(deps, { ...query, sessionIds: Array(101).fill(a.sessionId) })).rejects.toThrow(
+    "1 to 100",
+  );
   await expect(listChatSessions(deps, { ...query, cursor: "invalid" })).rejects.toThrow("no sessionId or cursor");
 });

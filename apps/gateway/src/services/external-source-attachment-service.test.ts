@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   EXTERNAL_SOURCE_SCHEMA_VERSION,
   WORKSPACE_PATH_BRIDGE_SNAPSHOT_VERSION,
@@ -35,6 +35,15 @@ import {
   deriveExternalSessionAttachmentId,
 } from "./external-source-attachment-service.js";
 import type { ExternalSourceRequestActor } from "./external-source-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const WORKSPACE_ID = "default";
 const SESSION_ID = "session-1";
@@ -80,7 +89,7 @@ async function createHarness(
   options: { publishArtifacts?: boolean; actor?: ExternalSourceRequestActor } = {},
 ): Promise<Harness> {
   const actor = options.actor ?? ACTOR;
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   const asyncStorage = createSqliteAsyncStorage(storage);
   cleanups.push(() => storage.close());
   const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-hx407-attachments-"));

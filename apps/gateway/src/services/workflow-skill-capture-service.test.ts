@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage, sealChatTurnCapabilityProfile, Storage } from "@goatcitadel/storage";
 import { WorkflowSkillCaptureService } from "./workflow-skill-capture-service.js";
 import { CapabilitySystemService } from "./capability-system-service.js";
@@ -16,6 +16,15 @@ import { SessionControlRuntimeOwner } from "./session-control-runtime-owner.js";
 import { SessionControlService } from "./session-control-service.js";
 import { persistPreparedChatCapabilityAdmission } from "./chat-durable-run-service.js";
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const actor = { actorId: "capture-operator", authActorSource: "loopback" as const };
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -39,8 +48,7 @@ afterEach(async () => {
 });
 async function harness() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-workflow-capture-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

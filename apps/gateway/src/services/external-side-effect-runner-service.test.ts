@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createSqliteAsyncStorage,
   ExternalSideEffectBoundaryClaimLostError,
@@ -19,6 +19,15 @@ import {
   runIdempotentExternalSideEffect,
   runReplaySafeExternalSideEffectWorker,
 } from "./external-side-effect-runner-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const realStorageTempRoots: string[] = [];
 
@@ -712,9 +721,14 @@ describe("external-side-effect-runner-service", () => {
         outcome: "claimed" as const,
         claimKind: "new" as const,
         record: {
-          method: "POST", routePath: "external", idempotencyKey: "connector-receipt-key", actorScope: "conn-1",
-          payloadHash: "hash", status: "pending" as const,
-          createdAt: "2026-05-31T00:00:00.000Z", updatedAt: "2026-05-31T00:00:00.000Z",
+          method: "POST",
+          routePath: "external",
+          idempotencyKey: "connector-receipt-key",
+          actorScope: "conn-1",
+          payloadHash: "hash",
+          status: "pending" as const,
+          createdAt: "2026-05-31T00:00:00.000Z",
+          updatedAt: "2026-05-31T00:00:00.000Z",
         },
       })),
       markCompleted: vi.fn(),
@@ -722,13 +736,20 @@ describe("external-side-effect-runner-service", () => {
     };
 
     const result = await runIdempotentExternalSideEffect({
-      mutationStore, sideEffectRunStore, boundary: "durable_connector_delivery", connectionId: "conn-1",
-      actionId: "channel.send", idempotencyKey: "connector-receipt-key", checkedAt: "2026-05-31T00:00:00.000Z",
-      payload: { target: "chat-1" }, label: "Connector receipt",
+      mutationStore,
+      sideEffectRunStore,
+      boundary: "durable_connector_delivery",
+      connectionId: "conn-1",
+      actionId: "channel.send",
+      idempotencyKey: "connector-receipt-key",
+      checkedAt: "2026-05-31T00:00:00.000Z",
+      payload: { target: "chat-1" },
+      label: "Connector receipt",
       execute: async (claim) => {
         await claim.markExternalCallStarted();
         return {
-          capabilityId: "comms.send", dispatchKind: "integration_channel_send",
+          capabilityId: "comms.send",
+          dispatchKind: "integration_channel_send",
           result: { providerMessageId, privateProviderBody: "do-not-store-private-body", token: "do-not-store-token" },
         };
       },
@@ -1009,8 +1030,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-legacy-completed-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1249,8 +1269,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-boundary-rollback-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1306,8 +1325,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-preflight-mismatch-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1404,8 +1422,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-legacy-preflight-mismatch-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1477,8 +1494,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-completed-reconcile-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1659,8 +1675,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-completed-winner-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -1743,8 +1758,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-active-failure-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -2155,8 +2169,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-clock-skew-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -2224,8 +2237,7 @@ describe("external-side-effect-runner-service", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-lease-less-clock-skew-"));
     realStorageTempRoots.push(root);
     const storage = createSqliteAsyncStorage(
-      new Storage({
-        dbPath: ":memory:",
+      storages.open({
         transcriptsDir: path.join(root, "transcripts"),
         auditDir: path.join(root, "audit"),
       }),
@@ -2633,8 +2645,7 @@ describe("external-side-effect-runner-service", () => {
       const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-extfx-dispatch-fence-"));
       realStorageTempRoots.push(root);
       return createSqliteAsyncStorage(
-        new Storage({
-          dbPath: ":memory:",
+        storages.open({
           transcriptsDir: path.join(root, "transcripts"),
           auditDir: path.join(root, "audit"),
         }),

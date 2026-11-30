@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   NotFoundError,
   type A2AOutboundSendResponse,
@@ -11,7 +11,7 @@ import {
   type ApprovalRequest,
   type IntegrationConnection,
 } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   buildCitadelWardApprovalPayload,
   CITADEL_WARD_A2A_OUTBOUND_APPROVAL_KIND,
@@ -36,6 +36,15 @@ import {
   type CitadelWardApprovalEffectExecutors,
 } from "./citadel-ward-approval-effect-service.js";
 import type { IntegrationActionHost } from "./integration-action-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const ACTIVEPIECES_WARD_ACTION = "integration.automation.activepieces.trigger_webhook";
 const CONNECTION_ID = "11111111-1111-1111-1111-111111111111";
@@ -176,8 +185,7 @@ function createRealIntegrationHost(
   citadelByWorkspace: Record<string, string> = { "ws-guarded": "citadel-guarded" },
 ) {
   const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-ward-effect-"));
-  const raw = new Storage({
-    dbPath: ":memory:",
+  const raw = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

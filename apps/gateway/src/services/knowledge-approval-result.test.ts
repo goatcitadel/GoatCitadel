@@ -1,12 +1,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
-import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createLocalAsyncStorage } from "@goatcitadel/storage";
 import { ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import type { KnowledgeApprovalResultQuery, ToolInvokeRequest, ToolPolicyConfig } from "@goatcitadel/contracts";
 import { readKnowledgeApprovalResult } from "./knowledge-approval-result.js";
 import { KnowledgeFacadeService } from "./memory-facade-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups
@@ -16,8 +25,7 @@ afterEach(() => {
 });
 function fixture(kind: "dm" | "group" = "dm") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "knowledge-result-test-"));
-  const sync = new Storage({
-    dbPath: ":memory:",
+  const sync = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

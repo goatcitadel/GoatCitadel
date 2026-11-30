@@ -1,13 +1,22 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import type { McpServerRecord } from "@goatcitadel/contracts";
 import { McpServerStore } from "./mcp-server-store.js";
 import { composeMcpAdministration } from "./gateway-route-composition-tools.js";
 import { connectMcpServer, disconnectMcpServer } from "./mcp-server-admin-service.js";
 import { McpStaticEnvironmentService, assertMcpStaticEnvironmentCurrent } from "./mcp-static-environment-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const opened: AsyncStorage[] = [];
 const roots: string[] = [];
@@ -23,8 +32,7 @@ async function fixture(empty = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-connection-review-"));
   roots.push(root);
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

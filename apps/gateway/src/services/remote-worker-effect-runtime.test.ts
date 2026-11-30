@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   mcpRequesterScopeHashMaterial,
   mcpStaticToolScopeHashMaterial,
@@ -14,7 +14,6 @@ import {
 } from "@goatcitadel/contracts";
 import { ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import {
-  Storage,
   createSqliteAsyncStorage,
   sealChatTurnCapabilityProfile,
   type RemoteWorkerInferenceRequestRecord,
@@ -47,6 +46,15 @@ import {
   buildToolRuntimeOwnerBinding,
 } from "./tool-runtime-interposition.js";
 import { GatewayService } from "./gateway-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -89,8 +97,7 @@ async function fixture(
       )[0]
     : undefined;
   const root = await mkdtemp(join(tmpdir(), "goat-worker-effect-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: join(root, "transcripts"),
     auditDir: join(root, "audit"),
   });

@@ -1,19 +1,28 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ExternalSideEffectReplayWorkflowPayload,
   ExternalSideEffectRunRecord,
   IntegrationConnection,
 } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { buildGatewayExternalSideEffectReplayJob } from "./external-side-effect-replay-job-service.js";
 import { createExternalSideEffectReplayRecords } from "./external-side-effect-replay-record.js";
 import { runReplaySafeExternalSideEffectWorker } from "./external-side-effect-runner-service.js";
 import { invokeIntegrationConnectionAction, type IntegrationActionHost } from "./integration-action-service.js";
 import { deriveLocalBridgeIdempotencyKey } from "./integration-writeback-run-inputs.js";
 import type { MutationIdempotencyStore } from "./mutation-idempotency-store.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 /**
  * End-to-end replay proofs for the WS8 allowlist: the LIVE invocation path produces the
@@ -106,8 +115,7 @@ async function createHarness(
   options: { failFirstDispatch?: boolean } = {},
 ) {
   const root = mkdtempSync(path.join(os.tmpdir(), "goatcitadel-replay-writeback-"));
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

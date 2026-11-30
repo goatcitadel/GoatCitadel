@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, beforeAll } from "vitest";
 import {
   MESH_CAPABILITY_EFFECT_DIFF_SCHEMA_VERSION,
   MESH_CAPABILITY_PERMISSION_DIFF_SCHEMA_VERSION,
@@ -22,6 +22,15 @@ import {
   type MeshCapabilityAuthenticatedNodeIdentity,
   type MeshCapabilityManifestEntrySubmission,
 } from "./mesh-capability-publication-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const migratedStorages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => migratedStorages.cleanup());
 
 const storages: Storage[] = [];
 
@@ -32,7 +41,7 @@ afterEach(() => {
 });
 
 function createStorage(): Storage {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = migratedStorages.open({ transcriptsDir: ".", auditDir: "." });
   storages.push(storage);
   return storage;
 }

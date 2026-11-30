@@ -1,15 +1,24 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { McpServerRecord } from "@goatcitadel/contracts";
-import { Storage, createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { McpServerStore } from "./mcp-server-store.js";
 import { McpStaticEnvironmentService, type McpConnectionFence } from "./mcp-static-environment-service.js";
 import { McpOAuthTokenService } from "./mcp-oauth-token-service.js";
 import { GatewayMcpOAuthService } from "./gateway-mcp-oauth-service.js";
 import { composeMcpAdministration } from "./gateway-route-composition-tools.js";
 import { startMcpOAuth, completeMcpOAuth } from "./mcp-server-admin-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const opened: AsyncStorage[] = [];
 const roots: string[] = [];
@@ -25,8 +34,7 @@ async function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "gc-reviewed-oauth-"));
   roots.push(root);
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

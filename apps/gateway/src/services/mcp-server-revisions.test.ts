@@ -3,17 +3,21 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Pool } from "pg";
-import { expect, it } from "vitest";
-import {
-  createSqliteAsyncStorage,
-  createPostgresRemoteStorage,
-  Storage,
-  type AsyncStorage,
-} from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it } from "vitest";
+import { createSqliteAsyncStorage, createPostgresRemoteStorage, type AsyncStorage } from "@goatcitadel/storage";
 import type { McpServerRecord, McpToolRecord } from "@goatcitadel/contracts";
 import { McpServerStore } from "./mcp-server-store.js";
 import { normalizeMcpPolicy } from "./mcp-server-policy.js";
 import { mcpServerRevision } from "./mcp-server-revision.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const KEY = "mcp_servers_v1";
 const own = (storage: AsyncStorage) =>
@@ -216,8 +220,7 @@ async function verify(storage: AsyncStorage, other: AsyncStorage) {
 it("enforces MCP review, credential, acknowledgement and connection boundaries on SQLite", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "gc-mcp-review-sqlite-"));
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     }),

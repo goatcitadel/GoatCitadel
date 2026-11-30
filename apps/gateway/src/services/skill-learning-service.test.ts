@@ -13,7 +13,7 @@ import {
   type GatewayEventInput,
 } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, sealChatTurnCapabilityProfile, Storage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { persistInitialChatTurnTrace, persistPreparedChatCapabilityAdmission } from "./chat-durable-run-service.js";
 import { prepareAgentChatTurn, type ChatTurnPrepHost, type PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
@@ -21,6 +21,15 @@ import { SessionControlRuntimeOwner } from "./session-control-runtime-owner.js";
 import { SessionControlService } from "./session-control-service.js";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
 import { SkillLearningService, type SkillLearningActor } from "./skill-learning-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const ACTOR: SkillLearningActor = { actorId: "operator-hx401", authActorSource: "loopback" };
 const CLEAN_CORRECTION = "Release review: Always run the focused test suite before publishing changes.";
@@ -1338,8 +1347,7 @@ async function createHarness(options: { createCandidateRoot?: boolean } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-hx401-learning-"));
   await fs.mkdir(path.join(root, "data"), { recursive: true });
   if (options.createCandidateRoot !== false) await fs.mkdir(path.join(root, "data", "candidates"), { recursive: true });
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

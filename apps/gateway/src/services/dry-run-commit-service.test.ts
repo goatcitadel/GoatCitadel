@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   approveDryRun,
   commitDryRun,
@@ -11,6 +11,15 @@ import {
   wardRequiresDryRun,
 } from "./dry-run-commit-service.js";
 import { runIdempotentExternalSideEffect } from "./external-side-effect-runner-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const PLANNED: DryRunPlannedAction = {
   route: "integration.action.invoke",
@@ -303,7 +312,7 @@ describe("dry-run-commit-service", () => {
 
   describe("durable storage ledger", () => {
     it("runs preview → refuse-unapproved → approve → commit against the sqlite-backed store", async () => {
-      const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+      const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
       try {
         const asyncDryRunCommits = createSqliteAsyncStorage(storage).dryRunCommits;
         const record = await createDryRunPreview(asyncDryRunCommits, {

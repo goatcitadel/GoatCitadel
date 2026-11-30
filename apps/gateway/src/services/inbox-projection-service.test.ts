@@ -1,6 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { InboxProjectionService, type InboxProjectionDependencies } from "./inbox-projection-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function dependencies(): InboxProjectionDependencies {
   return {
@@ -553,7 +562,7 @@ describe("Gateway inbox projection", () => {
   });
 
   it("finds workspace failures even when more than a full global sample belongs to another workspace", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const deps = dependencies();
       vi.mocked(deps.durable.listRunHistory).mockImplementation(async (query) =>
@@ -1216,7 +1225,7 @@ describe("Gateway inbox projection", () => {
   });
 
   it("requires persisted delegation lineage even when a watcher claims the Chat delegation source", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const recent = new Date(Date.now() - 60_000).toISOString();
       for (const sessionId of ["parent-session", "child-session", "orphan-session"]) {
@@ -1300,7 +1309,7 @@ describe("Gateway inbox projection", () => {
   });
 
   it("lists one install-wide skill approval in every workspace's Inbox and keeps linked ones scoped", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const linked = (workspaceId: string) =>
         storage.approvals.create({

@@ -24,6 +24,15 @@ import {
 import { CODE_MODE_OFF_TOOL_ERROR, CODE_MODE_UNSUPPORTED_TOOL_ERROR } from "./code-mode-request-tool.js";
 import { resolveCurrentCodeModeSandboxMetadata } from "./code-mode-sandbox-runner.js";
 import { readToolDomainExecutionFailure } from "./tool-domain-result-truth.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 // Each case spawns a real Code Mode child process; a contended Windows host needs headroom.
 const RUN_TIMEOUT_MS = 60_000;
@@ -52,8 +61,7 @@ let shared: { storage: Storage; asyncStorage: ReturnType<typeof createSqliteAsyn
 function sharedStorage() {
   if (!shared) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-code-mode-request-db-"));
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: path.join(dir, "transcripts"),
       auditDir: path.join(dir, "audit"),
     });
@@ -1189,8 +1197,7 @@ function createFixture(saved?: { records: SavedApprovalRows; sessionId: string }
 }
 
 function restoreFixtureDatabase(root: string, records: SavedApprovalRows, sessionId: string) {
-  const storage = new Storage({
-    dbPath: ":memory:",
+  const storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

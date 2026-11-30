@@ -1,13 +1,22 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatCompletionResponse, ChatTurnTraceRecord, RealtimeEvent } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { issueChatProviderFallbackAuthorization } from "./chat-provider-fallback-authority.js";
 import { markChatTurnCancelled, type ChatTurnCancellationDeps } from "./chat-turn-cancellation.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import type { LlmDispatchGuard } from "./llm-dispatch-guard.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const fixtures: Array<{ storage: AsyncStorage; directory: string }> = [];
 afterEach(async () => {
@@ -21,8 +30,7 @@ afterEach(async () => {
 async function createFixture(): Promise<{ storage: AsyncStorage }> {
   const directory = await mkdtemp(path.join(os.tmpdir(), "goat-cancel-routing-"));
   const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     }),

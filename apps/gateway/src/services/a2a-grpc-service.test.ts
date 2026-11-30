@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import * as grpc from "@grpc/grpc-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   A2AJsonRpcResponse,
   A2AOutboundPeerConfig,
@@ -14,6 +14,15 @@ import { startA2AGrpcServer, type A2AGrpcServerHandle } from "./a2a-grpc-server.
 import { A2AJsonRpcServiceError } from "./a2a-json-rpc-error.js";
 import { A2ARouteService } from "./a2a-route-service.js";
 import { SharedHostLifecycleService } from "./shared-host-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("A2A gRPC transport", () => {
   let storage: Storage | undefined;
@@ -543,8 +552,7 @@ describe("A2A gRPC transport", () => {
       peerScopes?: string[];
     } = {},
   ) {
-    storage = new Storage({
-      dbPath: ":memory:",
+    storage = storages.open({
       transcriptsDir: ".",
       auditDir: ".",
     });

@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ConnectorDiagnosticReport } from "@goatcitadel/contracts";
-import { Storage } from "@goatcitadel/storage";
 import { recordConnectorHealthRun } from "./connector-diagnostics-helpers.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("connector diagnostics persistence", () => {
   it("records the complete report through the canonical connector health schema", () => {
-    const storage = new Storage({
-      dbPath: ":memory:",
+    const storage = storages.open({
       transcriptsDir: ".",
       auditDir: ".",
     });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   MESH_CAPABILITY_PERMISSION_SCHEMA_VERSION,
@@ -20,6 +20,15 @@ import {
   MeshCapabilityPublicationService,
 } from "../services/mesh-capability-publication-service.js";
 import { meshCapabilityRoutes } from "./mesh-capabilities.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const migratedStorages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => migratedStorages.cleanup());
 
 const OPERATOR_TOKEN = "operator-token";
 const NODE_TOKEN = "join-node-a";
@@ -42,7 +51,7 @@ afterEach(async () => {
 });
 
 function createStorage(): Storage {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = migratedStorages.open({ transcriptsDir: ".", auditDir: "." });
   storages.push(storage);
   return storage;
 }
@@ -683,15 +692,20 @@ describe("mesh capability invocation routes (M3)", () => {
     // Keep failures observed while the test waits for the committed dispatch.
     // The original promise is still returned and asserted by each route test.
     let dispatchFailure: { error: unknown } | undefined;
-    void dispatchPromise.catch((error: unknown) => { dispatchFailure = { error }; });
-    const invocationId = await vi.waitFor(async () => {
-      const event = (await harness.storage.mesh.listReplicationEvents(50)).find(
-        (item) => item.eventType === "mesh_capability_invocation_dispatch",
-      );
-      if (dispatchFailure) throw dispatchFailure.error;
-      expect(event, "dispatch must commit before exercising node routes").toBeDefined();
-      return event!.payload.invocationId as string;
-    }, { timeout: 3000, interval: 10 });
+    void dispatchPromise.catch((error: unknown) => {
+      dispatchFailure = { error };
+    });
+    const invocationId = await vi.waitFor(
+      async () => {
+        const event = (await harness.storage.mesh.listReplicationEvents(50)).find(
+          (item) => item.eventType === "mesh_capability_invocation_dispatch",
+        );
+        if (dispatchFailure) throw dispatchFailure.error;
+        expect(event, "dispatch must commit before exercising node routes").toBeDefined();
+        return event!.payload.invocationId as string;
+      },
+      { timeout: 3000, interval: 10 },
+    );
     return {
       invocationId,
       args,
@@ -724,8 +738,11 @@ describe("mesh capability invocation routes (M3)", () => {
     const harness = await buildHarness();
     const { invocationId, args, generation, dispatchPromise } = await dispatchInvocation(harness);
 
-    const pending = await harness.app.inject({ method: "GET",
-      url: "/api/v1/mesh/capabilities/invocations/pending", headers: nodeHeaders() });
+    const pending = await harness.app.inject({
+      method: "GET",
+      url: "/api/v1/mesh/capabilities/invocations/pending",
+      headers: nodeHeaders(),
+    });
     expect(pending.statusCode).toBe(200);
     expect(pending.headers["cache-control"]).toBe("no-store");
     expect(pending.headers.vary).toContain("Authorization");
@@ -805,27 +822,40 @@ describe("mesh capability invocation routes (M3)", () => {
       headers: nodeHeaders(),
     });
     expect(inputAfter.statusCode).toBe(404);
-    const pendingAfter = await harness.app.inject({ method: "GET",
-      url: "/api/v1/mesh/capabilities/invocations/pending", headers: nodeHeaders() });
+    const pendingAfter = await harness.app.inject({
+      method: "GET",
+      url: "/api/v1/mesh/capabilities/invocations/pending",
+      headers: nodeHeaders(),
+    });
     expect(pendingAfter.json()).toEqual({ items: [] });
   });
 
-  it.each(["token", "none"] as const)("requires node admission for pending delivery with Gateway auth %s", async (authMode) => {
-    const harness = await buildHarness(authMode);
-    const url = "/api/v1/mesh/capabilities/invocations/pending";
-    expect((await harness.app.inject({ method: "GET", url })).statusCode).toBe(401);
-    expect((await harness.app.inject({ method: "GET", url,
-      headers: { authorization: `Bearer ${OPERATOR_TOKEN}` } })).statusCode).toBe(403);
-    const wrongCertificate = await harness.app.inject({ method: "GET", url,
-      headers: { ...nodeHeaders(), [MESH_NODE_TLS_FINGERPRINT_HEADER]: "changed" } });
-    expect(wrongCertificate.statusCode).toBe(403);
-    for (const query of ["workspaceId=other", "nodeId=node-b", "cursor=anything", "limit=999999"]) {
-      expect((await harness.app.inject({ method: "GET", url: `${url}?${query}`, headers: nodeHeaders() })).statusCode).toBe(400);
-    }
-    const current = await harness.app.inject({ method: "GET", url, headers: nodeHeaders() });
-    expect(current.statusCode).toBe(200);
-    expect(current.json()).toEqual({ items: [] });
-  });
+  it.each(["token", "none"] as const)(
+    "requires node admission for pending delivery with Gateway auth %s",
+    async (authMode) => {
+      const harness = await buildHarness(authMode);
+      const url = "/api/v1/mesh/capabilities/invocations/pending";
+      expect((await harness.app.inject({ method: "GET", url })).statusCode).toBe(401);
+      expect(
+        (await harness.app.inject({ method: "GET", url, headers: { authorization: `Bearer ${OPERATOR_TOKEN}` } }))
+          .statusCode,
+      ).toBe(403);
+      const wrongCertificate = await harness.app.inject({
+        method: "GET",
+        url,
+        headers: { ...nodeHeaders(), [MESH_NODE_TLS_FINGERPRINT_HEADER]: "changed" },
+      });
+      expect(wrongCertificate.statusCode).toBe(403);
+      for (const query of ["workspaceId=other", "nodeId=node-b", "cursor=anything", "limit=999999"]) {
+        expect(
+          (await harness.app.inject({ method: "GET", url: `${url}?${query}`, headers: nodeHeaders() })).statusCode,
+        ).toBe(400);
+      }
+      const current = await harness.app.inject({ method: "GET", url, headers: nodeHeaders() });
+      expect(current.statusCode).toBe(200);
+      expect(current.json()).toEqual({ items: [] });
+    },
+  );
 
   it("rejects operator credentials, foreign nodes, anonymous callers, and malformed bodies", async () => {
     const harness = await buildHarness();

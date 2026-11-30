@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import type { ApprovalEffectRecord } from "@goatcitadel/contracts";
 import { hasApprovedToolCompletionEvidence } from "./approved-tool-boundary-evidence.js";
@@ -7,6 +7,15 @@ import {
   type ApprovalEffectsServiceDeps,
   type ApprovalEffectsServiceContext,
 } from "./approval-resolution-effects-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const resources: Storage[] = [];
 afterEach(() => {
@@ -14,7 +23,7 @@ afterEach(() => {
   for (const storage of resources.splice(0)) storage.close();
 });
 function harness() {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   resources.push(storage);
   const asyncStorage = createSqliteAsyncStorage(storage);
   const approvalId = "approved-document",

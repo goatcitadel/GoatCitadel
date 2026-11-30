@@ -2,12 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConflictError } from "@goatcitadel/contracts";
 import { Storage } from "@goatcitadel/storage";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { BuiltinPromptPackPostCommitError } from "../services/prompt-pack/builtin-import-errors.js";
 import { promptPackRoutes } from "./prompt-packs.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const payload = { expectedDefinitionRevision: "a".repeat(64) };
 const url = "/api/v1/prompt-packs/builtins/security-red-team-v6/import-if-absent";
@@ -44,8 +53,7 @@ async function setup(idempotency = false) {
   app.decorate("services", { promptPacks: { importBuiltinPromptPack: owner } } as never);
   if (idempotency) {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-builtin-route-"));
-    storage = new Storage({
-      dbPath: ":memory:",
+    storage = storages.open({
       transcriptsDir: path.join(root, "transcripts"),
       auditDir: path.join(root, "audit"),
     });

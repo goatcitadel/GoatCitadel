@@ -17,6 +17,15 @@ import { authPlugin } from "../plugins/auth.js";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { registerIntegrationControlRoutes } from "./integrations-control-routes.js";
 import { installRouteAccessTracking } from "./route-access.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../services/migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let root: string,
   storage: Storage,
@@ -24,8 +33,7 @@ let root: string,
 const apps: FastifyInstance[] = [];
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-integration-review-routes-"));
-  storage = new Storage({
-    dbPath: ":memory:",
+  storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

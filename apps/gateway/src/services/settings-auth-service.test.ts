@@ -75,6 +75,15 @@ import {
   projectProviderRuntimePublicValue,
   projectSettingsPublicValue,
 } from "./provider-settings-public-projection.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 interface AuthHarness {
   deps: SettingsAuthRuntimeDependencies;
@@ -268,8 +277,7 @@ function buildAuthHarness(options: { storage?: Storage; rootDir?: string } = {})
   mkdirSync(rootDir, { recursive: true });
   const storage =
     options.storage ??
-    new Storage({
-      dbPath: ":memory:",
+    storages.open({
       transcriptsDir: join(rootDir, "transcripts"),
       auditDir: join(rootDir, "audit"),
     });

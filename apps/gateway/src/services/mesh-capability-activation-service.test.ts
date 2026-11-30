@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ConflictError,
   MESH_CAPABILITY_ACTIVATION_APPROVAL_KIND,
@@ -10,7 +10,6 @@ import {
 } from "@goatcitadel/contracts";
 import {
   createSqliteAsyncStorage,
-  Storage,
   buildMeshCapabilityActivationDiffs,
   computeMeshCapabilityDescriptorSha256,
   type AsyncStorage,
@@ -28,6 +27,15 @@ import {
   type MeshCapabilityAuthenticatedNodeIdentity,
 } from "./mesh-capability-publication-service.js";
 import type { ServiceContext } from "./service-context.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const migratedStorages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => migratedStorages.cleanup());
 
 const storages: AsyncStorage[] = [];
 
@@ -42,7 +50,7 @@ async function createHarness(): Promise<{
   service: MeshCapabilityActivationService;
   identity: MeshCapabilityAuthenticatedNodeIdentity;
 }> {
-  const storage = createSqliteAsyncStorage(new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." }));
+  const storage = createSqliteAsyncStorage(migratedStorages.open({ transcriptsDir: ".", auditDir: "." }));
   storages.push(storage);
   await admitNode(storage, { nodeId: "node-a", token: "join-node-a" });
   const publication = new MeshCapabilityPublicationService({ storage });

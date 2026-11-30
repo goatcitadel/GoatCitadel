@@ -12,14 +12,22 @@ import {
   createRuntimeRepairReadPort,
 } from "./runtime-repair-composition.js";
 import { RuntimeRepairSweepService } from "./runtime-repair-sweep-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterAll(() => storages.cleanup());
 
 let root: string;
 let storage: Storage;
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-runtime-repair-"));
-  storage = new Storage({
-    dbPath: ":memory:",
+  storage = storages.open({
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   });

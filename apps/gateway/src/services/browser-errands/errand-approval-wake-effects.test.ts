@@ -1,10 +1,19 @@
 import type { ApprovalRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ApprovalEffectsService } from "../approval-resolution-effects-service.js";
 import { ApprovalWaitRunService } from "../approval-wait-run-service.js";
 import type { ServiceContext } from "../service-context.js";
 import { ERRAND_APPROVAL_KIND, ERRAND_TOOL_NAME } from "./errand-approval-gate.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "../migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 /**
  * An errand approval is answered while its Chat turn is still running the errand tool; the gate polls the approval
@@ -72,7 +81,7 @@ function seedRunningErrandTurn(storage: Storage, kind: string): ApprovalRequest 
 }
 
 async function enqueuedKinds(kind: string): Promise<string[]> {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   try {
     const approval = seedRunningErrandTurn(storage, kind);
     const service = new ApprovalEffectsService(
@@ -138,7 +147,7 @@ describe("errand approval resolution effects", () => {
   });
 
   it("reserves, materializes and creates no approval wait run for an errand approval", async () => {
-    const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {
       const asyncStorage = createSqliteAsyncStorage(storage);
       const approval = storage.approvals.create({

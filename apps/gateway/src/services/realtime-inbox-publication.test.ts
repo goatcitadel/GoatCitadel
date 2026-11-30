@@ -1,8 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RealtimeEvent } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { RealtimeEventService, IDEMPOTENT_REALTIME_ENVELOPE_KEY } from "./realtime-event-service.js";
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const stores: Storage[] = [];
 afterEach(() => {
@@ -11,7 +20,7 @@ afterEach(() => {
 });
 
 function harness() {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: ".", auditDir: "." });
+  const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
   stores.push(storage);
   const asyncStorage = createSqliteAsyncStorage(storage);
   const originalAppend = asyncStorage.realtimeEvents.appendIdempotent.bind(asyncStorage.realtimeEvents);
@@ -21,14 +30,18 @@ function harness() {
       return property === "appendIdempotent" ? appendIdempotent : Reflect.get(target, property);
     },
   });
-  const service = new RealtimeEventService({ storage: { realtimeEvents, realtimeStreamLeases: asyncStorage.realtimeStreamLeases }, getGatewayNodeId: () => "test" });
+  const service = new RealtimeEventService({
+    storage: { realtimeEvents, realtimeStreamLeases: asyncStorage.realtimeStreamLeases },
+    getGatewayNodeId: () => "test",
+  });
   const delivered: RealtimeEvent[] = [];
   service.subscribeRealtime((event) => delivered.push(event));
   return { storage, asyncStorage, service, delivered, originalAppend, appendIdempotent };
 }
 
 const options = {
-  eventClass: "domain_fact" as const, eventAuthority: "retained_stream" as const,
+  eventClass: "domain_fact" as const,
+  eventAuthority: "retained_stream" as const,
   links: { approvalId: "approval-a", workspaceId: "workspace-a" },
 };
 const payload = {
@@ -47,9 +60,14 @@ describe("retained Inbox invalidation publication", () => {
     const [owner, invalidation] = storage.realtimeEvents.listAfterSequence(0, 10);
     expect(owner).toEqual(original);
     expect(invalidation).toMatchObject({
-      eventId: `inbox.changed:${original.eventId}`, source: "operator_inbox", eventType: "inbox.changed",
-      eventClass: "operational_signal", eventAuthority: "retained_stream", links: { workspaceId: "workspace-a" },
-      timestamp: original.timestamp, payload: { sourceEventId: original.eventId, family: "approvals", scope: "workspace" },
+      eventId: `inbox.changed:${original.eventId}`,
+      source: "operator_inbox",
+      eventType: "inbox.changed",
+      eventClass: "operational_signal",
+      eventAuthority: "retained_stream",
+      links: { workspaceId: "workspace-a" },
+      timestamp: original.timestamp,
+      payload: { sourceEventId: original.eventId, family: "approvals", scope: "workspace" },
     });
     expect(invalidation!.sequence).toBeGreaterThan(original.sequence);
     expect(Object.keys(invalidation!.payload).sort()).toEqual(["deliveryId", "family", "scope", "sourceEventId"]);
@@ -58,7 +76,9 @@ describe("retained Inbox invalidation publication", () => {
   it("does not append or emit a derivative until the source append completes", async () => {
     const { service, originalAppend, appendIdempotent, delivered } = harness();
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const calls: string[] = [];
     appendIdempotent.mockImplementation(async (...args) => {
       calls.push(args[0]);
@@ -78,7 +98,9 @@ describe("retained Inbox invalidation publication", () => {
   it("does not emit either event when original persistence fails", async () => {
     const { service, appendIdempotent, delivered, storage } = harness();
     const append = appendIdempotent.mockRejectedValue(new Error("source failed"));
-    await expect(service.publishRealtime("approval_created", "approvals", payload, options)).rejects.toThrow("source failed");
+    await expect(service.publishRealtime("approval_created", "approvals", payload, options)).rejects.toThrow(
+      "source failed",
+    );
     expect(append).toHaveBeenCalledOnce();
     expect(delivered).toEqual([]);
     expect(storage.realtimeEvents.list(10)).toEqual([]);
@@ -116,20 +138,18 @@ describe("retained Inbox invalidation publication", () => {
     expect(original.eventId).toBe("approval-a:created");
     expect(storage.realtimeEvents.listAfterSequence(0, 10)).toEqual([original]);
     expect(delivered).toEqual([original]);
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      "[goatcitadel] Inbox invalidation failed after retained owner event",
-      { eventId: original.eventId },
-    );
+    expect(warn).toHaveBeenCalledExactlyOnceWith("[goatcitadel] Inbox invalidation failed after retained owner event", {
+      eventId: original.eventId,
+    });
 
     failDerivative = false;
     await expect(service.publishRealtime("approval_created", "approvals", payload, options)).resolves.toEqual(original);
     await expect(service.publishRealtime("approval_created", "approvals", payload, options)).resolves.toEqual(original);
     expect(storage.realtimeEvents.listAfterSequence(0, 10).map((event) => event.eventId)).toEqual([
-      original.eventId, `inbox.changed:${original.eventId}`,
+      original.eventId,
+      `inbox.changed:${original.eventId}`,
     ]);
-    expect(delivered.map((event) => event.eventId)).toEqual([
-      original.eventId, `inbox.changed:${original.eventId}`,
-    ]);
+    expect(delivered.map((event) => event.eventId)).toEqual([original.eventId, `inbox.changed:${original.eventId}`]);
     expect(warn).toHaveBeenCalledOnce();
   });
 
@@ -143,10 +163,15 @@ describe("retained Inbox invalidation publication", () => {
     expect(storage.realtimeEvents.listAfterSequence(0, 10)).toEqual(before);
     expect(delivered).toHaveLength(listenerCount);
     const invalidation = before[1]!;
-    await service.publishRealtime(invalidation.eventType, invalidation.source, {
-      ...invalidation.payload,
-      [IDEMPOTENT_REALTIME_ENVELOPE_KEY]: { deliveryId: invalidation.eventId, occurredAt: invalidation.timestamp },
-    }, { eventClass: invalidation.eventClass, eventAuthority: invalidation.eventAuthority, links: invalidation.links });
+    await service.publishRealtime(
+      invalidation.eventType,
+      invalidation.source,
+      {
+        ...invalidation.payload,
+        [IDEMPOTENT_REALTIME_ENVELOPE_KEY]: { deliveryId: invalidation.eventId, occurredAt: invalidation.timestamp },
+      },
+      { eventClass: invalidation.eventClass, eventAuthority: invalidation.eventAuthority, links: invalidation.links },
+    );
     expect(storage.realtimeEvents.listAfterSequence(0, 10)).toEqual(before);
     expect(delivered).toHaveLength(listenerCount);
   });
@@ -154,7 +179,9 @@ describe("retained Inbox invalidation publication", () => {
   it("isolates throwing subscribers without exposing the derivative to the approval-token channel", async () => {
     const { service, delivered } = harness();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    service.subscribeRealtime(() => { throw new Error("broken subscriber"); });
+    service.subscribeRealtime(() => {
+      throw new Error("broken subscriber");
+    });
     const tokenListener = vi.fn();
     service.subscribeRealtime(tokenListener, { includeApprovalActionTokens: true });
     await service.publishRealtime("approval_created", "approvals", { ...payload, token: "synthetic-secret" }, options);
@@ -165,16 +192,26 @@ describe("retained Inbox invalidation publication", () => {
 
   it("observes the canonical task/deliverable before its live Inbox signal", async () => {
     const { service, storage, asyncStorage, delivered } = harness();
-    const owner = new TaskLifecycleService({ storage: asyncStorage, publishRealtime: service.publishRealtime.bind(service) });
+    const owner = new TaskLifecycleService({
+      storage: asyncStorage,
+      publishRealtime: service.publishRealtime.bind(service),
+    });
     const task = await owner.createTask({ workspaceId: "default", title: "Inbox committed deliverable" });
     const observations: number[] = [];
     service.subscribeRealtime((event) => {
-      if (event.eventType === "inbox.changed") observations.push(storage.taskDeliverables.listByTask(task.taskId, 10).length);
+      if (event.eventType === "inbox.changed")
+        observations.push(storage.taskDeliverables.listByTask(task.taskId, 10).length);
     });
-    const deliverable = await owner.appendTaskDeliverable(task.taskId, { title: "Ready", deliverableType: "file", path: "report.txt" });
+    const deliverable = await owner.appendTaskDeliverable(task.taskId, {
+      title: "Ready",
+      deliverableType: "file",
+      path: "report.txt",
+    });
     expect(observations).toEqual([1]);
     expect(storage.taskDeliverables.listByTask(task.taskId, 10)[0]?.deliverableId).toBe(deliverable.deliverableId);
     const source = delivered.find((event) => event.eventType === "deliverable_added")!;
-    expect(delivered.find((event) => event.eventId === `inbox.changed:${source.eventId}`)?.links?.workspaceId).toBe("default");
+    expect(delivered.find((event) => event.eventId === `inbox.changed:${source.eventId}`)?.links?.workspaceId).toBe(
+      "default",
+    );
   });
 });

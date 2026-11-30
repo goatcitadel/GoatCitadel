@@ -4,12 +4,21 @@ import {
   type RemoteWorkerMeshNodeAuthorityFence,
 } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MESH_NODE_TLS_FINGERPRINT_HEADER,
   MeshCapabilityPublicationService,
   type MeshCapabilityRemoteWorkerAuthorityPort,
 } from "./mesh-capability-publication-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const CERTIFICATE = "c".repeat(64);
 const fence: RemoteWorkerMeshNodeAuthorityFence = {
@@ -36,7 +45,7 @@ afterEach(() => {
 });
 
 function service(remoteWorkerAuthority: MeshCapabilityRemoteWorkerAuthorityPort): MeshCapabilityPublicationService {
-  storage = new Storage({ dbPath: ":memory:" });
+  storage = storages.open();
   return new MeshCapabilityPublicationService({ storage: createSqliteAsyncStorage(storage), remoteWorkerAuthority });
 }
 

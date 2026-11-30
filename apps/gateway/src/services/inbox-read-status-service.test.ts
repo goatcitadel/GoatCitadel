@@ -1,7 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { InboxReadStatusService, versionInboxUpdates } from "./inbox-read-status-service.js";
 import type { OperatorInboxResponse } from "@goatcitadel/contracts";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 const projection = () =>
   ({
     workspaceId: "a",
@@ -21,7 +30,7 @@ describe("Inbox read owner", () => {
     expect(a.items[1]?.version).toBeUndefined();
   });
   it("persists only current authorized updates and isolates actors and workspaces through actual SQLite", async () => {
-    const storage = new Storage({ dbPath: ":memory:" });
+    const storage = storages.open();
     try {
       const owner = new InboxReadStatusService(createSqliteAsyncStorage(storage).systemSettings);
       const p = versionInboxUpdates(projection());
@@ -44,7 +53,7 @@ describe("Inbox read owner", () => {
 });
 
 it("bounds retained receipts, prunes after fourteen days, and does not claim failed persistence", async () => {
-  const storage = new Storage({ dbPath: ":memory:" });
+  const storage = storages.open();
   try {
     const asyncSettings = createSqliteAsyncStorage(storage).systemSettings;
     const owner = new InboxReadStatusService(asyncSettings);

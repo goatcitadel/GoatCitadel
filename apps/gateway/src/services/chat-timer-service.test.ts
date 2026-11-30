@@ -1,7 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import { HEARTBEAT_PERMISSION_PROFILE_ID, type NotificationDispatchResult } from "@goatcitadel/contracts";
 import { ChatTimerService } from "./chat-timer-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 const openStorage: Storage[] = [];
 
@@ -10,7 +19,7 @@ afterEach(() => {
 });
 
 function harness(ownerId = "worker-a", dispatch = vi.fn(async () => dispatchResult())) {
-  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const storage = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   openStorage.push(storage);
   storage.chatSessionMeta.ensure("session-1", undefined, "workspace-1");
   storage.chatSessionMeta.ensure("session-2", undefined, "workspace-2");
