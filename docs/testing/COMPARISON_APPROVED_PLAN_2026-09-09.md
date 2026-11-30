@@ -157,6 +157,14 @@ as explicit C0 gate-reconciliation scope exceptions, replacing the November 27 c
 the first two. Every original baseline-owner limit remains unchanged; this does not
 permit future growth above these caps.
 
+Additional operator clarification, November 29: the Gateway test-speed change (#841)
+adds `migrated-database.test-support.ts`, which opens a migrated SQLite database for a
+test and closes it before deleting its temp folder. Record the dependency/host caps of
+**1/0** for that file as an explicit C0 gate-reconciliation scope exception, as for
+`personality-revisions.test-support.ts` on September 16. The file stays visible to the
+unchanged analyzer: this adds no test-file exemption, every original baseline-owner
+limit remains unchanged, and it does not permit future growth above this cap.
+
 ### 2. Simplify onboarding through the first useful response
 
 Use the existing guided setup and Change Plans to provide one continuous flow:
