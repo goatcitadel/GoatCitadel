@@ -25,8 +25,8 @@ export function removeTempDirectory(directory: string): void {
 }
 
 /**
- * Runs `open` with the storage owner's own schema template off. That template snapshots into a temp folder it deletes
- * only on process exit, which vitest's workers never reach, so each test file would leave about 8 MB behind.
+ * Runs `open` with the storage owner's own schema template off. This module already keeps the migrated snapshot, so
+ * the owner's template would only hold a second in-memory copy of the same database (about 8 MB) for the test file.
  */
 function withoutStorageTemplate<T>(open: () => T): T {
   const previous = process.env[SCHEMA_TEMPLATE_ENV];
