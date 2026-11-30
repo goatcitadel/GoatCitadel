@@ -1,60 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createDatabase, Storage, type StorageOptions } from "@goatcitadel/storage";
+import { Storage, type StorageOptions } from "@goatcitadel/storage";
+import {
+  MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS,
+  openOnMigratedFile,
+  removeTempDirectory,
+} from "./migrated-snapshot.test-support.js";
 
-const SCHEMA_TEMPLATE_ENV = "GOATCITADEL_SQLITE_SCHEMA_TEMPLATE";
-
-/**
- * The budget for `warmMigratedStorage`. The first database in a test file replays every migration twice (once for
- * the database, once for the reference shape it is checked against): about 4 s locally and more than twice that on a
- * slow CI runner under coverage, too close to the 15 s default to leave inside a test.
- */
-export const MIGRATED_STORAGE_WARMUP_TIMEOUT_MS = 60_000;
+/** The budget for `warmMigratedStorage`; see `MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS`. */
+export const MIGRATED_STORAGE_WARMUP_TIMEOUT_MS = MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS;
 
 /** `StorageOptions` without the database: the helper owns it. The transcript and audit folders default to its temp folder. */
 export type MigratedStorageOptions = Omit<StorageOptions, "dbPath" | "db" | "transcriptsDir" | "auditDir"> &
   Partial<Pick<StorageOptions, "transcriptsDir" | "auditDir">>;
-
-/** This test file's migrated database, kept in memory so no snapshot file outlives the file's tests. */
-let migratedSnapshot: Buffer | undefined;
-
-function removeTempDirectory(directory: string): void {
-  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-}
-
-/**
- * Runs `open` with the storage owner's own schema template off. That template snapshots into a temp folder it deletes
- * only on process exit, which vitest's workers never reach, so each test file would leave about 8 MB behind.
- */
-function withoutStorageTemplate<T>(open: () => T): T {
-  const previous = process.env[SCHEMA_TEMPLATE_ENV];
-  delete process.env[SCHEMA_TEMPLATE_ENV];
-  try {
-    return open();
-  } finally {
-    if (previous !== undefined) process.env[SCHEMA_TEMPLATE_ENV] = previous;
-  }
-}
-
-function readMigratedSnapshot(): Buffer {
-  if (migratedSnapshot) return migratedSnapshot;
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-test-snapshot-"));
-  try {
-    const snapshotPath = path.join(directory, "snapshot.db");
-    const database = withoutStorageTemplate(() => createDatabase({ dbPath: snapshotPath }));
-    try {
-      // Fold the WAL into the main file so the bytes read below are the whole database.
-      database.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    } finally {
-      database.close();
-    }
-    migratedSnapshot = fs.readFileSync(snapshotPath);
-    return migratedSnapshot;
-  } finally {
-    removeTempDirectory(directory);
-  }
-}
 
 /** A Storage whose `close()` also deletes its temp folder, and is safe to call more than once. */
 class TempMigratedStorage extends Storage {
@@ -95,8 +54,8 @@ export function openMigratedStorage(options: MigratedStorageOptions = {}): Stora
   const removeDirectory = () => removeTempDirectory(directory);
   try {
     const dbPath = path.join(directory, "test.db");
-    if (process.env[SCHEMA_TEMPLATE_ENV] !== "0") fs.writeFileSync(dbPath, readMigratedSnapshot(), { flag: "wx" });
-    return withoutStorageTemplate(
+    return openOnMigratedFile(
+      dbPath,
       () =>
         new TempMigratedStorage(
           {

@@ -2,70 +2,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDatabase, type DatabaseClient } from "@goatcitadel/storage";
+import {
+  MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS,
+  openOnMigratedFile,
+  removeTempDirectory,
+} from "./migrated-snapshot.test-support.js";
 
-const SCHEMA_TEMPLATE_ENV = "GOATCITADEL_SQLITE_SCHEMA_TEMPLATE";
-
-/**
- * The budget for `warmMigratedDatabase`. The first database in a test file replays every migration twice (once for
- * the database, once for the reference shape it is checked against) and snapshots the result: 4-7 s locally and more
- * than twice that on a slow CI runner under coverage, too close to the 15 s default to leave inside a test.
- */
-export const MIGRATED_DATABASE_WARMUP_TIMEOUT_MS = 60_000;
+/** The budget for `warmMigratedDatabase`; see `MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS`. */
+export const MIGRATED_DATABASE_WARMUP_TIMEOUT_MS = MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS;
 
 export interface MigratedDatabase {
   database: DatabaseClient;
   /** Closes the database and deletes its folder. Safe to call more than once. */
   close(): void;
-}
-
-/** This test file's migrated database, kept in memory so no snapshot file outlives the file's tests. */
-let migratedSnapshot: Buffer | undefined;
-
-function removeTempDirectory(directory: string): void {
-  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-}
-
-/**
- * Runs `open` with the storage owner's own schema template off. That template snapshots into a folder it deletes on
- * process exit, which vitest's workers never reach, so each test file would leave about 8 MB in the temp folder.
- */
-function withoutStorageTemplate<T>(open: () => T): T {
-  const previous = process.env[SCHEMA_TEMPLATE_ENV];
-  delete process.env[SCHEMA_TEMPLATE_ENV];
-  try {
-    return open();
-  } finally {
-    if (previous !== undefined) process.env[SCHEMA_TEMPLATE_ENV] = previous;
-  }
-}
-
-function readMigratedSnapshot(): Buffer {
-  if (migratedSnapshot) return migratedSnapshot;
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-test-snapshot-"));
-  try {
-    const snapshotPath = path.join(directory, "snapshot.db");
-    const database = withoutStorageTemplate(() => createDatabase({ dbPath: snapshotPath }));
-    try {
-      // Fold the WAL into the main file so the bytes read below are the whole database.
-      database.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    } finally {
-      database.close();
-    }
-    migratedSnapshot = fs.readFileSync(snapshotPath);
-    return migratedSnapshot;
-  } finally {
-    removeTempDirectory(directory);
-  }
-}
-
-/**
- * Writes a fresh migrated database to `dbPath`, which must not exist yet, then runs `open` on it with the storage
- * owner's own template off. `open` still runs `createDatabase`, which checks the migration ledger and the schema shape.
- * A run that turns the template off on purpose (`GOATCITADEL_SQLITE_SCHEMA_TEMPLATE=0`) gets a full migration instead.
- */
-export function openOnMigratedFile<T>(dbPath: string, open: () => T): T {
-  if (process.env[SCHEMA_TEMPLATE_ENV] !== "0") fs.writeFileSync(dbPath, readMigratedSnapshot(), { flag: "wx" });
-  return withoutStorageTemplate(open);
 }
 
 /**
