@@ -20,6 +20,13 @@ describe("withBundledDatabaseTimeoutSummary", () => {
     );
   });
 
+  it("says the upgrade backup was still running when the plugin timeout fired during it", () => {
+    const error = withBundledDatabaseTimeoutSummary(timeoutError(), open("pre_upgrade_backup", 118_000));
+    expect(readOperatorSummary(error)).toBe(
+      "GoatCitadel was still backing up your data before an upgrade when it ran out of time, and nothing was changed. Press Retry to try again. Open Logs shows how to allow more time.",
+    );
+  });
+
   it("leaves other timeouts and other errors alone", () => {
     expect(
       readOperatorSummary(withBundledDatabaseTimeoutSummary(timeoutError(), open("init_critical", 1000))),

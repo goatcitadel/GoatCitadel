@@ -48,7 +48,7 @@ function createWorld() {
     listPendingApprovals: async () => [],
     listExpiredPendingApprovals: async () => [],
     listDeadLetters: async () => [...deadLetters.values()],
-    listRecentRuns: async () => [],
+    listCrashLoopedRuns: async () => [],
   };
   const audit: RuntimeRepairAuditPort = {
     append: vi.fn(async (payload: Record<string, unknown>) => void events.push(payload)),

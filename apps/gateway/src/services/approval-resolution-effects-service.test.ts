@@ -2597,14 +2597,21 @@ describe("approval-resolution-effects-service", () => {
     }
   });
 
-  it("fails the effect when durable wake returns a failed outcome", async () => {
+  it("schedules a retry instead of failing the wake when durable wake returns a failed outcome", async () => {
     const failEffect = vi.fn(() => ({ status: "failed" as const }));
     const skipEffect = vi.fn(() => ({ status: "skipped" as const }));
     const completeEffect = vi.fn(() => ({ status: "completed" as const }));
+    const deferEffectForRetry = vi.fn(() => ({ status: "running" as const }));
     const service = new ApprovalEffectsService(
       {
         storage: {
-          approvalEffects: { failEffect, skipEffect, completeEffect, listByApproval: vi.fn(() => []) },
+          approvalEffects: {
+            failEffect,
+            skipEffect,
+            completeEffect,
+            deferEffectForRetry,
+            listByApproval: vi.fn(() => []),
+          },
           approvalWaitRuns: { markResolved: vi.fn() },
         },
         publishRealtime: vi.fn(),
@@ -2642,19 +2649,67 @@ describe("approval-resolution-effects-service", () => {
       true,
     );
 
-    expect(failEffect).toHaveBeenCalledWith(
+    expect(deferEffectForRetry).toHaveBeenCalledWith(
       "effect-1",
       expect.any(String),
       1,
       expect.objectContaining({
-        result: expect.objectContaining({
-          outcome: "failed",
-          operatorStatus: "failed",
-        }),
+        lastError: "update conflict",
+        result: expect.objectContaining({ deliveryState: "retry_scheduled", reason: "wake_failed" }),
       }),
     );
+    expect(failEffect).not.toHaveBeenCalled();
     expect(skipEffect).not.toHaveBeenCalled();
     expect(completeEffect).not.toHaveBeenCalled();
+  });
+
+  it("keeps a linked Chat wake retryable after a failed wake so the approved turn still resumes", async () => {
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
+    try {
+      const approvalId = "linked-wake-transient-failure";
+      storage.approvals.createDeterministicDetachedWithTtlDuration(
+        { approvalId, kind: "tool.invoke", riskLevel: "danger", payload: {}, preview: {} },
+        60_000,
+      );
+      storage.approvals.resolve(approvalId, { decision: "approve", resolvedBy: "operator" });
+      const effect = storage.approvalEffects.upsert({
+        approvalId,
+        effectKind: "linked_chat_turn_wake",
+        targetKind: "chat_turn",
+        targetId: "turn-transient",
+        payload: { runId: "run-transient", correlationId: approvalId },
+      });
+      const deps = createApprovalEffectDeps();
+      deps.wakeDurableRun.mockResolvedValue({
+        runId: "run-transient",
+        eventKey: "approval.resolved",
+        outcome: "failed",
+        detail: "database is locked",
+      });
+      const processor = new ApprovalEffectsService(
+        { storage: createSqliteAsyncStorage(storage), publishRealtime: vi.fn() } as unknown as ServiceContext,
+        deps,
+      ) as unknown as { workerId: string; handleLinkedChatTurnWake(effect: ApprovalEffectRecord): Promise<void> };
+      const claim = storage.approvalEffects.claimNextPendingEffect(
+        processor.workerId,
+        new Date().toISOString(),
+        new Date(Date.now() + 60_000).toISOString(),
+      )!;
+
+      await processor.handleLinkedChatTurnWake(claim);
+
+      // A deferred effect stays `running` with its lease set to the retry time; the claim query
+      // picks it up again once that lease expires. A `failed` effect is never claimed again.
+      const settled = storage.approvalEffects.get(effect.effectId);
+      expect(settled).toMatchObject({
+        status: "running",
+        lastError: "database is locked",
+        result: expect.objectContaining({ deliveryState: "retry_scheduled", reason: "wake_failed" }),
+      });
+      expect(settled.leaseExpiresAt).toBeDefined();
+    } finally {
+      storage.close();
+    }
   });
 
   it("reconciles a previously woken wait run when retry sees queued status", async () => {
@@ -8381,6 +8436,72 @@ describe("approval effect drain isolation", () => {
       "approval_effect_worker_failed",
       "approvals",
       expect.objectContaining({ error: "storage offline" }),
+    );
+  });
+
+  it.each(["approval_wait_wake", "linked_chat_turn_wake", "proactive_run_wake", "orchestration_parent_wake"] as const)(
+    "schedules a retry instead of failing a %s effect whose handler throws",
+    async (effectKind) => {
+      const wake = createEffect({ effectId: "wake-effect", effectKind, status: "running" });
+      const claimNextPendingEffect = vi.fn().mockReturnValueOnce(wake).mockReturnValue(undefined);
+      const get = vi.fn(() => ({ ...wake, claimedBy: "worker-under-test" }));
+      const failEffect = vi.fn();
+      const deferEffectForRetry = vi.fn(() => ({ ...wake, status: "running" as const }));
+      const service = new ApprovalEffectsService(
+        {
+          storage: { approvalEffects: { claimNextPendingEffect, get, failEffect, deferEffectForRetry } },
+          publishRealtime: vi.fn(async () => undefined),
+        } as unknown as ServiceContext,
+        createApprovalEffectDeps(),
+      );
+      (service as unknown as { workerId: string }).workerId = "worker-under-test";
+      vi.spyOn(
+        service as unknown as { executeWithLeaseHeartbeat: () => Promise<void> },
+        "executeWithLeaseHeartbeat",
+      ).mockRejectedValue(new Error("connection reset"));
+
+      await (service as unknown as { drainPendingEffects(): Promise<void> }).drainPendingEffects();
+
+      expect(failEffect).not.toHaveBeenCalled();
+      expect(deferEffectForRetry).toHaveBeenCalledExactlyOnceWith(
+        "wake-effect",
+        "worker-under-test",
+        wake.version,
+        expect.objectContaining({
+          lastError: "connection reset",
+          result: expect.objectContaining({ deliveryState: "retry_scheduled", reason: "wake_error" }),
+        }),
+      );
+    },
+  );
+
+  it("still fails a wake effect whose run no longer exists", async () => {
+    const wake = createEffect({ effectId: "wake-effect", effectKind: "approval_wait_wake", status: "running" });
+    const claimNextPendingEffect = vi.fn().mockReturnValueOnce(wake).mockReturnValue(undefined);
+    const get = vi.fn(() => ({ ...wake, claimedBy: "worker-under-test" }));
+    const failEffect = vi.fn();
+    const deferEffectForRetry = vi.fn();
+    const service = new ApprovalEffectsService(
+      {
+        storage: { approvalEffects: { claimNextPendingEffect, get, failEffect, deferEffectForRetry } },
+        publishRealtime: vi.fn(async () => undefined),
+      } as unknown as ServiceContext,
+      createApprovalEffectDeps(),
+    );
+    (service as unknown as { workerId: string }).workerId = "worker-under-test";
+    vi.spyOn(
+      service as unknown as { executeWithLeaseHeartbeat: () => Promise<void> },
+      "executeWithLeaseHeartbeat",
+    ).mockRejectedValue(new NotFoundError({ entity: "Durable run", id: "gone" }));
+
+    await (service as unknown as { drainPendingEffects(): Promise<void> }).drainPendingEffects();
+
+    expect(deferEffectForRetry).not.toHaveBeenCalled();
+    expect(failEffect).toHaveBeenCalledExactlyOnceWith(
+      "wake-effect",
+      "worker-under-test",
+      wake.version,
+      expect.objectContaining({ lastError: "Durable run gone not found" }),
     );
   });
 });

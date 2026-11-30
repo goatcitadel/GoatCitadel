@@ -80,7 +80,7 @@ export function buildOfflineRestoreRequiredResponse(
       maintenanceRequired: true,
       supportedMode: "offline",
       filePath: jailed.resolvedPath,
-      cliHint: `pnpm admin backup restore --file "${filePath}" --confirm`,
+      cliHint: `goatcitadel admin backup restore --file "${filePath}" --confirm`,
     },
   };
 }

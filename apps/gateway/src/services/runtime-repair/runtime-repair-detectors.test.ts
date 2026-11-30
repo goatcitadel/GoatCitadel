@@ -59,7 +59,7 @@ function observation(overrides: Partial<RuntimeRepairObservation> = {}): Runtime
     pendingApprovals: [],
     expiredPendingApprovals: [],
     deadLetters: [],
-    recentRuns: [],
+    crashLoopedRuns: [],
     ...overrides,
   };
 }
@@ -76,7 +76,7 @@ describe("runtime repair detectors", () => {
           approvalWaits: [{ run: run(), approvalId: "approval-1", approval: approval() }],
           pendingApprovals: [approval()],
           deadLetters: [deadLetter({ resolvedAt: minutesAgo(1) })],
-          recentRuns: [run({ status: "completed" })],
+          crashLoopedRuns: [run({ status: "completed" })],
         }),
       ),
     ).toEqual([]);
@@ -254,7 +254,7 @@ describe("runtime repair detectors", () => {
     it("flags a run stopped after repeated worker restarts", () => {
       const findings = detectRuntimeRepairFindings(
         observation({
-          recentRuns: [
+          crashLoopedRuns: [
             run({
               runId: "run-crash",
               workflowKey: "chat.turn.execute",
@@ -275,7 +275,9 @@ describe("runtime repair detectors", () => {
     });
 
     it("ignores other failures", () => {
-      expect(ids(observation({ recentRuns: [run({ status: "failed", lastError: "Provider error." })] }))).toEqual([]);
+      expect(ids(observation({ crashLoopedRuns: [run({ status: "failed", lastError: "Provider error." })] }))).toEqual(
+        [],
+      );
     });
   });
 

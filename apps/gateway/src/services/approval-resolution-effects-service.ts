@@ -204,6 +204,21 @@ const APPROVAL_FIXED_RETRY_FREE_ATTEMPTS = 30;
 const APPROVAL_FIXED_RETRY_MAX_MS = 15_000;
 const APPROVAL_OBSERVABILITY_PREDECESSOR_RETRY_MS = 250;
 const APPROVAL_WAIT_MATERIALIZE_RETRY_MS = 1_000;
+
+/**
+ * Wake effects continue a run that is already waiting on a resolved approval. Nothing else
+ * re-drives a wake, so a transient error must schedule a retry; failing the effect would leave
+ * the approved run waiting forever. A run that no longer exists is the only terminal case.
+ */
+const RETRYABLE_WAKE_EFFECT_KINDS: ReadonlySet<string> = new Set([
+  "approval_wait_wake",
+  "linked_chat_turn_wake",
+  "proactive_run_wake",
+  "orchestration_parent_wake",
+]);
+
+/** A durable wake that reported `failed` (for example a busy database); thrown to roll back its claim transaction. */
+class ApprovalWakeRetryError extends Error {}
 const APPROVAL_EXPIRY_SWEEP_INTERVAL_MS = 1_000;
 const APPROVAL_EFFECT_RESPONSE_SETTLE_MS = 500;
 const APPROVAL_MATERIALIZED_POST_COMMIT_METADATA_KEY = "approvalMaterializedPostCommit";
@@ -1395,7 +1410,13 @@ export class ApprovalEffectsService {
         // turn, and an unsettled one is recovered when its lease expires.
         try {
           const current = await this.ctx.storage.approvalEffects.get(effect.effectId);
-          if (current.status === "running" && current.claimedBy === this.workerId) {
+          const ownsClaim = current.status === "running" && current.claimedBy === this.workerId;
+          if (ownsClaim && RETRYABLE_WAKE_EFFECT_KINDS.has(current.effectKind) && !(error instanceof NotFoundError)) {
+            await this.deferClaimedEffectForRetry(current, this.workerId, error, {
+              deliveryState: "retry_scheduled",
+              reason: "wake_error",
+            });
+          } else if (ownsClaim) {
             await this.ctx.storage.approvalEffects.failEffect(effect.effectId, this.workerId, current.version, {
               lastError: error instanceof Error ? error.message : "Approval effect execution failed.",
               result: {
@@ -2481,6 +2502,23 @@ export class ApprovalEffectsService {
     }
   }
 
+  /** Schedules another attempt for a wake that reported `failed`; any other error is rethrown. */
+  private async deferFailedWake(
+    effect: ApprovalEffectRecord,
+    error: unknown,
+    detail: Record<string, unknown> = {},
+  ): Promise<undefined> {
+    if (!(error instanceof ApprovalWakeRetryError)) throw error;
+    // The claim transaction has rolled back, so the retry is recorded outside it.
+    await this.deferClaimedEffectForRetry(effect, this.workerId, error, {
+      deliveryState: "retry_scheduled",
+      reason: "wake_failed",
+      targetId: effect.targetId,
+      ...detail,
+    });
+    return undefined;
+  }
+
   private async handleWakeEffect(effect: ApprovalEffectRecord, resolveApprovalWait: boolean): Promise<void> {
     if (resolveApprovalWait && (await this.deferApprovalWaitWakeUntilMaterialized(effect))) {
       return;
@@ -2519,23 +2557,17 @@ export class ApprovalEffectsService {
       const explicitNonWake = recovered
         ? undefined
         : buildExplicitNonWakeResult(wakeResult, wakeResultRecord, await this.buildAlreadyRunningWakeProof(effect));
+      if (wakeResult.outcome === "failed" && !recovered && !explicitNonWake) {
+        throw new ApprovalWakeRetryError(wakeResult.detail ?? "Approval wake failed.");
+      }
       const settled =
         wakeResult.outcome === "woke" || recovered
           ? await this.ctx.storage.approvalEffects.completeEffect(effect.effectId, this.workerId, effect.version, {
               result: recovered ?? wakeResultRecord,
             })
-          : explicitNonWake
-            ? await this.ctx.storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
-                result: explicitNonWake,
-              })
-            : wakeResult.outcome === "failed"
-              ? await this.ctx.storage.approvalEffects.failEffect(effect.effectId, this.workerId, effect.version, {
-                  lastError: wakeResult.detail ?? "Approval wake failed.",
-                  result: wakeResultRecord,
-                })
-              : await this.ctx.storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
-                  result: wakeResultRecord,
-                });
+          : await this.ctx.storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
+              result: explicitNonWake ?? wakeResultRecord,
+            });
       if (!settled) {
         throw new Error(`Approval wake effect ${effect.effectId} lost its terminal lease.`);
       }
@@ -2545,7 +2577,8 @@ export class ApprovalEffectsService {
         recoveredResult: recovered,
         explicitNonWakeResult: explicitNonWake,
       };
-    });
+    }).catch(async (error: unknown) => this.deferFailedWake(effect, error));
+    if (!wake) return;
     const { result, recoveredResult, explicitNonWakeResult } = wake;
     if (result.outcome === "woke") {
       this.deps.requestRunProcessing(effect.targetId);
@@ -2888,23 +2921,17 @@ export class ApprovalEffectsService {
       const explicitNonWake = recovered
         ? undefined
         : buildExplicitNonWakeResult(wakeResult, wakeResultRecord, await this.buildAlreadyRunningWakeProof(effect));
+      if (wakeResult.outcome === "failed" && !recovered && !explicitNonWake) {
+        throw new ApprovalWakeRetryError(wakeResult.detail ?? "Linked chat turn wake failed.");
+      }
       const settled =
         wakeResult.outcome === "woke" || recovered
           ? await storage.approvalEffects.completeEffect(effect.effectId, this.workerId, effect.version, {
               result: recovered ?? wakeResultRecord,
             })
-          : explicitNonWake
-            ? await storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
-                result: explicitNonWake,
-              })
-            : wakeResult.outcome === "failed"
-              ? await storage.approvalEffects.failEffect(effect.effectId, this.workerId, effect.version, {
-                  lastError: wakeResult.detail ?? "Linked chat turn wake failed.",
-                  result: wakeResultRecord,
-                })
-              : await storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
-                  result: wakeResultRecord,
-                });
+          : await storage.approvalEffects.skipEffect(effect.effectId, this.workerId, effect.version, {
+              result: explicitNonWake ?? wakeResultRecord,
+            });
       if (!settled) {
         throw new Error(`Linked Chat wake effect ${effect.effectId} lost its terminal lease.`);
       }
@@ -2915,6 +2942,7 @@ export class ApprovalEffectsService {
         explicitNonWakeResult: explicitNonWake,
       };
     }).catch(async (error: unknown) => {
+      if (error instanceof ApprovalWakeRetryError) return this.deferFailedWake(effect, error, { runId });
       if (!(error instanceof LinkedChatTurnParkReadUnavailableError)) throw error;
       // The claimed transaction has rolled back. A failed PostgreSQL read can
       // abort that transaction, so retain the retry only after leaving it.

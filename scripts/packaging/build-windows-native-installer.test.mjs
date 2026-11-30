@@ -44,6 +44,17 @@ test("Start-menu shortcut carries the unpackaged notification sender and activat
   assert.match(iss, /CLSID\\\{\{\{#MyToastActivator\}\}\\LocalServer32.*MyDesktopExe.*----AppNotificationActivated:.*uninsdeletekey/u);
 });
 
+test("uninstaller tells an interactive operator which of their data it kept", () => {
+  const iss = renderSample();
+  const uninstallStep = iss.match(/procedure CurUninstallStepChanged\([\s\S]*?\nend;/u)?.[0] ?? "";
+  const postUninstall = uninstallStep.slice(uninstallStep.indexOf("usPostUninstall"));
+  assert.match(postUninstall, /if \(not UninstallSilent\(\)\) and DirExists\(/u);
+  assert.match(postUninstall, /MsgBox\(/u);
+  assert.match(postUninstall, /ExpandConstant\('\{app\}\\runtime-root'\)/u);
+  assert.match(postUninstall, /conversations, settings and workspaces/u);
+  assert.match(postUninstall, /Credential Manager/u);
+});
+
 test("uninstaller payload deletes are guarded by the install marker at uninstall time", () => {
   const iss = renderSample();
   assert.match(iss, /function GoatCitadelInstallMarkerExists\(\): Boolean;/);

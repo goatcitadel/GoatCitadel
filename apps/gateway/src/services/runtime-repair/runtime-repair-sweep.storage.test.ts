@@ -195,6 +195,73 @@ describe("automatic dead-letter recovery against real SQLite storage", () => {
   });
 });
 
+describe("runtime repair sweep on a busy install", () => {
+  it("sees old stuck runs past 200 newer records and clears their findings once the operator acts", async () => {
+    const busy = storages.open({
+      transcriptsDir: path.join(root, "busy-transcripts"),
+      auditDir: path.join(root, "busy-audit"),
+    });
+    try {
+      const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+      const stopped = busy.durableRuns.createRun({
+        workflowKey: "connector.delivery",
+        status: "dead_lettered",
+        now: at(0),
+      });
+      const letter = busy.durableRuns.upsertDeadLetter({
+        runId: stopped.runId,
+        reason: "payload rejected",
+        createdAt: at(0),
+      });
+      const crashLooped = busy.durableRuns.createRun({
+        workflowKey: "chat.turn.execute",
+        status: "failed",
+        now: at(1),
+        lastError:
+          "The run was restarted 8 times after its worker stopped without finishing, so it was stopped instead of being restarted again. Review the run before retrying it.",
+      });
+      // A long-lived install: hundreds of newer runs and dead letters the operator already recovered.
+      for (let index = 0; index < 220; index += 1) {
+        const run = busy.durableRuns.createRun({
+          workflowKey: "connector.delivery",
+          status: "completed",
+          now: at(10 + index),
+        });
+        busy.durableRuns.upsertDeadLetter({
+          runId: run.runId,
+          reason: "payload rejected",
+          createdAt: at(10 + index),
+          resolvedAt: at(11 + index),
+        });
+      }
+      const sweep = new RuntimeRepairSweepService({
+        reads: createRuntimeRepairReadPort(busy),
+        audit: createRuntimeRepairAuditPort(busy),
+        now: () => Date.UTC(2026, 10, 2),
+        newId: randomUUID,
+      });
+      const openSubjects = () => sweep.snapshot().open.map((finding) => [finding.detectorId, finding.subject.runId]);
+
+      await sweep.runTick();
+      expect(openSubjects()).toEqual(
+        expect.arrayContaining([
+          ["durable.dead-letter", stopped.runId],
+          ["durable.reclaim-exhausted", crashLooped.runId],
+        ]),
+      );
+      expect(sweep.snapshot().detectors.filter((detector) => detector.truncated)).toEqual([]);
+
+      // The operator recovers the stopped run and retries the crash-looped one.
+      busy.durableRuns.resolveDeadLetter(letter.deadLetterId, { resolutionNote: "recovered by operator" });
+      busy.durableRuns.updateRun({ runId: crashLooped.runId, status: "queued", clearLastError: true });
+      await sweep.runTick();
+      expect(openSubjects()).toEqual([]);
+    } finally {
+      busy.close();
+    }
+  });
+});
+
 describe("stopped-run Inbox links against real SQLite storage", () => {
   it("says which workspace's Inbox lists a stopped run, by the run's own workspace", async () => {
     const scoped = storage.durableRuns.createRun({

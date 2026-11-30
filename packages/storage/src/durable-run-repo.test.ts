@@ -22,6 +22,50 @@ function createRepoWithDb(): { db: DatabaseClient; repo: DurableRunRepository } 
   return { db, repo: new DurableRunRepository(db) };
 }
 
+describe("DurableRunRepository targeted repair reads", () => {
+  it("lists unresolved dead letters newest first without resolved rows crowding them out", () => {
+    const repo = createRepo();
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+    const open = repo.createRun({ runId: "run-open", workflowKey: "connector.delivery", status: "dead_lettered" });
+    repo.upsertDeadLetter({ runId: open.runId, reason: "payload rejected", createdAt: at(0) });
+    for (let index = 0; index < 5; index += 1) {
+      const run = repo.createRun({ workflowKey: "connector.delivery", status: "completed" });
+      repo.upsertDeadLetter({ runId: run.runId, reason: "x", createdAt: at(10 + index), resolvedAt: at(20) });
+    }
+
+    assert.deepEqual(
+      repo.listUnresolvedDeadLetters(2).map((entry) => entry.runId),
+      ["run-open"],
+    );
+    assert.equal(repo.listDeadLetters(2).length, 2);
+  });
+
+  it("lists failed runs by a literal error prefix and refuses wildcard characters", () => {
+    const repo = createRepo();
+    repo.createRun({
+      runId: "run-looped",
+      workflowKey: "w",
+      status: "failed",
+      lastError: "The run was restarted 8 times",
+    });
+    repo.createRun({ runId: "run-other", workflowKey: "w", status: "failed", lastError: "Provider returned 500" });
+    repo.createRun({
+      runId: "run-retried",
+      workflowKey: "w",
+      status: "queued",
+      lastError: "The run was restarted 9 times",
+    });
+
+    assert.deepEqual(
+      repo.listFailedRunsByErrorPrefix("The run was restarted ", 10).map((run) => run.runId),
+      ["run-looped"],
+    );
+    for (const prefix of ["", "100%", "a_b", "back\\slash"]) {
+      assert.throws(() => repo.listFailedRunsByErrorPrefix(prefix, 10), /prefix/);
+    }
+  });
+});
+
 describe("DurableRunRepository", () => {
   it("locks only the exact active, unexpired SQLite lease inside an immediate transaction", () => {
     const { db, repo } = createRepoWithDb();

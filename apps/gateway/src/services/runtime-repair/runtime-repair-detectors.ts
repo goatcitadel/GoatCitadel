@@ -39,7 +39,7 @@ export interface RuntimeRepairObservation {
   expiredPendingApprovals: ApprovalRequest[];
   deadLetters: RuntimeRepairDeadLetter[];
   /** The most recently created durable runs, any status. */
-  recentRuns: DurableRunRecord[];
+  crashLoopedRuns: DurableRunRecord[];
 }
 
 /**
@@ -81,6 +81,8 @@ export function classifyTransientFailure(reason: string, extraMarkers: readonly 
   return extraMarkers.some((marker) => lower.includes(marker));
 }
 
+/** How DurableRunService begins the last error of a run it stopped after too many restarts. */
+export const RECLAIM_EXHAUSTED_ERROR_PREFIX = "The run was restarted ";
 const RECLAIM_EXHAUSTED_PATTERN = /^The run was restarted (\d+) times after its worker stopped/;
 
 function candidate(
@@ -225,7 +227,7 @@ function detectDeadLetters(observed: RuntimeRepairObservation, settings: Runtime
 }
 
 function detectReclaimExhausted(observed: RuntimeRepairObservation): RuntimeRepairFindingCandidate[] {
-  return observed.recentRuns.flatMap((run) => {
+  return observed.crashLoopedRuns.flatMap((run) => {
     if (run.status !== "failed") return [];
     const match = RECLAIM_EXHAUSTED_PATTERN.exec(run.lastError ?? "");
     if (!match) return [];

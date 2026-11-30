@@ -51,6 +51,6 @@ describe("backup path helpers", () => {
       supportedMode: "offline",
       filePath: path.resolve(process.env.GOATCITADEL_BACKUP_DIR, "nightly.backup"),
     });
-    expect(blocked.response.cliHint).toContain('pnpm admin backup restore --file "nightly.backup" --confirm');
+    expect(blocked.response.cliHint).toContain('goatcitadel admin backup restore --file "nightly.backup" --confirm');
   });
 });

@@ -23,7 +23,7 @@ import { STARTUP_FAILURE_FILE_ENV } from "../../startup-failure-record.js";
 import { runWorkspaceId } from "../inbox-projection-model.js";
 import { desktopWatchdogLogPath, withDesktopRestarts } from "./runtime-repair-desktop-restarts.js";
 import type { RuntimeRepairActionPort } from "./runtime-repair-recipes.js";
-import type { RuntimeRepairDeadLetter } from "./runtime-repair-detectors.js";
+import { RECLAIM_EXHAUSTED_ERROR_PREFIX, type RuntimeRepairDeadLetter } from "./runtime-repair-detectors.js";
 import {
   RuntimeRepairSweepService,
   type RuntimeRepairAuditPort,
@@ -43,8 +43,8 @@ export interface RuntimeRepairStorageView {
   durableRuns: {
     listRunIdsByStatus(status: "waiting", limit: number): Awaitable<string[]>;
     getRunsByIds(runIds: string[]): Awaitable<Map<string, DurableRunRecord>>;
-    listDeadLetters(limit: number): Awaitable<DurableDeadLetterRecord[]>;
-    listRuns(limit: number): Awaitable<DurableRunRecord[]>;
+    listUnresolvedDeadLetters(limit: number): Awaitable<DurableDeadLetterRecord[]>;
+    listFailedRunsByErrorPrefix(prefix: string, limit: number): Awaitable<DurableRunRecord[]>;
     getRun(runId: string): Awaitable<DurableRunRecord>;
     getDeadLetterById(deadLetterId: string): Awaitable<DurableDeadLetterRecord>;
   };
@@ -105,8 +105,9 @@ export function createRuntimeRepairReadPort(storage: RuntimeRepairStorageView): 
     listPendingApprovals: async (limit) => await storage.approvals.list("pending", limit),
     listExpiredPendingApprovals: async (nowIso, limit) => await storage.approvals.listExpiredPending(nowIso, limit),
     listDeadLetters: async (limit) =>
-      await withInboxWorkspaces(await storage.durableRuns.listDeadLetters(limit), getRunsByIds),
-    listRecentRuns: async (limit) => await storage.durableRuns.listRuns(limit),
+      await withInboxWorkspaces(await storage.durableRuns.listUnresolvedDeadLetters(limit), getRunsByIds),
+    listCrashLoopedRuns: async (limit) =>
+      await storage.durableRuns.listFailedRunsByErrorPrefix(RECLAIM_EXHAUSTED_ERROR_PREFIX, limit),
   };
 }
 
