@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ConflictError,
   type ChangePlanConnectorInstallRequest,
@@ -10,7 +10,6 @@ import {
 } from "@goatcitadel/contracts";
 import {
   ChangePlanRepository,
-  createDatabase,
   type ChangePlanRepositoryCreateInput,
   type ChangePlanRepositoryListInput,
   type ChangePlanRepositoryTransitionInput,
@@ -26,12 +25,19 @@ import { EvolutionControlPlaneAdapterRegistry } from "./evolution-control-plane-
 import { EvolutionControlPlaneService, type EvolutionControlPlaneActor } from "./evolution-control-plane-service.js";
 import type { McpServerAdminHost } from "./mcp-server-admin-service.js";
 import { MCP_SERVER_TEMPLATES } from "./mcp-server-templates.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 
-const databases: Array<ReturnType<typeof createDatabase>> = [];
+const databases = new TempMigratedDatabases();
+
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  for (const database of databases.splice(0)) database.close();
+  databases.cleanup();
 });
 
 const POLICY = {
@@ -188,9 +194,7 @@ function owners(
 
 /** The real control plane and adapter on a migrated SQLite ledger, with the approval owner faked. */
 function harness(input: Parameters<typeof owners>[0] & { skip?: boolean } = {}) {
-  const database = createDatabase({ dbPath: ":memory:" });
-  databases.push(database);
-  const sync = new ChangePlanRepository(database);
+  const sync = new ChangePlanRepository(databases.open());
   const { state, deps } = owners(input);
   const adapter = new ConnectorInstallChangePlanAdapter(deps);
   let disposition: "approved" | "pending" = "pending";
@@ -818,9 +822,7 @@ describe("connectorInstallDependencies", () => {
       }),
       listMcpServers: async () => servers,
     };
-    const database = createDatabase({ dbPath: ":memory:" });
-    databases.push(database);
-    const sync = new ChangePlanRepository(database);
+    const sync = new ChangePlanRepository(databases.open());
     const service = new EvolutionControlPlaneService({
       repository: {
         create: async (create: ChangePlanRepositoryCreateInput) => sync.create(create),

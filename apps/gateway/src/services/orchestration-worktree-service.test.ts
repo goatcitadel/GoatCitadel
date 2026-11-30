@@ -2,13 +2,20 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OrchestrationRun } from "@goatcitadel/contracts";
-import { createDatabase, OrchestrationRepository, OrchestrationWorktreeLeaseRepository } from "@goatcitadel/storage";
+import { OrchestrationRepository, OrchestrationWorktreeLeaseRepository } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  openMigratedDatabase,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import { OrchestrationWorktreeService } from "./orchestration-worktree-service.js";
 
 const tempDirs: string[] = [];
+const databases = new TempMigratedDatabases();
 const leaseNow = "2026-04-12T00:00:00.000Z";
 
 function buildLeaseDeps(
@@ -21,8 +28,7 @@ function buildLeaseDeps(
   } = {},
 ) {
   return {
-    worktreeLeases:
-      input.repository ?? new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" })),
+    worktreeLeases: input.repository ?? new OrchestrationWorktreeLeaseRepository(databases.open()),
     ownerId: input.ownerId ?? "test-worktree-owner",
     leaseDurationMs: input.leaseDurationMs ?? 60_000,
     heartbeatIntervalMs: input.heartbeatIntervalMs ?? (false as const),
@@ -30,7 +36,10 @@ function buildLeaseDeps(
   };
 }
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 afterEach(async () => {
+  databases.cleanup();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
@@ -221,7 +230,7 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-1");
     await fs.mkdir(path.join(worktreePath, ".git"), { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     const firstService = new OrchestrationWorktreeService({
       config: buildConfig(rootDir),
       orchestrationRuns: { listRuns: vi.fn(() => []) },
@@ -255,7 +264,7 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "leased-run");
     await fs.mkdir(worktreePath, { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     leases.claim({
       worktreePath,
       runId: "leased-run",
@@ -280,7 +289,7 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "expired-run");
     await fs.mkdir(worktreePath, { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     leases.claim({
       worktreePath,
       runId: "expired-run",
@@ -309,7 +318,8 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-restart");
     await fs.mkdir(path.join(worktreePath, ".git"), { recursive: true });
-    const db = createDatabase({ dbPath: ":memory:" });
+    const migrated = openMigratedDatabase();
+    const db = migrated.database;
     const leases = new OrchestrationWorktreeLeaseRepository(db);
     const runs = new OrchestrationRepository(db);
     runs.upsertPlan({
@@ -388,7 +398,7 @@ describe("OrchestrationWorktreeService", () => {
     } finally {
       restarted.close();
       vi.useRealTimers();
-      db.close();
+      migrated.close();
     }
   });
 
@@ -396,7 +406,7 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-heartbeat");
     await fs.mkdir(path.join(worktreePath, ".git"), { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     const renewRunLease = vi.fn(
       (input: {
         runId: string;
@@ -480,7 +490,7 @@ describe("OrchestrationWorktreeService", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-heartbeat-loss");
     await fs.mkdir(path.join(worktreePath, ".git"), { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     const onLeaseLost = vi.fn();
     const fenceWorktreeLease = vi.fn(
       (input: {

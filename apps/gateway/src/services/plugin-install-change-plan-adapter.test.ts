@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   ConflictError,
   FeatureDisabledError,
@@ -20,8 +20,10 @@ import {
   type PluginInstallFixture,
 } from "./capability-plugin-install.test-support.js";
 import { isAutoResumeOnApprovalPlan } from "./evolution-control-plane-approval-reconciliation.js";
+import { MIGRATED_DATABASE_WARMUP_TIMEOUT_MS, warmMigratedDatabase } from "./migrated-database.test-support.js";
 
 const harnesses: Array<ReturnType<typeof pluginInstallHarness>> = [];
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 afterEach(() => {
   for (const harness of harnesses.splice(0)) harness.close();
 });

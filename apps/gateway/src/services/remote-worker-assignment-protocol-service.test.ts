@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   REMOTE_WORKER_ASSIGNMENT_EVENT_GENESIS_SHA256,
   REMOTE_WORKER_ASSIGNMENT_EVENT_SCHEMA_VERSION,
@@ -26,10 +26,14 @@ import {
   RemoteWorkerAssignmentRepository,
   RemoteWorkerNonceRepository,
   TaskRepository,
-  createDatabase,
   type DatabaseClient,
   type RemoteWorkerAssignmentProtectedCommitFence,
 } from "@goatcitadel/storage";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 import {
   REMOTE_WORKER_ASSIGNMENT_CONTROL_READ_SCHEMA_VERSION,
   REMOTE_WORKER_ASSIGNMENT_EVENT_APPEND_SCHEMA_VERSION,
@@ -58,11 +62,13 @@ import type { RemoteWorkerTransportIdentity } from "./remote-worker-transport-id
 
 const D = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
 const FUTURE = "2099-01-01T00:00:00.000Z";
-const databases: DatabaseClient[] = [];
+const databases = new TempMigratedDatabases();
 let requestSequence = 0;
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 afterEach(() => {
-  for (const database of databases.splice(0)) database.close();
+  databases.cleanup();
   vi.restoreAllMocks();
 });
 
@@ -89,8 +95,7 @@ interface Harness {
 }
 
 function createHarness(seed: string): Harness {
-  const db = createDatabase({ dbPath: ":memory:" });
-  databases.push(db);
+  const db = databases.open();
   const durableRuns = new DurableRunRepository(db);
   const assignments = new RemoteWorkerAssignmentRepository(db);
   const admissions = new RemoteWorkerAdmissionRepository(db);
@@ -599,27 +604,47 @@ describe("RemoteWorkerAssignmentProtocolService", () => {
     expect(settleAssignment).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["waiting", "renew"] as const)("projects only the authenticated parent recovery binding for %s", async (phase) => {
-    const h = createHarness(`parent-recovery-${phase}`);
-    const authority = h.assignments.resolveActiveAuthorityByLeaseTokenHash(D(h.leaseToken))!;
-    const readRecovery = vi.fn(() => ({ ...authority, phase, recovery: { bindingSha256: D("retained-parent") } }));
-    const activeRead = vi.fn();
-    const approvalRead = vi.fn();
-    const service = createService(h, { assignments: { ...storeForProtocolUnit(h.assignments),
-      resolveChatParentRecoveryByLeaseTokenHash: readRecovery,
-      resolveActiveAuthorityByLeaseTokenHash: activeRead,
-    }, approvalWait: { read: approvalRead } });
-    const result = await service.execute(rpcRequest(h, REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
-      commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION)));
-    expect(result).toMatchObject({ disposition: phase === "renew" ? "parent_recovery_ready" : "parent_recovery_pending",
-      recovery: { bindingSha256: D("retained-parent") } });
-    expect(result).not.toHaveProperty("resume");
-    expect(readRecovery).toHaveBeenCalledWith(expect.objectContaining({ assignmentId: h.assignmentId,
-      expectedAssignmentGeneration: 1, expectedLeaseRevision: 1, leaseTokenSha256: D(h.leaseToken) }),
-      expect.objectContaining({ credentialAuthority: expect.any(Object), meshAdmission: expect.any(Object) }));
-    expect(activeRead).not.toHaveBeenCalled();
-    expect(approvalRead).not.toHaveBeenCalled();
-  });
+  it.each(["waiting", "renew"] as const)(
+    "projects only the authenticated parent recovery binding for %s",
+    async (phase) => {
+      const h = createHarness(`parent-recovery-${phase}`);
+      const authority = h.assignments.resolveActiveAuthorityByLeaseTokenHash(D(h.leaseToken))!;
+      const readRecovery = vi.fn(() => ({ ...authority, phase, recovery: { bindingSha256: D("retained-parent") } }));
+      const activeRead = vi.fn();
+      const approvalRead = vi.fn();
+      const service = createService(h, {
+        assignments: {
+          ...storeForProtocolUnit(h.assignments),
+          resolveChatParentRecoveryByLeaseTokenHash: readRecovery,
+          resolveActiveAuthorityByLeaseTokenHash: activeRead,
+        },
+        approvalWait: { read: approvalRead },
+      });
+      const result = await service.execute(
+        rpcRequest(
+          h,
+          REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
+          commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
+        ),
+      );
+      expect(result).toMatchObject({
+        disposition: phase === "renew" ? "parent_recovery_ready" : "parent_recovery_pending",
+        recovery: { bindingSha256: D("retained-parent") },
+      });
+      expect(result).not.toHaveProperty("resume");
+      expect(readRecovery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          assignmentId: h.assignmentId,
+          expectedAssignmentGeneration: 1,
+          expectedLeaseRevision: 1,
+          leaseTokenSha256: D(h.leaseToken),
+        }),
+        expect.objectContaining({ credentialAuthority: expect.any(Object), meshAdmission: expect.any(Object) }),
+      );
+      expect(activeRead).not.toHaveBeenCalled();
+      expect(approvalRead).not.toHaveBeenCalled();
+    },
+  );
 
   it("requires protected PoP-v2 and rejects the legacy proof before durable nonce consumption", async () => {
     const h = createHarness("protected-v2");
@@ -799,29 +824,52 @@ describe("RemoteWorkerAssignmentProtocolService", () => {
   it("authenticates a read-only approval sync before exposing the owner's wait and rejects nonce replay", async () => {
     const h = createHarness("waiting-sync");
     const aggregate = h.assignments.findAssignmentAggregate("default", h.assignmentId)!;
-    const read = vi.fn(async () => ({ assignment: aggregate.assignment,
-      generation: aggregate.generation!, lease: aggregate.lease!,
+    const read = vi.fn(async () => ({
+      assignment: aggregate.assignment,
+      generation: aggregate.generation!,
+      lease: aggregate.lease!,
       waiting: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait") },
     }));
     const assignments = storeForProtocolUnit(h.assignments);
     const active = vi.spyOn(assignments, "resolveActiveAuthorityByLeaseTokenHash");
     const service = createService(h, { approvalWait: { read }, assignments });
-    const request = rpcRequest(h, REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
-      commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION));
+    const request = rpcRequest(
+      h,
+      REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
+      commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
+    );
     const projected = await service.execute(request);
-    expect(projected).toMatchObject({ disposition: "waiting_approval", lease: { leaseRevision: 1 },
-      waiting: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait") } });
-    expect(read).toHaveBeenCalledWith(expect.objectContaining({ assignmentId: h.assignmentId,
-      expectedAssignmentGeneration: 1, expectedLeaseRevision: 1, leaseTokenSha256: D(h.leaseToken) }),
-    expect.objectContaining({ credentialAuthority: expect.objectContaining({ credentialId: h.credentialId }),
-      meshAdmission: expect.objectContaining({ nodeId: h.nodeId }) }));
+    expect(projected).toMatchObject({
+      disposition: "waiting_approval",
+      lease: { leaseRevision: 1 },
+      waiting: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait") },
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assignmentId: h.assignmentId,
+        expectedAssignmentGeneration: 1,
+        expectedLeaseRevision: 1,
+        leaseTokenSha256: D(h.leaseToken),
+      }),
+      expect.objectContaining({
+        credentialAuthority: expect.objectContaining({ credentialId: h.credentialId }),
+        meshAdmission: expect.objectContaining({ nodeId: h.nodeId }),
+      }),
+    );
     expect(active).not.toHaveBeenCalled();
     expect(JSON.stringify(projected)).not.toContain(h.leaseToken);
     expect(JSON.stringify(projected)).not.toContain(h.credentialSecret);
     await expect(service.execute(request)).rejects.toThrow();
-    await expect(service.execute(rpcRequest(h, REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
-      commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
-      { credentialSecret: token("wrong-wait-credential") }))).rejects.toThrow();
+    await expect(
+      service.execute(
+        rpcRequest(
+          h,
+          REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
+          commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
+          { credentialSecret: token("wrong-wait-credential") },
+        ),
+      ),
+    ).rejects.toThrow();
     expect(read).toHaveBeenCalledOnce();
   });
 
@@ -830,34 +878,62 @@ describe("RemoteWorkerAssignmentProtocolService", () => {
     const aggregate = h.assignments.findAssignmentAggregate("default", h.assignmentId)!;
     const assignments = storeForProtocolUnit(h.assignments);
     const active = vi.spyOn(assignments, "resolveActiveAuthorityByLeaseTokenHash");
-    const service = createService(h, { assignments, approvalWait: { read: async () => ({
-      assignment: aggregate.assignment, generation: aggregate.generation!,
-      lease: { ...aggregate.lease!, assignmentGeneration: 2 },
-      waiting: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait") },
-    }) } });
-    await expect(service.execute(rpcRequest(h, REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
-      commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION)))).rejects.toThrow();
+    const service = createService(h, {
+      assignments,
+      approvalWait: {
+        read: async () => ({
+          assignment: aggregate.assignment,
+          generation: aggregate.generation!,
+          lease: { ...aggregate.lease!, assignmentGeneration: 2 },
+          waiting: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait") },
+        }),
+      },
+    });
+    await expect(
+      service.execute(
+        rpcRequest(
+          h,
+          REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
+          commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
+        ),
+      ),
+    ).rejects.toThrow();
     expect(active).not.toHaveBeenCalled();
   });
 
-  it.each([["waiting", "approval_resume_pending"], ["renew", "approval_resume_ready"]] as const)(
-    "authenticates the %s handoff and exposes only observation before lease rotation", async (phase, disposition) => {
+  it.each([
+    ["waiting", "approval_resume_pending"],
+    ["renew", "approval_resume_ready"],
+  ] as const)(
+    "authenticates the %s handoff and exposes only observation before lease rotation",
+    async (phase, disposition) => {
       const h = createHarness(`resume-sync-${phase}`);
       const aggregate = h.assignments.findAssignmentAggregate("default", h.assignmentId)!;
-      const read = vi.fn(async () => ({ assignment: aggregate.assignment,
-        generation: aggregate.generation!, lease: aggregate.lease!, phase,
+      const read = vi.fn(async () => ({
+        assignment: aggregate.assignment,
+        generation: aggregate.generation!,
+        lease: aggregate.lease!,
+        phase,
         resume: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait"), resumeSha256: D("handoff") },
       }));
       const assignments = storeForProtocolUnit(h.assignments);
       const active = vi.spyOn(assignments, "resolveActiveAuthorityByLeaseTokenHash");
       const service = createService(h, { approvalWait: { read }, assignments });
-      const request = rpcRequest(h, REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
-        commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION));
+      const request = rpcRequest(
+        h,
+        REMOTE_WORKER_ASSIGNMENT_RPC_ROUTES.sync,
+        commonPayload(h, REMOTE_WORKER_ASSIGNMENT_SYNC_SCHEMA_VERSION),
+      );
       const observed = await service.execute(request);
-      expect(observed).toMatchObject({ disposition, lease: { leaseRevision: 1 },
-        resume: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait"), resumeSha256: D("handoff") } });
-      expect(read).toHaveBeenCalledWith(expect.objectContaining({ leaseTokenSha256: D(h.leaseToken) }),
-        expect.objectContaining({ credentialAuthority: expect.objectContaining({ credentialId: h.credentialId }) }));
+      expect(observed).toMatchObject({
+        disposition,
+        lease: { leaseRevision: 1 },
+        resume: { approvalId: "approval-one", runtimeAuthoritySha256: D("sealed-wait"), resumeSha256: D("handoff") },
+      });
+      expect(read).toHaveBeenCalledWith(
+        expect.objectContaining({ leaseTokenSha256: D(h.leaseToken) }),
+        expect.objectContaining({ credentialAuthority: expect.objectContaining({ credentialId: h.credentialId }) }),
+      );
       expect(active).not.toHaveBeenCalled();
       expect(JSON.stringify(observed)).not.toContain(h.leaseToken);
       expect(JSON.stringify(observed)).not.toContain(h.credentialSecret);

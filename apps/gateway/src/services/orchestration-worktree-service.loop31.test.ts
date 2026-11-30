@@ -1,11 +1,16 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OrchestrationRun } from "@goatcitadel/contracts";
 import type { WorktreeChanges } from "@goatcitadel/orchestration";
-import { createDatabase, OrchestrationWorktreeLeaseRepository } from "@goatcitadel/storage";
+import { OrchestrationWorktreeLeaseRepository } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 
 const worktreeManagerMocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -31,6 +36,7 @@ vi.mock("@goatcitadel/orchestration", () => ({
 import { OrchestrationWorktreeService } from "./orchestration-worktree-service.js";
 
 const tempDirs: string[] = [];
+const databases = new TempMigratedDatabases();
 const leaseNow = "2026-04-12T00:00:00.000Z";
 
 function buildLeaseDeps(
@@ -43,8 +49,7 @@ function buildLeaseDeps(
   } = {},
 ) {
   return {
-    worktreeLeases:
-      input.repository ?? new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" })),
+    worktreeLeases: input.repository ?? new OrchestrationWorktreeLeaseRepository(databases.open()),
     ownerId: input.ownerId ?? "test-worktree-owner",
     leaseDurationMs: input.leaseDurationMs ?? 60_000,
     heartbeatIntervalMs: input.heartbeatIntervalMs ?? (false as const),
@@ -52,7 +57,10 @@ function buildLeaseDeps(
   };
 }
 
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+
 afterEach(async () => {
+  databases.cleanup();
   worktreeManagerMocks.create.mockReset();
   worktreeManagerMocks.remove.mockReset();
   worktreeManagerMocks.prune.mockReset();
@@ -246,7 +254,7 @@ describe("OrchestrationWorktreeService loop31 tails", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-race");
     await fs.mkdir(worktreePath, { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     const order: string[] = [];
     const releaseLease = leases.release.bind(leases);
     vi.spyOn(leases, "release").mockImplementation((input) => {
@@ -292,7 +300,7 @@ describe("OrchestrationWorktreeService loop31 tails", () => {
     const rootDir = await makeTempDir();
     const worktreePath = path.join(rootDir, ".worktrees", "orchestration", "run-prune-failed");
     await fs.mkdir(worktreePath, { recursive: true });
-    const leases = new OrchestrationWorktreeLeaseRepository(createDatabase({ dbPath: ":memory:" }));
+    const leases = new OrchestrationWorktreeLeaseRepository(databases.open());
     worktreeManagerMocks.prune.mockRejectedValueOnce(new Error("prune failed"));
     const service = new OrchestrationWorktreeService({
       config: buildConfig(rootDir),

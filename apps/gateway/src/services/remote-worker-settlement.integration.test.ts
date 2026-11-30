@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   REMOTE_WORKER_ARTIFACT_MANIFEST_SCHEMA_VERSION,
   REMOTE_WORKER_ASSIGNMENT_MANIFEST_SCHEMA_VERSION,
@@ -25,9 +25,14 @@ import {
   RemoteWorkerAssignmentRepository,
   RemoteWorkerEffectRepository,
   TaskRepository,
-  createDatabase,
   type DatabaseClient,
 } from "@goatcitadel/storage";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  openMigratedDatabase,
+  warmMigratedDatabase,
+  type MigratedDatabase,
+} from "./migrated-database.test-support.js";
 import { RemoteWorkerArtifactSettlementService } from "./remote-worker-artifact-settlement-service.js";
 import { RemoteWorkerArtifactStore } from "./remote-worker-artifact-store.js";
 import { RemoteWorkerEffectSettlementService } from "./remote-worker-effect-settlement-service.js";
@@ -41,16 +46,20 @@ const signal = new AbortController().signal;
 const alwaysLive = { assertLiveAuthority: () => undefined };
 
 let rootDir: string;
+let migrated: MigratedDatabase;
 let db: DatabaseClient;
+
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 beforeEach(() => {
   rootDir = path.join(os.tmpdir(), `hx506-int-${randomUUID()}`);
   fs.mkdirSync(rootDir, { recursive: true });
-  db = createDatabase({ dbPath: ":memory:" });
+  migrated = openMigratedDatabase();
+  db = migrated.database;
 });
 
 afterEach(() => {
-  db.close();
+  migrated.close();
   fs.rmSync(rootDir, { recursive: true, force: true });
 });
 

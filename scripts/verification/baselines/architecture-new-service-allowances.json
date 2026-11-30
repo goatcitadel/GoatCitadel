@@ -3221,6 +3221,14 @@
       "evidence": "runtime-repair-recipes.test.ts covers preconditions, drift, double-tick races, evidence-first, verify after a throw, budgets, the hourly pause and rebuild; runtime-repair-sweep.storage.test.ts covers it on real SQLite. The architecture collector measures 18 accesses and zero host callbacks.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 18
+    },
+    {
+      "path": "apps/gateway/src/services/migrated-database.test-support.ts",
+      "planStep": "C0",
+      "reason": "Operator-approved scope exception (2026-11-29) for C0 gate reconciliation of Gateway test support. The helper opens a migrated SQLite database for one test and closes it before deleting its temp folder; that close is the single measured database dependency access. Keep the file visible to the unchanged analyzer; no test-file exemption or original baseline-owner limit change.",
+      "evidence": "The operator approved a cap of 1 on 2026-11-29 for PR #841. The architecture collector measures one access (database.close() in openMigratedDatabase) and zero host callbacks. The 16 Gateway test files that use the helper pass locally with their expect( calls, tests and skips unchanged from main.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
     }
   ]
 }

@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
-import { createDatabase, SystemSettingsRepository, type DatabaseClient } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { SystemSettingsRepository } from "@goatcitadel/storage";
 import {
   buildPersonalityOverlay,
   getPersonalityPreset,
@@ -8,12 +8,18 @@ import {
   normalizePersonalityId,
   PersonalityCatalogService,
 } from "./channel-personalities.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 
-const databases: DatabaseClient[] = [];
-afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+const databases = new TempMigratedDatabases();
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+afterEach(() => databases.cleanup());
 
 function createPersonalityService(initial?: unknown) {
-  const db = createDatabase({ dbPath: ":memory:" }); databases.push(db);
+  const db = databases.open();
   const settings = new SystemSettingsRepository(db);
   if (initial !== undefined) settings.set("personality.catalog.v1", initial);
   return { service: new PersonalityCatalogService(settings as never), settings };
@@ -147,9 +153,13 @@ describe("PersonalityCatalogService", () => {
       systemOverlay: "Be direct.",
       safetyNotes: ["Tone only."],
     });
-    await expect(service.createPersonality({ expectedRevision: (await service.getCatalog()).revision, id: "operator", label: "Duplicate built-in" })).rejects.toThrow(
-      /already exists/,
-    );
+    await expect(
+      service.createPersonality({
+        expectedRevision: (await service.getCatalog()).revision,
+        id: "operator",
+        label: "Duplicate built-in",
+      }),
+    ).rejects.toThrow(/already exists/);
 
     await service.updatePersonality("direct-custom", {
       expectedRevision: (await service.getCatalog()).revision,
