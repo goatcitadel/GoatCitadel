@@ -186,27 +186,45 @@ describe("sqlite schema template", () => {
     }
   });
 
-  it("removes only its owned schema-template directory when the process exits", () => {
+  it("keeps no template folder on disk, even when the process ends without exit handlers", () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-schema-template-exit-"));
     try {
       const currentModulePath = fileURLToPath(import.meta.url);
       const sqliteModulePath = path.join(path.dirname(currentModulePath), `sqlite${path.extname(currentModulePath)}`);
+      // Vitest ends its worker processes without running "exit" handlers, so the
+      // child checks the temp folder while it is still alive, then kills itself.
       const childScript = `
         const fs = await import("node:fs");
         const path = await import("node:path");
         const { createDatabase } = await import(process.env.GC_SQLITE_TEMPLATE_MODULE_URL);
         const root = process.env.GC_SQLITE_TEMPLATE_TEST_ROOT;
+        const templateFolders = () => fs.readdirSync(root, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && entry.name.startsWith("goatcitadel-schema-template-"))
+          .map((entry) => entry.name);
+        // applied_at is written as each migration runs, so a database seeded from
+        // the template carries the captured database's timestamps exactly.
+        const readLedger = (client) => JSON.stringify(
+          client.prepare("SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC").all(),
+        );
         const ephemeral = createDatabase({ dbPath: ":memory:" });
         ephemeral.close();
         const first = createDatabase({ dbPath: path.join(root, "first.db") });
+        const capturedLedger = readLedger(first);
         first.close();
-        const ownedDirectories = fs.readdirSync(root, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory() && entry.name.startsWith("goatcitadel-schema-template-"));
-        if (ownedDirectories.length !== 1) {
-          throw new Error("A temporary first database must not disable later disk-template capture");
+        if (templateFolders().length !== 0) {
+          throw new Error("Capturing the template left a folder on disk: " + templateFolders().join(", "));
         }
         const second = createDatabase({ dbPath: path.join(root, "second.db") });
+        const secondLedger = readLedger(second);
         second.close();
+        if (secondLedger !== capturedLedger) {
+          throw new Error("A temporary first database must not stop later databases being seeded from the template");
+        }
+        if (templateFolders().length !== 0) {
+          throw new Error("Seeding from the template left a folder on disk: " + templateFolders().join(", "));
+        }
+        fs.writeSync(1, "schema-template-checks-passed\\n");
+        process.kill(process.pid, "SIGKILL");
       `;
       const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", childScript], {
         cwd: path.dirname(sqliteModulePath),
@@ -222,11 +240,12 @@ describe("sqlite schema template", () => {
           TMPDIR: tempRoot,
         },
       });
-      assert.equal(child.status, 0, `${child.stderr}\n${child.stdout}`);
+      assert.match(child.stdout, /schema-template-checks-passed/, `${child.stderr}\n${child.stdout}`);
       const leftovers = fs
         .readdirSync(tempRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith("goatcitadel-schema-template-"));
-      assert.deepEqual(leftovers, [], "the child must remove the exact mkdtemp directory it owned");
+        .filter((entry) => entry.isDirectory() && entry.name.startsWith("goatcitadel-schema-template-"))
+        .map((entry) => entry.name);
+      assert.deepEqual(leftovers, [], "a process killed without exit handlers must leave no template folder");
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
