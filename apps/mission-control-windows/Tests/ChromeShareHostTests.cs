@@ -64,13 +64,15 @@ public sealed class ChromeShareHostTests
         using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var client = ConnectableClient(name);
         var capture = new ChromeShareHost.Capture(1, Guid.NewGuid(), null, "errand-read");
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource<(Guid Id, string? Attachment)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var requestedRead = false;
         var listener = ChromeShareHost.ListenAsync(name,
-            (_, _) =>
+            async (_, cancellation) =>
             {
+                await written.Task.WaitAsync(cancellation);
                 client.Dispose();
-                return Task.FromResult("received");
+                return "received";
             },
             (_, _) =>
             {
@@ -87,6 +89,7 @@ public sealed class ChromeShareHostTests
         {
             await client.ConnectAsync(stopping.Token);
             await ChromeShareHost.WriteAsync(client, capture, stopping.Token);
+            written.SetResult();
             var outcome = await finished.Task.WaitAsync(stopping.Token);
             Assert.AreEqual(capture.Id, outcome.Id);
             Assert.IsNull(outcome.Attachment);
