@@ -38,8 +38,17 @@ public sealed class ChromeShareHostTests
     {
         var header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 128 * 1024 + 1);
-        using var stream = new MemoryStream(header);
+        using var stream = new FrameHeaderOnlyStream(header);
         Assert.IsNull(await ChromeShareHost.ReadCaptureAsync(stream, CancellationToken.None));
+    }
+
+    private sealed class FrameHeaderOnlyStream(byte[] header) : MemoryStream(header, writable: false)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Assert.IsTrue(buffer.Length <= Length - Position, "An oversized frame must never request payload bytes.");
+            return base.ReadAsync(buffer, cancellationToken);
+        }
     }
 
     [TestMethod]
