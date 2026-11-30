@@ -46,6 +46,7 @@ public sealed partial class MainWindow
     private async Task<string> ReceiveChromeShareAsync(ChromeShareHost.Capture capture, CancellationToken cancellationToken)
     {
         var receipt = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = cancellationToken.Register(() => receipt.TrySetCanceled(cancellationToken));
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             if (cancellationToken.IsCancellationRequested || _profileRecoveryChanging)
@@ -53,25 +54,27 @@ public sealed partial class MainWindow
                 receipt.TrySetResult("unavailable");
                 return;
             }
-            if (_lastAttachedChromeShare == capture.Id || _chromeShareCapture?.Id == capture.Id)
+            if (_lastAttachedChromeShare == capture.Id)
             {
-                receipt.TrySetResult("received");
+                receipt.TrySetResult(capture.IsErrandRead ? "unavailable" : "received");
                 return;
             }
-            if (_chromeShareCapture is not null)
+            if (_chromeShareCapture is { } current)
             {
-                receipt.TrySetResult("busy");
+                var duplicateShare = current.Id == capture.Id && !current.IsErrandRead && !capture.IsErrandRead;
+                receipt.TrySetResult(duplicateShare ? "received" : "busy");
                 return;
             }
+            // Claim the receipt before staging. If the deadline already won, leave no capture behind.
+            if (!receipt.TrySetResult("received")) return;
             _chromeShareCapture = capture;
             if (capture.IsErrandRead) _chromeErrandRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _chromeShareExpiry?.Start();
-            receipt.TrySetResult("received");
             if (_chromeShareDestination is null) OpenRoutePath("/chat");
             else ShowAndFocus();
             SendChromeShareOffer();
         })) return "unavailable";
-        return await receipt.Task.WaitAsync(cancellationToken);
+        return await receipt.Task;
     }
 
     private void ClearChromeShare()

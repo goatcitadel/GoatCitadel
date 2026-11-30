@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.IO.Pipes;
+using System.Text.Json;
 using GoatCitadel.MissionControl.Windows.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -53,6 +55,112 @@ public sealed class ChromeShareHostTests
         await ChromeShareHost.WriteAsync(stream, offer with { Attachment = "premature content" }, CancellationToken.None);
         stream.Position = 0;
         Assert.IsNull(await ChromeShareHost.ReadCaptureAsync(stream, CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task DisconnectedErrandIsFinishedEvenWhenItsAcknowledgementCannotBeSent()
+    {
+        var name = $"GoatCitadel.ChromeShare.Test.{Guid.NewGuid()}";
+        using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var client = ConnectableClient(name);
+        var capture = new ChromeShareHost.Capture(1, Guid.NewGuid(), null, "errand-read");
+        var finished = new TaskCompletionSource<(Guid Id, string? Attachment)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requestedRead = false;
+        var listener = ChromeShareHost.ListenAsync(name,
+            (_, _) =>
+            {
+                client.Dispose();
+                return Task.FromResult("received");
+            },
+            (_, _) =>
+            {
+                requestedRead = true;
+                return Task.FromResult(false);
+            },
+            (received, attachment) =>
+            {
+                finished.SetResult((received.Id, attachment));
+                return Task.CompletedTask;
+            },
+            stopping.Token);
+        try
+        {
+            await client.ConnectAsync(stopping.Token);
+            await ChromeShareHost.WriteAsync(client, capture, stopping.Token);
+            var outcome = await finished.Task.WaitAsync(stopping.Token);
+            Assert.AreEqual(capture.Id, outcome.Id);
+            Assert.IsNull(outcome.Attachment);
+            Assert.IsFalse(requestedRead);
+        }
+        finally
+        {
+            await stopping.CancelAsync();
+            await listener;
+        }
+    }
+
+    [TestMethod]
+    public async Task ActiveErrandAllowsAnotherShareToReceiveBusyThenFinishesTheOriginalRead()
+    {
+        var name = $"GoatCitadel.ChromeShare.Test.{Guid.NewGuid()}";
+        using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var first = ConnectableClient(name);
+        using var second = ConnectableClient(name);
+        var capture = new ChromeShareHost.Capture(1, Guid.NewGuid(), null, "errand-read");
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var listener = ChromeShareHost.ListenAsync(name,
+            (received, _) => Task.FromResult(received.Id == capture.Id ? "received" : "busy"),
+            (_, cancellation) =>
+            {
+                waiting.SetResult();
+                return allowRead.Task.WaitAsync(cancellation);
+            },
+            (_, attachment) =>
+            {
+                finished.SetResult(attachment);
+                return Task.CompletedTask;
+            },
+            stopping.Token);
+        try
+        {
+            await first.ConnectAsync(stopping.Token);
+            await ChromeShareHost.WriteAsync(first, capture, stopping.Token);
+            Assert.AreEqual("received", await ReadStatusAsync(first, stopping.Token));
+            await waiting.Task.WaitAsync(stopping.Token);
+
+            await second.ConnectAsync(stopping.Token);
+            var otherCapture = new ChromeShareHost.Capture(1, Guid.NewGuid(), "Another tab");
+            await ChromeShareHost.WriteAsync(second, otherCapture, stopping.Token);
+            Assert.AreEqual("busy", await ReadStatusAsync(second, stopping.Token));
+            Assert.IsFalse(finished.Task.IsCompleted);
+
+            allowRead.SetResult(true);
+            Assert.AreEqual("read", await ReadStatusAsync(first, stopping.Token));
+            await ChromeShareHost.WriteAsync(first, capture with { Purpose = "errand-result", Attachment = "Result" }, stopping.Token);
+            Assert.AreEqual("Result", await finished.Task.WaitAsync(stopping.Token));
+        }
+        finally
+        {
+            await stopping.CancelAsync();
+            await listener;
+        }
+    }
+
+    private static NamedPipeClientStream ConnectableClient(string name) =>
+        new(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+    private static async Task<string?> ReadStatusAsync(Stream stream, CancellationToken cancellation)
+    {
+        var header = new byte[sizeof(int)];
+        await stream.ReadExactlyAsync(header, cancellation);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        Assert.IsTrue(length is > 0 and <= 128);
+        var payload = new byte[length];
+        await stream.ReadExactlyAsync(payload, cancellation);
+        using var json = JsonDocument.Parse(payload);
+        return json.RootElement.GetProperty("status").GetString();
     }
 
     [TestMethod]

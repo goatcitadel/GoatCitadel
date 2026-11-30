@@ -12,6 +12,7 @@ internal static class ChromeShareHost
     internal const string MessageType = "goatcitadel.chrome-share";
     private const int MaxFrameBytes = 128 * 1024;
     private const int MaxAttachmentLength = 19_000;
+    private const int ListenerCount = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal sealed record Capture(int Version, Guid Id, string? Attachment, string? Purpose = null)
@@ -97,52 +98,88 @@ internal static class ChromeShareHost
         }
     }
 
+    internal static Task ListenAsync(
+        Func<Capture, CancellationToken, Task<string>> receive,
+        Func<Capture, CancellationToken, Task<bool>> waitForRead,
+        Func<Capture, string?, Task> finishRead,
+        CancellationToken stopping) => ListenAsync(PipeName, receive, waitForRead, finishRead, stopping);
+
     internal static async Task ListenAsync(
+        string pipeName,
         Func<Capture, CancellationToken, Task<string>> receive,
         Func<Capture, CancellationToken, Task<bool>> waitForRead,
         Func<Capture, string?, Task> finishRead,
         CancellationToken stopping)
     {
-        while (!stopping.IsCancellationRequested)
+        using var listeners = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        await Task.WhenAll(ListenOnPipeAsync(PipeOptions.FirstPipeInstance), ListenOnPipeAsync(PipeOptions.None));
+
+        async Task ListenOnPipeAsync(PipeOptions firstInstance)
         {
-            using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var cancellation = listeners.Token;
             try
             {
-                await pipe.WaitForConnectionAsync(stopping);
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-                timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                var capture = await ReadCaptureAsync(pipe, timeout.Token);
-                var status = capture is null ? "unavailable" : await receive(capture, timeout.Token);
-                await WriteAsync(pipe, new Reply(status), timeout.Token);
-                if (capture is { IsErrandRead: true } && status == "received")
+                while (!cancellation.IsCancellationRequested)
                 {
-                    string? attachment = null;
+                    // Keep a second instance available to return busy during an active errand.
+                    using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, ListenerCount,
+                        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | firstInstance);
+                    firstInstance = PipeOptions.None;
                     try
                     {
-                        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-                        lifetime.CancelAfter(TimeSpan.FromSeconds(60));
-                        if (await waitForRead(capture, lifetime.Token))
-                        {
-                            await WriteAsync(pipe, new Reply("read"), lifetime.Token);
-                            var observed = await ReadAsync<Capture>(pipe, lifetime.Token);
-                            if (observed is { Version: 1, Purpose: "errand-result" }
-                                && observed.Id == capture.Id && IsValidAttachment(observed.Attachment))
-                                attachment = observed.Attachment;
-                        }
+                        await pipe.WaitForConnectionAsync(cancellation);
+                        await HandleConnectionAsync(pipe, receive, waitForRead, finishRead, cancellation);
                     }
-                    finally { await finishRead(capture, attachment); }
+                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception error) when (error is IOException or OperationCanceledException or JsonException)
+                    {
+                        Trace.TraceWarning("Chrome share pipe request ended ({0}).", error.GetType().Name);
+                    }
                 }
             }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            finally
             {
-                return;
-            }
-            catch (Exception error) when (error is IOException or OperationCanceledException or JsonException)
-            {
-                Trace.TraceWarning("Chrome share pipe request ended ({0}).", error.GetType().Name);
+                // If one listener cannot continue, release its sibling before propagating the failure.
+                await listeners.CancelAsync();
             }
         }
+    }
+
+    private static async Task HandleConnectionAsync(
+        Stream pipe,
+        Func<Capture, CancellationToken, Task<string>> receive,
+        Func<Capture, CancellationToken, Task<bool>> waitForRead,
+        Func<Capture, string?, Task> finishRead,
+        CancellationToken stopping)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        var capture = await ReadCaptureAsync(pipe, timeout.Token);
+        var status = capture is null ? "unavailable" : await receive(capture, timeout.Token);
+        if (capture is not { IsErrandRead: true } || status != "received")
+        {
+            await WriteAsync(pipe, new Reply(status), timeout.Token);
+            return;
+        }
+
+        string? attachment = null;
+        try
+        {
+            await WriteAsync(pipe, new Reply(status), timeout.Token);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            lifetime.CancelAfter(TimeSpan.FromSeconds(60));
+            if (!await waitForRead(capture, lifetime.Token)) return;
+
+            await WriteAsync(pipe, new Reply("read"), lifetime.Token);
+            var observed = await ReadAsync<Capture>(pipe, lifetime.Token);
+            if (observed is { Version: 1, Purpose: "errand-result" }
+                && observed.Id == capture.Id && IsValidAttachment(observed.Attachment))
+                attachment = observed.Attachment;
+        }
+        finally { await finishRead(capture, attachment); }
     }
 
     internal static async Task<Capture?> ReadCaptureAsync(Stream stream, CancellationToken cancellationToken)
