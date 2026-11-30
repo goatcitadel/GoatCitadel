@@ -37,7 +37,10 @@ public sealed partial class MainWindow
             await ChromeShareHost.ListenAsync(
                 ReceiveChromeShareAsync, WaitForChromeErrandReadAsync, FinishChromeErrandReadAsync, _chromeShareStopping.Token);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Chrome share listener stopped ({0}).", error.GetType().Name);
+        }
     }
 
     private async Task<string> ReceiveChromeShareAsync(ChromeShareHost.Capture capture, CancellationToken cancellationToken)

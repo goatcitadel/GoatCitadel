@@ -109,19 +109,19 @@ describe("MeshCapabilityPublicationService remote-worker authority", () => {
       })),
     });
     const tlsExporter = Buffer.alloc(32, 0x11);
-    await expect(
+    const authenticate = (certificateDerSha256: string) =>
       publication.authenticateNodeRequest({
         headers: { authorization: `Bearer ${"a".repeat(43)}` },
         transportIdentity: {
           source: "native_mtls",
-          certificateDerSha256: CERTIFICATE,
+          certificateDerSha256,
           publicKeySpkiSha256: "4".repeat(64),
           trustAnchorDerSha256: "5".repeat(64),
           tlsExporterSha256: createHash("sha256").update(tlsExporter).digest("hex"),
           tlsExporter,
         },
-      }),
-    ).resolves.toMatchObject({
+      });
+    await expect(authenticate(CERTIFICATE)).resolves.toMatchObject({
       identity: {
         provenance: "remote_worker",
         workspaceId: "workspace-a",
@@ -129,5 +129,8 @@ describe("MeshCapabilityPublicationService remote-worker authority", () => {
         remoteWorkerAuthorityFence: fence,
       },
     });
+    const mismatch = await authenticate("9".repeat(64));
+    expect(mismatch).toMatchObject({ statusCode: 503, reason: "mesh_node_native_mtls_required" });
+    expect(mismatch).not.toHaveProperty("identity");
   });
 });

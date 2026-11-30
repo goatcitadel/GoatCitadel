@@ -87,10 +87,14 @@ internal static class ChromeShareHost
             or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             // This process uses stdout exclusively for the Chrome native messaging protocol.
+            Trace.TraceWarning("Chrome share request ended ({0}).", error.GetType().Name);
         }
 
         try { await WriteAsync(output, new Reply(status), timeout.Token); }
-        catch (Exception error) when (error is IOException or OperationCanceledException) { }
+        catch (Exception error) when (error is IOException or OperationCanceledException)
+        {
+            Trace.TraceWarning("Chrome share host could not send its reply ({0}).", error.GetType().Name);
+        }
     }
 
     internal static async Task ListenAsync(
@@ -130,7 +134,14 @@ internal static class ChromeShareHost
                     finally { await finishRead(capture, attachment); }
                 }
             }
-            catch (Exception error) when (error is IOException or OperationCanceledException or JsonException) { }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or JsonException)
+            {
+                Trace.TraceWarning("Chrome share pipe request ended ({0}).", error.GetType().Name);
+            }
         }
     }
 

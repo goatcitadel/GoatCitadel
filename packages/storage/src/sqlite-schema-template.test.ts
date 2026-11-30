@@ -47,23 +47,22 @@ function readLedger(client: DatabaseClient): string[] {
   return rows.map((row) => `${row.version}:${row.name}`);
 }
 
-function readSchemaObjects(client: DatabaseClient): string[] {
-  const rows = client
-    .prepare("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type ASC, name ASC")
-    .all() as unknown as { type: string; name: string }[];
-  return rows.map((row) => `${row.type}:${row.name}`);
+function readSchemaObjects(client: DatabaseClient) {
+  return client
+    .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name")
+    .all();
 }
 
 describe("sqlite schema template", () => {
   it("produces the same ledger and schema as a fully migrated database", () => {
     const previous = process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE;
-    delete process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE;
-    const migrated = openFreshDatabase();
-    const migratedLedger = readLedger(migrated);
-    const migratedSchema = readSchemaObjects(migrated);
-
-    process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE = "1";
     try {
+      delete process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE;
+      const migrated = openFreshDatabase();
+      const migratedLedger = readLedger(migrated);
+      const migratedSchema = readSchemaObjects(migrated);
+
+      process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE = "1";
       // The first call captures the template; the second is seeded from it.
       const captured = openFreshDatabase();
       const seeded = openFreshDatabase();

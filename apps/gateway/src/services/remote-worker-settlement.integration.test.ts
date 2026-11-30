@@ -43,7 +43,6 @@ const DB = (value: Uint8Array): string => createHash("sha256").update(value).dig
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const GENESIS = "0".repeat(64);
 const signal = new AbortController().signal;
-const alwaysLive = { assertLiveAuthority: () => undefined };
 
 let rootDir: string;
 let migrated: MigratedDatabase;
@@ -222,13 +221,35 @@ function seed(s: string) {
 }
 
 async function commitArtifact(
-  assignmentId: string,
+  context: ReturnType<typeof seed>,
   requiredVerifier: string | null,
+  leaseTokenSha256 = context.leaseTokenSha256,
 ): Promise<{ manifestSha256: string; blobSha256: string }> {
   const artifacts = new RemoteWorkerArtifactRepository(db);
   const store = new RemoteWorkerArtifactStore(rootDir);
-  const service = new RemoteWorkerArtifactSettlementService({ repository: artifacts, store, authority: alwaysLive });
-  const key = { registryWorkspaceId: "default", assignmentId, assignmentGeneration: 1, leaseTokenSha256: D("lease") };
+  const service = new RemoteWorkerArtifactSettlementService({
+    repository: artifacts,
+    store,
+    authority: {
+      assertLiveAuthority(input) {
+        const current = context.assignments.resolveActiveAuthorityByLeaseTokenHash(input.leaseTokenSha256);
+        if (
+          !current ||
+          current.generation.registryWorkspaceId !== input.registryWorkspaceId ||
+          current.generation.assignmentId !== input.assignmentId ||
+          current.generation.assignmentGeneration !== input.assignmentGeneration
+        ) {
+          throw new Error("Artifact upload requires the current assignment lease");
+        }
+      },
+    },
+  });
+  const key = {
+    registryWorkspaceId: "default",
+    assignmentId: context.assignmentId,
+    assignmentGeneration: 1,
+    leaseTokenSha256,
+  };
   const fileBytes = new TextEncoder().encode("artifact-content");
   const blobSha256 = DB(fileBytes);
   const logicalPath = "out/result.bin";
@@ -312,7 +333,10 @@ function settleInput(assignmentId: string, leaseTokenSha256: string, outputManif
 describe("HX-506 remote worker settlement integration", () => {
   it("commits artifacts, verifies, settles effects, and gates the assignment settlement end to end", async () => {
     const ctx = seed("full");
-    const { manifestSha256 } = await commitArtifact(ctx.assignmentId, D("verifier-profile"));
+    await expect(commitArtifact(ctx, D("verifier-profile"), D("unrelated lease fixture"))).rejects.toThrow(
+      "Artifact upload requires the current assignment lease",
+    );
+    const { manifestSha256 } = await commitArtifact(ctx, D("verifier-profile"));
 
     // The gate is pending until a passed Gateway verification satisfies it.
     expect(() =>
@@ -382,7 +406,7 @@ describe("HX-506 remote worker settlement integration", () => {
 
   it("blocks the assignment settlement while an effect receipt is in manual reconciliation", async () => {
     const ctx = seed("manual");
-    const { manifestSha256 } = await commitArtifact(ctx.assignmentId, null); // not_required gate
+    const { manifestSha256 } = await commitArtifact(ctx, null); // not_required gate
 
     const effects = new RemoteWorkerEffectSettlementService({
       repository: new RemoteWorkerEffectRepository(db),

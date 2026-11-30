@@ -206,7 +206,12 @@ describe("read-only worker approval wait", () => {
     const recovery = { material: recoveryMaterial, materialSha256: digest(recoveryMaterial) };
     f.resumeRead.mockResolvedValue({ ...f.records, resume: { ...resume, recovery }, phase });
     expect(await f.read()).toMatchObject({ phase, resume: { resumeSha256: recovery.materialSha256 } });
-    recoveryMaterial.nativeRuntimeBindingSha256 = digest("substituted");
+    const mismatchedMaterial = { ...recoveryMaterial, nativeRuntimeBindingSha256: digest("unrelated fixture") };
+    f.resumeRead.mockResolvedValue({
+      ...f.records,
+      resume: { ...resume, recovery: { material: mismatchedMaterial, materialSha256: digest(mismatchedMaterial) } },
+      phase,
+    });
     await expect(f.read()).rejects.toThrow("retained handoff");
     expect(f.writes).not.toHaveBeenCalled();
   });

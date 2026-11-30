@@ -260,6 +260,10 @@ The 31 `cs/call-to-unmanaged-code` and 23 `cs/unmanaged-code` findings on `10d13
 
 Retain these calls. The findings report the native boundary itself and identify no faulty call or signature. Review any newly reported location before using this disposition.
 
+The 2026-11-30 review confirmed that findings #3465 and #3466 flag the same
+`SetForegroundWindow` call and declaration in `MainWindow.xaml.cs`. The direct
+Win32 call remains necessary for foreground activation, so both were dismissed.
+
 ---
 
 ## 8. Code Quality — AI findings

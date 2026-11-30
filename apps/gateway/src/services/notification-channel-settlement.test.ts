@@ -74,6 +74,17 @@ it("returns honest queue admission then reads exact settlement without invoking 
     expect(response.status).toBe("pending");
     const queued = await storage.commsDeliveries.list("fixture-channel");
     expect(queued).toHaveLength(1);
+    const unrelated = await storage.commsDeliveries.createQueued({
+      connectionId: queued[0]!.connectionId,
+      channelKey: queued[0]!.channelKey,
+      target: queued[0]!.target,
+      payload: queued[0]!.payload,
+      idempotencyKey: "unrelated-fixture-delivery",
+    });
+    await storage.commsDeliveries.markSent(unrelated.deliveryId, "unrelated-receipt");
+    expect(await service.listDeliveries("fixture-workspace")).toEqual([
+      expect.objectContaining({ deliveryId: response.deliveries[0]!.deliveryId, status: "pending" }),
+    ]);
     await storage.commsDeliveries.markSent(queued[0]!.deliveryId, "fixture-receipt");
     const records = await service.listDeliveries("fixture-workspace");
     expect(records).toEqual([
@@ -82,7 +93,7 @@ it("returns honest queue admission then reads exact settlement without invoking 
     expect(await service.listDeliveries("fixture-workspace")).toEqual(records);
     expect(await service.listDeliveries("foreign")).toEqual([]);
     expect(deliver).toHaveBeenCalledTimes(1);
-    expect(await storage.commsDeliveries.list("fixture-channel")).toHaveLength(1);
+    expect(await storage.commsDeliveries.list("fixture-channel")).toHaveLength(2);
   } finally {
     await storage.close();
     await rm(directory, { recursive: true, force: true });
