@@ -42,6 +42,7 @@ export function ReleaseReadinessSection() {
                 <p>{view.sentence}</p>
                 <StatusBadge status={view.status} />
               </div>
+              <p className="text-xs text-fg-muted">{view.scope}</p>
               <p className="text-xs text-fg-muted">
                 <TimeText value={data.generatedAt} prefix="Checked" />
               </p>

@@ -24,20 +24,31 @@ const BUILD_KIND: Readonly<Record<ReviewReadinessSummary["runtimeIdentity"]["kin
   packaged: "packaged build",
 };
 
-/** Release and review readiness in operator words: a status, one sentence, blockers and review checks. */
+/**
+ * What `release.verified` covers: the signed certificate, its required checks and the
+ * installed files. Release-candidate acceptance is outside it, so the copy says so.
+ */
+const CERTIFICATE_SCOPE =
+  "Checks the signed release certificate, its required checks and the installed files. " +
+  "Install, upgrade and live acceptance aren't part of this check.";
+const NO_CERTIFICATE_SCOPE = "This build has no signed release certificate.";
+
+/** Release and review readiness in operator words: a status, its scope, blockers and review checks. */
 export function releaseReadinessSummary(summary: ReviewReadinessSummary): {
   status: StatusPresentation;
+  scope: string;
   sentence: string;
   blockers: { key: string; title: string; detail: string }[];
   checks: { key: string; title: string; status: StatusPresentation }[];
 } {
   const identity = summary.runtimeIdentity;
   const release = identity.release;
+  const certified = release.certificateState !== "absent";
   const status: StatusPresentation = release.verified
-    ? { label: "Verified", tone: "done" }
-    : release.certificateState === "absent"
-      ? { label: "Not certified", tone: "neutral" }
-      : { label: "Blocked", tone: "failed" };
+    ? { label: "Certificate and files verified", tone: "done" }
+    : certified
+      ? { label: "Certificate blocked", tone: "failed" }
+      : { label: "Not certified", tone: "neutral" };
   const proof = release.requiredProof;
   const sentence =
     `Version ${identity.version}, ${BUILD_KIND[identity.kind] ?? "build"}. ` +
@@ -45,6 +56,7 @@ export function releaseReadinessSummary(summary: ReviewReadinessSummary): {
     `${plural(summary.openFindings, "open review finding")}.`;
   return {
     status,
+    scope: certified ? CERTIFICATE_SCOPE : NO_CERTIFICATE_SCOPE,
     sentence,
     blockers: release.reasonCodes.map((code, index) => ({
       key: `${index}:${code}`,

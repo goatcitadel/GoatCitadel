@@ -38,9 +38,10 @@ function summary(
 }
 
 describe("releaseReadinessSummary", () => {
-  it("reads a release with reasons as Blocked, one blocker per reason, in plain words", () => {
+  it("reads a release with reasons as a blocked certificate, one blocker per reason, in plain words", () => {
     const result = releaseReadinessSummary(summary());
-    expect(result.status).toEqual({ label: "Blocked", tone: "failed" });
+    expect(result.status).toEqual({ label: "Certificate blocked", tone: "failed" });
+    expect(result.scope).toContain("Install, upgrade and live acceptance aren't part of this check.");
     expect(result.blockers.map((item) => item.detail)).toEqual([
       "One required check failed.",
       "The certificate has no attestation.",
@@ -49,17 +50,32 @@ describe("releaseReadinessSummary", () => {
     expect(result.sentence).toContain("12 of 14 required checks passed");
   });
 
-  it("reads a verified release as Verified", () => {
+  it("names what a verified release covers and what it leaves to acceptance", () => {
     const result = releaseReadinessSummary(summary({ verified: true, reasonCodes: [], reasons: [] }));
-    expect(result.status).toEqual({ label: "Verified", tone: "done" });
+    expect(result.status).toEqual({ label: "Certificate and files verified", tone: "done" });
+    expect(result.scope).toBe(
+      "Checks the signed release certificate, its required checks and the installed files. " +
+        "Install, upgrade and live acceptance aren't part of this check.",
+    );
     expect(result.blockers).toEqual([]);
   });
 
-  it("reads a build without a release certificate as Not certified, not Blocked", () => {
+  it("never labels a release plainly Verified", () => {
+    for (const release of [
+      { verified: true, reasonCodes: [], reasons: [] },
+      {},
+      { certificateState: "absent" as const },
+    ]) {
+      expect(releaseReadinessSummary(summary(release)).status.label).not.toBe("Verified");
+    }
+  });
+
+  it("reads a build without a release certificate as Not certified, not blocked", () => {
     const result = releaseReadinessSummary(
       summary({ certificateState: "absent", reasonCodes: ["certificate_absent"], reasons: ["No certificate."] }),
     );
     expect(result.status).toEqual({ label: "Not certified", tone: "neutral" });
+    expect(result.scope).toBe("This build has no signed release certificate.");
   });
 
   it("names review checks without script names and presents their state", () => {

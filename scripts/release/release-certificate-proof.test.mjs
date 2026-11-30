@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   assertExactReleaseProof,
@@ -15,6 +16,7 @@ import {
   selectReleaseCommitRun,
   summarizeRequiredLaneExactSha,
 } from "./release-certificate-proof.mjs";
+import { fixtureRecord } from "./release-acceptance.fixture.mjs";
 
 test("release workflow lookup follows pagination while preserving the endpoint and exact SHA", async () => {
   const endpoint = "https://api.github.com/repos/example/project/actions/workflows/verify.yml/runs?head_sha=abc&per_page=100";
@@ -860,6 +862,133 @@ test("release certificate only allows the Windows claim with successful matching
   }
 });
 
+test("the tagged release hands the selected run's AppContainer proof to the certificate writer", (t) => {
+  const commit = "a".repeat(40);
+  const cases = [
+    { name: "matching", runAttempt: 2, proof: { attempt: "2" }, expected: true },
+    { name: "mismatched-attempt", runAttempt: 2, proof: { attempt: "1" } },
+    { name: "stale-commit", runAttempt: 1, proof: { commit: "b".repeat(40) } },
+    { name: "stale-run", runAttempt: 1, proof: { runId: "122" } },
+  ];
+  for (const { name, runAttempt, proof, expected = false } of cases) {
+    const fixture = makeCertificateWriterFixture(t, `handoff-${name}`);
+    const workflows = mockCertificateWorkflows({ "verification-1-0-release-proof.yml": { run_attempt: runAttempt } });
+    const selected = runHostileSandboxProofHelper(
+      ["select-run", "--repository", "goatcitadel/GoatCitadel", "--commit", commit],
+      workflows,
+    );
+    assert.equal(selected.status, 0, selected.stderr);
+    const outputs = parseStepOutputs(selected.stdout);
+    assert.deepEqual(outputs, { run_id: "123", run_attempt: String(runAttempt) }, name);
+
+    // Same layout as the downloaded lane artifact: <verification run>/diagnostics/<proof>.
+    const artifactDir = path.join(fixture.root, "hostile-sandbox-proof");
+    writeSandboxProof(fixture, {
+      ...proof,
+      file: path.join(artifactDir, "code-mode-hostile-sandbox-run", "diagnostics", "code-mode-hostile-sandbox-proof.json"),
+    });
+    const located = runHostileSandboxProofHelper([
+      "locate",
+      "--dir",
+      artifactDir,
+      "--commit",
+      commit,
+      "--run-id",
+      outputs.run_id,
+      "--run-attempt",
+      outputs.run_attempt,
+    ]);
+    assert.equal(located.status, 0, located.stderr);
+    assert.equal(located.stdout.includes("::warning title=Windows AppContainer proof::"), !expected, name);
+
+    const result = runCertificateWriter(fixture, {
+      ...workflows,
+      requireSuccess: true,
+      sandboxProof: parseStepOutputs(located.stdout).proof_file,
+    });
+    // A blocked claim is recorded, not hidden: the certificate is still issued.
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const certificate = JSON.parse(fs.readFileSync(fixture.outFile, "utf8"));
+    const claim = certificate.hostileSandboxWindowsClaim;
+    assert.equal(claim.artifactRunMatched, expected, name);
+    assert.equal(claim.publicClaimAllowed, expected, name);
+    assert.equal(claim.proofRef?.endsWith("diagnostics/code-mode-hostile-sandbox-proof.json"), true, name);
+    assert.equal(certificate.parityClosure.verdict, expected ? "parity-ready" : "not parity-ready", name);
+    if (!expected) {
+      assert.match(claim.blockers.join("\n"), /does not match the selected GitHub workflow run attempt/u, name);
+    }
+  }
+});
+
+test("a release certificate without an AppContainer proof keeps the Windows claim blocked", (t) => {
+  for (const [name, sandboxProof] of [["omitted", undefined], ["absent-file", "missing-proof.json"]]) {
+    const fixture = makeCertificateWriterFixture(t, `sandbox-${name}`);
+    const result = runCertificateWriter(fixture, {
+      ...mockCertificateWorkflows(),
+      requireSuccess: true,
+      sandboxProof: sandboxProof && path.join(fixture.root, sandboxProof),
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const certificate = JSON.parse(fs.readFileSync(fixture.outFile, "utf8"));
+    assert.equal(certificate.hostileSandboxWindowsClaim.publicClaimAllowed, false, name);
+    assert.match(certificate.hostileSandboxWindowsClaim.blockers.join("\n"), /proof artifact was not provided/u, name);
+    assert.equal(certificate.parityClosure.verdict, "not parity-ready", name);
+    assert.ok(certificate.parityClosure.blockers.includes("Windows hostile-sandbox public claim: not proved"), name);
+  }
+});
+
+test("a 1.0-or-later certificate is issued only with acceptance for its exact commit", (t) => {
+  const recorded = makeCertificateWriterFixture(t, "acceptance-recorded");
+  let result = runCertificateWriter(recorded, { ...mockCertificateWorkflows(), requireSuccess: true });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  let certificate = JSON.parse(fs.readFileSync(recorded.outFile, "utf8"));
+  const recordBytes = fs.readFileSync(recorded.acceptanceRecord);
+  assert.equal(certificate.releaseCandidateAcceptance.status, "recorded");
+  assert.equal(certificate.releaseCandidateAcceptance.required, true);
+  assert.equal(certificate.releaseCandidateAcceptance.recordSha256, createHash("sha256").update(recordBytes).digest("hex"));
+  assert.deepEqual(certificate.releaseCandidateAcceptance.record, JSON.parse(recordBytes.toString("utf8")));
+
+  const missing = makeCertificateWriterFixture(t, "acceptance-missing");
+  result = runCertificateWriter(missing, { ...mockCertificateWorkflows(), requireSuccess: true, acceptanceRecord: null });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Release-candidate acceptance is missing for v1\.0\.0/u);
+  certificate = JSON.parse(fs.readFileSync(missing.outFile, "utf8"));
+  assert.equal(certificate.releaseCandidateAcceptance.status, "missing");
+  assert.equal(certificate.releaseCandidateAcceptance.record, null);
+
+  const otherCommit = makeCertificateWriterFixture(t, "acceptance-other-commit");
+  fs.writeFileSync(otherCommit.acceptanceRecord, JSON.stringify(fixtureRecord({ commit: "b".repeat(40) })));
+  result = runCertificateWriter(otherCommit, { ...mockCertificateWorkflows(), requireSuccess: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /acceptance is invalid for v1\.0\.0: The record names another commit/u);
+
+  const garbled = makeCertificateWriterFixture(t, "acceptance-garbled");
+  fs.writeFileSync(garbled.acceptanceRecord, "{not json");
+  result = runCertificateWriter(garbled, { ...mockCertificateWorkflows(), requireSuccess: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /not valid JSON/u);
+
+  // Without --require-success the certificate still says acceptance is missing.
+  const report = makeCertificateWriterFixture(t, "acceptance-report-only");
+  result = runCertificateWriter(report, { ...mockCertificateWorkflows(), acceptanceRecord: null });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(report.outFile, "utf8")).releaseCandidateAcceptance.status, "missing");
+});
+
+test("pre-1.0 tags keep publishing without a release-candidate acceptance record", (t) => {
+  const fixture = makeCertificateWriterFixture(t, "acceptance-pre-1", { version: "0.9.12" });
+  const result = runCertificateWriter(fixture, { ...mockCertificateWorkflows(), requireSuccess: true });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const certificate = JSON.parse(fs.readFileSync(fixture.outFile, "utf8"));
+  assert.deepEqual(certificate.releaseCandidateAcceptance, {
+    required: false,
+    status: "not_required",
+    blockers: [],
+    recordSha256: null,
+    record: null,
+  });
+});
+
 test("a failed required workflow blocks parity even if all parity checks and the Windows claim pass", (t) => {
   const fixture = makeCertificateWriterFixture(t, "parity-failed-trivy");
   const result = runCertificateWriter(fixture, {
@@ -1157,13 +1286,18 @@ function fixedSignedArtifactFixturePaths() {
 }
 
 function makeCertificateWriterFixture(t, suffix = "default", options = {}) {
+  const version = options.version ?? "1.0.0";
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `goat-release-certificate-${suffix}-`));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const artifactsDir = path.join(root, "release-artifacts");
   const proofZip = path.join(root, "release-proof.zip");
   const outFile = path.join(root, "release-certificate.json");
+  const acceptanceRecord = path.join(root, "release-candidate-acceptance.json");
+  if (Number(version.split(".")[0]) >= 1) {
+    fs.writeFileSync(acceptanceRecord, `${JSON.stringify(fixtureRecord({ version }), null, 2)}\n`);
+  }
   const manifests = {};
-  for (const relativePath of fixedReleaseAssetFixturePaths()) {
+  for (const relativePath of fixedReleaseAssetFixturePaths(version)) {
     const filePath = path.join(artifactsDir, ...relativePath.split("/"));
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, `fixture:${relativePath}\n`);
@@ -1177,7 +1311,7 @@ function makeCertificateWriterFixture(t, suffix = "default", options = {}) {
     const payload = {
       schemaVersion: 2,
       product: "GoatCitadel",
-      version: "1.0.0",
+      version,
       sourceCommit: "a".repeat(40),
       sourceModified: options.dirtyTarget === target,
       target,
@@ -1199,17 +1333,17 @@ function makeCertificateWriterFixture(t, suffix = "default", options = {}) {
     manifests[target] = manifestPath;
   }
   fs.writeFileSync(proofZip, "proof\n");
-  return { root, artifactsDir, proofZip, outFile, manifests };
+  return { root, artifactsDir, proofZip, outFile, manifests, version, acceptanceRecord };
 }
 
-function fixedReleaseAssetFixturePaths() {
+function fixedReleaseAssetFixturePaths(version = "1.0.0") {
   const signedArtifacts = [
     "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe",
     "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
     "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
     "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "linux-x64-experimental-release-assets/GoatCitadel-1.0.0-linux-x64.tar.gz",
-    "macos-arm64-experimental-release-assets/GoatCitadel-1.0.0-macos-arm64.dmg",
+    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz`,
+    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg`,
   ];
   return [
     ...signedArtifacts,
@@ -1222,8 +1356,8 @@ function fixedReleaseAssetFixturePaths() {
     "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256",
     "windows-arm64-release-assets/identity-manifest.json",
     "windows-arm64-release-assets/app/release-manifest.json",
-    "linux-x64-experimental-release-assets/GoatCitadel-1.0.0-linux-x64.tar.gz.sha256",
-    "macos-arm64-experimental-release-assets/GoatCitadel-1.0.0-macos-arm64.dmg.sha256",
+    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz.sha256`,
+    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg.sha256`,
   ];
 }
 
@@ -1271,27 +1405,54 @@ function writeSandboxProof(fixture, {
   windowsChecksFailed = [],
   claimAllowed = true,
   attempt = "1",
+  commit = "a".repeat(40),
+  runId = "123",
+  file = path.join(fixture.root, "sandbox-proof.json"),
 } = {}) {
-  const file = path.join(fixture.root, "sandbox-proof.json");
   const windowsProof = { platform: "win32", status: windowsStatus, checksPassed: [], checksFailed: windowsChecksFailed };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({
     platform,
     currentPlatformProof: { platform, status: platformStatus, checksPassed: [], checksFailed: [] },
-    githubRun: { commit: "a".repeat(40), repository: "goatcitadel/GoatCitadel", runId: "123", attempt },
+    githubRun: { commit, repository: "goatcitadel/GoatCitadel", runId, attempt },
     claim: { publicClaimAllowed: claimAllowed, platformClaims: { win32: { publicClaimAllowed: claimAllowed, proof: windowsProof, blockers: [] } } },
   }));
   return file;
 }
 
+function runHostileSandboxProofHelper(args, workflows = {}) {
+  const helper = fileURLToPath(new URL("./hostile-sandbox-proof-artifact.mjs", import.meta.url));
+  return spawnSync(
+    process.execPath,
+    [...(workflows.preload ? ["--import", workflows.preload] : []), helper, ...args],
+    {
+      env: { ...process.env, ...workflows.env, GITHUB_SHA: "a".repeat(40), GITHUB_OUTPUT: "" },
+      encoding: "utf8",
+    },
+  );
+}
+
+function parseStepOutputs(stdout) {
+  return Object.fromEntries(
+    stdout
+      .split(/\r?\n/u)
+      .filter((line) => /^[a-z_]+=/u.test(line))
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+}
+
 function runCertificateWriter(fixture, options = {}) {
   const runtimeManifests = options.runtimeManifests ?? Object.entries(fixture.manifests);
+  const version = fixture.version ?? "1.0.0";
+  const tag = `v${version}`;
+  const acceptanceRecord = options.acceptanceRecord === undefined ? fixture.acceptanceRecord : options.acceptanceRecord;
   const args = [
     ...(options.preload ? ["--import", options.preload] : []),
     fileURLToPath(new URL("./write-release-certificate.mjs", import.meta.url)),
     "--version",
-    "1.0.0",
+    version,
     "--tag",
-    "v1.0.0",
+    tag,
     "--commit",
     "a".repeat(40),
     "--repository",
@@ -1308,16 +1469,17 @@ function runCertificateWriter(fixture, options = {}) {
   }
   if (options.requireSuccess) args.push("--require-success");
   if (options.sandboxProof) args.push("--hostile-sandbox-proof", options.sandboxProof);
+  if (acceptanceRecord) args.push("--acceptance-record", acceptanceRecord);
   const env = {
     ...process.env,
     GITHUB_ACTIONS: "true",
     GITHUB_EVENT_NAME: "push",
-    GITHUB_REF: "refs/tags/v1.0.0",
-    GITHUB_REF_NAME: "v1.0.0",
+    GITHUB_REF: `refs/tags/${tag}`,
+    GITHUB_REF_NAME: tag,
     GITHUB_SHA: "a".repeat(40),
     GITHUB_REPOSITORY: "goatcitadel/GoatCitadel",
     GITHUB_WORKFLOW: "Release Installers and Bundles",
-    GITHUB_WORKFLOW_REF: "goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@refs/tags/v1.0.0",
+    GITHUB_WORKFLOW_REF: `goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@refs/tags/${tag}`,
     GITHUB_TOKEN: "",
     GOATCITADEL_HOSTILE_SANDBOX_PROOF: "",
     ...options.env,
