@@ -24,26 +24,12 @@ export function removeTempDirectory(directory: string): void {
   fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
 
-/**
- * Runs `open` with the storage owner's own schema template off. This module already keeps the migrated snapshot, so
- * the owner's template would only hold a second in-memory copy of the same database (about 8 MB) for the test file.
- */
-function withoutStorageTemplate<T>(open: () => T): T {
-  const previous = process.env[SCHEMA_TEMPLATE_ENV];
-  delete process.env[SCHEMA_TEMPLATE_ENV];
-  try {
-    return open();
-  } finally {
-    if (previous !== undefined) process.env[SCHEMA_TEMPLATE_ENV] = previous;
-  }
-}
-
 function readMigratedSnapshot(): Buffer {
   if (migratedSnapshot) return migratedSnapshot;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-test-snapshot-"));
   try {
     const snapshotPath = path.join(directory, "snapshot.db");
-    const database = withoutStorageTemplate(() => createDatabase({ dbPath: snapshotPath }));
+    const database = createDatabase({ dbPath: snapshotPath });
     try {
       // Fold the WAL into the main file so the bytes read below are the whole database.
       database.exec("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -58,11 +44,12 @@ function readMigratedSnapshot(): Buffer {
 }
 
 /**
- * Writes a fresh migrated database to `dbPath`, which must not exist yet, then runs `open` on it with the storage
- * owner's own template off. `open` still runs `createDatabase`, which checks the migration ledger and the schema shape.
- * A run that turns the template off on purpose (`GOATCITADEL_SQLITE_SCHEMA_TEMPLATE=0`) gets a full migration instead.
+ * Writes a fresh migrated database to `dbPath`, which must not exist yet, then runs `open` on it. `open` still runs
+ * `createDatabase`, which checks the migration ledger and the schema shape, and the storage owner's own template never
+ * touches a file that already exists. A run that turns the template off on purpose
+ * (`GOATCITADEL_SQLITE_SCHEMA_TEMPLATE=0`) gets a full migration instead.
  */
 export function openOnMigratedFile<T>(dbPath: string, open: () => T): T {
   if (process.env[SCHEMA_TEMPLATE_ENV] !== "0") fs.writeFileSync(dbPath, readMigratedSnapshot(), { flag: "wx" });
-  return withoutStorageTemplate(open);
+  return open();
 }
