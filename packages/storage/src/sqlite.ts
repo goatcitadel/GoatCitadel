@@ -517,7 +517,8 @@ function seedFromSchemaTemplate(dbPath: string): boolean {
     try {
       fs.ftruncateSync(descriptor, 0);
     } catch {
-      // Then opening the partial copy fails loudly; nothing is silently wrong.
+      // Best effort: if even this fails, opening the partial copy fails loudly,
+      // so nothing is silently wrong.
     }
   } finally {
     try {
