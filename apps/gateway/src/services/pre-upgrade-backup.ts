@@ -27,6 +27,15 @@ const RECORD_FILE = "pre-upgrade-backups.json";
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
 const BACKUP_FOLDER_SUFFIX = ".backup";
+const BUILD_NAME_PART_MAX = 32;
+
+/** A packaged build: its full identity, and a short form of it for backup folder names. */
+interface PackagedBuild {
+  /** `<version>-<first 12 characters of the commit>`, as the release manifest gives them, never shortened. */
+  id: string;
+  /** At most 32 characters, ending with the commit. */
+  namePart: string;
+}
 
 /**
  * The upgrade backups this runtime made, kept beside its data. Installs under one user account share
@@ -76,8 +85,9 @@ export async function backupBeforeUpgrade(
   config: GatewayRuntimeConfig,
   options: PreUpgradeBackupOptions = {},
 ): Promise<PreUpgradeBackupOutcome> {
-  const build = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
-  if (!build) return { status: "not_packaged" };
+  const packaged = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
+  if (!packaged) return { status: "not_packaged" };
+  const build = packaged.id;
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
   if (previousBuild === build) return { status: "same_build", build };
@@ -97,7 +107,7 @@ export async function backupBeforeUpgrade(
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
 
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, build, options);
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -108,14 +118,15 @@ async function writeUpgradeBackup(
   config: GatewayRuntimeConfig,
   record: UpgradeBackupRecord,
   backupDir: string,
-  build: string,
+  packaged: PackagedBuild,
   options: PreUpgradeBackupOptions,
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
+  const build = packaged.id;
   // Installs share the backup folder, and the backup service replaces a backup of the same name, so
   // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
-  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${build}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
+  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
   await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
@@ -162,7 +173,7 @@ async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): 
   return await service.createBackup({ name });
 }
 
-async function readPackagedBuild(appDir: string | undefined): Promise<string | undefined> {
+async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBuild | undefined> {
   if (!appDir?.trim()) return undefined;
   let manifest: { version?: unknown; sourceCommit?: unknown; source?: { commit?: unknown } };
   try {
@@ -180,7 +191,8 @@ async function readPackagedBuild(appDir: string | undefined): Promise<string | u
       : typeof manifest.source?.commit === "string"
         ? manifest.source.commit
         : "unknown";
-  return toNamePart(`${version}-${commit.slice(0, 12)}`);
+  const shortCommit = commit.slice(0, 12);
+  return { id: `${version}-${shortCommit}`, namePart: buildNamePart(version, shortCommit) };
 }
 
 async function readStartedBuild(
@@ -273,17 +285,23 @@ function isUpgradeBackupName(value: unknown): value is string {
 
 /**
  * Backup names allow only lowercase letters, digits, dots, dashes and underscores, and the backup
- * service cuts them at 80 characters and merges repeated dashes. Capping the build at 32 characters,
- * with no dash at either end, keeps the whole upgrade backup name (73 at most) as the service saves it.
+ * service cuts them at 80 characters and merges repeated dashes. A build part of at most 32
+ * characters, with no dash at either end, keeps the whole upgrade backup name (73 at most) as the
+ * service saves it. The version is shortened first, so the name always keeps the commit.
  */
+function buildNamePart(version: string, commit: string): string {
+  const commitPart = toNamePart(commit).slice(0, 12).replace(/-+$/u, "");
+  const versionRoom = BUILD_NAME_PART_MAX - commitPart.length - 1;
+  const versionPart = toNamePart(version).slice(0, versionRoom).replace(/-+$/u, "");
+  return [versionPart, commitPart].filter(Boolean).join("-") || "build";
+}
+
 function toNamePart(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-/g, "")
-    .slice(0, 32)
-    .replace(/-+$/g, "");
+    .replace(/^-|-$/g, "");
 }
 
 /** `20261130t120000123z`, to the millisecond. */

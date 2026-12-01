@@ -177,6 +177,24 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
+  it("tells two builds apart by commit even when their long version names match", async () => {
+    const version = `1.0.0-${"x".repeat(40)}`;
+    const install = await createInstall({ version });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA.replace("0", "f") }),
+    );
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `${version}-f123456789ab` });
+    const names = await listBackups(install.backupDir);
+    expect(names).toHaveLength(2);
+    // The shortened folder name still carries the commit.
+    expect(names.some((name) => name.includes("-f123456789ab-"))).toBe(true);
+  });
+
   it("reuses its backup after a failed start even when the version name is long", async () => {
     const install = await createInstall({ version: "a".repeat(60) });
     const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
