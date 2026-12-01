@@ -3581,7 +3581,7 @@ export class ImprovementService {
         kind: "routing_rule",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Library › Agents",
+        nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
         evidenceCount: topRoutingGap.count,
       });
     }
@@ -3606,7 +3606,7 @@ export class ImprovementService {
         kind: "specialist_candidate",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Library › Candidates and mesh",
+        nativeDestination: "System › Improvement (/system/improvement)",
         evidenceCount: Math.max(1, suggestion.evidenceCount),
       });
     }
