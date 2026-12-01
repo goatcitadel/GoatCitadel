@@ -87,6 +87,31 @@ describe("Gateway storage startup upgrade backup", () => {
     }
   });
 
+  it("stops startup when it cannot record that the build started cleanly", async () => {
+    // Without the record, a later retry of an upgrade could reuse a backup that misses new writes.
+    const app = Fastify();
+    const failure = new Error("could not record the started build");
+    const close = vi.fn().mockResolvedValue(undefined);
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockResolvedValue({ status: "same_build" });
+    startup.record.mockReset().mockRejectedValue(failure);
+    startup.create.mockReset().mockImplementation(() => ({
+      attachDevDiagnosticsLogger: vi.fn(),
+      initCritical: vi.fn(async () => undefined),
+      close,
+    }));
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toBe(failure);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(startup.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close().catch(() => undefined);
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not open storage when startup gave up while the upgrade backup was still running", async () => {
     // Fastify stops waiting for a plugin at its timeout and closes the app, but the plugin keeps running.
     const app = Fastify({ pluginTimeout: 50 });

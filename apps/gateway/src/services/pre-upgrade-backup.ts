@@ -159,9 +159,32 @@ export async function recordStartedBuild(
   if (outcome.status === "not_packaged") return;
   const markerPath = startedBuildMarkerPath(config);
   const tempPath = `${markerPath}.tmp-${process.pid}`;
-  await fs.mkdir(path.dirname(markerPath), { recursive: true });
-  await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
-  await fs.rename(tempPath, markerPath);
+  try {
+    await fs.mkdir(path.dirname(markerPath), { recursive: true });
+    await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
+    await fs.rename(tempPath, markerPath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw new StartedBuildRecordError(error);
+  }
+}
+
+/**
+ * The started-build record dates which upgrade backups are still current, so the Gateway does not
+ * accept changes without it: a later retry of an upgrade would reuse a backup that misses them.
+ */
+export class StartedBuildRecordError extends Error {
+  public constructor(cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`GoatCitadel could not record that this build started, so it stopped before accepting changes. ${reason}`, {
+      cause,
+    });
+    this.name = "StartedBuildRecordError";
+    attachOperatorSummary(
+      this,
+      "GoatCitadel could not save a file in its data folder, so it stopped before accepting changes. Check that the data folder has free space and can be written to, then press Retry. Open Logs for details.",
+    );
+  }
 }
 
 async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): Promise<{ outputPath: string }> {

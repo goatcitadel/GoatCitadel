@@ -9,6 +9,7 @@ import { verifyBackupOffline } from "./backup-retention-service.js";
 import {
   PRE_UPGRADE_BACKUP_KEEP,
   PreUpgradeBackupError,
+  StartedBuildRecordError,
   backupBeforeUpgrade,
   recordStartedBuild,
 } from "./pre-upgrade-backup.js";
@@ -311,6 +312,19 @@ describe("backupBeforeUpgrade", () => {
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
 
     expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.1-${SHA}` });
+  });
+
+  it("explains a started-build record that cannot be written", async () => {
+    const install = await createInstall();
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    // A folder where the record file belongs makes the write fail.
+    await fs.mkdir(path.join(install.rootDir, "data", "last-started-build.json"));
+
+    const attempt = recordStartedBuild(install.config, outcome);
+
+    await expect(attempt).rejects.toBeInstanceOf(StartedBuildRecordError);
+    const error = await attempt.catch((caught: unknown) => caught);
+    expect(readOperatorSummary(error)).toMatch(/could not save a file in its data folder/u);
   });
 
   it("skips a fresh install that has no database yet", async () => {

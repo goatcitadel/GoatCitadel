@@ -136,8 +136,10 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   try {
     await recordStartedBuild(config, preUpgrade);
   } catch (error) {
-    // Not fatal: the next start finds this build's backup and does not make another.
-    fastify.log.warn(error, "could not record the started build for upgrade backups");
+    // The record dates which upgrade backups are still current; serving writes without it would let a
+    // later retry of an upgrade reuse a backup that misses them.
+    fastify.log.error(error, "could not record the started build for upgrade backups");
+    return cleanupFailedStartup(error);
   }
 
   const closePostgresRecovery = startInstalledNativePostgresRecovery(
