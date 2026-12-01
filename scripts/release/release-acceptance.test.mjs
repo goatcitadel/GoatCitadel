@@ -9,6 +9,7 @@ import {
   ACCEPTANCE_RECORD_ARTIFACT,
   ACCEPTANCE_WORKFLOW_FILE,
   LIVE_ACCEPTANCE_ARTIFACT,
+  MAX_ACCEPTANCE_RECORD_BYTES,
   acceptanceRequiredForTag,
   assessAcceptanceForCertificate,
   deriveAcceptanceRecord,
@@ -197,15 +198,65 @@ test("refuses evidence that is not bound to this commit, these EXEs and these ru
 
 test("a stored record needs CI evidence on every row, not only operator links", () => {
   const record = fixtureRecord();
-  const linkOnly = structuredClone(record);
-  linkOnly.rows.liveChannel.evidence = [{ kind: "link", url: "https://example.test", attestedBy: FIXTURE_ACTOR }];
-  assert.match(validateAcceptanceRecordShape(linkOnly).join("\n"), /Row liveChannel has no CI evidence/u);
+  const binding = { commit, tag: record.tag, version: record.version, repository: FIXTURE_REPOSITORY };
+  const artifact = record.rows.liveChannel.evidence[0];
+  for (const item of [
+    null,
+    {},
+    { ...artifact, kind: "unknown" },
+    { ...artifact, runId: 0 },
+    { ...artifact, artifact: "" },
+    { ...artifact, file: " " },
+    { kind: "link", url: "https://example.test", attestedBy: FIXTURE_ACTOR },
+  ]) {
+    const invalid = structuredClone(record);
+    invalid.rows.liveChannel.evidence = [item];
+    const assessment = assessAcceptanceForCertificate(invalid, binding);
+    assert.equal(assessment.status, "invalid");
+    assert.ok(assessment.blockers.includes("Row liveChannel has no CI evidence."));
+  }
+  const invalidRun = structuredClone(record);
+  invalidRun.rows.exactCandidateProof.evidence[0].runAttempt = null;
+  assert.ok(validateAcceptanceRecordShape(invalidRun).includes("Row exactCandidateProof has no CI evidence."));
   const notPassed = structuredClone(record);
   notPassed.rows.uninstall["windows-arm64"].status = "skipped";
   assert.match(validateAcceptanceRecordShape(notPassed).join("\n"), /Row uninstall\.windows-arm64 has not passed/u);
   const noDigest = structuredClone(record);
   delete noDigest.installers["windows-arm64"];
   assert.match(validateAcceptanceRecordShape(noDigest).join("\n"), /no windows-arm64 EXE digest/u);
+});
+
+test("the evidence-runs command accepts a record at the byte limit and rejects one byte more", (t) => {
+  const cli = fileURLToPath(new URL("./release-acceptance-cli.mjs", import.meta.url));
+  const file = path.join(tempDir(t), "release-candidate-acceptance.json");
+  const preload = path.join(path.dirname(file), "reject-unbounded-reads.cjs");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("node:fs");
+const readFileSync = fs.readFileSync;
+fs.readFileSync = (file, ...args) => {
+  if (file === ${JSON.stringify(file)} || typeof file === "number") {
+    throw new Error("Acceptance records must use bounded reads.");
+  }
+  return readFileSync(file, ...args);
+};`,
+  );
+  const json = JSON.stringify(fixtureRecord());
+  fs.writeFileSync(file, json.padEnd(MAX_ACCEPTANCE_RECORD_BYTES, " "));
+  const run = () =>
+    spawnSync(process.execPath, ["--require", preload, cli, "evidence-runs", "--record", file], {
+      env: { ...process.env, GITHUB_OUTPUT: "" },
+      encoding: "utf8",
+    });
+  const atLimit = run();
+  assert.equal(atLimit.status, 0, atLimit.stderr);
+  assert.match(atLimit.stdout, /^candidate_run=501\r?\n/u);
+
+  fs.appendFileSync(file, " ");
+  const oversized = run();
+  assert.equal(oversized.status, 1, oversized.stderr);
+  assert.match(oversized.stderr, /The acceptance record must be between 1 and 262144 bytes/u);
+  assert.equal(oversized.stdout, "");
 });
 
 test("reads downloaded evidence, recomputing EXE digests and accepting BOM-prefixed JSON", async (t) => {

@@ -192,11 +192,12 @@ async function copyArtifactWithProofs(artifactPath, destinationDir, artifactsRoo
   fs.copyFileSync(signaturePath, `${targetArtifactPath}.sig`);
   fs.copyFileSync(certificatePath, `${targetArtifactPath}.pem`);
 
+  const { sha256, sizeBytes } = await hashFile(targetArtifactPath);
   return {
     fileName: basename,
     relativePath: `artifact/${artifactRelativePath}`,
-    checksumSha256: await sha256File(artifactPath),
-    sizeBytes: fs.statSync(artifactPath).size,
+    checksumSha256: sha256,
+    sizeBytes,
   };
 }
 
@@ -456,7 +457,7 @@ async function buildLockedInputRecords() {
   return await Promise.all(
     listReleaseLockedInputs().map(async (filePath) => ({
       path: filePath,
-      sha256: await sha256File(path.join(repoRoot, filePath)),
+      sha256: (await hashFile(path.join(repoRoot, filePath))).sha256,
     })),
   );
 }
@@ -590,12 +591,14 @@ function runZip(cwd, destinationPath, targetName) {
   throw new Error(`zip exited with code ${result.status}`);
 }
 
-async function sha256File(filePath) {
+async function hashFile(filePath) {
   const hash = createHash("sha256");
+  let sizeBytes = 0;
   for await (const chunk of fs.createReadStream(filePath)) {
     hash.update(chunk);
+    sizeBytes += chunk.length;
   }
-  return hash.digest("hex");
+  return { sha256: hash.digest("hex"), sizeBytes };
 }
 
 function compareStrings(left, right) {

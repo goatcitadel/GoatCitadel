@@ -539,7 +539,20 @@ test("release package metadata locks release and packaging scripts with fail-clo
 
 test("release package preserves six exact signed artifact identities without basename collisions", (t) => {
   const fixture = makeReleasePackageFixture(t);
-  let result = runReleasePackageAssembler(fixture);
+  const changedInput = fixedSignedArtifactFixturePaths()[0];
+  const preload = path.join(fixture.root, "change-source-after-copy.cjs");
+  fs.writeFileSync(
+    preload,
+    `const fs = require("node:fs");
+const copyFileSync = fs.copyFileSync;
+fs.copyFileSync = (source, target, ...args) => {
+  copyFileSync(source, target, ...args);
+  if (source === ${JSON.stringify(path.join(fixture.artifactsDir, ...changedInput.split("/")))}) {
+    fs.appendFileSync(source, "source changed after the copy");
+  }
+};`,
+  );
+  let result = runReleasePackageAssembler(fixture, ["--require", preload]);
   assert.equal(result.status, 0, result.stderr || result.stdout);
 
   const releaseRoot = path.join(fixture.outDir, "release-v1.0.0");
@@ -553,6 +566,15 @@ test("release package preserves six exact signed artifact identities without bas
   const metadata = JSON.parse(fs.readFileSync(path.join(releaseRoot, "provenance", "build-metadata.json"), "utf8"));
   assert.equal(metadata.artifacts.length, 6);
   assert.equal(new Set(metadata.artifacts.map((record) => record.relativePath)).size, 6);
+  assert.match(
+    fs.readFileSync(path.join(fixture.artifactsDir, changedInput), "utf8"),
+    /source changed after the copy$/u,
+  );
+  for (const record of metadata.artifacts) {
+    const packaged = fs.readFileSync(path.join(releaseRoot, record.relativePath));
+    assert.equal(record.checksumSha256, createHash("sha256").update(packaged).digest("hex"), record.relativePath);
+    assert.equal(record.sizeBytes, packaged.length, record.relativePath);
+  }
   assert.equal(
     metadata.buildCommands.filter((command) => command.startsWith("cosign sign-blob --yes --output-signature")).length,
     6,
@@ -1242,10 +1264,11 @@ function makeReleasePackageFixture(t) {
   return { root, artifactsDir, outDir, sbomFile };
 }
 
-function runReleasePackageAssembler(fixture) {
+function runReleasePackageAssembler(fixture, nodeArgs = []) {
   return spawnSync(
     process.execPath,
     [
+      ...nodeArgs,
       fileURLToPath(new URL("./assemble-release-package.mjs", import.meta.url)),
       "--version",
       "1.0.0",

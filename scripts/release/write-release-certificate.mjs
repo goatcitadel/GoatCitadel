@@ -21,6 +21,7 @@ import {
   summarizeRequiredLaneExactSha,
 } from "./release-certificate-proof.mjs";
 import {
+  MAX_ACCEPTANCE_RECORD_BYTES,
   acceptanceRequiredForTag,
   assessAcceptanceForCertificate,
   parseAcceptanceRecord,
@@ -38,7 +39,6 @@ const MAX_RELEASE_ARTIFACT_DIRECTORIES = 1_024;
 const MAX_RELEASE_ASSET_PATH_BYTES = 240;
 const MAX_CERTIFICATE_BYTES = 2 * 1024 * 1024;
 const MAX_HOSTILE_SANDBOX_PROOF_BYTES = 2 * 1024 * 1024;
-const MAX_ACCEPTANCE_RECORD_BYTES = 256 * 1024;
 const WINDOWS_RESERVED_BASENAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 
 const RELEASE_PROOF_WORKFLOW_FILE = "verification-1-0-release-proof.yml";

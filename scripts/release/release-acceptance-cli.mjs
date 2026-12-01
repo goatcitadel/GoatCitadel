@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ACCEPTANCE_WORKFLOW_FILE,
+  MAX_ACCEPTANCE_RECORD_BYTES,
   acceptanceEvidenceArtifacts,
   acceptanceRequiredForTag,
   canonicalJson,
@@ -163,9 +164,33 @@ async function selectRunForCommit(repository, commit, workflowFile, token) {
 
 function readRecord(filePath) {
   const resolved = path.resolve(filePath);
-  const stats = fs.lstatSync(resolved, { throwIfNoEntry: false });
-  if (!stats?.isFile() || stats.isSymbolicLink()) throw new Error(`The acceptance record is missing: ${resolved}`);
-  return parseAcceptanceRecord(fs.readFileSync(resolved));
+  const named = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true });
+  if (!named?.isFile()) throw new Error(`The acceptance record is missing: ${resolved}`);
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const handle = fs.openSync(resolved, O_RDONLY | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0));
+  try {
+    const opened = fs.fstatSync(handle, { bigint: true });
+    if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) {
+      throw new Error(`The acceptance record changed while it was opened: ${resolved}`);
+    }
+    if (opened.size < 1n || opened.size > MAX_ACCEPTANCE_RECORD_BYTES) {
+      throw new Error(`The acceptance record must be between 1 and ${MAX_ACCEPTANCE_RECORD_BYTES} bytes.`);
+    }
+    const raw = Buffer.alloc(Number(opened.size));
+    let offset = 0;
+    while (offset < raw.length) {
+      const bytesRead = fs.readSync(handle, raw, offset, raw.length - offset, offset);
+      if (bytesRead === 0) throw new Error(`The acceptance record ended before its expected size: ${resolved}`);
+      offset += bytesRead;
+    }
+    const after = fs.fstatSync(handle, { bigint: true });
+    if (after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs) {
+      throw new Error(`The acceptance record changed while it was read: ${resolved}`);
+    }
+    return parseAcceptanceRecord(raw);
+  } finally {
+    fs.closeSync(handle);
+  }
 }
 
 function writeOutputs(outputs) {

@@ -42,7 +42,7 @@ const RELEASE_PROOF_EVENTS = new Set(["push", "schedule", "workflow_dispatch"]);
 const MAX_EVIDENCE_JSON_BYTES = 256 * 1024;
 const MAX_LINKS_PER_ROW = 5;
 const MAX_LINK_LENGTH = 512;
-const MAX_RECORD_BYTES = 256 * 1024;
+export const MAX_ACCEPTANCE_RECORD_BYTES = 256 * 1024;
 
 export const candidateInstallerArtifact = (target) => `${target}-unsigned-package-smoke-assets`;
 export const candidateInstallerFile = (target) => `GoatCitadel-Setup-${target}.exe`;
@@ -266,7 +266,7 @@ export function validateAcceptanceRecordShape(record) {
     const entry = target ? record?.rows?.[row]?.[target] : record?.rows?.[row];
     check(entry?.status === "passed", `Row ${rowPath} has not passed.`);
     check(
-      Array.isArray(entry?.evidence) && entry.evidence.some((item) => item?.kind !== "link"),
+      Array.isArray(entry?.evidence) && entry.evidence.some(isWorkflowEvidence),
       `Row ${rowPath} has no CI evidence.`,
     );
   }
@@ -292,8 +292,8 @@ export function assessAcceptanceForCertificate(record, { tag, version, commit, r
 }
 
 export function parseAcceptanceRecord(raw) {
-  if (raw.length === 0 || raw.length > MAX_RECORD_BYTES) {
-    throw new Error(`The acceptance record must be between 1 and ${MAX_RECORD_BYTES} bytes.`);
+  if (raw.length === 0 || raw.length > MAX_ACCEPTANCE_RECORD_BYTES) {
+    throw new Error(`The acceptance record must be between 1 and ${MAX_ACCEPTANCE_RECORD_BYTES} bytes.`);
   }
   return JSON.parse(stripBom(raw.toString("utf8")));
 }
@@ -365,6 +365,20 @@ function runEvidence(workflowFile, run) {
 
 function artifactEvidence(run, artifact, file) {
   return { kind: "workflow-artifact", runId: run?.id ?? null, artifact, file };
+}
+
+function isWorkflowEvidence(evidence) {
+  if (!isPositiveId(evidence?.runId)) return false;
+  if (evidence.kind === "workflow-run") {
+    return evidence.workflowFile === "verification-1-0-release-proof.yml" && isPositiveId(evidence.runAttempt);
+  }
+  return (
+    evidence.kind === "workflow-artifact" && isNonblankString(evidence.artifact) && isNonblankString(evidence.file)
+  );
+}
+
+function isNonblankString(value) {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 function isPositiveId(value) {
