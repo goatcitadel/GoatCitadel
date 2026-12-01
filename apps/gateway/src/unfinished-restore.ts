@@ -351,11 +351,12 @@ async function writeRecordText(recordPath: string, text: string): Promise<void> 
 }
 
 /**
- * Flushes the rename itself, so a power cut right after cannot lose the record. Windows cannot open
- * a folder this way and commits a rename with the file, so it is skipped there; elsewhere a file
- * system that refuses only costs that extra safety, and the record is already in place.
+ * Flushes a folder's entries, so a power cut right after cannot lose a file just created or renamed
+ * in it. Windows cannot open a folder this way and commits those changes with the file, so it is
+ * skipped there; elsewhere a file system that refuses only costs that extra safety, and the file is
+ * already in place.
  */
-async function syncDirectory(directory: string): Promise<void> {
+export async function syncDirectory(directory: string): Promise<void> {
   if (process.platform === "win32") return;
   const handle = await fs.open(directory, "r").catch(() => undefined);
   if (!handle) return;

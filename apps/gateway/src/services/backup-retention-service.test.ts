@@ -965,6 +965,54 @@ describe("BackupRetentionService", () => {
     }
   });
 
+  it("keeps every old database file when the recovery folder cannot be marked, so none is half deleted", async () => {
+    const backupDir = await makeTempDir("gc-backups-marker-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-marker-fails-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const suffixes = ["", "-wal", "-shm"];
+    const original = await Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)));
+    const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
+    const markerPath = path.join(recoveryRoot, "restored-databases-in-place.json");
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      if (args[0] === markerPath) throw new Error("ENOSPC: no space left on device");
+      return await open(...args);
+    });
+    const rm = vi.spyOn(fs, "rm");
+    const afterDatabasesPublished = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished,
+      }),
+    ).rejects.toThrow(
+      `SQLite restore completed, but its recovery folder could not be marked as no longer needed, so the database files from before the restore were kept whole in it: ${recoveryRoot}`,
+    );
+
+    expect(afterDatabasesPublished.mock.calls).toEqual([[[databasePath]]]);
+    expect(rm.mock.calls.filter(([target]) => String(target).startsWith(recoveryRoot))).toEqual([]);
+    // Moving these back, as the refusal for this folder says, puts back the whole old database.
+    await expect(
+      Promise.all(suffixes.map((suffix) => fs.readFile(path.join(recoveryRoot, "data", "index.db" + suffix)))),
+    ).resolves.toEqual(original);
+    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toEqual({ path: recoveryRoot, state: "holds_files" });
+    const restored = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      expect(restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()).toMatchObject({
+        value: "selected backup A",
+      });
+    } finally {
+      restored.close();
+    }
+  });
+
   it("fails a restore whose afterDatabasesPublished throws, with the restored database left in place", async () => {
     const backupDir = await makeTempDir("gc-backups-after-publish-fails-");
     const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");

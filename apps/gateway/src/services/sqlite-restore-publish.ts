@@ -2,7 +2,11 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SQLITE_RESTORE_PUBLISHED_MARKER, SQLITE_RESTORE_RECOVERY_DIRECTORY } from "../unfinished-restore.js";
+import {
+  SQLITE_RESTORE_PUBLISHED_MARKER,
+  SQLITE_RESTORE_RECOVERY_DIRECTORY,
+  syncDirectory,
+} from "../unfinished-restore.js";
 import { ensurePathWithinRoot } from "./backup-published-identity.js";
 
 /** Puts an offline restore's SQLite databases in place, all of each family or none of it. */
@@ -127,15 +131,19 @@ export async function publishSqliteRestoreFamilies(
   }
   // If the folder outlives this, for example because a file in it is held open, the marker tells
   // whoever finds it that the restored databases are in place, so the old files must not go back.
-  // Without it they are told to put the old files back, which only undoes this restore, so a
-  // marker that cannot be written does not stop it. Never overwrites a retained file.
-  await fs
-    .writeFile(
-      path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER),
-      `${JSON.stringify({ publishedAt: new Date().toISOString() })}\n`,
-      { flag: "wx" },
-    )
-    .catch(() => undefined);
+  // Deleting starts only once the marker is on disk: a folder without it is described as old files
+  // to move back, which is safe only while every one of them is still there.
+  try {
+    await writePublishedMarker(recoveryRoot);
+  } catch (cause) {
+    throw Object.assign(
+      new Error(
+        `SQLite restore completed, but its recovery folder could not be marked as no longer needed, so the database files from before the restore were kept whole in it: ${recoveryRoot}`,
+        { cause },
+      ),
+      { mutationCommitted: true },
+    );
+  }
   try {
     // The marker goes last, so it stays for as long as anything else does.
     for (const entry of await fs.readdir(recoveryRoot)) {
@@ -151,4 +159,16 @@ export async function publishSqliteRestoreFamilies(
       },
     );
   }
+}
+
+/** Flushed, with the folder entry that names it, and never over a retained file of the same name. */
+async function writePublishedMarker(recoveryRoot: string): Promise<void> {
+  const file = await fs.open(path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER), "wx");
+  try {
+    await file.writeFile(`${JSON.stringify({ publishedAt: new Date().toISOString() })}\n`);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  await syncDirectory(recoveryRoot);
 }
