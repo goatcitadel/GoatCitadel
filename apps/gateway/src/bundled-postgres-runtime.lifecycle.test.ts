@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -86,7 +87,7 @@ import {
   ensureBundledPostgresRuntime,
   startInstalledNativePostgresRecovery,
 } from "./bundled-postgres-runtime.js";
-import { NonRetryableStartupError, readOperatorSummary } from "./startup-errors.js";
+import { NonRetryableStartupError, isBundledPostgresLeftRunningError, readOperatorSummary } from "./startup-errors.js";
 
 const tempDirs: string[] = [];
 let savedPathEnv: string | undefined;
@@ -736,6 +737,236 @@ describe("bundled postgres runtime lifecycle", () => {
     await expect(action).rejects.toThrow("pg_ctl start exited with code 1");
     await expect(action).rejects.toThrow("could not bind IPv4 address");
     await expect(action).rejects.toThrow("GOATCITADEL_BUNDLED_POSTGRES_PORT");
+    // No postmaster runs from this data directory, so there is nothing to stop.
+    expect(pgCtlStopCalls()).toHaveLength(0);
+  });
+});
+
+describe("bundled postgres startup that fails after launching a server", () => {
+  it("stops nothing when the Docker container never started", async () => {
+    const rootDir = await makeTempDir();
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") });
+    mocks.dockerStates.push("");
+    failCommand((command, args) => command === "docker" && args[0] === "run", new Error("docker run failed"));
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir)).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe("docker run failed");
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(dockerStopCalls()).toHaveLength(0);
+  });
+
+  it("stops a new Docker container that never becomes ready", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still starting") });
+    mocks.dockerStates.push("", "running");
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { startTimeoutMs: 1 })).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as Error).message).toContain("Bundled Postgres did not become reachable");
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(dockerStopCalls()).toEqual([
+      [
+        "docker",
+        ["stop", "--time", "300", buildBundledDockerContainerName(rootDir)],
+        expect.anything(),
+        expect.any(Function),
+      ],
+    ]);
+  });
+
+  it("stops a new Docker container when the app database cannot be created", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push(
+      { queryOne: new Error("ECONNREFUSED") },
+      { queryOne: { data_directory: "/var/lib/postgresql/data" } },
+      { queryOne: undefined, query: new Error("permission denied to create database") },
+    );
+    mocks.dockerStates.push("", "running");
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir)).catch((error: unknown) => error);
+
+    expect((failure as Error).message).toBe("permission denied to create database");
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(dockerStopCalls()).toHaveLength(1);
+  });
+
+  it("restarts a stopped Docker container and stops it again when it never becomes ready", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still starting") });
+    mocks.dockerStates.push("exited", "running");
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { startTimeoutMs: 1 })).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as Error).message).toContain("Bundled Postgres did not become reachable");
+    expect(mocks.execFileSync).toHaveBeenCalledWith("docker", expect.arrayContaining(["start"]), expect.any(Object));
+    expect(dockerStopCalls()).toHaveLength(1);
+  });
+
+  it("leaves an already running Docker container alone when startup fails", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still starting") });
+    mocks.dockerStates.push("running", "running");
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { startTimeoutMs: 1 })).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as Error).message).toContain("Bundled Postgres did not become reachable");
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(dockerStopCalls()).toHaveLength(0);
+  });
+
+  it("stops a new Docker container when its password file cannot be removed", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") });
+    mocks.dockerStates.push("");
+    const realRm = fs.rm;
+    const envDirs: string[] = [];
+    const rm = vi.spyOn(fs, "rm").mockImplementation(async (target, options) => {
+      if (path.basename(String(target)).startsWith("goatcitadel-bundled-postgres-env-")) {
+        envDirs.push(String(target));
+        throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      }
+      return realRm(target, options);
+    });
+
+    try {
+      const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir)).catch((error: unknown) => error);
+
+      expect((failure as Error).message).toContain("EBUSY");
+      expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+      expect(envDirs).toHaveLength(1);
+      expect(dockerStopCalls()).toHaveLength(1);
+    } finally {
+      rm.mockRestore();
+      await Promise.all(envDirs.map((dir) => fs.rm(dir, { recursive: true, force: true })));
+    }
+  });
+
+  it("says PostgreSQL may still be running when a new Docker container cannot be stopped", async () => {
+    const rootDir = await makeTempDir();
+    mockHardenedRunningDockerContainer(rootDir);
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still starting") });
+    mocks.dockerStates.push("", "running");
+    failCommand(
+      (command, args) => command === "docker" && args[0] === "stop",
+      new Error("Cannot connect to the Docker daemon"),
+    );
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { startTimeoutMs: 1 })).catch(
+      (error: unknown) => error,
+    );
+
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(true);
+    const error = failure as Error;
+    expect(error.message).toContain("Bundled Postgres did not become reachable");
+    expect(error.message).toContain("may still be running");
+    expect(error.message).toContain("docker shutdown failed");
+    expect(error.message).toContain("Cannot connect to the Docker daemon");
+    expect((error.cause as Error).message).toContain("Bundled Postgres did not become reachable");
+    expect(readOperatorSummary(error)).toBe(readOperatorSummary(error.cause));
+    expect(readOperatorSummary(error)).toBeTruthy();
+    expect(dockerStopCalls()).toHaveLength(1);
+  });
+
+  it("says PostgreSQL may still be running when a native server it started cannot be stopped", async () => {
+    const rootDir = await makeTempDir();
+    await putFakePostgresInstallOnPath();
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still not ready") });
+    failCommand(
+      (command, args) => command.includes("pg_ctl") && args.includes("stop"),
+      new Error("pg_ctl: could not send stop signal"),
+    );
+
+    const failure = await ensureBundledPostgresRuntime(
+      buildConfig(rootDir, { binDir: "auto", startTimeoutMs: 1 }),
+    ).catch((error: unknown) => error);
+
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("Bundled Postgres did not become reachable");
+    expect((failure as Error).message).toContain("native shutdown failed");
+    expect(pgCtlStopCalls()).toHaveLength(1);
+    // A native server may still hold the port, so Docker is not tried.
+    expect(mocks.execFileSync).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["run"]), expect.anything());
+  });
+
+  it("stops a native server it started when the native backend marker cannot be written", async () => {
+    const rootDir = await makeTempDir();
+    await writeFakePostgresInstall(path.join(rootDir, "pg-bin"));
+    const dataDir = await writeInitializedCluster(rootDir);
+    // A directory where the marker file belongs makes writing it fail after pg_ctl started the server.
+    await fs.mkdir(path.join(dataDir, ".goatcitadel-native-bundled-postgres"));
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") });
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { binDir: "pg-bin" })).catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(pgCtlStopCalls()).toEqual([
+      [
+        expect.stringContaining(nativeExecutableName("pg_ctl")),
+        ["-D", dataDir, "-w", "-t", "300", "stop", "-m", "fast"],
+        expect.anything(),
+        expect.any(Function),
+      ],
+    ]);
+  });
+
+  it("stops a postmaster that a failed pg_ctl start left running", async () => {
+    const rootDir = await makeTempDir();
+    await writeFakePostgresInstall(path.join(rootDir, "pg-bin"));
+    const dataDir = await writeInitializedCluster(rootDir);
+    mocks.spawn.mockImplementation(() => {
+      // The launcher fails after the postmaster it started wrote its lock file.
+      writeFileSync(path.join(dataDir, "postmaster.pid"), `${process.pid}\n${dataDir}\n`, "utf8");
+      return mockPgCtlExit(1);
+    });
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still refused") });
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { binDir: "pg-bin" })).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as Error).message).toContain("Native bundled Postgres failed to start");
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(false);
+    expect(pgCtlStopCalls()).toHaveLength(1);
+  });
+
+  it("says PostgreSQL may still be running when a postmaster left by a failed pg_ctl start cannot be stopped", async () => {
+    const rootDir = await makeTempDir();
+    await writeFakePostgresInstall(path.join(rootDir, "pg-bin"));
+    const dataDir = await writeInitializedCluster(rootDir);
+    mocks.spawn.mockImplementation(() => {
+      writeFileSync(path.join(dataDir, "postmaster.pid"), `${process.pid}\n${dataDir}\n`, "utf8");
+      return mockPgCtlExit(1);
+    });
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still refused") });
+    failCommand(
+      (command, args) => command.includes("pg_ctl") && args.includes("stop"),
+      new Error("pg_ctl: server does not shut down"),
+    );
+
+    const failure = await ensureBundledPostgresRuntime(buildConfig(rootDir, { binDir: "pg-bin" })).catch(
+      (error: unknown) => error,
+    );
+
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("Native bundled Postgres failed to start");
+    expect((failure as Error).message).toContain("server does not shut down");
   });
 });
 
@@ -945,6 +1176,36 @@ async function putFakePostgresInstallOnPath(): Promise<string> {
   const binDir = await writeFakePostgresInstall(path.join(await makeTempDir(), "bin"));
   process.env.PATH = binDir;
   return binDir;
+}
+
+async function writeInitializedCluster(rootDir: string): Promise<string> {
+  const dataDir = path.resolve(rootDir, "data", "postgres");
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(path.join(dataDir, "PG_VERSION"), "16", "utf8");
+  return dataDir;
+}
+
+/** Makes one command fail while every other command keeps the current mock behaviour. */
+function failCommand(matches: (command: string, args: string[]) => boolean, error: Error): void {
+  const current = mocks.execFileSync.getMockImplementation();
+  mocks.execFileSync.mockImplementation((command: string, args: string[], options: unknown) => {
+    if (matches(command, args)) {
+      throw error;
+    }
+    return current?.(command, args, options);
+  });
+}
+
+function dockerStopCalls(): unknown[][] {
+  return mocks.execFile.mock.calls.filter(
+    ([command, args]) => command === "docker" && (args as string[])[0] === "stop",
+  );
+}
+
+function pgCtlStopCalls(): unknown[][] {
+  return mocks.execFile.mock.calls.filter(
+    ([command, args]) => String(command).includes("pg_ctl") && (args as string[]).includes("stop"),
+  );
 }
 
 function mockHardenedRunningDockerContainer(rootDir: string): void {

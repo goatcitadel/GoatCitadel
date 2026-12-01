@@ -44,3 +44,38 @@ export function readOperatorSummary(error: unknown): string | undefined {
   const value = (error as Error & { [OPERATOR_SUMMARY_KEY]?: unknown })[OPERATOR_SUMMARY_KEY];
   return typeof value === "string" && value.trim() ? value : undefined;
 }
+
+/**
+ * Bundled PostgreSQL startup failed after it launched a server, and stopping that server failed too.
+ * The server may still be running and using the data. The start failure stays the `cause`; its operator
+ * summary and retry kind carry over, so the launcher shows and retries it as before.
+ */
+export class BundledPostgresLeftRunningError extends Error {
+  public readonly startupCleanupFailure = "bundled_postgres_left_running" as const;
+  public readonly stopError: unknown;
+
+  public constructor(startError: Error, stopError: unknown) {
+    super(
+      `${startError.message}\n\nBundled PostgreSQL could not be stopped after this failed start and may still be running: ${
+        stopError instanceof Error ? stopError.message : String(stopError)
+      }`,
+      { cause: startError },
+    );
+    this.name = "BundledPostgresLeftRunningError";
+    this.stopError = stopError;
+    if (isNonRetryableStartupError(startError)) {
+      Object.defineProperty(this, "startupFailureKind", { value: startError.startupFailureKind, enumerable: false });
+    }
+    const summary = readOperatorSummary(startError);
+    if (summary) {
+      attachOperatorSummary(this, summary);
+    }
+  }
+}
+
+export function isBundledPostgresLeftRunningError(error: unknown): error is BundledPostgresLeftRunningError {
+  return (
+    error instanceof Error &&
+    (error as Error & { startupCleanupFailure?: unknown }).startupCleanupFailure === "bundled_postgres_left_running"
+  );
+}
