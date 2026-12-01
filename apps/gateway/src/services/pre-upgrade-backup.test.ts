@@ -431,6 +431,33 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
+  it("stops a restore whose upgrade backup record is there but cannot be read, and changes nothing", async () => {
+    const install = await createInstall();
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    const recordPath = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
+    const markerPath = path.join(install.rootDir, "data", "last-started-build.json");
+    // Its backups could not be marked, and would be reused for the restored data once it reads again.
+    await fs.writeFile(recordPath, "{ damaged");
+    const markerBefore = await fs.readFile(markerPath, "utf8");
+
+    await expect(recordDataRestored(install.config.dbPath)).rejects.toThrow(
+      `Could not record the restore in ${path.dirname(recordPath)}, so the restore stopped before changing any data. ` +
+        `The upgrade backup record ${recordPath} could not be read (`,
+    );
+    await expect(fs.readFile(markerPath, "utf8")).resolves.toBe(markerBefore);
+    await expect(fs.readFile(recordPath, "utf8")).resolves.toBe("{ damaged");
+  });
+
+  it("records a restore when there is no upgrade backup record yet", async () => {
+    const install = await createInstall();
+
+    await recordDataRestored(install.config.dbPath, new Date(Date.UTC(2030, 0, 1)));
+
+    await expect(fs.readFile(path.join(install.rootDir, "data", "last-started-build.json"), "utf8")).resolves.toBe(
+      '{"restoredAt":"2030-01-01T00:00:00.000Z"}\n',
+    );
+  });
+
   it("stops a restore that cannot record that it replaces the data", async () => {
     const install = await createInstall();
     const markerPath = path.join(install.rootDir, "data", "last-started-build.json");

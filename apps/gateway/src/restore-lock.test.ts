@@ -190,7 +190,7 @@ describe("restore lock", () => {
     );
   });
 
-  it("clears a lock left unrefreshed for five minutes when its process can't be checked from here", async () => {
+  it("ignores, but keeps, a lock left unrefreshed for five minutes when its process can't be checked from here", async () => {
     const rootDir = await makeRoot();
     const foreign = await writeMarker(rootDir, "restore", process.pid, "another-host");
     const unreadable = await writeMarker(rootDir, "gateway", process.pid);
@@ -202,7 +202,27 @@ describe("restore lock", () => {
     const lock = await acquireRestoreLock(rootDir);
     await lock.release();
 
-    expect(await listMarkers(rootDir)).toEqual([]);
+    expect(await listMarkers(rootDir)).toEqual([path.basename(unreadable), path.basename(foreign)].sort());
+  });
+
+  it("counts an expired lock again once its holder refreshes it, even right after a restore checked", async () => {
+    const rootDir = await makeRoot();
+    // A Gateway on another computer that was only held up, for instance by a sleeping laptop.
+    const heldUp = await writeMarker(rootDir, "gateway", DEAD_PID, "another-host");
+    const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+    await fs.utimes(heldUp, longAgo, longAgo);
+    const lock = await acquireRestoreLock(rootDir, onlyDeadPidIsGone);
+    try {
+      const now = new Date();
+      await fs.utimes(heldUp, now, now);
+
+      await expect(lock.confirm()).rejects.toThrow(
+        `GoatCitadel is running with this data (process ${DEAD_PID} on another-host`,
+      );
+      await expect(fs.stat(heldUp)).resolves.toBeTruthy();
+    } finally {
+      await lock.release();
+    }
   });
 
   it("clears a lock written before this process started under the same process id", async () => {
@@ -253,7 +273,52 @@ describe("restore lock", () => {
     await fs.utimes(otherContainer, longAgo, longAgo);
     const start = await claimGatewayRun(rootDir, onlyDeadPidIsGone);
     await start.release();
-    await expect(fs.stat(otherContainer)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.stat(otherContainer)).resolves.toBeTruthy();
+  });
+
+  it("on Linux, judges markers by their refresh when this process cannot read its namespace", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const readlink = vi.spyOn(fs, "readlink").mockRejectedValue(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    try {
+      // A fresh copy of the module, so it reads the namespace under this platform.
+      vi.resetModules();
+      const fresh = await import("./restore-lock.js");
+      const rootDir = await makeRoot();
+      // Another container sharing this hostname, which could not read its namespace either.
+      const otherContainer = await writeMarker(rootDir, "restore", DEAD_PID, os.hostname(), { pidNamespace: null });
+
+      await expect(fresh.claimGatewayRun(rootDir, onlyDeadPidIsGone)).rejects.toThrow(
+        `If no restore is running, start it again in five minutes or delete ${otherContainer} first.`,
+      );
+      await expect(fs.stat(otherContainer)).resolves.toBeTruthy();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      readlink.mockRestore();
+      vi.resetModules();
+    }
+  });
+
+  it("names its own marker after a refusal when it cannot remove it", async () => {
+    const rootDir = await makeRoot();
+    const restore = await acquireRestoreLock(rootDir);
+    const rm = vi
+      .spyOn(fs, "rm")
+      .mockRejectedValueOnce(Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }));
+    try {
+      const refusal = await claimGatewayRun(rootDir).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(refusal).toBeInstanceOf(RestoreInProgressError);
+      expect((refusal as Error).message).toMatch(
+        /^A backup restore is replacing this data \(process \d+, started .+\), so GoatCitadel stopped before opening it\. .+, then start it again\. This process could not remove its own lock marker .+gateway-\d+-[0-9a-f]{8}\.lock \(EBUSY: resource busy\); later checks ignore it once this process exits\.$/u,
+      );
+    } finally {
+      rm.mockRestore();
+      await restore.release();
+    }
   });
 
   it("reports a failing refresh once until a refresh succeeds again, and not after release", async () => {
@@ -272,13 +337,15 @@ describe("restore lock", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(onRefreshError).toHaveBeenCalledTimes(1);
 
-      // A refresh that succeeds ends the run of failures, so the next failure is reported again.
+      // A refresh that succeeds ends the run of failures, so the next failure is reported again. The
+      // marker is put back already old, so only that refresh can make it new again.
       await fs.writeFile(lock.markerPath, marker);
+      const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+      await fs.utimes(lock.markerPath, longAgo, longAgo);
       vi.advanceTimersByTime(MARKER_REFRESH_MS);
       await vi.waitFor(async () => {
         expect(Date.now() - (await fs.stat(lock.markerPath)).mtimeMs).toBeLessThan(MARKER_REFRESH_MS);
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
       await fs.rm(lock.markerPath);
       vi.advanceTimersByTime(MARKER_REFRESH_MS);
       await vi.waitFor(() => expect(onRefreshError).toHaveBeenCalledTimes(2));

@@ -37,6 +37,7 @@ import {
   runBundledPostgresDump,
   runNativePostgresDump,
 } from "./postgres-backup-connection.js";
+import { isUpgradeBackupBookkeepingPath } from "./upgrade-backup-files.js";
 
 const RETENTION_SETTINGS_KEY = "retention_policy";
 const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
@@ -136,7 +137,13 @@ export async function restoreBackupOffline(input: {
       // Only the private source copy is checkpointed. Legacy archives can hold committed pages in their WAL.
       normalizeSqliteRestoreSource(stagedDatabasePath);
     }
-    const databaseTargets = sqlitePaths.map((databasePath) => {
+    // A legacy archive names only data/index.db as a database. One from an install that keeps its
+    // data in another folder holds that install's index.db there, which is copied over the database
+    // all the same, so it is reported as replaced too.
+    const replacedDatabasePaths = manifest.contractCoverage
+      ? sqlitePaths
+      : [...new Set([...sqlitePaths, ...manifest.files.map((file) => file.path).filter(isLegacyDatabaseMember)])];
+    const databaseTargets = replacedDatabasePaths.map((databasePath) => {
       const target = path.resolve(runtimeRoot, databasePath);
       ensurePathWithinRoot(target, runtimeRoot);
       return target;
@@ -146,6 +153,9 @@ export async function restoreBackupOffline(input: {
     for (const file of manifest.files) {
       if (
         isEphemeralSqliteSidecar(file.path) ||
+        // The restore records itself in these before it copies anything, and they describe this
+        // runtime's upgrade backups, so an archived copy must not replace them.
+        isUpgradeBackupBookkeepingPath(file.path) ||
         sqlitePaths.some((databasePath) =>
           SQLITE_RESTORE_FAMILY_SUFFIXES.some((suffix) =>
             isWindowsEquivalentBackupPath(file.path, databasePath + suffix),
@@ -176,6 +186,10 @@ export async function restoreBackupOffline(input: {
   } finally {
     await fs.rm(restoreStageRoot, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+function isLegacyDatabaseMember(relativePath: string): boolean {
+  return relativePath.replaceAll("\\", "/").split("/").pop()?.toLowerCase() === "index.db";
 }
 
 /** Normalize a private archive copy, never the old destination main/journal set. */

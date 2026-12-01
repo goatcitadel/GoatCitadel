@@ -869,6 +869,49 @@ describe("BackupRetentionService", () => {
     ).rejects.toBe(refusal);
     await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
   });
+
+  it("reports a legacy archive's database in another data folder as replaced, and keeps the runtime's upgrade-backup files", async () => {
+    const backupDir = await makeTempDir("gc-backups-legacy-custom-data-");
+    const sourceRoot = await makeTempDir("gc-legacy-custom-data-source-");
+    const sourceDatabase = path.join(sourceRoot, "index.db");
+    const db = new DatabaseSync(sourceDatabase);
+    try {
+      db.exec("CREATE TABLE backup_fixture (id INTEGER PRIMARY KEY, value TEXT NOT NULL);");
+    } finally {
+      db.close();
+    }
+    // No contract coverage, as in archives from before it was recorded.
+    const backupPath = await createManualBackup(backupDir, "legacy-custom-data", [
+      { payloadPath: "custom-data/index.db", bytes: await fs.readFile(sourceDatabase) },
+      { payloadPath: "custom-data/last-started-build.json", bytes: Buffer.from('{"build":"1.0.0-abc"}\n') },
+      { payloadPath: "custom-data/pre-upgrade-backups.json", bytes: Buffer.from('{"backups":[]}\n') },
+    ]);
+    const restoreRoot = await makeTempDir("gc-restore-legacy-custom-data-");
+    const runtimeMarker = path.join(restoreRoot, "custom-data", "last-started-build.json");
+    const seen: (readonly string[])[] = [];
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async (databasePaths) => {
+          seen.push(databasePaths);
+          // As the restore command records itself before it copies anything.
+          await fs.mkdir(path.dirname(runtimeMarker), { recursive: true });
+          await fs.writeFile(runtimeMarker, '{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
+        },
+      }),
+    ).resolves.toMatchObject({ restored: true });
+
+    expect(seen).toEqual([[path.join(restoreRoot, "custom-data", "index.db")]]);
+    await expect(fs.readFile(runtimeMarker, "utf8")).resolves.toBe('{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
+    await expect(fs.stat(path.join(restoreRoot, "custom-data", "pre-upgrade-backups.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(fs.stat(path.join(restoreRoot, "custom-data", "index.db"))).resolves.toBeTruthy();
+  });
 });
 
 async function createRuntimeFixture(): Promise<string> {

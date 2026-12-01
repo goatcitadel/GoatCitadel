@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -58,6 +58,45 @@ function closedAdmission() {
     tryReserve: () => ({ admitted: false, state: "closed" }),
     snapshot: () => ({ state: "closed" }),
   } as never;
+}
+
+/** Long enough that startup always reaches the step under test before Fastify gives up on it. */
+const PLUGIN_TIMEOUT_MS = 1_000;
+
+/** A startup step that says when it starts and finishes only when the test says so. */
+function heldStep<T>() {
+  let markReached: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  let resolveStep: (value: T) => void = () => undefined;
+  let rejectStep: (error: Error) => void = () => undefined;
+  return {
+    reached,
+    run: () => {
+      markReached();
+      return new Promise<T>((resolve, reject) => {
+        resolveStep = resolve;
+        rejectStep = reject;
+      });
+    },
+    finish: (value: T) => resolveStep(value),
+    fail: (error: Error) => rejectStep(error),
+  };
+}
+
+/**
+ * Starts the app and checks that startup reached the step under test before Fastify gave up on the
+ * plugin, which leaves that step running. Then closes the app, as Fastify's caller does.
+ */
+async function giveUpDuring(app: FastifyInstance, reached: Promise<void>): Promise<void> {
+  const ready = app.ready().then(
+    () => "started" as const,
+    () => "gave up" as const,
+  );
+  await expect(Promise.race([reached.then(() => "reached" as const), ready])).resolves.toBe("reached");
+  await expect(ready).resolves.toBe("gave up");
+  await app.close().catch(() => undefined);
 }
 
 describe("Gateway storage startup and offline restore", () => {
@@ -239,27 +278,20 @@ describe("Gateway storage startup upgrade backup", () => {
 
   it("does not open storage when startup gave up while the upgrade backup was still running", async () => {
     // Fastify stops waiting for a plugin at its timeout and closes the app, but the plugin keeps running.
-    const app = Fastify({ pluginTimeout: 50 });
-    const lateOutcome = { status: "backed_up", build: "1.0.0-0123456789ab", backupPath: "x" };
-    let finishBackup: (outcome: { status: string }) => void = () => undefined;
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const backup = heldStep<{ status: string }>();
     startup.stop.mockReset().mockResolvedValue(undefined);
-    startup.backup.mockReset().mockImplementation(
-      () =>
-        new Promise<{ status: string }>((resolve) => {
-          finishBackup = resolve;
-        }),
-    );
+    startup.backup.mockReset().mockImplementation(backup.run);
     startup.record.mockReset();
     startup.create.mockReset();
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     try {
       app.register(gatewayPlugin);
-      await expect(app.ready()).rejects.toThrow();
-      await app.close().catch(() => undefined);
+      await giveUpDuring(app, backup.reached);
       // The backup still reads the data, so a restore stays out until it stops.
       expect(await listLockMarkers()).toHaveLength(1);
 
-      finishBackup(lateOutcome);
+      backup.finish({ status: "backed_up", build: "1.0.0-0123456789ab", backupPath: "x" } as { status: string });
       await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
 
       expect(startup.create).not.toHaveBeenCalled();
@@ -270,24 +302,18 @@ describe("Gateway storage startup upgrade backup", () => {
   });
 
   it("keeps its marker while a late upgrade backup fails, then lets go", async () => {
-    const app = Fastify({ pluginTimeout: 50 });
-    let failBackup: (error: Error) => void = () => undefined;
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const backup = heldStep<{ status: string }>();
     startup.stop.mockReset().mockResolvedValue(undefined);
-    startup.backup.mockReset().mockImplementation(
-      () =>
-        new Promise<{ status: string }>((_resolve, reject) => {
-          failBackup = reject;
-        }),
-    );
+    startup.backup.mockReset().mockImplementation(backup.run);
     startup.create.mockReset();
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     try {
       app.register(gatewayPlugin);
-      await expect(app.ready()).rejects.toThrow();
-      await app.close().catch(() => undefined);
+      await giveUpDuring(app, backup.reached);
       expect(await listLockMarkers()).toHaveLength(1);
 
-      failBackup(new Error("disk full"));
+      backup.fail(new Error("disk full"));
       await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
       expect(startup.create).not.toHaveBeenCalled();
     } finally {
@@ -296,26 +322,20 @@ describe("Gateway storage startup upgrade backup", () => {
   });
 
   it("stops bundled PostgreSQL that finished starting after startup gave up, then lets go", async () => {
-    const app = Fastify({ pluginTimeout: 50 });
-    let finishPostgres: (runtime: { stop: typeof startup.stop }) => void = () => undefined;
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const postgres = heldStep<{ stop: typeof startup.stop }>();
     startup.stop.mockReset().mockResolvedValue(undefined);
-    startup.ensurePostgres.mockReset().mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finishPostgres = resolve;
-        }),
-    );
+    startup.ensurePostgres.mockReset().mockImplementation(postgres.run);
     startup.backup.mockReset();
     startup.create.mockReset();
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     try {
       app.register(gatewayPlugin);
-      await expect(app.ready()).rejects.toThrow();
-      await app.close().catch(() => undefined);
+      await giveUpDuring(app, postgres.reached);
       expect(await listLockMarkers()).toHaveLength(1);
       expect(startup.stop).not.toHaveBeenCalled();
 
-      finishPostgres({ stop: startup.stop });
+      postgres.finish({ stop: startup.stop });
       await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
 
       expect(startup.stop).toHaveBeenCalledTimes(1);
@@ -327,28 +347,22 @@ describe("Gateway storage startup upgrade backup", () => {
   });
 
   it("keeps its marker when that late PostgreSQL cannot be stopped, until the process exits", async () => {
-    const app = Fastify({ pluginTimeout: 50 });
-    let finishPostgres: (runtime: { stop: typeof startup.stop }) => void = () => undefined;
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const postgres = heldStep<{ stop: typeof startup.stop }>();
     let stopRefused = false;
     startup.stop.mockReset().mockImplementation(async () => {
       stopRefused = true;
       throw new Error("pg_ctl stop failed");
     });
-    startup.ensurePostgres.mockReset().mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finishPostgres = resolve;
-        }),
-    );
+    startup.ensurePostgres.mockReset().mockImplementation(postgres.run);
     startup.backup.mockReset();
     startup.create.mockReset();
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     try {
       app.register(gatewayPlugin);
-      await expect(app.ready()).rejects.toThrow();
-      await app.close().catch(() => undefined);
+      await giveUpDuring(app, postgres.reached);
 
-      finishPostgres({ stop: startup.stop });
+      postgres.finish({ stop: startup.stop });
       await vi.waitFor(() => expect(stopRefused).toBe(true));
       await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -356,6 +370,54 @@ describe("Gateway storage startup upgrade backup", () => {
       expect(await listLockMarkers()).toHaveLength(1);
       expect(startup.stop).toHaveBeenCalledTimes(1);
       expect(startup.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not record the build when startup gave up while storage was opening, and keeps its marker until then", async () => {
+    // Recorded after a restore that came in meanwhile, the build would skip backing up the restored data.
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const init = heldStep<undefined>();
+    const close = vi.fn().mockResolvedValue(undefined);
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockResolvedValue({ status: "same_build", build: "1.0.0-0123456789ab" });
+    startup.record.mockReset();
+    startup.create.mockReset().mockImplementation(() => ({
+      attachDevDiagnosticsLogger: vi.fn(),
+      initCritical: init.run,
+      close,
+    }));
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await giveUpDuring(app, init.reached);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(await listLockMarkers()).toHaveLength(1);
+
+      init.finish(undefined);
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+      expect(startup.record).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps its marker while a late started-build record is written, then lets go", async () => {
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const record = heldStep<undefined>();
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockResolvedValue({ status: "same_build", build: "1.0.0-0123456789ab" });
+    startup.record.mockReset().mockImplementation(record.run);
+    startup.create.mockReset().mockImplementation(() => openingRuntime());
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await giveUpDuring(app, record.reached);
+      expect(await listLockMarkers()).toHaveLength(1);
+
+      record.finish(undefined);
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
     } finally {
       vi.unstubAllEnvs();
     }

@@ -14,10 +14,12 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * each side writes its own marker first and then looks, two that overlap cannot both miss each
  * other; at worst both refuse. A marker whose process has exited, such as one left by a Gateway
  * that was killed, is stale and is ignored and removed. A marker from this computer (on Linux, also
- * from this process id namespace) counts as held while its process runs, even if long synchronous
- * work stopped its refresh. Holders refresh their marker while they run, because a marker from
- * another computer or container can only be judged by that: it is stale once left unrefreshed for
- * five minutes. A restore also checks again just before it changes any data. Gateways never block
+ * from this process id namespace, which both sides must be able to read) counts as held while its
+ * process runs, even if long synchronous work stopped its refresh. Holders refresh their marker
+ * while they run, because a marker from another computer or container can only be judged by that:
+ * it is ignored once left unrefreshed for five minutes, but stays in place, so a holder that was
+ * only held up counts again from its next refresh. A restore also checks again just before it
+ * changes any data. Gateways never block
  * each other. Only builds that write markers take part, so every Gateway using a runtime root must
  * still be stopped before a restore.
  */
@@ -73,10 +75,12 @@ interface LiveMarker {
 
 /** The Gateway refused to start because a restore is replacing its data. */
 export class RestoreInProgressError extends Error {
-  public constructor(marker: LiveMarker) {
+  /** `cleanupNote` says that this start could not remove its own marker. */
+  public constructor(marker: LiveMarker, cleanupNote = "") {
     super(
       `A backup restore is replacing this data (${describeMarker(marker)}), so GoatCitadel stopped before opening it. ` +
-        `Start GoatCitadel again once the restore finishes. If no restore is running, ${staleMarkerAdvice(marker, "start it")}.`,
+        `Start GoatCitadel again once the restore finishes. If no restore is running, ${staleMarkerAdvice(marker, "start it")}.` +
+        cleanupNote,
     );
     this.name = "RestoreInProgressError";
     attachOperatorSummary(
@@ -91,8 +95,8 @@ export class RestoreInProgressError extends Error {
  * using this data.
  */
 export async function acquireRestoreLock(rootDir: string, options: RestoreLockOptions = {}): Promise<RestoreLock> {
-  const { held, conflict, recheck } = await claim(rootDir, "restore", () => true, options);
-  if (conflict) throw restoreConflictError(conflict);
+  const { held, conflict, cleanupNote, recheck } = await claim(rootDir, "restore", () => true, options);
+  if (conflict) throw restoreConflictError(conflict, cleanupNote);
   return {
     markerPath: held.markerPath,
     release: () => held.release(),
@@ -111,22 +115,24 @@ export async function acquireRestoreLock(rootDir: string, options: RestoreLockOp
  * released. Throws {@link RestoreInProgressError} while a restore holds the lock.
  */
 export async function claimGatewayRun(rootDir: string, options: RestoreLockOptions = {}): Promise<HeldRestoreLock> {
-  const { held, conflict } = await claim(rootDir, "gateway", (holder) => holder === "restore", options);
-  if (conflict) throw new RestoreInProgressError(conflict);
+  const { held, conflict, cleanupNote } = await claim(rootDir, "gateway", (holder) => holder === "restore", options);
+  if (conflict) throw new RestoreInProgressError(conflict, cleanupNote);
   return held;
 }
 
-function restoreConflictError(conflict: LiveMarker): Error {
+function restoreConflictError(conflict: LiveMarker, cleanupNote = ""): Error {
   if (conflict.holder === "restore") {
     return new Error(
       `Another backup restore is already running for this data (${describeMarker(conflict)}). ` +
-        `Wait for it to finish, then try again. If no restore is running, ${staleMarkerAdvice(conflict, "try")}.`,
+        `Wait for it to finish, then try again. If no restore is running, ${staleMarkerAdvice(conflict, "try")}.` +
+        cleanupNote,
     );
   }
   return new Error(
     `GoatCitadel is running with this data (${describeMarker(conflict)}). ` +
       "Stop it first (goatcitadel stop, or quit the desktop app), then restore. " +
-      `If GoatCitadel is not running, ${staleMarkerAdvice(conflict, "try")}.`,
+      `If GoatCitadel is not running, ${staleMarkerAdvice(conflict, "try")}.` +
+      cleanupNote,
   );
 }
 
@@ -166,7 +172,12 @@ async function claim(
   holder: MarkerHolder,
   conflictsWith: (other: MarkerHolder) => boolean,
   options: RestoreLockOptions,
-): Promise<{ held: HeldRestoreLock; conflict?: LiveMarker; recheck: () => Promise<LiveMarker | undefined> }> {
+): Promise<{
+  held: HeldRestoreLock;
+  conflict?: LiveMarker;
+  cleanupNote: string;
+  recheck: () => Promise<LiveMarker | undefined>;
+}> {
   const lockDir = path.join(path.resolve(rootDir), RESTORE_LOCK_DIRECTORY);
   const name = `${holder}-${process.pid}-${randomUUID().slice(0, 8)}.lock`;
   const markerPath = path.join(lockDir, name);
@@ -189,20 +200,31 @@ async function claim(
   try {
     conflict = await recheck();
   } catch (error) {
-    await dropMarker(held);
-    throw error;
+    const cleanupNote = await dropMarker(held);
+    if (!cleanupNote) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not check the restore lock folder ${lockDir}: ${reason}${cleanupNote}`, { cause: error });
   }
-  if (conflict) await dropMarker(held);
-  return { held, recheck, ...(conflict ? { conflict } : {}) };
+  const cleanupNote = conflict ? await dropMarker(held) : "";
+  return { held, recheck, cleanupNote, ...(conflict ? { conflict } : {}) };
 }
 
+/** Longest removal error quoted after a refusal. */
+const CLEANUP_REASON_MAX = 200;
+
 /**
- * Removes this claim's marker before a refusal or failure is reported. The refusal is what the
- * operator needs to see; a marker left behind names this process, so once it exits every later
- * check treats it as stale.
+ * Removes this claim's marker before a refusal or failure is reported. The refusal stays the
+ * message; a marker that could not be removed is named after it, because until this process exits
+ * later checks count it as held.
  */
-async function dropMarker(held: HeldRestoreLock): Promise<void> {
-  await held.release().catch(() => undefined);
+async function dropMarker(held: HeldRestoreLock): Promise<string> {
+  try {
+    await held.release();
+    return "";
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error)).slice(0, CLEANUP_REASON_MAX);
+    return ` This process could not remove its own lock marker ${held.markerPath} (${reason}); later checks ignore it once this process exits.`;
+  }
 }
 
 /** Written aside, flushed and renamed into place, so a marker is never seen half written. */
@@ -315,11 +337,12 @@ async function findConflict(
       processAlive,
       pidNamespace,
     });
-    if (marker === "stale") {
-      // Names are unique to their writer, so this cannot remove a marker written since. One that
-      // cannot be removed stays stale and is skipped again next time.
+    if (marker === "dead") {
+      // Only the process that wrote a marker refreshes it, and that process is gone, so nothing can
+      // bring this one back between the check and the removal. One that cannot be removed is
+      // skipped again next time.
       await fs.rm(markerPath, { force: true }).catch(() => undefined);
-    } else if (marker !== "gone" && conflictsWith(marker.holder)) {
+    } else if (marker !== "expired" && marker !== "gone" && conflictsWith(marker.holder)) {
       conflict ??= marker;
     }
   }
@@ -331,7 +354,7 @@ async function inspectMarker(
   holder: MarkerHolder,
   pid: number,
   here: { processAlive: (pid: number) => boolean; pidNamespace: string | undefined },
-): Promise<LiveMarker | "stale" | "gone"> {
+): Promise<LiveMarker | "dead" | "expired" | "gone"> {
   let raw: string;
   let refreshedAtMs: number;
   try {
@@ -344,15 +367,18 @@ async function inspectMarker(
   }
   // Holders refresh their marker while they run. That is the only sign of life for a marker whose
   // process cannot be checked from here: one written under an older hostname, in another
-  // container, or that cannot be read.
+  // container, or that cannot be read. An expired one is ignored but left in place: its holder may
+  // only have been held up, and removing it here could race that holder's next refresh.
   const unrefreshed = Date.now() - refreshedAtMs > MARKER_STALE_AFTER_MS;
   const record = parseMarkerRecord(raw);
   if (!record || record.pid !== pid || record.holder !== holder) {
-    return unrefreshed ? "stale" : { holder, pid, markerPath };
+    return unrefreshed ? "expired" : { holder, pid, markerPath };
   }
   // A process id can be checked only on the same computer and, on Linux, in the same process id
-  // namespace: two containers can share a hostname but not their process ids.
-  const local = record.hostname === os.hostname() && record.pidNamespace === here.pidNamespace;
+  // namespace: two containers can share a hostname but not their process ids. A Linux process that
+  // cannot read its namespace cannot tell, so it judges every marker by its refresh.
+  const namespaceKnown = here.pidNamespace !== undefined || process.platform !== "linux";
+  const local = namespaceKnown && record.hostname === os.hostname() && record.pidNamespace === here.pidNamespace;
   const marker: LiveMarker = {
     holder,
     pid,
@@ -361,11 +387,11 @@ async function inspectMarker(
     startedAt: record.startedAt,
     local,
   };
-  if (!local || pid <= 0) return unrefreshed ? "stale" : marker;
+  if (!local || pid <= 0) return unrefreshed ? "expired" : marker;
   // Here the process is checked instead. A holder busy with long synchronous work, such as a SQLite
   // integrity check, misses its refreshes but still runs, so it keeps the data.
-  if (pid === process.pid) return wasWrittenBeforeThisProcess(record.startedAt) ? "stale" : marker;
-  return here.processAlive(pid) ? marker : "stale";
+  if (pid === process.pid) return wasWrittenBeforeThisProcess(record.startedAt) ? "dead" : marker;
+  return here.processAlive(pid) ? marker : "dead";
 }
 
 /** This process reuses the id of one that wrote the marker before it started. */

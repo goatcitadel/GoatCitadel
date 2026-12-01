@@ -100,13 +100,18 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   };
   /** Ends a startup that Fastify gave up on while one of its steps was still running. */
   const abandonStartup = async (step: string): Promise<void> => {
-    fastify.log.warn(`startup stopped while ${step}; storage was not opened`);
+    fastify.log.warn(`startup stopped while ${step}`);
     try {
+      // Closing may still be closing storage this startup opened, which must finish first.
+      await closePromise;
       await stopBundledPostgres();
     } catch (error) {
-      // PostgreSQL may still be running, so, as after a failed close, the marker stays until this
-      // process exits.
-      fastify.log.error(error, "could not stop bundled PostgreSQL after startup stopped; keeping the restore lock");
+      // Storage or PostgreSQL may still be open, so, as after a failed close, the marker stays until
+      // this process exits.
+      fastify.log.error(
+        error,
+        "could not close storage or stop bundled PostgreSQL after startup stopped; keeping the restore lock",
+      );
       return;
     }
     await releaseRunClaim();
@@ -133,7 +138,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     await releaseRunClaim();
     throw error;
   }
-  if (closing) return abandonStartup("its settings were loading");
+  if (closing) return abandonStartup("its settings were loading, before storage opened");
   setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
   const bundledPostgresPhase = startupPhases.open("bundled_postgres", { owner: "gateway.storage" });
   try {
@@ -144,7 +149,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     await releaseRunClaim();
     throw error;
   }
-  if (closing) return abandonStartup("bundled PostgreSQL was starting");
+  if (closing) return abandonStartup("bundled PostgreSQL was starting, before storage opened");
   setBootCheckpoint("storage-plugin:postgres-ready");
   // Opening storage runs pending migrations, so a new packaged build backs the data up first.
   setBootCheckpoint("storage-plugin:preUpgradeBackup");
@@ -167,7 +172,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     return cleanupFailedStartup(error);
   }
   // A backup that finishes after Fastify gave up must not go on to open storage and run migrations.
-  if (closing) return abandonStartup("the upgrade backup was running");
+  if (closing) return abandonStartup("the upgrade backup was running, before storage opened");
   const createRuntimePhase = startupPhases.open("create_runtime", { owner: "gateway.storage" });
   try {
     gateway = createGatewayRuntime(config, {
@@ -187,21 +192,25 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     fastify.decorate("gatewayRuntime", runtime);
     fastify.decorate("gatewayAuth", runtime);
     fastify.decorate("gatewayConfig", config);
-    await runtime.initCritical();
+    await runStep(() => runtime.initCritical());
     criticalPhase.close();
   } catch (error) {
     criticalPhase.fail(formatStartupPhaseError(error));
     return cleanupFailedStartup(error);
   }
+  // Recording the build after Fastify gave up could land after a restore, so that build's next start
+  // would skip backing up the restored data.
+  if (closing) return abandonStartup("storage was opening");
   setBootCheckpoint("storage-plugin:initCritical-returned");
   try {
-    await recordStartedBuild(config, preUpgrade);
+    await runStep(() => recordStartedBuild(config, preUpgrade));
   } catch (error) {
     // The record dates which upgrade backups are still current; serving writes without it would let a
     // later retry of an upgrade reuse a backup that misses them.
     fastify.log.error(error, "could not record the started build for upgrade backups");
     return cleanupFailedStartup(error);
   }
+  if (closing) return abandonStartup("the started build was being recorded");
 
   const closePostgresRecovery = startInstalledNativePostgresRecovery(
     config,

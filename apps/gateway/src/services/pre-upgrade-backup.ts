@@ -7,6 +7,7 @@ import { attachOperatorSummary } from "../startup-errors.js";
 import { BackupRetentionService } from "./backup-retention-service.js";
 import { resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
+import { STARTED_BUILD_MARKER_FILE, UPGRADE_BACKUP_RECORD_FILE } from "./upgrade-backup-files.js";
 
 /**
  * Backs up a packaged install's data before a newly installed build first opens its database.
@@ -23,8 +24,8 @@ export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
 /** Upgrade backups kept on disk; older ones are removed after a new one is written. */
 export const PRE_UPGRADE_BACKUP_KEEP = 3;
 const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
-const MARKER_FILE = "last-started-build.json";
-const RECORD_FILE = "pre-upgrade-backups.json";
+const MARKER_FILE = STARTED_BUILD_MARKER_FILE;
+const RECORD_FILE = UPGRADE_BACKUP_RECORD_FILE;
 /** Names the build in the started-build record when its release manifest cannot be read. */
 const UNKNOWN_BUILD = "unknown";
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
@@ -215,7 +216,9 @@ export async function recordDataRestored(databasePath: string, now: Date = new D
   try {
     // Every backup listed so far is marked, rather than compared by time with the restore, so a
     // clock set back since a backup was taken cannot make that backup look newer than the restore.
-    const record = await readUpgradeBackupRecord(recordPath);
+    // A record that is there but cannot be read stops the restore: its backups would stay unmarked
+    // and could be reused for the restored data once it reads again.
+    const record = await readUpgradeBackupRecord(recordPath, { strict: true });
     if (record.backups.some((entry) => !entry.superseded)) {
       await writeUpgradeBackupRecord(recordPath, {
         ...record,
@@ -333,15 +336,25 @@ function upgradeBackupRecordPath(config: GatewayRuntimeConfig): string {
   return path.join(path.dirname(config.dbPath), RECORD_FILE);
 }
 
-/** A missing or unreadable record lists nothing, so nothing is reused or removed. */
-async function readUpgradeBackupRecord(recordPath: string): Promise<UpgradeBackupRecord> {
+/**
+ * A missing or unreadable record lists nothing, so nothing is reused or removed. With `strict`, only
+ * a missing record lists nothing and an unreadable one throws.
+ */
+async function readUpgradeBackupRecord(
+  recordPath: string,
+  options: { strict?: boolean } = {},
+): Promise<UpgradeBackupRecord> {
   let raw: { backups?: unknown; pending?: unknown } | null;
   try {
     raw = JSON.parse(await fs.readFile(recordPath, "utf8")) as typeof raw;
-  } catch {
+  } catch (error) {
+    if (!options.strict || (error as NodeJS.ErrnoException).code === "ENOENT") return { backups: [] };
+    throw unreadableRecordError(recordPath, error);
+  }
+  if (!raw || typeof raw !== "object") {
+    if (options.strict) throw unreadableRecordError(recordPath, new Error("It does not hold a JSON object."));
     return { backups: [] };
   }
-  if (!raw || typeof raw !== "object") return { backups: [] };
   const backups = (Array.isArray(raw.backups) ? (raw.backups as Record<string, unknown>[]) : []).flatMap((entry) => {
     const createdAtMs = typeof entry?.createdAt === "string" ? Date.parse(entry.createdAt) : Number.NaN;
     return typeof entry?.build === "string" && isUpgradeBackupName(entry.name) && Number.isFinite(createdAtMs)
@@ -356,6 +369,15 @@ async function readUpgradeBackupRecord(recordPath: string): Promise<UpgradeBacku
       : [];
   });
   return { backups, ...(isUpgradeBackupName(raw.pending) ? { pending: raw.pending } : {}) };
+}
+
+function unreadableRecordError(recordPath: string, cause: unknown): Error {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  return new Error(
+    `The upgrade backup record ${recordPath} could not be read (${reason}). ` +
+      "If it is damaged, delete it and restore again; the upgrade backups it listed stay on disk.",
+    { cause },
+  );
 }
 
 async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBackupRecord): Promise<void> {
