@@ -655,7 +655,7 @@ const REVIEW_POLICY_HINTS: Array<{
     duplicateFamily: "harness_engineering",
     reviewDisposition: "reference_only",
     message:
-      "GoatCitadel already owns harness engineering natively across Configure > Agents, Skills review, orchestration, memory, and policy. Keep this as a reference pattern only.",
+      "GoatCitadel already owns harness engineering natively across Library › Agents, Capabilities › Skills, orchestration, memory, and policy. Keep this as a reference pattern only.",
   },
   {
     pattern: /\bcapability[-\s]?evolver\b|\bevolver\b/i,
@@ -804,22 +804,22 @@ const NATIVE_OVERLAP_HINTS: Record<
 > = {
   harness_engineering: {
     nativeAlternativeName: "Native harness audit and operator governance",
-    nativeDestination: "Configure > Agents > Skills",
+    nativeDestination: "Capabilities › Skills",
     blockingReason: "GoatCitadel already owns harness engineering natively across its operator surfaces.",
   },
   safe_self_improvement: {
     nativeAlternativeName: "Native memory maintenance",
-    nativeDestination: "Observe > Artifacts > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "GoatCitadel already has a native bounded memory-maintenance path for this family.",
   },
   skill_vetting: {
     nativeAlternativeName: "Native skill import trust posture",
-    nativeDestination: "Configure > Agents > Skills",
+    nativeDestination: "Capabilities › Skills",
     blockingReason: "GoatCitadel already ships native skill vetting and trust-governance for this family.",
   },
   multi_agent_swarm: {
     nativeAlternativeName: "Native orchestration and Herd surfaces",
-    nativeDestination: "Operate > Cowork / Configure > Agents",
+    nativeDestination: "Chat / Library › Agents",
     blockingReason: "GoatCitadel already has a native orchestration direction for this family.",
   },
   proactive_automation: {

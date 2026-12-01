@@ -34,7 +34,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
       score: clampScore(52 + Math.min(input.skills.length, 10) * 4 + Math.min(trustedSkills.length, 5) * 2),
       status: statusForScore(52 + Math.min(input.skills.length, 10) * 4 + Math.min(trustedSkills.length, 5) * 2),
       rationale: "GoatCitadel already carries a real native skill catalog instead of relying on imported harness glue.",
-      nativeDestination: "Configure > Agents > Skills",
+      nativeDestination: "Capabilities › Skills",
       evidence: [
         `${input.skills.length} installed skills`,
         `${enabledSkills.length} enabled and ${sleepingSkills.length} sleeping`,
@@ -51,7 +51,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
       score: clampScore(45 + contextAnchors * 12),
       status: statusForScore(45 + contextAnchors * 12),
       rationale: "Context is already shaped by first-party planning, research, documentation, and QA skill lanes.",
-      nativeDestination: "Chat / Cowork / Code guidance",
+      nativeDestination: "Chat guidance",
       evidence: [
         `${contextAnchors} bundled context-anchor skills detected`,
         "Workspace guidance and AGENTS-driven behavior remain first-party",
@@ -67,7 +67,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
       status: statusForScore(58 + Math.min(candidateEntries.length, 4) * 5 + Math.min(proposalEntries.length, 4) * 4),
       rationale:
         "Cowork, specialist candidates, and capability proposals already give GoatCitadel a native routing story.",
-      nativeDestination: "Operate > Cowork / Configure > Agents",
+      nativeDestination: "Chat / Library › Agents",
       evidence: [
         `${candidateEntries.length} candidate capabilities in the inspectable catalog`,
         `${proposalEntries.length} inspectable proposals`,
@@ -86,7 +86,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
         64 + Math.min(importedSkills.length, 3) * 3 + Math.min(input.improvementReportCount, 6) * 2,
       ),
       rationale: "Skill lifecycle, import provenance, and weekly replay artifacts already persist in native stores.",
-      nativeDestination: "Observe > Improvement / Configure > Agents",
+      nativeDestination: "System › Improvement / Library › Agents",
       evidence: [
         `${importedSkills.length} repo-managed imported skills`,
         `${input.improvementReportCount} weekly improvement reports`,
@@ -104,7 +104,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
         40 + Math.min(input.improvementReportCount, 8) * 6 + Math.min(input.proposals.length, 6) * 3,
       ),
       rationale: "Weekly replay and inspectable proposals make the feedback loop native, reviewable, and bounded.",
-      nativeDestination: "Observe > Improvement",
+      nativeDestination: "System › Improvement",
       evidence: [
         `${input.improvementReportCount} replay-backed weekly reports`,
         `${input.proposals.length} proposal records available for inspection`,
@@ -128,7 +128,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
       ),
       rationale:
         "The native posture already biases toward disabled-by-default installs, first-use confirmation, and guarded auto-activation.",
-      nativeDestination: "Configure > Agents > Skills",
+      nativeDestination: "Capabilities › Skills",
       evidence: [
         `guarded auto threshold ${input.policy.guardedAutoThreshold.toFixed(2)}`,
         input.policy.requireFirstUseConfirmation ? "first-use confirmation enabled" : "first-use confirmation disabled",
@@ -152,7 +152,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
           Math.min(sleepingSkills.length, 4) * 2,
       ),
       rationale: "Operators can progressively disclose power instead of inheriting an opaque harness meta-system.",
-      nativeDestination: "Configure > Agents / Operate > Approvals",
+      nativeDestination: "Library › Agents / Inbox",
       evidence: [
         `${enabledSkills.length} directly callable skills`,
         `${sleepingSkills.length} guarded skills available for stronger matches`,

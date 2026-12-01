@@ -2,7 +2,7 @@
 
 GoatCitadel implements four compound-engineering capabilities natively. They reuse Gateway-owned state, Prompt Pack benchmarks, Assembly, durable Chat delegation, approvals, Code Mode, and Library Knowledge. No external plugin runtime or alternate Chat/Cowork/Code surface is introduced.
 
-All four features are default-off and independently controlled:
+All four features are on by default and independently controlled; an operator can turn each off:
 
 | Capability | Feature flag | Canonical owner |
 |---|---|---|

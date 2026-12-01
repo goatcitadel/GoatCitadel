@@ -3581,7 +3581,7 @@ export class ImprovementService {
         kind: "routing_rule",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Configure > Agents",
+        nativeDestination: "Library › Agents",
         evidenceCount: topRoutingGap.count,
       });
     }
