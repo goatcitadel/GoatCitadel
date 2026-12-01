@@ -401,14 +401,34 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
-  it("reuses no upgrade backup when the restore's time cannot be read", async () => {
+  it("treats a restore record as a restore even when its time cannot be read", async () => {
     const install = await createInstall();
-    await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await recordDataRestored(install.config.dbPath);
     await fs.writeFile(path.join(install.rootDir, "data", "last-started-build.json"), '{"restoredAt":"not a time"}\n');
 
     await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).resolves.toMatchObject({
       status: "backed_up",
     });
+  });
+
+  it("reuses the backup of the restored data even when the clock was set back after the restore", async () => {
+    const install = await createInstall();
+    const at = (hour: number) => new Date(Date.UTC(2030, 0, 1, hour));
+    await recordDataRestored(install.config.dbPath, at(5));
+    // The clock is set back. The first start after the restore backs up the restored data at 03:00
+    // and fails partway through its migrations.
+    const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
+    expect(first).toMatchObject({ status: "backed_up" });
+
+    // The retry must not back up the half-migrated data in place of the good copy.
+    const { backupPath } = first as { backupPath: string };
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(4) })).resolves.toEqual({
+      status: "already_backed_up",
+      build: `1.0.0-${SHA}`,
+      backupPath,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
   it("stops a restore that cannot record that it replaces the data", async () => {

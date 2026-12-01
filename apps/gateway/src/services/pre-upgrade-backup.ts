@@ -312,10 +312,10 @@ async function readStartedBuild(
       restoredAt?: unknown;
     };
     if (marker.restoredAt !== undefined) {
-      // A restore replaced the data since any build last started, so no build counts as started and
-      // only a backup taken after the restore matches the data. An unreadable time matches none.
-      const restoredAtMs = typeof marker.restoredAt === "string" ? Date.parse(marker.restoredAt) : Number.NaN;
-      return { startedAtMs: Number.isFinite(restoredAtMs) ? restoredAtMs : Number.POSITIVE_INFINITY };
+      // A restore replaced the data since any build last started, so no build counts as started.
+      // The restore marked every backup listed before it as superseded, so any other backup was taken
+      // of the restored data, whatever the clock said then or since; the restore time is not compared.
+      return { startedAtMs: Number.NEGATIVE_INFINITY };
     }
     if (typeof marker.build !== "string") return undefined;
     const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
