@@ -22,7 +22,22 @@ export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
 export const PRE_UPGRADE_BACKUP_KEEP = 3;
 const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
 const MARKER_FILE = "last-started-build.json";
+const RECORD_FILE = "pre-upgrade-backups.json";
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
+const BACKUP_FOLDER_SUFFIX = ".backup";
+
+/**
+ * The upgrade backups this runtime made, kept beside its data. Installs under one user account share
+ * the backup folder, so only backups listed here are reused, pruned or cleaned up, and a replaced
+ * data folder starts with no record and gets a fresh backup.
+ */
+interface UpgradeBackupRecord {
+  /** Newest first. */
+  backups: { build: string; name: string; createdAtMs: number }[];
+  /** The backup being written; a start cut off partway leaves its staging folder behind. */
+  pending?: string;
+}
 
 export type PreUpgradeBackupOutcome =
   | { status: "not_packaged" }
@@ -73,26 +88,45 @@ export async function backupBeforeUpgrade(
   if (process.env[DISABLE_ENV]?.trim().toLowerCase() === "off") return { status: "disabled", build };
 
   const backupDir = resolveBackupDirectory();
-  const buildPrefix = `${PRE_UPGRADE_BACKUP_PREFIX}${build}-`;
+  const record = await readUpgradeBackupRecord(config);
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
-  // Only a backup taken since the last clean start counts: an older one for the same build (from
-  // before a downgrade and reinstall) predates data a later build wrote.
-  const existing = (await listUpgradeBackups(backupDir)).find(
-    (entry) => entry.name.startsWith(buildPrefix) && entry.mtimeMs >= (started?.startedAtMs ?? 0),
-  );
-  if (existing) return { status: "already_backed_up", build, backupPath: existing.path };
+  // Only this runtime's backup taken since its last clean start counts: an older one for the same
+  // build (from before a downgrade and reinstall) predates data a later build wrote.
+  const reusable = await findReusableBackup(record, backupDir, build, started?.startedAtMs ?? 0);
+  if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
 
-  await removeInterruptedUpgradeBackups(backupDir);
-  const name = `${buildPrefix}${formatTimestamp((options.now ?? (() => new Date()))())}`;
-  let backupPath: string;
   try {
-    const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
-    backupPath = (await createBackup(name)).outputPath;
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, build, options);
+    return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
   }
-  await pruneUpgradeBackups(backupDir);
-  return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
+}
+
+async function writeUpgradeBackup(
+  config: GatewayRuntimeConfig,
+  record: UpgradeBackupRecord,
+  backupDir: string,
+  build: string,
+  options: PreUpgradeBackupOptions,
+): Promise<string> {
+  if (record.pending) await removeStagingFolders(backupDir, record.pending);
+  const now = (options.now ?? (() => new Date()))();
+  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${build}-${formatTimestamp(now)}`;
+  await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
+  const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
+  const backupPath = (await createBackup(name)).outputPath;
+  const backups = [
+    { build, name, createdAtMs: now.getTime() },
+    ...record.backups.filter((entry) => entry.name !== name),
+  ];
+  await writeUpgradeBackupRecord(config, { backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP) });
+  for (const entry of backups.slice(PRE_UPGRADE_BACKUP_KEEP)) {
+    // The new backup is safely written, so an old one that can't be removed (a file held open) must
+    // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
+    await fs.rm(backupFolderPath(backupDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
+  }
+  return backupPath;
 }
 
 /** Records the build that started cleanly, so its next start skips the backup. */
@@ -158,40 +192,72 @@ function startedBuildMarkerPath(config: GatewayRuntimeConfig): string {
   return path.join(path.dirname(config.dbPath), MARKER_FILE);
 }
 
-async function listUpgradeBackups(backupDir: string): Promise<{ name: string; path: string; mtimeMs: number }[]> {
-  let names: string[];
+function upgradeBackupRecordPath(config: GatewayRuntimeConfig): string {
+  return path.join(path.dirname(config.dbPath), RECORD_FILE);
+}
+
+/** A missing or unreadable record lists nothing, so nothing is reused or removed. */
+async function readUpgradeBackupRecord(config: GatewayRuntimeConfig): Promise<UpgradeBackupRecord> {
+  let raw: { backups?: unknown; pending?: unknown } | null;
   try {
-    names = await fs.readdir(backupDir);
+    raw = JSON.parse(await fs.readFile(upgradeBackupRecordPath(config), "utf8")) as typeof raw;
   } catch {
-    return [];
+    return { backups: [] };
   }
-  const entries = await Promise.all(
-    names
-      .filter((name) => name.startsWith(PRE_UPGRADE_BACKUP_PREFIX) && name.endsWith(".backup"))
-      .map(async (name) => {
-        const entryPath = path.join(backupDir, name);
-        const stat = await fs.stat(entryPath).catch(() => undefined);
-        return stat?.isDirectory() ? { name, path: entryPath, mtimeMs: stat.mtimeMs } : undefined;
-      }),
+  if (!raw || typeof raw !== "object") return { backups: [] };
+  const backups = (Array.isArray(raw.backups) ? (raw.backups as Record<string, unknown>[]) : []).flatMap((entry) => {
+    const createdAtMs = typeof entry?.createdAt === "string" ? Date.parse(entry.createdAt) : Number.NaN;
+    return typeof entry?.build === "string" && isUpgradeBackupName(entry.name) && Number.isFinite(createdAtMs)
+      ? [{ build: entry.build, name: entry.name, createdAtMs }]
+      : [];
+  });
+  return { backups, ...(isUpgradeBackupName(raw.pending) ? { pending: raw.pending } : {}) };
+}
+
+async function writeUpgradeBackupRecord(config: GatewayRuntimeConfig, record: UpgradeBackupRecord): Promise<void> {
+  const recordPath = upgradeBackupRecordPath(config);
+  const tempPath = `${recordPath}.tmp-${process.pid}`;
+  const backups = record.backups.map((entry) => ({
+    build: entry.build,
+    name: entry.name,
+    createdAt: new Date(entry.createdAtMs).toISOString(),
+  }));
+  await fs.mkdir(path.dirname(recordPath), { recursive: true });
+  await fs.writeFile(
+    tempPath,
+    `${JSON.stringify({ backups, ...(record.pending ? { pending: record.pending } : {}) })}\n`,
   );
-  return entries.filter((entry) => entry !== undefined);
+  await fs.rename(tempPath, recordPath);
 }
 
-/** A start stopped mid-backup leaves its staging folder behind; the backup service only cleans up in-process. */
-async function removeInterruptedUpgradeBackups(backupDir: string): Promise<void> {
-  const names = await fs.readdir(backupDir).catch(() => [] as string[]);
-  for (const name of names) {
-    if (name.startsWith(PRE_UPGRADE_BACKUP_PREFIX) && /\.backup\.tmp-[a-z0-9]+$/u.test(name)) {
-      await fs.rm(path.join(backupDir, name), { recursive: true, force: true });
-    }
+async function findReusableBackup(
+  record: UpgradeBackupRecord,
+  backupDir: string,
+  build: string,
+  lastStartedAtMs: number,
+): Promise<string | undefined> {
+  const candidate = record.backups.find((entry) => entry.build === build && entry.createdAtMs > lastStartedAtMs);
+  if (!candidate) return undefined;
+  const folder = backupFolderPath(backupDir, candidate.name);
+  const stat = await fs.stat(folder).catch(() => undefined);
+  return stat?.isDirectory() ? folder : undefined;
+}
+
+/** The backup service cleans up its staging folder only while the process lives. */
+async function removeStagingFolders(backupDir: string, name: string): Promise<void> {
+  const stagingPrefix = `${name}${BACKUP_FOLDER_SUFFIX}.tmp-`;
+  const entries = await fs.readdir(backupDir).catch(() => [] as string[]);
+  for (const entry of entries.filter((candidate) => candidate.startsWith(stagingPrefix))) {
+    await fs.rm(path.join(backupDir, entry), { recursive: true, force: true });
   }
 }
 
-async function pruneUpgradeBackups(backupDir: string): Promise<void> {
-  const newestFirst = (await listUpgradeBackups(backupDir)).sort((left, right) => right.mtimeMs - left.mtimeMs);
-  for (const entry of newestFirst.slice(PRE_UPGRADE_BACKUP_KEEP)) {
-    await fs.rm(entry.path, { recursive: true, force: true });
-  }
+function backupFolderPath(backupDir: string, name: string): string {
+  return path.join(backupDir, `${name}${BACKUP_FOLDER_SUFFIX}`);
+}
+
+function isUpgradeBackupName(value: unknown): value is string {
+  return typeof value === "string" && BACKUP_NAME_PATTERN.test(value) && !value.includes("..");
 }
 
 /** Backup names allow only lowercase letters, digits, dots, dashes and underscores. */

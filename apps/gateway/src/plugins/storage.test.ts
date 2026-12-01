@@ -86,6 +86,37 @@ describe("Gateway storage startup upgrade backup", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("does not open storage when startup gave up while the upgrade backup was still running", async () => {
+    // Fastify stops waiting for a plugin at its timeout and closes the app, but the plugin keeps running.
+    const app = Fastify({ pluginTimeout: 50 });
+    const lateOutcome = { status: "backed_up", build: "1.0.0-0123456789ab", backupPath: "x" };
+    let finishBackup: (outcome: { status: string }) => void = () => undefined;
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockImplementation(
+      () =>
+        new Promise<{ status: string }>((resolve) => {
+          finishBackup = resolve;
+        }),
+    );
+    startup.record.mockReset();
+    startup.create.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toThrow();
+      await app.close().catch(() => undefined);
+
+      finishBackup(lateOutcome);
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(startup.create).not.toHaveBeenCalled();
+      expect(startup.record).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("Gateway storage startup", () => {

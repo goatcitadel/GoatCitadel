@@ -110,21 +110,70 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
-  it("clears a half-written upgrade backup left by a start that was cut off", async () => {
+  it("clears its own half-written upgrade backup left by a start that was cut off", async () => {
     const install = await createInstall();
-    const leftover = path.join(
+    // The process stops partway through writing the backup, leaving its staging folder behind.
+    const cutOff = backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      createBackup: async (name) => {
+        await fs.mkdir(path.join(install.backupDir, `${name}.backup.tmp-ab12cd34`, "payload"), { recursive: true });
+        throw new Error("the process was stopped");
+      },
+    });
+    await expect(cutOff).rejects.toBeInstanceOf(PreUpgradeBackupError);
+    const [leftover] = (await fs.readdir(install.backupDir)).filter((name) => name.includes(".backup.tmp-"));
+    // Another install sharing the backup folder may be writing its own upgrade backup right now.
+    const otherInstall = path.join(
       install.backupDir,
-      "pre-upgrade-1.0.0-0123456789ab-20261130t000000z.backup.tmp-ab12cd34",
+      "pre-upgrade-1.0.0-0123456789ab-20250101t000000000z.backup.tmp-ffff0000",
     );
-    await fs.mkdir(path.join(leftover, "payload"), { recursive: true });
+    await fs.mkdir(otherInstall);
     const unrelated = path.join(install.backupDir, "nightly.backup.tmp-ab12cd34");
     await fs.mkdir(unrelated);
 
     await backupBeforeUpgrade(install.config, { appDir: install.appDir });
 
-    await expect(fs.stat(leftover)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.stat(path.join(install.backupDir, leftover!))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await fs.stat(otherInstall)).isDirectory()).toBe(true);
     expect((await fs.stat(unrelated)).isDirectory()).toBe(true);
     expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("does not reuse another install's backup of the same build from a shared backup folder", async () => {
+    const first = await createInstall();
+    const second = await createInstall();
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", first.backupDir);
+    await backupBeforeUpgrade(first.config, { appDir: first.appDir, now: () => new Date("2026-11-30T00:00:00.000Z") });
+
+    const outcome = await backupBeforeUpgrade(second.config, {
+      appDir: second.appDir,
+      now: () => new Date("2026-11-30T00:00:00.001Z"),
+    });
+
+    expect(outcome).toMatchObject({ status: "backed_up" });
+    expect(await listBackups(first.backupDir)).toHaveLength(2);
+  });
+
+  it("does not reuse a backup of data that has since been replaced", async () => {
+    const install = await createInstall();
+    await backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      now: () => new Date("2026-11-30T00:00:00.000Z"),
+    });
+    // Before this build ever starts cleanly, the data folder is replaced with different data.
+    await fs.rm(path.join(install.rootDir, "data"), { recursive: true, force: true });
+    await fs.mkdir(path.join(install.rootDir, "data"), { recursive: true });
+    const db = new DatabaseSync(install.config.dbPath);
+    db.exec("CREATE TABLE conversations (title TEXT); INSERT INTO conversations VALUES ('different data');");
+    db.close();
+
+    const outcome = await backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      now: () => new Date("2026-11-30T00:00:00.001Z"),
+    });
+
+    expect(outcome).toMatchObject({ status: "backed_up" });
+    expect(await listBackups(install.backupDir)).toHaveLength(2);
   });
 
   it("backs up again when the next build is installed", async () => {
@@ -223,19 +272,27 @@ describe("backupBeforeUpgrade", () => {
     expect(createBackup).toHaveBeenCalledWith(expect.stringMatching(/^pre-upgrade-1\.0\.0-0123456789ab-/u));
   });
 
-  it(`keeps only the newest ${PRE_UPGRADE_BACKUP_KEEP} upgrade backups and leaves other backups alone`, async () => {
-    const install = await createInstall();
-    for (const name of ["pre-upgrade-0.9.1-a", "pre-upgrade-0.9.2-b", "pre-upgrade-0.9.3-c", "nightly"]) {
+  it(`keeps only its own newest ${PRE_UPGRADE_BACKUP_KEEP} upgrade backups and leaves other backups alone`, async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    // Another install's upgrade backups and an ordinary backup share the folder.
+    for (const name of ["pre-upgrade-0.9.1-a", "nightly"]) {
       const dir = path.join(install.backupDir, `${name}.backup`);
       await fs.mkdir(dir);
       await fs.utimes(dir, new Date("2026-01-01"), new Date("2026-01-01"));
     }
-
-    await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    for (const version of ["1.0.0", "1.0.1", "1.0.2", "1.0.3"]) {
+      await fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA }),
+      );
+      await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    }
 
     const remaining = await listBackups(install.backupDir);
-    expect(remaining.filter((name) => name.startsWith("pre-upgrade-"))).toHaveLength(PRE_UPGRADE_BACKUP_KEEP);
+    const own = remaining.filter((name) => name.startsWith("pre-upgrade-1.0."));
+    expect(own).toHaveLength(PRE_UPGRADE_BACKUP_KEEP);
+    expect(own.some((name) => name.startsWith("pre-upgrade-1.0.0-"))).toBe(false);
+    expect(remaining).toContain("pre-upgrade-0.9.1-a.backup");
     expect(remaining).toContain("nightly.backup");
-    expect(remaining.some((name) => name.startsWith("pre-upgrade-1.0.0-"))).toBe(true);
   });
 });

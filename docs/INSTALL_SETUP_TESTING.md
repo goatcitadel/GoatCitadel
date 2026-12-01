@@ -215,7 +215,7 @@ Saved sign-ins stay in Windows Credential Manager. An interactive uninstall show
 
 ### Upgrade backups and restore on a packaged install
 
-The first time a newly installed build starts, it backs up your data before it updates the database. The backup is named `pre-upgrade-<version>-<commit>-<time>` and lands in your backup folder (`GOATCITADEL_BACKUP_DIR`, or `.GoatCitadelackups` in your user folder). The newest three are kept. If the backup cannot be written, GoatCitadel stops without changing the database, so the previous version still opens it.
+The first time a newly installed build starts, it backs up your data before it updates the database. The backup is named `pre-upgrade-<version>-<commit>-<time>` and lands in your backup folder (`GOATCITADEL_BACKUP_DIR`, or `.GoatCitadel\backups` in your user folder). Each install keeps its own newest three, and never reuses or removes another install's upgrade backups in the same folder. If the backup cannot be written, GoatCitadel stops without changing the database, so the previous version still opens it.
 
 To put a backup back, stop GoatCitadel first, then run:
 

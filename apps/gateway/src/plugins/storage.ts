@@ -58,7 +58,9 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;
   let closePromise: Promise<void> | undefined;
+  let closing = false;
   const closeStorage = () => {
+    closing = true;
     closePromise ??= (async () => {
       try {
         await gateway?.close();
@@ -98,6 +100,12 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       "upgrade backup failed. If startup ran out of time, raise GOATCITADEL_FASTIFY_PLUGIN_TIMEOUT_MS; set GOATCITADEL_PRE_UPGRADE_BACKUP=off to start without a backup",
     );
     return cleanupFailedStartup(error);
+  }
+  // Fastify stops waiting for this plugin at its timeout and closes the app, but it cannot stop the
+  // plugin. A backup that finishes after that must not go on to open storage and run migrations.
+  if (closing) {
+    fastify.log.warn("startup stopped while the upgrade backup was running; storage was not opened");
+    return;
   }
   const createRuntimePhase = startupPhases.open("create_runtime", { owner: "gateway.storage" });
   try {
