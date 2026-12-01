@@ -1,5 +1,10 @@
 import Fastify from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RESTORE_LOCK_DIRECTORY, RestoreInProgressError, acquireRestoreLock } from "../restore-lock.js";
+import { readOperatorSummary } from "../startup-errors.js";
 import { gatewayPlugin } from "./storage.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
 
@@ -22,6 +27,124 @@ vi.mock("../services/pre-upgrade-backup.js", () => ({
   backupBeforeUpgrade: startup.backup,
   recordStartedBuild: startup.record,
 }));
+
+// The Gateway finds its runtime root through GOATCITADEL_ROOT_DIR, where it leaves its start marker.
+let rootDir = "";
+beforeEach(async () => {
+  rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "gc-storage-plugin-"));
+  process.env.GOATCITADEL_ROOT_DIR = rootDir;
+});
+afterEach(async () => {
+  delete process.env.GOATCITADEL_ROOT_DIR;
+  await fs.rm(rootDir, { recursive: true, force: true });
+});
+
+async function listLockMarkers(): Promise<string[]> {
+  return (await fs.readdir(path.join(rootDir, RESTORE_LOCK_DIRECTORY)).catch(() => [] as string[])).sort();
+}
+
+function openingRuntime() {
+  return {
+    attachDevDiagnosticsLogger: vi.fn(),
+    initCritical: vi.fn(async () => undefined),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+function closedAdmission() {
+  return {
+    tryReserve: () => ({ admitted: false, state: "closed" }),
+    snapshot: () => ({ state: "closed" }),
+  } as never;
+}
+
+describe("Gateway storage startup and offline restore", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("refuses to start while a backup restore holds the lock, before backing up or opening storage", async () => {
+    const app = Fastify();
+    const restore = await acquireRestoreLock(rootDir);
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset();
+    startup.create.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      const refusal = await app.ready().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(refusal).toBeInstanceOf(RestoreInProgressError);
+      expect(readOperatorSummary(refusal)).toBe(
+        "A backup restore is replacing your data, so GoatCitadel did not start. Press Retry once the restore finishes. Open Logs for details.",
+      );
+      expect(startup.backup).not.toHaveBeenCalled();
+      expect(startup.create).not.toHaveBeenCalled();
+      expect(await listLockMarkers()).toEqual([path.basename(restore.markerPath)]);
+    } finally {
+      await app.close().catch(() => undefined);
+      await restore.release();
+    }
+  });
+
+  it("keeps a restore out from before it reads its data until its storage has closed", async () => {
+    const app = Fastify();
+    let markersWhileClosing: string[] = [];
+    startup.backup.mockReset().mockResolvedValue({ status: "not_packaged" });
+    startup.create.mockReset().mockImplementation(() => ({
+      ...openingRuntime(),
+      close: vi.fn(async () => {
+        markersWhileClosing = await listLockMarkers();
+      }),
+    }));
+    app.decorate("sharedHostLifecycle", closedAdmission());
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await app.ready();
+      expect(await listLockMarkers()).toEqual([expect.stringMatching(/^gateway-\d+-[0-9a-f]{8}\.lock$/u)]);
+      await expect(acquireRestoreLock(rootDir)).rejects.toThrow("GoatCitadel is running with this data");
+
+      // Fastify stops listening before storage closes, so listening alone must not let a restore in.
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      await expect(acquireRestoreLock(rootDir)).rejects.toThrow("GoatCitadel is running with this data");
+    } finally {
+      await app.close();
+    }
+    expect(markersWhileClosing).toHaveLength(1);
+    expect(await listLockMarkers()).toEqual([]);
+    const restore = await acquireRestoreLock(rootDir);
+    await restore.release();
+  });
+
+  it("lets go of its marker when startup fails before storage opens", async () => {
+    const app = Fastify();
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockRejectedValue(new Error("backup failed"));
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    app.register(gatewayPlugin);
+    await expect(app.ready()).rejects.toThrow("backup failed");
+    await app.close().catch(() => undefined);
+    expect(await listLockMarkers()).toEqual([]);
+  });
+
+  it("keeps its marker when storage fails to close, until the process exits", async () => {
+    const app = Fastify();
+    startup.backup.mockReset().mockResolvedValue({ status: "not_packaged" });
+    startup.create.mockReset().mockImplementation(() => ({
+      ...openingRuntime(),
+      close: vi.fn().mockRejectedValue(new Error("database is locked")),
+    }));
+    app.decorate("sharedHostLifecycle", closedAdmission());
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    app.register(gatewayPlugin);
+    await app.ready();
+    await app.close().catch(() => undefined);
+    expect(await listLockMarkers()).toHaveLength(1);
+  });
+});
 
 describe("Gateway storage startup upgrade backup", () => {
   afterEach(() => {

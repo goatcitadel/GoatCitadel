@@ -5,6 +5,7 @@ import { ensureBundledPostgresRuntime, startInstalledNativePostgresRecovery } fr
 import { repoHasConfigMarker } from "../config-files.js";
 import { loadGatewayConfig } from "../config.js";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
+import { claimGatewayRun, type HeldRestoreLock } from "../restore-lock.js";
 import {
   createGatewayRuntime,
   type GatewayAuthValidationPort,
@@ -34,6 +35,25 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   const startupPhases = getStartupPhaseRecorder();
   setBootCheckpoint("storage-plugin:detectRootDir");
   const rootDir = detectRootDir();
+  // Before anything under the runtime root is read: a restore that is replacing it must finish
+  // first, and one started from now on refuses until this Gateway's storage has closed.
+  setBootCheckpoint("storage-plugin:restoreLock");
+  const restoreLockPhase = startupPhases.open("restore_lock", { owner: "gateway.storage" });
+  let runClaim: HeldRestoreLock;
+  try {
+    runClaim = await claimGatewayRun(rootDir);
+    restoreLockPhase.close();
+  } catch (error) {
+    restoreLockPhase.fail(formatStartupPhaseError(error));
+    throw error;
+  }
+  const releaseRunClaim = () =>
+    runClaim.release().catch((error: unknown) => {
+      fastify.log.warn(
+        error,
+        "could not remove this Gateway's restore lock marker; restores ignore it once this process exits",
+      );
+    });
   setBootCheckpoint("storage-plugin:loadGatewayConfig");
   const loadConfigPhase = startupPhases.open("load_config", { owner: "gateway.storage" });
   let config: GatewayRuntimeConfig;
@@ -42,6 +62,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     loadConfigPhase.close();
   } catch (error) {
     loadConfigPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
     throw error;
   }
   setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
@@ -52,6 +73,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
   } catch (error) {
     bundledPostgresPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
     throw error;
   }
   setBootCheckpoint("storage-plugin:postgres-ready");
@@ -69,6 +91,9 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
           await bundledPostgres?.stop();
         }
       }
+      // Only now is the database closed, so a restore may begin. After a failed close the marker
+      // stays until this process exits, which makes it stale.
+      await releaseRunClaim();
     })();
     return closePromise;
   };

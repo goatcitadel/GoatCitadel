@@ -708,6 +708,37 @@ describe("BackupRetentionService", () => {
       });
     },
   );
+  it.each([".goatcitadel-restore-lock", ".GOATCITADEL-RESTORE-LOCK"])(
+    "refuses an archive entry in the restore lock folder without copying anything: %s",
+    async (namespace) => {
+      const sourceRoot = await createRuntimeFixture();
+      const backupDir = await makeTempDir("gc-backups-reserved-lock-");
+      const backupPath = await createManualBackup(
+        backupDir,
+        "reserved-lock",
+        [
+          { payloadPath: "data/index.db", bytes: await fs.readFile(path.join(sourceRoot, "data", "index.db")) },
+          { payloadPath: "data/transcripts/session.jsonl", bytes: Buffer.from("{}\n") },
+          { payloadPath: "data/audit/events.jsonl", bytes: Buffer.from("{}\n") },
+          { payloadPath: "config/assistant.config.json", bytes: Buffer.from('{"database":{"driver":"sqlite"}}\n') },
+          { payloadPath: `${namespace}/restore-1-0badc0de.lock`, bytes: Buffer.from("{}\n") },
+        ],
+        {
+          databasePaths: ["data/index.db"],
+          transcriptPaths: ["data/transcripts/session.jsonl"],
+          auditPaths: ["data/audit/events.jsonl"],
+          configPaths: ["config/assistant.config.json"],
+        },
+      );
+      const restoreRoot = await makeTempDir("gc-restore-reserved-lock-");
+
+      await expect(
+        restoreBackupOffline({ rootDir: restoreRoot, filePath: backupPath, backupDir, confirm: true }),
+      ).rejects.toThrow("Backup manifest conflicts with the reserved restore lock folder.");
+
+      await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
+    },
+  );
   it.each([false, true])(
     "retains the old SQLite family when publication fails (rollback failure: %s)",
     async (failRollback) => {

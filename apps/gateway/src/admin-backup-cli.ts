@@ -1,6 +1,7 @@
 import path from "node:path";
 import { repoHasConfigMarker } from "./config-files.js";
 import { probeGatewayAddress } from "./gateway-liveness-probe.js";
+import { acquireRestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
@@ -14,26 +15,26 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
     if (!confirm) {
       throw new Error("Restore requires --confirm");
     }
-    // A running Gateway holds the database open: on Windows the swap fails after other files were
-    // already copied, and elsewhere it keeps writing to the replaced file.
-    const probe = await probeGatewayAddress();
-    if (probe.state === "answering") {
-      throw new Error(
-        `GoatCitadel is still running at ${probe.origin}. Stop it first (goatcitadel stop, or quit the desktop app), then restore.`,
-      );
+    // The lock keeps a Gateway from starting until the restored database is in place, and refuses
+    // while a Gateway is using this data. The address check also finds a Gateway that left no
+    // marker, such as one from an older build.
+    const lock = await acquireRestoreLock(rootDir);
+    try {
+      await assertGatewayStopped();
+      const restored = await restoreBackupOffline({
+        rootDir,
+        filePath,
+        confirm: true,
+      });
+      process.stdout.write(`${JSON.stringify(restored, null, 2)}\n`);
+    } finally {
+      await lock.release().catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        process.stderr.write(
+          `Could not remove the restore lock ${lock.markerPath} (${reason}). Later restores and GoatCitadel starts ignore it once this command has exited.\n`,
+        );
+      });
     }
-    if (probe.state === "unconfirmed") {
-      throw new Error(
-        `Could not confirm that GoatCitadel is stopped at ${probe.origin}: ${probe.reason}. ` +
-          "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
-      );
-    }
-    const restored = await restoreBackupOffline({
-      rootDir,
-      filePath,
-      confirm: true,
-    });
-    process.stdout.write(`${JSON.stringify(restored, null, 2)}\n`);
     return;
   }
 
@@ -50,6 +51,25 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
   }
 
   throw new Error("Unknown backup command");
+}
+
+/**
+ * A running Gateway holds the database open: on Windows the swap fails after other files were
+ * already copied, and elsewhere it keeps writing to the replaced file.
+ */
+async function assertGatewayStopped(): Promise<void> {
+  const probe = await probeGatewayAddress();
+  if (probe.state === "answering") {
+    throw new Error(
+      `GoatCitadel is still running at ${probe.origin}. Stop it first (goatcitadel stop, or quit the desktop app), then restore.`,
+    );
+  }
+  if (probe.state === "unconfirmed") {
+    throw new Error(
+      `Could not confirm that GoatCitadel is stopped at ${probe.origin}: ${probe.reason}. ` +
+        "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
+    );
+  }
 }
 
 function readFlag(args: string[], flag: string): string | null {

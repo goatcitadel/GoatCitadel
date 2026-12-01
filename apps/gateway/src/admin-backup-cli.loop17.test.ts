@@ -6,6 +6,13 @@ const mocks = vi.hoisted(() => ({
   restoreBackupOffline: vi.fn(),
   verifyBackupOffline: vi.fn(),
   probeGatewayAddress: vi.fn(),
+  acquireRestoreLock: vi.fn(),
+  releaseRestoreLock: vi.fn(),
+  order: [] as string[],
+}));
+
+vi.mock("./restore-lock.js", () => ({
+  acquireRestoreLock: mocks.acquireRestoreLock,
 }));
 
 vi.mock("./config-files.js", () => ({
@@ -36,6 +43,14 @@ describe("admin backup CLI", () => {
     mocks.restoreBackupOffline.mockReset();
     mocks.verifyBackupOffline.mockReset();
     mocks.probeGatewayAddress.mockReset().mockResolvedValue({ state: "stopped" });
+    mocks.order.length = 0;
+    mocks.releaseRestoreLock.mockReset().mockImplementation(async () => {
+      mocks.order.push("release lock");
+    });
+    mocks.acquireRestoreLock.mockReset().mockImplementation(async () => {
+      mocks.order.push("acquire lock");
+      return { markerPath: "restore.lock", release: mocks.releaseRestoreLock };
+    });
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
       output.push(String(chunk));
       return true;
@@ -77,6 +92,73 @@ describe("admin backup CLI", () => {
         "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
     );
     expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+  });
+
+  it("holds the restore lock from before the address check until the restore has finished", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.probeGatewayAddress.mockImplementation(async () => {
+      mocks.order.push("check address");
+      return { state: "stopped" };
+    });
+    mocks.restoreBackupOffline.mockImplementation(async () => {
+      mocks.order.push("restore");
+      return { restored: true };
+    });
+
+    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+
+    expect(mocks.acquireRestoreLock).toHaveBeenCalledWith(path.resolve("C:/goat/root"));
+    expect(mocks.order).toEqual(["acquire lock", "check address", "restore", "release lock"]);
+  });
+
+  it("releases the restore lock when the restore fails", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const failure = new Error("restore failed");
+    mocks.restoreBackupOffline.mockRejectedValue(failure);
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(failure);
+    expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the restore lock when the Gateway is still running", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.probeGatewayAddress.mockResolvedValue({ state: "answering", origin: "http://127.0.0.1:8787" });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+      "GoatCitadel is still running",
+    );
+    expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("neither checks the address nor restores while another restore or a starting Gateway holds the lock", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const refusal = new Error("Another backup restore is already running for this data");
+    mocks.acquireRestoreLock.mockRejectedValue(refusal);
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(refusal);
+    expect(mocks.probeGatewayAddress).not.toHaveBeenCalled();
+    expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+  });
+
+  it("reports a restore that finished even when its lock could not be removed", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.restoreBackupOffline.mockResolvedValue({ restored: true });
+    mocks.releaseRestoreLock.mockRejectedValue(new Error("EPERM: operation not permitted"));
+    const stderr: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+    try {
+      await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+
+    expect(JSON.parse(output.join(""))).toEqual({ restored: true });
+    expect(stderr.join("")).toBe(
+      "Could not remove the restore lock restore.lock (EPERM: operation not permitted). Later restores and GoatCitadel starts ignore it once this command has exited.\n",
+    );
   });
 
   it("restores a backup only when a file and confirmation are provided", async () => {

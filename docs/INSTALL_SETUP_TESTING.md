@@ -223,7 +223,11 @@ To put a backup back, stop GoatCitadel first, then run:
 goatcitadel admin backup restore --file "<name>.backup" --confirm
 ```
 
-Restore refuses while GoatCitadel is still running. A Postgres backup is restored with `pg_restore` instead.
+Restore refuses while GoatCitadel is running, including while it starts up or shuts down, and while another restore is running. While a restore runs, GoatCitadel refuses to start; start it again once the restore finishes. This works the same way on Windows, macOS and Linux.
+
+Restore and GoatCitadel each keep a small marker file in the `.goatcitadel-restore-lock` folder of your data folder (`runtime-root` on a packaged install) while they run, and refresh it every 30 seconds. A marker is ignored and removed once its process has exited, for example when GoatCitadel was force-stopped, or once it has gone five minutes without a refresh. Until then, a marker written on another computer or in another container counts as held. If a refusal names a marker file and you are sure neither a restore nor GoatCitadel is running, wait five minutes or delete that file, then try again.
+
+A Postgres backup is restored with `pg_restore` instead.
 
 ## Path B: Manual / Dev Install
 

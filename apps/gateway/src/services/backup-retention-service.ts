@@ -25,6 +25,7 @@ import {
 } from "./gateway/backup-verify.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
+import { RESTORE_LOCK_DIRECTORY } from "../restore-lock.js";
 import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
 import { resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
@@ -103,13 +104,16 @@ export async function restoreBackupOffline(input: {
       );
     }
 
+    const topLevelNames = new Set(
+      manifest.files.map((file) => file.path.replaceAll("\\", "/").split("/")[0]?.toLowerCase()),
+    );
     // This namespace can hold the only recoverable old database family; reject every archive member before any copy.
-    if (
-      manifest.files.some(
-        (file) => file.path.replaceAll("\\", "/").split("/")[0]?.toLowerCase() === SQLITE_RESTORE_RECOVERY_DIRECTORY,
-      )
-    ) {
+    if (topLevelNames.has(SQLITE_RESTORE_RECOVERY_DIRECTORY)) {
       throw new Error("Backup manifest conflicts with the reserved SQLite restore recovery namespace.");
+    }
+    // The restore holding its lock and any starting Gateway keep their markers here.
+    if (topLevelNames.has(RESTORE_LOCK_DIRECTORY)) {
+      throw new Error("Backup manifest conflicts with the reserved restore lock folder.");
     }
     const sqlitePaths = manifest.files
       .filter(
