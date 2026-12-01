@@ -49,9 +49,13 @@ export const candidateInstallerFile = (target) => `GoatCitadel-Setup-${target}.e
 export const betaUpgradeArtifact = (target) => `${target}-beta-upgrade-proof`;
 export const betaUpgradeFile = (target) => `${target}-beta-upgrade-proof.json`;
 
-/** Every `v` tag with a major version of 1 or more, prereleases included, needs acceptance. */
+/**
+ * Every `v` tag with a major version of 1 or more, prereleases included, needs acceptance.
+ * The major is the leading digits after `v`, whatever follows them, because the release
+ * workflow also accepts tags such as `v1rc1`.
+ */
 export function acceptanceRequiredForTag(tag) {
-  const match = /^v(\d{1,6})(?:[.+-]|$)/u.exec(String(tag ?? ""));
+  const match = /^v(\d+)/u.exec(String(tag ?? ""));
   return Boolean(match && Number(match[1]) >= 1);
 }
 

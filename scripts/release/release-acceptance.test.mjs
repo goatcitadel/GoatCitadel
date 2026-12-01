@@ -81,10 +81,20 @@ function assertInOrder(block, markers) {
 }
 
 test("acceptance is required for every v tag from 1.0 on, prereleases included", () => {
-  for (const tag of ["v1.0.0", "v1.0.0-rc.1", "v1.2.3+build.4", "v2.0.0", "v10.1.0"]) {
+  for (const tag of [
+    "v1.0.0",
+    "v1.0.0-rc.1",
+    "v1.2.3+build.4",
+    "v2.0.0",
+    "v10.1.0",
+    "v1",
+    "v1rc1",
+    "v01.0.0",
+    "v1234567.0.0",
+  ]) {
     assert.equal(acceptanceRequiredForTag(tag), true, tag);
   }
-  for (const tag of ["v0.9.11", "v0.10.0-beta.1", "preview-1.0.0", "1.0.0", "vnext", "", undefined]) {
+  for (const tag of ["v0.9.11", "v0.10.0-beta.1", "v0rc1", "v0", "preview-1.0.0", "1.0.0", "vnext", "", undefined]) {
     assert.equal(acceptanceRequiredForTag(tag), false, String(tag));
   }
 });
