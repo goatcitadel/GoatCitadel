@@ -6,6 +6,7 @@ import { repoHasConfigMarker } from "../config-files.js";
 import { loadGatewayConfig } from "../config.js";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
 import { claimGatewayRun, type HeldRestoreLock } from "../restore-lock.js";
+import { isBundledPostgresLeftRunningError } from "../startup-errors.js";
 import {
   createGatewayRuntime,
   type GatewayAuthValidationPort,
@@ -78,6 +79,9 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       stepRunning = false;
     }
   };
+  // Set when bundled PostgreSQL that a failed start launched could not be stopped and may still be
+  // using the data. As after a failed close, the marker then stays until this process exits.
+  let postgresLeftRunning = false;
   // Closing and an abandoned startup can both reach this; bundled PostgreSQL is stopped once.
   let postgresStop: Promise<void> | undefined;
   const stopBundledPostgres = async (): Promise<void> => {
@@ -94,7 +98,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       }
       // Only now is the database closed, so a restore may begin. After a failed close the marker
       // stays until this process exits, which makes it stale.
-      if (!stepRunning) await releaseRunClaim();
+      if (!stepRunning && !postgresLeftRunning) await releaseRunClaim();
     })();
     return closePromise;
   };
@@ -146,7 +150,12 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
   } catch (error) {
     bundledPostgresPhase.fail(formatStartupPhaseError(error));
-    await releaseRunClaim();
+    // Startup stops what it launched before it fails; when that stop failed too, the error says so.
+    if (isBundledPostgresLeftRunningError(error)) {
+      postgresLeftRunning = true;
+    } else {
+      await releaseRunClaim();
+    }
     throw error;
   }
   if (closing) return abandonStartup("bundled PostgreSQL was starting, before storage opened");
