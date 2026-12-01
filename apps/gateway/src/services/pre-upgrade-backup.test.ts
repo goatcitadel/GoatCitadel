@@ -346,6 +346,43 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
+  it("never reuses an upgrade backup taken before a restore, even when the clock was set back since", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const at = (hour: number) => new Date(Date.UTC(2030, 0, 1, hour));
+    await recordStartedBuild(
+      install.config,
+      await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(0) }),
+      at(0),
+    );
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.1", sourceCommit: SHA }),
+    );
+    // 1.0.1 backs up at 05:00 and fails to start. The clock is then set back, and the restore runs at 02:00.
+    await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(5) });
+    await recordDataRestored(install.config.dbPath, at(2));
+
+    const retried = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
+
+    expect(retried).toEqual({ status: "backed_up", build: `1.0.1-${SHA}`, backupPath: expect.any(String) });
+    // The next retry reuses the backup of the restored data.
+    const { backupPath } = retried as { backupPath: string };
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(4) })).resolves.toEqual({
+      status: "already_backed_up",
+      build: `1.0.1-${SHA}`,
+      backupPath,
+    });
+    // The superseded backups stay listed, so they are still kept and pruned like the others.
+    const record = JSON.parse(
+      await fs.readFile(path.join(install.rootDir, "data", "pre-upgrade-backups.json"), "utf8"),
+    ) as { backups: unknown[] };
+    expect(record.backups).toEqual([
+      { build: `1.0.1-${SHA}`, name: expect.any(String), createdAt: at(3).toISOString() },
+      { build: `1.0.1-${SHA}`, name: expect.any(String), createdAt: at(5).toISOString(), superseded: true },
+      { build: `1.0.0-${SHA}`, name: expect.any(String), createdAt: at(0).toISOString(), superseded: true },
+    ]);
+  });
+
   it("backs up even the build that last started once a restore replaced the data, until it starts again", async () => {
     const install = await createInstall();
     await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
@@ -378,7 +415,7 @@ describe("backupBeforeUpgrade", () => {
     await fs.mkdir(markerPath);
 
     await expect(recordDataRestored(install.config.dbPath)).rejects.toThrow(
-      `Could not record the restore in ${markerPath}, so the restore stopped before changing any data.`,
+      `Could not record the restore in ${path.dirname(markerPath)}, so the restore stopped before changing any data.`,
     );
   });
 
