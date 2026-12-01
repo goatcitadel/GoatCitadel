@@ -227,7 +227,19 @@ Restore refuses while GoatCitadel is running, including while it starts up or sh
 
 Restore and GoatCitadel each keep a small marker file in the `.goatcitadel-restore-lock` folder of your data folder (`runtime-root` on a packaged install) while they run, and refresh it every 30 seconds. A marker is ignored and removed once its process has exited, for example when GoatCitadel was force-stopped. A marker from this computer counts as held for as long as its process runs, even while a long database check holds up its refresh. A marker written on another computer or in another container counts as held until it goes five minutes without a refresh; after that it is ignored but left in place, so it counts again as soon as that copy of GoatCitadel refreshes it. The markers are a safety net, not a substitute for stopping GoatCitadel: an older GoatCitadel build writes no marker, so stop every copy of GoatCitadel that uses this data folder before you restore, including an older build or one running in another container. If a refusal names a marker file and you are sure neither a restore nor GoatCitadel is running, delete that file and try again; the refusal also says when waiting five minutes is enough.
 
-A restore also resets the record of which build last started, so the next start of a packaged build backs up the restored data before it migrates anything, even when the same build was running before the restore. It keeps this install's own records rather than copies in the backup. If the list of upgrade backups (`pre-upgrade-backups.json`, next to the database) is damaged, the restore stops without changing anything; delete that file and restore again, and the upgrade backups it listed stay in your backup folder.
+Once the restored database is in place, a restore also resets the record of which build last started, so the next start of a packaged build backs up the restored data before it migrates anything, even when the same build was running before the restore. It keeps this install's own records rather than copies in the backup. If the list of upgrade backups (`pre-upgrade-backups.json`, next to the database) is damaged, the restore stops without changing anything; delete that file and restore again, and the upgrade backups it listed stay in your backup folder.
+
+If a restore fails before it replaces the database, or fails while swapping it in and puts the old one back, it leaves the upgrade backups as they were. A start that failed partway through an upgrade then still reuses the backup taken before that upgrade. Other files from the backup may already have been copied, so run the restore again once you have fixed what stopped it.
+
+If a restore is cut off, for example when the computer loses power, or fails in a way that leaves the database out of place or its restore not yet recorded, GoatCitadel refuses to start until you deal with it, because the restore may have replaced your data only partly. The refusal names the backup the restore was using. Either run that restore again to finish it, or run this to keep the data as it is now:
+
+```bash
+goatcitadel admin backup restore --clear-pending --confirm
+```
+
+If the restore had already replaced the database, the next start of a packaged build backs it up before it changes anything. If it had not, clearing leaves the upgrade backups as they were, so a start that failed partway through an upgrade still reuses the backup taken before that upgrade.
+
+If the refusal also names a `.goatcitadel-sqlite-restore` folder in your data folder, the restore was cut off while it swapped the database, and the refusal says what to do with the folder. If it holds the database files from before the restore, move them back to the same places in your data folder, replacing any there, then delete the folder, and run the restore again or clear it. If the restored database was already in place, or the folder holds no files, delete the folder. Restore and `--clear-pending` both refuse while that folder is there.
 
 A Postgres backup is restored with `pg_restore` instead.
 

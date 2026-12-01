@@ -205,10 +205,33 @@ export async function recordStartedBuild(
 }
 
 /**
- * Records that an offline restore is replacing the database at `databasePath`. Upgrade backups taken
+ * Checks, before an offline restore changes anything, that it will be able to record itself beside
+ * the database at `databasePath`. A record of upgrade backups that is there but cannot be read
+ * stops the restore: its backups would stay unmarked and could be reused for the restored data
+ * once it reads again.
+ */
+export async function checkRestoreCanBeRecorded(databasePath: string): Promise<void> {
+  const dataDir = path.dirname(databasePath);
+  try {
+    await readUpgradeBackupRecord(path.join(dataDir, RECORD_FILE), { strict: true });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not read the restore's records in ${dataDir}, so the restore stopped before changing any data. ${reason}`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
+/**
+ * Records that an offline restore replaced the database at `databasePath`. Upgrade backups taken
  * before now no longer match the data, so none is reused, and the next packaged start backs up
- * again whichever build last started. The restore calls this before it changes anything, so a
- * restore cut off partway costs at most one extra backup.
+ * again whichever build last started. The restore calls this only once the restored database is in
+ * place, so a restore that fails before then leaves the upgrade backup of the data it kept
+ * reusable. Until it is called, the restore's unfinished-restore record keeps the Gateway from
+ * starting.
  */
 export async function recordDataRestored(databasePath: string, now: Date = new Date()): Promise<void> {
   const dataDir = path.dirname(databasePath);
@@ -216,8 +239,6 @@ export async function recordDataRestored(databasePath: string, now: Date = new D
   try {
     // Every backup listed so far is marked, rather than compared by time with the restore, so a
     // clock set back since a backup was taken cannot make that backup look newer than the restore.
-    // A record that is there but cannot be read stops the restore: its backups would stay unmarked
-    // and could be reused for the restored data once it reads again.
     const record = await readUpgradeBackupRecord(recordPath, { strict: true });
     if (record.backups.some((entry) => !entry.superseded)) {
       await writeUpgradeBackupRecord(recordPath, {
@@ -228,10 +249,7 @@ export async function recordDataRestored(databasePath: string, now: Date = new D
     await writeStartedBuildMarker(path.join(dataDir, MARKER_FILE), { restoredAt: now.toISOString() });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `Could not record the restore in ${dataDir}, so the restore stopped before changing any data. ${reason}`,
-      { cause: error },
-    );
+    throw new Error(`Could not record the restore in ${dataDir}. ${reason}`, { cause: error });
   }
 }
 

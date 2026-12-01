@@ -10,6 +10,12 @@ const mocks = vi.hoisted(() => ({
   releaseRestoreLock: vi.fn(),
   confirmRestoreLock: vi.fn(),
   recordDataRestored: vi.fn(),
+  checkRestoreCanBeRecorded: vi.fn(),
+  beginRestore: vi.fn(),
+  revertRestore: vi.fn(),
+  finishRestore: vi.fn(),
+  findPendingRestore: vi.fn(),
+  findSqliteRestoreRecovery: vi.fn(),
   order: [] as string[],
 }));
 
@@ -18,8 +24,23 @@ vi.mock("./restore-lock.js", () => ({
 }));
 
 vi.mock("./services/pre-upgrade-backup.js", () => ({
+  checkRestoreCanBeRecorded: mocks.checkRestoreCanBeRecorded,
   recordDataRestored: mocks.recordDataRestored,
 }));
+
+vi.mock("./unfinished-restore.js", () => ({
+  CLEAR_PENDING_RESTORE_COMMAND: "goatcitadel admin backup restore --clear-pending --confirm",
+  beginRestore: mocks.beginRestore,
+  describeSqliteRestoreRecovery: (_rootDir: string, recovery: { path: string }) => `It left ${recovery.path}.`,
+  findPendingRestore: mocks.findPendingRestore,
+  findSqliteRestoreRecovery: mocks.findSqliteRestoreRecovery,
+}));
+
+type RestoreHooks = {
+  beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
+  afterDatabasesPublished?: (databasePaths: readonly string[]) => Promise<void>;
+  afterDatabasesKept?: (databasePaths: readonly string[]) => Promise<void>;
+};
 
 vi.mock("./config-files.js", () => ({
   repoHasConfigMarker: mocks.repoHasConfigMarker,
@@ -59,6 +80,23 @@ describe("admin backup CLI", () => {
     mocks.recordDataRestored.mockReset().mockImplementation(async (databasePath: string) => {
       mocks.order.push(`record restore beside ${databasePath}`);
     });
+    mocks.checkRestoreCanBeRecorded.mockReset().mockImplementation(async (databasePath: string) => {
+      mocks.order.push(`check records beside ${databasePath}`);
+    });
+    mocks.revertRestore.mockReset().mockImplementation(async () => {
+      mocks.order.push("remove unfinished-restore record");
+    });
+    mocks.finishRestore.mockReset().mockImplementation(async () => {
+      mocks.order.push("finish unfinished-restore record");
+    });
+    mocks.beginRestore
+      .mockReset()
+      .mockImplementation(async (_rootDir: string, restore: { databasePaths: readonly string[] }) => {
+        mocks.order.push("write unfinished-restore record");
+        return { databasePaths: restore.databasePaths, revert: mocks.revertRestore, finish: mocks.finishRestore };
+      });
+    mocks.findPendingRestore.mockReset().mockResolvedValue(undefined);
+    mocks.findSqliteRestoreRecovery.mockReset().mockResolvedValue(undefined);
     mocks.acquireRestoreLock.mockReset().mockImplementation(async () => {
       mocks.order.push("acquire lock");
       return { markerPath: "restore.lock", release: mocks.releaseRestoreLock, confirm: mocks.confirmRestoreLock };
@@ -112,30 +150,39 @@ describe("admin backup CLI", () => {
       mocks.order.push("check address");
       return { state: "stopped" };
     });
-    mocks.restoreBackupOffline.mockImplementation(
-      async (input: { beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void> }) => {
-        mocks.order.push("check archive");
-        await input.beforeRuntimeWrite?.(["data/index.db", "data/other.db"]);
-        mocks.order.push("write data");
-        return { restored: true };
-      },
-    );
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      mocks.order.push("check archive");
+      await input.beforeRuntimeWrite?.(["data/index.db", "data/other.db"]);
+      mocks.order.push("write data");
+      await input.afterDatabasesPublished?.(["data/index.db", "data/other.db"]);
+      return { restored: true };
+    });
 
     await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
 
     expect(mocks.acquireRestoreLock).toHaveBeenCalledWith(path.resolve("C:/goat/root"), {
       onRefreshError: expect.any(Function),
     });
+    expect(mocks.beginRestore).toHaveBeenCalledWith(path.resolve("C:/goat/root"), {
+      backup: "backup.zip",
+      databasePaths: ["data/index.db", "data/other.db"],
+    });
     // Checking the archive can block long enough to stop the lock's refresh, so the lock is checked
-    // again, and upgrade backups stop matching the data, before anything is written.
+    // again before anything is written. The upgrade backups stop matching the data only once the
+    // restored databases are in place; until then the unfinished-restore record keeps the Gateway
+    // from starting.
     expect(mocks.order).toEqual([
       "acquire lock",
       "check address",
       "check archive",
       "confirm lock",
+      "check records beside data/index.db",
+      "check records beside data/other.db",
+      "write unfinished-restore record",
+      "write data",
       "record restore beside data/index.db",
       "record restore beside data/other.db",
-      "write data",
+      "finish unfinished-restore record",
       "release lock",
     ]);
   });
@@ -145,18 +192,103 @@ describe("admin backup CLI", () => {
     const lost = new Error("This restore's lock marker restore.lock was removed while the restore was getting ready");
     mocks.confirmRestoreLock.mockRejectedValue(lost);
     const written = vi.fn();
-    mocks.restoreBackupOffline.mockImplementation(
-      async (input: { beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void> }) => {
-        await input.beforeRuntimeWrite?.(["data/index.db"]);
-        written();
-        return { restored: true };
-      },
-    );
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      written();
+      return { restored: true };
+    });
 
     await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(lost);
+    expect(mocks.checkRestoreCanBeRecorded).not.toHaveBeenCalled();
+    expect(mocks.beginRestore).not.toHaveBeenCalled();
     expect(mocks.recordDataRestored).not.toHaveBeenCalled();
     expect(written).not.toHaveBeenCalled();
     expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes nothing when the upgrade backup record beside a database cannot be read", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const unreadable = new Error(
+      "Could not read the restore's records in data, so the restore stopped before changing any data.",
+    );
+    mocks.checkRestoreCanBeRecorded.mockRejectedValue(unreadable);
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      return { restored: true };
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(unreadable);
+    expect(mocks.beginRestore).not.toHaveBeenCalled();
+  });
+
+  it("removes its unfinished-restore record and keeps the upgrade backups reusable when it fails with every database as it was", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const failure = new Error("ENOSPC: no space left on device, copyfile");
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      await input.afterDatabasesKept?.(["data/index.db"]);
+      throw failure;
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(failure);
+    expect(mocks.order).toEqual([
+      "acquire lock",
+      "confirm lock",
+      "check records beside data/index.db",
+      "write unfinished-restore record",
+      "remove unfinished-restore record",
+      "release lock",
+    ]);
+    expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+    expect(mocks.finishRestore).not.toHaveBeenCalled();
+  });
+
+  it("explains an unfinished-restore record that could not be removed after the databases were kept", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.revertRestore.mockRejectedValue(new Error("EPERM: operation not permitted"));
+    let keptError: unknown;
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      keptError = await input.afterDatabasesKept?.(["data/index.db"]).catch((error: unknown) => error);
+      throw keptError;
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+      "Every database is as it was, but the restore's unfinished-restore record could not be removed, so GoatCitadel will not start until goatcitadel admin backup restore --clear-pending --confirm clears it. EPERM: operation not permitted",
+    );
+  });
+
+  it("leaves its unfinished-restore record when it stops with a database it could not put back", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const failure = new Error(
+      "SQLite restore rollback needs operator recovery: C:/goat/root/.goatcitadel-sqlite-restore",
+    );
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      throw failure;
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(failure);
+    // As a restore cut off partway does, so the Gateway refuses to start on that data.
+    expect(mocks.revertRestore).not.toHaveBeenCalled();
+    expect(mocks.finishRestore).not.toHaveBeenCalled();
+    expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+    expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the backup was restored when the restore cannot be recorded, and keeps the record", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.recordDataRestored.mockRejectedValue(new Error("Could not record the restore in data. ENOSPC"));
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      await input.afterDatabasesPublished?.(["data/index.db"]);
+      return { restored: true };
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+      "The backup was restored, but the restore could not be recorded, so GoatCitadel will not start until the restore is run again or goatcitadel admin backup restore --clear-pending --confirm clears it. Could not record the restore in data. ENOSPC",
+    );
+    expect(mocks.finishRestore).not.toHaveBeenCalled();
   });
 
   it("releases the restore lock when the restore fails", async () => {
@@ -243,6 +375,8 @@ describe("admin backup CLI", () => {
       filePath: "backup.zip",
       confirm: true,
       beforeRuntimeWrite: expect.any(Function),
+      afterDatabasesPublished: expect.any(Function),
+      afterDatabasesKept: expect.any(Function),
     });
     expect(JSON.parse(output.join(""))).toEqual({ restored: true, filePath: "backup.zip" });
 
@@ -250,6 +384,107 @@ describe("admin backup CLI", () => {
     await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip"])).rejects.toThrow(
       "Restore requires --confirm",
     );
+  });
+
+  describe("--clear-pending", () => {
+    const pendingPaths = [path.join("C:", "goat", "root", "data", "index.db")];
+
+    it("needs confirmation", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending"])).rejects.toThrow(
+        "Clearing an unfinished restore requires --confirm",
+      );
+      expect(mocks.acquireRestoreLock).not.toHaveBeenCalled();
+    });
+
+    function pendingRestore(replaced: readonly string[]) {
+      return {
+        databasePaths: pendingPaths,
+        findReplacedDatabases: async () => [...replaced],
+        finish: mocks.finishRestore,
+      };
+    }
+
+    it("records a database the unfinished restore replaced as restored, then removes its record, under the lock", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.probeGatewayAddress.mockImplementation(async () => {
+        mocks.order.push("check address");
+        return { state: "stopped" };
+      });
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths));
+
+      await runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"]);
+
+      expect(mocks.findPendingRestore).toHaveBeenCalledWith(path.resolve("C:/goat/root"));
+      expect(mocks.order).toEqual([
+        "acquire lock",
+        "check address",
+        "confirm lock",
+        `record restore beside ${pendingPaths[0]}`,
+        "finish unfinished-restore record",
+        "release lock",
+      ]);
+      expect(JSON.parse(output.join(""))).toEqual({ cleared: true, recordedAsRestored: pendingPaths, unchanged: [] });
+      expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+    });
+
+    it("leaves the upgrade backups of a database the restore never replaced as they were", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore([]));
+
+      await runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"]);
+
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+      expect(mocks.finishRestore).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(output.join(""))).toEqual({ cleared: true, recordedAsRestored: [], unchanged: pendingPaths });
+    });
+
+    it("says GoatCitadel still will not start when the restore cannot be recorded", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths));
+      mocks.recordDataRestored.mockRejectedValue(new Error("Could not record the restore in data. ENOSPC"));
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        "Could not clear the unfinished restore, so GoatCitadel still will not start. Could not record the restore in data. ENOSPC",
+      );
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+    });
+
+    it("says so when no restore is unfinished", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+
+      await runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"]);
+
+      expect(JSON.parse(output.join(""))).toEqual({ cleared: false });
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+    });
+
+    it("refuses while the SQLite recovery folder may hold a database that is out of place", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findSqliteRestoreRecovery.mockResolvedValue({
+        path: "C:/goat/root/.goatcitadel-sqlite-restore",
+        state: "holds_files",
+      });
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths));
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        "The unfinished restore was not cleared, because its SQLite recovery folder is still there. It left C:/goat/root/.goatcitadel-sqlite-restore. Then run this again.",
+      );
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+      expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses while GoatCitadel is running", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.probeGatewayAddress.mockResolvedValue({ state: "answering", origin: "http://127.0.0.1:8787" });
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        "GoatCitadel is still running",
+      );
+      expect(mocks.findPendingRestore).not.toHaveBeenCalled();
+    });
   });
 
   it("verifies backups without resolving a writable root", async () => {

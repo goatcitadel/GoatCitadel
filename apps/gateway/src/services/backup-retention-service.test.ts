@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { backup, DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { findSqliteRestoreRecovery } from "../unfinished-restore.js";
 import { BackupRetentionService, restoreBackupOffline, verifyBackupOffline } from "./backup-retention-service.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 
@@ -769,11 +770,25 @@ describe("BackupRetentionService", () => {
         await rename(...args);
       });
 
+      const afterDatabasesPublished = vi.fn(async () => undefined);
+      const afterDatabasesKept = vi.fn(async () => undefined);
+
       await expect(
-        restoreBackupOffline({ rootDir: restoreRoot, filePath: backupPath, backupDir, confirm: true }),
+        restoreBackupOffline({
+          rootDir: restoreRoot,
+          filePath: backupPath,
+          backupDir,
+          confirm: true,
+          afterDatabasesPublished,
+          afterDatabasesKept,
+        }),
       ).rejects.toThrow(
         failRollback ? "SQLite restore rollback needs operator recovery" : "injected SQLite publication failure",
       );
+      expect(afterDatabasesPublished).not.toHaveBeenCalled();
+      // A rollback that put every old file back keeps the database as it was; one that failed leaves it
+      // out of place, so the restore's caller must not record either outcome.
+      expect(afterDatabasesKept.mock.calls).toEqual(failRollback ? [] : [[[databasePath]]]);
       if (failRollback) {
         await expect(
           Promise.all(suffixes.map((suffix) => fs.readFile(path.join(recoveryRoot, "data", "index.db" + suffix)))),
@@ -870,6 +885,240 @@ describe("BackupRetentionService", () => {
     await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
   });
 
+  it("runs afterDatabasesPublished once the restored database is in place and its old files are gone", async () => {
+    const backupDir = await makeTempDir("gc-backups-after-publish-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-after-publish-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const seen: { databasePaths: readonly string[]; value: unknown; recoveryLeft: boolean }[] = [];
+    const afterDatabasesKept = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished: async (databasePaths) => {
+          const restored = new DatabaseSync(databasePath, { readOnly: true });
+          try {
+            seen.push({
+              databasePaths,
+              value: restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()?.value,
+              recoveryLeft: await fs.stat(path.join(restoreRoot, ".goatcitadel-sqlite-restore")).then(
+                () => true,
+                () => false,
+              ),
+            });
+          } finally {
+            restored.close();
+          }
+        },
+        afterDatabasesKept,
+      }),
+    ).resolves.toMatchObject({ restored: true });
+
+    expect(seen).toEqual([{ databasePaths: [databasePath], value: "selected backup A", recoveryLeft: false }]);
+    expect(afterDatabasesKept).not.toHaveBeenCalled();
+  });
+
+  it("records the restore and marks the recovery folder when only removing the old database files fails", async () => {
+    const backupDir = await makeTempDir("gc-backups-cleanup-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-cleanup-fails-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
+    const rm = fs.rm.bind(fs);
+    // As when an antivirus scanner holds a retained file open.
+    vi.spyOn(fs, "rm").mockImplementation(async (...args: Parameters<typeof fs.rm>) => {
+      if (args[0] === path.join(recoveryRoot, "data")) throw new Error("EBUSY: resource busy or locked");
+      await rm(...args);
+    });
+    const afterDatabasesPublished = vi.fn(async () => undefined);
+    const afterDatabasesKept = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished,
+        afterDatabasesKept,
+      }),
+    ).rejects.toThrow(`SQLite restore completed but retained recovery files need cleanup: ${recoveryRoot}`);
+
+    expect(afterDatabasesPublished.mock.calls).toEqual([[[databasePath]]]);
+    expect(afterDatabasesKept).not.toHaveBeenCalled();
+    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toEqual({ path: recoveryRoot, state: "published" });
+    const restored = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      expect(restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()).toMatchObject({
+        value: "selected backup A",
+      });
+    } finally {
+      restored.close();
+    }
+  });
+
+  it("fails a restore whose afterDatabasesPublished throws, with the restored database left in place", async () => {
+    const backupDir = await makeTempDir("gc-backups-after-publish-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-after-publish-fails-");
+    const refusal = new Error("could not record the restore");
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished: async () => {
+          throw refusal;
+        },
+      }),
+    ).rejects.toBe(refusal);
+    const restored = new DatabaseSync(path.join(restoreRoot, "data", "index.db"), { readOnly: true });
+    try {
+      expect(restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()).toMatchObject({
+        value: "selected backup A",
+      });
+    } finally {
+      restored.close();
+    }
+  });
+
+  it("runs afterDatabasesKept when a copy fails before any database is replaced", async () => {
+    const backupDir = await makeTempDir("gc-backups-copy-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-copy-fails-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "kept target");
+    const original = await fs.readFile(databasePath);
+    const transcriptTarget = path.join(restoreRoot, "data", "transcripts", "session.jsonl");
+    const copyFile = fs.copyFile.bind(fs);
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
+      if (args[1] === transcriptTarget) throw new Error("injected copy failure");
+      await copyFile(...args);
+    });
+    const afterDatabasesPublished = vi.fn(async () => undefined);
+    const afterDatabasesKept = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished,
+        afterDatabasesKept,
+      }),
+    ).rejects.toThrow("injected copy failure");
+
+    expect(afterDatabasesKept.mock.calls).toEqual([[[databasePath]]]);
+    expect(afterDatabasesPublished).not.toHaveBeenCalled();
+    await expect(fs.readFile(databasePath)).resolves.toEqual(original);
+  });
+
+  it("reports both failures when afterDatabasesKept also fails", async () => {
+    const backupDir = await makeTempDir("gc-backups-kept-hook-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-kept-hook-fails-");
+    const transcriptTarget = path.join(restoreRoot, "data", "transcripts", "session.jsonl");
+    const copyFile = fs.copyFile.bind(fs);
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
+      if (args[1] === transcriptTarget) throw new Error("injected copy failure.");
+      await copyFile(...args);
+    });
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesKept: async () => {
+          throw new Error("the record could not be removed.");
+        },
+      }),
+    ).rejects.toThrow("injected copy failure. the record could not be removed.");
+  });
+
+  it("runs neither hook when a legacy archive's database was already copied before a later copy failed", async () => {
+    const backupDir = await makeTempDir("gc-backups-legacy-copy-fails-");
+    const sourceRoot = await makeTempDir("gc-legacy-copy-fails-source-");
+    const sourceDatabase = path.join(sourceRoot, "index.db");
+    const db = new DatabaseSync(sourceDatabase);
+    try {
+      db.exec("CREATE TABLE backup_fixture (id INTEGER PRIMARY KEY, value TEXT NOT NULL);");
+    } finally {
+      db.close();
+    }
+    // No contract coverage, so this archive's database is copied with its other files, in order.
+    const backupPath = await createManualBackup(backupDir, "legacy-copy-fails", [
+      { payloadPath: "custom-data/index.db", bytes: await fs.readFile(sourceDatabase) },
+      { payloadPath: "custom-data/notes.txt", bytes: Buffer.from("notes\n") },
+    ]);
+    const restoreRoot = await makeTempDir("gc-restore-legacy-copy-fails-");
+    const notesTarget = path.join(restoreRoot, "custom-data", "notes.txt");
+    const copyFile = fs.copyFile.bind(fs);
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
+      if (args[1] === notesTarget) throw new Error("injected copy failure");
+      await copyFile(...args);
+    });
+    const afterDatabasesPublished = vi.fn(async () => undefined);
+    const afterDatabasesKept = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished,
+        afterDatabasesKept,
+      }),
+    ).rejects.toThrow("injected copy failure");
+
+    await expect(fs.stat(path.join(restoreRoot, "custom-data", "index.db"))).resolves.toBeTruthy();
+    expect(afterDatabasesKept).not.toHaveBeenCalled();
+    expect(afterDatabasesPublished).not.toHaveBeenCalled();
+  });
+
+  it("refuses before changing anything while an earlier restore's SQLite recovery folder is left behind", async () => {
+    const backupDir = await makeTempDir("gc-backups-recovery-left-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-recovery-left-");
+    const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
+    await fs.mkdir(path.join(recoveryRoot, "data"), { recursive: true });
+    await fs.writeFile(path.join(recoveryRoot, "data", "index.db"), "database from before the earlier restore");
+    const beforeRuntimeWrite = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite,
+      }),
+    ).rejects.toThrow(
+      "An earlier offline restore left its SQLite recovery folder behind, so this restore stopped before changing any data. " +
+        `It left ${recoveryRoot}, which holds the database files from before it. ` +
+        `Move the files in it back to the same places under ${restoreRoot}, replacing any there, then delete the folder. Then restore again.`,
+    );
+    expect(beforeRuntimeWrite).not.toHaveBeenCalled();
+    await expect(fs.readdir(restoreRoot)).resolves.toEqual([".goatcitadel-sqlite-restore"]);
+    await expect(fs.readFile(path.join(recoveryRoot, "data", "index.db"), "utf8")).resolves.toBe(
+      "database from before the earlier restore",
+    );
+  });
+
   it("reports a legacy archive's database in another data folder as replaced, and keeps the runtime's upgrade-backup files", async () => {
     const backupDir = await makeTempDir("gc-backups-legacy-custom-data-");
     const sourceRoot = await makeTempDir("gc-legacy-custom-data-source-");
@@ -887,8 +1136,12 @@ describe("BackupRetentionService", () => {
       { payloadPath: "custom-data/pre-upgrade-backups.json", bytes: Buffer.from('{"backups":[]}\n') },
     ]);
     const restoreRoot = await makeTempDir("gc-restore-legacy-custom-data-");
+    // The runtime's own record, which the archive's copy must not replace.
     const runtimeMarker = path.join(restoreRoot, "custom-data", "last-started-build.json");
+    await fs.mkdir(path.dirname(runtimeMarker), { recursive: true });
+    await fs.writeFile(runtimeMarker, '{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
     const seen: (readonly string[])[] = [];
+    const published: (readonly string[])[] = [];
 
     await expect(
       restoreBackupOffline({
@@ -898,14 +1151,15 @@ describe("BackupRetentionService", () => {
         confirm: true,
         beforeRuntimeWrite: async (databasePaths) => {
           seen.push(databasePaths);
-          // As the restore command records itself before it copies anything.
-          await fs.mkdir(path.dirname(runtimeMarker), { recursive: true });
-          await fs.writeFile(runtimeMarker, '{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
+        },
+        afterDatabasesPublished: async (databasePaths) => {
+          published.push(databasePaths);
         },
       }),
     ).resolves.toMatchObject({ restored: true });
 
     expect(seen).toEqual([[path.join(restoreRoot, "custom-data", "index.db")]]);
+    expect(published).toEqual(seen);
     await expect(fs.readFile(runtimeMarker, "utf8")).resolves.toBe('{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
     await expect(fs.stat(path.join(restoreRoot, "custom-data", "pre-upgrade-backups.json"))).rejects.toMatchObject({
       code: "ENOENT",

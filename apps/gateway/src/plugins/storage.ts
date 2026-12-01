@@ -19,6 +19,7 @@ import {
   recordStartedBuild,
   type PreUpgradeBackupOutcome,
 } from "../services/pre-upgrade-backup.js";
+import { assertNoUnfinishedRestore } from "../unfinished-restore.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
 
 declare module "fastify" {
@@ -49,7 +50,6 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
         );
       },
     });
-    restoreLockPhase.close();
   } catch (error) {
     restoreLockPhase.fail(formatStartupPhaseError(error));
     throw error;
@@ -61,6 +61,16 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
         "could not remove this Gateway's restore lock marker; restores ignore it once this process exits",
       );
     });
+  // No live restore holds the lock now, so a record or recovery folder left here is from a restore
+  // that did not finish, and the data may be only partly replaced.
+  try {
+    await assertNoUnfinishedRestore(rootDir);
+    restoreLockPhase.close();
+  } catch (error) {
+    restoreLockPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
+    throw error;
+  }
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
   let bundledPostgres: Awaited<ReturnType<typeof ensureBundledPostgresRuntime>> | undefined;
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;

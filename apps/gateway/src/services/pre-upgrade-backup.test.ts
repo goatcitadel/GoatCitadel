@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { readOperatorSummary } from "../startup-errors.js";
+import { assertNoUnfinishedRestore, beginRestore, findPendingRestore } from "../unfinished-restore.js";
 import { verifyBackupOffline } from "./backup-retention-service.js";
 import {
   PRE_UPGRADE_BACKUP_KEEP,
@@ -12,6 +13,7 @@ import {
   ReleaseManifestError,
   StartedBuildRecordError,
   backupBeforeUpgrade,
+  checkRestoreCanBeRecorded,
   recordDataRestored,
   recordStartedBuild,
 } from "./pre-upgrade-backup.js";
@@ -440,12 +442,136 @@ describe("backupBeforeUpgrade", () => {
     await fs.writeFile(recordPath, "{ damaged");
     const markerBefore = await fs.readFile(markerPath, "utf8");
 
-    await expect(recordDataRestored(install.config.dbPath)).rejects.toThrow(
-      `Could not record the restore in ${path.dirname(recordPath)}, so the restore stopped before changing any data. ` +
+    await expect(checkRestoreCanBeRecorded(install.config.dbPath)).rejects.toThrow(
+      `Could not read the restore's records in ${path.dirname(recordPath)}, so the restore stopped before changing any data. ` +
         `The upgrade backup record ${recordPath} could not be read (`,
+    );
+    // Recording the restore after it reads the same way, rather than leaving those backups unmarked.
+    await expect(recordDataRestored(install.config.dbPath)).rejects.toThrow(
+      `Could not record the restore in ${path.dirname(recordPath)}. The upgrade backup record ${recordPath} could not be read (`,
     );
     await expect(fs.readFile(markerPath, "utf8")).resolves.toBe(markerBefore);
     await expect(fs.readFile(recordPath, "utf8")).resolves.toBe("{ damaged");
+  });
+
+  it("lets a restore go ahead when its upgrade backup record reads or is not there yet, and changes nothing", async () => {
+    const install = await createInstall();
+    await expect(checkRestoreCanBeRecorded(install.config.dbPath)).resolves.toBeUndefined();
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    const recordPath = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
+    const recordBefore = await fs.readFile(recordPath, "utf8");
+
+    await expect(checkRestoreCanBeRecorded(install.config.dbPath)).resolves.toBeUndefined();
+    await expect(fs.readFile(recordPath, "utf8")).resolves.toBe(recordBefore);
+  });
+
+  describe("an offline restore after a failed upgrade", () => {
+    /** 1.0.0 started cleanly, then 1.0.1 backed up its data and failed partway through migrating it. */
+    async function failedUpgrade() {
+      const install = await createInstall({ version: "1.0.0" });
+      const at = (hour: number) => new Date(Date.UTC(2030, 0, 1, hour));
+      await recordStartedBuild(
+        install.config,
+        await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(0) }),
+        at(0),
+      );
+      await fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version: "1.0.1", sourceCommit: SHA }),
+      );
+      const upgrade = (await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(1) })) as {
+        backupPath: string;
+      };
+      return { ...install, at, upgradeBackup: upgrade.backupPath };
+    }
+
+    /** What the restore command records before it copies anything. */
+    async function beginRecordedRestore(install: { rootDir: string; config: GatewayRuntimeConfig }) {
+      await checkRestoreCanBeRecorded(install.config.dbPath);
+      return await beginRestore(install.rootDir, { backup: "older.backup", databasePaths: [install.config.dbPath] });
+    }
+
+    it("keeps reusing the upgrade backup when the restore fails before replacing the database", async () => {
+      const install = await failedUpgrade();
+      const started = await beginRecordedRestore(install);
+      // A copy fails before the database is published, so the half-migrated database is still there.
+      await started.revert();
+
+      await expect(assertNoUnfinishedRestore(install.rootDir)).resolves.toBeUndefined();
+      await expect(
+        backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => install.at(2) }),
+      ).resolves.toEqual({ status: "already_backed_up", build: `1.0.1-${SHA}`, backupPath: install.upgradeBackup });
+    });
+
+    it("backs up the restored data instead once the restored database is in place", async () => {
+      const install = await failedUpgrade();
+      const started = await beginRecordedRestore(install);
+      for (const databasePath of started.databasePaths) await recordDataRestored(databasePath, install.at(2));
+      await started.finish();
+
+      await expect(assertNoUnfinishedRestore(install.rootDir)).resolves.toBeUndefined();
+      const afterRestore = await backupBeforeUpgrade(install.config, {
+        appDir: install.appDir,
+        now: () => install.at(3),
+      });
+      expect(afterRestore).toEqual({ status: "backed_up", build: `1.0.1-${SHA}`, backupPath: expect.any(String) });
+      expect((afterRestore as { backupPath: string }).backupPath).not.toBe(install.upgradeBackup);
+    });
+
+    /** What `--clear-pending` records before it removes the unfinished-restore record. */
+    async function clearPendingRestore(install: { rootDir: string; at: (hour: number) => Date }) {
+      const pending = await findPendingRestore(install.rootDir);
+      const replaced = await pending!.findReplacedDatabases();
+      for (const databasePath of replaced) await recordDataRestored(databasePath, install.at(2));
+      await pending!.finish();
+      return replaced;
+    }
+
+    it("keeps the Gateway from starting after a restore cut off before replacing the database, and clearing it keeps the upgrade backup", async () => {
+      const install = await failedUpgrade();
+      const recordPath = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
+      await beginRecordedRestore(install);
+      const recordBefore = await fs.readFile(recordPath, "utf8");
+      // The restore is killed while copying other files, before the database is published.
+
+      await expect(assertNoUnfinishedRestore(install.rootDir)).rejects.toThrow(
+        "An offline restore of older.backup, started ",
+      );
+      await expect(fs.readFile(recordPath, "utf8")).resolves.toBe(recordBefore);
+
+      // The half-migrated database is still the file the restore found, so its backup stays reusable.
+      await expect(clearPendingRestore(install)).resolves.toEqual([]);
+      await expect(assertNoUnfinishedRestore(install.rootDir)).resolves.toBeUndefined();
+      await expect(
+        backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => install.at(3) }),
+      ).resolves.toEqual({ status: "already_backed_up", build: `1.0.1-${SHA}`, backupPath: install.upgradeBackup });
+    });
+
+    it("keeps the Gateway from starting after a restore cut off once the database was replaced, and clearing it reuses no backup", async () => {
+      const install = await failedUpgrade();
+      await beginRecordedRestore(install);
+      // The restore is killed after publishing the database and before recording it: the old file was
+      // moved aside and the archive's copied into place.
+      const restored = path.join(install.rootDir, "restored.db");
+      const db = new DatabaseSync(restored);
+      db.exec("CREATE TABLE conversations (title TEXT); INSERT INTO conversations VALUES ('from the archive');");
+      db.close();
+      await fs.rename(install.config.dbPath, path.join(install.rootDir, "old-index.db"));
+      await fs.copyFile(restored, install.config.dbPath);
+
+      await expect(assertNoUnfinishedRestore(install.rootDir)).rejects.toThrow(
+        "An offline restore of older.backup, started ",
+      );
+      await expect(clearPendingRestore(install)).resolves.toEqual([install.config.dbPath]);
+
+      await expect(assertNoUnfinishedRestore(install.rootDir)).resolves.toBeUndefined();
+      const afterClear = await backupBeforeUpgrade(install.config, {
+        appDir: install.appDir,
+        now: () => install.at(3),
+      });
+      expect(afterClear).toMatchObject({ status: "backed_up" });
+      expect((afterClear as { backupPath: string }).backupPath).not.toBe(install.upgradeBackup);
+    });
   });
 
   it("records a restore when there is no upgrade backup record yet", async () => {
@@ -458,13 +584,13 @@ describe("backupBeforeUpgrade", () => {
     );
   });
 
-  it("stops a restore that cannot record that it replaces the data", async () => {
+  it("explains a restore that cannot be recorded beside its database", async () => {
     const install = await createInstall();
     const markerPath = path.join(install.rootDir, "data", "last-started-build.json");
     await fs.mkdir(markerPath);
 
     await expect(recordDataRestored(install.config.dbPath)).rejects.toThrow(
-      `Could not record the restore in ${path.dirname(markerPath)}, so the restore stopped before changing any data.`,
+      `Could not record the restore in ${path.dirname(markerPath)}. `,
     );
   });
 

@@ -1,0 +1,154 @@
+import fs from "node:fs/promises";
+import fsSync from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { SQLITE_RESTORE_PUBLISHED_MARKER, SQLITE_RESTORE_RECOVERY_DIRECTORY } from "../unfinished-restore.js";
+import { ensurePathWithinRoot } from "./backup-published-identity.js";
+
+/** Puts an offline restore's SQLite databases in place, all of each family or none of it. */
+
+export const SQLITE_RESTORE_FAMILY_SUFFIXES = ["-wal", "-shm", "-journal", ""] as const;
+
+/** Normalize a private archive copy, never the old destination main/journal set. */
+export function normalizeSqliteRestoreSource(databasePath: string): void {
+  const db = new DatabaseSync(databasePath);
+  try {
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0 || db.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode !== "delete") {
+      throw new Error("Backup SQLite state could not be normalized to a standalone database.");
+    }
+  } finally {
+    db.close();
+  }
+  validateStandaloneSqliteRestore(databasePath);
+}
+
+function validateStandaloneSqliteRestore(databasePath: string): void {
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    if (
+      db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete" ||
+      db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
+      db.prepare("PRAGMA foreign_key_check").get() !== undefined
+    ) {
+      throw new Error("Restored SQLite database failed standalone integrity validation.");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+/** A failed publish could not put every old database file back; the recovery folder holds the rest. */
+export class SqliteRestoreRecoveryError extends AggregateError {
+  public constructor(errors: unknown[], recoveryRoot: string, cause: unknown) {
+    super(errors, `SQLite restore rollback needs operator recovery: ${recoveryRoot}`, { cause });
+    this.name = "SqliteRestoreRecoveryError";
+  }
+}
+
+/** The restored databases are in place, and only removing the old ones failed. */
+export function isCommittedSqliteRestoreError(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { mutationCommitted?: unknown }).mutationCommitted === true
+  );
+}
+
+/**
+ * Operators must still stop the runtime. The private directory excludes competing SQLite publication and retains the complete
+ * old database families until publication validates; it is deliberately retained if rollback cannot finish.
+ */
+export async function publishSqliteRestoreFamilies(
+  payloadDir: string,
+  runtimeRoot: string,
+  sqlitePaths: readonly string[],
+): Promise<void> {
+  if (sqlitePaths.length === 0) return;
+  const recoveryRoot = path.join(runtimeRoot, SQLITE_RESTORE_RECOVERY_DIRECTORY);
+  ensurePathWithinRoot(recoveryRoot, runtimeRoot);
+
+  await fs.mkdir(runtimeRoot, { recursive: true });
+  // No recursive mkdir: an interrupted restore or another restore owner must fail closed, never be overwritten.
+  await fs.mkdir(recoveryRoot, { mode: 0o700 });
+  const moved: Array<{ target: string; retained: string }> = [];
+  const published: string[] = [];
+  try {
+    const prior: Array<{ target: string; retained: string }> = [];
+    for (const relativePath of sqlitePaths) {
+      for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
+        const target = path.resolve(runtimeRoot, relativePath + suffix);
+        const retained = path.resolve(recoveryRoot, relativePath + suffix);
+        ensurePathWithinRoot(target, runtimeRoot);
+        ensurePathWithinRoot(retained, recoveryRoot);
+        const stats = await fs.lstat(target).catch((error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (!stats) continue;
+        if (!stats.isFile()) throw new Error("SQLite restore destination family must contain only regular files.");
+        prior.push({ target, retained });
+      }
+    }
+    for (const item of prior) {
+      await fs.mkdir(path.dirname(item.retained), { recursive: true });
+      await fs.rename(item.target, item.retained);
+      moved.push(item);
+    }
+    for (const relativePath of sqlitePaths) {
+      const target = path.resolve(runtimeRoot, relativePath);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      // Record before copying: a failed copy can leave a partial file which rollback must remove.
+      published.push(target);
+      await fs.copyFile(path.resolve(payloadDir, relativePath), target, fsSync.constants.COPYFILE_EXCL);
+      validateStandaloneSqliteRestore(target);
+    }
+  } catch (cause) {
+    const rollbackErrors: unknown[] = [];
+    for (const target of published.reverse()) {
+      await fs.rm(target, { force: true }).catch((error: unknown) => {
+        rollbackErrors.push(error);
+      });
+    }
+    // Do not split more of the retained family after rollback fails; leave the remainder together for recovery.
+    if (rollbackErrors.length === 0) {
+      for (const item of moved.reverse()) {
+        try {
+          await fs.rename(item.retained, item.target);
+        } catch (error) {
+          rollbackErrors.push(error);
+          break;
+        }
+      }
+    }
+    if (rollbackErrors.length > 0) {
+      throw new SqliteRestoreRecoveryError([cause, ...rollbackErrors], recoveryRoot, cause);
+    }
+    await fs.rm(recoveryRoot, { recursive: true, force: true });
+    throw cause;
+  }
+  // If the folder outlives this, for example because a file in it is held open, the marker tells
+  // whoever finds it that the restored databases are in place, so the old files must not go back.
+  // Without it they are told to put the old files back, which only undoes this restore, so a
+  // marker that cannot be written does not stop it. Never overwrites a retained file.
+  await fs
+    .writeFile(
+      path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER),
+      `${JSON.stringify({ publishedAt: new Date().toISOString() })}\n`,
+      { flag: "wx" },
+    )
+    .catch(() => undefined);
+  try {
+    // The marker goes last, so it stays for as long as anything else does.
+    for (const entry of await fs.readdir(recoveryRoot)) {
+      if (entry === SQLITE_RESTORE_PUBLISHED_MARKER) continue;
+      await fs.rm(path.join(recoveryRoot, entry), { recursive: true, force: true });
+    }
+    await fs.rm(recoveryRoot, { recursive: true, force: true });
+  } catch (cause) {
+    throw Object.assign(
+      new Error(`SQLite restore completed but retained recovery files need cleanup: ${recoveryRoot}`, { cause }),
+      {
+        mutationCommitted: true,
+      },
+    );
+  }
+}

@@ -1,0 +1,385 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { RESTORE_LOCK_DIRECTORY } from "./restore-lock.js";
+import { attachOperatorSummary } from "./startup-errors.js";
+
+/**
+ * Keeps the Gateway from opening data that an offline restore left half done.
+ *
+ * The restore lock holds only while the restore's process runs. Before a restore changes anything,
+ * it also writes this record, which outlives a restore that was killed. The restore removes it once
+ * the restored databases are in place and recorded as restored beside them, or once a failure left
+ * every database as it was. While the record is there the Gateway does not start, and nor does it
+ * while the SQLite publish's recovery folder is left behind.
+ *
+ * The record names the databases the restore was replacing and how each looked before it began.
+ * Clearing the record records as restored every database that no longer looks that way, or whose
+ * earlier state is not known: that costs at most one extra upgrade backup, where leaving a replaced
+ * one unmarked could let a backup of the data from before the restore be reused for the restored
+ * data. A database still as it was keeps its upgrade backups reusable.
+ */
+
+/** Kept in the restore lock folder, which a restore never copies from an archive. */
+export const UNFINISHED_RESTORE_FILE = "unfinished-restore.json";
+/** Holds the database files a restore is replacing until the restored ones are in place. */
+export const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
+/** Written in the recovery folder once the restored databases are in place, before it is removed. */
+export const SQLITE_RESTORE_PUBLISHED_MARKER = "restored-databases-in-place.json";
+export const CLEAR_PENDING_RESTORE_COMMAND = "goatcitadel admin backup restore --clear-pending --confirm";
+/** The minimum backup set's database, the one a record that cannot be read most likely named. */
+const DEFAULT_DATABASE = "data/index.db";
+const RENAME_ATTEMPTS = 5;
+const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/**
+ * Enough to tell a database file the restore replaced from the one it found. The restore copies a
+ * new file into place, so its file id, size or modified time differs; a file moved away and back
+ * keeps all three.
+ */
+interface DatabaseFingerprint {
+  ino: string;
+  size: string;
+  mtimeNs: string;
+}
+
+interface UnfinishedRestoreRecord {
+  startedAt?: string;
+  /** The `--file` the restore was given, so the operator can run it again. */
+  backup?: string;
+  /** Relative to the runtime root, with forward slashes. */
+  databases: string[];
+  /** How each database file looked before the first unfinished restore began, by relative path. */
+  before: Record<string, DatabaseFingerprint>;
+}
+
+/** A restore that has not finished, as its record names it. */
+export interface PendingRestore {
+  readonly startedAt?: string;
+  readonly backup?: string;
+  /** Absolute paths of every database the restore was replacing. */
+  readonly databasePaths: readonly string[];
+  /** Those that changed since the restore began, or whose earlier state is not known. */
+  findReplacedDatabases(): Promise<string[]>;
+  /** Removes the record once each replaced database is recorded as restored. */
+  finish(): Promise<void>;
+}
+
+/** The record a restore wrote before changing anything. */
+export interface StartedRestore extends PendingRestore {
+  /** For a restore that stopped with every database as it was: puts back what was there before. */
+  revert(): Promise<void>;
+}
+
+/**
+ * The recovery folder a SQLite publish left behind. `published`: the restored databases were in
+ * place and only removing the folder failed. `empty`: it holds no files.
+ */
+export interface SqliteRestoreRecovery {
+  path: string;
+  state: "published" | "empty" | "holds_files";
+}
+
+/** The Gateway refused to start because a restore did not finish. */
+export class UnfinishedRestoreError extends Error {
+  public constructor(
+    rootDir: string,
+    pending: PendingRestore | undefined,
+    recovery: SqliteRestoreRecovery | undefined,
+  ) {
+    super(describeUnfinishedRestore(rootDir, pending, recovery));
+    this.name = "UnfinishedRestoreError";
+    attachOperatorSummary(
+      this,
+      "A backup restore did not finish, so GoatCitadel did not start. Open Logs to see how to finish the restore or keep the data as it is, then press Retry.",
+    );
+  }
+}
+
+/**
+ * Records that a restore from `backup` is about to replace `databasePaths`. A record left by an
+ * earlier restore that did not finish is kept in its list, with how its databases looked before
+ * that restore, since they may hold its data; it is put back if this restore stops with every
+ * database as it was.
+ */
+export async function beginRestore(
+  rootDir: string,
+  restore: { backup: string; databasePaths: readonly string[]; now?: Date },
+): Promise<StartedRestore> {
+  const root = path.resolve(rootDir);
+  const recordPath = unfinishedRestorePath(root);
+  const earlierRaw = await readRecordText(recordPath);
+  const earlier = earlierRaw === undefined ? undefined : parseRecord(earlierRaw);
+  const added = restore.databasePaths.map((target) => toRootRelative(root, target));
+  const databases = [...new Set([...(earlier?.databases ?? []), ...added])];
+  const before: Record<string, DatabaseFingerprint> = { ...earlier?.before };
+  for (const relativePath of added) {
+    // A database an earlier unfinished restore named may already hold that restore's data.
+    if (earlier?.databases.includes(relativePath)) continue;
+    const fingerprint = await readFingerprint(path.resolve(root, relativePath));
+    if (fingerprint) before[relativePath] = fingerprint;
+  }
+  const record: UnfinishedRestoreRecord = {
+    startedAt: (restore.now ?? new Date()).toISOString(),
+    backup: restore.backup,
+    databases,
+    before,
+  };
+  try {
+    await writeRecordText(recordPath, `${JSON.stringify(record)}\n`);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not record the restore in ${recordPath}, so the restore stopped before changing any data. ${reason}`,
+      { cause: error },
+    );
+  }
+  return {
+    ...pendingRestore(root, recordPath, record),
+    revert: () => (earlierRaw === undefined ? removeRecord(recordPath) : writeRecordText(recordPath, earlierRaw)),
+  };
+}
+
+/** The restore that did not finish under `rootDir`, if its record is there. */
+export async function findPendingRestore(rootDir: string): Promise<PendingRestore | undefined> {
+  const root = path.resolve(rootDir);
+  const recordPath = unfinishedRestorePath(root);
+  const raw = await readRecordText(recordPath);
+  return raw === undefined ? undefined : pendingRestore(root, recordPath, parseRecord(raw));
+}
+
+/** The recovery folder a SQLite publish left behind, if there is one. */
+export async function findSqliteRestoreRecovery(rootDir: string): Promise<SqliteRestoreRecovery | undefined> {
+  const recoveryPath = path.join(path.resolve(rootDir), SQLITE_RESTORE_RECOVERY_DIRECTORY);
+  try {
+    await fs.lstat(recoveryPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const marker = await fs.lstat(path.join(recoveryPath, SQLITE_RESTORE_PUBLISHED_MARKER)).catch(() => undefined);
+  if (marker?.isFile()) return { path: recoveryPath, state: "published" };
+  return { path: recoveryPath, state: (await holdsFiles(recoveryPath)) ? "holds_files" : "empty" };
+}
+
+/** What the recovery folder left by a restore holds, and how to put it right. */
+export function describeSqliteRestoreRecovery(rootDir: string, recovery: SqliteRestoreRecovery): string {
+  if (recovery.state === "published") {
+    return (
+      `It left ${recovery.path}, which holds the database files from before it; the restored databases are in place. ` +
+      "Delete the folder, moving it elsewhere first if you want to keep the old files."
+    );
+  }
+  if (recovery.state === "empty") return `It left ${recovery.path}, which holds no files. Delete the folder.`;
+  return (
+    `It left ${recovery.path}, which holds the database files from before it. ` +
+    `Move the files in it back to the same places under ${path.resolve(rootDir)}, replacing any there, then delete the folder.`
+  );
+}
+
+/**
+ * Throws {@link UnfinishedRestoreError} while a restore that did not finish has left its record or
+ * the SQLite recovery folder under `rootDir`. Call it once no live restore holds the lock.
+ */
+export async function assertNoUnfinishedRestore(rootDir: string): Promise<void> {
+  const recovery = await findSqliteRestoreRecovery(rootDir);
+  const pending = await findPendingRestore(rootDir);
+  if (pending || recovery) throw new UnfinishedRestoreError(rootDir, pending, recovery);
+}
+
+function describeUnfinishedRestore(
+  rootDir: string,
+  pending: PendingRestore | undefined,
+  recovery: SqliteRestoreRecovery | undefined,
+): string {
+  if (!pending) {
+    // Only the recovery folder is left, so whether the restore finished depends on what it holds.
+    const tail =
+      recovery?.state === "holds_files"
+        ? "Then start GoatCitadel again, and run the restore again if you still want it."
+        : "Then start GoatCitadel again.";
+    return [
+      "An offline restore left its SQLite recovery folder behind, so GoatCitadel stopped before opening the data.",
+      ...(recovery ? [describeSqliteRestoreRecovery(rootDir, recovery)] : []),
+      tail,
+    ].join(" ");
+  }
+  const from = pending.backup ? ` of ${pending.backup}` : "";
+  const started = pending.startedAt ? `, started ${pending.startedAt},` : "";
+  const rerun = pending.backup
+    ? `goatcitadel admin backup restore --file "${pending.backup}" --confirm`
+    : "the same restore command";
+  return [
+    `An offline restore${from}${started} did not finish, so GoatCitadel stopped before opening data the restore may have changed only partly.`,
+    ...(recovery ? [describeSqliteRestoreRecovery(rootDir, recovery)] : []),
+    `${recovery ? "Then run" : "Run"} the restore again to finish it (${rerun}), or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now. ` +
+      "Either way, the next start of a packaged build backs up any database the restore replaced before changing it.",
+  ].join(" ");
+}
+
+function pendingRestore(root: string, recordPath: string, record: UnfinishedRestoreRecord): PendingRestore {
+  return {
+    ...(record.startedAt ? { startedAt: record.startedAt } : {}),
+    ...(record.backup ? { backup: record.backup } : {}),
+    databasePaths: record.databases.map((relativePath) => path.resolve(root, relativePath)),
+    findReplacedDatabases: async () => {
+      const replaced: string[] = [];
+      for (const relativePath of record.databases) {
+        const databasePath = path.resolve(root, relativePath);
+        if (!sameFingerprint(record.before[relativePath], await readFingerprint(databasePath))) {
+          replaced.push(databasePath);
+        }
+      }
+      return replaced;
+    },
+    finish: () => removeRecord(recordPath),
+  };
+}
+
+/** A database that cannot be read now, or was not read before, counts as replaced. */
+async function readFingerprint(databasePath: string): Promise<DatabaseFingerprint | undefined> {
+  try {
+    const stats = await fs.stat(databasePath, { bigint: true });
+    return { ino: String(stats.ino), size: String(stats.size), mtimeNs: String(stats.mtimeNs) };
+  } catch {
+    return undefined;
+  }
+}
+
+function sameFingerprint(before: DatabaseFingerprint | undefined, now: DatabaseFingerprint | undefined): boolean {
+  return (
+    before !== undefined &&
+    now !== undefined &&
+    before.ino === now.ino &&
+    before.size === now.size &&
+    before.mtimeNs === now.mtimeNs
+  );
+}
+
+async function holdsFiles(directory: string): Promise<boolean> {
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory() || (await holdsFiles(path.join(directory, entry.name)))) return true;
+  }
+  return false;
+}
+
+function unfinishedRestorePath(root: string): string {
+  return path.join(root, RESTORE_LOCK_DIRECTORY, UNFINISHED_RESTORE_FILE);
+}
+
+/** A database the restore replaces always lies under the runtime root. */
+function toRootRelative(root: string, target: string): string {
+  const relativePath = path.relative(root, path.resolve(root, target));
+  if (!isRootRelative(relativePath)) {
+    throw new Error(`The restore's database ${target} is outside the runtime root ${root}.`);
+  }
+  return relativePath.replaceAll("\\", "/");
+}
+
+function isRootRelative(relativePath: string): boolean {
+  return (
+    relativePath !== "" &&
+    !path.isAbsolute(relativePath) &&
+    !relativePath.replaceAll("\\", "/").split("/").includes("..")
+  );
+}
+
+/** A record that cannot be read still counts: it may name databases the restore replaced. */
+function parseRecord(raw: string): UnfinishedRestoreRecord {
+  const parsed = parseJsonObject(raw);
+  const databases = (Array.isArray(parsed.databases) ? (parsed.databases as unknown[]) : []).filter(
+    (entry): entry is string => typeof entry === "string" && isRootRelative(entry),
+  );
+  return {
+    ...(typeof parsed.startedAt === "string" ? { startedAt: parsed.startedAt } : {}),
+    ...(typeof parsed.backup === "string" && parsed.backup ? { backup: parsed.backup } : {}),
+    databases: databases.length > 0 ? databases : [DEFAULT_DATABASE],
+    before: parseFingerprints(parsed.before),
+  };
+}
+
+function parseFingerprints(value: unknown): Record<string, DatabaseFingerprint> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).flatMap(([relativePath, entry]) => {
+      const fingerprint = entry as Partial<Record<keyof DatabaseFingerprint, unknown>> | null;
+      return fingerprint &&
+        typeof fingerprint.ino === "string" &&
+        typeof fingerprint.size === "string" &&
+        typeof fingerprint.mtimeNs === "string"
+        ? [[relativePath, { ino: fingerprint.ino, size: fingerprint.size, mtimeNs: fingerprint.mtimeNs }]]
+        : [];
+    }),
+  );
+}
+
+function parseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function readRecordText(recordPath: string): Promise<string | undefined> {
+  try {
+    return await fs.readFile(recordPath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Written aside, flushed and renamed into place, so a restore cut off never leaves it half written. */
+async function writeRecordText(recordPath: string, text: string): Promise<void> {
+  const tempPath = `${recordPath}.tmp-${process.pid}`;
+  await fs.mkdir(path.dirname(recordPath), { recursive: true });
+  try {
+    const file = await fs.open(tempPath, "w");
+    try {
+      await file.writeFile(text);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await renameWithRetry(tempPath, recordPath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  await syncDirectory(path.dirname(recordPath));
+}
+
+/**
+ * Flushes the rename itself, so a power cut right after cannot lose the record. Windows cannot open
+ * a folder this way and commits a rename with the file, so it is skipped there; elsewhere a file
+ * system that refuses only costs that extra safety, and the record is already in place.
+ */
+async function syncDirectory(directory: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const handle = await fs.open(directory, "r").catch(() => undefined);
+  if (!handle) return;
+  try {
+    await handle.sync().catch(() => undefined);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function removeRecord(recordPath: string): Promise<void> {
+  await fs.rm(recordPath, { force: true });
+}
+
+/** Antivirus and indexers on Windows briefly hold new files open, which fails a rename. */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= RENAME_ATTEMPTS || !TRANSIENT_RENAME_CODES.has(code ?? "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
+    }
+  }
+}
