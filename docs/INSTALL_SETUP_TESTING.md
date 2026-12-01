@@ -223,7 +223,13 @@ To put a backup back, stop GoatCitadel first, then run:
 goatcitadel admin backup restore --file "<name>.backup" --confirm
 ```
 
-Restore refuses while GoatCitadel is still running. A Postgres backup is restored with `pg_restore` instead.
+Restore refuses while GoatCitadel is running, including while it starts up or shuts down, and while another restore is running. While a restore runs, GoatCitadel refuses to start; start it again once the restore finishes. This works the same way on Windows, macOS and Linux.
+
+Restore and GoatCitadel each keep a small marker file in the `.goatcitadel-restore-lock` folder of your data folder (`runtime-root` on a packaged install) while they run, and refresh it every 30 seconds. A marker is ignored and removed once its process has exited, for example when GoatCitadel was force-stopped. A marker from this computer counts as held for as long as its process runs, even while a long database check holds up its refresh. A marker written on another computer or in another container counts as held until it goes five minutes without a refresh; after that it is ignored but left in place, so it counts again as soon as that copy of GoatCitadel refreshes it. The markers are a safety net, not a substitute for stopping GoatCitadel: an older GoatCitadel build writes no marker, so stop every copy of GoatCitadel that uses this data folder before you restore, including an older build or one running in another container. If a refusal names a marker file and you are sure neither a restore nor GoatCitadel is running, delete that file and try again; the refusal also says when waiting five minutes is enough.
+
+A restore also resets the record of which build last started, so the next start of a packaged build backs up the restored data before it migrates anything, even when the same build was running before the restore. It keeps this install's own records rather than copies in the backup. If the list of upgrade backups (`pre-upgrade-backups.json`, next to the database) is damaged, the restore stops without changing anything; delete that file and restore again, and the upgrade backups it listed stay in your backup folder.
+
+A Postgres backup is restored with `pg_restore` instead.
 
 ## Path B: Manual / Dev Install
 

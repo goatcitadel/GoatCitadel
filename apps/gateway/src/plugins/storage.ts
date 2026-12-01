@@ -5,6 +5,7 @@ import { ensureBundledPostgresRuntime, startInstalledNativePostgresRecovery } fr
 import { repoHasConfigMarker } from "../config-files.js";
 import { loadGatewayConfig } from "../config.js";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
+import { claimGatewayRun, type HeldRestoreLock } from "../restore-lock.js";
 import {
   createGatewayRuntime,
   type GatewayAuthValidationPort,
@@ -34,59 +35,128 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   const startupPhases = getStartupPhaseRecorder();
   setBootCheckpoint("storage-plugin:detectRootDir");
   const rootDir = detectRootDir();
-  setBootCheckpoint("storage-plugin:loadGatewayConfig");
-  const loadConfigPhase = startupPhases.open("load_config", { owner: "gateway.storage" });
-  let config: GatewayRuntimeConfig;
+  // Before anything under the runtime root is read: a restore that is replacing it must finish
+  // first, and one started from now on refuses until this Gateway's storage has closed.
+  setBootCheckpoint("storage-plugin:restoreLock");
+  const restoreLockPhase = startupPhases.open("restore_lock", { owner: "gateway.storage" });
+  let runClaim: HeldRestoreLock;
   try {
-    config = await loadGatewayConfig(rootDir);
-    loadConfigPhase.close();
+    runClaim = await claimGatewayRun(rootDir, {
+      onRefreshError: (error) => {
+        fastify.log.warn(
+          error,
+          "could not refresh this Gateway's restore lock marker; a restore on another computer or container treats it as stopped five minutes after its last refresh",
+        );
+      },
+    });
+    restoreLockPhase.close();
   } catch (error) {
-    loadConfigPhase.fail(formatStartupPhaseError(error));
+    restoreLockPhase.fail(formatStartupPhaseError(error));
     throw error;
   }
-  setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
-  const bundledPostgresPhase = startupPhases.open("bundled_postgres", { owner: "gateway.storage" });
-  let bundledPostgres: Awaited<ReturnType<typeof ensureBundledPostgresRuntime>>;
-  try {
-    bundledPostgres = await ensureBundledPostgresRuntime(config);
-    bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
-  } catch (error) {
-    bundledPostgresPhase.fail(formatStartupPhaseError(error));
-    throw error;
-  }
-  setBootCheckpoint("storage-plugin:postgres-ready");
+  const releaseRunClaim = () =>
+    runClaim.release().catch((error: unknown) => {
+      fastify.log.warn(
+        error,
+        "could not remove this Gateway's restore lock marker; restores ignore it once this process exits",
+      );
+    });
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
+  let bundledPostgres: Awaited<ReturnType<typeof ensureBundledPostgresRuntime>> | undefined;
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;
   let closePromise: Promise<void> | undefined;
   let closing = false;
+  // Fastify stops waiting for this plugin at its timeout and closes the app, but it cannot stop the
+  // plugin. While a startup step that uses the data is still running, closing leaves the marker to
+  // that step, which then stops instead of going on and only after that lets a restore in.
+  let stepRunning = false;
+  const runStep = async <T>(work: () => Promise<T>): Promise<T> => {
+    stepRunning = true;
+    try {
+      return await work();
+    } finally {
+      stepRunning = false;
+    }
+  };
+  // Closing and an abandoned startup can both reach this; bundled PostgreSQL is stopped once.
+  let postgresStop: Promise<void> | undefined;
+  const stopBundledPostgres = async (): Promise<void> => {
+    if (!shouldStopBundledPostgres || !bundledPostgres) return;
+    await (postgresStop ??= bundledPostgres.stop());
+  };
   const closeStorage = () => {
     closing = true;
     closePromise ??= (async () => {
       try {
         await gateway?.close();
       } finally {
-        if (shouldStopBundledPostgres) {
-          await bundledPostgres?.stop();
-        }
+        await stopBundledPostgres();
       }
+      // Only now is the database closed, so a restore may begin. After a failed close the marker
+      // stays until this process exits, which makes it stale.
+      if (!stepRunning) await releaseRunClaim();
     })();
     return closePromise;
+  };
+  /** Ends a startup that Fastify gave up on while one of its steps was still running. */
+  const abandonStartup = async (step: string): Promise<void> => {
+    fastify.log.warn(`startup stopped while ${step}`);
+    try {
+      // Closing may still be closing storage this startup opened, which must finish first.
+      await closePromise;
+      await stopBundledPostgres();
+    } catch (error) {
+      // Storage or PostgreSQL may still be open, so, as after a failed close, the marker stays until
+      // this process exits.
+      fastify.log.error(
+        error,
+        "could not close storage or stop bundled PostgreSQL after startup stopped; keeping the restore lock",
+      );
+      return;
+    }
+    await releaseRunClaim();
   };
   const cleanupFailedStartup = async (error: unknown): Promise<never> => {
     try {
       await closeStorage();
+      // Closing may have started while a startup step ran, which left the marker to this path.
+      await releaseRunClaim();
     } catch (cleanupError) {
       fastify.log.error(cleanupError, "Gateway storage startup cleanup failed");
     }
     throw error;
   };
   fastify.addHook("onClose", closeStorage);
+  setBootCheckpoint("storage-plugin:loadGatewayConfig");
+  const loadConfigPhase = startupPhases.open("load_config", { owner: "gateway.storage" });
+  let config: GatewayRuntimeConfig;
+  try {
+    config = await runStep(() => loadGatewayConfig(rootDir));
+    loadConfigPhase.close();
+  } catch (error) {
+    loadConfigPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
+    throw error;
+  }
+  if (closing) return abandonStartup("its settings were loading, before storage opened");
+  setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
+  const bundledPostgresPhase = startupPhases.open("bundled_postgres", { owner: "gateway.storage" });
+  try {
+    bundledPostgres = await runStep(() => ensureBundledPostgresRuntime(config));
+    bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
+  } catch (error) {
+    bundledPostgresPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
+    throw error;
+  }
+  if (closing) return abandonStartup("bundled PostgreSQL was starting, before storage opened");
+  setBootCheckpoint("storage-plugin:postgres-ready");
   // Opening storage runs pending migrations, so a new packaged build backs the data up first.
   setBootCheckpoint("storage-plugin:preUpgradeBackup");
   const preUpgradePhase = startupPhases.open(PRE_UPGRADE_BACKUP_PHASE, { owner: "gateway.storage" });
   let preUpgrade: PreUpgradeBackupOutcome;
   try {
-    preUpgrade = await backupBeforeUpgrade(config);
+    preUpgrade = await runStep(() => backupBeforeUpgrade(config));
     preUpgradePhase.close(preUpgrade.status);
     if (preUpgrade.status === "backed_up") {
       fastify.log.info({ build: preUpgrade.build, backupPath: preUpgrade.backupPath }, "backed up data before upgrade");
@@ -101,12 +171,8 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     );
     return cleanupFailedStartup(error);
   }
-  // Fastify stops waiting for this plugin at its timeout and closes the app, but it cannot stop the
-  // plugin. A backup that finishes after that must not go on to open storage and run migrations.
-  if (closing) {
-    fastify.log.warn("startup stopped while the upgrade backup was running; storage was not opened");
-    return;
-  }
+  // A backup that finishes after Fastify gave up must not go on to open storage and run migrations.
+  if (closing) return abandonStartup("the upgrade backup was running, before storage opened");
   const createRuntimePhase = startupPhases.open("create_runtime", { owner: "gateway.storage" });
   try {
     gateway = createGatewayRuntime(config, {
@@ -126,21 +192,25 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     fastify.decorate("gatewayRuntime", runtime);
     fastify.decorate("gatewayAuth", runtime);
     fastify.decorate("gatewayConfig", config);
-    await runtime.initCritical();
+    await runStep(() => runtime.initCritical());
     criticalPhase.close();
   } catch (error) {
     criticalPhase.fail(formatStartupPhaseError(error));
     return cleanupFailedStartup(error);
   }
+  // Recording the build after Fastify gave up could land after a restore, so that build's next start
+  // would skip backing up the restored data.
+  if (closing) return abandonStartup("storage was opening");
   setBootCheckpoint("storage-plugin:initCritical-returned");
   try {
-    await recordStartedBuild(config, preUpgrade);
+    await runStep(() => recordStartedBuild(config, preUpgrade));
   } catch (error) {
     // The record dates which upgrade backups are still current; serving writes without it would let a
     // later retry of an upgrade reuse a backup that misses them.
     fastify.log.error(error, "could not record the started build for upgrade backups");
     return cleanupFailedStartup(error);
   }
+  if (closing) return abandonStartup("the started build was being recorded");
 
   const closePostgresRecovery = startInstalledNativePostgresRecovery(
     config,

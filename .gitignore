@@ -40,6 +40,7 @@ data/secrets/
 config/.generations/
 workspace/chat/
 .goatcitadel/self-improvement/
+.goatcitadel-restore-lock/
 .assistant/
 .playwright-cli/
 .playwright-mcp/

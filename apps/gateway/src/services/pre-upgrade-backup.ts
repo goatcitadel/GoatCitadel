@@ -7,6 +7,7 @@ import { attachOperatorSummary } from "../startup-errors.js";
 import { BackupRetentionService } from "./backup-retention-service.js";
 import { resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
+import { STARTED_BUILD_MARKER_FILE, UPGRADE_BACKUP_RECORD_FILE } from "./upgrade-backup-files.js";
 
 /**
  * Backs up a packaged install's data before a newly installed build first opens its database.
@@ -23,8 +24,8 @@ export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
 /** Upgrade backups kept on disk; older ones are removed after a new one is written. */
 export const PRE_UPGRADE_BACKUP_KEEP = 3;
 const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
-const MARKER_FILE = "last-started-build.json";
-const RECORD_FILE = "pre-upgrade-backups.json";
+const MARKER_FILE = STARTED_BUILD_MARKER_FILE;
+const RECORD_FILE = UPGRADE_BACKUP_RECORD_FILE;
 /** Names the build in the started-build record when its release manifest cannot be read. */
 const UNKNOWN_BUILD = "unknown";
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
@@ -45,8 +46,11 @@ interface PackagedBuild {
  * data folder starts with no record and gets a fresh backup.
  */
 interface UpgradeBackupRecord {
-  /** Newest first. */
-  backups: { build: string; name: string; createdAtMs: number }[];
+  /**
+   * Newest first. A superseded backup was taken before an offline restore replaced the data, so it
+   * is never reused; it is still kept and pruned like the others.
+   */
+  backups: { build: string; name: string; createdAtMs: number; superseded?: boolean }[];
   /** The backup being written; a start cut off partway leaves its staging folder behind. */
   pending?: string;
 }
@@ -130,10 +134,10 @@ export async function backupBeforeUpgrade(
   if (isBackupSwitchedOff()) return { status: "disabled", build };
 
   const backupDir = resolveBackupDirectory();
-  const record = await readUpgradeBackupRecord(config);
+  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config));
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
-  // Only this runtime's backup taken since its last clean start counts: an older one for the same
-  // build (from before a downgrade and reinstall) predates data a later build wrote.
+  // Only this runtime's backup taken since its last clean start or offline restore counts: an older
+  // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
   const reusable = await findReusableBackup(record, backupDir, build, started?.startedAtMs ?? 0);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
 
@@ -158,7 +162,7 @@ async function writeUpgradeBackup(
   // Installs share the backup folder, and the backup service replaces a backup of the same name, so
   // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
   const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
-  await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
+  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
   // Record the folder the backup service actually wrote, so a retry finds it by the same name.
@@ -168,7 +172,9 @@ async function writeUpgradeBackup(
     { build, name: recordedName, createdAtMs: now.getTime() },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
-  await writeUpgradeBackupRecord(config, { backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP) });
+  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), {
+    backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP),
+  });
   for (const entry of backups.slice(PRE_UPGRADE_BACKUP_KEEP)) {
     // The new backup is safely written, so an old one that can't be removed (a file held open) must
     // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
@@ -188,15 +194,56 @@ export async function recordStartedBuild(
   now: Date = new Date(),
 ): Promise<void> {
   if (outcome.status === "not_packaged") return;
-  const markerPath = startedBuildMarkerPath(config);
+  try {
+    await writeStartedBuildMarker(startedBuildMarkerPath(config), {
+      build: outcome.build,
+      startedAt: now.toISOString(),
+    });
+  } catch (error) {
+    throw new StartedBuildRecordError(error);
+  }
+}
+
+/**
+ * Records that an offline restore is replacing the database at `databasePath`. Upgrade backups taken
+ * before now no longer match the data, so none is reused, and the next packaged start backs up
+ * again whichever build last started. The restore calls this before it changes anything, so a
+ * restore cut off partway costs at most one extra backup.
+ */
+export async function recordDataRestored(databasePath: string, now: Date = new Date()): Promise<void> {
+  const dataDir = path.dirname(databasePath);
+  const recordPath = path.join(dataDir, RECORD_FILE);
+  try {
+    // Every backup listed so far is marked, rather than compared by time with the restore, so a
+    // clock set back since a backup was taken cannot make that backup look newer than the restore.
+    // A record that is there but cannot be read stops the restore: its backups would stay unmarked
+    // and could be reused for the restored data once it reads again.
+    const record = await readUpgradeBackupRecord(recordPath, { strict: true });
+    if (record.backups.some((entry) => !entry.superseded)) {
+      await writeUpgradeBackupRecord(recordPath, {
+        ...record,
+        backups: record.backups.map((entry) => ({ ...entry, superseded: true })),
+      });
+    }
+    await writeStartedBuildMarker(path.join(dataDir, MARKER_FILE), { restoredAt: now.toISOString() });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not record the restore in ${dataDir}, so the restore stopped before changing any data. ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+async function writeStartedBuildMarker(markerPath: string, record: Record<string, string>): Promise<void> {
   const tempPath = `${markerPath}.tmp-${process.pid}`;
   try {
     await fs.mkdir(path.dirname(markerPath), { recursive: true });
-    await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
+    await fs.writeFile(tempPath, `${JSON.stringify(record)}\n`);
     await fs.rename(tempPath, markerPath);
   } catch (error) {
     await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw new StartedBuildRecordError(error);
+    throw error;
   }
 }
 
@@ -260,12 +307,19 @@ async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBu
 
 async function readStartedBuild(
   config: GatewayRuntimeConfig,
-): Promise<{ build: string; startedAtMs: number } | undefined> {
+): Promise<{ build?: string; startedAtMs: number } | undefined> {
   try {
     const marker = JSON.parse(await fs.readFile(startedBuildMarkerPath(config), "utf8")) as {
       build?: unknown;
       startedAt?: unknown;
+      restoredAt?: unknown;
     };
+    if (marker.restoredAt !== undefined) {
+      // A restore replaced the data since any build last started, so no build counts as started.
+      // The restore marked every backup listed before it as superseded, so any other backup was taken
+      // of the restored data, whatever the clock said then or since; the restore time is not compared.
+      return { startedAtMs: Number.NEGATIVE_INFINITY };
+    }
     if (typeof marker.build !== "string") return undefined;
     const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
     return { build: marker.build, startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0 };
@@ -282,31 +336,57 @@ function upgradeBackupRecordPath(config: GatewayRuntimeConfig): string {
   return path.join(path.dirname(config.dbPath), RECORD_FILE);
 }
 
-/** A missing or unreadable record lists nothing, so nothing is reused or removed. */
-async function readUpgradeBackupRecord(config: GatewayRuntimeConfig): Promise<UpgradeBackupRecord> {
+/**
+ * A missing or unreadable record lists nothing, so nothing is reused or removed. With `strict`, only
+ * a missing record lists nothing and an unreadable one throws.
+ */
+async function readUpgradeBackupRecord(
+  recordPath: string,
+  options: { strict?: boolean } = {},
+): Promise<UpgradeBackupRecord> {
   let raw: { backups?: unknown; pending?: unknown } | null;
   try {
-    raw = JSON.parse(await fs.readFile(upgradeBackupRecordPath(config), "utf8")) as typeof raw;
-  } catch {
+    raw = JSON.parse(await fs.readFile(recordPath, "utf8")) as typeof raw;
+  } catch (error) {
+    if (!options.strict || (error as NodeJS.ErrnoException).code === "ENOENT") return { backups: [] };
+    throw unreadableRecordError(recordPath, error);
+  }
+  if (!raw || typeof raw !== "object") {
+    if (options.strict) throw unreadableRecordError(recordPath, new Error("It does not hold a JSON object."));
     return { backups: [] };
   }
-  if (!raw || typeof raw !== "object") return { backups: [] };
   const backups = (Array.isArray(raw.backups) ? (raw.backups as Record<string, unknown>[]) : []).flatMap((entry) => {
     const createdAtMs = typeof entry?.createdAt === "string" ? Date.parse(entry.createdAt) : Number.NaN;
     return typeof entry?.build === "string" && isUpgradeBackupName(entry.name) && Number.isFinite(createdAtMs)
-      ? [{ build: entry.build, name: entry.name, createdAtMs }]
+      ? [
+          {
+            build: entry.build,
+            name: entry.name,
+            createdAtMs,
+            ...(entry.superseded === true ? { superseded: true } : {}),
+          },
+        ]
       : [];
   });
   return { backups, ...(isUpgradeBackupName(raw.pending) ? { pending: raw.pending } : {}) };
 }
 
-async function writeUpgradeBackupRecord(config: GatewayRuntimeConfig, record: UpgradeBackupRecord): Promise<void> {
-  const recordPath = upgradeBackupRecordPath(config);
+function unreadableRecordError(recordPath: string, cause: unknown): Error {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  return new Error(
+    `The upgrade backup record ${recordPath} could not be read (${reason}). ` +
+      "If it is damaged, delete it and restore again; the upgrade backups it listed stay on disk.",
+    { cause },
+  );
+}
+
+async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBackupRecord): Promise<void> {
   const tempPath = `${recordPath}.tmp-${process.pid}`;
   const backups = record.backups.map((entry) => ({
     build: entry.build,
     name: entry.name,
     createdAt: new Date(entry.createdAtMs).toISOString(),
+    ...(entry.superseded ? { superseded: true } : {}),
   }));
   await fs.mkdir(path.dirname(recordPath), { recursive: true });
   await fs.writeFile(
@@ -322,7 +402,9 @@ async function findReusableBackup(
   build: string,
   lastStartedAtMs: number,
 ): Promise<string | undefined> {
-  const candidate = record.backups.find((entry) => entry.build === build && entry.createdAtMs > lastStartedAtMs);
+  const candidate = record.backups.find(
+    (entry) => entry.build === build && !entry.superseded && entry.createdAtMs > lastStartedAtMs,
+  );
   if (!candidate) return undefined;
   const folder = backupFolderPath(backupDir, candidate.name);
   const stat = await fs.stat(folder).catch(() => undefined);

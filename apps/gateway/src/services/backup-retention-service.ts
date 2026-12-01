@@ -25,6 +25,7 @@ import {
 } from "./gateway/backup-verify.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
+import { RESTORE_LOCK_DIRECTORY } from "../restore-lock.js";
 import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
@@ -36,6 +37,7 @@ import {
   runBundledPostgresDump,
   runNativePostgresDump,
 } from "./postgres-backup-connection.js";
+import { isUpgradeBackupBookkeepingPath } from "./upgrade-backup-files.js";
 
 const RETENTION_SETTINGS_KEY = "retention_policy";
 const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
@@ -70,6 +72,11 @@ export async function restoreBackupOffline(input: {
   filePath: string;
   confirm: boolean;
   backupDir?: string;
+  /**
+   * Runs once the archive is verified and its databases checked, before anything under `rootDir`
+   * changes. It receives the database files about to be replaced; throwing stops the restore.
+   */
+  beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
 }): Promise<{ restored: boolean; backupId?: string; filesRestored: number }> {
   if (!input.confirm) {
     throw new Error("Backup restore requires explicit confirm=true");
@@ -104,13 +111,16 @@ export async function restoreBackupOffline(input: {
       );
     }
 
+    const topLevelNames = new Set(
+      manifest.files.map((file) => file.path.replaceAll("\\", "/").split("/")[0]?.toLowerCase()),
+    );
     // This namespace can hold the only recoverable old database family; reject every archive member before any copy.
-    if (
-      manifest.files.some(
-        (file) => file.path.replaceAll("\\", "/").split("/")[0]?.toLowerCase() === SQLITE_RESTORE_RECOVERY_DIRECTORY,
-      )
-    ) {
+    if (topLevelNames.has(SQLITE_RESTORE_RECOVERY_DIRECTORY)) {
       throw new Error("Backup manifest conflicts with the reserved SQLite restore recovery namespace.");
+    }
+    // The restore holding its lock and any starting Gateway keep their markers here.
+    if (topLevelNames.has(RESTORE_LOCK_DIRECTORY)) {
+      throw new Error("Backup manifest conflicts with the reserved restore lock folder.");
     }
     const sqlitePaths = manifest.files
       .filter(
@@ -127,10 +137,25 @@ export async function restoreBackupOffline(input: {
       // Only the private source copy is checkpointed. Legacy archives can hold committed pages in their WAL.
       normalizeSqliteRestoreSource(stagedDatabasePath);
     }
+    // A legacy archive names only data/index.db as a database. One from an install that keeps its
+    // data in another folder holds that install's index.db there, which is copied over the database
+    // all the same, so it is reported as replaced too.
+    const replacedDatabasePaths = manifest.contractCoverage
+      ? sqlitePaths
+      : [...new Set([...sqlitePaths, ...manifest.files.map((file) => file.path).filter(isLegacyDatabaseMember)])];
+    const databaseTargets = replacedDatabasePaths.map((databasePath) => {
+      const target = path.resolve(runtimeRoot, databasePath);
+      ensurePathWithinRoot(target, runtimeRoot);
+      return target;
+    });
+    await input.beforeRuntimeWrite?.(databaseTargets);
     let filesRestored = 0;
     for (const file of manifest.files) {
       if (
         isEphemeralSqliteSidecar(file.path) ||
+        // The restore records itself in these before it copies anything, and they describe this
+        // runtime's upgrade backups, so an archived copy must not replace them.
+        isUpgradeBackupBookkeepingPath(file.path) ||
         sqlitePaths.some((databasePath) =>
           SQLITE_RESTORE_FAMILY_SUFFIXES.some((suffix) =>
             isWindowsEquivalentBackupPath(file.path, databasePath + suffix),
@@ -161,6 +186,10 @@ export async function restoreBackupOffline(input: {
   } finally {
     await fs.rm(restoreStageRoot, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+function isLegacyDatabaseMember(relativePath: string): boolean {
+  return relativePath.replaceAll("\\", "/").split("/").pop()?.toLowerCase() === "index.db";
 }
 
 /** Normalize a private archive copy, never the old destination main/journal set. */

@@ -708,6 +708,37 @@ describe("BackupRetentionService", () => {
       });
     },
   );
+  it.each([".goatcitadel-restore-lock", ".GOATCITADEL-RESTORE-LOCK"])(
+    "refuses an archive entry in the restore lock folder without copying anything: %s",
+    async (namespace) => {
+      const sourceRoot = await createRuntimeFixture();
+      const backupDir = await makeTempDir("gc-backups-reserved-lock-");
+      const backupPath = await createManualBackup(
+        backupDir,
+        "reserved-lock",
+        [
+          { payloadPath: "data/index.db", bytes: await fs.readFile(path.join(sourceRoot, "data", "index.db")) },
+          { payloadPath: "data/transcripts/session.jsonl", bytes: Buffer.from("{}\n") },
+          { payloadPath: "data/audit/events.jsonl", bytes: Buffer.from("{}\n") },
+          { payloadPath: "config/assistant.config.json", bytes: Buffer.from('{"database":{"driver":"sqlite"}}\n') },
+          { payloadPath: `${namespace}/restore-1-0badc0de.lock`, bytes: Buffer.from("{}\n") },
+        ],
+        {
+          databasePaths: ["data/index.db"],
+          transcriptPaths: ["data/transcripts/session.jsonl"],
+          auditPaths: ["data/audit/events.jsonl"],
+          configPaths: ["config/assistant.config.json"],
+        },
+      );
+      const restoreRoot = await makeTempDir("gc-restore-reserved-lock-");
+
+      await expect(
+        restoreBackupOffline({ rootDir: restoreRoot, filePath: backupPath, backupDir, confirm: true }),
+      ).rejects.toThrow("Backup manifest conflicts with the reserved restore lock folder.");
+
+      await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
+    },
+  );
   it.each([false, true])(
     "retains the old SQLite family when publication fails (rollback failure: %s)",
     async (failRollback) => {
@@ -795,6 +826,91 @@ describe("BackupRetentionService", () => {
     } finally {
       restored.close();
     }
+  });
+
+  it("runs beforeRuntimeWrite with the databases to replace, after checking them and before writing anything", async () => {
+    const backupDir = await makeTempDir("gc-backups-before-write-");
+    const backupPath = await createWalSidecarBackup(backupDir);
+    const restoreRoot = await makeTempDir("gc-restore-before-write-");
+    const seen: { databasePaths: readonly string[]; rootEntries: string[] }[] = [];
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async (databasePaths) => {
+          seen.push({ databasePaths, rootEntries: await fs.readdir(restoreRoot) });
+        },
+      }),
+    ).resolves.toMatchObject({ restored: true });
+
+    expect(seen).toEqual([{ databasePaths: [path.join(restoreRoot, "data", "index.db")], rootEntries: [] }]);
+    await expect(fs.stat(path.join(restoreRoot, "data", "index.db"))).resolves.toBeTruthy();
+  });
+
+  it("changes nothing when beforeRuntimeWrite refuses", async () => {
+    const backupDir = await makeTempDir("gc-backups-before-write-refused-");
+    const backupPath = await createWalSidecarBackup(backupDir);
+    const restoreRoot = await makeTempDir("gc-restore-before-write-refused-");
+    const refusal = new Error("the restore lock was lost");
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async () => {
+          throw refusal;
+        },
+      }),
+    ).rejects.toBe(refusal);
+    await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
+  });
+
+  it("reports a legacy archive's database in another data folder as replaced, and keeps the runtime's upgrade-backup files", async () => {
+    const backupDir = await makeTempDir("gc-backups-legacy-custom-data-");
+    const sourceRoot = await makeTempDir("gc-legacy-custom-data-source-");
+    const sourceDatabase = path.join(sourceRoot, "index.db");
+    const db = new DatabaseSync(sourceDatabase);
+    try {
+      db.exec("CREATE TABLE backup_fixture (id INTEGER PRIMARY KEY, value TEXT NOT NULL);");
+    } finally {
+      db.close();
+    }
+    // No contract coverage, as in archives from before it was recorded.
+    const backupPath = await createManualBackup(backupDir, "legacy-custom-data", [
+      { payloadPath: "custom-data/index.db", bytes: await fs.readFile(sourceDatabase) },
+      { payloadPath: "custom-data/last-started-build.json", bytes: Buffer.from('{"build":"1.0.0-abc"}\n') },
+      { payloadPath: "custom-data/pre-upgrade-backups.json", bytes: Buffer.from('{"backups":[]}\n') },
+    ]);
+    const restoreRoot = await makeTempDir("gc-restore-legacy-custom-data-");
+    const runtimeMarker = path.join(restoreRoot, "custom-data", "last-started-build.json");
+    const seen: (readonly string[])[] = [];
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async (databasePaths) => {
+          seen.push(databasePaths);
+          // As the restore command records itself before it copies anything.
+          await fs.mkdir(path.dirname(runtimeMarker), { recursive: true });
+          await fs.writeFile(runtimeMarker, '{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
+        },
+      }),
+    ).resolves.toMatchObject({ restored: true });
+
+    expect(seen).toEqual([[path.join(restoreRoot, "custom-data", "index.db")]]);
+    await expect(fs.readFile(runtimeMarker, "utf8")).resolves.toBe('{"restoredAt":"2026-12-01T00:00:00.000Z"}\n');
+    await expect(fs.stat(path.join(restoreRoot, "custom-data", "pre-upgrade-backups.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(fs.stat(path.join(restoreRoot, "custom-data", "index.db"))).resolves.toBeTruthy();
   });
 });
 
