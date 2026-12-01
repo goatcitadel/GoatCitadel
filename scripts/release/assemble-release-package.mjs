@@ -14,7 +14,9 @@ const WINDOWS_RESERVED_BASENAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$
 const args = parseArgs(process.argv.slice(2));
 const version = normalizeVersion(args.version);
 const tagName = normalizeTag(args.tag ?? process.env.GITHUB_REF_NAME ?? `v${version}`, version);
-const releaseSourceRef = process.env.GITHUB_SHA ?? "main";
+const githubSha = process.env.GITHUB_SHA ?? "";
+const sourceCommit = /^[a-f0-9]{40}$/iu.test(githubSha) ? githubSha.toLowerCase() : null;
+const releaseSourceRef = sourceCommit ?? "main";
 const artifactsDir = path.resolve(args.artifactsDir ?? path.join(repoRoot, "release-artifacts"));
 const sbomFile = path.resolve(
   args.sbomFile ?? path.join(repoRoot, "artifacts", "release", `goatcitadel-${tagName}.cyclonedx.json`),
@@ -348,12 +350,12 @@ function rewriteReleaseTriageLinks(content) {
 function buildMetadataRecord(input) {
   const workflowRef =
     process.env.GITHUB_WORKFLOW_REF ??
-    `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${process.env.GITHUB_SHA ?? "local"}`;
+    `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${sourceCommit ?? "local"}`;
   const lockedInputs = input.lockedInputs;
   return {
     version: input.version,
     tag: input.tagName,
-    commit: process.env.GITHUB_SHA ?? null,
+    commit: sourceCommit,
     repository: process.env.GITHUB_REPOSITORY ?? null,
     workflow: {
       name: process.env.GITHUB_WORKFLOW ?? "Release Installers and Bundles",
@@ -430,6 +432,9 @@ function buildMetadataRecord(input) {
 
 function buildSlsaAttestation(input) {
   const lockedInputs = input.lockedInputs;
+  const repository = process.env.GITHUB_REPOSITORY ?? "";
+  const repositoryUrl = /^[a-z0-9-]+\/[a-z0-9_.-]+$/iu.test(repository) ? `https://github.com/${repository}` : null;
+  const sourceTree = repositoryUrl && sourceCommit ? `${repositoryUrl}/blob/${sourceCommit}` : null;
   const invocationId = process.env.GITHUB_RUN_ID?.trim();
   const startedOn = process.env.GITHUB_RUN_STARTED_AT?.trim();
   const finishedOn = new Date().toISOString();
@@ -453,28 +458,25 @@ function buildSlsaAttestation(input) {
         internalParameters: {
           repository: process.env.GITHUB_REPOSITORY ?? "local",
           ref: process.env.GITHUB_REF ?? null,
-          sha: process.env.GITHUB_SHA ?? null,
+          ...(sourceCommit ? { sha: sourceCommit } : {}),
         },
         resolvedDependencies: [
-          {
-            uri: "pkg:npm/goatcitadel",
-            digest: {
-              sha1: process.env.GITHUB_SHA ?? "local",
-            },
-          },
-          ...lockedInputs.map((lockedInput) => ({
-            uri: `file://${lockedInput.path}`,
-            digest: {
-              sha256: lockedInput.sha256,
-            },
-          })),
+          ...(sourceTree ? [{ uri: `git+${repositoryUrl}`, digest: { sha1: sourceCommit } }] : []),
+          ...lockedInputs.map(({ path: name, sha256 }) => {
+            const encodedPath = name.split("/").map(encodeURIComponent).join("/");
+            return {
+              name,
+              ...(sourceTree ? { uri: `${sourceTree}/${encodedPath}` } : {}),
+              digest: { sha256 },
+            };
+          }),
         ],
       },
       runDetails: {
         builder: {
           id:
             process.env.GITHUB_WORKFLOW_REF ??
-            `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${process.env.GITHUB_SHA ?? "local"}`,
+            `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${sourceCommit ?? "local"}`,
         },
         metadata: {
           ...(invocationId ? { invocationId } : {}),

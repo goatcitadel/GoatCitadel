@@ -569,6 +569,22 @@ fs.copyFileSync = (source, target, ...args) => {
   assert.equal(Object.hasOwn(runMetadata, "invocationId"), false);
   assert.equal(Object.hasOwn(runMetadata, "startedOn"), false);
   assert.equal(new Date(runMetadata.finishedOn).toISOString(), runMetadata.finishedOn);
+  const [source, ...lockedDependencies] = slsa.predicate.buildDefinition.resolvedDependencies;
+  assert.deepEqual(source, {
+    uri: "git+https://github.com/goatcitadel/GoatCitadel",
+    digest: { sha1: "a".repeat(40) },
+  });
+  assert.deepEqual(
+    lockedDependencies,
+    metadata.lockedInputDigests.map(({ path: sourcePath, sha256 }) => ({
+      name: sourcePath,
+      uri: `https://github.com/goatcitadel/GoatCitadel/blob/${"a".repeat(40)}/${sourcePath
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")}`,
+      digest: { sha256 },
+    })),
+  );
   assert.equal(metadata.artifacts.length, 6);
   assert.equal(new Set(metadata.artifacts.map((record) => record.relativePath)).size, 6);
   assert.match(
@@ -646,6 +662,23 @@ test("release provenance records only valid optional start timestamps", (t) => {
     assert.equal(metadata.startedOn, expected);
     assert.equal(Object.hasOwn(metadata, "startedOn"), expected !== undefined);
   }
+});
+
+test("release provenance without GITHUB_SHA retains input names and digests", (t) => {
+  const fixture = makeReleasePackageFixture(t);
+  const result = runReleasePackageAssembler(fixture, { env: { GITHUB_SHA: undefined } });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const provenanceDir = path.join(fixture.outDir, "release-v1.0.0", "provenance");
+  const slsa = JSON.parse(fs.readFileSync(path.join(provenanceDir, "slsa-attestation.json"), "utf8"));
+  const metadata = JSON.parse(fs.readFileSync(path.join(provenanceDir, "build-metadata.json"), "utf8"));
+  const { resolvedDependencies, internalParameters } = slsa.predicate.buildDefinition;
+  assert.equal(metadata.commit, null);
+  assert.equal(Object.hasOwn(internalParameters, "sha"), false);
+  assert.ok(resolvedDependencies.length > 0);
+  assert.deepEqual(
+    resolvedDependencies,
+    metadata.lockedInputDigests.map(({ path: name, sha256 }) => ({ name, digest: { sha256 } })),
+  );
 });
 
 test("release package invalidates the previous archive when a checksum fails", (t) => {
