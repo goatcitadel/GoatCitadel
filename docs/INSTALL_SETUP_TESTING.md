@@ -229,9 +229,9 @@ Restore and GoatCitadel each keep a small marker file in the `.goatcitadel-resto
 
 Once the restored database is in place, a restore also resets the record of which build last started, so the next start of a packaged build backs up the restored data before it migrates anything, even when the same build was running before the restore. It keeps this install's own records rather than copies in the backup. If the list of upgrade backups (`pre-upgrade-backups.json`, next to the database) is damaged, the restore stops without changing anything; delete that file and restore again, and the upgrade backups it listed stay in your backup folder.
 
-If a restore fails before it replaces the database, or fails while swapping it in and puts the old one back, it leaves the upgrade backups as they were. A start that failed partway through an upgrade then still reuses the backup taken before that upgrade. Other files from the backup may already have been copied, so run the restore again once you have fixed what stopped it.
+If a restore fails before it copies anything, nothing has changed: GoatCitadel starts as before, and the upgrade backups stay as they were.
 
-If a restore is cut off, for example when the computer loses power, or fails in a way that leaves the database out of place or its restore not yet recorded, GoatCitadel refuses to start until you deal with it, because the restore may have replaced your data only partly. The refusal names the backup the restore was using. Either run that restore again to finish it, or run this to keep the data as it is now:
+If a restore is cut off, for example when the computer loses power, or fails after it began copying, GoatCitadel refuses to start until you deal with it, because the restore may have replaced your data only partly. That includes a restore that copied settings or transcripts from the backup but stopped before it replaced the database. The restore's error says the same. The refusal names the backup the restore was using. Either run that restore again to finish it, or run this to keep the data as it is now:
 
 ```bash
 goatcitadel admin backup restore --clear-pending --confirm

@@ -89,11 +89,14 @@ interface OfflineRestoreHooks {
    */
   afterDatabasesPublished?: (databasePaths: readonly string[]) => Promise<void>;
   /**
-   * Runs when the restore fails after `beforeRuntimeWrite` with every database as it was: it failed
-   * before replacing any, or put them all back. Other files may already have been copied. Neither
-   * this nor `afterDatabasesPublished` runs when a failed rollback leaves a database out of place.
+   * Runs when the restore fails after `beforeRuntimeWrite` having changed nothing under `rootDir`:
+   * it failed before its first copy, or its only change was a database publish that it rolled
+   * back. A failure after any other file was copied, such as settings or transcripts from the
+   * archive, leaves the data partly restored even though every database is as it was, so neither
+   * this nor `afterDatabasesPublished` runs; nor do they when a failed rollback leaves a database
+   * out of place.
    */
-  afterDatabasesKept?: (databasePaths: readonly string[]) => Promise<void>;
+  afterRuntimeUnchanged?: (databasePaths: readonly string[]) => Promise<void>;
 }
 
 export async function restoreBackupOffline(
@@ -216,7 +219,8 @@ interface RestoreWrite {
  * databases ended up. Returns the number of files restored.
  */
 async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWrite): Promise<number> {
-  let databaseWritten = false;
+  // Set before the first copy starts: one that fails partway can leave a truncated file behind.
+  let fileCopied = false;
   let filesRestored = 0;
   try {
     for (const file of write.files) {
@@ -225,9 +229,8 @@ async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWr
       ensurePathWithinRoot(source, write.payloadDir);
       const target = path.resolve(write.runtimeRoot, file.path);
       ensurePathWithinRoot(target, write.runtimeRoot);
-      // A legacy archive's database in another data folder is copied here, not published.
-      if (write.databaseTargets.includes(target)) databaseWritten = true;
       await fs.mkdir(path.dirname(target), { recursive: true });
+      fileCopied = true;
       await fs.copyFile(source, target);
       await restrictCredentialFilePermsIfSensitive(target, file.path);
       filesRestored += 1;
@@ -239,8 +242,8 @@ async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWr
     if (isCommittedSqliteRestoreError(error)) {
       // Only removing the old database files failed; the restored ones are in place.
       await hooks.afterDatabasesPublished?.(write.databaseTargets);
-    } else if (!databaseWritten && !(error instanceof SqliteRestoreRecoveryError)) {
-      await reportDatabasesKept(hooks, write.databaseTargets, error);
+    } else if (!fileCopied && !(error instanceof SqliteRestoreRecoveryError)) {
+      await reportRuntimeUnchanged(hooks, write.databaseTargets, error);
     }
     throw error;
   }
@@ -262,13 +265,13 @@ function isCopiedRestoreMember(relativePath: string, sqlitePaths: readonly strin
 }
 
 /** The restore's failure stays the message; a hook that also fails is named after it. */
-async function reportDatabasesKept(
+async function reportRuntimeUnchanged(
   hooks: OfflineRestoreHooks,
   databaseTargets: readonly string[],
   failure: unknown,
 ): Promise<void> {
   try {
-    await hooks.afterDatabasesKept?.(databaseTargets);
+    await hooks.afterRuntimeUnchanged?.(databaseTargets);
   } catch (hookError) {
     const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
     throw new AggregateError([failure, hookError], `${reason(failure)} ${reason(hookError)}`, { cause: hookError });

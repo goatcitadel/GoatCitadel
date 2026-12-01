@@ -39,7 +39,7 @@ vi.mock("./unfinished-restore.js", () => ({
 type RestoreHooks = {
   beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
   afterDatabasesPublished?: (databasePaths: readonly string[]) => Promise<void>;
-  afterDatabasesKept?: (databasePaths: readonly string[]) => Promise<void>;
+  afterRuntimeUnchanged?: (databasePaths: readonly string[]) => Promise<void>;
 };
 
 vi.mock("./config-files.js", () => ({
@@ -221,12 +221,12 @@ describe("admin backup CLI", () => {
     expect(mocks.beginRestore).not.toHaveBeenCalled();
   });
 
-  it("removes its unfinished-restore record and keeps the upgrade backups reusable when it fails with every database as it was", async () => {
+  it("removes its unfinished-restore record and keeps the upgrade backups reusable when it fails before changing anything", async () => {
     process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
-    const failure = new Error("ENOSPC: no space left on device, copyfile");
+    const failure = new Error("EACCES: permission denied, mkdir 'C:/goat/root/data/transcripts'");
     mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
       await input.beforeRuntimeWrite?.(["data/index.db"]);
-      await input.afterDatabasesKept?.(["data/index.db"]);
+      await input.afterRuntimeUnchanged?.(["data/index.db"]);
       throw failure;
     });
 
@@ -243,19 +243,42 @@ describe("admin backup CLI", () => {
     expect(mocks.finishRestore).not.toHaveBeenCalled();
   });
 
-  it("explains an unfinished-restore record that could not be removed after the databases were kept", async () => {
+  it("explains an unfinished-restore record that could not be removed after a restore that changed nothing", async () => {
     process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
     mocks.revertRestore.mockRejectedValue(new Error("EPERM: operation not permitted"));
     let keptError: unknown;
     mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
       await input.beforeRuntimeWrite?.(["data/index.db"]);
-      keptError = await input.afterDatabasesKept?.(["data/index.db"]).catch((error: unknown) => error);
+      keptError = await input.afterRuntimeUnchanged?.(["data/index.db"]).catch((error: unknown) => error);
       throw keptError;
     });
 
     await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
-      "Every database is as it was, but the restore's unfinished-restore record could not be removed, so GoatCitadel will not start until goatcitadel admin backup restore --clear-pending --confirm clears it. EPERM: operation not permitted",
+      "The restore changed nothing, but its unfinished-restore record could not be removed, so GoatCitadel will not start until goatcitadel admin backup restore --clear-pending --confirm clears it. EPERM: operation not permitted",
     );
+  });
+
+  it("keeps its unfinished-restore record, and says how to finish, when it fails after copying settings or transcripts", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    // Every database is as it was, but files from the archive are already in place.
+    const failure = new Error("ENOSPC: no space left on device, copyfile 'data/transcripts/session.jsonl'");
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/index.db"]);
+      throw failure;
+    });
+
+    const refusal = await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]).catch(
+      (error: unknown) => error as Error,
+    );
+
+    expect(refusal?.message).toBe(
+      "ENOSPC: no space left on device, copyfile 'data/transcripts/session.jsonl' The restore had already begun changing your data, so GoatCitadel will not start until you run the restore again or run goatcitadel admin backup restore --clear-pending --confirm to keep the data as it is now.",
+    );
+    expect(refusal?.cause).toBe(failure);
+    expect(mocks.revertRestore).not.toHaveBeenCalled();
+    expect(mocks.finishRestore).not.toHaveBeenCalled();
+    expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+    expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
   });
 
   it("leaves its unfinished-restore record when it stops with a database it could not put back", async () => {
@@ -268,7 +291,9 @@ describe("admin backup CLI", () => {
       throw failure;
     });
 
-    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(failure);
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+      "SQLite restore rollback needs operator recovery: C:/goat/root/.goatcitadel-sqlite-restore The restore had already begun changing your data",
+    );
     // As a restore cut off partway does, so the Gateway refuses to start on that data.
     expect(mocks.revertRestore).not.toHaveBeenCalled();
     expect(mocks.finishRestore).not.toHaveBeenCalled();
@@ -376,7 +401,7 @@ describe("admin backup CLI", () => {
       confirm: true,
       beforeRuntimeWrite: expect.any(Function),
       afterDatabasesPublished: expect.any(Function),
-      afterDatabasesKept: expect.any(Function),
+      afterRuntimeUnchanged: expect.any(Function),
     });
     expect(JSON.parse(output.join(""))).toEqual({ restored: true, filePath: "backup.zip" });
 

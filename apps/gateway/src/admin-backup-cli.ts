@@ -89,47 +89,68 @@ async function withRestoreLock(rootDir: string, work: (lock: RestoreLock) => Pro
 /**
  * Restores in two steps of bookkeeping. Before anything changes, an unfinished-restore record keeps
  * the Gateway from starting. Only once the restored databases are in place are the upgrade backups
- * taken before the restore marked as no longer matching the data; a restore that fails with every
- * database as it was removes its record instead, so the backup of the data it kept is still reused.
- * A restore cut off, or one whose rollback failed, leaves the record, so the Gateway does not start
- * on data it may have changed only partly.
+ * taken before the restore marked as no longer matching the data. A restore that fails before it
+ * changed anything removes its record instead. Any other failure leaves the record, even when every
+ * database is as it was: settings or transcripts from the archive may already be in place, so the
+ * Gateway does not start on data the restore changed only partly. The record keeps how each
+ * database looked, so clearing it leaves the upgrade backups of an untouched database reusable.
  */
 async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreLock) {
   let started: StartedRestore | undefined;
-  return await restoreBackupOffline({
-    rootDir,
-    filePath,
-    confirm: true,
-    beforeRuntimeWrite: async (databasePaths) => {
-      // Checking the archive's databases can block long enough to stop the lock's refresh.
-      await lock.confirm();
-      for (const databasePath of databasePaths) await checkRestoreCanBeRecorded(databasePath);
-      started = await beginRestore(rootDir, { backup: filePath, databasePaths });
-    },
-    afterDatabasesPublished: async () => {
-      if (!started) return;
-      try {
-        await recordRestoreFinished(started, started.databasePaths);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `The backup was restored, but the restore could not be recorded, so GoatCitadel will not start until the restore is run again or ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
-          { cause: error },
-        );
-      }
-    },
-    afterDatabasesKept: async () => {
-      try {
-        await started?.revert();
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `Every database is as it was, but the restore's unfinished-restore record could not be removed, so GoatCitadel will not start until ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
-          { cause: error },
-        );
-      }
-    },
-  });
+  // Once a hook has run, it removed the record or said itself why the Gateway will not start.
+  let settled = false;
+  try {
+    return await restoreBackupOffline({
+      rootDir,
+      filePath,
+      confirm: true,
+      beforeRuntimeWrite: async (databasePaths) => {
+        // Checking the archive's databases can block long enough to stop the lock's refresh.
+        await lock.confirm();
+        for (const databasePath of databasePaths) await checkRestoreCanBeRecorded(databasePath);
+        started = await beginRestore(rootDir, { backup: filePath, databasePaths });
+      },
+      afterDatabasesPublished: async () => {
+        settled = true;
+        if (started) await recordPublishedRestore(started);
+      },
+      afterRuntimeUnchanged: async () => {
+        settled = true;
+        if (started) await revertUnchangedRestore(started);
+      },
+    });
+  } catch (error) {
+    if (!started || settled) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${reason} The restore had already begun changing your data, so GoatCitadel will not start until you run the restore again or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now.`,
+      { cause: error },
+    );
+  }
+}
+
+async function recordPublishedRestore(started: StartedRestore): Promise<void> {
+  try {
+    await recordRestoreFinished(started, started.databasePaths);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `The backup was restored, but the restore could not be recorded, so GoatCitadel will not start until the restore is run again or ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+async function revertUnchangedRestore(started: StartedRestore): Promise<void> {
+  try {
+    await started.revert();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `The restore changed nothing, but its unfinished-restore record could not be removed, so GoatCitadel will not start until ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
+      { cause: error },
+    );
+  }
 }
 
 /** Marks every upgrade backup beside each database as taken before the restore, then removes the record. */

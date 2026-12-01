@@ -491,10 +491,10 @@ describe("backupBeforeUpgrade", () => {
       return await beginRestore(install.rootDir, { backup: "older.backup", databasePaths: [install.config.dbPath] });
     }
 
-    it("keeps reusing the upgrade backup when the restore fails before replacing the database", async () => {
+    it("keeps reusing the upgrade backup, and lets the Gateway start, when the restore fails before its first copy", async () => {
       const install = await failedUpgrade();
       const started = await beginRecordedRestore(install);
-      // A copy fails before the database is published, so the half-migrated database is still there.
+      // A folder cannot be made before the first copy, so the half-migrated database and everything else are as they were.
       await started.revert();
 
       await expect(assertNoUnfinishedRestore(install.rootDir)).resolves.toBeUndefined();
@@ -527,12 +527,12 @@ describe("backupBeforeUpgrade", () => {
       return replaced;
     }
 
-    it("keeps the Gateway from starting after a restore cut off before replacing the database, and clearing it keeps the upgrade backup", async () => {
+    it("keeps the Gateway from starting after a restore that copied other files but not the database, and clearing it keeps the upgrade backup", async () => {
       const install = await failedUpgrade();
       const recordPath = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
       await beginRecordedRestore(install);
       const recordBefore = await fs.readFile(recordPath, "utf8");
-      // The restore is killed while copying other files, before the database is published.
+      // The restore is killed, or fails, after copying settings or transcripts and before the database is published.
 
       await expect(assertNoUnfinishedRestore(install.rootDir)).rejects.toThrow(
         "An offline restore of older.backup, started ",

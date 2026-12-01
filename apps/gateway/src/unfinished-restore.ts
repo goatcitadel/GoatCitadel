@@ -8,8 +8,9 @@ import { attachOperatorSummary } from "./startup-errors.js";
  *
  * The restore lock holds only while the restore's process runs. Before a restore changes anything,
  * it also writes this record, which outlives a restore that was killed. The restore removes it once
- * the restored databases are in place and recorded as restored beside them, or once a failure left
- * every database as it was. While the record is there the Gateway does not start, and nor does it
+ * the restored databases are in place and recorded as restored beside them, or once a failure is
+ * known to have changed nothing; a failure after the restore began copying files leaves it, even
+ * when no database was replaced. While the record is there the Gateway does not start, and nor does it
  * while the SQLite publish's recovery folder is left behind.
  *
  * The record names the databases the restore was replacing and how each looked before it began.
@@ -66,7 +67,7 @@ export interface PendingRestore {
 
 /** The record a restore wrote before changing anything. */
 export interface StartedRestore extends PendingRestore {
-  /** For a restore that stopped with every database as it was: puts back what was there before. */
+  /** For a restore that stopped having changed nothing: puts back what was there before. */
   revert(): Promise<void>;
 }
 
@@ -98,8 +99,8 @@ export class UnfinishedRestoreError extends Error {
 /**
  * Records that a restore from `backup` is about to replace `databasePaths`. A record left by an
  * earlier restore that did not finish is kept in its list, with how its databases looked before
- * that restore, since they may hold its data; it is put back if this restore stops with every
- * database as it was.
+ * that restore, since they may hold its data; it is put back if this restore stops having changed
+ * nothing.
  */
 export async function beginRestore(
   rootDir: string,
