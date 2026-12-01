@@ -14,12 +14,18 @@ const WINDOWS_RESERVED_BASENAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$
 const args = parseArgs(process.argv.slice(2));
 const version = normalizeVersion(args.version);
 const tagName = normalizeTag(args.tag ?? process.env.GITHUB_REF_NAME ?? `v${version}`, version);
-const releaseSourceRef = process.env.GITHUB_SHA ?? "main";
+const githubSha = process.env.GITHUB_SHA ?? "";
+const sourceCommit = /^[a-f0-9]{40}$/iu.test(githubSha) ? githubSha.toLowerCase() : null;
+const releaseSourceRef = sourceCommit ?? "main";
 const artifactsDir = path.resolve(args.artifactsDir ?? path.join(repoRoot, "release-artifacts"));
 const sbomFile = path.resolve(
   args.sbomFile ?? path.join(repoRoot, "artifacts", "release", `goatcitadel-${tagName}.cyclonedx.json`),
 );
 const outDir = path.resolve(args.outDir ?? path.join(repoRoot, "artifacts", "release", "package"));
+const releaseDirName = `release-v${version}`;
+const releaseRoot = path.join(outDir, releaseDirName);
+const archivePath = path.join(outDir, `GoatCitadel-v${version}-release-package.zip`);
+fs.rmSync(archivePath, { force: true });
 
 if (!fs.existsSync(artifactsDir)) {
   throw new Error(`Artifacts directory does not exist: ${artifactsDir}`);
@@ -31,13 +37,10 @@ if (!fs.existsSync(sbomFile)) {
 const artifactFiles = listInstallerArtifacts(artifactsDir);
 validateFixedSignedArtifactInventory(artifactFiles, artifactsDir, version);
 
-const releaseDirName = `release-v${version}`;
-const releaseRoot = path.join(outDir, releaseDirName);
 const artifactOutDir = path.join(releaseRoot, "artifact");
 const sbomOutDir = path.join(releaseRoot, "SBOM");
 const docsOutDir = path.join(releaseRoot, "docs");
 const provenanceOutDir = path.join(releaseRoot, "provenance");
-const archivePath = path.join(outDir, `GoatCitadel-v${version}-release-package.zip`);
 
 removeDirectorySafely(releaseRoot, {
   repoRoot,
@@ -84,8 +87,14 @@ fs.writeFileSync(
   "utf8",
 );
 
-fs.rmSync(archivePath, { force: true });
-runZip(path.dirname(releaseRoot), archivePath, releaseDirName);
+const stagingDir = fs.mkdtempSync(path.join(outDir, ".release-archive-"));
+try {
+  const stagedArchivePath = path.join(stagingDir, path.basename(archivePath));
+  runZip(outDir, stagedArchivePath, releaseDirName);
+  fs.renameSync(stagedArchivePath, archivePath);
+} finally {
+  removeDirectorySafely(stagingDir, { repoRoot, allowedRoot: outDir, cwd: process.cwd() });
+}
 
 console.log(`Release package ready: ${releaseRoot}`);
 console.log(`Release archive ready: ${archivePath}`);
@@ -188,16 +197,40 @@ async function copyArtifactWithProofs(artifactPath, destinationDir, artifactsRoo
   const targetArtifactPath = path.join(destinationDir, ...artifactRelativePath.split("/"));
   fs.mkdirSync(path.dirname(targetArtifactPath), { recursive: true });
   fs.copyFileSync(artifactPath, targetArtifactPath);
-  fs.copyFileSync(checksumPath, `${targetArtifactPath}.sha256`);
+  const targetChecksumPath = `${targetArtifactPath}.sha256`;
+  fs.copyFileSync(checksumPath, targetChecksumPath);
   fs.copyFileSync(signaturePath, `${targetArtifactPath}.sig`);
   fs.copyFileSync(certificatePath, `${targetArtifactPath}.pem`);
 
+  const { sha256, sizeBytes } = await hashFile(targetArtifactPath);
+  verifyPackagedChecksum(targetChecksumPath, basename, sha256);
   return {
     fileName: basename,
     relativePath: `artifact/${artifactRelativePath}`,
-    checksumSha256: await sha256File(artifactPath),
-    sizeBytes: fs.statSync(artifactPath).size,
+    checksumSha256: sha256,
+    sizeBytes,
   };
+}
+
+function verifyPackagedChecksum(checksumPath, basename, sha256) {
+  const maxBytes = 1024;
+  const handle = fs.openSync(checksumPath, "r");
+  try {
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const bytesRead = fs.readSync(handle, bytes, offset, bytes.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) throw new Error(`Release checksum file is too large: ${checksumPath}`);
+    const text = bytes.toString("utf8", 0, offset).trim();
+    const match = /^([a-f0-9]{64}) [ *]([^\r\n]+)$/iu.exec(text);
+    if (match?.[2] !== basename) throw new Error(`Invalid release checksum file: ${checksumPath}`);
+    if (match[1].toLowerCase() !== sha256) throw new Error(`Release checksum mismatch: ${checksumPath}`);
+  } finally {
+    fs.closeSync(handle);
+  }
 }
 
 function validateFixedSignedArtifactInventory(artifactFiles, rootDir, version) {
@@ -226,26 +259,27 @@ function fixedSignedArtifactPaths(version) {
 }
 
 function relativeArtifactPath(rootDir, filePath) {
-  const relativePath = path.relative(path.resolve(rootDir), path.resolve(filePath)).replaceAll("\\", "/");
-  const segments = relativePath.split("/");
+  const rawRelativePath = path.relative(path.resolve(rootDir), path.resolve(filePath));
+  const segments = rawRelativePath.split(path.sep);
+  const relativePath = segments.join("/");
   if (
     !relativePath ||
     Buffer.byteLength(relativePath, "utf8") > 240 ||
-    path.isAbsolute(relativePath) ||
+    path.isAbsolute(rawRelativePath) ||
     path.win32.isAbsolute(relativePath) ||
     segments.some(
       (segment) =>
         !segment ||
         segment === "." ||
         segment === ".." ||
-        /[<>:"|?*\u0000-\u001f]/u.test(segment) ||
+        /[\\<>:"|?*\u0000-\u001f]/u.test(segment) ||
         /[. ]$/u.test(segment) ||
         WINDOWS_RESERVED_BASENAME.test(segment),
     )
   ) {
     throw new Error(`Unsafe release artifact path: ${relativePath}`);
   }
-  return segments.join("/");
+  return relativePath;
 }
 
 function isRegularSingleLinkFile(filePath) {
@@ -316,12 +350,12 @@ function rewriteReleaseTriageLinks(content) {
 function buildMetadataRecord(input) {
   const workflowRef =
     process.env.GITHUB_WORKFLOW_REF ??
-    `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${process.env.GITHUB_SHA ?? "local"}`;
+    `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${sourceCommit ?? "local"}`;
   const lockedInputs = input.lockedInputs;
   return {
     version: input.version,
     tag: input.tagName,
-    commit: process.env.GITHUB_SHA ?? null,
+    commit: sourceCommit,
     repository: process.env.GITHUB_REPOSITORY ?? null,
     workflow: {
       name: process.env.GITHUB_WORKFLOW ?? "Release Installers and Bundles",
@@ -365,6 +399,11 @@ function buildMetadataRecord(input) {
       'xcrun stapler validate "$OUTPUT_DMG"',
       'hdiutil verify "$OUTPUT_DMG"',
       'shasum -a 256 "$OUTPUT_DMG" > "$OUTPUT_DMG.sha256"',
+      "node scripts/release/release-acceptance-cli.mjs scope --tag <tag>",
+      "node scripts/release/release-acceptance-cli.mjs select-record-run --repository <owner/repo> --commit <commit-sha>",
+      "node scripts/release/release-acceptance-cli.mjs evidence-runs --record artifacts/release/acceptance-record/release-candidate-acceptance.json",
+      "node scripts/release/release-acceptance-cli.mjs download-evidence --repository <owner/repo> --candidate-run <candidate-run-id> --live-run <live-run-id> --dir <evidence-dir>",
+      "node scripts/release/release-acceptance-cli.mjs verify --repository <owner/repo> --commit <commit-sha> --tag <tag> --record artifacts/release/acceptance-record/release-candidate-acceptance.json --evidence-dir <evidence-dir> --record-actor <acceptance-run-actor>",
       "FETCH_LICENSE=false CDXGEN_FETCH_PKG_METADATA=false env -u NODE_PATH node node_modules/@cyclonedx/cdxgen/bin/cdxgen.js . --type js --spec-version 1.6 --no-install-deps --fail-on-error --no-babel --no-recurse --validate --output <sbom>",
       "env -u NODE_PATH node scripts/release/validate-pnpm-sbom.mjs --repo-root <repo-root> --sbom-file <sbom>",
       ...fixedSignedArtifactPaths(input.version).flatMap((relativePath) => {
@@ -378,7 +417,9 @@ function buildMetadataRecord(input) {
       "node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --timeout-ms 14400000",
       "node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --workflow verification-fast.yml --timeout-ms 7200000",
       "node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --workflow security-trivy.yml --timeout-ms 7200000",
-      "node scripts/release/write-release-certificate.mjs --version <version> --tag <tag> --artifacts-dir <dir> --runtime-manifest windows-x64=<dir>/windows-x64-release-assets/app/release-manifest.json --runtime-manifest windows-arm64=<dir>/windows-arm64-release-assets/app/release-manifest.json --proof-zip <zip> --out-file <certificate> --require-success",
+      "node scripts/release/hostile-sandbox-proof-artifact.mjs select-run --repository <owner/repo> --commit <commit-sha>",
+      "node scripts/release/hostile-sandbox-proof-artifact.mjs locate --dir artifacts/release/hostile-sandbox-proof --commit <commit-sha> --run-id <proof-run-id> --run-attempt <proof-run-attempt>",
+      "node scripts/release/write-release-certificate.mjs --version <version> --tag <tag> --artifacts-dir <dir> --runtime-manifest windows-x64=<dir>/windows-x64-release-assets/app/release-manifest.json --runtime-manifest windows-arm64=<dir>/windows-arm64-release-assets/app/release-manifest.json --proof-zip <zip> --out-file <certificate> --require-success --hostile-sandbox-proof <proof-file> --acceptance-record artifacts/release/acceptance-record/release-candidate-acceptance.json",
       "cosign sign-blob --yes --bundle artifacts/release/release-certificate.sigstore.json artifacts/release/release-certificate.json",
       'cosign verify-blob --bundle artifacts/release/release-certificate.sigstore.json --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity <workflow-ref> --certificate-github-workflow-name "Release Installers and Bundles" --certificate-github-workflow-ref <tag-ref> --certificate-github-workflow-repository goatcitadel/GoatCitadel --certificate-github-workflow-sha <commit-sha> --certificate-github-workflow-trigger push artifacts/release/release-certificate.json',
       "node scripts/release/assemble-runtime-release-evidence.mjs --certificate artifacts/release/release-certificate.json --attestation artifacts/release/release-certificate.sigstore.json --artifacts-dir release-artifacts --proof-zip <release-proof-zip> --output-dir artifacts/release/runtime-evidence --archive-dir artifacts/release/package --installer windows-x64=release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe --installer windows-arm64=release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
@@ -391,6 +432,12 @@ function buildMetadataRecord(input) {
 
 function buildSlsaAttestation(input) {
   const lockedInputs = input.lockedInputs;
+  const repository = process.env.GITHUB_REPOSITORY ?? "";
+  const repositoryUrl = /^[a-z0-9-]+\/[a-z0-9_.-]+$/iu.test(repository) ? `https://github.com/${repository}` : null;
+  const sourceTree = repositoryUrl && sourceCommit ? `${repositoryUrl}/blob/${sourceCommit}` : null;
+  const invocationId = process.env.GITHUB_RUN_ID?.trim();
+  const startedOn = process.env.GITHUB_RUN_STARTED_AT?.trim();
+  const finishedOn = new Date().toISOString();
   return {
     _type: "https://in-toto.io/Statement/v1",
     predicateType: "https://slsa.dev/provenance/v1",
@@ -411,33 +458,30 @@ function buildSlsaAttestation(input) {
         internalParameters: {
           repository: process.env.GITHUB_REPOSITORY ?? "local",
           ref: process.env.GITHUB_REF ?? null,
-          sha: process.env.GITHUB_SHA ?? null,
+          ...(sourceCommit ? { sha: sourceCommit } : {}),
         },
         resolvedDependencies: [
-          {
-            uri: "pkg:npm/goatcitadel",
-            digest: {
-              sha1: process.env.GITHUB_SHA ?? "local",
-            },
-          },
-          ...lockedInputs.map((lockedInput) => ({
-            uri: `file://${lockedInput.path}`,
-            digest: {
-              sha256: lockedInput.sha256,
-            },
-          })),
+          ...(sourceTree ? [{ uri: `git+${repositoryUrl}`, digest: { sha1: sourceCommit } }] : []),
+          ...lockedInputs.map(({ path: name, sha256 }) => {
+            const encodedPath = name.split("/").map(encodeURIComponent).join("/");
+            return {
+              name,
+              ...(sourceTree ? { uri: `${sourceTree}/${encodedPath}` } : {}),
+              digest: { sha256 },
+            };
+          }),
         ],
       },
       runDetails: {
         builder: {
           id:
             process.env.GITHUB_WORKFLOW_REF ??
-            `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${process.env.GITHUB_SHA ?? "local"}`,
+            `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${sourceCommit ?? "local"}`,
         },
         metadata: {
-          invocationId: process.env.GITHUB_RUN_ID ?? null,
-          startedOn: process.env.GITHUB_RUN_STARTED_AT ?? null,
-          finishedOn: new Date().toISOString(),
+          ...(invocationId ? { invocationId } : {}),
+          ...(isSlsaStartTime(startedOn, finishedOn) ? { startedOn } : {}),
+          finishedOn,
         },
       },
     },
@@ -445,11 +489,18 @@ function buildSlsaAttestation(input) {
   };
 }
 
+function isSlsaStartTime(startedOn, finishedOn) {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?Z$/u.exec(startedOn ?? "");
+  if (!match) return false;
+  const start = new Date(startedOn);
+  return start.getTime() <= Date.parse(finishedOn) && start.toISOString().startsWith(`${match[1]}.`);
+}
+
 async function buildLockedInputRecords() {
   return await Promise.all(
     listReleaseLockedInputs().map(async (filePath) => ({
       path: filePath,
-      sha256: await sha256File(path.join(repoRoot, filePath)),
+      sha256: (await hashFile(path.join(repoRoot, filePath))).sha256,
     })),
   );
 }
@@ -490,29 +541,29 @@ function listRelativeFiles(rootDir, relativeRoot) {
 }
 
 function renderHandoff(input) {
-  const primaryArtifact = input.artifacts[0];
+  const primaryArtifactPath = `../${input.artifacts[0].relativePath}`;
   return [
     `# Handoff - ${input.tagName}`,
     ``,
     `**Owners:** @goatcitadel/maintainers`,
     `**Release date:** ${new Date().toISOString().slice(0, 10)}`,
-    `**Primary artifact:** ${primaryArtifact.relativePath}`,
-    `**Checksum:** ${primaryArtifact.relativePath}.sha256`,
-    `**Signature:** ${primaryArtifact.relativePath}.sig (certificate: ${primaryArtifact.relativePath}.pem)`,
+    `**Primary artifact:** ${primaryArtifactPath}`,
+    `**Checksum:** ${primaryArtifactPath}.sha256`,
+    `**Signature:** ${primaryArtifactPath}.sig (certificate: ${primaryArtifactPath}.pem)`,
     ``,
     `**CI job:** ${input.buildMetadata.workflow.name} (run ${input.buildMetadata.workflow.runId ?? "local"})`,
     `**Commit/tag:** ${input.tagName} (commit ${input.buildMetadata.commit ?? "local"})`,
-    `**Provenance:** provenance/slsa-attestation.json, provenance/build-metadata.json`,
-    `**SBOM:** SBOM/${path.basename(input.buildMetadata.sbom)}`,
+    `**Provenance:** ../provenance/slsa-attestation.json, ../provenance/build-metadata.json`,
+    `**SBOM:** ../${input.buildMetadata.sbom}`,
     ``,
     `## What changed`,
-    `See docs/CHANGELOG.md and the ${input.tagName} section.`,
+    `See CHANGELOG.md and the ${input.tagName} section.`,
     ``,
     `## Reproduce the build`,
-    `See docs/reproducible-release.md for the pinned toolchain, commands, and verification steps.`,
+    `See reproducible-release.md for the pinned toolchain, commands, and verification steps.`,
     ``,
     `## Supported platforms and smoke tests`,
-    `See docs/supported-platforms.md and docs/smoke-tests.md.`,
+    `See supported-platforms.md and smoke-tests.md.`,
     ``,
     `## Rollback steps`,
     `1. Remove ${input.tagName} from the stable release channel and point operators to the prior tag.`,
@@ -520,18 +571,18 @@ function renderHandoff(input) {
     `3. Post the rollback note in the release thread with the failing artifact name and checksum.`,
     ``,
     `## Security and support`,
-    `- Report issues: see docs/SECURITY.md`,
-    `- CODEOWNERS: docs/CODEOWNERS`,
+    `- Report issues: see SECURITY.md`,
+    `- CODEOWNERS: CODEOWNERS`,
     ``,
     `## Artifact manifest`,
     ...input.artifacts.map(
-      (artifact) => `- ${artifact.relativePath} | sha256=${artifact.checksumSha256} | size=${artifact.sizeBytes} bytes`,
+      (artifact) => `- ../${artifact.relativePath} | sha256=${artifact.checksumSha256} | size=${artifact.sizeBytes} bytes`,
     ),
   ].join("\n");
 }
 
 function relativeToReleaseRoot(targetPath, releaseRootPath) {
-  return path.relative(releaseRootPath, targetPath).replaceAll("\\", "/");
+  return path.relative(releaseRootPath, targetPath).split(path.sep).join("/");
 }
 
 function readCommandVersion(command, commandArgs) {
@@ -561,8 +612,9 @@ function runZip(cwd, destinationPath, targetName) {
       "powershell",
       [
         "-NoProfile",
+        "-NonInteractive",
         "-Command",
-        `Compress-Archive -Path '${escapedSourcePath}' -DestinationPath '${escapedDestinationPath}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Compress-Archive -LiteralPath '${escapedSourcePath}' -DestinationPath '${escapedDestinationPath}' -Force -ErrorAction Stop`,
       ],
       {
         cwd,
@@ -583,12 +635,14 @@ function runZip(cwd, destinationPath, targetName) {
   throw new Error(`zip exited with code ${result.status}`);
 }
 
-async function sha256File(filePath) {
+async function hashFile(filePath) {
   const hash = createHash("sha256");
+  let sizeBytes = 0;
   for await (const chunk of fs.createReadStream(filePath)) {
     hash.update(chunk);
+    sizeBytes += chunk.length;
   }
-  return hash.digest("hex");
+  return { sha256: hash.digest("hex"), sizeBytes };
 }
 
 function compareStrings(left, right) {

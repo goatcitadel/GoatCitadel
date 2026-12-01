@@ -83,6 +83,11 @@ xcrun stapler staple "$OUTPUT_DMG"
 xcrun stapler validate "$OUTPUT_DMG"
 hdiutil verify "$OUTPUT_DMG"
 shasum -a 256 "$OUTPUT_DMG" > "$OUTPUT_DMG.sha256"
+node scripts/release/release-acceptance-cli.mjs scope --tag <tag>
+node scripts/release/release-acceptance-cli.mjs select-record-run --repository <owner/repo> --commit <commit-sha>
+node scripts/release/release-acceptance-cli.mjs evidence-runs --record artifacts/release/acceptance-record/release-candidate-acceptance.json
+node scripts/release/release-acceptance-cli.mjs download-evidence --repository <owner/repo> --candidate-run <candidate-run-id> --live-run <live-run-id> --dir <evidence-dir>
+node scripts/release/release-acceptance-cli.mjs verify --repository <owner/repo> --commit <commit-sha> --tag <tag> --record artifacts/release/acceptance-record/release-candidate-acceptance.json --evidence-dir <evidence-dir> --record-actor <acceptance-run-actor>
 FETCH_LICENSE=false CDXGEN_FETCH_PKG_METADATA=false env -u NODE_PATH node node_modules/@cyclonedx/cdxgen/bin/cdxgen.js . --type js --spec-version 1.6 --no-install-deps --fail-on-error --no-babel --no-recurse --validate --output <sbom-path>
 env -u NODE_PATH node scripts/release/validate-pnpm-sbom.mjs --repo-root <repo-root> --sbom-file <sbom-path>
 cosign sign-blob --yes --output-signature <fixed-release-asset>.sig --output-certificate <fixed-release-asset>.pem <fixed-release-asset>
@@ -91,7 +96,9 @@ node scripts/release/assemble-release-package.mjs --version <version> --tag <tag
 node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --timeout-ms 14400000
 node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --workflow verification-fast.yml --timeout-ms 7200000
 node scripts/release/wait-for-release-proof.mjs --repository <owner/repo> --commit <commit-sha> --workflow security-trivy.yml --timeout-ms 7200000
-node scripts/release/write-release-certificate.mjs --version <version> --tag <tag> --artifacts-dir <artifact-dir> --runtime-manifest windows-x64=<artifact-dir>/windows-x64-release-assets/app/release-manifest.json --runtime-manifest windows-arm64=<artifact-dir>/windows-arm64-release-assets/app/release-manifest.json --proof-zip <zip-path> --out-file <certificate-path> --require-success
+node scripts/release/hostile-sandbox-proof-artifact.mjs select-run --repository <owner/repo> --commit <commit-sha>
+node scripts/release/hostile-sandbox-proof-artifact.mjs locate --dir artifacts/release/hostile-sandbox-proof --commit <commit-sha> --run-id <proof-run-id> --run-attempt <proof-run-attempt>
+node scripts/release/write-release-certificate.mjs --version <version> --tag <tag> --artifacts-dir <artifact-dir> --runtime-manifest windows-x64=<artifact-dir>/windows-x64-release-assets/app/release-manifest.json --runtime-manifest windows-arm64=<artifact-dir>/windows-arm64-release-assets/app/release-manifest.json --proof-zip <zip-path> --out-file <certificate-path> --require-success --hostile-sandbox-proof <proof-file> --acceptance-record artifacts/release/acceptance-record/release-candidate-acceptance.json
 cosign sign-blob --yes --bundle artifacts/release/release-certificate.sigstore.json artifacts/release/release-certificate.json
 cosign verify-blob --bundle artifacts/release/release-certificate.sigstore.json --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity <workflow-ref> --certificate-github-workflow-name "Release Installers and Bundles" --certificate-github-workflow-ref <tag-ref> --certificate-github-workflow-repository goatcitadel/GoatCitadel --certificate-github-workflow-sha <commit-sha> --certificate-github-workflow-trigger push artifacts/release/release-certificate.json
 node scripts/release/assemble-runtime-release-evidence.mjs --certificate artifacts/release/release-certificate.json --attestation artifacts/release/release-certificate.sigstore.json --artifacts-dir release-artifacts --proof-zip <release-proof-zip> --output-dir artifacts/release/runtime-evidence --archive-dir artifacts/release/package --installer windows-x64=release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe --installer windows-arm64=release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe
@@ -113,7 +120,7 @@ To validate a published release:
 
 1. Download the release proof ZIP, `release-certificate.json`, `release-certificate.sigstore.json`, and the installer plus its checksum/signature sidecars.
 2. Authenticate `release-certificate.json` with the certificate `cosign verify-blob --bundle` template above. Set `<workflow-ref>` to the full fixed identity `https://github.com/goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@refs/tags/<tag>`, set `<tag-ref>` to `refs/tags/<tag>`, and set `<commit-sha>` to the exact published commit SHA; require the fixed workflow name, repository, exact tag ref, exact SHA, and `push` trigger claims to match.
-3. Inspect the authenticated `release-certificate.json` and require every required lane to be `success` with an empty `acceptedFailures` array before treating the signed public installer build as public-trust ready. Direct lane evidence and umbrella release-proof evidence are recorded separately; an exact-SHA direct lane failure is blocking even if the umbrella proof is green.
+3. Inspect the authenticated `release-certificate.json` and require every required lane to be `success` with an empty `acceptedFailures` array before treating the signed public installer build as public-trust ready. From 1.0 on, also require `releaseCandidateAcceptance.status` to be `recorded`; its `record` names the unsigned candidate EXE digests and the runs that accepted them. Direct lane evidence and umbrella release-proof evidence are recorded separately; an exact-SHA direct lane failure is blocking even if the umbrella proof is green.
 4. Verify the installer checksum with the adjacent `.sha256` file.
 5. Verify the installer with the artifact `cosign verify-blob --signature/--certificate` template above, using the same exact workflow identity, name, tag ref, repository, SHA, and `push` trigger claims.
 6. Inspect `provenance/build-metadata.json` for the exact tag, commit, workflow run, material command templates, and toolchain versions.

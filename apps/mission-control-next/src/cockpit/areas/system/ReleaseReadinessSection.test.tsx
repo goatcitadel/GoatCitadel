@@ -65,7 +65,7 @@ const open = async () => {
     details.open = true;
     details.dispatchEvent(new Event("toggle"));
   });
-  await vi.waitFor(() => expect(host.textContent).toContain("Blocked"));
+  await vi.waitFor(() => expect(host.textContent).toContain("Certificate blocked"));
 };
 
 it("reads nothing until the section is opened, then reads once", async () => {
@@ -75,6 +75,7 @@ it("reads nothing until the section is opened, then reads once", async () => {
   await open();
   expect(api.fetchReviewReadiness).toHaveBeenCalledTimes(1);
   expect(host.textContent).toContain("A required check has not run.");
+  expect(host.textContent).toContain("Install, upgrade and live acceptance aren't part of this check.");
   expect(host.textContent).not.toContain("abcdef12");
   expect(host.textContent).not.toContain("required_proof_missing");
 });

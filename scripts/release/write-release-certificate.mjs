@@ -20,6 +20,13 @@ import {
   selectProofRun,
   summarizeRequiredLaneExactSha,
 } from "./release-certificate-proof.mjs";
+import {
+  MAX_ACCEPTANCE_RECORD_BYTES,
+  acceptanceRequiredForTag,
+  assessAcceptanceForCertificate,
+  parseAcceptanceRecord,
+  sha256Hex,
+} from "./release-acceptance.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
@@ -216,6 +223,7 @@ const hostileSandboxProofPath = args.hostileSandboxProof
   : process.env.GOATCITADEL_HOSTILE_SANDBOX_PROOF
     ? path.resolve(process.env.GOATCITADEL_HOSTILE_SANDBOX_PROOF)
     : null;
+const acceptanceRecordPath = args.acceptanceRecord ? path.resolve(args.acceptanceRecord) : null;
 
 if (!fs.existsSync(artifactsDir)) {
   throw new Error(`Artifacts directory does not exist: ${artifactsDir}`);
@@ -252,6 +260,13 @@ const hostileSandboxWindowsClaim = buildHostileSandboxWindowsClaim({
   proofPath: hostileSandboxProofPath,
   requiredLanes,
 });
+const releaseCandidateAcceptance = buildReleaseCandidateAcceptance({
+  recordPath: acceptanceRecordPath,
+  tag: tagName,
+  version,
+  commit,
+  repository,
+});
 
 const certificate = {
   schemaVersion: 2,
@@ -285,6 +300,7 @@ const certificate = {
     proofBundle,
     hostileSandboxWindowsClaim,
   }),
+  releaseCandidateAcceptance,
   trivyStatus: requiredLanes.find((lane) => lane.name === "security:trivy")?.status ?? "missing",
   acceptedFailures: [],
   runtimePayloads,
@@ -309,6 +325,13 @@ if (args.requireSuccess) {
   // bound to this release commit) must NOT satisfy --require-success. The certificate is
   // valid only when every required lane's proof is anchored to the exact release-candidate SHA.
   assertExactReleaseProof(certificate.exactShaStatus, commit);
+  // A 1.0-or-later tag publishes only with release-candidate acceptance for this commit.
+  if (releaseCandidateAcceptance.required && releaseCandidateAcceptance.status !== "recorded") {
+    throw new Error(
+      `Release-candidate acceptance is ${releaseCandidateAcceptance.status} for ${tagName}: ` +
+        `${releaseCandidateAcceptance.blockers.join(" ")} Record acceptance on ${commit} before tagging it.`,
+    );
+  }
 }
 
 function parseArgs(argv) {
@@ -363,6 +386,11 @@ function parseArgs(argv) {
     }
     if (value === "--hostile-sandbox-proof") {
       parsed.hostileSandboxProof = takeOptionValue("--hostile-sandbox-proof");
+      index += 1;
+      continue;
+    }
+    if (value === "--acceptance-record") {
+      parsed.acceptanceRecord = takeOptionValue("--acceptance-record");
       index += 1;
       continue;
     }
@@ -809,6 +837,34 @@ function isPassingWindowsProof(proof) {
     Array.isArray(proof.checksFailed) &&
     proof.checksFailed.length === 0
   );
+}
+
+function buildReleaseCandidateAcceptance({ recordPath, tag, version, commit, repository }) {
+  let raw = null;
+  let record = null;
+  let parseBlocker = null;
+  if (recordPath && fs.existsSync(recordPath)) {
+    raw = readBoundedRegularFile(recordPath, {
+      rootDir: path.dirname(recordPath),
+      maxBytes: MAX_ACCEPTANCE_RECORD_BYTES,
+      label: "Release-candidate acceptance record",
+    });
+    try {
+      record = parseAcceptanceRecord(raw);
+    } catch {
+      parseBlocker = "The acceptance record is not valid JSON.";
+    }
+  }
+  const assessment = parseBlocker
+    ? { required: acceptanceRequiredForTag(tag), status: "invalid", blockers: [parseBlocker] }
+    : assessAcceptanceForCertificate(record, { tag, version, commit, repository });
+  return {
+    required: assessment.required,
+    status: assessment.status,
+    blockers: assessment.blockers,
+    recordSha256: raw ? sha256Hex(raw) : null,
+    record: assessment.status === "recorded" ? record : null,
+  };
 }
 
 function readOptionalHostileSandboxProof(filePath) {
