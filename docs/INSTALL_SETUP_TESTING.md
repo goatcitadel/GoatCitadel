@@ -1,6 +1,6 @@
 # GoatCitadel Install, Setup, and Testing
 
-Last updated: 2026-08-14
+Last updated: 2026-11-30
 Target release: `1.0.0`
 
 Related guides:
@@ -37,7 +37,7 @@ Packaged Windows desktop smoke should cover the native host, not only the browse
 
 The shared installer smoke verifies successful WebView navigation and the onboarding page title using `runtime/logs/desktop-startup.json`, written by the native host. Evidence must match the launched process and its start time; a window title alone is insufficient. This avoids depending on DevTools environment flags, which [elevated WebView2 hosts intentionally ignore](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5640#issuecomment-4923662109). Startup failures print this bounded snapshot and redacted runtime log tails before cleanup. The snapshot excludes URL credentials, query strings, fragments, and exception messages.
 
-The installer-safe launcher surface is the packaged runtime surface: `help`, `status`, `launch`, `up`, `stop`, and `uninstall`. Source-tree commands that shell out to workspace tooling, such as deep verification lanes, require a raw clone with `pnpm install` unless a release note explicitly says that command has been packaged.
+The installer-safe launcher surface is the packaged runtime surface: `help`, `status`, `launch`, `up`, and `stop`. On a packaged install, `update` and `uninstall` refuse and point to the installer: run a newer installer to update, and uninstall from Windows Settings > Apps > Installed apps. Source-tree commands that shell out to workspace tooling, such as deep verification lanes, require a raw clone with `pnpm install` unless a release note explicitly says that command has been packaged.
 
 When GoatCitadel installs or repairs local tooling for you, it should describe:
 
@@ -191,9 +191,39 @@ goat uninstall --force
 
 Notes:
 
-- uninstall removes the configured GoatCitadel base directory, including `app`, `bin`, tools, and local runtime data
+- for a source bootstrap install, uninstall removes the configured GoatCitadel base directory, including `app`, `bin`, tools, and local runtime data
 - it also removes the launcher PATH registration added by the source bootstrap
 - open a new shell after uninstall so PATH changes take effect
+
+### Uninstall a packaged Windows install
+
+Uninstall from Windows Settings > Apps > Installed apps. `goatcitadel uninstall` refuses on a packaged install because it would delete your data.
+
+The packaged uninstaller removes:
+
+- the app and launcher (`app`, `bin`) and the Start menu shortcut
+- the `goatcitadel:` link handler, notification registrations, Chrome connector registration and the app's package identity
+
+It keeps, under the install folder (by default `%LOCALAPPDATA%\GoatCitadel`):
+
+- `runtime-root`: your conversations, settings, workspaces, skills and database
+- `runtime`: logs, downloaded updates and launcher settings
+- `profile-recovery`: profile backups made by reset and restore
+- `tools\voice`, if you installed the voice tools
+
+Saved sign-ins stay in Windows Credential Manager. An interactive uninstall shows where `runtime-root` was kept. Delete these folders yourself if you no longer need them; reinstalling into the same folder picks your data back up.
+
+### Upgrade backups and restore on a packaged install
+
+The first time a newly installed build starts, it backs up your data before it updates the database. The backup is named `pre-upgrade-<version>-<commit>-<time>-<id>` and lands in your backup folder (`GOATCITADEL_BACKUP_DIR`, or `.GoatCitadel\backups` in your user folder). Each install keeps its own newest three, and never reuses or removes another install's upgrade backups in the same folder. If the backup cannot be written, or the installed release manifest is damaged, GoatCitadel stops without changing the database, so the previous version still opens it; reinstall to fix a damaged manifest. Once a newer version has updated the database, the older version may not open it again; to go back, restore that version's upgrade backup (below). Setting `GOATCITADEL_PRE_UPGRADE_BACKUP=off` skips the backup, and then there is no upgrade backup to restore.
+
+To put a backup back, stop GoatCitadel first, then run:
+
+```powershell
+goatcitadel admin backup restore --file "<name>.backup" --confirm
+```
+
+Restore refuses while GoatCitadel is still running. A Postgres backup is restored with `pg_restore` instead.
 
 ## Path B: Manual / Dev Install
 

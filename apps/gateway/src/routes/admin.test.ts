@@ -183,7 +183,7 @@ describe("admin routes", () => {
       maintenanceRequired: true,
       supportedMode: "offline",
     });
-    expect(response.json().cliHint).toContain("pnpm admin backup restore");
+    expect(response.json().cliHint).toContain("goatcitadel admin backup restore");
     expect(restoreBackup).not.toHaveBeenCalled();
   });
 

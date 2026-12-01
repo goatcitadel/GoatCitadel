@@ -33,8 +33,8 @@ describe("DurableOperatorService", () => {
 
     expect(deps.durableRunService.listDurableRuns).toHaveBeenNthCalledWith(1, 50);
     expect(deps.durableRunService.listDurableRuns).toHaveBeenNthCalledWith(2, 7);
-    expect(deps.durableRunService.listDurableDeadLetters).toHaveBeenNthCalledWith(1, 50);
-    expect(deps.durableRunService.listDurableDeadLetters).toHaveBeenNthCalledWith(2, 8);
+    expect(deps.durableRunService.listDurableDeadLetters).toHaveBeenNthCalledWith(1, 50, {});
+    expect(deps.durableRunService.listDurableDeadLetters).toHaveBeenNthCalledWith(2, 8, {});
     expect(deps.durableRunService.listDurableRunCheckpoints).toHaveBeenNthCalledWith(1, "run-1", 200);
     expect(deps.durableRunService.listDurableRunCheckpoints).toHaveBeenNthCalledWith(2, "run-1", 9);
     expect(deps.durableRunService.listDurableRunTimeline).toHaveBeenNthCalledWith(1, "run-1", 300);

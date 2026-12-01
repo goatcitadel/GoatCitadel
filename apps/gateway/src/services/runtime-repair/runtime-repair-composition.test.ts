@@ -15,8 +15,8 @@ function storage(overrides: Partial<RuntimeRepairStorageView["approvals"]> = {})
     durableRuns: {
       listRunIdsByStatus: vi.fn(() => ["run-1"]),
       getRunsByIds: vi.fn(() => new Map()),
-      listDeadLetters: vi.fn(() => []),
-      listRuns: vi.fn(() => []),
+      listUnresolvedDeadLetters: vi.fn(() => []),
+      listFailedRunsByErrorPrefix: vi.fn(() => []),
       getRun: vi.fn(() => {
         throw new NotFoundError({ entity: "Durable run", id: "run-1" });
       }),
@@ -127,7 +127,7 @@ describe("runtime repair composition", () => {
       createdAt: "2026-11-28T12:00:00.000Z",
       ...(resolvedAt ? { resolvedAt } : {}),
     });
-    view.durableRuns.listDeadLetters = vi.fn(() => [
+    view.durableRuns.listUnresolvedDeadLetters = vi.fn(() => [
       letter("dead-1", "run-1"),
       letter("dead-2", "run-2"),
       letter("dead-3", "run-3", "2026-11-28T12:01:00.000Z"),
@@ -162,7 +162,7 @@ describe("runtime repair composition", () => {
 
   it("still returns stopped runs when their workspaces cannot be read, just without the Inbox", async () => {
     const view = storage();
-    view.durableRuns.listDeadLetters = vi.fn(() => [
+    view.durableRuns.listUnresolvedDeadLetters = vi.fn(() => [
       { deadLetterId: "dead-1", runId: "run-1", reason: "x", payload: {}, createdAt: "2026-11-28T12:00:00.000Z" },
     ]);
     view.durableRuns.getRunsByIds = vi.fn(() => {

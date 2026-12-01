@@ -388,6 +388,20 @@ function makeSqliteSnapshotSelfContained(snapshotPath: string): void {
   }
 }
 
+/**
+ * Writes a self-contained snapshot of a SQLite database file without opening it for writing or
+ * running migrations, so data can be saved before an upgrade migrates it. The source must not be
+ * in use by a running Gateway.
+ */
+export async function snapshotSqliteDatabaseFile(sourcePath: string, destinationPath: string): Promise<void> {
+  const source = new DatabaseSync(path.resolve(sourcePath), { readOnly: true });
+  try {
+    await new SqliteDatabaseClient(source).backupTo(destinationPath);
+  } finally {
+    source.close();
+  }
+}
+
 export function createDatabase(options: SqliteOptions): DatabaseClient {
   ensureParentDir(options.dbPath);
   // Opt-in test accelerator. Replaying the migration registry costs roughly 600ms

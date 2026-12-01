@@ -575,7 +575,7 @@ export class InboxProjectionService {
     });
 
     await collect("dead_letters", ["needs_attention"], async () => {
-      const records = await this.deps.durable.listDeadLetters(SOURCE_LIMIT);
+      const records = await this.deps.durable.listDeadLetters(SOURCE_LIMIT, { unresolvedOnly: true });
       const unresolved = records.filter((letter) => !letter.resolvedAt);
       const runIds = [...new Set(unresolved.map((letter) => letter.runId))];
       // One unreadable lookup (the durable kernel switched off, a damaged run row) must not hide every stopped run.

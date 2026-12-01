@@ -160,6 +160,21 @@ async function main() {
   }
 
   if (command === "uninstall") {
+    if (isPackagedInstall()) {
+      // This remover deletes the whole base directory, runtime-root included. The packaged
+      // uninstaller removes the app and its registrations and keeps the operator's data.
+      console.error("This GoatCitadel installation is managed by the packaged installer.");
+      console.error(
+        process.platform === "win32"
+          ? "Uninstall it from Windows Settings > Apps > Installed apps."
+          : `Uninstall it by removing ${appDir} and ${binDir}.`,
+      );
+      console.error(
+        `That keeps your conversations, settings and workspaces in ${packagedRuntimeRoot}; delete that folder yourself if you no longer need them.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
     await uninstallInstall();
     return;
   }
@@ -262,6 +277,10 @@ async function main() {
     return;
   }
   if (command === "admin") {
+    if (isPackagedInstall()) {
+      runPackagedAdmin(rest);
+      return;
+    }
     ensureWorkspaceRuntimeBuilds();
     runPnpm(["--dir", appDir, "admin", ...rest], { env: runtimeProcessEnv });
     return;
@@ -1832,6 +1851,25 @@ function copyMissingEntries(sourceDir, destinationDir) {
       fs.copyFileSync(sourcePath, destinationPath);
     }
   }
+}
+
+// A packaged install has no workspace tooling; its Gateway ships the compiled admin CLI. Run it
+// against the same runtime root and address as the installed Gateway, so commands such as
+// `admin backup restore` act on the installed data and can tell when that Gateway is running.
+function runPackagedAdmin(adminArgs) {
+  const gatewayUrl = new URL(resolveLauncherRuntimeEndpoints().gateway.url);
+  const profileId = ownsWindowsInstalledProfile() ? readDesktopProfileId(packagedRuntimeRoot) : undefined;
+  run(resolvePackagedNodeExecutable(), [path.join(packagedGatewayDir, "dist", "admin-cli.js"), ...adminArgs], {
+    cwd: packagedGatewayDir,
+    env: {
+      ...runtimeProcessEnv,
+      GOATCITADEL_APP_DIR: appDir,
+      GOATCITADEL_ROOT_DIR: packagedRuntimeRoot,
+      GOATCITADEL_WINDOWS_PROFILE_RESOURCE: profileId ? desktopCredentialResource(baseDir, profileId) : "",
+      GATEWAY_HOST: gatewayUrl.hostname.replace(/^\[(.*)\]$/u, "$1"),
+      GATEWAY_PORT: gatewayUrl.port || "8787",
+    },
+  });
 }
 
 function resolvePackagedNodeExecutable() {

@@ -85,8 +85,11 @@ export class DurableOperatorService {
     return this.deps.durableRunService.listDurableRunHistory(query);
   }
 
-  public async listDeadLetters(limit = 50): Promise<DurableDeadLetterRecord[]> {
-    return this.deps.durableRunService.listDurableDeadLetters(limit);
+  public async listDeadLetters(
+    limit = 50,
+    options: { unresolvedOnly?: boolean } = {},
+  ): Promise<DurableDeadLetterRecord[]> {
+    return this.deps.durableRunService.listDurableDeadLetters(limit, options);
   }
 
   public async getDeadLetter(deadLetterId: string): Promise<DurableDeadLetterRecord> {

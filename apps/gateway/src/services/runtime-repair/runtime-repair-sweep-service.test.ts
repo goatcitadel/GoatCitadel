@@ -65,7 +65,7 @@ function createHarness(world: Partial<World> = {}) {
     listPendingApprovals: vi.fn(async () => [...state.approvals.values()].filter((item) => item.status === "pending")),
     listExpiredPendingApprovals: vi.fn(async () => []),
     listDeadLetters: vi.fn(async (limit: number) => state.deadLetters.slice(0, limit)),
-    listRecentRuns: vi.fn(async (limit: number) => state.otherRuns.slice(0, limit)),
+    listCrashLoopedRuns: vi.fn(async (limit: number) => state.otherRuns.slice(0, limit)),
   };
   const audit: RuntimeRepairAuditPort = {
     append: vi.fn(async (payload: Record<string, unknown>) => {

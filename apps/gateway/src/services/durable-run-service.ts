@@ -818,8 +818,14 @@ export class DurableRunService {
     return { ...page, items: page.items.map((run) => deriveDurableRunOperationalState(run)) };
   }
 
-  async listDurableDeadLetters(limit = 50): Promise<DurableDeadLetterRecord[]> {
-    return await this.ctx.storage.durableRuns.listDeadLetters(limit);
+  async listDurableDeadLetters(
+    limit = 50,
+    options: { unresolvedOnly?: boolean } = {},
+  ): Promise<DurableDeadLetterRecord[]> {
+    const durableRuns = this.ctx.storage.durableRuns;
+    return options.unresolvedOnly
+      ? await durableRuns.listUnresolvedDeadLetters(limit)
+      : await durableRuns.listDeadLetters(limit);
   }
 
   async getDurableDeadLetter(deadLetterId: string): Promise<DurableDeadLetterRecord> {

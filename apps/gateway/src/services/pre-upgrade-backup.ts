@@ -1,0 +1,382 @@
+import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
+import type { GatewayRuntimeConfig } from "../config.js";
+import { attachOperatorSummary } from "../startup-errors.js";
+import { BackupRetentionService } from "./backup-retention-service.js";
+import { resolveBackupDirectory } from "./backup-paths.js";
+import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
+
+/**
+ * Backs up a packaged install's data before a newly installed build first opens its database.
+ *
+ * Opening storage runs every pending migration, each committed on its own, and an older build
+ * refuses a database with versions it doesn't know. Without a copy taken first, a migration that
+ * fails partway leaves no way back. The backup uses the ordinary backup format, so the offline
+ * restore command can put it back.
+ */
+
+export const PRE_UPGRADE_BACKUP_PREFIX = "pre-upgrade-";
+/** The startup phase the backup runs in, before storage opens. */
+export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
+/** Upgrade backups kept on disk; older ones are removed after a new one is written. */
+export const PRE_UPGRADE_BACKUP_KEEP = 3;
+const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
+const MARKER_FILE = "last-started-build.json";
+const RECORD_FILE = "pre-upgrade-backups.json";
+/** Names the build in the started-build record when its release manifest cannot be read. */
+const UNKNOWN_BUILD = "unknown";
+const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
+const BACKUP_FOLDER_SUFFIX = ".backup";
+const BUILD_NAME_PART_MAX = 32;
+
+/** A packaged build: its full identity, and a short form of it for backup folder names. */
+interface PackagedBuild {
+  /** `<version>-<commit>`, as the release manifest gives them, never shortened. */
+  id: string;
+  /** At most 32 characters, ending with the commit. */
+  namePart: string;
+}
+
+/**
+ * The upgrade backups this runtime made, kept beside its data. Installs under one user account share
+ * the backup folder, so only backups listed here are reused, pruned or cleaned up, and a replaced
+ * data folder starts with no record and gets a fresh backup.
+ */
+interface UpgradeBackupRecord {
+  /** Newest first. */
+  backups: { build: string; name: string; createdAtMs: number }[];
+  /** The backup being written; a start cut off partway leaves its staging folder behind. */
+  pending?: string;
+}
+
+export type PreUpgradeBackupOutcome =
+  | { status: "not_packaged" }
+  | { status: "same_build"; build: string }
+  | { status: "fresh_install"; build: string }
+  | { status: "disabled"; build: string }
+  | { status: "already_backed_up"; build: string; backupPath: string }
+  | { status: "backed_up"; build: string; previousBuild?: string; backupPath: string };
+
+export interface PreUpgradeBackupOptions {
+  /** The packaged app folder holding `release-manifest.json`. Defaults to `GOATCITADEL_APP_DIR`. */
+  appDir?: string;
+  now?: () => Date;
+  /** Writes one backup under the given name. Defaults to the backup service with an offline SQLite snapshot. */
+  createBackup?: (name: string) => Promise<{ outputPath: string }>;
+}
+
+/** The release manifest is there but cannot be used, so the starting build is unknown. */
+export class ReleaseManifestError extends Error {
+  public constructor(manifestPath: string, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `GoatCitadel could not read its release manifest (${manifestPath}), so it cannot tell which build is starting and stopped before changing the database. ` +
+        `${reason} Reinstall GoatCitadel, or set ${DISABLE_ENV}=off to start without an upgrade backup.`,
+      { cause },
+    );
+    this.name = "ReleaseManifestError";
+    attachOperatorSummary(
+      this,
+      "GoatCitadel's installed files look damaged, so it stopped before changing anything. Reinstall GoatCitadel, then start it again. Open Logs for details.",
+    );
+  }
+}
+
+function isBackupSwitchedOff(): boolean {
+  return process.env[DISABLE_ENV]?.trim().toLowerCase() === "off";
+}
+
+export class PreUpgradeBackupError extends Error {
+  public constructor(build: string, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `GoatCitadel could not back up your data before starting ${build}, so it stopped before changing the database. ` +
+        `${reason} Free some disk space and start GoatCitadel again, or set ${DISABLE_ENV}=off to start without a backup.`,
+      { cause },
+    );
+    this.name = "PreUpgradeBackupError";
+    attachOperatorSummary(
+      this,
+      "GoatCitadel could not back up your data before upgrading, so it stopped before changing anything. Free some disk space and press Retry. Open Logs for details.",
+    );
+  }
+}
+
+export async function backupBeforeUpgrade(
+  config: GatewayRuntimeConfig,
+  options: PreUpgradeBackupOptions = {},
+): Promise<PreUpgradeBackupOutcome> {
+  let packaged: PackagedBuild | undefined;
+  try {
+    packaged = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
+  } catch (error) {
+    // The operator chose to start without a backup. The started-build record then names no build,
+    // so the next start with a readable manifest backs up and reuses nothing taken before this one.
+    if (isBackupSwitchedOff()) return { status: "disabled", build: UNKNOWN_BUILD };
+    throw error;
+  }
+  if (!packaged) return { status: "not_packaged" };
+  const build = packaged.id;
+  const started = await readStartedBuild(config);
+  const previousBuild = started?.build;
+  if (previousBuild === build) return { status: "same_build", build };
+  // A SQLite install with no database yet has nothing to lose. A Postgres database has no file to
+  // look for, and dumping a new, empty one is cheap.
+  if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
+    return { status: "fresh_install", build };
+  }
+  if (isBackupSwitchedOff()) return { status: "disabled", build };
+
+  const backupDir = resolveBackupDirectory();
+  const record = await readUpgradeBackupRecord(config);
+  // A start that failed after its backup must not replace that backup with a half-migrated copy.
+  // Only this runtime's backup taken since its last clean start counts: an older one for the same
+  // build (from before a downgrade and reinstall) predates data a later build wrote.
+  const reusable = await findReusableBackup(record, backupDir, build, started?.startedAtMs ?? 0);
+  if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
+
+  try {
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options);
+    return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
+  } catch (error) {
+    throw new PreUpgradeBackupError(build, error);
+  }
+}
+
+async function writeUpgradeBackup(
+  config: GatewayRuntimeConfig,
+  record: UpgradeBackupRecord,
+  backupDir: string,
+  packaged: PackagedBuild,
+  options: PreUpgradeBackupOptions,
+): Promise<string> {
+  if (record.pending) await removeStagingFolders(backupDir, record.pending);
+  const now = (options.now ?? (() => new Date()))();
+  const build = packaged.id;
+  // Installs share the backup folder, and the backup service replaces a backup of the same name, so
+  // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
+  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
+  await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
+  const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
+  const backupPath = (await createBackup(name)).outputPath;
+  // Record the folder the backup service actually wrote, so a retry finds it by the same name.
+  const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
+  const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
+  const backups = [
+    { build, name: recordedName, createdAtMs: now.getTime() },
+    ...record.backups.filter((entry) => entry.name !== recordedName),
+  ];
+  await writeUpgradeBackupRecord(config, { backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP) });
+  for (const entry of backups.slice(PRE_UPGRADE_BACKUP_KEEP)) {
+    // The new backup is safely written, so an old one that can't be removed (a file held open) must
+    // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
+    await fs.rm(backupFolderPath(backupDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
+  }
+  return backupPath;
+}
+
+/**
+ * Records the build that started cleanly and when, so its next start skips the backup. Every clean
+ * start refreshes the time, even of the same build: data written since makes any earlier upgrade
+ * backup out of date, so a later retry of that upgrade must take a new one.
+ */
+export async function recordStartedBuild(
+  config: GatewayRuntimeConfig,
+  outcome: PreUpgradeBackupOutcome,
+  now: Date = new Date(),
+): Promise<void> {
+  if (outcome.status === "not_packaged") return;
+  const markerPath = startedBuildMarkerPath(config);
+  const tempPath = `${markerPath}.tmp-${process.pid}`;
+  try {
+    await fs.mkdir(path.dirname(markerPath), { recursive: true });
+    await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
+    await fs.rename(tempPath, markerPath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw new StartedBuildRecordError(error);
+  }
+}
+
+/**
+ * The started-build record dates which upgrade backups are still current, so the Gateway does not
+ * accept changes without it: a later retry of an upgrade would reuse a backup that misses them.
+ */
+export class StartedBuildRecordError extends Error {
+  public constructor(cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`GoatCitadel could not record that this build started, so it stopped before accepting changes. ${reason}`, {
+      cause,
+    });
+    this.name = "StartedBuildRecordError";
+    attachOperatorSummary(
+      this,
+      "GoatCitadel could not save a file in its data folder, so it stopped before accepting changes. Check that the data folder has free space and can be written to, then press Retry. Open Logs for details.",
+    );
+  }
+}
+
+async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): Promise<{ outputPath: string }> {
+  // Storage is not open yet, so the SQLite copy is taken straight from the file, read-only.
+  const storage = {
+    createSqliteSnapshot: (destinationPath: string) => snapshotSqliteDatabaseFile(config.dbPath, destinationPath),
+  };
+  const service = new BackupRetentionService({ storage: storage as never, config });
+  return await service.createBackup({ name });
+}
+
+/**
+ * Reads the packaged build from its release manifest. Only a missing manifest means a source
+ * checkout; one that is there but unusable throws, because skipping the backup on a damaged
+ * install would let migrations run with nothing to go back to.
+ */
+async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBuild | undefined> {
+  if (!appDir?.trim()) return undefined;
+  const manifestPath = path.join(path.resolve(appDir), "release-manifest.json");
+  let manifest: { version?: unknown; sourceCommit?: unknown; source?: { commit?: unknown } } | null;
+  try {
+    const stat = await fs.stat(manifestPath);
+    if (!stat.isFile()) throw new Error("It is not a file.");
+    if (stat.size > MAX_RELEASE_MANIFEST_BYTES) {
+      throw new Error(`It is ${stat.size} bytes, over the ${MAX_RELEASE_MANIFEST_BYTES}-byte limit.`);
+    }
+    manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as typeof manifest;
+    if (!manifest || typeof manifest !== "object") throw new Error("It does not hold a JSON object.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new ReleaseManifestError(manifestPath, error);
+  }
+  const version = typeof manifest.version === "string" ? manifest.version : "unknown";
+  const commit =
+    typeof manifest.sourceCommit === "string"
+      ? manifest.sourceCommit
+      : typeof manifest.source?.commit === "string"
+        ? manifest.source.commit
+        : "unknown";
+  return { id: `${version}-${commit}`, namePart: buildNamePart(version, commit.slice(0, 12)) };
+}
+
+async function readStartedBuild(
+  config: GatewayRuntimeConfig,
+): Promise<{ build: string; startedAtMs: number } | undefined> {
+  try {
+    const marker = JSON.parse(await fs.readFile(startedBuildMarkerPath(config), "utf8")) as {
+      build?: unknown;
+      startedAt?: unknown;
+    };
+    if (typeof marker.build !== "string") return undefined;
+    const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
+    return { build: marker.build, startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0 };
+  } catch {
+    return undefined;
+  }
+}
+
+function startedBuildMarkerPath(config: GatewayRuntimeConfig): string {
+  return path.join(path.dirname(config.dbPath), MARKER_FILE);
+}
+
+function upgradeBackupRecordPath(config: GatewayRuntimeConfig): string {
+  return path.join(path.dirname(config.dbPath), RECORD_FILE);
+}
+
+/** A missing or unreadable record lists nothing, so nothing is reused or removed. */
+async function readUpgradeBackupRecord(config: GatewayRuntimeConfig): Promise<UpgradeBackupRecord> {
+  let raw: { backups?: unknown; pending?: unknown } | null;
+  try {
+    raw = JSON.parse(await fs.readFile(upgradeBackupRecordPath(config), "utf8")) as typeof raw;
+  } catch {
+    return { backups: [] };
+  }
+  if (!raw || typeof raw !== "object") return { backups: [] };
+  const backups = (Array.isArray(raw.backups) ? (raw.backups as Record<string, unknown>[]) : []).flatMap((entry) => {
+    const createdAtMs = typeof entry?.createdAt === "string" ? Date.parse(entry.createdAt) : Number.NaN;
+    return typeof entry?.build === "string" && isUpgradeBackupName(entry.name) && Number.isFinite(createdAtMs)
+      ? [{ build: entry.build, name: entry.name, createdAtMs }]
+      : [];
+  });
+  return { backups, ...(isUpgradeBackupName(raw.pending) ? { pending: raw.pending } : {}) };
+}
+
+async function writeUpgradeBackupRecord(config: GatewayRuntimeConfig, record: UpgradeBackupRecord): Promise<void> {
+  const recordPath = upgradeBackupRecordPath(config);
+  const tempPath = `${recordPath}.tmp-${process.pid}`;
+  const backups = record.backups.map((entry) => ({
+    build: entry.build,
+    name: entry.name,
+    createdAt: new Date(entry.createdAtMs).toISOString(),
+  }));
+  await fs.mkdir(path.dirname(recordPath), { recursive: true });
+  await fs.writeFile(
+    tempPath,
+    `${JSON.stringify({ backups, ...(record.pending ? { pending: record.pending } : {}) })}\n`,
+  );
+  await fs.rename(tempPath, recordPath);
+}
+
+async function findReusableBackup(
+  record: UpgradeBackupRecord,
+  backupDir: string,
+  build: string,
+  lastStartedAtMs: number,
+): Promise<string | undefined> {
+  const candidate = record.backups.find((entry) => entry.build === build && entry.createdAtMs > lastStartedAtMs);
+  if (!candidate) return undefined;
+  const folder = backupFolderPath(backupDir, candidate.name);
+  const stat = await fs.stat(folder).catch(() => undefined);
+  return stat?.isDirectory() ? folder : undefined;
+}
+
+/** The backup service cleans up its staging folder only while the process lives. */
+async function removeStagingFolders(backupDir: string, name: string): Promise<void> {
+  const stagingPrefix = `${name}${BACKUP_FOLDER_SUFFIX}.tmp-`;
+  const entries = await fs.readdir(backupDir).catch(() => [] as string[]);
+  for (const entry of entries.filter((candidate) => candidate.startsWith(stagingPrefix))) {
+    await fs.rm(path.join(backupDir, entry), { recursive: true, force: true });
+  }
+}
+
+function backupFolderPath(backupDir: string, name: string): string {
+  return path.join(backupDir, `${name}${BACKUP_FOLDER_SUFFIX}`);
+}
+
+function isUpgradeBackupName(value: unknown): value is string {
+  return typeof value === "string" && BACKUP_NAME_PATTERN.test(value) && !value.includes("..");
+}
+
+/**
+ * Backup names allow only lowercase letters, digits, dots, dashes and underscores, and the backup
+ * service cuts them at 80 characters and merges repeated dashes. A build part of at most 32
+ * characters, with no dash at either end, keeps the whole upgrade backup name (73 at most) as the
+ * service saves it. The version is shortened first, so the name always keeps the commit.
+ */
+function buildNamePart(version: string, commit: string): string {
+  const commitPart = toNamePart(commit).slice(0, 12).replace(/-+$/u, "");
+  const versionRoom = BUILD_NAME_PART_MAX - commitPart.length - 1;
+  const versionPart = toNamePart(version).slice(0, versionRoom).replace(/-+$/u, "");
+  return [versionPart, commitPart].filter(Boolean).join("-") || "build";
+}
+
+function toNamePart(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** `20261130t120000123z`, to the millisecond. */
+function formatTimestamp(now: Date): string {
+  return now.toISOString().replace(/[-:.]/g, "").toLowerCase();
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}

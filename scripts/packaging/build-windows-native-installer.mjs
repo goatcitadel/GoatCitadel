@@ -1096,6 +1096,15 @@ begin
   begin
     // Remove the marker after uninstall completes.
     DeleteFile(GoatCitadelInstallMarkerPath());
+    // Uninstall keeps the operator's data on purpose; say where it is.
+    if (not UninstallSilent()) and DirExists(ExpandConstant('{app}\\runtime-root')) then
+    begin
+      MsgBox('GoatCitadel has been removed.' + #13#10#13#10 +
+        'Your conversations, settings and workspaces were kept in:' + #13#10 +
+        ExpandConstant('{app}\\runtime-root') + #13#10#13#10 +
+        'Delete that folder if you no longer need them. Saved sign-ins stay in Windows Credential Manager until you remove them there.',
+        mbInformation, MB_OK);
+    end;
   end;
 end;
 

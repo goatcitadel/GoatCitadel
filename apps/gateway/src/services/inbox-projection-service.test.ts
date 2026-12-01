@@ -891,6 +891,12 @@ describe("Gateway inbox projection", () => {
     expect(JSON.stringify(projection)).not.toContain("do-not-project");
   });
 
+  it("reads only unresolved dead letters, so recovered ones never crowd an older stopped run out", async () => {
+    const deps = dependencies();
+    await new InboxProjectionService(deps).getProjection("workspace-a");
+    expect(deps.durable.listDeadLetters).toHaveBeenCalledWith(expect.any(Number), { unresolvedOnly: true });
+  });
+
   it("reports dead letters as partial instead of failing the source when their runs cannot be read", async () => {
     const deps = dependencies();
     vi.mocked(deps.durable.listDeadLetters).mockResolvedValue([

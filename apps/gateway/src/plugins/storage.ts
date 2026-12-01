@@ -12,6 +12,12 @@ import {
   type GatewayRuntimePort,
 } from "../services/gateway-runtime-factory.js";
 import type { GatewayRuntimeConfig } from "../config.js";
+import {
+  PRE_UPGRADE_BACKUP_PHASE,
+  backupBeforeUpgrade,
+  recordStartedBuild,
+  type PreUpgradeBackupOutcome,
+} from "../services/pre-upgrade-backup.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
 
 declare module "fastify" {
@@ -50,10 +56,11 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   }
   setBootCheckpoint("storage-plugin:postgres-ready");
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
-  const createRuntimePhase = startupPhases.open("create_runtime", { owner: "gateway.storage" });
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;
   let closePromise: Promise<void> | undefined;
+  let closing = false;
   const closeStorage = () => {
+    closing = true;
     closePromise ??= (async () => {
       try {
         await gateway?.close();
@@ -74,6 +81,33 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     throw error;
   };
   fastify.addHook("onClose", closeStorage);
+  // Opening storage runs pending migrations, so a new packaged build backs the data up first.
+  setBootCheckpoint("storage-plugin:preUpgradeBackup");
+  const preUpgradePhase = startupPhases.open(PRE_UPGRADE_BACKUP_PHASE, { owner: "gateway.storage" });
+  let preUpgrade: PreUpgradeBackupOutcome;
+  try {
+    preUpgrade = await backupBeforeUpgrade(config);
+    preUpgradePhase.close(preUpgrade.status);
+    if (preUpgrade.status === "backed_up") {
+      fastify.log.info({ build: preUpgrade.build, backupPath: preUpgrade.backupPath }, "backed up data before upgrade");
+    } else if (preUpgrade.status === "disabled") {
+      fastify.log.warn({ build: preUpgrade.build }, "upgrade backup is switched off; starting without one");
+    }
+  } catch (error) {
+    preUpgradePhase.fail(formatStartupPhaseError(error));
+    fastify.log.error(
+      error,
+      "upgrade backup failed. If startup ran out of time, raise GOATCITADEL_FASTIFY_PLUGIN_TIMEOUT_MS; set GOATCITADEL_PRE_UPGRADE_BACKUP=off to start without a backup",
+    );
+    return cleanupFailedStartup(error);
+  }
+  // Fastify stops waiting for this plugin at its timeout and closes the app, but it cannot stop the
+  // plugin. A backup that finishes after that must not go on to open storage and run migrations.
+  if (closing) {
+    fastify.log.warn("startup stopped while the upgrade backup was running; storage was not opened");
+    return;
+  }
+  const createRuntimePhase = startupPhases.open("create_runtime", { owner: "gateway.storage" });
   try {
     gateway = createGatewayRuntime(config, {
       sharedHostLifecycle: fastify.sharedHostLifecycle,
@@ -99,6 +133,14 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     return cleanupFailedStartup(error);
   }
   setBootCheckpoint("storage-plugin:initCritical-returned");
+  try {
+    await recordStartedBuild(config, preUpgrade);
+  } catch (error) {
+    // The record dates which upgrade backups are still current; serving writes without it would let a
+    // later retry of an upgrade reuse a backup that misses them.
+    fastify.log.error(error, "could not record the started build for upgrade backups");
+    return cleanupFailedStartup(error);
+  }
 
   const closePostgresRecovery = startInstalledNativePostgresRecovery(
     config,

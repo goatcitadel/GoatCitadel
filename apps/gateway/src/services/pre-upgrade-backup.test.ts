@@ -1,0 +1,482 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GatewayRuntimeConfig } from "../config.js";
+import { readOperatorSummary } from "../startup-errors.js";
+import { verifyBackupOffline } from "./backup-retention-service.js";
+import {
+  PRE_UPGRADE_BACKUP_KEEP,
+  PreUpgradeBackupError,
+  ReleaseManifestError,
+  StartedBuildRecordError,
+  backupBeforeUpgrade,
+  recordStartedBuild,
+} from "./pre-upgrade-backup.js";
+
+const tempRoots: string[] = [];
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await Promise.all(tempRoots.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+/** A packaged install: an app folder with its release manifest and a runtime root with real data. */
+async function createInstall(options: { withDatabase?: boolean; version?: string } = {}) {
+  const appDir = await makeTempDir("gc-pre-upgrade-app-");
+  await fs.writeFile(
+    path.join(appDir, "release-manifest.json"),
+    JSON.stringify({ schemaVersion: 2, version: options.version ?? "1.0.0", sourceCommit: SHA }),
+  );
+  const rootDir = await makeTempDir("gc-pre-upgrade-root-");
+  await fs.mkdir(path.join(rootDir, "data", "transcripts"), { recursive: true });
+  await fs.mkdir(path.join(rootDir, "data", "audit"), { recursive: true });
+  await fs.mkdir(path.join(rootDir, "config"), { recursive: true });
+  await fs.writeFile(path.join(rootDir, "data", "transcripts", "session.jsonl"), '{"role":"user"}\n');
+  await fs.writeFile(path.join(rootDir, "data", "audit", "events.jsonl"), '{"event":"start"}\n');
+  await fs.writeFile(path.join(rootDir, "config", "assistant.config.json"), "{}\n");
+  if (options.withDatabase !== false) {
+    const db = new DatabaseSync(path.join(rootDir, "data", "index.db"));
+    db.exec("CREATE TABLE conversations (title TEXT); INSERT INTO conversations VALUES ('kept across upgrades');");
+    db.close();
+  }
+  const backupDir = await makeTempDir("gc-pre-upgrade-backups-");
+  vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+  return { appDir, rootDir, backupDir, config: createConfig(rootDir) };
+}
+
+function createConfig(rootDir: string, driver: "sqlite" | "postgres" = "sqlite"): GatewayRuntimeConfig {
+  return {
+    rootDir,
+    dbPath: path.join(rootDir, "data", "index.db"),
+    assistant: {
+      dataDir: "data",
+      transcriptsDir: "data/transcripts",
+      auditDir: "data/audit",
+      database: { driver, postgres: { mode: "external" }, bundledPostgres: {} },
+    },
+  } as GatewayRuntimeConfig;
+}
+
+async function listBackups(backupDir: string): Promise<string[]> {
+  return (await fs.readdir(backupDir)).filter((name) => name.endsWith(".backup")).sort();
+}
+
+describe("backupBeforeUpgrade", () => {
+  it("backs up the database before the first start of a new packaged build", async () => {
+    const install = await createInstall();
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.0-${SHA}` });
+    const [backup] = await listBackups(install.backupDir);
+    expect(backup).toMatch(/^pre-upgrade-1\.0\.0-0123456789ab-.+\.backup$/u);
+    const verified = await verifyBackupOffline({ filePath: path.join(install.backupDir, backup!) });
+    expect(verified).toMatchObject({ verified: true, contractVerified: true });
+    const copy = new DatabaseSync(path.join(install.backupDir, backup!, "payload", "data", "index.db"), {
+      readOnly: true,
+    });
+    try {
+      expect(copy.prepare("SELECT title FROM conversations").get()).toEqual({ title: "kept across upgrades" });
+    } finally {
+      copy.close();
+    }
+  });
+
+  it("does not back up again once that build has started", async () => {
+    const install = await createInstall();
+    const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    await recordStartedBuild(install.config, first);
+
+    const again = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(again).toMatchObject({ status: "same_build" });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("keeps the first backup when a start fails before it is recorded and is retried", async () => {
+    const install = await createInstall();
+    await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    const retried = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(retried).toMatchObject({ status: "already_backed_up" });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("clears its own half-written upgrade backup left by a start that was cut off", async () => {
+    const install = await createInstall();
+    // The process stops partway through writing the backup, leaving its staging folder behind.
+    const cutOff = backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      createBackup: async (name) => {
+        await fs.mkdir(path.join(install.backupDir, `${name}.backup.tmp-ab12cd34`, "payload"), { recursive: true });
+        throw new Error("the process was stopped");
+      },
+    });
+    await expect(cutOff).rejects.toBeInstanceOf(PreUpgradeBackupError);
+    const [leftover] = (await fs.readdir(install.backupDir)).filter((name) => name.includes(".backup.tmp-"));
+    // Another install sharing the backup folder may be writing its own upgrade backup right now.
+    const otherInstall = path.join(
+      install.backupDir,
+      "pre-upgrade-1.0.0-0123456789ab-20250101t000000000z.backup.tmp-ffff0000",
+    );
+    await fs.mkdir(otherInstall);
+    const unrelated = path.join(install.backupDir, "nightly.backup.tmp-ab12cd34");
+    await fs.mkdir(unrelated);
+
+    await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    await expect(fs.stat(path.join(install.backupDir, leftover!))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await fs.stat(otherInstall)).isDirectory()).toBe(true);
+    expect((await fs.stat(unrelated)).isDirectory()).toBe(true);
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("keeps each install's own backup when two share a backup folder and back up in the same millisecond", async () => {
+    const first = await createInstall();
+    const second = await createInstall();
+    const secondDb = new DatabaseSync(second.config.dbPath);
+    secondDb.exec("UPDATE conversations SET title = 'second install'");
+    secondDb.close();
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", first.backupDir);
+    const sameMoment = () => new Date("2026-11-30T00:00:00.000Z");
+
+    const firstOutcome = await backupBeforeUpgrade(first.config, { appDir: first.appDir, now: sameMoment });
+    const secondOutcome = await backupBeforeUpgrade(second.config, { appDir: second.appDir, now: sameMoment });
+
+    expect(firstOutcome).toMatchObject({ status: "backed_up" });
+    expect(secondOutcome).toMatchObject({ status: "backed_up" });
+    expect(await listBackups(first.backupDir)).toHaveLength(2);
+    const titleIn = (outcome: typeof firstOutcome) => {
+      const backupPath = (outcome as { backupPath: string }).backupPath;
+      const copy = new DatabaseSync(path.join(backupPath, "payload", "data", "index.db"), { readOnly: true });
+      try {
+        return copy.prepare("SELECT title FROM conversations").get();
+      } finally {
+        copy.close();
+      }
+    };
+    expect(titleIn(firstOutcome)).toEqual({ title: "kept across upgrades" });
+    expect(titleIn(secondOutcome)).toEqual({ title: "second install" });
+    // A retry of each install reuses its own backup.
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", first.backupDir);
+    expect(await backupBeforeUpgrade(first.config, { appDir: first.appDir })).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (firstOutcome as { backupPath: string }).backupPath,
+    });
+    expect(await backupBeforeUpgrade(second.config, { appDir: second.appDir })).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (secondOutcome as { backupPath: string }).backupPath,
+    });
+  });
+
+  it("tells two builds apart by commit even when their long version names match", async () => {
+    const version = `1.0.0-${"x".repeat(40)}`;
+    const install = await createInstall({ version });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA.replace("0", "f") }),
+    );
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `${version}-${SHA.replace("0", "f")}` });
+    const names = await listBackups(install.backupDir);
+    expect(names).toHaveLength(2);
+    // The shortened folder name still carries the commit.
+    expect(names.some((name) => name.includes("-f123456789ab-"))).toBe(true);
+  });
+
+  it("tells two builds of one version apart by their full commit", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    // Same version, and the commits share their first 12 characters.
+    const nextCommit = `${SHA.slice(0, -1)}8`;
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.0", sourceCommit: nextCommit }),
+    );
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.0-${nextCommit}` });
+    expect(await listBackups(install.backupDir)).toHaveLength(2);
+  });
+
+  it("reuses its backup after a failed start even when the version name is long", async () => {
+    const install = await createInstall({ version: "a".repeat(60) });
+    const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    expect(first).toMatchObject({ status: "backed_up" });
+
+    const retried = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(retried).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (first as { backupPath: string }).backupPath,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("does not reuse a backup of data that has since been replaced", async () => {
+    const install = await createInstall();
+    await backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      now: () => new Date("2026-11-30T00:00:00.000Z"),
+    });
+    // Before this build ever starts cleanly, the data folder is replaced with different data.
+    await fs.rm(path.join(install.rootDir, "data"), { recursive: true, force: true });
+    await fs.mkdir(path.join(install.rootDir, "data"), { recursive: true });
+    const db = new DatabaseSync(install.config.dbPath);
+    db.exec("CREATE TABLE conversations (title TEXT); INSERT INTO conversations VALUES ('different data');");
+    db.close();
+
+    const outcome = await backupBeforeUpgrade(install.config, {
+      appDir: install.appDir,
+      now: () => new Date("2026-11-30T00:00:00.001Z"),
+    });
+
+    expect(outcome).toMatchObject({ status: "backed_up" });
+    expect(await listBackups(install.backupDir)).toHaveLength(2);
+  });
+
+  it("backs up again when the next build is installed", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.1", sourceCommit: SHA.replace("0", "f") }),
+    );
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({
+      status: "backed_up",
+      build: `1.0.1-${SHA.replace("0", "f")}`,
+      previousBuild: `1.0.0-${SHA}`,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(2);
+  });
+
+  it("backs up again when an older build is reinstalled after a newer one ran", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const writeManifest = (version: string, commit: string) =>
+      fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version, sourceCommit: commit }),
+      );
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await writeManifest("1.0.1", SHA.replace("0", "f"));
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    await writeManifest("1.0.0", SHA);
+
+    // The first 1.0.0 backup predates everything 1.0.1 wrote, so it can't stand in for this start.
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", previousBuild: `1.0.1-${SHA.replace("0", "f")}` });
+    expect(await listBackups(install.backupDir)).toHaveLength(3);
+  });
+
+  it("does not reuse a backup older than the last clean start of the same build", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const writeManifest = (version: string) =>
+      fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA }),
+      );
+    // Fixed times after today, so a start recorded at the wall clock would sort before them.
+    const at = (hour: number) => new Date(Date.UTC(2030, 0, 1, hour));
+    await recordStartedBuild(
+      install.config,
+      await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(0) }),
+      at(0),
+    );
+    // 1.0.1 backs up 1.0.0's data, then fails to start before changing the database.
+    await writeManifest("1.0.1");
+    await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(1) });
+    // 1.0.0 is put back, starts cleanly and writes more data.
+    await writeManifest("1.0.0");
+    const restarted = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(2) });
+    expect(restarted).toMatchObject({ status: "same_build" });
+    await recordStartedBuild(install.config, restarted, at(2));
+    await writeManifest("1.0.1");
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.1-${SHA}` });
+  });
+
+  it("explains a started-build record that cannot be written", async () => {
+    const install = await createInstall();
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    // A folder where the record file belongs makes the write fail.
+    await fs.mkdir(path.join(install.rootDir, "data", "last-started-build.json"));
+
+    const attempt = recordStartedBuild(install.config, outcome);
+
+    await expect(attempt).rejects.toBeInstanceOf(StartedBuildRecordError);
+    const error = await attempt.catch((caught: unknown) => caught);
+    expect(readOperatorSummary(error)).toMatch(/could not save a file in its data folder/u);
+  });
+
+  it("skips a fresh install that has no database yet", async () => {
+    const install = await createInstall({ withDatabase: false });
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "fresh_install",
+    });
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("does nothing outside a packaged install", async () => {
+    const install = await createInstall();
+    const sourceCheckout = await makeTempDir("gc-pre-upgrade-source-");
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: sourceCheckout })).toEqual({ status: "not_packaged" });
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("backs up a build whose release manifest lists its whole payload", async () => {
+    const install = await createInstall();
+    // A real manifest lists every payload file, so it runs to megabytes (0.9.11's is about 4 MiB).
+    const files = Array.from({ length: 20_000 }, (_, index) => ({
+      path: `app/node_modules/package-${index}/index.js`,
+      sha256: SHA,
+    }));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.0", sourceCommit: SHA, payload: { files } }),
+    );
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "backed_up",
+      build: `1.0.0-${SHA}`,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("stops before the database changes when the release manifest cannot be read", async () => {
+    const install = await createInstall();
+    await fs.writeFile(path.join(install.appDir, "release-manifest.json"), '{"version": "1.0.0", "sourceCommit": ');
+
+    const attempt = backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    await expect(attempt).rejects.toBeInstanceOf(ReleaseManifestError);
+    await expect(attempt).rejects.toThrow(/could not read its release manifest/u);
+    await expect(attempt).rejects.toThrow(/GOATCITADEL_PRE_UPGRADE_BACKUP=off/u);
+    const error = await attempt.catch((caught: unknown) => caught);
+    expect(readOperatorSummary(error)).toBe(
+      "GoatCitadel's installed files look damaged, so it stopped before changing anything. Reinstall GoatCitadel, then start it again. Open Logs for details.",
+    );
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("can still be switched off when the release manifest cannot be read", async () => {
+    const install = await createInstall();
+    await fs.writeFile(path.join(install.appDir, "release-manifest.json"), "not json\n");
+    vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toEqual({
+      status: "disabled",
+      build: "unknown",
+    });
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("backs up and verifies a database too large to read in one piece", async () => {
+    const install = await createInstall();
+    const readWhole = fs.readFile.bind(fs);
+    // Node refuses to read a file over 2 GiB whole; stand in for one with the payload's database copy.
+    vi.spyOn(fs, "readFile").mockImplementation((async (file: Parameters<typeof fs.readFile>[0], options?: never) => {
+      if (String(file).replaceAll("\\", "/").endsWith("/payload/data/index.db")) {
+        throw Object.assign(new RangeError("File size is greater than 2 GiB"), { code: "ERR_FS_FILE_TOO_LARGE" });
+      }
+      return await readWhole(file, options);
+    }) as typeof fs.readFile);
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "backed_up",
+    });
+    const [backup] = await listBackups(install.backupDir);
+    expect(await verifyBackupOffline({ filePath: path.join(install.backupDir, backup!) })).toMatchObject({
+      verified: true,
+      contractVerified: true,
+    });
+  });
+
+  it("can be switched off", async () => {
+    const install = await createInstall();
+    vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "disabled",
+    });
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("stops before the database changes when the backup cannot be written", async () => {
+    const install = await createInstall();
+    const blocked = path.join(install.backupDir, "not-a-folder");
+    await fs.writeFile(blocked, "a file where the backup folder should be\n");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", blocked);
+
+    const attempt = backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    await expect(attempt).rejects.toBeInstanceOf(PreUpgradeBackupError);
+    await expect(attempt).rejects.toThrow(/could not back up your data before starting 1\.0\.0-0123456789ab/u);
+    await expect(attempt).rejects.toThrow(/GOATCITADEL_PRE_UPGRADE_BACKUP=off/u);
+    const error = await attempt.catch((caught: unknown) => caught);
+    expect(readOperatorSummary(error)).toBe(
+      "GoatCitadel could not back up your data before upgrading, so it stopped before changing anything. Free some disk space and press Retry. Open Logs for details.",
+    );
+  });
+
+  it("backs up a Postgres install, which has no database file to look for", async () => {
+    const install = await createInstall({ withDatabase: false });
+    const createBackup = vi.fn(async (name: string) => ({
+      outputPath: path.join(install.backupDir, `${name}.backup`),
+    }));
+
+    const outcome = await backupBeforeUpgrade(createConfig(install.rootDir, "postgres"), {
+      appDir: install.appDir,
+      createBackup,
+    });
+
+    expect(outcome).toMatchObject({ status: "backed_up" });
+    expect(createBackup).toHaveBeenCalledWith(expect.stringMatching(/^pre-upgrade-1\.0\.0-0123456789ab-/u));
+  });
+
+  it(`keeps only its own newest ${PRE_UPGRADE_BACKUP_KEEP} upgrade backups and leaves other backups alone`, async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    // Another install's upgrade backups and an ordinary backup share the folder.
+    for (const name of ["pre-upgrade-0.9.1-a", "nightly"]) {
+      const dir = path.join(install.backupDir, `${name}.backup`);
+      await fs.mkdir(dir);
+      await fs.utimes(dir, new Date("2026-01-01"), new Date("2026-01-01"));
+    }
+    for (const version of ["1.0.0", "1.0.1", "1.0.2", "1.0.3"]) {
+      await fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA }),
+      );
+      await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    }
+
+    const remaining = await listBackups(install.backupDir);
+    const own = remaining.filter((name) => name.startsWith("pre-upgrade-1.0."));
+    expect(own).toHaveLength(PRE_UPGRADE_BACKUP_KEEP);
+    expect(own.some((name) => name.startsWith("pre-upgrade-1.0.0-"))).toBe(false);
+    expect(remaining).toContain("pre-upgrade-0.9.1-a.backup");
+    expect(remaining).toContain("nightly.backup");
+  });
+});

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -26,6 +26,7 @@ import {
 import type { GatewayRuntimeConfig } from "../config.js";
 import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
 import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
+import { digestBackupFile } from "./backup-file-digest.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
 import { resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
@@ -828,13 +829,9 @@ async function collectBackupFileRecords(payloadDir: string): Promise<BackupManif
       if (!entry.isFile()) {
         continue;
       }
-      const bytes = await fs.readFile(fullPath);
+      const { sizeBytes, sha256 } = await digestBackupFile(fullPath);
       const relativePath = path.relative(payloadDir, fullPath).replaceAll("\\", "/");
-      files.push({
-        path: relativePath,
-        sizeBytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-      });
+      files.push({ path: relativePath, sizeBytes, sha256 });
     }
   };
   await walk(payloadDir);

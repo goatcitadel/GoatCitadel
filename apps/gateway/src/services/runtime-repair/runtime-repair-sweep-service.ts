@@ -41,7 +41,7 @@ export const RUNTIME_REPAIR_READ_LIMITS = {
   pendingApprovals: 200,
   expiredPendingApprovals: 100,
   deadLetters: 200,
-  recentRuns: 200,
+  crashLoopedRuns: 200,
   auditRebuild: 1_000,
   recentlyCleared: 50,
 } as const;
@@ -59,7 +59,7 @@ export interface RuntimeRepairReadPort {
   listExpiredPendingApprovals(nowIso: string, limit: number): Promise<ApprovalRequest[]>;
   /** Each dead letter carries which Inbox lists its run, when that could be read (see the composition read port). */
   listDeadLetters(limit: number): Promise<RuntimeRepairDeadLetter[]>;
-  listRecentRuns(limit: number): Promise<DurableRunRecord[]>;
+  listCrashLoopedRuns(limit: number): Promise<DurableRunRecord[]>;
 }
 
 export interface RuntimeRepairAuditPort {
@@ -92,7 +92,7 @@ const DETECTORS_BY_SOURCE: Record<SourceKey, RuntimeRepairDetectorId[]> = {
   pendingApprovals: ["approval.no-inbox"],
   expiredPendingApprovals: ["approval.expiry-lagging"],
   deadLetters: ["durable.dead-letter"],
-  recentRuns: ["durable.reclaim-exhausted"],
+  crashLoopedRuns: ["durable.reclaim-exhausted"],
 };
 
 interface SourceResult<T> {
@@ -294,7 +294,7 @@ export class RuntimeRepairSweepService {
   ): Promise<{ [Key in SourceKey]: SourceResult<RuntimeRepairObservation[Key]> }> {
     const limits = RUNTIME_REPAIR_READ_LIMITS;
     const { reads } = this.options;
-    const [approvalWaits, pendingApprovals, expiredPendingApprovals, deadLetters, recentRuns] = await Promise.all([
+    const [approvalWaits, pendingApprovals, expiredPendingApprovals, deadLetters, crashLoopedRuns] = await Promise.all([
       this.readSource(() => this.readApprovalWaits(), []),
       this.readSource(async () => {
         const items = await reads.listPendingApprovals(limits.pendingApprovals);
@@ -309,11 +309,11 @@ export class RuntimeRepairSweepService {
         return { value: items, truncated: items.length >= limits.deadLetters };
       }, []),
       this.readSource(async () => {
-        const items = await reads.listRecentRuns(limits.recentRuns);
-        return { value: items, truncated: items.length >= limits.recentRuns };
+        const items = await reads.listCrashLoopedRuns(limits.crashLoopedRuns);
+        return { value: items, truncated: items.length >= limits.crashLoopedRuns };
       }, []),
     ]);
-    return { approvalWaits, pendingApprovals, expiredPendingApprovals, deadLetters, recentRuns };
+    return { approvalWaits, pendingApprovals, expiredPendingApprovals, deadLetters, crashLoopedRuns };
   }
 
   private async readSource<T>(

@@ -54,6 +54,7 @@ export class DurableRunRepository {
   private readonly getRunsByIdsStmtCache = new Map<number, ReturnType<DatabaseClient["prepare"]>>();
   private readonly updateRunStmt;
   private readonly listRunsStmt;
+  private readonly listFailedRunsByErrorPatternStmt;
   private readonly listRunIdsByStatusStmt;
   private readonly listUnstartedOrchestrationRunIdsStmt;
   private readonly listWaitingOrchestrationRunIdsStmt;
@@ -71,6 +72,7 @@ export class DurableRunRepository {
   private readonly listRetriesStmt;
   private readonly upsertDeadLetterStmt;
   private readonly listDeadLettersStmt;
+  private readonly listUnresolvedDeadLettersStmt;
   private readonly getDeadLetterByRunStmt;
   private readonly getDeadLetterByIdStmt;
   private readonly resolveDeadLetterStmt;
@@ -314,6 +316,13 @@ export class DurableRunRepository {
       ORDER BY created_at DESC
       LIMIT ?
     `);
+    // SQLite's LIKE ignores ASCII case, so SQLite compares the prefix exactly; Postgres LIKE is exact.
+    this.listFailedRunsByErrorPatternStmt = db.prepare(`
+      SELECT * FROM durable_runs
+      WHERE status = 'failed' AND ${db.dialect === "postgres" ? "last_error LIKE ?" : "instr(last_error, ?) = 1"}
+      ORDER BY created_at DESC
+      LIMIT ?
+    `);
     this.listRunIdsByStatusStmt = db.prepare(`
       SELECT run_id
       FROM durable_runs
@@ -488,6 +497,12 @@ export class DurableRunRepository {
       ORDER BY created_at DESC
       LIMIT ?
     `);
+    this.listUnresolvedDeadLettersStmt = db.prepare(`
+      SELECT * FROM durable_dead_letters
+      WHERE resolved_at IS NULL
+      ORDER BY created_at DESC
+      LIMIT ?
+    `);
     this.getDeadLetterByRunStmt = db.prepare(`
       SELECT * FROM durable_dead_letters
       WHERE run_id = ?
@@ -612,7 +627,9 @@ export class DurableRunRepository {
     }
     const run = this.getRunForUpdate(input.runId);
     if (run.status !== "waiting" || run.version !== input.expectedRunVersion) return undefined;
-    const raw = this.db.prepare(`
+    const raw = this.db
+      .prepare(
+        `
       SELECT * FROM durable_checkpoints
       WHERE run_id = @runId AND checkpoint_id = @checkpointId AND checkpoint_kind = 'run_waiting'
         AND checkpoint_id = (
@@ -621,7 +638,9 @@ export class DurableRunRepository {
           ORDER BY created_at DESC, checkpoint_id DESC LIMIT 1
         )
       ${this.db.dialect === "postgres" ? "FOR UPDATE" : ""}
-    `).get({ runId: input.runId, checkpointId: input.checkpointId });
+    `,
+      )
+      .get({ runId: input.runId, checkpointId: input.checkpointId });
     if (!raw) return undefined;
     const row = toDurableCheckpointRows([raw])[0];
     if (!row) throw new ValidationError({ message: "Waiting checkpoint has malformed stored authority." });
@@ -901,6 +920,17 @@ export class DurableRunRepository {
     return rows.map((row) => this.mapRunRow(row));
   }
 
+  /** Failed runs whose last error starts with `prefix`, newest first. The prefix is matched literally. */
+  public listFailedRunsByErrorPrefix(prefix: string, limit = 25): DurableRunRecord[] {
+    if (!prefix || /[%_\\]/.test(prefix)) {
+      throw new ValidationError({ code: "FIELD_INVALID", field: "prefix" });
+    }
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const pattern = this.db.dialect === "postgres" ? `${prefix}%` : prefix;
+    const rows = toDurableRunRows(this.listFailedRunsByErrorPatternStmt.all(pattern, safeLimit));
+    return rows.map((row) => this.mapRunRow(row));
+  }
+
   public listRunHistory(query: DurableRunHistoryQuery): DurableRunHistoryPage {
     const { rows, nextCursor } = listDurableRunHistoryRows(this.db, query);
     return { items: rows.map((row) => this.mapRunRow(row)), ...(nextCursor ? { nextCursor } : {}) };
@@ -1169,8 +1199,20 @@ export class DurableRunRepository {
   }
 
   public listDeadLetters(limit = 100): DurableDeadLetterRecord[] {
+    return this.mapDeadLetterRows(this.listDeadLettersStmt, limit);
+  }
+
+  /** Stopped runs still waiting for a decision, newest first. Resolved rows never crowd older open ones out. */
+  public listUnresolvedDeadLetters(limit = 100): DurableDeadLetterRecord[] {
+    return this.mapDeadLetterRows(this.listUnresolvedDeadLettersStmt, limit);
+  }
+
+  private mapDeadLetterRows(
+    statement: { all(...params: unknown[]): unknown[] },
+    limit: number,
+  ): DurableDeadLetterRecord[] {
     const safeLimit = Math.max(1, Math.min(1_000, Math.floor(limit)));
-    const rows = toDurableDeadLetterRows(this.listDeadLettersStmt.all(safeLimit));
+    const rows = toDurableDeadLetterRows(statement.all(safeLimit));
     return rows.map((row) => ({
       deadLetterId: row.dead_letter_id,
       runId: row.run_id,

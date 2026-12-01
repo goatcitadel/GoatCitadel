@@ -1103,7 +1103,7 @@ function canonicalDeletionReplayResult(sessionId: string): DeleteChatSessionData
   return { sessionId, deleted: true, cleanupRelPaths: [], attachments: [] };
 }
 
-export { createDatabase, createSqliteSchemaBlueprint, ensureParentDir } from "./sqlite.js";
+export { createDatabase, createSqliteSchemaBlueprint, ensureParentDir, snapshotSqliteDatabaseFile } from "./sqlite.js";
 export type {
   SqliteOptions,
   SqliteSchemaBlueprint,
