@@ -11,6 +11,7 @@ import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose }
 const startup = vi.hoisted(() => ({
   create: vi.fn(),
   stop: vi.fn(),
+  ensurePostgres: vi.fn(),
   backup: vi.fn(async () => ({ status: "not_packaged" })),
   record: vi.fn(async () => undefined),
   order: [] as string[],
@@ -18,7 +19,7 @@ const startup = vi.hoisted(() => ({
 vi.mock("../config-files.js", () => ({ repoHasConfigMarker: () => true }));
 vi.mock("../config.js", () => ({ loadGatewayConfig: async () => ({}) }));
 vi.mock("../bundled-postgres-runtime.js", () => ({
-  ensureBundledPostgresRuntime: async () => ({ stop: startup.stop }),
+  ensureBundledPostgresRuntime: () => startup.ensurePostgres(),
   startInstalledNativePostgresRecovery: () => undefined,
 }));
 vi.mock("../services/gateway-runtime-factory.js", () => ({ createGatewayRuntime: startup.create }));
@@ -33,6 +34,7 @@ let rootDir = "";
 beforeEach(async () => {
   rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "gc-storage-plugin-"));
   process.env.GOATCITADEL_ROOT_DIR = rootDir;
+  startup.ensurePostgres.mockReset().mockImplementation(async () => ({ stop: startup.stop }));
 });
 afterEach(async () => {
   delete process.env.GOATCITADEL_ROOT_DIR;
@@ -254,13 +256,71 @@ describe("Gateway storage startup upgrade backup", () => {
       app.register(gatewayPlugin);
       await expect(app.ready()).rejects.toThrow();
       await app.close().catch(() => undefined);
+      // The backup still reads the data, so a restore stays out until it stops.
+      expect(await listLockMarkers()).toHaveLength(1);
 
       finishBackup(lateOutcome);
-      await new Promise((resolve) => setImmediate(resolve));
-      await new Promise((resolve) => setImmediate(resolve));
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
 
       expect(startup.create).not.toHaveBeenCalled();
       expect(startup.record).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps its marker while a late upgrade backup fails, then lets go", async () => {
+    const app = Fastify({ pluginTimeout: 50 });
+    let failBackup: (error: Error) => void = () => undefined;
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockImplementation(
+      () =>
+        new Promise<{ status: string }>((_resolve, reject) => {
+          failBackup = reject;
+        }),
+    );
+    startup.create.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toThrow();
+      await app.close().catch(() => undefined);
+      expect(await listLockMarkers()).toHaveLength(1);
+
+      failBackup(new Error("disk full"));
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+      expect(startup.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("stops bundled PostgreSQL that finished starting after startup gave up, then lets go", async () => {
+    const app = Fastify({ pluginTimeout: 50 });
+    let finishPostgres: (runtime: { stop: typeof startup.stop }) => void = () => undefined;
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.ensurePostgres.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishPostgres = resolve;
+        }),
+    );
+    startup.backup.mockReset();
+    startup.create.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toThrow();
+      await app.close().catch(() => undefined);
+      expect(await listLockMarkers()).toHaveLength(1);
+      expect(startup.stop).not.toHaveBeenCalled();
+
+      finishPostgres({ stop: startup.stop });
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+
+      expect(startup.stop).toHaveBeenCalledTimes(1);
+      expect(startup.backup).not.toHaveBeenCalled();
+      expect(startup.create).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }

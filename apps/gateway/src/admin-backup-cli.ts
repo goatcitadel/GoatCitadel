@@ -19,7 +19,14 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
     // The lock keeps a Gateway from starting until the restored database is in place, and refuses
     // while a Gateway is using this data. The address check also finds a Gateway that left no
     // marker, such as one from an older build.
-    const lock = await acquireRestoreLock(rootDir);
+    const lock = await acquireRestoreLock(rootDir, {
+      onRefreshError: (error) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        process.stderr.write(
+          `Could not refresh this restore's lock marker (${reason}). The restore checks the lock again before it changes any data.\n`,
+        );
+      },
+    });
     try {
       await assertGatewayStopped();
       const restored = await restoreBackupOffline({

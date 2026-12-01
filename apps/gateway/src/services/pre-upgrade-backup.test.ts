@@ -50,6 +50,8 @@ async function createInstall(options: { withDatabase?: boolean; version?: string
   }
   const backupDir = await makeTempDir("gc-pre-upgrade-backups-");
   vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+  // A developer's own opt-out must not switch the backup off for every test; one test sets it.
+  vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "");
   return { appDir, rootDir, backupDir, config: createConfig(rootDir) };
 }
 

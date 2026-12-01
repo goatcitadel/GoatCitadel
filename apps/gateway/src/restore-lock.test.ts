@@ -30,19 +30,32 @@ async function listMarkers(rootDir: string): Promise<string[]> {
   return (await fs.readdir(path.join(rootDir, RESTORE_LOCK_DIRECTORY)).catch(() => [] as string[])).sort();
 }
 
+/** The process id namespace a marker from this test process records, if any (Linux only). */
+const ownPidNamespace =
+  process.platform === "linux" ? await fs.readlink("/proc/self/ns/pid").catch(() => undefined) : undefined;
+
 /** Writes a marker as another process would have left it. */
 async function writeMarker(
   rootDir: string,
   holder: "restore" | "gateway",
   pid: number,
   hostname = os.hostname(),
+  fields: { startedAt?: string; pidNamespace?: string | null } = {},
 ): Promise<string> {
   const lockDir = path.join(rootDir, RESTORE_LOCK_DIRECTORY);
   await fs.mkdir(lockDir, { recursive: true });
   const markerPath = path.join(lockDir, `${holder}-${pid}-0badc0de.lock`);
+  // Like this process wrote it, unless the test says otherwise; null leaves the namespace out.
+  const pidNamespace = fields.pidNamespace === undefined ? ownPidNamespace : (fields.pidNamespace ?? undefined);
   await fs.writeFile(
     markerPath,
-    `${JSON.stringify({ holder, pid, hostname, startedAt: "2026-11-30T12:00:00.000Z" })}\n`,
+    `${JSON.stringify({
+      holder,
+      pid,
+      hostname,
+      startedAt: fields.startedAt ?? "2026-11-30T12:00:00.000Z",
+      ...(pidNamespace ? { pidNamespace } : {}),
+    })}\n`,
   );
   return markerPath;
 }
@@ -77,6 +90,7 @@ describe("restore lock", () => {
         pid: process.pid,
         hostname: os.hostname(),
         startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u),
+        ...(ownPidNamespace ? { pidNamespace: ownPidNamespace } : {}),
       });
     } finally {
       await lock.release();
@@ -193,8 +207,10 @@ describe("restore lock", () => {
 
   it("clears a lock written before this process started under the same process id", async () => {
     const rootDir = await makeRoot();
-    // Written 2026-11-30T12:00Z, before this test process started.
-    const reused = await writeMarker(rootDir, "gateway", process.pid);
+    const beforeThisProcess = new Date(Date.now() - process.uptime() * 1000 - 60_000).toISOString();
+    const reused = await writeMarker(rootDir, "gateway", process.pid, os.hostname(), {
+      startedAt: beforeThisProcess,
+    });
 
     const lock = await acquireRestoreLock(rootDir);
     await lock.release();
@@ -219,6 +235,108 @@ describe("restore lock", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("judges a marker from another process id namespace by its refresh, even under this hostname", async () => {
+    const rootDir = await makeRoot();
+    // Another container sharing this hostname: its process ids mean nothing here.
+    const otherContainer = await writeMarker(rootDir, "restore", DEAD_PID, os.hostname(), {
+      pidNamespace: "pid:[1]",
+    });
+
+    await expect(claimGatewayRun(rootDir, onlyDeadPidIsGone)).rejects.toThrow(
+      `If no restore is running, start it again in five minutes or delete ${otherContainer} first.`,
+    );
+    await expect(fs.stat(otherContainer)).resolves.toBeTruthy();
+
+    const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+    await fs.utimes(otherContainer, longAgo, longAgo);
+    const start = await claimGatewayRun(rootDir, onlyDeadPidIsGone);
+    await start.release();
+    await expect(fs.stat(otherContainer)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("reports a failing refresh once until a refresh succeeds again, and not after release", async () => {
+    const rootDir = await makeRoot();
+    const onRefreshError = vi.fn();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const lock = await acquireRestoreLock(rootDir, { onRefreshError });
+      const marker = await fs.readFile(lock.markerPath, "utf8");
+      await fs.rm(lock.markerPath);
+
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await vi.waitFor(() => expect(onRefreshError).toHaveBeenCalledTimes(1));
+      expect((onRefreshError.mock.calls[0]![0] as NodeJS.ErrnoException).code).toBe("ENOENT");
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onRefreshError).toHaveBeenCalledTimes(1);
+
+      // A refresh that succeeds ends the run of failures, so the next failure is reported again.
+      await fs.writeFile(lock.markerPath, marker);
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await vi.waitFor(async () => {
+        expect(Date.now() - (await fs.stat(lock.markerPath)).mtimeMs).toBeLessThan(MARKER_REFRESH_MS);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await fs.rm(lock.markerPath);
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await vi.waitFor(() => expect(onRefreshError).toHaveBeenCalledTimes(2));
+
+      await lock.release();
+      vi.advanceTimersByTime(MARKER_REFRESH_MS * 2);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onRefreshError).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps refreshing when the refresh report itself fails", async () => {
+    const rootDir = await makeRoot();
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const lock = await acquireRestoreLock(rootDir, {
+        onRefreshError: () => {
+          throw new Error("logger is gone");
+        },
+      });
+      const marker = await fs.readFile(lock.markerPath, "utf8");
+      await fs.rm(lock.markerPath);
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await vi.waitFor(() =>
+        expect(emitWarning).toHaveBeenCalledWith("Could not report a failed restore lock refresh: logger is gone"),
+      );
+
+      await fs.writeFile(lock.markerPath, marker);
+      const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+      await fs.utimes(lock.markerPath, longAgo, longAgo);
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      await vi.waitFor(async () => {
+        expect(Date.now() - (await fs.stat(lock.markerPath)).mtimeMs).toBeLessThan(MARKER_REFRESH_MS);
+      });
+      await lock.release();
+    } finally {
+      vi.useRealTimers();
+      emitWarning.mockRestore();
+    }
+  });
+
+  it("tries a failed release again on the next call", async () => {
+    const rootDir = await makeRoot();
+    const lock = await acquireRestoreLock(rootDir);
+    // A folder in the marker's place makes the removal fail.
+    await fs.rm(lock.markerPath);
+    await fs.mkdir(lock.markerPath);
+    await fs.writeFile(path.join(lock.markerPath, "held"), "");
+
+    await expect(lock.release()).rejects.toBeTruthy();
+    await fs.rm(lock.markerPath, { recursive: true });
+    await fs.writeFile(lock.markerPath, "");
+
+    await lock.release();
+    await expect(fs.stat(lock.markerPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("confirm refreshes a restore's marker while nothing else claims the data", async () => {

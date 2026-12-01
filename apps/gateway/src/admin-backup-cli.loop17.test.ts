@@ -123,7 +123,9 @@ describe("admin backup CLI", () => {
 
     await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
 
-    expect(mocks.acquireRestoreLock).toHaveBeenCalledWith(path.resolve("C:/goat/root"));
+    expect(mocks.acquireRestoreLock).toHaveBeenCalledWith(path.resolve("C:/goat/root"), {
+      onRefreshError: expect.any(Function),
+    });
     // Checking the archive can block long enough to stop the lock's refresh, so the lock is checked
     // again, and upgrade backups stop matching the data, before anything is written.
     expect(mocks.order).toEqual([
@@ -184,6 +186,29 @@ describe("admin backup CLI", () => {
     await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(refusal);
     expect(mocks.probeGatewayAddress).not.toHaveBeenCalled();
     expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+  });
+
+  it("says so on stderr when the restore lock's marker cannot be refreshed", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.restoreBackupOffline.mockResolvedValue({ restored: true });
+    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+    const { onRefreshError } = mocks.acquireRestoreLock.mock.calls[0]![1] as {
+      onRefreshError: (error: unknown) => void;
+    };
+    const stderr: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+    try {
+      onRefreshError(new Error("EPERM: operation not permitted, utime 'restore.lock'"));
+    } finally {
+      stderrSpy.mockRestore();
+    }
+
+    expect(stderr.join("")).toBe(
+      "Could not refresh this restore's lock marker (EPERM: operation not permitted, utime 'restore.lock'). The restore checks the lock again before it changes any data.\n",
+    );
   });
 
   it("reports a restore that finished even when its lock could not be removed", async () => {

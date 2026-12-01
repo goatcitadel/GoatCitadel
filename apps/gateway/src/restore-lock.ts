@@ -13,11 +13,13 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * closes, so the address check alone would let a restore in while a Gateway shuts down. Because
  * each side writes its own marker first and then looks, two that overlap cannot both miss each
  * other; at worst both refuse. A marker whose process has exited, such as one left by a Gateway
- * that was killed, is stale and is ignored and removed. A marker from this computer counts as held
- * while its process runs, even if long synchronous work stopped its refresh. Holders refresh their
- * marker while they run, because a marker from another computer or container can only be judged by
- * that: it is stale once left unrefreshed for five minutes. A restore also checks again just before
- * it changes any data. Gateways never block each other.
+ * that was killed, is stale and is ignored and removed. A marker from this computer (on Linux, also
+ * from this process id namespace) counts as held while its process runs, even if long synchronous
+ * work stopped its refresh. Holders refresh their marker while they run, because a marker from
+ * another computer or container can only be judged by that: it is stale once left unrefreshed for
+ * five minutes. A restore also checks again just before it changes any data. Gateways never block
+ * each other. Only builds that write markers take part, so every Gateway using a runtime root must
+ * still be stopped before a restore.
  */
 export const RESTORE_LOCK_DIRECTORY = ".goatcitadel-restore-lock";
 
@@ -36,6 +38,11 @@ const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 export interface RestoreLockOptions {
   /** Defaults to {@link isProcessAlive}. */
   isProcessAlive?: (pid: number) => boolean;
+  /**
+   * Told when refreshing the marker starts failing, once until a refresh succeeds again. Checked
+   * from another computer or container, a marker goes stale five minutes after its last refresh.
+   */
+  onRefreshError?: (error: unknown) => void;
 }
 
 export interface HeldRestoreLock {
@@ -60,6 +67,8 @@ interface LiveMarker {
   markerPath: string;
   hostname?: string;
   startedAt?: string;
+  /** Written by a process whose id can be checked from here. */
+  local?: boolean;
 }
 
 /** The Gateway refused to start because a restore is replacing its data. */
@@ -161,14 +170,21 @@ async function claim(
   const lockDir = path.join(path.resolve(rootDir), RESTORE_LOCK_DIRECTORY);
   const name = `${holder}-${process.pid}-${randomUUID().slice(0, 8)}.lock`;
   const markerPath = path.join(lockDir, name);
+  const pidNamespace = await ownPidNamespace();
   try {
-    await writeMarker(lockDir, markerPath, { holder, pid: process.pid, hostname: os.hostname() });
+    await writeMarker(lockDir, markerPath, {
+      holder,
+      pid: process.pid,
+      hostname: os.hostname(),
+      ...(pidNamespace ? { pidNamespace } : {}),
+    });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not write a restore lock marker in ${lockDir}: ${reason}`, { cause: error });
   }
-  const held = heldMarker(markerPath);
-  const recheck = () => findConflict(lockDir, name, conflictsWith, options.isProcessAlive ?? isProcessAlive);
+  const held = heldMarker(markerPath, options.onRefreshError);
+  const recheck = () =>
+    findConflict(lockDir, name, conflictsWith, options.isProcessAlive ?? isProcessAlive, pidNamespace);
   let conflict: LiveMarker | undefined;
   try {
     conflict = await recheck();
@@ -193,7 +209,7 @@ async function dropMarker(held: HeldRestoreLock): Promise<void> {
 async function writeMarker(
   lockDir: string,
   markerPath: string,
-  record: { holder: MarkerHolder; pid: number; hostname: string },
+  record: { holder: MarkerHolder; pid: number; hostname: string; pidNamespace?: string },
 ): Promise<void> {
   await fs.mkdir(lockDir, { recursive: true });
   const tempPath = `${markerPath}.tmp`;
@@ -230,21 +246,57 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
  * Keeps the marker fresh while it is held. Where the holder's process cannot be checked, a stopped
  * refresh marks a holder that is gone.
  */
-function heldMarker(markerPath: string): HeldRestoreLock {
+function heldMarker(markerPath: string, onRefreshError: ((error: unknown) => void) | undefined): HeldRestoreLock {
+  let stopped = false;
+  let failing = false;
   const refresh = setInterval(() => {
     const now = new Date();
-    // A missed refresh only brings staleness closer; the next one tries again.
-    fs.utimes(markerPath, now, now).catch(() => undefined);
+    // A missed refresh only brings staleness closer, and the next one tries again, so a run of
+    // failures is reported once.
+    fs.utimes(markerPath, now, now).then(
+      () => {
+        failing = false;
+      },
+      (error: unknown) => {
+        if (!failing && !stopped) reportRefreshError(onRefreshError, error);
+        failing = true;
+      },
+    );
   }, MARKER_REFRESH_MS);
   refresh.unref();
+  let released = false;
   let releasing: Promise<void> | undefined;
   return {
     markerPath,
     release: () => {
+      stopped = true;
       clearInterval(refresh);
-      return (releasing ??= fs.rm(markerPath, { force: true }));
+      if (released) return Promise.resolve();
+      // Calls at the same time share one removal. A failed one is forgotten, so the next call tries
+      // again instead of repeating the old failure.
+      releasing ??= fs.rm(markerPath, { force: true }).then(
+        () => {
+          released = true;
+        },
+        (error: unknown) => {
+          releasing = undefined;
+          throw error;
+        },
+      );
+      return releasing;
     },
   };
+}
+
+function reportRefreshError(onRefreshError: ((error: unknown) => void) | undefined, error: unknown): void {
+  try {
+    onRefreshError?.(error);
+  } catch (reportError) {
+    // A report that fails must not become an unhandled rejection that stops the process holding
+    // the lock, so it falls back to a process warning.
+    const reason = reportError instanceof Error ? reportError.message : String(reportError);
+    process.emitWarning(`Could not report a failed restore lock refresh: ${reason}`);
+  }
 }
 
 async function findConflict(
@@ -252,13 +304,17 @@ async function findConflict(
   ownName: string,
   conflictsWith: (other: MarkerHolder) => boolean,
   processAlive: (pid: number) => boolean,
+  pidNamespace: string | undefined,
 ): Promise<LiveMarker | undefined> {
   let conflict: LiveMarker | undefined;
   for (const entry of await fs.readdir(lockDir)) {
     const match = MARKER_NAME_PATTERN.exec(entry);
     if (entry === ownName || !match) continue;
     const markerPath = path.join(lockDir, entry);
-    const marker = await inspectMarker(markerPath, match[1] as MarkerHolder, Number(match[2]), processAlive);
+    const marker = await inspectMarker(markerPath, match[1] as MarkerHolder, Number(match[2]), {
+      processAlive,
+      pidNamespace,
+    });
     if (marker === "stale") {
       // Names are unique to their writer, so this cannot remove a marker written since. One that
       // cannot be removed stays stale and is skipped again next time.
@@ -274,7 +330,7 @@ async function inspectMarker(
   markerPath: string,
   holder: MarkerHolder,
   pid: number,
-  processAlive: (pid: number) => boolean,
+  here: { processAlive: (pid: number) => boolean; pidNamespace: string | undefined },
 ): Promise<LiveMarker | "stale" | "gone"> {
   let raw: string;
   let refreshedAtMs: number;
@@ -294,12 +350,22 @@ async function inspectMarker(
   if (!record || record.pid !== pid || record.holder !== holder) {
     return unrefreshed ? "stale" : { holder, pid, markerPath };
   }
-  const marker: LiveMarker = { holder, pid, markerPath, hostname: record.hostname, startedAt: record.startedAt };
-  if (record.hostname !== os.hostname() || pid <= 0) return unrefreshed ? "stale" : marker;
-  // On this computer the process is checked instead. A holder busy with long synchronous work, such
-  // as a SQLite integrity check, misses its refreshes but still runs, so it keeps the data.
+  // A process id can be checked only on the same computer and, on Linux, in the same process id
+  // namespace: two containers can share a hostname but not their process ids.
+  const local = record.hostname === os.hostname() && record.pidNamespace === here.pidNamespace;
+  const marker: LiveMarker = {
+    holder,
+    pid,
+    markerPath,
+    hostname: record.hostname,
+    startedAt: record.startedAt,
+    local,
+  };
+  if (!local || pid <= 0) return unrefreshed ? "stale" : marker;
+  // Here the process is checked instead. A holder busy with long synchronous work, such as a SQLite
+  // integrity check, misses its refreshes but still runs, so it keeps the data.
   if (pid === process.pid) return wasWrittenBeforeThisProcess(record.startedAt) ? "stale" : marker;
-  return processAlive(pid) ? marker : "stale";
+  return here.processAlive(pid) ? marker : "stale";
 }
 
 /** This process reuses the id of one that wrote the marker before it started. */
@@ -311,7 +377,7 @@ function wasWrittenBeforeThisProcess(startedAt: string | undefined): boolean {
 
 function parseMarkerRecord(
   raw: string,
-): { holder: unknown; pid: unknown; hostname: string; startedAt?: string } | undefined {
+): { holder: unknown; pid: unknown; hostname: string; startedAt?: string; pidNamespace?: string } | undefined {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || typeof parsed.hostname !== "string") return undefined;
@@ -320,18 +386,32 @@ function parseMarkerRecord(
       pid: parsed.pid,
       hostname: parsed.hostname,
       ...(typeof parsed.startedAt === "string" ? { startedAt: parsed.startedAt } : {}),
+      ...(typeof parsed.pidNamespace === "string" ? { pidNamespace: parsed.pidNamespace } : {}),
     };
   } catch {
     return undefined;
   }
 }
 
+let pidNamespaceRead: Promise<string | undefined> | undefined;
+
+/**
+ * This process's process id namespace on Linux, such as `pid:[4026531836]`, so a marker written in
+ * another container that shares this hostname is not judged by process ids that mean nothing here.
+ * Other platforms have none.
+ */
+function ownPidNamespace(): Promise<string | undefined> {
+  pidNamespaceRead ??=
+    process.platform === "linux" ? fs.readlink("/proc/self/ns/pid").catch(() => undefined) : Promise.resolve(undefined);
+  return pidNamespaceRead;
+}
+
 /**
  * What to do about a marker that may have been left behind. Only a marker that can't be checked from
- * here expires on its own; one from this computer lasts while its process runs.
+ * here expires on its own; one whose process can be checked lasts while that process runs.
  */
 function staleMarkerAdvice(marker: LiveMarker, retry: string): string {
-  return marker.hostname === os.hostname()
+  return marker.local
     ? `delete ${marker.markerPath}, then ${retry} again`
     : `${retry} again in five minutes or delete ${marker.markerPath} first`;
 }
