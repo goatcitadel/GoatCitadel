@@ -6,6 +6,7 @@ import type { GatewayRuntimeConfig } from "../config.js";
 import { attachOperatorSummary } from "../startup-errors.js";
 import { BackupRetentionService } from "./backup-retention-service.js";
 import { resolveBackupDirectory } from "./backup-paths.js";
+import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
 
 /**
  * Backs up a packaged install's data before a newly installed build first opens its database.
@@ -24,7 +25,8 @@ export const PRE_UPGRADE_BACKUP_KEEP = 3;
 const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
 const MARKER_FILE = "last-started-build.json";
 const RECORD_FILE = "pre-upgrade-backups.json";
-const MAX_MANIFEST_BYTES = 64 * 1024;
+/** Names the build in the started-build record when its release manifest cannot be read. */
+const UNKNOWN_BUILD = "unknown";
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
 const BACKUP_FOLDER_SUFFIX = ".backup";
 const BUILD_NAME_PART_MAX = 32;
@@ -68,6 +70,27 @@ export interface PreUpgradeBackupOptions {
   createBackup?: (name: string) => Promise<{ outputPath: string }>;
 }
 
+/** The release manifest is there but cannot be used, so the starting build is unknown. */
+export class ReleaseManifestError extends Error {
+  public constructor(manifestPath: string, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `GoatCitadel could not read its release manifest (${manifestPath}), so it cannot tell which build is starting and stopped before changing the database. ` +
+        `${reason} Reinstall GoatCitadel, or set ${DISABLE_ENV}=off to start without an upgrade backup.`,
+      { cause },
+    );
+    this.name = "ReleaseManifestError";
+    attachOperatorSummary(
+      this,
+      "GoatCitadel's installed files look damaged, so it stopped before changing anything. Reinstall GoatCitadel, then start it again. Open Logs for details.",
+    );
+  }
+}
+
+function isBackupSwitchedOff(): boolean {
+  return process.env[DISABLE_ENV]?.trim().toLowerCase() === "off";
+}
+
 export class PreUpgradeBackupError extends Error {
   public constructor(build: string, cause: unknown) {
     const reason = cause instanceof Error ? cause.message : String(cause);
@@ -88,7 +111,15 @@ export async function backupBeforeUpgrade(
   config: GatewayRuntimeConfig,
   options: PreUpgradeBackupOptions = {},
 ): Promise<PreUpgradeBackupOutcome> {
-  const packaged = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
+  let packaged: PackagedBuild | undefined;
+  try {
+    packaged = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
+  } catch (error) {
+    // The operator chose to start without a backup. The started-build record then names no build,
+    // so the next start with a readable manifest backs up and reuses nothing taken before this one.
+    if (isBackupSwitchedOff()) return { status: "disabled", build: UNKNOWN_BUILD };
+    throw error;
+  }
   if (!packaged) return { status: "not_packaged" };
   const build = packaged.id;
   const started = await readStartedBuild(config);
@@ -99,7 +130,7 @@ export async function backupBeforeUpgrade(
   if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
     return { status: "fresh_install", build };
   }
-  if (process.env[DISABLE_ENV]?.trim().toLowerCase() === "off") return { status: "disabled", build };
+  if (isBackupSwitchedOff()) return { status: "disabled", build };
 
   const backupDir = resolveBackupDirectory();
   const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config));
@@ -240,16 +271,26 @@ async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): 
   return await service.createBackup({ name });
 }
 
+/**
+ * Reads the packaged build from its release manifest. Only a missing manifest means a source
+ * checkout; one that is there but unusable throws, because skipping the backup on a damaged
+ * install would let migrations run with nothing to go back to.
+ */
 async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBuild | undefined> {
   if (!appDir?.trim()) return undefined;
-  let manifest: { version?: unknown; sourceCommit?: unknown; source?: { commit?: unknown } };
+  const manifestPath = path.join(path.resolve(appDir), "release-manifest.json");
+  let manifest: { version?: unknown; sourceCommit?: unknown; source?: { commit?: unknown } } | null;
   try {
-    const manifestPath = path.join(path.resolve(appDir), "release-manifest.json");
     const stat = await fs.stat(manifestPath);
-    if (!stat.isFile() || stat.size > MAX_MANIFEST_BYTES) return undefined;
+    if (!stat.isFile()) throw new Error("It is not a file.");
+    if (stat.size > MAX_RELEASE_MANIFEST_BYTES) {
+      throw new Error(`It is ${stat.size} bytes, over the ${MAX_RELEASE_MANIFEST_BYTES}-byte limit.`);
+    }
     manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as typeof manifest;
-  } catch {
-    return undefined;
+    if (!manifest || typeof manifest !== "object") throw new Error("It does not hold a JSON object.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new ReleaseManifestError(manifestPath, error);
   }
   const version = typeof manifest.version === "string" ? manifest.version : "unknown";
   const commit =
