@@ -103,9 +103,13 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     fastify.log.warn(`startup stopped while ${step}; storage was not opened`);
     try {
       await stopBundledPostgres();
-    } finally {
-      await releaseRunClaim();
+    } catch (error) {
+      // PostgreSQL may still be running, so, as after a failed close, the marker stays until this
+      // process exits.
+      fastify.log.error(error, "could not stop bundled PostgreSQL after startup stopped; keeping the restore lock");
+      return;
     }
+    await releaseRunClaim();
   };
   const cleanupFailedStartup = async (error: unknown): Promise<never> => {
     try {

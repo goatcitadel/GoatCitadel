@@ -325,6 +325,41 @@ describe("Gateway storage startup upgrade backup", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("keeps its marker when that late PostgreSQL cannot be stopped, until the process exits", async () => {
+    const app = Fastify({ pluginTimeout: 50 });
+    let finishPostgres: (runtime: { stop: typeof startup.stop }) => void = () => undefined;
+    let stopRefused = false;
+    startup.stop.mockReset().mockImplementation(async () => {
+      stopRefused = true;
+      throw new Error("pg_ctl stop failed");
+    });
+    startup.ensurePostgres.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishPostgres = resolve;
+        }),
+    );
+    startup.backup.mockReset();
+    startup.create.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toThrow();
+      await app.close().catch(() => undefined);
+
+      finishPostgres({ stop: startup.stop });
+      await vi.waitFor(() => expect(stopRefused).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // PostgreSQL may still be running, so a restore stays out.
+      expect(await listLockMarkers()).toHaveLength(1);
+      expect(startup.stop).toHaveBeenCalledTimes(1);
+      expect(startup.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("Gateway storage startup", () => {
