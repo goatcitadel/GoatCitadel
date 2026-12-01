@@ -74,7 +74,7 @@ describe("backupBeforeUpgrade", () => {
 
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
 
-    expect(outcome).toMatchObject({ status: "backed_up", build: "1.0.0-0123456789ab" });
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.0-${SHA}` });
     const [backup] = await listBackups(install.backupDir);
     expect(backup).toMatch(/^pre-upgrade-1\.0\.0-0123456789ab-.+\.backup$/u);
     const verified = await verifyBackupOffline({ filePath: path.join(install.backupDir, backup!) });
@@ -188,11 +188,27 @@ describe("backupBeforeUpgrade", () => {
 
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
 
-    expect(outcome).toMatchObject({ status: "backed_up", build: `${version}-f123456789ab` });
+    expect(outcome).toMatchObject({ status: "backed_up", build: `${version}-${SHA.replace("0", "f")}` });
     const names = await listBackups(install.backupDir);
     expect(names).toHaveLength(2);
     // The shortened folder name still carries the commit.
     expect(names.some((name) => name.includes("-f123456789ab-"))).toBe(true);
+  });
+
+  it("tells two builds of one version apart by their full commit", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    // Same version, and the commits share their first 12 characters.
+    const nextCommit = `${SHA.slice(0, -1)}8`;
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.0", sourceCommit: nextCommit }),
+    );
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.0-${nextCommit}` });
+    expect(await listBackups(install.backupDir)).toHaveLength(2);
   });
 
   it("reuses its backup after a failed start even when the version name is long", async () => {
@@ -243,8 +259,8 @@ describe("backupBeforeUpgrade", () => {
 
     expect(outcome).toMatchObject({
       status: "backed_up",
-      build: "1.0.1-f123456789ab",
-      previousBuild: "1.0.0-0123456789ab",
+      build: `1.0.1-${SHA.replace("0", "f")}`,
+      previousBuild: `1.0.0-${SHA}`,
     });
     expect(await listBackups(install.backupDir)).toHaveLength(2);
   });
@@ -264,7 +280,7 @@ describe("backupBeforeUpgrade", () => {
     // The first 1.0.0 backup predates everything 1.0.1 wrote, so it can't stand in for this start.
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
 
-    expect(outcome).toMatchObject({ status: "backed_up", previousBuild: "1.0.1-f123456789ab" });
+    expect(outcome).toMatchObject({ status: "backed_up", previousBuild: `1.0.1-${SHA.replace("0", "f")}` });
     expect(await listBackups(install.backupDir)).toHaveLength(3);
   });
 
@@ -294,7 +310,7 @@ describe("backupBeforeUpgrade", () => {
 
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
 
-    expect(outcome).toMatchObject({ status: "backed_up", build: "1.0.1-0123456789ab" });
+    expect(outcome).toMatchObject({ status: "backed_up", build: `1.0.1-${SHA}` });
   });
 
   it("skips a fresh install that has no database yet", async () => {

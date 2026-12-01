@@ -31,7 +31,7 @@ const BUILD_NAME_PART_MAX = 32;
 
 /** A packaged build: its full identity, and a short form of it for backup folder names. */
 interface PackagedBuild {
-  /** `<version>-<first 12 characters of the commit>`, as the release manifest gives them, never shortened. */
+  /** `<version>-<commit>`, as the release manifest gives them, never shortened. */
   id: string;
   /** At most 32 characters, ending with the commit. */
   namePart: string;
@@ -191,8 +191,7 @@ async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBu
       : typeof manifest.source?.commit === "string"
         ? manifest.source.commit
         : "unknown";
-  const shortCommit = commit.slice(0, 12);
-  return { id: `${version}-${shortCommit}`, namePart: buildNamePart(version, shortCommit) };
+  return { id: `${version}-${commit}`, namePart: buildNamePart(version, commit.slice(0, 12)) };
 }
 
 async function readStartedBuild(
