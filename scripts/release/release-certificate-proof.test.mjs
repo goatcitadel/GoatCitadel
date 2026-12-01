@@ -575,6 +575,28 @@ fs.copyFileSync = (source, target, ...args) => {
     assert.equal(record.checksumSha256, createHash("sha256").update(packaged).digest("hex"), record.relativePath);
     assert.equal(record.sizeBytes, packaged.length, record.relativePath);
   }
+  const handoffDir = path.join(releaseRoot, "docs");
+  const handoff = fs.readFileSync(path.join(handoffDir, "handoff.md"), "utf8");
+  const primary = `../${metadata.artifacts[0].relativePath}`;
+  for (const relativePath of [
+    primary,
+    `${primary}.sha256`,
+    `${primary}.sig`,
+    `${primary}.pem`,
+    "../provenance/slsa-attestation.json",
+    "../provenance/build-metadata.json",
+    `../${metadata.sbom}`,
+    "CHANGELOG.md",
+    "reproducible-release.md",
+    "supported-platforms.md",
+    "smoke-tests.md",
+    "SECURITY.md",
+    "CODEOWNERS",
+  ]) {
+    assert.ok(handoff.includes(relativePath), relativePath);
+    assert.ok(fs.statSync(path.resolve(handoffDir, relativePath)).isFile(), relativePath);
+  }
+  assert.doesNotMatch(handoff, /\bdocs\//u);
   assert.equal(
     metadata.buildCommands.filter((command) => command.startsWith("cosign sign-blob --yes --output-signature")).length,
     6,
@@ -599,6 +621,30 @@ fs.copyFileSync = (source, target, ...args) => {
   result = runReleasePackageAssembler({ ...fixture, outDir: path.join(fixture.root, "rogue-output") });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /exactly the fixed signed artifact set/i);
+});
+
+test("release package rejects a stale checksum sidecar", (t) => {
+  const fixture = makeReleasePackageFixture(t);
+  const installer = path.join(fixture.artifactsDir, fixedSignedArtifactFixturePaths()[0]);
+  fs.appendFileSync(installer, "installer changed after signing");
+  const result = runReleasePackageAssembler(fixture);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Release checksum mismatch/u);
+  assert.equal(fs.existsSync(path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip")), false);
+});
+
+test("release package refuses a POSIX backslash alias for a signed artifact", { skip: process.platform === "win32" }, (t) => {
+  const fixture = makeReleasePackageFixture(t);
+  const relativePath = fixedSignedArtifactFixturePaths()[0];
+  for (const suffix of ["", ".sha256", ".sig", ".pem"]) {
+    fs.renameSync(
+      path.join(fixture.artifactsDir, `${relativePath}${suffix}`),
+      path.join(fixture.artifactsDir, `${relativePath.replaceAll("/", "\\")}${suffix}`),
+    );
+  }
+  const result = runReleasePackageAssembler(fixture);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Unsafe release artifact path/u);
 });
 
 test("release artifact signing includes package identity, macOS DMGs, and Linux tarballs", () => {
@@ -1255,8 +1301,10 @@ function makeReleasePackageFixture(t) {
   for (const relativePath of fixedSignedArtifactFixturePaths()) {
     const artifactPath = path.join(artifactsDir, ...relativePath.split("/"));
     fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
-    fs.writeFileSync(artifactPath, `artifact:${relativePath}\n`);
-    fs.writeFileSync(`${artifactPath}.sha256`, `${"a".repeat(64)} *${path.basename(artifactPath)}\n`);
+    const bytes = `artifact:${relativePath}\n`;
+    fs.writeFileSync(artifactPath, bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    fs.writeFileSync(`${artifactPath}.sha256`, `${sha256}  ${path.basename(artifactPath)}\n`);
     fs.writeFileSync(`${artifactPath}.sig`, `signature:${relativePath}\n`);
     fs.writeFileSync(`${artifactPath}.pem`, `certificate:${relativePath}\n`);
   }

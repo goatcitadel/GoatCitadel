@@ -188,17 +188,40 @@ async function copyArtifactWithProofs(artifactPath, destinationDir, artifactsRoo
   const targetArtifactPath = path.join(destinationDir, ...artifactRelativePath.split("/"));
   fs.mkdirSync(path.dirname(targetArtifactPath), { recursive: true });
   fs.copyFileSync(artifactPath, targetArtifactPath);
-  fs.copyFileSync(checksumPath, `${targetArtifactPath}.sha256`);
+  const targetChecksumPath = `${targetArtifactPath}.sha256`;
+  fs.copyFileSync(checksumPath, targetChecksumPath);
   fs.copyFileSync(signaturePath, `${targetArtifactPath}.sig`);
   fs.copyFileSync(certificatePath, `${targetArtifactPath}.pem`);
 
   const { sha256, sizeBytes } = await hashFile(targetArtifactPath);
+  verifyPackagedChecksum(targetChecksumPath, basename, sha256);
   return {
     fileName: basename,
     relativePath: `artifact/${artifactRelativePath}`,
     checksumSha256: sha256,
     sizeBytes,
   };
+}
+
+function verifyPackagedChecksum(checksumPath, basename, sha256) {
+  const maxBytes = 1024;
+  const handle = fs.openSync(checksumPath, "r");
+  try {
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const bytesRead = fs.readSync(handle, bytes, offset, bytes.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) throw new Error(`Release checksum file is too large: ${checksumPath}`);
+    const text = bytes.toString("utf8", 0, offset).trim();
+    const match = /^([a-f0-9]{64}) [ *]([^\r\n]+)$/iu.exec(text);
+    if (match?.[2] !== basename) throw new Error(`Invalid release checksum file: ${checksumPath}`);
+    if (match[1].toLowerCase() !== sha256) throw new Error(`Release checksum mismatch: ${checksumPath}`);
+  } finally {
+    fs.closeSync(handle);
+  }
 }
 
 function validateFixedSignedArtifactInventory(artifactFiles, rootDir, version) {
@@ -227,26 +250,27 @@ function fixedSignedArtifactPaths(version) {
 }
 
 function relativeArtifactPath(rootDir, filePath) {
-  const relativePath = path.relative(path.resolve(rootDir), path.resolve(filePath)).replaceAll("\\", "/");
-  const segments = relativePath.split("/");
+  const rawRelativePath = path.relative(path.resolve(rootDir), path.resolve(filePath));
+  const segments = rawRelativePath.split(path.sep);
+  const relativePath = segments.join("/");
   if (
     !relativePath ||
     Buffer.byteLength(relativePath, "utf8") > 240 ||
-    path.isAbsolute(relativePath) ||
+    path.isAbsolute(rawRelativePath) ||
     path.win32.isAbsolute(relativePath) ||
     segments.some(
       (segment) =>
         !segment ||
         segment === "." ||
         segment === ".." ||
-        /[<>:"|?*\u0000-\u001f]/u.test(segment) ||
+        /[\\<>:"|?*\u0000-\u001f]/u.test(segment) ||
         /[. ]$/u.test(segment) ||
         WINDOWS_RESERVED_BASENAME.test(segment),
     )
   ) {
     throw new Error(`Unsafe release artifact path: ${relativePath}`);
   }
-  return segments.join("/");
+  return relativePath;
 }
 
 function isRegularSingleLinkFile(filePath) {
@@ -498,29 +522,29 @@ function listRelativeFiles(rootDir, relativeRoot) {
 }
 
 function renderHandoff(input) {
-  const primaryArtifact = input.artifacts[0];
+  const primaryArtifactPath = `../${input.artifacts[0].relativePath}`;
   return [
     `# Handoff - ${input.tagName}`,
     ``,
     `**Owners:** @goatcitadel/maintainers`,
     `**Release date:** ${new Date().toISOString().slice(0, 10)}`,
-    `**Primary artifact:** ${primaryArtifact.relativePath}`,
-    `**Checksum:** ${primaryArtifact.relativePath}.sha256`,
-    `**Signature:** ${primaryArtifact.relativePath}.sig (certificate: ${primaryArtifact.relativePath}.pem)`,
+    `**Primary artifact:** ${primaryArtifactPath}`,
+    `**Checksum:** ${primaryArtifactPath}.sha256`,
+    `**Signature:** ${primaryArtifactPath}.sig (certificate: ${primaryArtifactPath}.pem)`,
     ``,
     `**CI job:** ${input.buildMetadata.workflow.name} (run ${input.buildMetadata.workflow.runId ?? "local"})`,
     `**Commit/tag:** ${input.tagName} (commit ${input.buildMetadata.commit ?? "local"})`,
-    `**Provenance:** provenance/slsa-attestation.json, provenance/build-metadata.json`,
-    `**SBOM:** SBOM/${path.basename(input.buildMetadata.sbom)}`,
+    `**Provenance:** ../provenance/slsa-attestation.json, ../provenance/build-metadata.json`,
+    `**SBOM:** ../${input.buildMetadata.sbom}`,
     ``,
     `## What changed`,
-    `See docs/CHANGELOG.md and the ${input.tagName} section.`,
+    `See CHANGELOG.md and the ${input.tagName} section.`,
     ``,
     `## Reproduce the build`,
-    `See docs/reproducible-release.md for the pinned toolchain, commands, and verification steps.`,
+    `See reproducible-release.md for the pinned toolchain, commands, and verification steps.`,
     ``,
     `## Supported platforms and smoke tests`,
-    `See docs/supported-platforms.md and docs/smoke-tests.md.`,
+    `See supported-platforms.md and smoke-tests.md.`,
     ``,
     `## Rollback steps`,
     `1. Remove ${input.tagName} from the stable release channel and point operators to the prior tag.`,
@@ -528,18 +552,18 @@ function renderHandoff(input) {
     `3. Post the rollback note in the release thread with the failing artifact name and checksum.`,
     ``,
     `## Security and support`,
-    `- Report issues: see docs/SECURITY.md`,
-    `- CODEOWNERS: docs/CODEOWNERS`,
+    `- Report issues: see SECURITY.md`,
+    `- CODEOWNERS: CODEOWNERS`,
     ``,
     `## Artifact manifest`,
     ...input.artifacts.map(
-      (artifact) => `- ${artifact.relativePath} | sha256=${artifact.checksumSha256} | size=${artifact.sizeBytes} bytes`,
+      (artifact) => `- ../${artifact.relativePath} | sha256=${artifact.checksumSha256} | size=${artifact.sizeBytes} bytes`,
     ),
   ].join("\n");
 }
 
 function relativeToReleaseRoot(targetPath, releaseRootPath) {
-  return path.relative(releaseRootPath, targetPath).replaceAll("\\", "/");
+  return path.relative(releaseRootPath, targetPath).split(path.sep).join("/");
 }
 
 function readCommandVersion(command, commandArgs) {
