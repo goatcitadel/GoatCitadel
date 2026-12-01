@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type {
   BackupManifestContractCoverageRecord,
@@ -11,6 +10,7 @@ import type {
   BackupVerifyIssue,
   BackupVerifyResponse,
 } from "@goatcitadel/contracts";
+import { digestBackupFile } from "../backup-file-digest.js";
 
 export async function verifyBackupAtPath(backupPath: string): Promise<BackupVerifyResponse> {
   const resolvedBackupPath = path.resolve(backupPath);
@@ -121,8 +121,8 @@ export async function verifyMaterializedBackupAtPath(
         continue;
       }
 
-      const bytes = await fs.readFile(fullPath);
-      if (bytes.length !== file.sizeBytes) {
+      const { sizeBytes, sha256 } = await digestBackupFile(fullPath);
+      if (sizeBytes !== file.sizeBytes) {
         issues.push({
           code: "payload_size_mismatch",
           message: `Payload file size does not match manifest for ${normalizedPath}.`,
@@ -130,7 +130,6 @@ export async function verifyMaterializedBackupAtPath(
         });
         continue;
       }
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
       if (sha256 !== file.sha256) {
         issues.push({
           code: "payload_sha256_mismatch",

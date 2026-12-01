@@ -9,6 +9,7 @@ import { verifyBackupOffline } from "./backup-retention-service.js";
 import {
   PRE_UPGRADE_BACKUP_KEEP,
   PreUpgradeBackupError,
+  ReleaseManifestError,
   StartedBuildRecordError,
   backupBeforeUpgrade,
   recordStartedBuild,
@@ -19,6 +20,7 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await Promise.all(tempRoots.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
@@ -342,6 +344,74 @@ describe("backupBeforeUpgrade", () => {
 
     expect(await backupBeforeUpgrade(install.config, { appDir: sourceCheckout })).toEqual({ status: "not_packaged" });
     expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("backs up a build whose release manifest lists its whole payload", async () => {
+    const install = await createInstall();
+    // A real manifest lists every payload file, so it runs to megabytes (0.9.11's is about 4 MiB).
+    const files = Array.from({ length: 20_000 }, (_, index) => ({
+      path: `app/node_modules/package-${index}/index.js`,
+      sha256: SHA,
+    }));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ schemaVersion: 2, version: "1.0.0", sourceCommit: SHA, payload: { files } }),
+    );
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "backed_up",
+      build: `1.0.0-${SHA}`,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("stops before the database changes when the release manifest cannot be read", async () => {
+    const install = await createInstall();
+    await fs.writeFile(path.join(install.appDir, "release-manifest.json"), '{"version": "1.0.0", "sourceCommit": ');
+
+    const attempt = backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    await expect(attempt).rejects.toBeInstanceOf(ReleaseManifestError);
+    await expect(attempt).rejects.toThrow(/could not read its release manifest/u);
+    await expect(attempt).rejects.toThrow(/GOATCITADEL_PRE_UPGRADE_BACKUP=off/u);
+    const error = await attempt.catch((caught: unknown) => caught);
+    expect(readOperatorSummary(error)).toBe(
+      "GoatCitadel's installed files look damaged, so it stopped before changing anything. Reinstall GoatCitadel, then start it again. Open Logs for details.",
+    );
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("can still be switched off when the release manifest cannot be read", async () => {
+    const install = await createInstall();
+    await fs.writeFile(path.join(install.appDir, "release-manifest.json"), "not json\n");
+    vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toEqual({
+      status: "disabled",
+      build: "unknown",
+    });
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("backs up and verifies a database too large to read in one piece", async () => {
+    const install = await createInstall();
+    const readWhole = fs.readFile.bind(fs);
+    // Node refuses to read a file over 2 GiB whole; stand in for one with the payload's database copy.
+    vi.spyOn(fs, "readFile").mockImplementation((async (file: Parameters<typeof fs.readFile>[0], options?: never) => {
+      if (String(file).replaceAll("\\", "/").endsWith("/payload/data/index.db")) {
+        throw Object.assign(new RangeError("File size is greater than 2 GiB"), { code: "ERR_FS_FILE_TOO_LARGE" });
+      }
+      return await readWhole(file, options);
+    }) as typeof fs.readFile);
+
+    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
+      status: "backed_up",
+    });
+    const [backup] = await listBackups(install.backupDir);
+    expect(await verifyBackupOffline({ filePath: path.join(install.backupDir, backup!) })).toMatchObject({
+      verified: true,
+      contractVerified: true,
+    });
   });
 
   it("can be switched off", async () => {
