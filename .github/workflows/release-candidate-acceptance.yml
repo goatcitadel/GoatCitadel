@@ -1,0 +1,87 @@
+name: Release Candidate Acceptance
+
+# Records release-candidate acceptance for one commit before a 1.0-or-later tag is
+# pushed. Dispatch it on a branch whose head is the candidate commit. The tag run
+# re-derives this record from the same runs and refuses to publish without it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Candidate version without the leading v, for example 1.0.0"
+        required: true
+        type: string
+      candidate_run:
+        description: "Successful unsigned release-installers.yml run on this commit (allow_unsigned=true, beta_upgrade=true)"
+        required: true
+        type: string
+      live_run:
+        description: "Successful installed live acceptance run of that candidate on this commit"
+        required: true
+        type: string
+      links:
+        description: 'Optional extra evidence as JSON, for example {"unattendedBetaUpgrade.windows-arm64":["https://github.com/..."]}'
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: release-candidate-acceptance-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  id-token: none
+
+jobs:
+  record:
+    name: Record release-candidate acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: ${{ github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/heads/') }}
+    env:
+      CANDIDATE_VERSION: ${{ inputs.version }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      LIVE_RUN: ${{ inputs.live_run }}
+      EVIDENCE_LINKS: ${{ inputs.links }}
+    steps:
+      - name: Checkout the candidate commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the candidate and live evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/release-acceptance-cli.mjs download-evidence \
+            --repository "$GITHUB_REPOSITORY" \
+            --candidate-run "$CANDIDATE_RUN" \
+            --live-run "$LIVE_RUN" \
+            --dir "$RUNNER_TEMP/acceptance-evidence"
+
+      - name: Build and check the acceptance record
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LINK_ARGS=()
+          if [ -n "$EVIDENCE_LINKS" ]; then LINK_ARGS=(--links-json "$EVIDENCE_LINKS"); fi
+          node scripts/release/release-acceptance-cli.mjs build \
+            --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" \
+            --version "$CANDIDATE_VERSION" \
+            --candidate-run "$CANDIDATE_RUN" \
+            --live-run "$LIVE_RUN" \
+            --evidence-dir "$RUNNER_TEMP/acceptance-evidence" \
+            --recorded-by "$GITHUB_ACTOR" \
+            --out artifacts/release/release-candidate-acceptance.json \
+            "${LINK_ARGS[@]}"
+
+      - name: Upload the acceptance record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-candidate-acceptance
+          path: artifacts/release/release-candidate-acceptance.json
+          if-no-files-found: error
+          retention-days: 90

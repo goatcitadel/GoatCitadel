@@ -292,7 +292,9 @@ jobs:
 
   windows-component-sign:
     runs-on: ${{ matrix.runner }}
-    needs: windows-build-inputs
+    needs:
+      - release-acceptance
+      - windows-build-inputs
     if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     env:
@@ -532,7 +534,9 @@ jobs:
 
   windows-installer-sign:
     runs-on: ${{ matrix.runner }}
-    needs: windows-assemble
+    needs:
+      - release-acceptance
+      - windows-assemble
     if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     env:
@@ -887,7 +891,9 @@ jobs:
 
   macos-sign-notarize:
     runs-on: macos-15
-    needs: macos-build-inputs
+    needs:
+      - release-acceptance
+      - macos-build-inputs
     if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     env:
@@ -1051,9 +1057,101 @@ jobs:
             release-input/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
           if-no-files-found: error
 
+  # A 1.0-or-later tag is signed and published only with a release-candidate acceptance
+  # record for its exact commit. The gate re-derives the record from its candidate, live
+  # and release-proof runs and fails closed on any difference. Every job in the release
+  # environment waits on it, so no signing credential is used first. Earlier tags skip
+  # the check.
+  release-acceptance:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: none
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Require exact public release tag ref
+        run: |
+          test "$GITHUB_EVENT_NAME" = "push"
+          test "$GITHUB_REF" = "refs/tags/${RELEASE_TAG}"
+
+      - name: Checkout exact release commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Decide whether this tag needs release-candidate acceptance
+        id: scope
+        run: node scripts/release/release-acceptance-cli.mjs scope --tag "$RELEASE_TAG"
+
+      - name: Select the acceptance record for this commit
+        id: record-run
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/release/release-acceptance-cli.mjs select-record-run \
+            --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA"
+
+      - name: Download the acceptance record
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-candidate-acceptance
+          path: artifacts/release/acceptance-record
+          run-id: ${{ steps.record-run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read the record's evidence runs
+        id: evidence-runs
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        run: |
+          node scripts/release/release-acceptance-cli.mjs evidence-runs \
+            --record artifacts/release/acceptance-record/release-candidate-acceptance.json
+
+      - name: Download the candidate and live evidence
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ steps.evidence-runs.outputs.candidate_run }}
+          LIVE_RUN: ${{ steps.evidence-runs.outputs.live_run }}
+        run: |
+          node scripts/release/release-acceptance-cli.mjs download-evidence \
+            --repository "$GITHUB_REPOSITORY" \
+            --candidate-run "$CANDIDATE_RUN" \
+            --live-run "$LIVE_RUN" \
+            --dir "$RUNNER_TEMP/acceptance-evidence"
+
+      - name: Verify release-candidate acceptance for the tag commit
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RECORD_ACTOR: ${{ steps.record-run.outputs.actor }}
+        run: |
+          node scripts/release/release-acceptance-cli.mjs verify \
+            --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" \
+            --tag "$RELEASE_TAG" \
+            --record artifacts/release/acceptance-record/release-candidate-acceptance.json \
+            --evidence-dir "$RUNNER_TEMP/acceptance-evidence" \
+            --record-actor "$RECORD_ACTOR"
+
+      - name: Upload the verified acceptance record
+        if: ${{ steps.scope.outputs.required == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-candidate-acceptance-${{ env.RELEASE_TAG }}
+          path: artifacts/release/acceptance-record/release-candidate-acceptance.json
+          if-no-files-found: error
+
   release-inputs:
     runs-on: ubuntu-latest
     needs:
+      - release-acceptance
       - windows
       - linux
       - macos
@@ -1434,10 +1532,54 @@ jobs:
             --artifacts-dir release-artifacts \
             --sbom-file "artifacts/release/goatcitadel-${RELEASE_TAG}.cyclonedx.json"
 
-      - name: Write commit-bound release certificate
+      - name: Decide whether this tag needs release-candidate acceptance
+        id: acceptance-scope
+        run: node scripts/release/release-acceptance-cli.mjs scope --tag "$RELEASE_TAG"
+
+      - name: Download the verified acceptance record
+        if: ${{ steps.acceptance-scope.outputs.required == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-candidate-acceptance-${{ env.RELEASE_TAG }}
+          path: artifacts/release/acceptance-record
+
+      # The certificate cites one release-proof run for the Windows AppContainer lane.
+      # Select that run with the writer's own lookup, then fetch its lane artifact.
+      - name: Select the Windows AppContainer proof run
+        id: hostile-sandbox-run
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          node scripts/release/hostile-sandbox-proof-artifact.mjs select-run \
+            --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA"
+
+      - name: Download the Windows AppContainer proof from that run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verification-release-proof-code-mode-hostile-sandbox-artifacts
+          path: artifacts/release/hostile-sandbox-proof
+          run-id: ${{ steps.hostile-sandbox-run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Locate the Windows AppContainer proof
+        id: hostile-sandbox-proof
+        env:
+          PROOF_RUN_ID: ${{ steps.hostile-sandbox-run.outputs.run_id }}
+          PROOF_RUN_ATTEMPT: ${{ steps.hostile-sandbox-run.outputs.run_attempt }}
+        run: |
+          node scripts/release/hostile-sandbox-proof-artifact.mjs locate \
+            --dir artifacts/release/hostile-sandbox-proof \
+            --commit "$GITHUB_SHA" \
+            --run-id "$PROOF_RUN_ID" \
+            --run-attempt "$PROOF_RUN_ATTEMPT"
+
+      - name: Write commit-bound release certificate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOSTILE_SANDBOX_PROOF: ${{ steps.hostile-sandbox-proof.outputs.proof_file }}
+        run: |
+          test -n "$HOSTILE_SANDBOX_PROOF"
           node scripts/release/write-release-certificate.mjs \
             --version "$RELEASE_TAG" \
             --tag "$RELEASE_TAG" \
@@ -1446,7 +1588,9 @@ jobs:
             --runtime-manifest "windows-arm64=release-artifacts/windows-arm64-release-assets/app/release-manifest.json" \
             --proof-zip "artifacts/release/package/GoatCitadel-${RELEASE_TAG}-release-package.zip" \
             --out-file artifacts/release/release-certificate.json \
-            --require-success
+            --require-success \
+            --hostile-sandbox-proof "$HOSTILE_SANDBOX_PROOF" \
+            --acceptance-record artifacts/release/acceptance-record/release-candidate-acceptance.json
 
       - name: Upload exact certificate signing input
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
