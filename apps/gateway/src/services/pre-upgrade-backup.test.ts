@@ -139,19 +139,37 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
-  it("does not reuse another install's backup of the same build from a shared backup folder", async () => {
+  it("keeps each install's own backup when two share a backup folder and back up in the same millisecond", async () => {
     const first = await createInstall();
     const second = await createInstall();
+    const secondDb = new DatabaseSync(second.config.dbPath);
+    secondDb.exec("UPDATE conversations SET title = 'second install'");
+    secondDb.close();
     vi.stubEnv("GOATCITADEL_BACKUP_DIR", first.backupDir);
-    await backupBeforeUpgrade(first.config, { appDir: first.appDir, now: () => new Date("2026-11-30T00:00:00.000Z") });
+    const sameMoment = () => new Date("2026-11-30T00:00:00.000Z");
 
-    const outcome = await backupBeforeUpgrade(second.config, {
-      appDir: second.appDir,
-      now: () => new Date("2026-11-30T00:00:00.001Z"),
-    });
+    const firstOutcome = await backupBeforeUpgrade(first.config, { appDir: first.appDir, now: sameMoment });
+    const secondOutcome = await backupBeforeUpgrade(second.config, { appDir: second.appDir, now: sameMoment });
 
-    expect(outcome).toMatchObject({ status: "backed_up" });
+    expect(firstOutcome).toMatchObject({ status: "backed_up" });
+    expect(secondOutcome).toMatchObject({ status: "backed_up" });
     expect(await listBackups(first.backupDir)).toHaveLength(2);
+    const titleIn = (outcome: typeof firstOutcome) => {
+      const backupPath = (outcome as { backupPath: string }).backupPath;
+      const copy = new DatabaseSync(path.join(backupPath, "payload", "data", "index.db"), { readOnly: true });
+      try {
+        return copy.prepare("SELECT title FROM conversations").get();
+      } finally {
+        copy.close();
+      }
+    };
+    expect(titleIn(firstOutcome)).toEqual({ title: "kept across upgrades" });
+    expect(titleIn(secondOutcome)).toEqual({ title: "second install" });
+    // A retry of each install reuses its own backup.
+    expect(await backupBeforeUpgrade(first.config, { appDir: first.appDir })).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (firstOutcome as { backupPath: string }).backupPath,
+    });
   });
 
   it("does not reuse a backup of data that has since been replaced", async () => {

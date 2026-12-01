@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
@@ -112,7 +113,9 @@ async function writeUpgradeBackup(
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
-  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${build}-${formatTimestamp(now)}`;
+  // Installs share the backup folder, and the backup service replaces a backup of the same name, so
+  // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
+  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${build}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
   await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
@@ -275,7 +278,7 @@ function toNamePart(value: string): string {
     .slice(0, 40);
 }
 
-/** `20261130t120000123z`: milliseconds keep two backups of one build from sharing a name. */
+/** `20261130t120000123z`, to the millisecond. */
 function formatTimestamp(now: Date): string {
   return now.toISOString().replace(/[-:.]/g, "").toLowerCase();
 }
