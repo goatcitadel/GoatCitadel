@@ -129,16 +129,21 @@ async function writeUpgradeBackup(
   return backupPath;
 }
 
-/** Records the build that started cleanly, so its next start skips the backup. */
+/**
+ * Records the build that started cleanly and when, so its next start skips the backup. Every clean
+ * start refreshes the time, even of the same build: data written since makes any earlier upgrade
+ * backup out of date, so a later retry of that upgrade must take a new one.
+ */
 export async function recordStartedBuild(
   config: GatewayRuntimeConfig,
   outcome: PreUpgradeBackupOutcome,
+  now: Date = new Date(),
 ): Promise<void> {
-  if (outcome.status === "not_packaged" || outcome.status === "same_build") return;
+  if (outcome.status === "not_packaged") return;
   const markerPath = startedBuildMarkerPath(config);
   const tempPath = `${markerPath}.tmp-${process.pid}`;
   await fs.mkdir(path.dirname(markerPath), { recursive: true });
-  await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: new Date().toISOString() })}\n`);
+  await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
   await fs.rename(tempPath, markerPath);
 }
 

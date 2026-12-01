@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   repoHasConfigMarker: vi.fn(),
   restoreBackupOffline: vi.fn(),
   verifyBackupOffline: vi.fn(),
-  findAnsweringGateway: vi.fn(),
+  probeGatewayAddress: vi.fn(),
 }));
 
 vi.mock("./config-files.js", () => ({
@@ -13,7 +13,7 @@ vi.mock("./config-files.js", () => ({
 }));
 
 vi.mock("./gateway-liveness-probe.js", () => ({
-  findAnsweringGateway: mocks.findAnsweringGateway,
+  probeGatewayAddress: mocks.probeGatewayAddress,
 }));
 
 vi.mock("./services/backup-retention-service.js", () => ({
@@ -35,7 +35,7 @@ describe("admin backup CLI", () => {
     mocks.repoHasConfigMarker.mockReset();
     mocks.restoreBackupOffline.mockReset();
     mocks.verifyBackupOffline.mockReset();
-    mocks.findAnsweringGateway.mockReset().mockResolvedValue(undefined);
+    mocks.probeGatewayAddress.mockReset().mockResolvedValue({ state: "stopped" });
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
       output.push(String(chunk));
       return true;
@@ -56,10 +56,25 @@ describe("admin backup CLI", () => {
 
   it("refuses to restore while a Gateway answers on its address", async () => {
     process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
-    mocks.findAnsweringGateway.mockResolvedValue("http://127.0.0.1:8787");
+    mocks.probeGatewayAddress.mockResolvedValue({ state: "answering", origin: "http://127.0.0.1:8787" });
 
     await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
       "GoatCitadel is still running at http://127.0.0.1:8787. Stop it first (goatcitadel stop, or quit the desktop app), then restore.",
+    );
+    expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+  });
+
+  it("refuses to restore when it cannot confirm the Gateway has stopped", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    mocks.probeGatewayAddress.mockResolvedValue({
+      state: "unconfirmed",
+      origin: "http://gateway.lan:8787",
+      reason: "the check failed (ENOTFOUND)",
+    });
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+      "Could not confirm that GoatCitadel is stopped at http://gateway.lan:8787: the check failed (ENOTFOUND). " +
+        "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
     );
     expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
   });

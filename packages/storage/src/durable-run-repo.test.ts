@@ -49,6 +49,13 @@ describe("DurableRunRepository targeted repair reads", () => {
       lastError: "The run was restarted 8 times",
     });
     repo.createRun({ runId: "run-other", workflowKey: "w", status: "failed", lastError: "Provider returned 500" });
+    // SQLite's LIKE ignores ASCII case; the prefix must match exactly.
+    repo.createRun({
+      runId: "run-other-case",
+      workflowKey: "w",
+      status: "failed",
+      lastError: "the run was restarted by the operator",
+    });
     repo.createRun({
       runId: "run-retried",
       workflowKey: "w",

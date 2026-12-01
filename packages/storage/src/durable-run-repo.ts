@@ -316,9 +316,10 @@ export class DurableRunRepository {
       ORDER BY created_at DESC
       LIMIT ?
     `);
+    // SQLite's LIKE ignores ASCII case, so SQLite compares the prefix exactly; Postgres LIKE is exact.
     this.listFailedRunsByErrorPatternStmt = db.prepare(`
       SELECT * FROM durable_runs
-      WHERE status = 'failed' AND last_error LIKE ?
+      WHERE status = 'failed' AND ${db.dialect === "postgres" ? "last_error LIKE ?" : "instr(last_error, ?) = 1"}
       ORDER BY created_at DESC
       LIMIT ?
     `);
@@ -925,7 +926,8 @@ export class DurableRunRepository {
       throw new ValidationError({ code: "FIELD_INVALID", field: "prefix" });
     }
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
-    const rows = toDurableRunRows(this.listFailedRunsByErrorPatternStmt.all(`${prefix}%`, safeLimit));
+    const pattern = this.db.dialect === "postgres" ? `${prefix}%` : prefix;
+    const rows = toDurableRunRows(this.listFailedRunsByErrorPatternStmt.all(pattern, safeLimit));
     return rows.map((row) => this.mapRunRow(row));
   }
 

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { repoHasConfigMarker } from "./config-files.js";
-import { findAnsweringGateway } from "./gateway-liveness-probe.js";
+import { probeGatewayAddress } from "./gateway-liveness-probe.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
@@ -16,10 +16,16 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
     }
     // A running Gateway holds the database open: on Windows the swap fails after other files were
     // already copied, and elsewhere it keeps writing to the replaced file.
-    const running = await findAnsweringGateway();
-    if (running) {
+    const probe = await probeGatewayAddress();
+    if (probe.state === "answering") {
       throw new Error(
-        `GoatCitadel is still running at ${running}. Stop it first (goatcitadel stop, or quit the desktop app), then restore.`,
+        `GoatCitadel is still running at ${probe.origin}. Stop it first (goatcitadel stop, or quit the desktop app), then restore.`,
+      );
+    }
+    if (probe.state === "unconfirmed") {
+      throw new Error(
+        `Could not confirm that GoatCitadel is stopped at ${probe.origin}: ${probe.reason}. ` +
+          "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
       );
     }
     const restored = await restoreBackupOffline({

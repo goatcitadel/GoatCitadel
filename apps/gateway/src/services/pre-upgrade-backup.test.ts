@@ -213,6 +213,35 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(3);
   });
 
+  it("does not reuse a backup older than the last clean start of the same build", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const writeManifest = (version: string) =>
+      fs.writeFile(
+        path.join(install.appDir, "release-manifest.json"),
+        JSON.stringify({ schemaVersion: 2, version, sourceCommit: SHA }),
+      );
+    // Fixed times after today, so a start recorded at the wall clock would sort before them.
+    const at = (hour: number) => new Date(Date.UTC(2030, 0, 1, hour));
+    await recordStartedBuild(
+      install.config,
+      await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(0) }),
+      at(0),
+    );
+    // 1.0.1 backs up 1.0.0's data, then fails to start before changing the database.
+    await writeManifest("1.0.1");
+    await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(1) });
+    // 1.0.0 is put back, starts cleanly and writes more data.
+    await writeManifest("1.0.0");
+    const restarted = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(2) });
+    expect(restarted).toMatchObject({ status: "same_build" });
+    await recordStartedBuild(install.config, restarted, at(2));
+    await writeManifest("1.0.1");
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
+
+    expect(outcome).toMatchObject({ status: "backed_up", build: "1.0.1-0123456789ab" });
+  });
+
   it("skips a fresh install that has no database yet", async () => {
     const install = await createInstall({ withDatabase: false });
 
