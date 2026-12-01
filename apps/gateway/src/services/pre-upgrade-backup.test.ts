@@ -166,10 +166,29 @@ describe("backupBeforeUpgrade", () => {
     expect(titleIn(firstOutcome)).toEqual({ title: "kept across upgrades" });
     expect(titleIn(secondOutcome)).toEqual({ title: "second install" });
     // A retry of each install reuses its own backup.
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", first.backupDir);
     expect(await backupBeforeUpgrade(first.config, { appDir: first.appDir })).toMatchObject({
       status: "already_backed_up",
       backupPath: (firstOutcome as { backupPath: string }).backupPath,
     });
+    expect(await backupBeforeUpgrade(second.config, { appDir: second.appDir })).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (secondOutcome as { backupPath: string }).backupPath,
+    });
+  });
+
+  it("reuses its backup after a failed start even when the version name is long", async () => {
+    const install = await createInstall({ version: "a".repeat(60) });
+    const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    expect(first).toMatchObject({ status: "backed_up" });
+
+    const retried = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    expect(retried).toMatchObject({
+      status: "already_backed_up",
+      backupPath: (first as { backupPath: string }).backupPath,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
   it("does not reuse a backup of data that has since been replaced", async () => {

@@ -119,9 +119,12 @@ async function writeUpgradeBackup(
   await writeUpgradeBackupRecord(config, { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
+  // Record the folder the backup service actually wrote, so a retry finds it by the same name.
+  const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
+  const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
   const backups = [
-    { build, name, createdAtMs: now.getTime() },
-    ...record.backups.filter((entry) => entry.name !== name),
+    { build, name: recordedName, createdAtMs: now.getTime() },
+    ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
   await writeUpgradeBackupRecord(config, { backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP) });
   for (const entry of backups.slice(PRE_UPGRADE_BACKUP_KEEP)) {
@@ -268,14 +271,19 @@ function isUpgradeBackupName(value: unknown): value is string {
   return typeof value === "string" && BACKUP_NAME_PATTERN.test(value) && !value.includes("..");
 }
 
-/** Backup names allow only lowercase letters, digits, dots, dashes and underscores. */
+/**
+ * Backup names allow only lowercase letters, digits, dots, dashes and underscores, and the backup
+ * service cuts them at 80 characters and merges repeated dashes. Capping the build at 32 characters,
+ * with no dash at either end, keeps the whole upgrade backup name (73 at most) as the service saves it.
+ */
 function toNamePart(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
+    .replace(/^-/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "");
 }
 
 /** `20261130t120000123z`, to the millisecond. */
