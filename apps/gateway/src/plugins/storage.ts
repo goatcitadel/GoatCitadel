@@ -146,16 +146,21 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
   const bundledPostgresPhase = startupPhases.open("bundled_postgres", { owner: "gateway.storage" });
   try {
-    bundledPostgres = await runStep(() => ensureBundledPostgresRuntime(config));
+    bundledPostgres = await runStep(async () => {
+      try {
+        return await ensureBundledPostgresRuntime(config);
+      } catch (error) {
+        // Startup stops what it launched before it fails; when that stop failed too, the error says so.
+        // Noted while the step still counts as running, so closing never finds the step ended and its
+        // failure not yet read.
+        if (isBundledPostgresLeftRunningError(error)) postgresLeftRunning = true;
+        throw error;
+      }
+    });
     bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
   } catch (error) {
     bundledPostgresPhase.fail(formatStartupPhaseError(error));
-    // Startup stops what it launched before it fails; when that stop failed too, the error says so.
-    if (isBundledPostgresLeftRunningError(error)) {
-      postgresLeftRunning = true;
-    } else {
-      await releaseRunClaim();
-    }
+    if (!postgresLeftRunning) await releaseRunClaim();
     throw error;
   }
   if (closing) return abandonStartup("bundled PostgreSQL was starting, before storage opened");

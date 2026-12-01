@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -898,6 +898,28 @@ describe("bundled postgres startup that fails after launching a server", () => {
     expect((failure as Error).message).toContain("native shutdown failed");
     expect(pgCtlStopCalls()).toHaveLength(1);
     // A native server may still hold the port, so Docker is not tried.
+    expect(mocks.execFileSync).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["run"]), expect.anything());
+  });
+
+  it("does not fall back to Docker after a native server it started cannot be stopped, even without the native marker", async () => {
+    const rootDir = await makeTempDir();
+    await putFakePostgresInstallOnPath();
+    const marker = path.resolve(rootDir, "data", "postgres", ".goatcitadel-native-bundled-postgres");
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") }, { queryOne: new Error("still not ready") });
+    failCommand((command, args) => {
+      if (!command.includes("pg_ctl") || !args.includes("stop")) {
+        return false;
+      }
+      // Without the marker, only the error can say a native server may still be running.
+      rmSync(marker, { force: true });
+      return true;
+    }, new Error("pg_ctl: could not send stop signal"));
+
+    const failure = await ensureBundledPostgresRuntime(
+      buildConfig(rootDir, { binDir: "auto", startTimeoutMs: 1 }),
+    ).catch((error: unknown) => error);
+
+    expect(isBundledPostgresLeftRunningError(failure)).toBe(true);
     expect(mocks.execFileSync).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["run"]), expect.anything());
   });
 
