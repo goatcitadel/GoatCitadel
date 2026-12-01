@@ -618,19 +618,25 @@ fs.copyFileSync = (source, target, ...args) => {
   }
 
   fs.writeFileSync(path.join(fixture.artifactsDir, "rogue.exe"), "rogue\n");
-  result = runReleasePackageAssembler({ ...fixture, outDir: path.join(fixture.root, "rogue-output") });
+  result = runReleasePackageAssembler(fixture);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /exactly the fixed signed artifact set/i);
+  assert.equal(fs.existsSync(path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip")), false);
 });
 
-test("release package rejects a stale checksum sidecar", (t) => {
+test("release package invalidates the previous archive when a checksum fails", (t) => {
   const fixture = makeReleasePackageFixture(t);
+  const archive = path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip");
+  const valid = runReleasePackageAssembler(fixture);
+  assert.equal(valid.status, 0, valid.stderr || valid.stdout);
+  assert.ok(fs.statSync(archive).size > 0);
+
   const installer = path.join(fixture.artifactsDir, fixedSignedArtifactFixturePaths()[0]);
   fs.appendFileSync(installer, "installer changed after signing");
   const result = runReleasePackageAssembler(fixture);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /Release checksum mismatch/u);
-  assert.equal(fs.existsSync(path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip")), false);
+  assert.equal(fs.existsSync(archive), false);
 });
 
 test("release package refuses a POSIX backslash alias for a signed artifact", { skip: process.platform === "win32" }, (t) => {
@@ -689,17 +695,24 @@ test("release package carries security triage docs with package-relative links",
 
 test("verification workflows fail closed when proof artifacts are missing", () => {
   const workflowsDir = new URL("../../.github/workflows/", import.meta.url);
-  const workflowFiles = fs
-    .readdirSync(workflowsDir)
-    .filter((entry) => /^verification-.*\.yml$/u.test(entry))
-    .map((entry) => [entry, fs.readFileSync(new URL(entry, workflowsDir), "utf8")])
-    .filter(([, content]) => /path:\s*artifacts\/verification/.test(content));
-
-  assert.ok(workflowFiles.length > 0, "verification artifact workflows should be present");
-  for (const [workflowFile, content] of workflowFiles) {
-    assert.doesNotMatch(content, /if-no-files-found:\s*ignore/, workflowFile);
-    assert.match(content, /if-no-files-found:\s*error/, workflowFile);
+  let verificationUploads = 0;
+  for (const file of fs.readdirSync(workflowsDir).filter((entry) => /^verification-.*\.yml$/u.test(entry))) {
+    const content = fs.readFileSync(new URL(file, workflowsDir), "utf8");
+    const steps = content.split(/^ {6}-[ \t]+/mu);
+    for (const step of steps) {
+      if (!/^(?: {8})?uses: actions\/upload-artifact@/mu.test(step)) continue;
+      const paths = step.match(/^ {10}path:[ \t]*(.*(?:\r?\n {12}[^\r\n]*)*)/mu)?.[1] ?? "";
+      if (!/\bartifacts\/verification(?:\/|[\s'"]|$)/u.test(paths)) continue;
+      verificationUploads++;
+      const uploadName = step.match(/^ {10}name:[ \t]*(.+)/mu)?.[1];
+      assert.match(
+        step,
+        /^ {10}if-no-files-found:[ \t]*(?:error|"error"|'error')[ \t]*(?:#.*)?\r?$/mu,
+        `${file}: ${uploadName ?? paths}`,
+      );
+    }
   }
+  assert.ok(verificationUploads > 0, "verification artifact uploads should be present");
 });
 
 test("runtime release identity validates the same required lane set as the certificate writer", () => {

@@ -20,6 +20,10 @@ const sbomFile = path.resolve(
   args.sbomFile ?? path.join(repoRoot, "artifacts", "release", `goatcitadel-${tagName}.cyclonedx.json`),
 );
 const outDir = path.resolve(args.outDir ?? path.join(repoRoot, "artifacts", "release", "package"));
+const releaseDirName = `release-v${version}`;
+const releaseRoot = path.join(outDir, releaseDirName);
+const archivePath = path.join(outDir, `GoatCitadel-v${version}-release-package.zip`);
+fs.rmSync(archivePath, { force: true });
 
 if (!fs.existsSync(artifactsDir)) {
   throw new Error(`Artifacts directory does not exist: ${artifactsDir}`);
@@ -31,13 +35,10 @@ if (!fs.existsSync(sbomFile)) {
 const artifactFiles = listInstallerArtifacts(artifactsDir);
 validateFixedSignedArtifactInventory(artifactFiles, artifactsDir, version);
 
-const releaseDirName = `release-v${version}`;
-const releaseRoot = path.join(outDir, releaseDirName);
 const artifactOutDir = path.join(releaseRoot, "artifact");
 const sbomOutDir = path.join(releaseRoot, "SBOM");
 const docsOutDir = path.join(releaseRoot, "docs");
 const provenanceOutDir = path.join(releaseRoot, "provenance");
-const archivePath = path.join(outDir, `GoatCitadel-v${version}-release-package.zip`);
 
 removeDirectorySafely(releaseRoot, {
   repoRoot,
@@ -84,8 +85,14 @@ fs.writeFileSync(
   "utf8",
 );
 
-fs.rmSync(archivePath, { force: true });
-runZip(path.dirname(releaseRoot), archivePath, releaseDirName);
+const stagingDir = fs.mkdtempSync(path.join(outDir, ".release-archive-"));
+try {
+  const stagedArchivePath = path.join(stagingDir, path.basename(archivePath));
+  runZip(outDir, stagedArchivePath, releaseDirName);
+  fs.renameSync(stagedArchivePath, archivePath);
+} finally {
+  removeDirectorySafely(stagingDir, { repoRoot, allowedRoot: outDir, cwd: process.cwd() });
+}
 
 console.log(`Release package ready: ${releaseRoot}`);
 console.log(`Release archive ready: ${archivePath}`);
