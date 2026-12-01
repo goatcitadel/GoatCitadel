@@ -430,6 +430,9 @@ function buildMetadataRecord(input) {
 
 function buildSlsaAttestation(input) {
   const lockedInputs = input.lockedInputs;
+  const invocationId = process.env.GITHUB_RUN_ID?.trim();
+  const startedOn = process.env.GITHUB_RUN_STARTED_AT?.trim();
+  const finishedOn = new Date().toISOString();
   return {
     _type: "https://in-toto.io/Statement/v1",
     predicateType: "https://slsa.dev/provenance/v1",
@@ -474,14 +477,21 @@ function buildSlsaAttestation(input) {
             `${process.env.GITHUB_REPOSITORY ?? "local"}/.github/workflows/release-installers.yml@${process.env.GITHUB_SHA ?? "local"}`,
         },
         metadata: {
-          invocationId: process.env.GITHUB_RUN_ID ?? null,
-          startedOn: process.env.GITHUB_RUN_STARTED_AT ?? null,
-          finishedOn: new Date().toISOString(),
+          ...(invocationId ? { invocationId } : {}),
+          ...(isSlsaStartTime(startedOn, finishedOn) ? { startedOn } : {}),
+          finishedOn,
         },
       },
     },
     note: "This provenance statement is generated from the GitHub Actions release context and shipped inside the release package for offline inspection.",
   };
+}
+
+function isSlsaStartTime(startedOn, finishedOn) {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?Z$/u.exec(startedOn ?? "");
+  if (!match) return false;
+  const start = new Date(startedOn);
+  return start.getTime() <= Date.parse(finishedOn) && start.toISOString().startsWith(`${match[1]}.`);
 }
 
 async function buildLockedInputRecords() {

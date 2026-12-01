@@ -552,7 +552,7 @@ fs.copyFileSync = (source, target, ...args) => {
   }
 };`,
   );
-  let result = runReleasePackageAssembler(fixture, ["--require", preload]);
+  let result = runReleasePackageAssembler(fixture, { nodeArgs: ["--require", preload] });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 
   const releaseRoot = path.join(fixture.outDir, "release-v1.0.0");
@@ -564,6 +564,11 @@ fs.copyFileSync = (source, target, ...args) => {
     }
   }
   const metadata = JSON.parse(fs.readFileSync(path.join(releaseRoot, "provenance", "build-metadata.json"), "utf8"));
+  const slsa = JSON.parse(fs.readFileSync(path.join(releaseRoot, "provenance", "slsa-attestation.json"), "utf8"));
+  const runMetadata = slsa.predicate.runDetails.metadata;
+  assert.equal(Object.hasOwn(runMetadata, "invocationId"), false);
+  assert.equal(Object.hasOwn(runMetadata, "startedOn"), false);
+  assert.equal(new Date(runMetadata.finishedOn).toISOString(), runMetadata.finishedOn);
   assert.equal(metadata.artifacts.length, 6);
   assert.equal(new Set(metadata.artifacts.map((record) => record.relativePath)).size, 6);
   assert.match(
@@ -622,6 +627,25 @@ fs.copyFileSync = (source, target, ...args) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /exactly the fixed signed artifact set/i);
   assert.equal(fs.existsSync(path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip")), false);
+});
+
+test("release provenance records only valid optional start timestamps", (t) => {
+  const fixture = makeReleasePackageFixture(t);
+  const slsaPath = path.join(fixture.outDir, "release-v1.0.0", "provenance", "slsa-attestation.json");
+  for (const [provided, expected] of [
+    ["2026-02-30T05:06:07Z", undefined],
+    ["2026-02-28T05:06:07.123Z", "2026-02-28T05:06:07.123Z"],
+  ]) {
+    const result = runReleasePackageAssembler(fixture, {
+      env: { GITHUB_RUN_ID: "123", GITHUB_RUN_STARTED_AT: provided },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const { predicate } = JSON.parse(fs.readFileSync(slsaPath, "utf8"));
+    const { metadata } = predicate.runDetails;
+    assert.equal(metadata.invocationId, "123");
+    assert.equal(metadata.startedOn, expected);
+    assert.equal(Object.hasOwn(metadata, "startedOn"), expected !== undefined);
+  }
 });
 
 test("release package invalidates the previous archive when a checksum fails", (t) => {
@@ -713,6 +737,14 @@ test("verification workflows fail closed when proof artifacts are missing", () =
     }
   }
   assert.ok(verificationUploads > 0, "verification artifact uploads should be present");
+});
+
+test("workflow job inspection accepts CRLF files and stops at the next job", () => {
+  const content = ["jobs:", "  first:", "    runs-on: ubuntu-latest", "  second:", "    runs-on: windows-latest", ""].join(
+    "\r\n",
+  );
+  assert.equal(workflowJob(content, "first"), "    runs-on: ubuntu-latest");
+  assert.equal(workflowJob(content, "second"), "    runs-on: windows-latest\n");
 });
 
 test("runtime release identity validates the same required lane set as the certificate writer", () => {
@@ -1325,7 +1357,7 @@ function makeReleasePackageFixture(t) {
   return { root, artifactsDir, outDir, sbomFile };
 }
 
-function runReleasePackageAssembler(fixture, nodeArgs = []) {
+function runReleasePackageAssembler(fixture, { nodeArgs = [], env = {} } = {}) {
   return spawnSync(
     process.execPath,
     [
@@ -1352,6 +1384,9 @@ function runReleasePackageAssembler(fixture, nodeArgs = []) {
         GITHUB_SHA: "a".repeat(40),
         GITHUB_WORKFLOW: "Release Installers and Bundles",
         GITHUB_WORKFLOW_REF: "goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@refs/tags/v1.0.0",
+        GITHUB_RUN_ID: "",
+        GITHUB_RUN_STARTED_AT: "",
+        ...env,
       },
       encoding: "utf8",
     },
@@ -1447,7 +1482,10 @@ function fixedReleaseAssetFixturePaths(version = "1.0.0") {
 
 function workflowJob(workflow, jobName) {
   const escapedName = jobName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const block = workflow.match(new RegExp(`\\n  ${escapedName}:\\n([\\s\\S]*?)(?=\\n  [a-z0-9][a-z0-9-]*:\\n|$)`))?.[1];
+  const normalized = workflow.replaceAll("\r\n", "\n");
+  const block = normalized.match(
+    new RegExp(`\\n  ${escapedName}:\\n([\\s\\S]*?)(?=\\n  [a-z0-9][a-z0-9-]*:\\n|$)`),
+  )?.[1];
   assert.ok(block, `Workflow job ${jobName} should exist.`);
   return block;
 }
