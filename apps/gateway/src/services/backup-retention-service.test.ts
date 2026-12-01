@@ -827,6 +827,48 @@ describe("BackupRetentionService", () => {
       restored.close();
     }
   });
+
+  it("runs beforeRuntimeWrite with the databases to replace, after checking them and before writing anything", async () => {
+    const backupDir = await makeTempDir("gc-backups-before-write-");
+    const backupPath = await createWalSidecarBackup(backupDir);
+    const restoreRoot = await makeTempDir("gc-restore-before-write-");
+    const seen: { databasePaths: readonly string[]; rootEntries: string[] }[] = [];
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async (databasePaths) => {
+          seen.push({ databasePaths, rootEntries: await fs.readdir(restoreRoot) });
+        },
+      }),
+    ).resolves.toMatchObject({ restored: true });
+
+    expect(seen).toEqual([{ databasePaths: [path.join(restoreRoot, "data", "index.db")], rootEntries: [] }]);
+    await expect(fs.stat(path.join(restoreRoot, "data", "index.db"))).resolves.toBeTruthy();
+  });
+
+  it("changes nothing when beforeRuntimeWrite refuses", async () => {
+    const backupDir = await makeTempDir("gc-backups-before-write-refused-");
+    const backupPath = await createWalSidecarBackup(backupDir);
+    const restoreRoot = await makeTempDir("gc-restore-before-write-refused-");
+    const refusal = new Error("the restore lock was lost");
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async () => {
+          throw refusal;
+        },
+      }),
+    ).rejects.toBe(refusal);
+    await expect(fs.readdir(restoreRoot)).resolves.toEqual([]);
+  });
 });
 
 async function createRuntimeFixture(): Promise<string> {

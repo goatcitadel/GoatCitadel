@@ -101,8 +101,8 @@ export async function backupBeforeUpgrade(
   const backupDir = resolveBackupDirectory();
   const record = await readUpgradeBackupRecord(config);
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
-  // Only this runtime's backup taken since its last clean start counts: an older one for the same
-  // build (from before a downgrade and reinstall) predates data a later build wrote.
+  // Only this runtime's backup taken since its last clean start or offline restore counts: an older
+  // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
   const reusable = await findReusableBackup(record, backupDir, build, started?.startedAtMs ?? 0);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
 
@@ -157,15 +157,44 @@ export async function recordStartedBuild(
   now: Date = new Date(),
 ): Promise<void> {
   if (outcome.status === "not_packaged") return;
-  const markerPath = startedBuildMarkerPath(config);
+  try {
+    await writeStartedBuildMarker(startedBuildMarkerPath(config), {
+      build: outcome.build,
+      startedAt: now.toISOString(),
+    });
+  } catch (error) {
+    throw new StartedBuildRecordError(error);
+  }
+}
+
+/**
+ * Records that an offline restore is replacing the database at `databasePath`. Upgrade backups taken
+ * before now no longer match the data, so none is reused, and the next packaged start backs up
+ * again whichever build last started. The restore calls this before it changes anything, so a
+ * restore cut off partway costs at most one extra backup.
+ */
+export async function recordDataRestored(databasePath: string, now: Date = new Date()): Promise<void> {
+  const markerPath = path.join(path.dirname(databasePath), MARKER_FILE);
+  try {
+    await writeStartedBuildMarker(markerPath, { restoredAt: now.toISOString() });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not record the restore in ${markerPath}, so the restore stopped before changing any data. ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+async function writeStartedBuildMarker(markerPath: string, record: Record<string, string>): Promise<void> {
   const tempPath = `${markerPath}.tmp-${process.pid}`;
   try {
     await fs.mkdir(path.dirname(markerPath), { recursive: true });
-    await fs.writeFile(tempPath, `${JSON.stringify({ build: outcome.build, startedAt: now.toISOString() })}\n`);
+    await fs.writeFile(tempPath, `${JSON.stringify(record)}\n`);
     await fs.rename(tempPath, markerPath);
   } catch (error) {
     await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw new StartedBuildRecordError(error);
+    throw error;
   }
 }
 
@@ -219,12 +248,19 @@ async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBu
 
 async function readStartedBuild(
   config: GatewayRuntimeConfig,
-): Promise<{ build: string; startedAtMs: number } | undefined> {
+): Promise<{ build?: string; startedAtMs: number } | undefined> {
   try {
     const marker = JSON.parse(await fs.readFile(startedBuildMarkerPath(config), "utf8")) as {
       build?: unknown;
       startedAt?: unknown;
+      restoredAt?: unknown;
     };
+    if (marker.restoredAt !== undefined) {
+      // A restore replaced the data since any build last started, so no build counts as started and
+      // only a backup taken after the restore matches the data. An unreadable time matches none.
+      const restoredAtMs = typeof marker.restoredAt === "string" ? Date.parse(marker.restoredAt) : Number.NaN;
+      return { startedAtMs: Number.isFinite(restoredAtMs) ? restoredAtMs : Number.POSITIVE_INFINITY };
+    }
     if (typeof marker.build !== "string") return undefined;
     const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
     return { build: marker.build, startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0 };

@@ -70,6 +70,11 @@ export async function restoreBackupOffline(input: {
   filePath: string;
   confirm: boolean;
   backupDir?: string;
+  /**
+   * Runs once the archive is verified and its databases checked, before anything under `rootDir`
+   * changes. It receives the database files about to be replaced; throwing stops the restore.
+   */
+  beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
 }): Promise<{ restored: boolean; backupId?: string; filesRestored: number }> {
   if (!input.confirm) {
     throw new Error("Backup restore requires explicit confirm=true");
@@ -130,6 +135,12 @@ export async function restoreBackupOffline(input: {
       // Only the private source copy is checkpointed. Legacy archives can hold committed pages in their WAL.
       normalizeSqliteRestoreSource(stagedDatabasePath);
     }
+    const databaseTargets = sqlitePaths.map((databasePath) => {
+      const target = path.resolve(runtimeRoot, databasePath);
+      ensurePathWithinRoot(target, runtimeRoot);
+      return target;
+    });
+    await input.beforeRuntimeWrite?.(databaseTargets);
     let filesRestored = 0;
     for (const file of manifest.files) {
       if (

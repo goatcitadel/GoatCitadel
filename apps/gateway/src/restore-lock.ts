@@ -12,9 +12,12 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * before it reads anything until its storage has closed. Fastify stops listening before storage
  * closes, so the address check alone would let a restore in while a Gateway shuts down. Because
  * each side writes its own marker first and then looks, two that overlap cannot both miss each
- * other; at worst both refuse. Holders refresh their marker while they run. A marker whose process
- * has exited, such as one left by a Gateway that was killed, is stale and is ignored and removed;
- * so is any marker left unrefreshed for five minutes. Gateways never block each other.
+ * other; at worst both refuse. A marker whose process has exited, such as one left by a Gateway
+ * that was killed, is stale and is ignored and removed. A marker from this computer counts as held
+ * while its process runs, even if long synchronous work stopped its refresh. Holders refresh their
+ * marker while they run, because a marker from another computer or container can only be judged by
+ * that: it is stale once left unrefreshed for five minutes. A restore also checks again just before
+ * it changes any data. Gateways never block each other.
  */
 export const RESTORE_LOCK_DIRECTORY = ".goatcitadel-restore-lock";
 
@@ -23,7 +26,7 @@ type MarkerHolder = "restore" | "gateway";
 const MARKER_NAME_PATTERN = /^(restore|gateway)-(\d+)-[0-9a-f]{8}\.lock$/u;
 /** How often a holder refreshes its marker's modified time. */
 export const MARKER_REFRESH_MS = 30_000;
-/** A marker not refreshed for this long is stale, even if its process id is in use again. */
+/** A marker whose process cannot be checked from here is stale once not refreshed for this long. */
 export const MARKER_STALE_AFTER_MS = 5 * 60_000;
 /** Allows for the clock resolution between a process starting and `process.uptime()`. */
 const PROCESS_START_SLACK_MS = 1_000;
@@ -41,6 +44,15 @@ export interface HeldRestoreLock {
   release(): Promise<void>;
 }
 
+export interface RestoreLock extends HeldRestoreLock {
+  /**
+   * Refreshes the marker, then checks again that no Gateway or other restore has claimed this data.
+   * Call it after long synchronous work, which stops the refresh, and before changing any data.
+   * Throws if the marker is gone or another holder appeared.
+   */
+  confirm(): Promise<void>;
+}
+
 /** A marker left by a process that may still be running. */
 interface LiveMarker {
   holder: MarkerHolder;
@@ -55,7 +67,7 @@ export class RestoreInProgressError extends Error {
   public constructor(marker: LiveMarker) {
     super(
       `A backup restore is replacing this data (${describeMarker(marker)}), so GoatCitadel stopped before opening it. ` +
-        `Start GoatCitadel again once the restore finishes. If no restore is running, start it again in five minutes or delete ${marker.markerPath} first.`,
+        `Start GoatCitadel again once the restore finishes. If no restore is running, ${staleMarkerAdvice(marker, "start it")}.`,
     );
     this.name = "RestoreInProgressError";
     attachOperatorSummary(
@@ -69,20 +81,20 @@ export class RestoreInProgressError extends Error {
  * Takes the restore lock for `rootDir`. Refuses while another restore holds it or a Gateway is
  * using this data.
  */
-export async function acquireRestoreLock(rootDir: string, options: RestoreLockOptions = {}): Promise<HeldRestoreLock> {
-  const { held, conflict } = await claim(rootDir, "restore", () => true, options);
-  if (!conflict) return held;
-  if (conflict.holder === "restore") {
-    throw new Error(
-      `Another backup restore is already running for this data (${describeMarker(conflict)}). ` +
-        `Wait for it to finish, then try again. If no restore is running, try again in five minutes or delete ${conflict.markerPath} first.`,
-    );
-  }
-  throw new Error(
-    `GoatCitadel is running with this data (${describeMarker(conflict)}). ` +
-      "Stop it first (goatcitadel stop, or quit the desktop app), then restore. " +
-      `If GoatCitadel is not running, try again in five minutes or delete ${conflict.markerPath} first.`,
-  );
+export async function acquireRestoreLock(rootDir: string, options: RestoreLockOptions = {}): Promise<RestoreLock> {
+  const { held, conflict, recheck } = await claim(rootDir, "restore", () => true, options);
+  if (conflict) throw restoreConflictError(conflict);
+  return {
+    markerPath: held.markerPath,
+    release: () => held.release(),
+    confirm: async () => {
+      await refreshOwnMarker(held.markerPath);
+      // Refreshed first, then checked: a Gateway that starts after the refresh sees a live marker,
+      // and one that started before has its own marker in place by now.
+      const later = await recheck();
+      if (later) throw restoreConflictError(later);
+    },
+  };
 }
 
 /**
@@ -93,6 +105,38 @@ export async function claimGatewayRun(rootDir: string, options: RestoreLockOptio
   const { held, conflict } = await claim(rootDir, "gateway", (holder) => holder === "restore", options);
   if (conflict) throw new RestoreInProgressError(conflict);
   return held;
+}
+
+function restoreConflictError(conflict: LiveMarker): Error {
+  if (conflict.holder === "restore") {
+    return new Error(
+      `Another backup restore is already running for this data (${describeMarker(conflict)}). ` +
+        `Wait for it to finish, then try again. If no restore is running, ${staleMarkerAdvice(conflict, "try")}.`,
+    );
+  }
+  return new Error(
+    `GoatCitadel is running with this data (${describeMarker(conflict)}). ` +
+      "Stop it first (goatcitadel stop, or quit the desktop app), then restore. " +
+      `If GoatCitadel is not running, ${staleMarkerAdvice(conflict, "try")}.`,
+  );
+}
+
+/** A restore whose marker was removed as stale has lost the data to whoever removed it. */
+async function refreshOwnMarker(markerPath: string): Promise<void> {
+  const now = new Date();
+  try {
+    await fs.utimes(markerPath, now, now);
+  } catch (error) {
+    const reason =
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "was removed while the restore was getting ready"
+        : `could not be refreshed: ${error instanceof Error ? error.message : String(error)}`;
+    throw new Error(
+      `This restore's lock marker ${markerPath} ${reason}, so the restore stopped before changing any data. ` +
+        "Make sure GoatCitadel is stopped, then try again.",
+      { cause: error },
+    );
+  }
 }
 
 /**
@@ -113,7 +157,7 @@ async function claim(
   holder: MarkerHolder,
   conflictsWith: (other: MarkerHolder) => boolean,
   options: RestoreLockOptions,
-): Promise<{ held: HeldRestoreLock; conflict?: LiveMarker }> {
+): Promise<{ held: HeldRestoreLock; conflict?: LiveMarker; recheck: () => Promise<LiveMarker | undefined> }> {
   const lockDir = path.join(path.resolve(rootDir), RESTORE_LOCK_DIRECTORY);
   const name = `${holder}-${process.pid}-${randomUUID().slice(0, 8)}.lock`;
   const markerPath = path.join(lockDir, name);
@@ -124,15 +168,16 @@ async function claim(
     throw new Error(`Could not write a restore lock marker in ${lockDir}: ${reason}`, { cause: error });
   }
   const held = heldMarker(markerPath);
+  const recheck = () => findConflict(lockDir, name, conflictsWith, options.isProcessAlive ?? isProcessAlive);
   let conflict: LiveMarker | undefined;
   try {
-    conflict = await findConflict(lockDir, name, conflictsWith, options.isProcessAlive ?? isProcessAlive);
+    conflict = await recheck();
   } catch (error) {
     await dropMarker(held);
     throw error;
   }
   if (conflict) await dropMarker(held);
-  return { held, ...(conflict ? { conflict } : {}) };
+  return { held, recheck, ...(conflict ? { conflict } : {}) };
 }
 
 /**
@@ -181,7 +226,10 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
   }
 }
 
-/** Keeps the marker fresh while it is held, so a stopped refresh marks a holder that is gone. */
+/**
+ * Keeps the marker fresh while it is held. Where the holder's process cannot be checked, a stopped
+ * refresh marks a holder that is gone.
+ */
 function heldMarker(markerPath: string): HeldRestoreLock {
   const refresh = setInterval(() => {
     const now = new Date();
@@ -229,25 +277,29 @@ async function inspectMarker(
   processAlive: (pid: number) => boolean,
 ): Promise<LiveMarker | "stale" | "gone"> {
   let raw: string;
+  let refreshedAtMs: number;
   try {
-    // A holder refreshes its marker while it runs, so one left unrefreshed is stale whatever it
-    // says. This also clears markers whose process id was reused, or that were written under an
-    // older hostname, in another container or before a power cut.
-    if (Date.now() - (await fs.stat(markerPath)).mtimeMs > MARKER_STALE_AFTER_MS) return "stale";
+    refreshedAtMs = (await fs.stat(markerPath)).mtimeMs;
     raw = await fs.readFile(markerPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "gone";
     // An unreadable marker proves nothing about its owner, so it counts as held.
     return { holder, pid, markerPath };
   }
+  // Holders refresh their marker while they run. That is the only sign of life for a marker whose
+  // process cannot be checked from here: one written under an older hostname, in another
+  // container, or that cannot be read.
+  const unrefreshed = Date.now() - refreshedAtMs > MARKER_STALE_AFTER_MS;
   const record = parseMarkerRecord(raw);
-  if (!record || record.pid !== pid || record.holder !== holder) return { holder, pid, markerPath };
+  if (!record || record.pid !== pid || record.holder !== holder) {
+    return unrefreshed ? "stale" : { holder, pid, markerPath };
+  }
   const marker: LiveMarker = { holder, pid, markerPath, hostname: record.hostname, startedAt: record.startedAt };
-  // A process id means nothing on another computer or in another container, so until it goes
-  // unrefreshed such a marker counts as held.
-  if (record.hostname !== os.hostname()) return marker;
+  if (record.hostname !== os.hostname() || pid <= 0) return unrefreshed ? "stale" : marker;
+  // On this computer the process is checked instead. A holder busy with long synchronous work, such
+  // as a SQLite integrity check, misses its refreshes but still runs, so it keeps the data.
   if (pid === process.pid) return wasWrittenBeforeThisProcess(record.startedAt) ? "stale" : marker;
-  return pid > 0 && !processAlive(pid) ? "stale" : marker;
+  return processAlive(pid) ? marker : "stale";
 }
 
 /** This process reuses the id of one that wrote the marker before it started. */
@@ -272,6 +324,16 @@ function parseMarkerRecord(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What to do about a marker that may have been left behind. Only a marker that can't be checked from
+ * here expires on its own; one from this computer lasts while its process runs.
+ */
+function staleMarkerAdvice(marker: LiveMarker, retry: string): string {
+  return marker.hostname === os.hostname()
+    ? `delete ${marker.markerPath}, then ${retry} again`
+    : `${retry} again in five minutes or delete ${marker.markerPath} first`;
 }
 
 function describeMarker(marker: LiveMarker): string {

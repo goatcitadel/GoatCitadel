@@ -55,7 +55,7 @@ describe("restore lock", () => {
     const first = await acquireRestoreLock(rootDir);
 
     await expect(acquireRestoreLock(rootDir)).rejects.toThrow(
-      /^Another backup restore is already running for this data \(process \d+, started .+\)\. Wait for it to finish, then try again\. If no restore is running, try again in five minutes or delete .+restore-\d+-[0-9a-f]{8}\.lock first\.$/u,
+      /^Another backup restore is already running for this data \(process \d+, started .+\)\. Wait for it to finish, then try again\. If no restore is running, delete .+restore-\d+-[0-9a-f]{8}\.lock, then try again\.$/u,
     );
     // The refused restore leaves nothing behind.
     expect(await listMarkers(rootDir)).toEqual([path.basename(first.markerPath)]);
@@ -93,7 +93,7 @@ describe("restore lock", () => {
       );
       expect(refusal).toBeInstanceOf(RestoreInProgressError);
       expect((refusal as Error).message).toMatch(
-        /^A backup restore is replacing this data \(process \d+, started .+\), so GoatCitadel stopped before opening it\. Start GoatCitadel again once the restore finishes\. If no restore is running, start it again in five minutes or delete .+ first\.$/u,
+        /^A backup restore is replacing this data \(process \d+, started .+\), so GoatCitadel stopped before opening it\. Start GoatCitadel again once the restore finishes\. If no restore is running, delete .+\.lock, then start it again\.$/u,
       );
       expect(readOperatorSummary(refusal)).toBe(
         "A backup restore is replacing your data, so GoatCitadel did not start. Press Retry once the restore finishes. Open Logs for details.",
@@ -110,7 +110,7 @@ describe("restore lock", () => {
     const secondStart = await claimGatewayRun(rootDir);
     try {
       await expect(acquireRestoreLock(rootDir)).rejects.toThrow(
-        /^GoatCitadel is running with this data \(process \d+, started .+\)\. Stop it first \(goatcitadel stop, or quit the desktop app\), then restore\. If GoatCitadel is not running, try again in five minutes or delete .+gateway-\d+-[0-9a-f]{8}\.lock first\.$/u,
+        /^GoatCitadel is running with this data \(process \d+, started .+\)\. Stop it first \(goatcitadel stop, or quit the desktop app\), then restore\. If GoatCitadel is not running, delete .+gateway-\d+-[0-9a-f]{8}\.lock, then try again\.$/u,
       );
     } finally {
       await firstStart.release();
@@ -139,9 +139,28 @@ describe("restore lock", () => {
     const foreign = await writeMarker(rootDir, "restore", DEAD_PID, "another-host");
 
     await expect(claimGatewayRun(rootDir, onlyDeadPidIsGone)).rejects.toThrow(
-      `A backup restore is replacing this data (process ${DEAD_PID} on another-host, started 2026-11-30T12:00:00.000Z)`,
+      `A backup restore is replacing this data (process ${DEAD_PID} on another-host, started 2026-11-30T12:00:00.000Z), ` +
+        "so GoatCitadel stopped before opening it. Start GoatCitadel again once the restore finishes. " +
+        `If no restore is running, start it again in five minutes or delete ${foreign} first.`,
     );
     await expect(fs.stat(foreign)).resolves.toBeTruthy();
+  });
+
+  it("keeps a lock from this computer while its process runs, however long since its refresh", async () => {
+    const rootDir = await makeRoot();
+    // A restore or Gateway busy with long synchronous work, such as a SQLite check, misses refreshes.
+    const busyRestore = await writeMarker(rootDir, "restore", 4242);
+    const busyStart = await writeMarker(path.join(rootDir, "other"), "gateway", 4243);
+    const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+    await fs.utimes(busyRestore, longAgo, longAgo);
+    await fs.utimes(busyStart, longAgo, longAgo);
+
+    await expect(claimGatewayRun(rootDir, onlyDeadPidIsGone)).rejects.toBeInstanceOf(RestoreInProgressError);
+    await expect(acquireRestoreLock(path.join(rootDir, "other"), onlyDeadPidIsGone)).rejects.toThrow(
+      "GoatCitadel is running with this data (process 4243",
+    );
+    await expect(fs.stat(busyRestore)).resolves.toBeTruthy();
+    await expect(fs.stat(busyStart)).resolves.toBeTruthy();
   });
 
   it.each([
@@ -157,7 +176,7 @@ describe("restore lock", () => {
     );
   });
 
-  it("clears any lock left unrefreshed for five minutes, even one from another computer", async () => {
+  it("clears a lock left unrefreshed for five minutes when its process can't be checked from here", async () => {
     const rootDir = await makeRoot();
     const foreign = await writeMarker(rootDir, "restore", process.pid, "another-host");
     const unreadable = await writeMarker(rootDir, "gateway", process.pid);
@@ -199,6 +218,49 @@ describe("restore lock", () => {
       await lock.release();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("confirm refreshes a restore's marker while nothing else claims the data", async () => {
+    const rootDir = await makeRoot();
+    const lock = await acquireRestoreLock(rootDir);
+    try {
+      const longAgo = new Date(Date.now() - MARKER_STALE_AFTER_MS - 60_000);
+      await fs.utimes(lock.markerPath, longAgo, longAgo);
+
+      await lock.confirm();
+
+      expect(Date.now() - (await fs.stat(lock.markerPath)).mtimeMs).toBeLessThan(MARKER_REFRESH_MS);
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it("confirm stops a restore whose marker was removed while it worked", async () => {
+    const rootDir = await makeRoot();
+    const lock = await acquireRestoreLock(rootDir);
+    try {
+      // As a Gateway on another computer does once the marker goes unrefreshed for five minutes.
+      await fs.rm(lock.markerPath);
+
+      await expect(lock.confirm()).rejects.toThrow(
+        `This restore's lock marker ${lock.markerPath} was removed while the restore was getting ready, so the restore stopped before changing any data. Make sure GoatCitadel is stopped, then try again.`,
+      );
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it("confirm stops a restore when a Gateway claimed the data meanwhile", async () => {
+    const rootDir = await makeRoot();
+    const lock = await acquireRestoreLock(rootDir, onlyDeadPidIsGone);
+    try {
+      await writeMarker(rootDir, "gateway", 4242);
+
+      await expect(lock.confirm()).rejects.toThrow("GoatCitadel is running with this data (process 4242");
+      await expect(fs.stat(lock.markerPath)).resolves.toBeTruthy();
+    } finally {
+      await lock.release();
     }
   });
 

@@ -3,6 +3,7 @@ import { repoHasConfigMarker } from "./config-files.js";
 import { probeGatewayAddress } from "./gateway-liveness-probe.js";
 import { acquireRestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
+import { recordDataRestored } from "./services/pre-upgrade-backup.js";
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
   const rootDir = resolveRootDir();
@@ -25,6 +26,11 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
         rootDir,
         filePath,
         confirm: true,
+        beforeRuntimeWrite: async (databasePaths) => {
+          // Checking the archive's databases can block long enough to stop the lock's refresh.
+          await lock.confirm();
+          for (const databasePath of databasePaths) await recordDataRestored(databasePath);
+        },
       });
       process.stdout.write(`${JSON.stringify(restored, null, 2)}\n`);
     } finally {

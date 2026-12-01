@@ -8,11 +8,17 @@ const mocks = vi.hoisted(() => ({
   probeGatewayAddress: vi.fn(),
   acquireRestoreLock: vi.fn(),
   releaseRestoreLock: vi.fn(),
+  confirmRestoreLock: vi.fn(),
+  recordDataRestored: vi.fn(),
   order: [] as string[],
 }));
 
 vi.mock("./restore-lock.js", () => ({
   acquireRestoreLock: mocks.acquireRestoreLock,
+}));
+
+vi.mock("./services/pre-upgrade-backup.js", () => ({
+  recordDataRestored: mocks.recordDataRestored,
 }));
 
 vi.mock("./config-files.js", () => ({
@@ -47,9 +53,15 @@ describe("admin backup CLI", () => {
     mocks.releaseRestoreLock.mockReset().mockImplementation(async () => {
       mocks.order.push("release lock");
     });
+    mocks.confirmRestoreLock.mockReset().mockImplementation(async () => {
+      mocks.order.push("confirm lock");
+    });
+    mocks.recordDataRestored.mockReset().mockImplementation(async (databasePath: string) => {
+      mocks.order.push(`record restore beside ${databasePath}`);
+    });
     mocks.acquireRestoreLock.mockReset().mockImplementation(async () => {
       mocks.order.push("acquire lock");
-      return { markerPath: "restore.lock", release: mocks.releaseRestoreLock };
+      return { markerPath: "restore.lock", release: mocks.releaseRestoreLock, confirm: mocks.confirmRestoreLock };
     });
     stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
       output.push(String(chunk));
@@ -100,15 +112,49 @@ describe("admin backup CLI", () => {
       mocks.order.push("check address");
       return { state: "stopped" };
     });
-    mocks.restoreBackupOffline.mockImplementation(async () => {
-      mocks.order.push("restore");
-      return { restored: true };
-    });
+    mocks.restoreBackupOffline.mockImplementation(
+      async (input: { beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void> }) => {
+        mocks.order.push("check archive");
+        await input.beforeRuntimeWrite?.(["data/index.db", "data/other.db"]);
+        mocks.order.push("write data");
+        return { restored: true };
+      },
+    );
 
     await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
 
     expect(mocks.acquireRestoreLock).toHaveBeenCalledWith(path.resolve("C:/goat/root"));
-    expect(mocks.order).toEqual(["acquire lock", "check address", "restore", "release lock"]);
+    // Checking the archive can block long enough to stop the lock's refresh, so the lock is checked
+    // again, and upgrade backups stop matching the data, before anything is written.
+    expect(mocks.order).toEqual([
+      "acquire lock",
+      "check address",
+      "check archive",
+      "confirm lock",
+      "record restore beside data/index.db",
+      "record restore beside data/other.db",
+      "write data",
+      "release lock",
+    ]);
+  });
+
+  it("writes nothing when the lock was lost while the archive was checked", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    const lost = new Error("This restore's lock marker restore.lock was removed while the restore was getting ready");
+    mocks.confirmRestoreLock.mockRejectedValue(lost);
+    const written = vi.fn();
+    mocks.restoreBackupOffline.mockImplementation(
+      async (input: { beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void> }) => {
+        await input.beforeRuntimeWrite?.(["data/index.db"]);
+        written();
+        return { restored: true };
+      },
+    );
+
+    await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toBe(lost);
+    expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+    expect(written).not.toHaveBeenCalled();
+    expect(mocks.releaseRestoreLock).toHaveBeenCalledTimes(1);
   });
 
   it("releases the restore lock when the restore fails", async () => {
@@ -171,6 +217,7 @@ describe("admin backup CLI", () => {
       rootDir: path.resolve("C:/goat/root"),
       filePath: "backup.zip",
       confirm: true,
+      beforeRuntimeWrite: expect.any(Function),
     });
     expect(JSON.parse(output.join(""))).toEqual({ restored: true, filePath: "backup.zip" });
 
