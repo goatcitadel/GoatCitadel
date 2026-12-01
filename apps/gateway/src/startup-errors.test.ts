@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   attachOperatorSummary,
+  BundledPostgresLeftRunningError,
+  isBundledPostgresLeftRunningError,
   isNonRetryableStartupError,
   NON_RETRYABLE_STARTUP_EXIT_CODE,
   NonRetryableStartupError,
@@ -35,5 +37,33 @@ describe("operator summaries on startup errors", () => {
     expect(readOperatorSummary(new Error("x"))).toBeUndefined();
     expect(readOperatorSummary("text")).toBeUndefined();
     expect(readOperatorSummary(undefined)).toBeUndefined();
+  });
+});
+
+describe("bundled PostgreSQL left running after a failed start", () => {
+  it("says the server may still be running and keeps the start failure's message, summary and retry kind", () => {
+    const startFailure = attachOperatorSummary(new NonRetryableStartupError("never became reachable"), "Plain words.");
+    const stopFailure = new Error("Bundled Postgres docker shutdown failed. daemon went away");
+
+    const error = new BundledPostgresLeftRunningError(startFailure, stopFailure);
+
+    expect(error.message).toContain("never became reachable");
+    expect(error.message).toContain("may still be running");
+    expect(error.message).toContain("daemon went away");
+    expect(error.cause).toBe(startFailure);
+    expect(error.stopError).toBe(stopFailure);
+    expect(readOperatorSummary(error)).toBe("Plain words.");
+    expect(isNonRetryableStartupError(error)).toBe(true);
+    expect(isBundledPostgresLeftRunningError(error)).toBe(true);
+  });
+
+  it("keeps an ordinary start failure retryable and tells other errors apart", () => {
+    const error = new BundledPostgresLeftRunningError(new Error("never became reachable"), "stop timed out");
+
+    expect(error.message).toContain("stop timed out");
+    expect(readOperatorSummary(error)).toBeUndefined();
+    expect(isNonRetryableStartupError(error)).toBe(false);
+    expect(isBundledPostgresLeftRunningError(new Error("never became reachable"))).toBe(false);
+    expect(isBundledPostgresLeftRunningError(undefined)).toBe(false);
   });
 });

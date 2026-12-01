@@ -23,7 +23,7 @@ import {
   resolveGatewayPostgresConnectionOptions,
 } from "./postgres-runtime-config.js";
 import { probeBundledPostgresTcpPort, tcpPortAcceptsConnections } from "./bundled-postgres-port-probe.js";
-import { NonRetryableStartupError, attachOperatorSummary } from "./startup-errors.js";
+import { BundledPostgresLeftRunningError, NonRetryableStartupError, attachOperatorSummary } from "./startup-errors.js";
 
 export const POSTGRES_IMAGE = "postgres:16-alpine";
 const READY_POLL_MS = 500;
@@ -181,19 +181,13 @@ export async function ensureBundledPostgresRuntime(
     nativeRuntime = await tryStartNativeBundledPostgres(config);
     setBootCheckpoint(`bundled-pg:try-native-returned (got-runtime=${Boolean(nativeRuntime)})`);
     if (nativeRuntime) {
-      try {
+      return await finishOrStopLaunchedBundledPostgres(nativeRuntime, async () => {
         setBootCheckpoint("bundled-pg:waitForBundledPostgres");
         await waitForBundledPostgres(config);
         setBootCheckpoint("bundled-pg:ensureDatabaseExists");
         await ensureDatabaseExists(config);
         setBootCheckpoint("bundled-pg:native-path-complete");
-        return nativeRuntime;
-      } catch (error) {
-        await nativeRuntime.stop().catch(() => {
-          // Startup is already failing; preserve the readiness/setup error.
-        });
-        throw error;
-      }
+      });
     }
     if (nativeConfigured || isNativeBundledPostgresOwnedCluster(config)) {
       throw new NonRetryableStartupError(buildNativeCommandsUnavailableMessage(config));
@@ -209,9 +203,11 @@ export async function ensureBundledPostgresRuntime(
 
   const dockerRuntime = await tryStartDockerBundledPostgres(config);
   if (dockerRuntime) {
-    await waitForBundledPostgres(config);
-    await ensureDatabaseExists(config);
-    return dockerRuntime;
+    // A Docker container outlives this process, so a failed start must stop what it launched.
+    return finishOrStopLaunchedBundledPostgres(dockerRuntime, async () => {
+      await waitForBundledPostgres(config);
+      await ensureDatabaseExists(config);
+    });
   }
 
   // Neither a native binDir nor a reachable Docker daemon exists. Nothing about
@@ -237,6 +233,36 @@ export async function ensureBundledPostgresRuntime(
     ),
     bundledPostgresOperatorSummary("no_backend", config.assistant.database.bundledPostgres.port),
   );
+}
+
+/**
+ * Runs the startup steps that follow a launch and returns the handle once they pass. When a step fails,
+ * what was launched is stopped before the failure is rethrown. A handle for a server that was already
+ * running when startup arrived stops nothing, so that server is left alone.
+ */
+async function finishOrStopLaunchedBundledPostgres(
+  runtime: BundledPostgresRuntimeHandle,
+  steps: () => Promise<void>,
+): Promise<BundledPostgresRuntimeHandle> {
+  try {
+    await steps();
+  } catch (error) {
+    throw await stopAfterFailedStart(runtime, error);
+  }
+  return runtime;
+}
+
+/**
+ * Stops what a failed start launched and gives the error to throw. When the stop fails as well, the
+ * error says the server may still be running, so the caller keeps treating the data as in use.
+ */
+async function stopAfterFailedStart(runtime: BundledPostgresRuntimeHandle, startError: unknown): Promise<Error> {
+  try {
+    await runtime.stop();
+  } catch (stopError) {
+    return new BundledPostgresLeftRunningError(normalizeError(startError), stopError);
+  }
+  return normalizeError(startError);
 }
 
 /**
@@ -607,6 +633,10 @@ async function tryStartNativeBundledPostgres(
     };
   }
 
+  const runtime: BundledPostgresRuntimeHandle = {
+    strategy: "native",
+    stop: () => stopNativeBundledPostgres(config, commands.pgCtl, dataDir),
+  };
   setBootCheckpoint("native-pg:pg_ctl-start-running");
   try {
     // Use -W so the launcher exits promptly. The Gateway probes database
@@ -634,28 +664,31 @@ async function tryStartNativeBundledPostgres(
         }),
       ))
     ) {
-      throw await buildNativeStartError(config, logFile, error);
+      const startError = await buildNativeStartError(config, logFile, error);
+      // No postmaster was running before the launch, so a live one now is one the launcher started
+      // before it failed.
+      if (readLivePostmasterPid(dataDir) === undefined) {
+        throw startError;
+      }
+      throw await stopAfterFailedStart(runtime, startError);
     }
   }
 
-  await markNativeBundledPostgresBackend(dataDir);
+  return finishOrStopLaunchedBundledPostgres(runtime, () => markNativeBundledPostgresBackend(dataDir));
+}
 
-  return {
-    strategy: "native",
-    stop: async () => {
-      const stopTimeoutMs = config.assistant.database.bundledPostgres.stopTimeoutMs;
-      const stopTimeoutSeconds = Math.ceil(stopTimeoutMs / 1_000);
-      try {
-        await execFileAwaited(
-          commands.pgCtl,
-          ["-D", dataDir, "-w", "-t", String(stopTimeoutSeconds), "stop", "-m", "fast"],
-          stopTimeoutMs + 10_000,
-        );
-      } catch (error) {
-        throw reportBundledPostgresStopFailure("native", error);
-      }
-    },
-  };
+async function stopNativeBundledPostgres(config: GatewayRuntimeConfig, pgCtl: string, dataDir: string): Promise<void> {
+  const stopTimeoutMs = config.assistant.database.bundledPostgres.stopTimeoutMs;
+  const stopTimeoutSeconds = Math.ceil(stopTimeoutMs / 1_000);
+  try {
+    await execFileAwaited(
+      pgCtl,
+      ["-D", dataDir, "-w", "-t", String(stopTimeoutSeconds), "stop", "-m", "fast"],
+      stopTimeoutMs + 10_000,
+    );
+  } catch (error) {
+    throw reportBundledPostgresStopFailure("native", error);
+  }
 }
 
 function launchNativeBundledPostgres(
@@ -783,14 +816,19 @@ async function tryStartDockerBundledPostgres(
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-  } finally {
+  } catch (error) {
     await fs.rm(dockerEnvDir, { recursive: true, force: true });
+    throw error;
   }
 
-  return {
-    strategy: "docker",
-    stop: () => stopDockerBundledPostgres(config, containerName),
-  };
+  // The container is running from here on, so a failure to remove the password file stops it.
+  return finishOrStopLaunchedBundledPostgres(
+    {
+      strategy: "docker",
+      stop: () => stopDockerBundledPostgres(config, containerName),
+    },
+    () => fs.rm(dockerEnvDir, { recursive: true, force: true }),
+  );
 }
 
 async function waitForBundledPostgres(config: GatewayRuntimeConfig): Promise<void> {
