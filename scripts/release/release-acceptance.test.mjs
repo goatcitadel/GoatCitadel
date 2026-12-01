@@ -44,6 +44,30 @@ function workflowJobBlock(workflow, jobName) {
   return workflow.match(new RegExp(`\\n  ${jobName}:\\n([\\s\\S]*?)(?=\\n  [a-z0-9][a-z0-9-]*:\\n|$)`, "u"))?.[1];
 }
 
+function jobNeeds(block) {
+  const single = block.match(/^ {4}needs: ([a-z0-9-]+)$/mu);
+  if (single) return [single[1]];
+  const list = block.match(/^ {4}needs:\n((?: {6}- [a-z0-9-]+\n?)+)/mu);
+  return list ? [...list[1].matchAll(/- ([a-z0-9-]+)/gu)].map((match) => match[1]) : [];
+}
+
+function workflowJobs(workflow) {
+  const section = workflow.slice(workflow.indexOf("\njobs:\n"));
+  return new Map(
+    [...section.matchAll(/\n {2}([a-z0-9][a-z0-9-]*):\n/gu)].map(([, name]) => {
+      const block = workflowJobBlock(section, name);
+      return [name, { block, needs: jobNeeds(block) }];
+    }),
+  );
+}
+
+function waitsOn(jobs, name, target, seen = new Set()) {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  const needs = jobs.get(name)?.needs ?? [];
+  return needs.includes(target) || needs.some((need) => waitsOn(jobs, need, target, seen));
+}
+
 function assertInOrder(block, markers) {
   const indexes = markers.map((marker) => {
     const index = block.indexOf(marker);
@@ -340,6 +364,26 @@ test("a v tag cannot reach signing or publication without the acceptance gate", 
     "--require-success",
     "--acceptance-record artifacts/release/acceptance-record/release-candidate-acceptance.json",
   ]);
+});
+
+test("no job in the release environment can use signing credentials before the acceptance gate passes", () => {
+  const jobs = workflowJobs(workflowText("release-installers.yml"));
+  for (const [name, { needs }] of jobs) {
+    for (const need of needs) assert.ok(jobs.has(need), `${name} needs an unknown job: ${need}`);
+  }
+  const releaseJobs = [...jobs]
+    .filter(([, { block }]) => /^ {4}environment: release$/mu.test(block))
+    .map(([name]) => name);
+  for (const signer of ["windows-component-sign", "windows-installer-sign", "macos-sign-notarize"]) {
+    assert.ok(releaseJobs.includes(signer), `${signer} should run in the release environment`);
+    assert.ok(
+      jobs.get(signer).needs.includes("release-acceptance"),
+      `${signer} should need release-acceptance directly`,
+    );
+  }
+  for (const name of releaseJobs) {
+    assert.ok(waitsOn(jobs, name, "release-acceptance"), `${name} should wait on release-acceptance`);
+  }
 });
 
 test("the acceptance workflow records only from a dispatched branch and keeps inputs out of scripts", () => {
