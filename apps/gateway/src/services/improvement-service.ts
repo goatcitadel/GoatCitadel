@@ -3594,7 +3594,7 @@ export class ImprovementService {
         kind: "playbook",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Cowork > Replay Overrides",
+        nativeDestination: "System › Improvement (/system/improvement)",
         evidenceCount: Math.max(1, topFinding.recurrenceCount),
       });
     }
@@ -3606,7 +3606,7 @@ export class ImprovementService {
         kind: "specialist_candidate",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Skills > Candidate Lifecycle",
+        nativeDestination: "Library › Candidates and mesh",
         evidenceCount: Math.max(1, suggestion.evidenceCount),
       });
     }

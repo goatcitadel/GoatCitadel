@@ -2,7 +2,7 @@
 
 GoatCitadel implements four compound-engineering capabilities natively. They reuse Gateway-owned state, Prompt Pack benchmarks, Assembly, durable Chat delegation, approvals, Code Mode, and Library Knowledge. No external plugin runtime or alternate Chat/Cowork/Code surface is introduced.
 
-All four features are on by default and independently controlled; an operator can turn each off:
+All four features are on by default and independently controlled; an operator can turn each off. They became default-on on 2026-11-20 with every other shipped feature switch, before the enablement proof described below was recorded:
 
 | Capability | Feature flag | Canonical owner |
 |---|---|---|
@@ -48,4 +48,4 @@ Active reads are workspace/project/path scoped, recheck source file hashes and c
 - `pnpm verify:visual:regression`
 - `pnpm docs:check`
 
-Default enablement requires both SQLite/PostgreSQL parity and packaged Mission Control proof; source typecheck or focused unit tests alone are not an enablement decision.
+Default enablement was meant to require both SQLite/PostgreSQL parity and packaged Mission Control proof; source typecheck or focused unit tests alone are not an enablement decision. That proof is not recorded for these four features yet, so they stay outside the `1.0` claim (see [the 1.0 contract](1_0_CONTRACT.md)) even though they ship switched on.

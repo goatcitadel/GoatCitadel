@@ -86,7 +86,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
         64 + Math.min(importedSkills.length, 3) * 3 + Math.min(input.improvementReportCount, 6) * 2,
       ),
       rationale: "Skill lifecycle, import provenance, and weekly replay artifacts already persist in native stores.",
-      nativeDestination: "System › Improvement / Library › Agents",
+      nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
       evidence: [
         `${importedSkills.length} repo-managed imported skills`,
         `${input.improvementReportCount} weekly improvement reports`,
@@ -104,7 +104,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
         40 + Math.min(input.improvementReportCount, 8) * 6 + Math.min(input.proposals.length, 6) * 3,
       ),
       rationale: "Weekly replay and inspectable proposals make the feedback loop native, reviewable, and bounded.",
-      nativeDestination: "System › Improvement",
+      nativeDestination: "System › Improvement (/system/improvement)",
       evidence: [
         `${input.improvementReportCount} replay-backed weekly reports`,
         `${input.proposals.length} proposal records available for inspection`,

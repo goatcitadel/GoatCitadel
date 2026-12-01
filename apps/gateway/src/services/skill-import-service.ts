@@ -824,22 +824,22 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   proactive_automation: {
     nativeAlternativeName: "Native proactive durable runs and notification taxonomy",
-    nativeDestination: "Chat/Cowork proactive settings",
+    nativeDestination: "Work › Schedules",
     blockingReason: "GoatCitadel already owns proactive runs natively through durable execution.",
   },
   auto_updates: {
     nativeAlternativeName: "Update Scout and improvement ledger",
-    nativeDestination: "Ops > Runtime / Library > Improvements",
+    nativeDestination: "System › Runtime / System › Improvement (/system/improvement)",
     blockingReason: "Updates must stay report-first and proposal-backed instead of auto-applying.",
   },
   openclaw_experiment: {
     nativeAlternativeName: "Native OpenClaw parity and governed execution",
-    nativeDestination: "Docs > OpenClaw parity / Cowork",
+    nativeDestination: "Docs › OpenClaw parity / Chat",
     blockingReason: "OpenClaw-derived workflows need compatibility review before runtime use.",
   },
   google_cli_oauth: {
     nativeAlternativeName: "Native integration diagnostics and OAuth guidance",
-    nativeDestination: "Settings > Integrations",
+    nativeDestination: "Capabilities › Connectors › Advanced setup › Integrations",
     blockingReason: "Google CLI/OAuth flows should remain connector-scoped and operator-visible.",
   },
   global_search_broker: {
@@ -849,22 +849,22 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   typed_memory_ontology: {
     nativeAlternativeName: "Memory entities and relations",
-    nativeDestination: "Library > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "Typed memory belongs under MemoryLifecycleService with write-gate governance.",
   },
   decision_journal: {
     nativeAlternativeName: "Decision journal",
-    nativeDestination: "Library > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "Decision records and retrospectives are native structured memory records.",
   },
   automation_designer: {
     nativeAlternativeName: "Automation Designer",
-    nativeDestination: "Ops > Runtime / Cowork recipes",
+    nativeDestination: "Work › Automation designer",
     blockingReason: "Automation recipes are advisory until explicit operator plan or cron creation.",
   },
   voice_transcription: {
     nativeAlternativeName: "Managed local whisper.cpp voice runtime",
-    nativeDestination: "Settings > Runtime / Voice",
+    nativeDestination: "Settings › Advanced (voice runtime)",
     blockingReason: "GoatCitadel already owns local transcription runtime setup and diagnostics.",
   },
   frontend_review_guidance: {
@@ -874,12 +874,12 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   canvas_a2ui: {
     nativeAlternativeName: "A2UI Canvas proof lane",
-    nativeDestination: "Ops > Diagnostics / A2UI contract",
+    nativeDestination: "System › Diagnostics / A2UI contract",
     blockingReason: "Canvas automation requires host proof before callable runtime activation.",
   },
   desktop_control_high_risk: {
     nativeAlternativeName: "Future native desktop automation design",
-    nativeDestination: "Docs > Desktop automation safety",
+    nativeDestination: "Docs › Desktop automation safety",
     blockingReason: "Direct desktop control is blocked until explicit visible operator-session safeguards exist.",
   },
 };
