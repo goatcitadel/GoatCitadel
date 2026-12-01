@@ -663,6 +663,38 @@ test("release package invalidates the previous archive when a checksum fails", (
   assert.equal(fs.existsSync(archive), false);
 });
 
+test("failed Windows compression leaves no published archive", { skip: process.platform !== "win32" }, (t) => {
+  const fixture = makeReleasePackageFixture(t);
+  const preload = path.join(fixture.root, "fail-windows-archive.cjs");
+  const compressor = [
+    "function Compress-Archive {",
+    "[CmdletBinding()] param([string]$Path, [string]$LiteralPath, [string]$DestinationPath, [switch]$Force)",
+    "[System.IO.File]::WriteAllText($DestinationPath, 'partial archive')",
+    "Write-Error 'Fixture compression failure'",
+    "Write-Output 'This can hide a non-terminating error'",
+    "}",
+  ].join("\n");
+  fs.writeFileSync(
+    preload,
+    `const childProcess = require("node:child_process");
+const spawnSync = childProcess.spawnSync;
+childProcess.spawnSync = (command, args, options) => {
+  if (command === "zip" && args[0] === "-r") return { status: 1 };
+  if (command === "powershell" && args.at(-1).includes("Compress-Archive")) {
+    args = [...args.slice(0, -1), ${JSON.stringify(compressor)} + "\\n" + args.at(-1)];
+  }
+  return spawnSync(command, args, options);
+};
+require("node:module").syncBuiltinESMExports();`,
+  );
+  const result = runReleasePackageAssembler(fixture, { nodeArgs: ["--require", preload] });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Fixture compression failure/u);
+  assert.match(result.stderr, /Compress-Archive exited with code 1/u);
+  assert.equal(fs.existsSync(path.join(fixture.outDir, "GoatCitadel-v1.0.0-release-package.zip")), false);
+  assert.equal(fs.readdirSync(fixture.outDir).some((name) => name.startsWith(".release-archive-")), false);
+});
+
 test("release package refuses a POSIX backslash alias for a signed artifact", { skip: process.platform === "win32" }, (t) => {
   const fixture = makeReleasePackageFixture(t);
   const relativePath = fixedSignedArtifactFixturePaths()[0];
@@ -1182,10 +1214,8 @@ test("release certificate refuses a POSIX backslash alias for a nested asset", {
 test("OIDC write is isolated to fixed-input artifact and certificate signers", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/release-installers.yml", import.meta.url), "utf8");
   assert.match(workflow, /permissions:\s*\n\s*actions: read\s*\n\s*contents: read\s*\n\s*id-token: none/);
-  const artifactSignerBlock =
-    workflow.match(/\n  release-artifact-sign:\n([\s\S]*?)(?=\n  release-assemble:\n)/)?.[1] ?? "";
-  const certificateSignerBlock =
-    workflow.match(/\n  release-certificate-sign:\n([\s\S]*?)(?=\n  release-finalize:\n)/)?.[1] ?? "";
+  const artifactSignerBlock = workflowJob(workflow, "release-artifact-sign");
+  const certificateSignerBlock = workflowJob(workflow, "release-certificate-sign");
   const allowedSignerActions = [
     "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",

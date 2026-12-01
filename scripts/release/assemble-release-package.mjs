@@ -610,8 +610,9 @@ function runZip(cwd, destinationPath, targetName) {
       "powershell",
       [
         "-NoProfile",
+        "-NonInteractive",
         "-Command",
-        `Compress-Archive -Path '${escapedSourcePath}' -DestinationPath '${escapedDestinationPath}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Compress-Archive -LiteralPath '${escapedSourcePath}' -DestinationPath '${escapedDestinationPath}' -Force -ErrorAction Stop`,
       ],
       {
         cwd,
