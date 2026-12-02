@@ -106,6 +106,26 @@ describe("BackupRetentionService", () => {
     );
   });
 
+  it.skipIf(process.platform === "win32")("keeps staging and published backup directories private", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-permissions-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const config = createConfig(rootDir);
+    const service = new BackupRetentionService({
+      config,
+      storage: createStorageMock({
+        snapshotImpl: async (destination) => {
+          const stagingRoot = path.dirname(path.dirname(path.dirname(destination)));
+          expect((await fs.stat(stagingRoot)).mode & 0o777).toBe(0o700);
+          await fs.copyFile(config.dbPath, destination);
+        },
+      }),
+    });
+
+    const created = await service.createBackup();
+    expect((await fs.stat(created.outputPath)).mode & 0o777).toBe(0o700);
+  });
+
   it("creates and restores a backup for the configured SQLite database path", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-custom-database-");

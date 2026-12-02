@@ -116,6 +116,28 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
+  it.each(["missing directory", "missing manifest", "corrupt database"] as const)(
+    "stops before a retry when the recorded backup has a %s",
+    async (damage) => {
+      const install = await createInstall();
+      const first = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+      if (first.status !== "backed_up") throw new Error("Expected an upgrade backup");
+      if (damage === "missing directory") {
+        await fs.rm(first.backupPath, { recursive: true });
+      } else if (damage === "missing manifest") {
+        await fs.unlink(path.join(first.backupPath, "manifest.json"));
+      } else {
+        await fs.writeFile(path.join(first.backupPath, "payload", "data", "index.db"), "corrupted test fixture");
+      }
+      const createBackup = vi.fn();
+
+      await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, createBackup })).rejects.toThrow(
+        /Recover the original backup before retrying this upgrade/u,
+      );
+      expect(createBackup).not.toHaveBeenCalled();
+    },
+  );
+
   it("clears its own half-written upgrade backup left by a start that was cut off", async () => {
     const install = await createInstall();
     // The process stops partway through writing the backup, leaving its staging folder behind.

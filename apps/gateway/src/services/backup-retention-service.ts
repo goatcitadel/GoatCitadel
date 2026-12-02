@@ -419,11 +419,13 @@ export class BackupRetentionService {
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
     const payloadDir = path.join(tempDir, "payload");
+    let stagingOwned = false;
     let published = false;
     try {
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
-      await fs.rm(tempDir, { recursive: true, force: true });
-      await fs.mkdir(payloadDir, { recursive: true });
+      await fs.mkdir(tempDir, { mode: 0o700 });
+      stagingOwned = true;
+      await fs.mkdir(payloadDir, { mode: 0o700 });
 
       const { driver, postgres } = this.config.assistant.database;
       const configuredNames = [postgres?.connectionStringEnv, postgres?.passwordEnv];
@@ -466,7 +468,7 @@ export class BackupRetentionService {
         manifest,
       };
     } finally {
-      if (!published) {
+      if (stagingOwned && !published) {
         await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
       }
     }
@@ -626,11 +628,12 @@ export class BackupRetentionService {
     if (mode === "bundled") {
       const bundledDump = tryDumpViaBundledDocker(this.config, connection, env, ancillaryEnv);
       if (bundledDump) {
-        await fs.writeFile(dumpPath, bundledDump);
+        await fs.writeFile(dumpPath, bundledDump, { mode: 0o600 });
         return;
       }
     }
     await runNativePostgresDump(resolvePgDumpCommand(this.config, ancillaryEnv), dumpPath, connection, env);
+    if (process.platform !== "win32") await fs.chmod(dumpPath, 0o600);
   }
 }
 

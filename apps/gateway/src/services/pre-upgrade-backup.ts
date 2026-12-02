@@ -4,7 +4,7 @@ import path from "node:path";
 import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { attachOperatorSummary } from "../startup-errors.js";
-import { BackupRetentionService } from "./backup-retention-service.js";
+import { BackupRetentionService, verifyBackupOffline } from "./backup-retention-service.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
 import { STARTED_BUILD_MARKER_FILE, UPGRADE_BACKUP_RECORD_FILE } from "./upgrade-backup-files.js";
@@ -144,10 +144,9 @@ export async function backupBeforeUpgrade(
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
-  const reusable = await findReusableBackup(record, backupDir, build, started);
-  if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
-
   try {
+    const reusable = await findReusableBackup(record, backupDir, build, started);
+    if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
     const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started?.dataGeneration);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
@@ -425,8 +424,24 @@ async function findReusableBackup(
   );
   if (!candidate) return undefined;
   const folder = backupFolderPath(backupDir, candidate.name);
-  const stat = await fs.stat(folder).catch(() => undefined);
-  return stat?.isDirectory() ? folder : undefined;
+  try {
+    const stat = await fs.lstat(folder);
+    if (!stat.isDirectory()) throw new Error("The recorded path is not a backup directory.");
+    const verification = await verifyBackupOffline({ filePath: folder, backupDir });
+    if (
+      !verification.verified ||
+      !verification.contractCoverage.minimumSet.database.verified ||
+      verification.backupId !== candidate.name
+    ) {
+      throw new Error("The recorded backup manifest and database payload did not verify.");
+    }
+  } catch (cause) {
+    throw new Error(
+      `The recorded pre-upgrade backup at ${folder} could not be verified. Recover the original backup before retrying this upgrade.`,
+      { cause },
+    );
+  }
+  return folder;
 }
 
 /** The backup service cleans up its staging folder only while the process lives. */
