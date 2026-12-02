@@ -312,6 +312,35 @@ describe("telling which databases an unfinished restore replaced", () => {
     });
   });
 
+  it("does not take a database it cannot read as gone", async () => {
+    const rootDir = await makeRoot();
+    const databasePath = await makeDatabase(rootDir, "data/index.db", "older database");
+    await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths: [databasePath],
+      restoredDigests: { [databasePath]: sha256("restored copy") },
+    });
+    await replaceWith(databasePath, "restored co");
+    const eio = () => Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }));
+    const stat = fs.stat.bind(fs);
+    const lstat = fs.lstat.bind(fs);
+    vi.spyOn(fs, "stat").mockImplementation(((target: string, ...rest: unknown[]) =>
+      target === databasePath ? eio() : (stat as (...args: unknown[]) => unknown)(target, ...rest)) as typeof fs.stat);
+    vi.spyOn(fs, "lstat").mockImplementation(((target: string, ...rest: unknown[]) =>
+      target === databasePath
+        ? eio()
+        : (lstat as (...args: unknown[]) => unknown)(target, ...rest)) as typeof fs.lstat);
+    try {
+      await expect((await findPendingRestore(rootDir))!.classifyDatabases()).resolves.toEqual({
+        unchanged: [],
+        replaced: [],
+        uncertain: [databasePath],
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("does not accept a changed database whose earlier state is unknown unless it is a complete copy", async () => {
     const rootDir = await makeRoot();
     const databasePath = path.join(rootDir, "data", "index.db");

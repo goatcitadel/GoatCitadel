@@ -315,8 +315,9 @@ async function classifyDatabases(root: string, record: UnfinishedRestoreRecord):
     if (sameFingerprint(record.before[relativePath], now)) {
       states.unchanged.push(databasePath);
     } else if (!now) {
-      // Nothing there to accept; marking its backups costs at most one extra backup.
-      states.replaced.push(databasePath);
+      // Nothing there to accept, so marking its backups costs at most one extra backup. A file that
+      // is there but cannot be read could be a copy cut off partway, so it is not taken as gone.
+      ((await isMissing(databasePath)) ? states.replaced : states.uncertain).push(databasePath);
     } else {
       const digest = await digestBackupFile(databasePath).then(
         (result) => result.sha256,
@@ -327,6 +328,15 @@ async function classifyDatabases(root: string, record: UnfinishedRestoreRecord):
     }
   }
   return states;
+}
+
+async function isMissing(filePath: string): Promise<boolean> {
+  try {
+    await fs.lstat(filePath);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 /** A database that cannot be read now, or was not read before, counts as replaced. */
