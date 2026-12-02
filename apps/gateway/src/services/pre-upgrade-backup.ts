@@ -147,7 +147,7 @@ export async function backupBeforeUpgrade(
   const reusable = await findReusableBackup(record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started?.dataGeneration);
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -160,7 +160,7 @@ async function writeUpgradeBackup(
   backupDir: string,
   packaged: PackagedBuild,
   options: PreUpgradeBackupOptions,
-  dataGeneration?: string,
+  started?: StartedBuild,
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
@@ -176,13 +176,16 @@ async function writeUpgradeBackup(
   const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
   const backups = [
-    { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration },
+    { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
-  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), {
-    backups: backups.slice(0, PRE_UPGRADE_BACKUP_KEEP),
-  });
-  for (const entry of backups.slice(PRE_UPGRADE_BACKUP_KEEP)) {
+  // Later attempts may already include writes from a failed migration. Keep the first recovery
+  // copy for this generation even if attempts for other builds fill up the retention window.
+  const firstRecoveryCopy = [...backups].reverse().find((entry) => backupMatchesDataGeneration(entry, started));
+  const kept = backups.slice(0, PRE_UPGRADE_BACKUP_KEEP);
+  if (firstRecoveryCopy && !kept.includes(firstRecoveryCopy)) kept[kept.length - 1] = firstRecoveryCopy;
+  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: kept });
+  for (const entry of backups.filter((entry) => !kept.includes(entry))) {
     // The new backup is safely written, so an old one that can't be removed (a file held open) must
     // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
     await fs.rm(backupFolderPath(backupDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
@@ -433,12 +436,7 @@ async function findReusableBackup(
   started: StartedBuild | undefined,
 ): Promise<string | undefined> {
   const candidate = record.backups.find(
-    (entry) =>
-      entry.build === build &&
-      !entry.superseded &&
-      (entry.dataGeneration !== undefined || started?.dataGeneration !== undefined
-        ? entry.dataGeneration === started?.dataGeneration
-        : entry.createdAtMs > (started?.startedAtMs ?? 0)),
+    (entry) => entry.build === build && backupMatchesDataGeneration(entry, started),
   );
   if (!candidate) return undefined;
   const folder = backupFolderPath(backupDir, candidate.name);
@@ -463,6 +461,13 @@ async function findReusableBackup(
     );
   }
   return folder;
+}
+
+function backupMatchesDataGeneration(entry: UpgradeBackupRecord["backups"][number], started?: StartedBuild): boolean {
+  if (entry.superseded) return false;
+  return entry.dataGeneration !== undefined || started?.dataGeneration !== undefined
+    ? entry.dataGeneration === started?.dataGeneration
+    : entry.createdAtMs > (started?.startedAtMs ?? 0);
 }
 
 /** The backup service cleans up its staging folder only while the process lives. */

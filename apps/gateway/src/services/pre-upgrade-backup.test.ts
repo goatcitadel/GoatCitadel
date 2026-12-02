@@ -728,6 +728,41 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
+  it("retains the pre-migration copy across consecutive failed starts of different builds", async () => {
+    const install = await createInstall();
+    const options = { appDir: install.appDir };
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, options));
+    const writeVersion = (version: string) =>
+      fs.writeFile(path.join(install.appDir, "release-manifest.json"), JSON.stringify({ version, sourceCommit: SHA }));
+    await writeVersion("1.0.1");
+    const first = await backupBeforeUpgrade(install.config, options);
+    if (first.status !== "backed_up") throw new Error("Expected the original recovery copy");
+    const db = new DatabaseSync(install.config.dbPath);
+    try {
+      db.exec("UPDATE conversations SET title = 'partially migrated'");
+    } finally {
+      db.close();
+    }
+
+    for (const version of ["1.0.2", "1.0.3", "1.0.4", "1.0.5"]) {
+      await writeVersion(version);
+      await expect(backupBeforeUpgrade(install.config, options)).resolves.toMatchObject({ status: "backed_up" });
+    }
+
+    expect(await listBackups(install.backupDir)).toHaveLength(PRE_UPGRADE_BACKUP_KEEP);
+    const original = new DatabaseSync(path.join(first.backupPath, "payload", "data", "index.db"), { readOnly: true });
+    try {
+      expect(original.prepare("SELECT title FROM conversations").get()).toEqual({ title: "kept across upgrades" });
+    } finally {
+      original.close();
+    }
+
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, options));
+    await writeVersion("1.0.6");
+    await backupBeforeUpgrade(install.config, options);
+    await expect(fs.stat(first.backupPath)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it(`keeps only its own newest ${PRE_UPGRADE_BACKUP_KEEP} upgrade backups and leaves other backups alone`, async () => {
     const install = await createInstall({ version: "1.0.0" });
     // Another install's upgrade backups and an ordinary backup share the folder.
