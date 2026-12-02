@@ -188,7 +188,7 @@ describe("mission-control-next vite config", () => {
     const configDir = path.dirname(fileURLToPath(import.meta.url));
     const packageJson = JSON.parse(fs.readFileSync(path.join(configDir, "package.json"), "utf8"));
 
-    expect(packageJson.devDependencies.terser).toBe("5.51.2");
+    expect(packageJson.devDependencies.terser).toBe("5.51.3");
     expect(packageJson.dependencies).not.toHaveProperty("terser");
   });
 
