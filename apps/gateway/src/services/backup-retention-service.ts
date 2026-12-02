@@ -240,8 +240,13 @@ async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWr
     await publishSqliteRestoreFamilies(write.payloadDir, write.runtimeRoot, write.sqlitePaths);
   } catch (error) {
     if (isCommittedSqliteRestoreError(error)) {
-      // Only removing the old database files failed; the restored ones are in place.
-      await hooks.afterDatabasesPublished?.(write.databaseTargets);
+      // Only removing the old database files failed; the restored ones are in place. That failure
+      // stays first if recording the restore fails too: the folder left behind must go before a
+      // rerun or a clear is let in.
+      await hooks.afterDatabasesPublished?.(write.databaseTargets).catch((hookError: unknown) => {
+        const reason = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+        throw new AggregateError([error, hookError], `${reason(error)} ${reason(hookError)}`, { cause: hookError });
+      });
     } else if (!fileCopied && !(error instanceof SqliteRestoreRecoveryError)) {
       await reportRuntimeUnchanged(hooks, write.databaseTargets, error);
     }

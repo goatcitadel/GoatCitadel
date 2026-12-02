@@ -7,6 +7,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findSqliteRestoreRecovery } from "../unfinished-restore.js";
 import { BackupRetentionService, restoreBackupOffline, verifyBackupOffline } from "./backup-retention-service.js";
+import { checkSqliteDatabaseIntact } from "./sqlite-restore-publish.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 
 const tempRoots: string[] = [];
@@ -910,7 +911,10 @@ describe("BackupRetentionService", () => {
               value: restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()?.value,
               recoveryLeft: await fs.stat(path.join(restoreRoot, ".goatcitadel-sqlite-restore")).then(
                 () => true,
-                () => false,
+                (error: NodeJS.ErrnoException) => {
+                  if (error.code === "ENOENT") return false;
+                  throw error;
+                },
               ),
             });
           } finally {
@@ -966,23 +970,55 @@ describe("BackupRetentionService", () => {
     }
   });
 
-  it("keeps every old database file when the recovery folder cannot be marked, so none is half deleted", async () => {
-    const backupDir = await makeTempDir("gc-backups-marker-fails-");
+  it("reports the cleanup failure first when recording the restore fails too", async () => {
+    const backupDir = await makeTempDir("gc-backups-cleanup-and-record-fail-");
     const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
-    const restoreRoot = await makeTempDir("gc-restore-marker-fails-");
+    const restoreRoot = await makeTempDir("gc-restore-cleanup-and-record-fail-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
+    const rm = fs.rm.bind(fs);
+    vi.spyOn(fs, "rm").mockImplementation(async (...args: Parameters<typeof fs.rm>) => {
+      if (args[0] === path.join(recoveryRoot, "data")) throw new Error("EBUSY: resource busy or locked");
+      await rm(...args);
+    });
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished: async () => {
+          throw new Error("ENOSPC: the restore could not be recorded.");
+        },
+      }),
+    ).rejects.toThrow(
+      `SQLite restore completed but retained recovery files need cleanup: ${recoveryRoot} ENOSPC: the restore could not be recorded.`,
+    );
+  });
+
+  it.each([
+    ["writing the recovery folder's marker", "marker"],
+    ["flushing a restored database to disk", "sync"],
+  ])("puts the old database back when %s fails", async (_label, failing) => {
+    const backupDir = await makeTempDir("gc-backups-publish-step-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-publish-step-fails-");
     const databasePath = path.join(restoreRoot, "data", "index.db");
     await fs.mkdir(path.dirname(databasePath), { recursive: true });
     await createCrashRetainedWal(databasePath, "older target");
     const suffixes = ["", "-wal", "-shm"];
     const original = await Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)));
     const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
-    const markerPath = path.join(recoveryRoot, "restored-databases-in-place.json");
+    const markerTemp = path.join(recoveryRoot, "restored-databases-in-place.json.tmp");
     const open = fs.open.bind(fs);
     vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-      if (args[0] === markerPath) throw new Error("ENOSPC: no space left on device");
+      if (failing === "marker" && args[0] === markerTemp) throw new Error("ENOSPC: no space left on device");
+      if (failing === "sync" && args[0] === databasePath && args[1] === "r+") throw new Error("EIO: i/o error");
       return await open(...args);
     });
-    const rm = vi.spyOn(fs, "rm");
     const afterDatabasesPublished = vi.fn(async () => undefined);
 
     await expect(
@@ -993,25 +1029,57 @@ describe("BackupRetentionService", () => {
         confirm: true,
         afterDatabasesPublished,
       }),
-    ).rejects.toThrow(
-      `SQLite restore completed, but its recovery folder could not be marked as no longer needed, so the database files from before the restore were kept whole in it: ${recoveryRoot}`,
-    );
+    ).rejects.toThrow(failing === "marker" ? "ENOSPC: no space left on device" : "EIO: i/o error");
 
-    expect(afterDatabasesPublished.mock.calls).toEqual([[[databasePath]]]);
-    expect(rm.mock.calls.filter(([target]) => String(target).startsWith(recoveryRoot))).toEqual([]);
-    // Moving these back, as the refusal for this folder says, puts back the whole old database.
+    // The publish is undone whole, so nothing reads as restored and no folder is left to explain.
+    expect(afterDatabasesPublished).not.toHaveBeenCalled();
+    await expect(Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)))).resolves.toEqual(original);
+    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
+  });
+
+  it("keeps the publish failure first when the folder cannot be removed after a full rollback", async () => {
+    const backupDir = await makeTempDir("gc-backups-rollback-cleanup-fails-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-rollback-cleanup-fails-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const recoveryRoot = path.join(restoreRoot, ".goatcitadel-sqlite-restore");
+    const copyFile = fs.copyFile.bind(fs);
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
+      if (args[1] === databasePath) throw new Error("injected SQLite publication failure.");
+      await copyFile(...args);
+    });
+    const rm = fs.rm.bind(fs);
+    vi.spyOn(fs, "rm").mockImplementation(async (...args: Parameters<typeof fs.rm>) => {
+      if (args[0] === recoveryRoot) throw new Error("EBUSY: resource busy or locked");
+      await rm(...args);
+    });
+
     await expect(
-      Promise.all(suffixes.map((suffix) => fs.readFile(path.join(recoveryRoot, "data", "index.db" + suffix)))),
-    ).resolves.toEqual(original);
-    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toEqual({ path: recoveryRoot, state: "holds_files" });
-    const restored = new DatabaseSync(databasePath, { readOnly: true });
+      restoreBackupOffline({ rootDir: restoreRoot, filePath: backupPath, backupDir, confirm: true }),
+    ).rejects.toThrow(
+      `injected SQLite publication failure. Every database file from before the restore was put back, but its recovery folder ${recoveryRoot} could not be removed: EBUSY: resource busy or locked`,
+    );
+    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toEqual({ path: recoveryRoot, state: "empty" });
+  });
+
+  it("tells a database cut off partway from a whole one", async () => {
+    const root = await makeTempDir("gc-intact-check-");
+    const whole = path.join(root, "whole.db");
+    const db = new DatabaseSync(whole);
     try {
-      expect(restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()).toMatchObject({
-        value: "selected backup A",
-      });
+      db.exec("CREATE TABLE fixture (id INTEGER PRIMARY KEY, value TEXT); INSERT INTO fixture (value) VALUES ('x');");
     } finally {
-      restored.close();
+      db.close();
     }
+    const bytes = await fs.readFile(whole);
+    const partial = path.join(root, "partial.db");
+    await fs.writeFile(partial, bytes.subarray(0, 100));
+
+    expect(() => checkSqliteDatabaseIntact(whole)).not.toThrow();
+    expect(() => checkSqliteDatabaseIntact(path.join(root, "missing.db"))).not.toThrow();
+    expect(() => checkSqliteDatabaseIntact(partial)).toThrow();
   });
 
   it("fails a restore whose afterDatabasesPublished throws, with the restored database left in place", async () => {

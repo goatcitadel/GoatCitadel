@@ -104,8 +104,28 @@ export async function publishSqliteRestoreFamilies(
       published.push(target);
       await fs.copyFile(path.resolve(payloadDir, relativePath), target, fsSync.constants.COPYFILE_EXCL);
       validateStandaloneSqliteRestore(target);
+      // On disk before the old files may go: a power cut must not lose both.
+      await syncFile(target);
+      await syncDirectory(path.dirname(target));
     }
+    // If the folder outlives this, for example because a file in it is held open, the marker tells
+    // whoever finds it that the restored databases are in place, so the old files must not go back.
+    // Nothing is deleted until it is on disk, and a marker that fails is undone with the publish: a
+    // folder without it is described as old files to move back, safe only while all are there.
+    await writePublishedMarker(recoveryRoot);
   } catch (cause) {
+    // A marker that cannot be taken back means the restored databases, which were all written
+    // before it, stay in place, as it says.
+    const markerError = await removePublishedMarker(recoveryRoot);
+    if (markerError) {
+      throw Object.assign(
+        new Error(
+          `SQLite restore completed, but marking its recovery folder failed and the mark could not be taken back: ${recoveryRoot}`,
+          { cause: new AggregateError([cause, markerError], String(cause)) },
+        ),
+        { mutationCommitted: true },
+      );
+    }
     const rollbackErrors: unknown[] = [];
     for (const target of published.reverse()) {
       await fs.rm(target, { force: true }).catch((error: unknown) => {
@@ -126,23 +146,17 @@ export async function publishSqliteRestoreFamilies(
     if (rollbackErrors.length > 0) {
       throw new SqliteRestoreRecoveryError([cause, ...rollbackErrors], recoveryRoot, cause);
     }
-    await fs.rm(recoveryRoot, { recursive: true, force: true });
+    try {
+      await fs.rm(recoveryRoot, { recursive: true, force: true });
+    } catch (cleanupError) {
+      // The publish failure stays first; the folder left behind still blocks the next start.
+      throw new AggregateError(
+        [cause, cleanupError],
+        `${errorMessage(cause)} Every database file from before the restore was put back, but its recovery folder ${recoveryRoot} could not be removed: ${errorMessage(cleanupError)}`,
+        { cause: cleanupError },
+      );
+    }
     throw cause;
-  }
-  // If the folder outlives this, for example because a file in it is held open, the marker tells
-  // whoever finds it that the restored databases are in place, so the old files must not go back.
-  // Deleting starts only once the marker is on disk: a folder without it is described as old files
-  // to move back, which is safe only while every one of them is still there.
-  try {
-    await writePublishedMarker(recoveryRoot);
-  } catch (cause) {
-    throw Object.assign(
-      new Error(
-        `SQLite restore completed, but its recovery folder could not be marked as no longer needed, so the database files from before the restore were kept whole in it: ${recoveryRoot}`,
-        { cause },
-      ),
-      { mutationCommitted: true },
-    );
   }
   try {
     // The marker goes last, so it stays for as long as anything else does.
@@ -161,14 +175,68 @@ export async function publishSqliteRestoreFamilies(
   }
 }
 
-/** Flushed, with the folder entry that names it, and never over a retained file of the same name. */
+/**
+ * Written aside, flushed, then renamed into place and the folder flushed, so the marker is seen
+ * only once it is whole. Never replaces a retained file of the same name.
+ */
 async function writePublishedMarker(recoveryRoot: string): Promise<void> {
-  const file = await fs.open(path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER), "wx");
+  const markerPath = path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER);
+  const file = await fs.open(`${markerPath}.tmp`, "wx");
   try {
     await file.writeFile(`${JSON.stringify({ publishedAt: new Date().toISOString() })}\n`);
     await file.sync();
   } finally {
     await file.close();
   }
+  const existing = await fs.lstat(markerPath).catch(() => undefined);
+  if (existing) throw new Error(`${markerPath} already exists in the recovery folder.`);
+  await fs.rename(`${markerPath}.tmp`, markerPath);
   await syncDirectory(recoveryRoot);
+}
+
+/**
+ * Takes back a marker, whole or half written. Returns why, only when the marker itself is still
+ * there; a half-written one aside never reads as a mark, and the rollback removes the folder.
+ */
+async function removePublishedMarker(recoveryRoot: string): Promise<unknown> {
+  const markerPath = path.join(recoveryRoot, SQLITE_RESTORE_PUBLISHED_MARKER);
+  try {
+    await fs.rm(markerPath, { force: true });
+    return undefined;
+  } catch (error) {
+    const left = await fs.lstat(markerPath).then(
+      () => true,
+      () => false,
+    );
+    return left ? error : undefined;
+  }
+}
+
+async function syncFile(filePath: string): Promise<void> {
+  const file = await fs.open(filePath, "r+");
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Throws unless the SQLite database at `databasePath` opens and passes SQLite's integrity check,
+ * which a copy cut off partway fails. One that is not there passes: nothing was copied over it.
+ */
+export function checkSqliteDatabaseIntact(databasePath: string): void {
+  if (!fsSync.existsSync(databasePath)) return;
+  // Opened for writing, as the Gateway does, so a database in WAL mode opens without its side files.
+  const db = new DatabaseSync(databasePath);
+  try {
+    const result = db.prepare("PRAGMA integrity_check").get()?.integrity_check;
+    if (result !== "ok") throw new Error(`It failed SQLite's integrity check (${String(result)}).`);
+  } finally {
+    db.close();
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

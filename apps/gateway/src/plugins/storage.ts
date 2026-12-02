@@ -62,16 +62,6 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
         "could not remove this Gateway's restore lock marker; restores ignore it once this process exits",
       );
     });
-  // No live restore holds the lock now, so a record or recovery folder left here is from a restore
-  // that did not finish, and the data may be only partly replaced.
-  try {
-    await assertNoUnfinishedRestore(rootDir);
-    restoreLockPhase.close();
-  } catch (error) {
-    restoreLockPhase.fail(formatStartupPhaseError(error));
-    await releaseRunClaim();
-    throw error;
-  }
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
   let bundledPostgres: Awaited<ReturnType<typeof ensureBundledPostgresRuntime>> | undefined;
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;
@@ -141,6 +131,17 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     throw error;
   };
   fastify.addHook("onClose", closeStorage);
+  // No live restore holds the lock now, so a record or recovery folder left here is from a restore
+  // that did not finish, and the data may be only partly replaced.
+  try {
+    await runStep(() => assertNoUnfinishedRestore(rootDir));
+    restoreLockPhase.close();
+  } catch (error) {
+    restoreLockPhase.fail(formatStartupPhaseError(error));
+    await releaseRunClaim();
+    throw error;
+  }
+  if (closing) return abandonStartup("looking for an unfinished restore, before storage opened");
   setBootCheckpoint("storage-plugin:loadGatewayConfig");
   const loadConfigPhase = startupPhases.open("load_config", { owner: "gateway.storage" });
   let config: GatewayRuntimeConfig;

@@ -16,11 +16,17 @@ const mocks = vi.hoisted(() => ({
   finishRestore: vi.fn(),
   findPendingRestore: vi.fn(),
   findSqliteRestoreRecovery: vi.fn(),
+  findReplacedDatabases: vi.fn(),
+  checkSqliteDatabaseIntact: vi.fn(),
   order: [] as string[],
 }));
 
 vi.mock("./restore-lock.js", () => ({
   acquireRestoreLock: mocks.acquireRestoreLock,
+}));
+
+vi.mock("./services/sqlite-restore-publish.js", () => ({
+  checkSqliteDatabaseIntact: mocks.checkSqliteDatabaseIntact,
 }));
 
 vi.mock("./services/pre-upgrade-backup.js", () => ({
@@ -89,11 +95,18 @@ describe("admin backup CLI", () => {
     mocks.finishRestore.mockReset().mockImplementation(async () => {
       mocks.order.push("finish unfinished-restore record");
     });
+    mocks.findReplacedDatabases.mockReset().mockResolvedValue([]);
+    mocks.checkSqliteDatabaseIntact.mockReset();
     mocks.beginRestore
       .mockReset()
       .mockImplementation(async (_rootDir: string, restore: { databasePaths: readonly string[] }) => {
         mocks.order.push("write unfinished-restore record");
-        return { databasePaths: restore.databasePaths, revert: mocks.revertRestore, finish: mocks.finishRestore };
+        return {
+          databasePaths: restore.databasePaths,
+          findReplacedDatabases: mocks.findReplacedDatabases,
+          revert: mocks.revertRestore,
+          finish: mocks.finishRestore,
+        };
       });
     mocks.findPendingRestore.mockReset().mockResolvedValue(undefined);
     mocks.findSqliteRestoreRecovery.mockReset().mockResolvedValue(undefined);
@@ -316,6 +329,40 @@ describe("admin backup CLI", () => {
     expect(mocks.finishRestore).not.toHaveBeenCalled();
   });
 
+  it("records only the databases it published, and any an earlier unfinished restore replaced", async () => {
+    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+    // An earlier attempt named data/a.db and changed nothing there; this rerun publishes data/b.db.
+    mocks.beginRestore.mockImplementation(async () => {
+      mocks.order.push("write unfinished-restore record");
+      return {
+        databasePaths: ["data/a.db", "data/b.db"],
+        findReplacedDatabases: mocks.findReplacedDatabases,
+        revert: mocks.revertRestore,
+        finish: mocks.finishRestore,
+      };
+    });
+    mocks.findReplacedDatabases.mockResolvedValue(["data/b.db"]);
+    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+      await input.beforeRuntimeWrite?.(["data/b.db"]);
+      await input.afterDatabasesPublished?.(["data/b.db"]);
+      return { restored: true };
+    });
+
+    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+
+    expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath)).toEqual(["data/b.db"]);
+    expect(mocks.finishRestore).toHaveBeenCalledTimes(1);
+
+    // Had the earlier attempt replaced data/a.db, it is recorded too.
+    mocks.recordDataRestored.mockClear();
+    mocks.findReplacedDatabases.mockResolvedValue(["data/a.db", "data/b.db"]);
+    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+    expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath).sort()).toEqual([
+      "data/a.db",
+      "data/b.db",
+    ]);
+  });
+
   it("releases the restore lock when the restore fails", async () => {
     process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
     const failure = new Error("restore failed");
@@ -423,13 +470,57 @@ describe("admin backup CLI", () => {
       expect(mocks.acquireRestoreLock).not.toHaveBeenCalled();
     });
 
-    function pendingRestore(replaced: readonly string[]) {
+    it("never clears when it is given as the value of --file, or alongside one", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+
+      for (const args of [
+        ["--file", "--clear-pending", "--confirm"],
+        ["--clear-pending", "--file", "backup.zip", "--confirm"],
+      ]) {
+        await expect(runOfflineBackupCommand("restore", args)).rejects.toThrow(
+          "--clear-pending cannot be combined with --file: run one or the other.",
+        );
+      }
+      expect(mocks.acquireRestoreLock).not.toHaveBeenCalled();
+      expect(mocks.restoreBackupOffline).not.toHaveBeenCalled();
+    });
+
+    function pendingRestore(replaced: readonly string[], extra: Record<string, unknown> = {}) {
       return {
+        recordPath: "C:/goat/root/.goatcitadel-restore-lock/unfinished-restore.json",
+        unreadable: false,
         databasePaths: pendingPaths,
         findReplacedDatabases: async () => [...replaced],
         finish: mocks.finishRestore,
+        ...extra,
       };
     }
+
+    it("does not guess which databases a record that cannot be read named", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore([], { unreadable: true, databasePaths: [] }));
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        "The unfinished restore was not cleared, because its record C:/goat/root/.goatcitadel-restore-lock/unfinished-restore.json cannot be read, so which databases it replaced is unknown. Run the restore again to finish it.",
+      );
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+    });
+
+    it("refuses to accept a replaced database that fails SQLite's integrity check", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths));
+      mocks.checkSqliteDatabaseIntact.mockImplementation(() => {
+        throw new Error("file is not a database");
+      });
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        `The unfinished restore was not cleared, because ${pendingPaths[0]} looks damaged, as a restore cut off while copying it leaves it. Run the restore again to finish it. file is not a database`,
+      );
+      expect(mocks.checkSqliteDatabaseIntact).toHaveBeenCalledWith(pendingPaths[0]);
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+    });
 
     it("records a database the unfinished restore replaced as restored, then removes its record, under the lock", async () => {
       process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";

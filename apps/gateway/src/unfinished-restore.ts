@@ -27,8 +27,6 @@ export const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
 /** Written in the recovery folder once the restored databases are in place, before it is removed. */
 export const SQLITE_RESTORE_PUBLISHED_MARKER = "restored-databases-in-place.json";
 export const CLEAR_PENDING_RESTORE_COMMAND = "goatcitadel admin backup restore --clear-pending --confirm";
-/** The minimum backup set's database, the one a record that cannot be read most likely named. */
-const DEFAULT_DATABASE = "data/index.db";
 const RENAME_ATTEMPTS = 5;
 const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
@@ -51,12 +49,20 @@ interface UnfinishedRestoreRecord {
   databases: string[];
   /** How each database file looked before the first unfinished restore began, by relative path. */
   before: Record<string, DatabaseFingerprint>;
+  /** The record is there but cannot be read, so which databases it named is unknown. */
+  unreadable?: true;
 }
 
 /** A restore that has not finished, as its record names it. */
 export interface PendingRestore {
   readonly startedAt?: string;
   readonly backup?: string;
+  readonly recordPath: string;
+  /**
+   * The record cannot be read, so `databasePaths` is empty: which databases the restore replaced
+   * is unknown, and nothing may be cleared on a guess.
+   */
+  readonly unreadable: boolean;
   /** Absolute paths of every database the restore was replacing. */
   readonly databasePaths: readonly string[];
   /** Those that changed since the restore began, or whose earlier state is not known. */
@@ -100,7 +106,8 @@ export class UnfinishedRestoreError extends Error {
  * Records that a restore from `backup` is about to replace `databasePaths`. A record left by an
  * earlier restore that did not finish is kept in its list, with how its databases looked before
  * that restore, since they may hold its data; it is put back if this restore stops having changed
- * nothing.
+ * nothing. An earlier record that cannot be read names no database: this restore, run to the end,
+ * records the archive's own databases as restored and removes it.
  */
 export async function beginRestore(
   rootDir: string,
@@ -125,19 +132,22 @@ export async function beginRestore(
     databases,
     before,
   };
+  const revert = () => (earlierRaw === undefined ? removeRecord(recordPath) : writeRecordText(recordPath, earlierRaw));
   try {
     await writeRecordText(recordPath, `${JSON.stringify(record)}\n`);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    // The rename may have landed before flushing its folder failed, so the record is taken back.
+    const leftNote = await revert().then(
+      () => "",
+      () =>
+        ` Its record may still be there, which keeps GoatCitadel from starting until ${CLEAR_PENDING_RESTORE_COMMAND} clears it.`,
+    );
     throw new Error(
-      `Could not record the restore in ${recordPath}, so the restore stopped before changing any data. ${reason}`,
+      `Could not record the restore in ${recordPath}, so the restore stopped before changing any data. ${errorMessage(error)}${leftNote}`,
       { cause: error },
     );
   }
-  return {
-    ...pendingRestore(root, recordPath, record),
-    revert: () => (earlierRaw === undefined ? removeRecord(recordPath) : writeRecordText(recordPath, earlierRaw)),
-  };
+  return { ...pendingRestore(root, recordPath, record), revert };
 }
 
 /** The restore that did not finish under `rootDir`, if its record is there. */
@@ -206,21 +216,38 @@ function describeUnfinishedRestore(
   }
   const from = pending.backup ? ` of ${pending.backup}` : "";
   const started = pending.startedAt ? `, started ${pending.startedAt},` : "";
-  const rerun = pending.backup
-    ? `goatcitadel admin backup restore --file "${pending.backup}" --confirm`
-    : "the same restore command";
+  const head = `An offline restore${from}${started} did not finish, so GoatCitadel stopped before opening data the restore may have changed only partly.`;
+  const folder = recovery ? [describeSqliteRestoreRecovery(rootDir, recovery)] : [];
+  const run = recovery ? "Then run" : "Run";
+  if (pending.unreadable) {
+    return [
+      head,
+      ...folder,
+      `${run} the restore again to finish it. Its record, ${pending.recordPath}, cannot be read, so which databases it replaced is unknown and ${CLEAR_PENDING_RESTORE_COMMAND} will not guess. ` +
+        "If you cannot run the restore again, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+    ].join(" ");
+  }
   return [
-    `An offline restore${from}${started} did not finish, so GoatCitadel stopped before opening data the restore may have changed only partly.`,
-    ...(recovery ? [describeSqliteRestoreRecovery(rootDir, recovery)] : []),
-    `${recovery ? "Then run" : "Run"} the restore again to finish it (${rerun}), or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now. ` +
+    head,
+    ...folder,
+    `${run} the restore again to finish it (${rerunCommand(pending.backup)}), or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now. ` +
       "Either way, the next start of a packaged build backs up any database the restore replaced before changing it.",
   ].join(" ");
+}
+
+/** A name a shell would split or misread is not put in a command line to copy. */
+function rerunCommand(backup: string | undefined): string {
+  if (!backup) return "the same restore command";
+  if (/["`$]/u.test(backup)) return `the same restore command, with the --file value it was given: ${backup}`;
+  return `goatcitadel admin backup restore --file "${backup}" --confirm`;
 }
 
 function pendingRestore(root: string, recordPath: string, record: UnfinishedRestoreRecord): PendingRestore {
   return {
     ...(record.startedAt ? { startedAt: record.startedAt } : {}),
     ...(record.backup ? { backup: record.backup } : {}),
+    recordPath,
+    unreadable: record.unreadable === true,
     databasePaths: record.databases.map((relativePath) => path.resolve(root, relativePath)),
     findReplacedDatabases: async () => {
       const replaced: string[] = [];
@@ -284,16 +311,23 @@ function isRootRelative(relativePath: string): boolean {
   );
 }
 
-/** A record that cannot be read still counts: it may name databases the restore replaced. */
+/**
+ * A record that cannot be read still blocks the start, but names no database: guessing one could
+ * clear the record while a database it really named keeps backups from before the restore.
+ */
 function parseRecord(raw: string): UnfinishedRestoreRecord {
   const parsed = parseJsonObject(raw);
-  const databases = (Array.isArray(parsed.databases) ? (parsed.databases as unknown[]) : []).filter(
+  const listed: unknown[] | undefined = Array.isArray(parsed?.databases) ? parsed.databases : undefined;
+  const databases = (listed ?? []).filter(
     (entry): entry is string => typeof entry === "string" && isRootRelative(entry),
   );
+  if (!parsed || !listed || databases.length !== listed.length) {
+    return { databases: [], before: {}, unreadable: true };
+  }
   return {
     ...(typeof parsed.startedAt === "string" ? { startedAt: parsed.startedAt } : {}),
     ...(typeof parsed.backup === "string" && parsed.backup ? { backup: parsed.backup } : {}),
-    databases: databases.length > 0 ? databases : [DEFAULT_DATABASE],
+    databases,
     before: parseFingerprints(parsed.before),
   };
 }
@@ -313,12 +347,14 @@ function parseFingerprints(value: unknown): Record<string, DatabaseFingerprint> 
   );
 }
 
-function parseJsonObject(raw: string): Record<string, unknown> {
+function parseJsonObject(raw: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -351,21 +387,35 @@ async function writeRecordText(recordPath: string, text: string): Promise<void> 
   await syncDirectory(path.dirname(recordPath));
 }
 
+/** A file system that cannot open or flush a folder this way, as opposed to one that failed to. */
+const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set(["EISDIR", "EINVAL", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EACCES"]);
+
 /**
  * Flushes a folder's entries, so a power cut right after cannot lose a file just created or renamed
  * in it. Windows cannot open a folder this way and commits those changes with the file, so it is
- * skipped there; elsewhere a file system that refuses only costs that extra safety, and the file is
- * already in place.
+ * skipped there, as is a file system that does not support it. A flush that fails, such as with an
+ * I/O error, throws: whatever depends on that entry must not go ahead.
  */
 export async function syncDirectory(directory: string): Promise<void> {
   if (process.platform === "win32") return;
-  const handle = await fs.open(directory, "r").catch(() => undefined);
-  if (!handle) return;
+  let handle: fs.FileHandle;
   try {
-    await handle.sync().catch(() => undefined);
+    handle = await fs.open(directory, "r");
+  } catch (error) {
+    if (DIRECTORY_SYNC_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? "")) return;
+    throw error;
+  }
+  try {
+    await handle.sync();
+  } catch (error) {
+    if (!DIRECTORY_SYNC_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
   } finally {
     await handle.close();
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function removeRecord(recordPath: string): Promise<void> {

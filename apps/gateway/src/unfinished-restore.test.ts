@@ -101,28 +101,56 @@ describe("unfinished restore record", () => {
     });
   });
 
-  it("still blocks on a record that cannot be read, and names the default database for clearing", async () => {
+  it("still blocks on a record that cannot be read, and names no database to clear on a guess", async () => {
     const rootDir = await makeRoot();
     await fs.mkdir(path.dirname(recordPath(rootDir)), { recursive: true });
     await fs.writeFile(recordPath(rootDir), "{not json");
 
     await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
       "An offline restore did not finish, so GoatCitadel stopped before opening data the restore may have changed only partly. " +
-        "Run the restore again to finish it (the same restore command)",
+        `Run the restore again to finish it. Its record, ${recordPath(rootDir)}, cannot be read, so which databases it replaced is unknown and ${CLEAR_PENDING_RESTORE_COMMAND} will not guess.`,
     );
     await expect(findPendingRestore(rootDir)).resolves.toMatchObject({
-      databasePaths: [path.join(rootDir, "data", "index.db")],
+      unreadable: true,
+      databasePaths: [],
     });
   });
 
-  it("ignores database paths in the record that leave the runtime root", async () => {
+  it("treats a record naming a database outside the runtime root as one that cannot be read", async () => {
     const rootDir = await makeRoot();
     await fs.mkdir(path.dirname(recordPath(rootDir)), { recursive: true });
     await fs.writeFile(recordPath(rootDir), JSON.stringify({ databases: ["../outside/index.db", "data/other.db"] }));
 
-    await expect(findPendingRestore(rootDir)).resolves.toMatchObject({
-      databasePaths: [path.join(rootDir, "data", "other.db")],
+    await expect(findPendingRestore(rootDir)).resolves.toMatchObject({ unreadable: true, databasePaths: [] });
+  });
+
+  it("lists the archive's own databases when a rerun replaces a record that cannot be read", async () => {
+    const rootDir = await makeRoot();
+    await fs.mkdir(path.dirname(recordPath(rootDir)), { recursive: true });
+    await fs.writeFile(recordPath(rootDir), "{not json");
+
+    const started = await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths: [path.join(rootDir, "data", "index.db")],
     });
+
+    expect(started.databasePaths).toEqual([path.join(rootDir, "data", "index.db")]);
+    await started.revert();
+    await expect(fs.readFile(recordPath(rootDir), "utf8")).resolves.toBe("{not json");
+  });
+
+  it("does not print a command to copy for a backup name a shell would misread", async () => {
+    const rootDir = await makeRoot();
+    await beginRestore(rootDir, {
+      backup: 'nightly "west".backup',
+      databasePaths: [path.join(rootDir, "data", "index.db")],
+    });
+
+    const refusal = await assertNoUnfinishedRestore(rootDir).catch((error: unknown) => error as Error);
+    expect(refusal.message).toContain(
+      'Run the restore again to finish it (the same restore command, with the --file value it was given: nightly "west".backup)',
+    );
+    expect(refusal.message).not.toContain('--file "nightly');
   });
 
   it("refuses a database outside the runtime root", async () => {

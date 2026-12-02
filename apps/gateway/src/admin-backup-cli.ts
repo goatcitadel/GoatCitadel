@@ -4,6 +4,7 @@ import { probeGatewayAddress } from "./gateway-liveness-probe.js";
 import { acquireRestoreLock, type RestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
 import { checkRestoreCanBeRecorded, recordDataRestored } from "./services/pre-upgrade-backup.js";
+import { checkSqliteDatabaseIntact } from "./services/sqlite-restore-publish.js";
 import {
   beginRestore,
   CLEAR_PENDING_RESTORE_COMMAND,
@@ -17,6 +18,10 @@ import {
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
   const rootDir = resolveRootDir();
   if (action === "restore" && args.includes("--clear-pending")) {
+    // `--file --clear-pending` once named an archive called --clear-pending; it must never clear.
+    if (args.includes("--file")) {
+      throw new Error("--clear-pending cannot be combined with --file: run one or the other.");
+    }
     if (!args.includes("--confirm")) {
       throw new Error("Clearing an unfinished restore requires --confirm");
     }
@@ -110,9 +115,9 @@ async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreL
         for (const databasePath of databasePaths) await checkRestoreCanBeRecorded(databasePath);
         started = await beginRestore(rootDir, { backup: filePath, databasePaths });
       },
-      afterDatabasesPublished: async () => {
+      afterDatabasesPublished: async (publishedPaths) => {
         settled = true;
-        if (started) await recordPublishedRestore(started);
+        if (started) await recordPublishedRestore(started, publishedPaths);
       },
       afterRuntimeUnchanged: async () => {
         settled = true;
@@ -129,9 +134,14 @@ async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreL
   }
 }
 
-async function recordPublishedRestore(started: StartedRestore): Promise<void> {
+/**
+ * Records this restore's databases as restored, and any an earlier unfinished restore named that no
+ * longer looks as it did before that restore: one it never replaced keeps its upgrade backups.
+ */
+async function recordPublishedRestore(started: StartedRestore, publishedPaths: readonly string[]): Promise<void> {
   try {
-    await recordRestoreFinished(started, started.databasePaths);
+    const replaced = new Set([...publishedPaths, ...(await started.findReplacedDatabases())]);
+    await recordRestoreFinished(started, [...replaced]);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
@@ -163,7 +173,8 @@ async function recordRestoreFinished(pending: PendingRestore, databasePaths: rea
  * Accepts the data as an unfinished restore left it. A database that changed since the restore
  * began, or whose earlier state is not known, is recorded as restored, so the next packaged start
  * backs it up before changing it; one still as it was keeps its upgrade backups reusable. A database
- * the restore may have left out of place must be put back first.
+ * the restore may have left out of place must be put back first, one it may have copied only partly
+ * must pass SQLite's integrity check, and a record that cannot be read is not cleared on a guess.
  */
 async function clearPendingRestore(
   rootDir: string,
@@ -177,8 +188,15 @@ async function clearPendingRestore(
   }
   const pending = await findPendingRestore(rootDir);
   if (!pending) return { cleared: false };
+  if (pending.unreadable) {
+    throw new Error(
+      `The unfinished restore was not cleared, because its record ${pending.recordPath} cannot be read, so which databases it replaced is unknown. ` +
+        "Run the restore again to finish it. If you cannot, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+    );
+  }
+  const replaced = await pending.findReplacedDatabases();
+  for (const databasePath of replaced) assertDatabaseIntact(databasePath);
   try {
-    const replaced = await pending.findReplacedDatabases();
     await recordRestoreFinished(pending, replaced);
     return {
       cleared: true,
@@ -190,6 +208,19 @@ async function clearPendingRestore(
     throw new Error(`Could not clear the unfinished restore, so GoatCitadel still will not start. ${reason}`, {
       cause: error,
     });
+  }
+}
+
+/** A database the restore was copying when it was cut off may be only partly there. */
+function assertDatabaseIntact(databasePath: string): void {
+  try {
+    checkSqliteDatabaseIntact(databasePath);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `The unfinished restore was not cleared, because ${databasePath} looks damaged, as a restore cut off while copying it leaves it. Run the restore again to finish it. ${reason}`,
+      { cause: error },
+    );
   }
 }
 
