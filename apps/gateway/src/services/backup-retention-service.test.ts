@@ -106,6 +106,51 @@ describe("BackupRetentionService", () => {
     );
   });
 
+  it("creates and restores a backup for the configured SQLite database path", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-custom-database-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const databaseRelativePath = "custom/store/runtime.sqlite3";
+    const dbPath = path.join(rootDir, databaseRelativePath);
+    await fs.mkdir(path.dirname(dbPath), { recursive: true });
+    await fs.rename(path.join(rootDir, "data", "index.db"), dbPath);
+    const service = new BackupRetentionService({
+      storage: createStorageMock({ sqliteSourcePath: dbPath }),
+      config: { ...createConfig(rootDir), dbPath },
+    });
+
+    const created = await service.createBackup();
+    expect(created.manifest.contractCoverage.minimumSet.databasePaths).toEqual([databaseRelativePath]);
+    await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({
+      verified: true,
+      contractVerified: true,
+    });
+
+    const restoreRoot = await makeTempDir("gc-restore-custom-database-");
+    const targetPath = path.join(restoreRoot, databaseRelativePath);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.copyFile(dbPath, targetPath);
+    await createCrashRetainedWal(targetPath, "old destination after backup");
+    const beforeRuntimeWrite = vi.fn(async () => undefined);
+    await restoreBackupOffline({
+      rootDir: restoreRoot,
+      filePath: created.outputPath,
+      confirm: true,
+      backupDir,
+      beforeRuntimeWrite,
+    });
+    expect(beforeRuntimeWrite).toHaveBeenCalledWith([targetPath]);
+    await expect(fs.stat(`${targetPath}-wal`)).rejects.toMatchObject({ code: "ENOENT" });
+    const restored = new DatabaseSync(targetPath, { readOnly: true });
+    try {
+      expect(restored.prepare("SELECT value FROM backup_fixture WHERE id = 1").get()).toMatchObject({
+        value: "sqlite",
+      });
+    } finally {
+      restored.close();
+    }
+  });
+
   it("skips config atomic-write staging paths before stat while preserving committed config", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-config-atomic-race-");

@@ -44,6 +44,7 @@ const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
 const SQLITE_RESTORE_FAMILY_SUFFIXES = ["-wal", "-shm", "-journal", ""] as const;
 const CONFIG_GENERATION_TEMP_FILE_PATTERN = /^\..+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/iu;
 const CONFIG_SYNC_TEMP_FILE_PATTERN = /\.tmp-\d+-[a-z0-9]+-[a-z0-9]+$/iu;
+const POSTGRES_DUMP_PATH = "database/postgres.dump";
 
 const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   realtimeEventsDays: 14,
@@ -105,7 +106,7 @@ export async function restoreBackupOffline(input: {
 
     const payloadDir = path.join(stagedBackupPath, "payload");
     const manifest = verification.manifest;
-    if (manifest.files.some((file) => isWindowsEquivalentBackupPath(file.path, "database/postgres.dump"))) {
+    if (manifest.files.some((file) => isWindowsEquivalentBackupPath(file.path, POSTGRES_DUMP_PATH))) {
       throw new Error(
         "Postgres backups must be restored with pg_restore; file-copy restore is only available for SQLite backups.",
       );
@@ -418,20 +419,17 @@ export class BackupRetentionService {
       const { driver, postgres } = this.config.assistant.database;
       const configuredNames = [postgres?.connectionStringEnv, postgres?.passwordEnv];
       const ancillaryEnv = postgresBackupAncillaryEnvironment(configuredNames);
+      let databasePath: string;
       if (driver === "postgres") {
         await this.exportPostgresDump(payloadDir, postgres.mode, configuredNames, ancillaryEnv);
-        for (const includePath of this.buildBackupIncludePaths()) {
-          const source = path.resolve(this.config.rootDir, includePath);
-          const target = path.join(payloadDir, includePath);
-          await copyPathIfExists(source, target, buildBackupCopyFilter(includePath, source));
-        }
+        databasePath = POSTGRES_DUMP_PATH;
       } else {
-        await this.snapshotSqliteDatabase(payloadDir);
-        for (const includePath of this.buildBackupIncludePaths()) {
-          const source = path.resolve(this.config.rootDir, includePath);
-          const target = path.join(payloadDir, includePath);
-          await copyPathIfExists(source, target, buildBackupCopyFilter(includePath, source));
-        }
+        databasePath = await this.snapshotSqliteDatabase(payloadDir);
+      }
+      for (const includePath of this.buildBackupIncludePaths()) {
+        const source = path.resolve(this.config.rootDir, includePath);
+        const target = path.join(payloadDir, includePath);
+        await copyPathIfExists(source, target, buildBackupCopyFilter(includePath, source));
       }
 
       const files = await collectBackupFileRecords(payloadDir);
@@ -442,7 +440,7 @@ export class BackupRetentionService {
         gitRef: readGitRef(this.config.rootDir, ancillaryEnv),
         rootDir: this.config.rootDir,
         files,
-        contractCoverage: buildBackupManifestContractCoverage(files),
+        contractCoverage: buildBackupManifestContractCoverage(files, databasePath),
       };
       const manifestPath = path.join(tempDir, "manifest.json");
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -577,7 +575,7 @@ export class BackupRetentionService {
     return [...paths];
   }
 
-  private async snapshotSqliteDatabase(payloadDir: string): Promise<void> {
+  private async snapshotSqliteDatabase(payloadDir: string): Promise<string> {
     const runtimeRoot = path.resolve(this.config.rootDir);
     const sourceDatabasePath = path.resolve(this.config.dbPath);
     ensurePathWithinRoot(sourceDatabasePath, runtimeRoot);
@@ -599,6 +597,7 @@ export class BackupRetentionService {
       throw new Error("The configured storage does not support online SQLite snapshots");
     }
     await createSqliteSnapshot.call(this.storage, targetDatabasePath);
+    return databaseRelativePath;
   }
 
   private async exportPostgresDump(
@@ -613,9 +612,8 @@ export class BackupRetentionService {
     }
     const connection = preparePostgresBackupConnection(connectionString);
     const env = postgresBackupEnvironment(connection, configuredNames);
-    const databaseDir = path.join(payloadDir, "database");
-    await fs.mkdir(databaseDir, { recursive: true });
-    const dumpPath = path.join(databaseDir, "postgres.dump");
+    const dumpPath = path.join(payloadDir, POSTGRES_DUMP_PATH);
+    await fs.mkdir(path.dirname(dumpPath), { recursive: true });
     if (mode === "bundled") {
       const bundledDump = tryDumpViaBundledDocker(this.config, connection, env, ancillaryEnv);
       if (bundledDump) {
@@ -870,12 +868,15 @@ async function collectBackupFileRecords(payloadDir: string): Promise<BackupManif
   return files;
 }
 
-function buildBackupManifestContractCoverage(files: BackupManifestFileRecord[]): BackupManifestContractCoverageRecord {
+function buildBackupManifestContractCoverage(
+  files: BackupManifestFileRecord[],
+  databasePath: string,
+): BackupManifestContractCoverageRecord {
   const paths = files.map((file) => file.path).sort((left, right) => left.localeCompare(right));
   return {
     contractVersion: "1.0",
     minimumSet: {
-      databasePaths: paths.filter(isContractDatabasePath),
+      databasePaths: [databasePath],
       transcriptPaths: paths.filter(isContractTranscriptPath),
       auditPaths: paths.filter(isContractAuditPath),
       configPaths: paths.filter(isContractConfigPath),
@@ -979,10 +980,6 @@ function isSensitiveCredentialFile(manifestRelativePath: string): boolean {
     return true;
   }
   return false;
-}
-
-function isContractDatabasePath(filePath: string): boolean {
-  return filePath === "data/index.db" || filePath === "database/postgres.dump";
 }
 
 function isContractTranscriptPath(filePath: string): boolean {

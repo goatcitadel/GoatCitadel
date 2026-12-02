@@ -415,9 +415,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
       const runtimeMode = resolveDiscordRuntimeMode(draft);
       const ownerActorIds = resolveChannelOwnerActorIds(draft.draft);
       const allowedSenders = [...resolveAllowedSenders(draft.draft)];
-      // ownerActorIds, allowedSenders, inboundAccessMode and applicationId are left out when the draft has none, so
-      // finalize keeps the saved connection's own values instead of overwriting them with nothing. The service gives a
-      // new connection its default access mode, so a guide only writes the mode when it chooses one.
+      // Omitted fields keep the saved values. An explicit sender list replaces the saved list, including when cleared.
       return compactRecord({
         runtimeMode,
         botTokenEnv: readString(draft.draft, "botTokenEnv") ?? readLegacyString(draft, "botTokenEnv", "tokenEnv"),
@@ -427,7 +425,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
           runtimeMode === "gateway" ? (readString(draft.draft, "inboundDmPolicy") ?? "pairing") : undefined,
         guildPolicy: runtimeMode === "gateway" ? (readString(draft.draft, "guildPolicy") ?? "allowlist") : undefined,
         ownerActorIds: ownerActorIds.length > 0 ? ownerActorIds : undefined,
-        allowedSenders: allowedSenders.length > 0 ? allowedSenders : undefined,
+        allowedSenders: Array.isArray(draft.draft.allowedSenders) ? allowedSenders : undefined,
         inboundAccessMode: readInboundAccessMode(draft.draft),
         applicationId: readString(draft.draft, "applicationId"),
         botToken: readString(draft.draft, "botToken") ?? readLegacyString(draft, "botToken", "token"),

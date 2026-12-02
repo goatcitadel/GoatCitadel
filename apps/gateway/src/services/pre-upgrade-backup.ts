@@ -282,27 +282,28 @@ async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): 
 async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBuild | undefined> {
   if (!appDir?.trim()) return undefined;
   const manifestPath = path.join(path.resolve(appDir), "release-manifest.json");
-  let manifest: { version?: unknown; sourceCommit?: unknown; source?: { commit?: unknown } } | null;
   try {
     const stat = await fs.stat(manifestPath);
     if (!stat.isFile()) throw new Error("It is not a file.");
     if (stat.size > MAX_RELEASE_MANIFEST_BYTES) {
       throw new Error(`It is ${stat.size} bytes, over the ${MAX_RELEASE_MANIFEST_BYTES}-byte limit.`);
     }
-    manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as typeof manifest;
+    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as {
+      version?: unknown;
+      sourceCommit?: unknown;
+      source?: { commit?: unknown };
+    } | null;
     if (!manifest || typeof manifest !== "object") throw new Error("It does not hold a JSON object.");
+    const version = typeof manifest.version === "string" ? manifest.version.trim() : "";
+    const sourceCommit = typeof manifest.sourceCommit === "string" ? manifest.sourceCommit.trim() : "";
+    const nestedCommit = typeof manifest.source?.commit === "string" ? manifest.source.commit.trim() : "";
+    const commit = sourceCommit || nestedCommit;
+    if (!version || !commit) throw new Error("It does not identify the release version and source commit.");
+    return { id: `${version}-${commit}`, namePart: buildNamePart(version, commit.slice(0, 12)) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new ReleaseManifestError(manifestPath, error);
   }
-  const version = typeof manifest.version === "string" ? manifest.version : "unknown";
-  const commit =
-    typeof manifest.sourceCommit === "string"
-      ? manifest.sourceCommit
-      : typeof manifest.source?.commit === "string"
-        ? manifest.source.commit
-        : "unknown";
-  return { id: `${version}-${commit}`, namePart: buildNamePart(version, commit.slice(0, 12)) };
 }
 
 async function readStartedBuild(

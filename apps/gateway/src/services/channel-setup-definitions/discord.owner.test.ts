@@ -148,7 +148,6 @@ describe("Discord setup keeps who made the bot", () => {
   it("leaves the sender list and access mode out when the draft has none", () => {
     for (const values of [
       { runtimeMode: "gateway" },
-      { runtimeMode: "gateway", allowedSenders: [], inboundAccessMode: "  " },
       // A mode Discord does not know is not saved, and the test says so.
       { runtimeMode: "gateway", inboundAccessMode: "carrier-pigeon" },
     ]) {
@@ -164,6 +163,18 @@ describe("Discord setup keeps who made the bot", () => {
     expect(hydrated.draft).not.toHaveProperty("inboundAccessMode");
     expect(hydrated.hydration.fieldState.allowedSenders).toBe("unknown");
     expect(hydrated.hydration.fieldState.inboundAccessMode).toBe("unknown");
+  });
+
+  it("replaces a saved sender list with an explicitly empty list", () => {
+    const saved = { runtimeMode: "gateway", guildPolicy: "off", botToken: "saved-token", allowedSenders: ["333"] };
+    const hydrated = discord.hydrate(connection(saved));
+    const edit = {
+      ...draftOf({ ...hydrated.draft, allowedSenders: [] }),
+      lifecycleMode: "edit" as const,
+      hydration: hydrated.hydration,
+    };
+    expect(discord.validate(edit)).toEqual([]);
+    expect({ ...saved, ...discord.normalize(edit) }.allowedSenders).toEqual([]);
   });
 
   it("flags an access mode or sender list it cannot save", () => {

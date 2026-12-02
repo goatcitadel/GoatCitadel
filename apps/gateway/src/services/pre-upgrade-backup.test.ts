@@ -533,6 +533,21 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toEqual([]);
   });
 
+  it.each([
+    {},
+    { version: "1.0.0" },
+    { version: " ", sourceCommit: SHA },
+    { version: "1.0.0", source: { commit: " " } },
+  ])("stops before backup or migration when the release identity is incomplete (%j)", async (manifest) => {
+    const install = await createInstall();
+    await fs.writeFile(path.join(install.appDir, "release-manifest.json"), JSON.stringify(manifest));
+
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).rejects.toBeInstanceOf(
+      ReleaseManifestError,
+    );
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
   it("can still be switched off when the release manifest cannot be read", async () => {
     const install = await createInstall();
     await fs.writeFile(path.join(install.appDir, "release-manifest.json"), "not json\n");
