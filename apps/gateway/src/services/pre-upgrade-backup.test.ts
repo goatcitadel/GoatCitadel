@@ -166,12 +166,13 @@ describe("backupBeforeUpgrade", () => {
     await expect(verifyBackupOffline({ filePath: first.backupPath })).resolves.toMatchObject({ verified: true });
   });
 
-  it("clears its own half-written upgrade backup left by a start that was cut off", async () => {
-    const install = await createInstall();
+  it.each(["1.0.0", "release..candidate"])("clears the interrupted upgrade backup for build %s", async (version) => {
+    const install = await createInstall({ version });
     // The process stops partway through writing the backup, leaving its staging folder behind.
     const cutOff = backupBeforeUpgrade(install.config, {
       appDir: install.appDir,
       createBackup: async (name) => {
+        expect(name).not.toContain("..");
         await fs.mkdir(path.join(install.backupDir, `${name}.backup.tmp-ab12cd34`, "payload"), { recursive: true });
         throw new Error("the process was stopped");
       },

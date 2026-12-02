@@ -168,6 +168,7 @@ async function writeUpgradeBackup(
   // Installs share the backup folder, and the backup service replaces a backup of the same name, so
   // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
   const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
+  if (!isUpgradeBackupName(name)) throw new Error("The generated upgrade backup name is invalid.");
   await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
@@ -498,6 +499,7 @@ function toNamePart(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, ".")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
 }
