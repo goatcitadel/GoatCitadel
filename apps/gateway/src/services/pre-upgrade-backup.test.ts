@@ -646,6 +646,21 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toEqual([]);
   });
 
+  it("honors the explicit opt-out without reading a damaged started-build marker", async () => {
+    const install = await createInstall();
+    const marker = path.join(install.rootDir, "data", "last-started-build.json");
+    await fs.writeFile(marker, "{ damaged");
+    vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
+    const createBackup = vi.fn();
+
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, createBackup })).resolves.toEqual({
+      status: "disabled",
+      build: `1.0.0-${SHA}`,
+    });
+    expect(createBackup).not.toHaveBeenCalled();
+    await expect(fs.readFile(marker, "utf8")).resolves.toBe("{ damaged");
+  });
+
   it("stops before the database changes when the backup cannot be written", async () => {
     const install = await createInstall();
     const blocked = path.join(install.backupDir, "not-a-folder");

@@ -129,6 +129,7 @@ export async function backupBeforeUpgrade(
   }
   if (!packaged) return { status: "not_packaged" };
   const build = packaged.id;
+  if (isBackupSwitchedOff()) return { status: "disabled", build };
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
   if (previousBuild === build) return { status: "same_build", build };
@@ -137,7 +138,6 @@ export async function backupBeforeUpgrade(
   if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
     return { status: "fresh_install", build };
   }
-  if (isBackupSwitchedOff()) return { status: "disabled", build };
 
   const backupDir = resolveBackupDirectory();
   const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
