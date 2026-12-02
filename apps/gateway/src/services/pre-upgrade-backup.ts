@@ -140,13 +140,13 @@ export async function backupBeforeUpgrade(
   if (isBackupSwitchedOff()) return { status: "disabled", build };
 
   const backupDir = resolveBackupDirectory();
-  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config));
+  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
+  const reusable = await findReusableBackup(record, backupDir, build, started);
+  if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
-    const reusable = await findReusableBackup(record, backupDir, build, started);
-    if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
     const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started?.dataGeneration);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
@@ -313,28 +313,35 @@ async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBu
 }
 
 async function readStartedBuild(config: GatewayRuntimeConfig): Promise<StartedBuild | undefined> {
+  const markerPath = startedBuildMarkerPath(config);
   try {
-    const marker = JSON.parse(await fs.readFile(startedBuildMarkerPath(config), "utf8")) as {
+    const marker = JSON.parse(await fs.readFile(markerPath, "utf8")) as {
       build?: unknown;
       startedAt?: unknown;
       restoredAt?: unknown;
       dataGeneration?: unknown;
-    };
+    } | null;
+    if (!marker || typeof marker !== "object") throw new Error("It does not hold a JSON object.");
     if (marker.restoredAt !== undefined) {
       // A restore replaced the data since any build last started, so no build counts as started.
       // The restore marked every backup listed before it as superseded, so any other backup was taken
       // of the restored data, whatever the clock said then or since; the restore time is not compared.
       return { startedAtMs: Number.NEGATIVE_INFINITY };
     }
-    if (typeof marker.build !== "string") return undefined;
+    if (typeof marker.build !== "string" || !marker.build.trim()) throw new Error("The build identity is missing.");
     const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
+    if (!Number.isFinite(startedAtMs)) throw new Error("The clean-start timestamp is invalid.");
+    if (marker.dataGeneration !== undefined && (typeof marker.dataGeneration !== "string" || !marker.dataGeneration)) {
+      throw new Error("The data generation is invalid.");
+    }
     return {
       build: marker.build,
-      startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0,
+      startedAtMs,
       dataGeneration: typeof marker.dataGeneration === "string" ? marker.dataGeneration : undefined,
     };
-  } catch {
-    return undefined;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw unreadableUpgradeStateError("started-build marker", markerPath, cause);
   }
 }
 
@@ -359,35 +366,45 @@ async function readUpgradeBackupRecord(
     raw = JSON.parse(await fs.readFile(recordPath, "utf8")) as typeof raw;
   } catch (error) {
     if (!options.strict || (error as NodeJS.ErrnoException).code === "ENOENT") return { backups: [] };
-    throw unreadableRecordError(recordPath, error);
+    throw unreadableUpgradeStateError("upgrade backup record", recordPath, error);
   }
-  if (!raw || typeof raw !== "object") {
-    if (options.strict) throw unreadableRecordError(recordPath, new Error("It does not hold a JSON object."));
+  if (!raw || !Array.isArray(raw.backups) || (raw.pending !== undefined && !isUpgradeBackupName(raw.pending))) {
+    if (options.strict)
+      throw unreadableUpgradeStateError("upgrade backup record", recordPath, new Error("Its backup list is invalid."));
     return { backups: [] };
   }
-  const backups = (Array.isArray(raw.backups) ? (raw.backups as Record<string, unknown>[]) : []).flatMap((entry) => {
+  const backups = (raw.backups as Record<string, unknown>[]).flatMap((entry) => {
     const createdAtMs = typeof entry?.createdAt === "string" ? Date.parse(entry.createdAt) : Number.NaN;
-    return typeof entry?.build === "string" && isUpgradeBackupName(entry.name) && Number.isFinite(createdAtMs)
-      ? [
-          {
-            build: entry.build,
-            name: entry.name,
-            createdAtMs,
-            ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
-            ...(entry.superseded === true ? { superseded: true } : {}),
-          },
-        ]
-      : [];
+    if (
+      typeof entry?.build !== "string" ||
+      !entry.build.trim() ||
+      !isUpgradeBackupName(entry.name) ||
+      !Number.isFinite(createdAtMs) ||
+      (entry.dataGeneration !== undefined && (typeof entry.dataGeneration !== "string" || !entry.dataGeneration)) ||
+      (entry.superseded !== undefined && typeof entry.superseded !== "boolean")
+    ) {
+      if (options.strict)
+        throw unreadableUpgradeStateError("upgrade backup record", recordPath, new Error("A backup entry is invalid."));
+      return [];
+    }
+    return [
+      {
+        build: entry.build,
+        name: entry.name,
+        createdAtMs,
+        ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
+        ...(entry.superseded === true ? { superseded: true } : {}),
+      },
+    ];
   });
   return { backups, ...(isUpgradeBackupName(raw.pending) ? { pending: raw.pending } : {}) };
 }
 
-function unreadableRecordError(recordPath: string, cause: unknown): Error {
+function unreadableUpgradeStateError(kind: string, filePath: string, cause: unknown): Error {
   const reason = cause instanceof Error ? cause.message : String(cause);
-  return new Error(
-    `The upgrade backup record ${recordPath} could not be read (${reason}). ` +
-      "If it is damaged, delete it and restore again; the upgrade backups it listed stay on disk.",
-    { cause },
+  return attachOperatorSummary(
+    new Error(`The ${kind} ${filePath} could not be read (${reason}).`, { cause }),
+    "GoatCitadel stopped before upgrading because it could not read its upgrade backup history. Open Logs for details before retrying.",
   );
 }
 
@@ -436,9 +453,12 @@ async function findReusableBackup(
       throw new Error("The recorded backup manifest and database payload did not verify.");
     }
   } catch (cause) {
-    throw new Error(
-      `The recorded pre-upgrade backup at ${folder} could not be verified. Recover the original backup before retrying this upgrade.`,
-      { cause },
+    throw attachOperatorSummary(
+      new Error(
+        `The recorded pre-upgrade backup at ${folder} could not be verified. Recover the original backup before retrying this upgrade.`,
+        { cause },
+      ),
+      "GoatCitadel stopped before upgrading because it could not verify its existing backup. Recover the original backup before retrying.",
     );
   }
   return folder;

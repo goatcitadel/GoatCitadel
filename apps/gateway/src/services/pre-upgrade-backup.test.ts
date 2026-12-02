@@ -138,6 +138,33 @@ describe("backupBeforeUpgrade", () => {
     },
   );
 
+  it.each([
+    ["last-started-build.json", "{ damaged"],
+    ["last-started-build.json", '{"build":"1.0.0","startedAt":"2030-01-01T00:00:00Z","dataGeneration":42}'],
+    ["pre-upgrade-backups.json", "{ damaged"],
+    ["pre-upgrade-backups.json", '{"backups":[{}]}'],
+  ])("protects the original backup when %s is unreadable (%s)", async (filename, invalidRecord) => {
+    const install = await createInstall();
+    const options = { appDir: install.appDir };
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, options));
+    await fs.writeFile(
+      path.join(install.appDir, "release-manifest.json"),
+      JSON.stringify({ version: "1.0.1", sourceCommit: SHA }),
+    );
+    const first = await backupBeforeUpgrade(install.config, options);
+    if (first.status !== "backed_up") throw new Error("Expected a pre-upgrade recovery copy");
+    const statePath = path.join(install.rootDir, "data", filename);
+    await fs.writeFile(statePath, invalidRecord);
+    const createBackup = vi.fn();
+
+    await expect(backupBeforeUpgrade(install.config, { ...options, createBackup })).rejects.toThrow(
+      /could not be read/u,
+    );
+    expect(createBackup).not.toHaveBeenCalled();
+    await expect(fs.readFile(statePath, "utf8")).resolves.toBe(invalidRecord);
+    await expect(verifyBackupOffline({ filePath: first.backupPath })).resolves.toMatchObject({ verified: true });
+  });
+
   it("clears its own half-written upgrade backup left by a start that was cut off", async () => {
     const install = await createInstall();
     // The process stops partway through writing the backup, leaving its staging folder behind.
