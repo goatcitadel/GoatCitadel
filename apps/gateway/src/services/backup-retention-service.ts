@@ -117,14 +117,16 @@ export async function restoreBackupOffline(
   }
 
   const runtimeRoot = path.resolve(input.rootDir);
-  // The offline command holds the runtime's exclusive restore lock. Refuse an outstanding
-  // recovery before calling its bookkeeping hook or copying any ordinary payload files.
-  const recoveryRoot = path.join(runtimeRoot, SQLITE_RESTORE_RECOVERY_DIRECTORY);
-  try {
-    await fs.lstat(recoveryRoot);
-    throw new Error(`An earlier offline restore left its SQLite recovery folder behind: ${recoveryRoot}`);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  // The offline command holds the runtime's exclusive restore lock. A restore cut off while
+  // publishing leaves its recovery folder, which may hold the only copy of the database from before
+  // it. Publishing again would fail on it only after other files were copied, so this restore
+  // refuses before calling its bookkeeping hook or copying anything.
+  const recovery = await findSqliteRestoreRecovery(runtimeRoot);
+  if (recovery) {
+    throw new Error(
+      "An earlier offline restore left its SQLite recovery folder behind, so this restore stopped before changing any data. " +
+        `${describeSqliteRestoreRecovery(runtimeRoot, recovery)} Then restore again.`,
+    );
   }
   const resolvedBackup = resolveBackupPathWithinDirectory(input.filePath, input.backupDir);
   if (!resolvedBackup.ok) {
@@ -187,16 +189,6 @@ export async function restoreBackupOffline(
       ensurePathWithinRoot(target, runtimeRoot);
       return target;
     });
-    // A restore cut off while publishing leaves its recovery folder, which may hold the only copy of
-    // the database from before it. Publishing again would fail on it only after other files were
-    // copied, so this restore refuses first.
-    const recovery = await findSqliteRestoreRecovery(runtimeRoot);
-    if (recovery) {
-      throw new Error(
-        "An earlier offline restore left its SQLite recovery folder behind, so this restore stopped before changing any data. " +
-          `${describeSqliteRestoreRecovery(runtimeRoot, recovery)} Then restore again.`,
-      );
-    }
     // Taken from the private copy each database file is restored from, after it was normalized.
     const restoredDigests: Record<string, string> = {};
     for (const [index, databasePath] of replacedDatabasePaths.entries()) {

@@ -160,7 +160,11 @@ describe("BackupRetentionService", () => {
       backupDir,
       beforeRuntimeWrite,
     });
-    expect(beforeRuntimeWrite).toHaveBeenCalledWith([targetPath]);
+    // The hook is told the digest the database has once its restored copy is complete.
+    const restoredDigest = createHash("sha256")
+      .update(await fs.readFile(targetPath))
+      .digest("hex");
+    expect(beforeRuntimeWrite).toHaveBeenCalledWith([targetPath], { [targetPath]: restoredDigest });
     await expect(fs.stat(`${targetPath}-wal`)).rejects.toMatchObject({ code: "ENOENT" });
     const restored = new DatabaseSync(targetPath, { readOnly: true });
     try {
@@ -1447,7 +1451,7 @@ describe("BackupRetentionService", () => {
     ).rejects.toThrow("injected mkdir failure. the record could not be removed.");
   });
 
-  it("runs neither hook when a legacy archive's database was already copied before a later copy failed", async () => {
+  it("leaves a legacy archive's database unpublished and runs neither hook when an earlier file copy fails", async () => {
     const backupDir = await makeTempDir("gc-backups-legacy-copy-fails-");
     const sourceRoot = await makeTempDir("gc-legacy-copy-fails-source-");
     const sourceDatabase = path.join(sourceRoot, "index.db");
@@ -1457,12 +1461,16 @@ describe("BackupRetentionService", () => {
     } finally {
       db.close();
     }
-    // No contract coverage, so this archive's database is copied with its other files, in order.
+    // No contract coverage, so this archive's index.db is published like data/index.db: only once
+    // every other file is copied.
     const backupPath = await createManualBackup(backupDir, "legacy-copy-fails", [
       { payloadPath: "custom-data/index.db", bytes: await fs.readFile(sourceDatabase) },
       { payloadPath: "custom-data/notes.txt", bytes: Buffer.from("notes\n") },
     ]);
     const restoreRoot = await makeTempDir("gc-restore-legacy-copy-fails-");
+    const databaseTarget = path.join(restoreRoot, "custom-data", "index.db");
+    await fs.mkdir(path.dirname(databaseTarget), { recursive: true });
+    await fs.writeFile(databaseTarget, "database from before the restore");
     const notesTarget = path.join(restoreRoot, "custom-data", "notes.txt");
     const copyFile = fs.copyFile.bind(fs);
     vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
@@ -1483,7 +1491,8 @@ describe("BackupRetentionService", () => {
       }),
     ).rejects.toThrow("injected copy failure");
 
-    await expect(fs.stat(path.join(restoreRoot, "custom-data", "index.db"))).resolves.toBeTruthy();
+    await expect(fs.readFile(databaseTarget, "utf8")).resolves.toBe("database from before the restore");
+    // The notes copy had started, so the data is not known to be as it was.
     expect(afterRuntimeUnchanged).not.toHaveBeenCalled();
     expect(afterDatabasesPublished).not.toHaveBeenCalled();
   });
