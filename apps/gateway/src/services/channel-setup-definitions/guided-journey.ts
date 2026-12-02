@@ -388,14 +388,6 @@ function guidedField(
   if (key === "whatsapp" && WHATSAPP_NUMERIC_ID_KEYS.has(field.key)) return { ...field, inputMode: "numeric" };
   if (field.key === "targets")
     return { ...field, type: "target-list", targetAddressKey: key === "telegram" ? "chatId" : "channel" };
-  // Both ids are required while the bot listens in a server channel; a direct-message setup hides them and is not asked.
-  if (key === "discord" && ["defaultChannelId", "defaultGuildId"].includes(field.key))
-    return {
-      ...field,
-      inputMode: "numeric",
-      visibleWhenFieldEquals: { fieldKey: "guildPolicy", value: "allowlist" },
-      ...(field.key === "defaultChannelId" ? { visibleForDiscordBridge: true } : {}),
-    };
   const shared: ChannelSetupFieldDefinition = {
     ...field,
     ...(ADVANCED_KEYS.has(field.key) || field.label.startsWith("Legacy") ? { advanced: true } : {}),

@@ -765,6 +765,31 @@ describe("BackupRetentionService", () => {
       });
     },
   );
+  it("leaves payload and bookkeeping untouched while SQLite recovery is outstanding", async () => {
+    const backupDir = await makeTempDir("gc-backups-pending-recovery-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const rootDir = await createRuntimeFixture();
+    const recoveryRoot = path.join(rootDir, ".goatcitadel-sqlite-restore");
+    const configPath = path.join(rootDir, "config", "assistant.config.json");
+    const transcriptPath = path.join(rootDir, "data", "transcripts", "session.jsonl");
+    await fs.mkdir(recoveryRoot);
+    await fs.writeFile(path.join(recoveryRoot, "retained"), "keep");
+    const currentConfig = '{"database":{"driver":"sqlite"},"retained":true}\n';
+    const currentTranscript = '{"event":"retained"}\n';
+    await fs.writeFile(configPath, currentConfig);
+    await fs.writeFile(transcriptPath, currentTranscript);
+    const beforeRuntimeWrite = vi.fn(async () => undefined);
+
+    await expect(
+      restoreBackupOffline({ rootDir, filePath: backupPath, backupDir, confirm: true, beforeRuntimeWrite }),
+    ).rejects.toThrow(/earlier offline restore left its SQLite recovery folder/u);
+
+    expect(beforeRuntimeWrite).not.toHaveBeenCalled();
+    await expect(fs.readFile(configPath, "utf8")).resolves.toBe(currentConfig);
+    await expect(fs.readFile(transcriptPath, "utf8")).resolves.toBe(currentTranscript);
+    await expect(fs.readFile(path.join(recoveryRoot, "retained"), "utf8")).resolves.toBe("keep");
+  });
+
   it.each([".goatcitadel-restore-lock", ".GOATCITADEL-RESTORE-LOCK"])(
     "refuses an archive entry in the restore lock folder without copying anything: %s",
     async (namespace) => {

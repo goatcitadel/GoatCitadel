@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
@@ -50,9 +50,15 @@ interface UpgradeBackupRecord {
    * Newest first. A superseded backup was taken before an offline restore replaced the data, so it
    * is never reused; it is still kept and pruned like the others.
    */
-  backups: { build: string; name: string; createdAtMs: number; superseded?: boolean }[];
+  backups: { build: string; name: string; createdAtMs: number; dataGeneration?: string; superseded?: boolean }[];
   /** The backup being written; a start cut off partway leaves its staging folder behind. */
   pending?: string;
+}
+
+interface StartedBuild {
+  build?: string;
+  startedAtMs: number;
+  dataGeneration?: string;
 }
 
 export type PreUpgradeBackupOutcome =
@@ -138,11 +144,11 @@ export async function backupBeforeUpgrade(
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
-  const reusable = await findReusableBackup(record, backupDir, build, started?.startedAtMs ?? 0);
+  const reusable = await findReusableBackup(record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
 
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options);
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started?.dataGeneration);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -155,6 +161,7 @@ async function writeUpgradeBackup(
   backupDir: string,
   packaged: PackagedBuild,
   options: PreUpgradeBackupOptions,
+  dataGeneration?: string,
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
@@ -169,7 +176,7 @@ async function writeUpgradeBackup(
   const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
   const backups = [
-    { build, name: recordedName, createdAtMs: now.getTime() },
+    { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
   await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), {
@@ -184,9 +191,8 @@ async function writeUpgradeBackup(
 }
 
 /**
- * Records the build that started cleanly and when, so its next start skips the backup. Every clean
- * start refreshes the time, even of the same build: data written since makes any earlier upgrade
- * backup out of date, so a later retry of that upgrade must take a new one.
+ * Records the build that started cleanly and advances the data generation on every clean start.
+ * The generation invalidates earlier upgrade backups even when the system clock moves backward.
  */
 export async function recordStartedBuild(
   config: GatewayRuntimeConfig,
@@ -198,6 +204,7 @@ export async function recordStartedBuild(
     await writeStartedBuildMarker(startedBuildMarkerPath(config), {
       build: outcome.build,
       startedAt: now.toISOString(),
+      dataGeneration: randomUUID(),
     });
   } catch (error) {
     throw new StartedBuildRecordError(error);
@@ -306,14 +313,13 @@ async function readPackagedBuild(appDir: string | undefined): Promise<PackagedBu
   }
 }
 
-async function readStartedBuild(
-  config: GatewayRuntimeConfig,
-): Promise<{ build?: string; startedAtMs: number } | undefined> {
+async function readStartedBuild(config: GatewayRuntimeConfig): Promise<StartedBuild | undefined> {
   try {
     const marker = JSON.parse(await fs.readFile(startedBuildMarkerPath(config), "utf8")) as {
       build?: unknown;
       startedAt?: unknown;
       restoredAt?: unknown;
+      dataGeneration?: unknown;
     };
     if (marker.restoredAt !== undefined) {
       // A restore replaced the data since any build last started, so no build counts as started.
@@ -323,7 +329,11 @@ async function readStartedBuild(
     }
     if (typeof marker.build !== "string") return undefined;
     const startedAtMs = typeof marker.startedAt === "string" ? Date.parse(marker.startedAt) : Number.NaN;
-    return { build: marker.build, startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0 };
+    return {
+      build: marker.build,
+      startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : 0,
+      dataGeneration: typeof marker.dataGeneration === "string" ? marker.dataGeneration : undefined,
+    };
   } catch {
     return undefined;
   }
@@ -364,6 +374,7 @@ async function readUpgradeBackupRecord(
             build: entry.build,
             name: entry.name,
             createdAtMs,
+            ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
             ...(entry.superseded === true ? { superseded: true } : {}),
           },
         ]
@@ -387,6 +398,7 @@ async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBacku
     build: entry.build,
     name: entry.name,
     createdAt: new Date(entry.createdAtMs).toISOString(),
+    ...(entry.dataGeneration ? { dataGeneration: entry.dataGeneration } : {}),
     ...(entry.superseded ? { superseded: true } : {}),
   }));
   await fs.mkdir(path.dirname(recordPath), { recursive: true });
@@ -401,10 +413,15 @@ async function findReusableBackup(
   record: UpgradeBackupRecord,
   backupDir: string,
   build: string,
-  lastStartedAtMs: number,
+  started: StartedBuild | undefined,
 ): Promise<string | undefined> {
   const candidate = record.backups.find(
-    (entry) => entry.build === build && !entry.superseded && entry.createdAtMs > lastStartedAtMs,
+    (entry) =>
+      entry.build === build &&
+      !entry.superseded &&
+      (entry.dataGeneration !== undefined || started?.dataGeneration !== undefined
+        ? entry.dataGeneration === started?.dataGeneration
+        : entry.createdAtMs > (started?.startedAtMs ?? 0)),
   );
   if (!candidate) return undefined;
   const folder = backupFolderPath(backupDir, candidate.name);

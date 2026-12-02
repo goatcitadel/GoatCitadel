@@ -2,6 +2,7 @@ import {
   ConflictError,
   NotFoundError,
   SemanticValidationError,
+  isDiscordBridgeFieldVisible,
   redactSecretText,
   resolveAllowedSenders,
   type ChangePlanChannelConnectionRequest,
@@ -566,7 +567,8 @@ function publicFields(
     for (const field of step.fields ?? []) {
       if (
         seen.has(field.key) ||
-        !isShownWhen(field.visibleWhenFieldEquals, values) ||
+        (!isShownWhen(field.visibleWhenFieldEquals, values) &&
+          !isDiscordBridgeFieldVisible(field, values, draft.lifecycleMode)) ||
         secretKeys.has(field.key) ||
         field.type === "secret" ||
         field.sensitive ||

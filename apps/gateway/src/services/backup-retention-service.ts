@@ -84,6 +84,15 @@ export async function restoreBackupOffline(input: {
   }
 
   const runtimeRoot = path.resolve(input.rootDir);
+  // The offline command holds the runtime's exclusive restore lock. Refuse an outstanding
+  // recovery before calling its bookkeeping hook or copying any ordinary payload files.
+  const recoveryRoot = path.join(runtimeRoot, SQLITE_RESTORE_RECOVERY_DIRECTORY);
+  try {
+    await fs.lstat(recoveryRoot);
+    throw new Error(`An earlier offline restore left its SQLite recovery folder behind: ${recoveryRoot}`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   const resolvedBackup = resolveBackupPathWithinDirectory(input.filePath, input.backupDir);
   if (!resolvedBackup.ok) {
     throw new Error(resolvedBackup.error);

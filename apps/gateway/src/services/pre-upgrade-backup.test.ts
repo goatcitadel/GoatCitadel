@@ -290,7 +290,7 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toHaveLength(3);
   });
 
-  it("does not reuse a backup older than the last clean start of the same build", async () => {
+  it.each([2, 0])("does not reuse a backup from before a clean start recorded at hour %s", async (restartHour) => {
     const install = await createInstall({ version: "1.0.0" });
     const writeManifest = (version: string) =>
       fs.writeFile(
@@ -309,9 +309,9 @@ describe("backupBeforeUpgrade", () => {
     await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(1) });
     // 1.0.0 is put back, starts cleanly and writes more data.
     await writeManifest("1.0.0");
-    const restarted = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(2) });
+    const restarted = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(restartHour) });
     expect(restarted).toMatchObject({ status: "same_build" });
-    await recordStartedBuild(install.config, restarted, at(2));
+    await recordStartedBuild(install.config, restarted, at(restartHour));
     await writeManifest("1.0.1");
 
     const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir, now: () => at(3) });
@@ -380,7 +380,13 @@ describe("backupBeforeUpgrade", () => {
     ) as { backups: unknown[] };
     expect(record.backups).toEqual([
       { build: `1.0.1-${SHA}`, name: expect.any(String), createdAt: at(3).toISOString() },
-      { build: `1.0.1-${SHA}`, name: expect.any(String), createdAt: at(5).toISOString(), superseded: true },
+      {
+        build: `1.0.1-${SHA}`,
+        name: expect.any(String),
+        createdAt: at(5).toISOString(),
+        dataGeneration: expect.any(String),
+        superseded: true,
+      },
       { build: `1.0.0-${SHA}`, name: expect.any(String), createdAt: at(0).toISOString(), superseded: true },
     ]);
   });

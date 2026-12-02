@@ -91,6 +91,7 @@ it("renders and requires the Discord channel ID for a send-only webhook with gui
   );
   expect(renderer.root.findAllByProps({ id: `channel-${draft.draftId}-defaultChannelId` })).toHaveLength(0);
   expect(findMissingFieldLabels(definition, draft, step, botValues)).not.toContain("Default channel ID");
+  expect(findMissingFieldLabels(definition, draft, step, botValues)).not.toContain("Default server (guild) ID");
   await act(async () => renderer.unmount());
 });
 const targetField: ChannelSetupFieldDefinition = {

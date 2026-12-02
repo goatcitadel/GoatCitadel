@@ -227,6 +227,9 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
               label: "Default channel ID",
               type: "id",
               required: true,
+              inputMode: "numeric",
+              visibleWhenFieldEquals: { fieldKey: "guildPolicy", value: "allowlist" },
+              visibleForDiscordBridge: true,
               explanation:
                 "The test channel GoatCitadel should probe and use when no explicit target is provided. For server inbound, it must belong to the default server below.",
               whyNeeded:
@@ -246,6 +249,8 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
               label: "Default server (guild) ID",
               type: "id",
               required: true,
+              inputMode: "numeric",
+              visibleWhenFieldEquals: { fieldKey: "guildPolicy", value: "allowlist" },
               // Only a bot listens in a server. A webhook-only setup never uses the id, so it isn't asked for it.
               requiredWhenAnyFieldSet: ["botToken", "botTokenEnv"],
               explanation:
