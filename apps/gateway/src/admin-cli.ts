@@ -265,6 +265,7 @@ function printUsage(): void {
   goat admin backup list [--limit <n>]
   goat admin backup verify --file <path>
   goat admin backup restore --file <path> --confirm
+  goat admin backup restore --clear-pending --confirm
   goat admin auth plan
   goat admin auth install-token [--token <value>] [--generate] [--persist]
   goat admin database cutover --profile local|hosted --dry-run

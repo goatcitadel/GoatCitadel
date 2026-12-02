@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
 import type {
   BackupCreateResponse,
   BackupManifestContractCoverageRecord,
@@ -26,6 +25,11 @@ import {
 import type { GatewayRuntimeConfig } from "../config.js";
 import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
 import { RESTORE_LOCK_DIRECTORY } from "../restore-lock.js";
+import {
+  describeSqliteRestoreRecovery,
+  findSqliteRestoreRecovery,
+  SQLITE_RESTORE_RECOVERY_DIRECTORY,
+} from "../unfinished-restore.js";
 import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
@@ -37,11 +41,16 @@ import {
   runBundledPostgresDump,
   runNativePostgresDump,
 } from "./postgres-backup-connection.js";
+import {
+  isCommittedSqliteRestoreError,
+  normalizeSqliteRestoreSource,
+  publishSqliteRestoreFamilies,
+  SQLITE_RESTORE_FAMILY_SUFFIXES,
+  SqliteRestoreRecoveryError,
+} from "./sqlite-restore-publish.js";
 import { isUpgradeBackupBookkeepingPath } from "./upgrade-backup-files.js";
 
 const RETENTION_SETTINGS_KEY = "retention_policy";
-const SQLITE_RESTORE_RECOVERY_DIRECTORY = ".goatcitadel-sqlite-restore";
-const SQLITE_RESTORE_FAMILY_SUFFIXES = ["-wal", "-shm", "-journal", ""] as const;
 const CONFIG_GENERATION_TEMP_FILE_PATTERN = /^\..+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/iu;
 const CONFIG_SYNC_TEMP_FILE_PATTERN = /\.tmp-\d+-[a-z0-9]+-[a-z0-9]+$/iu;
 const POSTGRES_DUMP_PATH = "database/postgres.dump";
@@ -68,17 +77,41 @@ export interface LatestBackupTrustInspection {
   issueCodes: string[];
 }
 
-export async function restoreBackupOffline(input: {
-  rootDir: string;
-  filePath: string;
-  confirm: boolean;
-  backupDir?: string;
+/** Each hook receives the database files the restore replaces. */
+interface OfflineRestoreHooks {
   /**
    * Runs once the archive is verified and its databases checked, before anything under `rootDir`
-   * changes. It receives the database files about to be replaced; throwing stops the restore.
+   * changes. `restoredDigests` gives, for each database file, the SHA-256 it has once its restored
+   * copy is complete, so a copy cut off partway can be told apart later. Throwing stops the restore.
    */
-  beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
-}): Promise<{ restored: boolean; backupId?: string; filesRestored: number }> {
+  beforeRuntimeWrite?: (
+    databasePaths: readonly string[],
+    restoredDigests: Readonly<Record<string, string>>,
+  ) => Promise<void>;
+  /**
+   * Runs once every restored database is in place, before the restore reports. Throwing fails the
+   * restore, with the databases still restored.
+   */
+  afterDatabasesPublished?: (databasePaths: readonly string[]) => Promise<void>;
+  /**
+   * Runs when the restore fails after `beforeRuntimeWrite` having changed nothing under `rootDir`:
+   * it failed before its first copy, or its only change was a database publish that it rolled
+   * back. A failure after any other file was copied, such as settings or transcripts from the
+   * archive, leaves the data partly restored even though every database is as it was, so neither
+   * this nor `afterDatabasesPublished` runs; nor do they when a failed rollback leaves a database
+   * out of place.
+   */
+  afterRuntimeUnchanged?: (databasePaths: readonly string[]) => Promise<void>;
+}
+
+export async function restoreBackupOffline(
+  input: {
+    rootDir: string;
+    filePath: string;
+    confirm: boolean;
+    backupDir?: string;
+  } & OfflineRestoreHooks,
+): Promise<{ restored: boolean; backupId?: string; filesRestored: number }> {
   if (!input.confirm) {
     throw new Error("Backup restore requires explicit confirm=true");
   }
@@ -154,35 +187,31 @@ export async function restoreBackupOffline(input: {
       ensurePathWithinRoot(target, runtimeRoot);
       return target;
     });
-    await input.beforeRuntimeWrite?.(databaseTargets);
-    let filesRestored = 0;
-    for (const file of manifest.files) {
-      if (
-        isEphemeralSqliteSidecar(file.path) ||
-        // The restore records itself in these before it copies anything, and they describe this
-        // runtime's upgrade backups, so an archived copy must not replace them.
-        isUpgradeBackupBookkeepingPath(file.path) ||
-        sqlitePaths.some((databasePath) =>
-          SQLITE_RESTORE_FAMILY_SUFFIXES.some((suffix) =>
-            isWindowsEquivalentBackupPath(file.path, databasePath + suffix),
-          ),
-        )
-      ) {
-        continue;
-      }
-      const source = path.resolve(payloadDir, file.path);
-      ensurePathWithinRoot(source, payloadDir);
-      const target = path.resolve(runtimeRoot, file.path);
-      ensurePathWithinRoot(target, runtimeRoot);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.copyFile(source, target);
-      await restrictCredentialFilePermsIfSensitive(target, file.path);
-      filesRestored += 1;
+    // A restore cut off while publishing leaves its recovery folder, which may hold the only copy of
+    // the database from before it. Publishing again would fail on it only after other files were
+    // copied, so this restore refuses first.
+    const recovery = await findSqliteRestoreRecovery(runtimeRoot);
+    if (recovery) {
+      throw new Error(
+        "An earlier offline restore left its SQLite recovery folder behind, so this restore stopped before changing any data. " +
+          `${describeSqliteRestoreRecovery(runtimeRoot, recovery)} Then restore again.`,
+      );
     }
-
-    // Ordinary payload copies keep their existing semantics; publish SQLite families only after they succeed.
-    await publishSqliteRestoreFamilies(payloadDir, runtimeRoot, sqlitePaths);
-    filesRestored += sqlitePaths.length;
+    // Taken from the private copy each database file is restored from, after it was normalized.
+    const restoredDigests: Record<string, string> = {};
+    for (const [index, databasePath] of replacedDatabasePaths.entries()) {
+      const source = path.resolve(payloadDir, databasePath);
+      ensurePathWithinRoot(source, payloadDir);
+      restoredDigests[databaseTargets[index]!] = (await digestBackupFile(source)).sha256;
+    }
+    await input.beforeRuntimeWrite?.(databaseTargets, restoredDigests);
+    const filesRestored = await writeRestoredRuntime(input, {
+      files: manifest.files,
+      payloadDir,
+      runtimeRoot,
+      sqlitePaths,
+      databaseTargets,
+    });
 
     return {
       restored: true,
@@ -194,126 +223,87 @@ export async function restoreBackupOffline(input: {
   }
 }
 
+interface RestoreWrite {
+  files: readonly BackupManifestFileRecord[];
+  payloadDir: string;
+  runtimeRoot: string;
+  sqlitePaths: readonly string[];
+  databaseTargets: readonly string[];
+}
+
+/**
+ * Copies the archive's files, then publishes its SQLite databases, and tells the hooks where the
+ * databases ended up. Returns the number of files restored.
+ */
+async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWrite): Promise<number> {
+  // Set before the first copy starts: one that fails partway can leave a truncated file behind.
+  let fileCopied = false;
+  let filesRestored = 0;
+  try {
+    for (const file of write.files) {
+      if (!isCopiedRestoreMember(file.path, write.sqlitePaths)) continue;
+      const source = path.resolve(write.payloadDir, file.path);
+      ensurePathWithinRoot(source, write.payloadDir);
+      const target = path.resolve(write.runtimeRoot, file.path);
+      ensurePathWithinRoot(target, write.runtimeRoot);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      fileCopied = true;
+      await fs.copyFile(source, target);
+      await restrictCredentialFilePermsIfSensitive(target, file.path);
+      filesRestored += 1;
+    }
+
+    // Ordinary payload copies keep their existing semantics; publish SQLite families only after they succeed.
+    await publishSqliteRestoreFamilies(write.payloadDir, write.runtimeRoot, write.sqlitePaths);
+  } catch (error) {
+    if (isCommittedSqliteRestoreError(error)) {
+      // Only removing the old database files failed; the restored ones are in place. That failure
+      // stays first if recording the restore fails too: the folder left behind must go before a
+      // rerun or a clear is let in.
+      await hooks.afterDatabasesPublished?.(write.databaseTargets).catch((hookError: unknown) => {
+        const reason = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+        throw new AggregateError([error, hookError], `${reason(error)} ${reason(hookError)}`, { cause: hookError });
+      });
+    } else if (!fileCopied && !(error instanceof SqliteRestoreRecoveryError)) {
+      await reportRuntimeUnchanged(hooks, write.databaseTargets, error);
+    }
+    throw error;
+  }
+  await hooks.afterDatabasesPublished?.(write.databaseTargets);
+  return filesRestored + write.sqlitePaths.length;
+}
+
+function isCopiedRestoreMember(relativePath: string, sqlitePaths: readonly string[]): boolean {
+  return !(
+    isEphemeralSqliteSidecar(relativePath) ||
+    // These describe this runtime's own upgrade backups, so an archived copy must not replace them.
+    isUpgradeBackupBookkeepingPath(relativePath) ||
+    sqlitePaths.some((databasePath) =>
+      SQLITE_RESTORE_FAMILY_SUFFIXES.some((suffix) =>
+        isWindowsEquivalentBackupPath(relativePath, databasePath + suffix),
+      ),
+    )
+  );
+}
+
+/** The restore's failure stays the message; a hook that also fails is named after it. */
+async function reportRuntimeUnchanged(
+  hooks: OfflineRestoreHooks,
+  databaseTargets: readonly string[],
+  failure: unknown,
+): Promise<void> {
+  try {
+    await hooks.afterRuntimeUnchanged?.(databaseTargets);
+  } catch (hookError) {
+    const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+    throw new AggregateError([failure, hookError], `${reason(failure)} ${reason(hookError)}`, { cause: hookError });
+  }
+}
+
 function isLegacyDatabaseMember(relativePath: string): boolean {
   return relativePath.replaceAll("\\", "/").split("/").pop()?.toLowerCase() === "index.db";
 }
 
-/** Normalize a private archive copy, never the old destination main/journal set. */
-function normalizeSqliteRestoreSource(databasePath: string): void {
-  const db = new DatabaseSync(databasePath);
-  try {
-    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
-    if (checkpoint?.busy !== 0 || db.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode !== "delete") {
-      throw new Error("Backup SQLite state could not be normalized to a standalone database.");
-    }
-  } finally {
-    db.close();
-  }
-  validateStandaloneSqliteRestore(databasePath);
-}
-
-function validateStandaloneSqliteRestore(databasePath: string): void {
-  const db = new DatabaseSync(databasePath, { readOnly: true });
-  try {
-    if (
-      db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete" ||
-      db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
-      db.prepare("PRAGMA foreign_key_check").get() !== undefined
-    ) {
-      throw new Error("Restored SQLite database failed standalone integrity validation.");
-    }
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * Operators must still stop the runtime. The private directory excludes competing SQLite publication and retains the complete
- * old database families until publication validates; it is deliberately retained if rollback cannot finish.
- */
-async function publishSqliteRestoreFamilies(
-  payloadDir: string,
-  runtimeRoot: string,
-  sqlitePaths: readonly string[],
-): Promise<void> {
-  if (sqlitePaths.length === 0) return;
-  const recoveryRoot = path.join(runtimeRoot, SQLITE_RESTORE_RECOVERY_DIRECTORY);
-  ensurePathWithinRoot(recoveryRoot, runtimeRoot);
-
-  await fs.mkdir(runtimeRoot, { recursive: true });
-  // No recursive mkdir: an interrupted restore or another restore owner must fail closed, never be overwritten.
-  await fs.mkdir(recoveryRoot, { mode: 0o700 });
-  const moved: Array<{ target: string; retained: string }> = [];
-  const published: string[] = [];
-  try {
-    const prior: Array<{ target: string; retained: string }> = [];
-    for (const relativePath of sqlitePaths) {
-      for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
-        const target = path.resolve(runtimeRoot, relativePath + suffix);
-        const retained = path.resolve(recoveryRoot, relativePath + suffix);
-        ensurePathWithinRoot(target, runtimeRoot);
-        ensurePathWithinRoot(retained, recoveryRoot);
-        const stats = await fs.lstat(target).catch((error: unknown) => {
-          if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-          throw error;
-        });
-        if (!stats) continue;
-        if (!stats.isFile()) throw new Error("SQLite restore destination family must contain only regular files.");
-        prior.push({ target, retained });
-      }
-    }
-    for (const item of prior) {
-      await fs.mkdir(path.dirname(item.retained), { recursive: true });
-      await fs.rename(item.target, item.retained);
-      moved.push(item);
-    }
-    for (const relativePath of sqlitePaths) {
-      const target = path.resolve(runtimeRoot, relativePath);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      // Record before copying: a failed copy can leave a partial file which rollback must remove.
-      published.push(target);
-      await fs.copyFile(path.resolve(payloadDir, relativePath), target, fsSync.constants.COPYFILE_EXCL);
-      validateStandaloneSqliteRestore(target);
-    }
-  } catch (cause) {
-    const rollbackErrors: unknown[] = [];
-    for (const target of published.reverse()) {
-      await fs.rm(target, { force: true }).catch((error: unknown) => {
-        rollbackErrors.push(error);
-      });
-    }
-    // Do not split more of the retained family after rollback fails; leave the remainder together for recovery.
-    if (rollbackErrors.length === 0) {
-      for (const item of moved.reverse()) {
-        try {
-          await fs.rename(item.retained, item.target);
-        } catch (error) {
-          rollbackErrors.push(error);
-          break;
-        }
-      }
-    }
-    if (rollbackErrors.length > 0) {
-      throw new AggregateError(
-        [cause, ...rollbackErrors],
-        `SQLite restore rollback needs operator recovery: ${recoveryRoot}`,
-        { cause },
-      );
-    }
-    await fs.rm(recoveryRoot, { recursive: true, force: true });
-    throw cause;
-  }
-  try {
-    await fs.rm(recoveryRoot, { recursive: true, force: true });
-  } catch (cause) {
-    throw Object.assign(
-      new Error(`SQLite restore completed but retained recovery files need cleanup: ${recoveryRoot}`, { cause }),
-      {
-        mutationCommitted: true,
-      },
-    );
-  }
-}
 export async function verifyBackupAtRuntime(
   _config: GatewayRuntimeConfig,
   input: { filePath: string },

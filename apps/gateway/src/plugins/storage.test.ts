@@ -10,6 +10,7 @@ import {
   type HeldRestoreLock,
 } from "../restore-lock.js";
 import { BundledPostgresLeftRunningError, readOperatorSummary } from "../startup-errors.js";
+import { UnfinishedRestoreError, beginRestore } from "../unfinished-restore.js";
 import { gatewayPlugin } from "./storage.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
 
@@ -144,6 +145,44 @@ describe("Gateway storage startup and offline restore", () => {
       await restore.release();
     }
   });
+
+  it.each(["an unfinished-restore record", "the SQLite recovery folder"])(
+    "refuses to start while a restore that did not finish left %s, and lets a restore in again",
+    async (left) => {
+      const app = Fastify();
+      if (left === "an unfinished-restore record") {
+        await beginRestore(rootDir, {
+          backup: "nightly.backup",
+          databasePaths: [path.join(rootDir, "data", "index.db")],
+        });
+      } else {
+        await fs.mkdir(path.join(rootDir, ".goatcitadel-sqlite-restore", "data"), { recursive: true });
+      }
+      startup.backup.mockReset();
+      startup.create.mockReset();
+      startup.ensurePostgres.mockReset();
+      vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+      try {
+        app.register(gatewayPlugin);
+        const refusal = await app.ready().then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(refusal).toBeInstanceOf(UnfinishedRestoreError);
+        expect(readOperatorSummary(refusal)).toBe(
+          "A backup restore did not finish, so GoatCitadel did not start. Open Logs to see how to finish the restore or keep the data as it is, then press Retry.",
+        );
+        expect(startup.ensurePostgres).not.toHaveBeenCalled();
+        expect(startup.backup).not.toHaveBeenCalled();
+        expect(startup.create).not.toHaveBeenCalled();
+        // This start removed its own marker, so the restore that finishes the job can begin.
+        const restore = await acquireRestoreLock(rootDir);
+        await restore.release();
+      } finally {
+        await app.close().catch(() => undefined);
+      }
+    },
+  );
 
   it("keeps a restore out from before it reads its data until its storage has closed", async () => {
     const app = Fastify();

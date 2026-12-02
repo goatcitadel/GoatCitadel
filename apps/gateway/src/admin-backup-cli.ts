@@ -1,12 +1,37 @@
 import path from "node:path";
 import { repoHasConfigMarker } from "./config-files.js";
 import { probeGatewayAddress } from "./gateway-liveness-probe.js";
-import { acquireRestoreLock } from "./restore-lock.js";
+import { acquireRestoreLock, type RestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
-import { recordDataRestored } from "./services/pre-upgrade-backup.js";
+import { checkRestoreCanBeRecorded, recordDataRestored } from "./services/pre-upgrade-backup.js";
+import {
+  beginRestore,
+  CLEAR_PENDING_RESTORE_COMMAND,
+  describeSqliteRestoreRecovery,
+  findPendingRestore,
+  findSqliteRestoreRecovery,
+  type PendingRestore,
+  type StartedRestore,
+} from "./unfinished-restore.js";
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
   const rootDir = resolveRootDir();
+  if (action === "restore" && args.includes("--clear-pending")) {
+    // `--file --clear-pending` once named an archive called --clear-pending; it must never clear.
+    if (args.includes("--file")) {
+      throw new Error("--clear-pending cannot be combined with --file: run one or the other.");
+    }
+    if (!args.includes("--confirm")) {
+      throw new Error("Clearing an unfinished restore requires --confirm");
+    }
+    await withRestoreLock(rootDir, async (lock) => {
+      await assertGatewayStopped();
+      await lock.confirm();
+      const cleared = await clearPendingRestore(rootDir);
+      process.stdout.write(`${JSON.stringify(cleared, null, 2)}\n`);
+    });
+    return;
+  }
   if (action === "restore") {
     const filePath = readFlag(args, "--file");
     const confirm = args.includes("--confirm");
@@ -16,38 +41,11 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
     if (!confirm) {
       throw new Error("Restore requires --confirm");
     }
-    // The lock keeps a Gateway from starting until the restored database is in place, and refuses
-    // while a Gateway is using this data. The address check also finds a Gateway that left no
-    // marker, such as one from an older build.
-    const lock = await acquireRestoreLock(rootDir, {
-      onRefreshError: (error) => {
-        const reason = error instanceof Error ? error.message : String(error);
-        process.stderr.write(
-          `Could not refresh this restore's lock marker (${reason}). The restore checks the lock again before it changes any data.\n`,
-        );
-      },
-    });
-    try {
+    await withRestoreLock(rootDir, async (lock) => {
       await assertGatewayStopped();
-      const restored = await restoreBackupOffline({
-        rootDir,
-        filePath,
-        confirm: true,
-        beforeRuntimeWrite: async (databasePaths) => {
-          // Checking the archive's databases can block long enough to stop the lock's refresh.
-          await lock.confirm();
-          for (const databasePath of databasePaths) await recordDataRestored(databasePath);
-        },
-      });
+      const restored = await restoreRecorded(rootDir, filePath, lock);
       process.stdout.write(`${JSON.stringify(restored, null, 2)}\n`);
-    } finally {
-      await lock.release().catch((error: unknown) => {
-        const reason = error instanceof Error ? error.message : String(error);
-        process.stderr.write(
-          `Could not remove the restore lock ${lock.markerPath} (${reason}). Later restores and GoatCitadel starts ignore it once this command has exited.\n`,
-        );
-      });
-    }
+    });
     return;
   }
 
@@ -64,6 +62,153 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
   }
 
   throw new Error("Unknown backup command");
+}
+
+/**
+ * The lock keeps a Gateway from starting while `work` runs, and refuses while a Gateway is using
+ * this data. The address check also finds a Gateway that left no marker, such as one from an older
+ * build.
+ */
+async function withRestoreLock(rootDir: string, work: (lock: RestoreLock) => Promise<void>): Promise<void> {
+  const lock = await acquireRestoreLock(rootDir, {
+    onRefreshError: (error) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `Could not refresh this restore's lock marker (${reason}). The restore checks the lock again before it changes any data.\n`,
+      );
+    },
+  });
+  try {
+    await work(lock);
+  } finally {
+    await lock.release().catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `Could not remove the restore lock ${lock.markerPath} (${reason}). Later restores and GoatCitadel starts ignore it once this command has exited.\n`,
+      );
+    });
+  }
+}
+
+/**
+ * Restores in two steps of bookkeeping. Before anything changes, an unfinished-restore record keeps
+ * the Gateway from starting. Only once the restored databases are in place are the upgrade backups
+ * taken before the restore marked as no longer matching the data. A restore that fails before it
+ * changed anything removes its record instead. Any other failure leaves the record, even when every
+ * database is as it was: settings or transcripts from the archive may already be in place, so the
+ * Gateway does not start on data the restore changed only partly. The record keeps how each
+ * database looked, so clearing it leaves the upgrade backups of an untouched database reusable.
+ */
+async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreLock) {
+  let started: StartedRestore | undefined;
+  // Once a hook has run, it removed the record or said itself why the Gateway will not start.
+  let settled = false;
+  try {
+    return await restoreBackupOffline({
+      rootDir,
+      filePath,
+      confirm: true,
+      beforeRuntimeWrite: async (databasePaths, restoredDigests) => {
+        // Checking the archive's databases can block long enough to stop the lock's refresh.
+        await lock.confirm();
+        for (const databasePath of databasePaths) await checkRestoreCanBeRecorded(databasePath);
+        started = await beginRestore(rootDir, { backup: filePath, databasePaths, restoredDigests });
+      },
+      afterDatabasesPublished: async (publishedPaths) => {
+        settled = true;
+        if (started) await recordPublishedRestore(started, publishedPaths);
+      },
+      afterRuntimeUnchanged: async () => {
+        settled = true;
+        if (started) await revertUnchangedRestore(started);
+      },
+    });
+  } catch (error) {
+    if (!started || settled) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${reason} The restore had already begun changing your data, so GoatCitadel will not start until you run the restore again or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now.`,
+      { cause: error },
+    );
+  }
+}
+
+/**
+ * Records this restore's databases as restored, and any an earlier unfinished restore named that no
+ * longer looks as it did before that restore: one it never replaced keeps its upgrade backups.
+ */
+async function recordPublishedRestore(started: StartedRestore, publishedPaths: readonly string[]): Promise<void> {
+  try {
+    const replaced = new Set([...publishedPaths, ...(await started.findReplacedDatabases())]);
+    await recordRestoreFinished(started, [...replaced]);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `The backup was restored, but the restore could not be recorded, so GoatCitadel will not start until the restore is run again or ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+async function revertUnchangedRestore(started: StartedRestore): Promise<void> {
+  try {
+    await started.revert();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `The restore changed nothing, but its unfinished-restore record could not be removed, so GoatCitadel will not start until ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Marks every upgrade backup beside each database as taken before the restore, then removes the record. */
+async function recordRestoreFinished(pending: PendingRestore, databasePaths: readonly string[]): Promise<void> {
+  for (const databasePath of databasePaths) await recordDataRestored(databasePath);
+  await pending.finish();
+}
+
+/**
+ * Accepts the data as an unfinished restore left it. A database still as it was keeps its upgrade
+ * backups reusable; one that is the complete restored copy, by its SHA-256, is recorded as restored,
+ * so the next packaged start backs it up before changing it. Any other database may be a copy cut
+ * off partway, so nothing is cleared. A database the restore may have left out of place must be put
+ * back first, and a record that cannot be read is not cleared on a guess.
+ */
+async function clearPendingRestore(
+  rootDir: string,
+): Promise<{ cleared: boolean; recordedAsRestored?: readonly string[]; unchanged?: readonly string[] }> {
+  const recovery = await findSqliteRestoreRecovery(rootDir);
+  if (recovery) {
+    throw new Error(
+      "The unfinished restore was not cleared, because its SQLite recovery folder is still there. " +
+        `${describeSqliteRestoreRecovery(rootDir, recovery)} Then run this again.`,
+    );
+  }
+  const pending = await findPendingRestore(rootDir);
+  if (!pending) return { cleared: false };
+  if (pending.unreadable) {
+    throw new Error(
+      `The unfinished restore was not cleared, because its record ${pending.recordPath} cannot be read, so which databases it replaced is unknown. ` +
+        "Run the restore again to finish it. If you cannot, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+    );
+  }
+  const { unchanged, replaced, uncertain } = await pending.classifyDatabases();
+  if (uncertain.length > 0) {
+    throw new Error(
+      `The unfinished restore was not cleared, because ${uncertain.join(", ")} is neither the file the restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. ` +
+        "Run the restore again to finish it.",
+    );
+  }
+  try {
+    await recordRestoreFinished(pending, replaced);
+    return { cleared: true, recordedAsRestored: replaced, unchanged };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not clear the unfinished restore, so GoatCitadel still will not start. ${reason}`, {
+      cause: error,
+    });
+  }
 }
 
 /**
