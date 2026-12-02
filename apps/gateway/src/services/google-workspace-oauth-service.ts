@@ -40,7 +40,7 @@ const REFRESH_SKEW_MS = 5 * 60_000;
 const FLOW_TTL_MS = 10 * 60_000;
 const MAX_CLIENT_SECRET_CHARS = 512;
 const REAUTH_ERRORS = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
-const SETTINGS_PATH = "Settings › Connections › Integrations";
+const SETTINGS_PATH = "Capabilities › Connectors › Advanced setup › Integrations";
 // Google sends `expires_in`; when it does not, assume its documented one-hour lifetime.
 const DEFAULT_ACCESS_TOKEN_LIFETIME_MS = 60 * 60_000;
 /** What the OS keychain holds for one connection. Only this service reads or writes it. */

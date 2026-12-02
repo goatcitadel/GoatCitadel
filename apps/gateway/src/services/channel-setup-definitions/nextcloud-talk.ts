@@ -265,7 +265,7 @@ export function createNextcloudTalkDefinition(): ChannelSetupRuntimeDefinition {
             ),
             // The setup-only step that first lists these is hidden when a saved channel is edited, so they are here too.
             paragraph(
-              "Run these on your Nextcloud server, with your own values in place of the <…> parts. GoatCitadel shows this connection's webhook address on the Verify the first conversation step and in Settings › Channels › this connection. It answers once the connection is finished and on.",
+              "Run these on your Nextcloud server, with your own values in place of the <…> parts. GoatCitadel shows this connection's webhook address on the Verify the first conversation step and in Chat › Messaging › Advanced channel setup when you pick this connection. It answers once the connection is finished and on.",
             ),
             { kind: "code", language: "shell", code: RECEIVE_REINSTALL_COMMANDS },
           ],

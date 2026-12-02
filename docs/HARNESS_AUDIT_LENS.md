@@ -26,12 +26,12 @@ Some marketplace skills are useful as framing devices, but not as direct runtime
 
 ## Native destinations
 
-Use the audit and its follow-on actions in native GoatCitadel surfaces:
+Use the audit and its follow-on actions in native GoatCitadel surfaces (the Cockpit's names):
 
-- `Configure > Agents`
-- `Skills > Candidate Lifecycle`
-- `Observe > Improvement`
-- `Cowork > Replay Overrides`
+- `Library › Agents`
+- `Capabilities › Skills`, and `Library › Candidates and mesh` for candidates
+- `System › Improvement` (experimental: opened by its direct link, `/system/improvement`, not a tab)
+- `Inbox` for approvals
 
 ## Safety rule
 

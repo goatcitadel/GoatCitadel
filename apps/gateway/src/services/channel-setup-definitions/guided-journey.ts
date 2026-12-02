@@ -32,7 +32,7 @@ const POSTURE: Record<string, { summary: string; prerequisites: string[]; firstM
       "To use it in a server: permission to add the bot, and View Channel, Send Messages and Read Message History in that channel.",
     ],
     firstMessage:
-      "Wait until the connection shows ready. In a server, mention the bot in the chosen channel. For a direct message, send one, approve the pairing request in Settings › Channels › this connection › Connection operations, then send another and check the reply.",
+      "Wait until the connection shows ready. In a server, mention the bot in the chosen channel. For a direct message, send one, approve the pairing request on this connection's page in Chat › Messaging, under Who can message it, then send another and check the reply.",
   },
   slack: {
     summary:

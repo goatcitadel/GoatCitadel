@@ -303,7 +303,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
               "Then mention the bot in the test channel and confirm it replies. If DM policy is pairing, the first DM creates a pending code that must be approved before that sender's next message is accepted.",
             ),
             paragraph(
-              "Approve DM pairing requests in Settings › Channels › this connection › Connection operations. No public web address is needed.",
+              "Approve DM pairing requests on this connection's page in Chat › Messaging, under Who can message it. No public web address is needed.",
             ),
           ],
           successCriteria: [

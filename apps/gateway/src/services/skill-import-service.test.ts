@@ -974,7 +974,7 @@ describe("SkillImportService validation", () => {
       expect.objectContaining({
         overlapFamily: "safe_self_improvement",
         nativeAlternativeName: "Native memory maintenance",
-        nativeDestination: "Observe > Artifacts > Memory",
+        nativeDestination: "Library › Memory",
       }),
     ]);
   });

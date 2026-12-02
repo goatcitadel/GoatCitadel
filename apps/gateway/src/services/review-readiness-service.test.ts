@@ -257,6 +257,39 @@ describe("ReviewReadinessService", () => {
     });
   });
 
+  it("reads a packaged release manifest that lists its whole payload", () => {
+    const rootDir = makeIdentityRoot(tempDirs);
+    const appDir = path.join(rootDir, "packaged-app");
+    fs.mkdirSync(appDir, { recursive: true });
+    const manifestPath = path.join(appDir, "release-manifest.json");
+    // A real release manifest lists every packaged file, so it runs to several MiB (0.9.11's is about 4.4 MB).
+    const files = Array.from({ length: 30_000 }, (_, index) => ({
+      path: `app/gateway/dist/services/generated-module-${index}.js`,
+      sizeBytes: 4096 + index,
+      sha256: "a".repeat(64),
+    }));
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        version: "1.0.0",
+        sourceCommit: SHA_A,
+        sourceModified: false,
+        payload: { files },
+      }),
+    );
+    expect(fs.statSync(manifestPath).size).toBeGreaterThan(2 * 1024 * 1024);
+
+    const packaged = createIdentityService(rootDir, { NODE_ENV: "production" }, appDir).getRuntimeIdentity();
+
+    expect(packaged).toMatchObject({
+      kind: "packaged",
+      version: "1.0.0",
+      buildSha: SHA_A,
+      identitySource: "packaged_manifest",
+    });
+  });
+
   it("ignores environment-authored build and release claims for source identity", () => {
     const rootDir = makeIdentityRoot(tempDirs);
     const identity = createIdentityService(rootDir, {

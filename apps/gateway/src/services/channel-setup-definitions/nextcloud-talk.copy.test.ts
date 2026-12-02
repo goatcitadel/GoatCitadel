@@ -551,7 +551,7 @@ describe("Nextcloud Talk setup guide: the test and finishing (item 10, R49)", ()
   it("finishes by saving for sending, and gives the receiving commands right there instead of pointing at a step", () => {
     expect(paragraphs("finish")).toEqual([
       "Finish saves the connection so GoatCitadel can send from it. To receive messages, install the bot again with this connection's webhook address and the same secret. Talk sends every message posted in the conversation to that address, so use only an address you control.",
-      "Run these on your Nextcloud server, with your own values in place of the <…> parts. GoatCitadel shows this connection's webhook address on the Verify the first conversation step and in Settings › Channels › this connection. It answers once the connection is finished and on.",
+      "Run these on your Nextcloud server, with your own values in place of the <…> parts. GoatCitadel shows this connection's webhook address on the Verify the first conversation step and in Chat › Messaging › Advanced channel setup when you pick this connection. It answers once the connection is finished and on.",
     ]);
     expect(JSON.stringify(step("finish"))).not.toMatch(/last step/iu);
     expect((step("finish").body ?? []).filter((block) => block.kind === "code")).toEqual([

@@ -655,7 +655,7 @@ const REVIEW_POLICY_HINTS: Array<{
     duplicateFamily: "harness_engineering",
     reviewDisposition: "reference_only",
     message:
-      "GoatCitadel already owns harness engineering natively across Configure > Agents, Skills review, orchestration, memory, and policy. Keep this as a reference pattern only.",
+      "GoatCitadel already owns harness engineering natively across Library › Agents, Capabilities › Skills, orchestration, memory, and policy. Keep this as a reference pattern only.",
   },
   {
     pattern: /\bcapability[-\s]?evolver\b|\bevolver\b/i,
@@ -804,42 +804,42 @@ const NATIVE_OVERLAP_HINTS: Record<
 > = {
   harness_engineering: {
     nativeAlternativeName: "Native harness audit and operator governance",
-    nativeDestination: "Configure > Agents > Skills",
+    nativeDestination: "Capabilities › Skills",
     blockingReason: "GoatCitadel already owns harness engineering natively across its operator surfaces.",
   },
   safe_self_improvement: {
     nativeAlternativeName: "Native memory maintenance",
-    nativeDestination: "Observe > Artifacts > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "GoatCitadel already has a native bounded memory-maintenance path for this family.",
   },
   skill_vetting: {
     nativeAlternativeName: "Native skill import trust posture",
-    nativeDestination: "Configure > Agents > Skills",
+    nativeDestination: "Capabilities › Skills",
     blockingReason: "GoatCitadel already ships native skill vetting and trust-governance for this family.",
   },
   multi_agent_swarm: {
     nativeAlternativeName: "Native orchestration and Herd surfaces",
-    nativeDestination: "Operate > Cowork / Configure > Agents",
+    nativeDestination: "Chat / Library › Agents",
     blockingReason: "GoatCitadel already has a native orchestration direction for this family.",
   },
   proactive_automation: {
     nativeAlternativeName: "Native proactive durable runs and notification taxonomy",
-    nativeDestination: "Chat/Cowork proactive settings",
+    nativeDestination: "Work › Schedules",
     blockingReason: "GoatCitadel already owns proactive runs natively through durable execution.",
   },
   auto_updates: {
     nativeAlternativeName: "Update Scout and improvement ledger",
-    nativeDestination: "Ops > Runtime / Library > Improvements",
+    nativeDestination: "System › Runtime / System › Improvement (/system/improvement)",
     blockingReason: "Updates must stay report-first and proposal-backed instead of auto-applying.",
   },
   openclaw_experiment: {
     nativeAlternativeName: "Native OpenClaw parity and governed execution",
-    nativeDestination: "Docs > OpenClaw parity / Cowork",
+    nativeDestination: "Docs › OpenClaw parity / Chat",
     blockingReason: "OpenClaw-derived workflows need compatibility review before runtime use.",
   },
   google_cli_oauth: {
     nativeAlternativeName: "Native integration diagnostics and OAuth guidance",
-    nativeDestination: "Settings > Integrations",
+    nativeDestination: "Capabilities › Connectors › Advanced setup › Integrations",
     blockingReason: "Google CLI/OAuth flows should remain connector-scoped and operator-visible.",
   },
   global_search_broker: {
@@ -849,22 +849,22 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   typed_memory_ontology: {
     nativeAlternativeName: "Memory entities and relations",
-    nativeDestination: "Library > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "Typed memory belongs under MemoryLifecycleService with write-gate governance.",
   },
   decision_journal: {
     nativeAlternativeName: "Decision journal",
-    nativeDestination: "Library > Memory",
+    nativeDestination: "Library › Memory",
     blockingReason: "Decision records and retrospectives are native structured memory records.",
   },
   automation_designer: {
     nativeAlternativeName: "Automation Designer",
-    nativeDestination: "Ops > Runtime / Cowork recipes",
+    nativeDestination: "Work › Automation designer",
     blockingReason: "Automation recipes are advisory until explicit operator plan or cron creation.",
   },
   voice_transcription: {
     nativeAlternativeName: "Managed local whisper.cpp voice runtime",
-    nativeDestination: "Settings > Runtime / Voice",
+    nativeDestination: "Settings › Advanced (voice runtime)",
     blockingReason: "GoatCitadel already owns local transcription runtime setup and diagnostics.",
   },
   frontend_review_guidance: {
@@ -874,12 +874,12 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   canvas_a2ui: {
     nativeAlternativeName: "A2UI Canvas proof lane",
-    nativeDestination: "Ops > Diagnostics / A2UI contract",
+    nativeDestination: "System › Diagnostics / A2UI contract",
     blockingReason: "Canvas automation requires host proof before callable runtime activation.",
   },
   desktop_control_high_risk: {
     nativeAlternativeName: "Future native desktop automation design",
-    nativeDestination: "Docs > Desktop automation safety",
+    nativeDestination: "Docs › Desktop automation safety",
     blockingReason: "Direct desktop control is blocked until explicit visible operator-session safeguards exist.",
   },
 };
