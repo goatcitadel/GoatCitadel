@@ -222,11 +222,14 @@ async function syncFile(filePath: string): Promise<void> {
 }
 
 /**
- * Throws unless the SQLite database at `databasePath` opens and passes SQLite's integrity check,
- * which a copy cut off partway fails. One that is not there passes: nothing was copied over it.
+ * Throws unless the restored SQLite database at `databasePath` opens and passes SQLite's integrity
+ * check, which a copy cut off partway fails. An empty file fails too: SQLite reads it as a valid
+ * empty database, but a copy cut off before its first byte leaves one, and no restored copy is
+ * empty. One that is not there passes: nothing was copied over it.
  */
 export function checkSqliteDatabaseIntact(databasePath: string): void {
   if (!fsSync.existsSync(databasePath)) return;
+  if (fsSync.statSync(databasePath).size === 0) throw new Error("It is empty.");
   // Opened for writing, as the Gateway does, so a database in WAL mode opens without its side files.
   const db = new DatabaseSync(databasePath);
   try {

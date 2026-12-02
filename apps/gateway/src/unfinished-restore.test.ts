@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readOperatorSummary } from "./startup-errors.js";
 import {
   assertNoUnfinishedRestore,
@@ -9,6 +9,7 @@ import {
   CLEAR_PENDING_RESTORE_COMMAND,
   findPendingRestore,
   findSqliteRestoreRecovery,
+  syncDirectory,
   UnfinishedRestoreError,
 } from "./unfinished-restore.js";
 
@@ -153,6 +154,37 @@ describe("unfinished restore record", () => {
     expect(refusal.message).not.toContain('--file "nightly');
   });
 
+  it("prints a command for a Windows path, but not for two backslashes in a row, which Bash reads as one", async () => {
+    const rootDir = await makeRoot();
+    const databasePaths = [path.join(rootDir, "data", "index.db")];
+
+    await beginRestore(rootDir, { backup: "C:\\backups\\nightly.backup", databasePaths });
+    await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
+      '(goatcitadel admin backup restore --file "C:\\backups\\nightly.backup" --confirm)',
+    );
+
+    await fs.rm(recordPath(rootDir));
+    await beginRestore(rootDir, { backup: "nightly\\\\west.backup", databasePaths });
+    await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
+      "(the same restore command, with the --file value it was given: nightly\\\\west.backup)",
+    );
+  });
+
+  it("takes no baseline for a database when it follows a record that cannot be read", async () => {
+    const rootDir = await makeRoot();
+    const databasePath = path.join(rootDir, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    // The earlier restore may already have put this database in place before its record was damaged.
+    await fs.writeFile(databasePath, "database an earlier restore may have written");
+    await fs.mkdir(path.dirname(recordPath(rootDir)), { recursive: true });
+    await fs.writeFile(recordPath(rootDir), "{not json");
+
+    await beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [databasePath] });
+    // This restore is cut off before publishing, so the database is untouched since it began.
+
+    await expect((await findPendingRestore(rootDir))!.findReplacedDatabases()).resolves.toEqual([databasePath]);
+  });
+
   it("refuses a database outside the runtime root", async () => {
     const rootDir = await makeRoot();
 
@@ -266,5 +298,77 @@ describe("telling which databases an unfinished restore replaced", () => {
     await beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [databasePath] });
 
     await expect((await findPendingRestore(rootDir))!.findReplacedDatabases()).resolves.toEqual([databasePath]);
+  });
+});
+
+describe("flushing a folder's entries", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", platform);
+    vi.restoreAllMocks();
+  });
+
+  /** As on Linux, where a folder can be opened and flushed. */
+  function onLinux(): void {
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  }
+
+  function failure(code: string): NodeJS.ErrnoException {
+    return Object.assign(new Error(`${code}: injected`), { code });
+  }
+
+  it.each([
+    ["an I/O error", "EIO"],
+    ["a refused permission", "EACCES"],
+    ["a forbidden operation", "EPERM"],
+  ])("fails when opening the folder fails with %s", async (_label, code) => {
+    onLinux();
+    vi.spyOn(fs, "open").mockRejectedValue(failure(code));
+
+    await expect(syncDirectory("/data")).rejects.toMatchObject({ code });
+  });
+
+  it("fails when flushing the folder fails, and closes it", async () => {
+    onLinux();
+    const close = vi.fn(async () => undefined);
+    vi.spyOn(fs, "open").mockResolvedValue({ sync: async () => Promise.reject(failure("EIO")), close } as never);
+
+    await expect(syncDirectory("/data")).rejects.toMatchObject({ code: "EIO" });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a file system that cannot flush a folder this way", async () => {
+    onLinux();
+    const close = vi.fn(async () => undefined);
+    vi.spyOn(fs, "open").mockResolvedValue({ sync: async () => Promise.reject(failure("EINVAL")), close } as never);
+
+    await expect(syncDirectory("/data")).resolves.toBeUndefined();
+    vi.spyOn(fs, "open").mockRejectedValue(failure("EISDIR"));
+    await expect(syncDirectory("/data")).resolves.toBeUndefined();
+  });
+
+  it("does not try on Windows", async () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const open = vi.spyOn(fs, "open");
+
+    await expect(syncDirectory("C:\\data")).resolves.toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("takes a restore's record back when flushing its folder fails, and stops before any copy", async () => {
+    onLinux();
+    const rootDir = await makeRoot();
+    const lockFolder = path.dirname(recordPath(rootDir));
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      if (args[0] === lockFolder) throw failure("EIO");
+      return await open(...args);
+    });
+
+    await expect(
+      beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [path.join(rootDir, "data", "index.db")] }),
+    ).rejects.toThrow("so the restore stopped before changing any data. EIO: injected");
+    await expect(fs.stat(recordPath(rootDir))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

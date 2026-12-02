@@ -121,8 +121,10 @@ export async function beginRestore(
   const databases = [...new Set([...(earlier?.databases ?? []), ...added])];
   const before: Record<string, DatabaseFingerprint> = { ...earlier?.before };
   for (const relativePath of added) {
-    // A database an earlier unfinished restore named may already hold that restore's data.
-    if (earlier?.databases.includes(relativePath)) continue;
+    // A database an earlier unfinished restore named may already hold that restore's data, and one
+    // whose record cannot be read may have named any of them: either way, how the database looks
+    // now is no baseline, so it counts as replaced unless this restore finishes.
+    if (earlier?.unreadable || earlier?.databases.includes(relativePath)) continue;
     const fingerprint = await readFingerprint(path.resolve(root, relativePath));
     if (fingerprint) before[relativePath] = fingerprint;
   }
@@ -235,10 +237,13 @@ function describeUnfinishedRestore(
   ].join(" ");
 }
 
-/** A name a shell would split or misread is not put in a command line to copy. */
+/**
+ * A name a shell would split or misread inside double quotes is not put in a command line to copy:
+ * a quote, a backtick, a dollar sign, or two backslashes in a row, which Bash reads as one.
+ */
 function rerunCommand(backup: string | undefined): string {
   if (!backup) return "the same restore command";
-  if (/["`$]/u.test(backup)) return `the same restore command, with the --file value it was given: ${backup}`;
+  if (/["`$]|\\\\/u.test(backup)) return `the same restore command, with the --file value it was given: ${backup}`;
   return `goatcitadel admin backup restore --file "${backup}" --confirm`;
 }
 
@@ -387,8 +392,11 @@ async function writeRecordText(recordPath: string, text: string): Promise<void> 
   await syncDirectory(path.dirname(recordPath));
 }
 
-/** A file system that cannot open or flush a folder this way, as opposed to one that failed to. */
-const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set(["EISDIR", "EINVAL", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EACCES"]);
+/**
+ * A file system that cannot open or flush a folder this way, as opposed to one that failed to. A
+ * permission error is a failure: the folder may still take new files while refusing the flush.
+ */
+const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set(["EISDIR", "EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
 
 /**
  * Flushes a folder's entries, so a power cut right after cannot lose a file just created or renamed
