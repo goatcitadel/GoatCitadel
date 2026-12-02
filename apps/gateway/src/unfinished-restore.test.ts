@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -49,7 +50,7 @@ describe("unfinished restore record", () => {
     expect(started.databasePaths).toEqual([databasePath]);
     // No database is there yet, so there is nothing to fingerprint.
     await expect(fs.readFile(recordPath(rootDir), "utf8")).resolves.toBe(
-      '{"startedAt":"2030-01-01T00:00:00.000Z","backup":"nightly.backup","databases":["data/index.db"],"before":{}}\n',
+      '{"startedAt":"2030-01-01T00:00:00.000Z","backup":"nightly.backup","databases":["data/index.db"],"before":{},"restored":{}}\n',
     );
     const refusal = await assertNoUnfinishedRestore(rootDir).catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(UnfinishedRestoreError);
@@ -250,6 +251,82 @@ describe("telling which databases an unfinished restore replaced", () => {
     await fs.writeFile(databasePath, text);
     return databasePath;
   }
+
+  function sha256(text: string): string {
+    return createHash("sha256").update(text).digest("hex");
+  }
+
+  /** As the publish does: the old file moves aside and the restored copy is written in its place. */
+  async function replaceWith(databasePath: string, text: string): Promise<void> {
+    await fs.rename(databasePath, `${databasePath}.moved-aside`).catch(() => undefined);
+    await fs.writeFile(databasePath, text);
+  }
+
+  it("sorts each database by whether clearing may accept it", async () => {
+    const rootDir = await makeRoot();
+    const restoredCopy = "restored database, complete";
+    const untouched = await makeDatabase(rootDir, "data/a.db", "half-migrated database");
+    const complete = await makeDatabase(rootDir, "data/b.db", "older database");
+    const truncated = await makeDatabase(rootDir, "data/c.db", "older database");
+    const gone = await makeDatabase(rootDir, "data/d.db", "older database");
+    const databasePaths = [untouched, complete, truncated, gone];
+    await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths,
+      restoredDigests: Object.fromEntries(databasePaths.map((databasePath) => [databasePath, sha256(restoredCopy)])),
+    });
+    await replaceWith(complete, restoredCopy);
+    // Cut off with all but its last byte written, which SQLite's own integrity check can miss.
+    await replaceWith(truncated, restoredCopy.slice(0, -1));
+    await fs.rm(gone);
+
+    await expect((await findPendingRestore(rootDir))!.classifyDatabases()).resolves.toEqual({
+      unchanged: [untouched],
+      replaced: [complete, gone],
+      uncertain: [truncated],
+    });
+  });
+
+  it("accepts the complete copy an earlier unfinished restore wrote, as well as this one's", async () => {
+    const rootDir = await makeRoot();
+    const databasePath = await makeDatabase(rootDir, "data/index.db", "half-migrated database");
+    await beginRestore(rootDir, {
+      backup: "older.backup",
+      databasePaths: [databasePath],
+      restoredDigests: { [databasePath]: sha256("older restored copy") },
+    });
+    await replaceWith(databasePath, "older restored copy");
+    // A second restore of another archive is cut off before it reaches this database.
+    await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths: [databasePath],
+      restoredDigests: { [databasePath]: sha256("nightly restored copy") },
+    });
+
+    await expect((await findPendingRestore(rootDir))!.classifyDatabases()).resolves.toEqual({
+      unchanged: [],
+      replaced: [databasePath],
+      uncertain: [],
+    });
+  });
+
+  it("does not accept a changed database whose earlier state is unknown unless it is a complete copy", async () => {
+    const rootDir = await makeRoot();
+    const databasePath = path.join(rootDir, "data", "index.db");
+    await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths: [databasePath],
+      restoredDigests: { [databasePath]: sha256("restored copy") },
+    });
+    // The database was not there when the restore began, and the copy was cut off.
+    await makeDatabase(rootDir, "data/index.db", "restored co");
+
+    await expect((await findPendingRestore(rootDir))!.classifyDatabases()).resolves.toEqual({
+      unchanged: [],
+      replaced: [],
+      uncertain: [databasePath],
+    });
+  });
 
   it("finds none replaced while each database is still the file the restore found", async () => {
     const rootDir = await makeRoot();

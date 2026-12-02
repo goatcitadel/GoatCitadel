@@ -237,7 +237,7 @@ If a restore is cut off, for example when the computer loses power, or fails aft
 goatcitadel admin backup restore --clear-pending --confirm
 ```
 
-If the restore had already replaced the database, the next start of a packaged build backs it up before it changes anything. If it had not, clearing leaves the upgrade backups as they were, so a start that failed partway through an upgrade still reuses the backup taken before that upgrade. Clearing refuses a database the restore was copying when it was cut off, if that copy is empty or fails SQLite's integrity check, and refuses when the restore's record itself is damaged; run the restore again in either case.
+If the restore had already replaced the database, the next start of a packaged build backs it up before it changes anything. If it had not, clearing leaves the upgrade backups as they were, so a start that failed partway through an upgrade still reuses the backup taken before that upgrade. Clearing refuses a database the restore was copying when it was cut off, unless that copy is complete (the restore records each copy's SHA-256 before it starts), and refuses when the restore's record itself is damaged; run the restore again in either case.
 
 If the refusal also names a `.goatcitadel-sqlite-restore` folder in your data folder, the restore was cut off while it swapped the database, and the refusal says what to do with the folder. If it holds the database files from before the restore, move them back to the same places in your data folder, replacing any there, then delete the folder, and run the restore again or clear it. If the restored database was already in place, or the folder holds no files, delete the folder. Restore and `--clear-pending` both refuse while that folder is there.
 

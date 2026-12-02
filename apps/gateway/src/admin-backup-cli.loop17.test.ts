@@ -17,16 +17,11 @@ const mocks = vi.hoisted(() => ({
   findPendingRestore: vi.fn(),
   findSqliteRestoreRecovery: vi.fn(),
   findReplacedDatabases: vi.fn(),
-  checkSqliteDatabaseIntact: vi.fn(),
   order: [] as string[],
 }));
 
 vi.mock("./restore-lock.js", () => ({
   acquireRestoreLock: mocks.acquireRestoreLock,
-}));
-
-vi.mock("./services/sqlite-restore-publish.js", () => ({
-  checkSqliteDatabaseIntact: mocks.checkSqliteDatabaseIntact,
 }));
 
 vi.mock("./services/pre-upgrade-backup.js", () => ({
@@ -96,7 +91,6 @@ describe("admin backup CLI", () => {
       mocks.order.push("finish unfinished-restore record");
     });
     mocks.findReplacedDatabases.mockReset().mockResolvedValue([]);
-    mocks.checkSqliteDatabaseIntact.mockReset();
     mocks.beginRestore
       .mockReset()
       .mockImplementation(async (_rootDir: string, restore: { databasePaths: readonly string[] }) => {
@@ -491,6 +485,11 @@ describe("admin backup CLI", () => {
         unreadable: false,
         databasePaths: pendingPaths,
         findReplacedDatabases: async () => [...replaced],
+        classifyDatabases: async () => ({
+          unchanged: pendingPaths.filter((databasePath) => !replaced.includes(databasePath)),
+          replaced: [...replaced],
+          uncertain: [],
+        }),
         finish: mocks.finishRestore,
         ...extra,
       };
@@ -507,17 +506,17 @@ describe("admin backup CLI", () => {
       expect(mocks.finishRestore).not.toHaveBeenCalled();
     });
 
-    it("refuses to accept a replaced database that fails SQLite's integrity check", async () => {
+    it("refuses a database that is neither the file the restore found nor the complete copy it was writing", async () => {
       process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
-      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths));
-      mocks.checkSqliteDatabaseIntact.mockImplementation(() => {
-        throw new Error("file is not a database");
-      });
+      mocks.findPendingRestore.mockResolvedValue(
+        pendingRestore([], {
+          classifyDatabases: async () => ({ unchanged: [], replaced: [], uncertain: pendingPaths }),
+        }),
+      );
 
       await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
-        `The unfinished restore was not cleared, because ${pendingPaths[0]} looks damaged, as a restore cut off while copying it leaves it. Run the restore again to finish it. file is not a database`,
+        `The unfinished restore was not cleared, because ${pendingPaths[0]} is neither the file the restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. Run the restore again to finish it.`,
       );
-      expect(mocks.checkSqliteDatabaseIntact).toHaveBeenCalledWith(pendingPaths[0]);
       expect(mocks.recordDataRestored).not.toHaveBeenCalled();
       expect(mocks.finishRestore).not.toHaveBeenCalled();
     });

@@ -7,7 +7,6 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findSqliteRestoreRecovery } from "../unfinished-restore.js";
 import { BackupRetentionService, restoreBackupOffline, verifyBackupOffline } from "./backup-retention-service.js";
-import { checkSqliteDatabaseIntact } from "./sqlite-restore-publish.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 
 const tempRoots: string[] = [];
@@ -1150,28 +1149,35 @@ describe("BackupRetentionService", () => {
     await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toEqual({ path: recoveryRoot, state: "empty" });
   });
 
-  it("tells a database cut off partway from a whole one", async () => {
-    const root = await makeTempDir("gc-intact-check-");
-    const whole = path.join(root, "whole.db");
-    const db = new DatabaseSync(whole);
-    try {
-      db.exec("CREATE TABLE fixture (id INTEGER PRIMARY KEY, value TEXT); INSERT INTO fixture (value) VALUES ('x');");
-    } finally {
-      db.close();
-    }
-    const bytes = await fs.readFile(whole);
-    const partial = path.join(root, "partial.db");
-    await fs.writeFile(partial, bytes.subarray(0, 100));
+  it("gives beforeRuntimeWrite the SHA-256 each database has once its restored copy is complete", async () => {
+    const backupDir = await makeTempDir("gc-backups-restored-digests-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-restored-digests-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    const seen: Readonly<Record<string, string>>[] = [];
 
-    // SQLite reads an empty file as a valid empty database, but a copy cut off before its first byte
-    // leaves one, and no restored copy is empty.
-    const empty = path.join(root, "empty.db");
-    await fs.writeFile(empty, Buffer.alloc(0));
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        beforeRuntimeWrite: async (_databasePaths, restoredDigests) => {
+          seen.push(restoredDigests);
+        },
+      }),
+    ).resolves.toMatchObject({ restored: true });
 
-    expect(() => checkSqliteDatabaseIntact(whole)).not.toThrow();
-    expect(() => checkSqliteDatabaseIntact(path.join(root, "missing.db"))).not.toThrow();
-    expect(() => checkSqliteDatabaseIntact(partial)).toThrow();
-    expect(() => checkSqliteDatabaseIntact(empty)).toThrow("It is empty.");
+    const published = createHash("sha256")
+      .update(await fs.readFile(databasePath))
+      .digest("hex");
+    expect(seen).toEqual([{ [databasePath]: published }]);
+    // The archive's own copy still has its WAL pages, so only the normalized copy matches.
+    expect(published).not.toBe(
+      createHash("sha256")
+        .update(await fs.readFile(path.join(backupPath, "payload", "data", "index.db")))
+        .digest("hex"),
+    );
   });
 
   it("fails a restore whose afterDatabasesPublished throws, with the restored database left in place", async () => {

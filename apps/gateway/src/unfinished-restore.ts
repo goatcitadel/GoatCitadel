@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { RESTORE_LOCK_DIRECTORY } from "./restore-lock.js";
+import { digestBackupFile } from "./services/backup-file-digest.js";
 import { attachOperatorSummary } from "./startup-errors.js";
 
 /**
@@ -13,11 +14,13 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * when no database was replaced. While the record is there the Gateway does not start, and nor does it
  * while the SQLite publish's recovery folder is left behind.
  *
- * The record names the databases the restore was replacing and how each looked before it began.
- * Clearing the record records as restored every database that no longer looks that way, or whose
- * earlier state is not known: that costs at most one extra upgrade backup, where leaving a replaced
- * one unmarked could let a backup of the data from before the restore be reused for the restored
- * data. A database still as it was keeps its upgrade backups reusable.
+ * The record names the databases the restore was replacing, how each looked before it began, and
+ * the SHA-256 each has once its restored copy is complete. Clearing the record accepts a database
+ * that is still the file the restore found, which keeps its upgrade backups reusable, or one that is
+ * the complete restored copy, which is recorded as restored: that costs at most one extra upgrade
+ * backup, where leaving it unmarked could let a backup of the data from before the restore be reused
+ * for the restored data. Anything else may be a copy cut off partway, which SQLite's own checks do
+ * not always catch, so clearing refuses it and the restore must be run again.
  */
 
 /** Kept in the restore lock folder, which a restore never copies from an archive. */
@@ -49,8 +52,23 @@ interface UnfinishedRestoreRecord {
   databases: string[];
   /** How each database file looked before the first unfinished restore began, by relative path. */
   before: Record<string, DatabaseFingerprint>;
+  /**
+   * By relative path, the SHA-256 of each complete restored copy a restore was writing; one per
+   * unfinished restore that named the database.
+   */
+  restored: Record<string, string[]>;
   /** The record is there but cannot be read, so which databases it named is unknown. */
   unreadable?: true;
+}
+
+/** Where each database the record names stands now, as absolute paths. */
+export interface RestoredDatabaseStates {
+  /** Still the file the restore found: its upgrade backups stay reusable. */
+  unchanged: string[];
+  /** A complete restored copy, or gone: recorded as restored. */
+  replaced: string[];
+  /** Neither, such as a copy cut off partway: nothing may be accepted. */
+  uncertain: string[];
 }
 
 /** A restore that has not finished, as its record names it. */
@@ -67,6 +85,8 @@ export interface PendingRestore {
   readonly databasePaths: readonly string[];
   /** Those that changed since the restore began, or whose earlier state is not known. */
   findReplacedDatabases(): Promise<string[]>;
+  /** Sorts the databases by whether a clear may accept them, hashing those that changed. */
+  classifyDatabases(): Promise<RestoredDatabaseStates>;
   /** Removes the record once each replaced database is recorded as restored. */
   finish(): Promise<void>;
 }
@@ -111,7 +131,13 @@ export class UnfinishedRestoreError extends Error {
  */
 export async function beginRestore(
   rootDir: string,
-  restore: { backup: string; databasePaths: readonly string[]; now?: Date },
+  restore: {
+    backup: string;
+    databasePaths: readonly string[];
+    /** By absolute path, the SHA-256 each database has once its restored copy is complete. */
+    restoredDigests?: Readonly<Record<string, string>>;
+    now?: Date;
+  },
 ): Promise<StartedRestore> {
   const root = path.resolve(rootDir);
   const recordPath = unfinishedRestorePath(root);
@@ -128,11 +154,19 @@ export async function beginRestore(
     const fingerprint = await readFingerprint(path.resolve(root, relativePath));
     if (fingerprint) before[relativePath] = fingerprint;
   }
+  // An earlier unfinished restore may have finished writing its own copy of a database this one
+  // never reached, so each one's complete copy is kept.
+  const restored: Record<string, string[]> = { ...earlier?.restored };
+  for (const [target, digest] of Object.entries(restore.restoredDigests ?? {})) {
+    const relativePath = toRootRelative(root, target);
+    restored[relativePath] = [...new Set([...(restored[relativePath] ?? []), digest])];
+  }
   const record: UnfinishedRestoreRecord = {
     startedAt: (restore.now ?? new Date()).toISOString(),
     backup: restore.backup,
     databases,
     before,
+    restored,
   };
   const revert = () => (earlierRaw === undefined ? removeRecord(recordPath) : writeRecordText(recordPath, earlierRaw));
   try {
@@ -264,8 +298,31 @@ function pendingRestore(root: string, recordPath: string, record: UnfinishedRest
       }
       return replaced;
     },
+    classifyDatabases: () => classifyDatabases(root, record),
     finish: () => removeRecord(recordPath),
   };
+}
+
+async function classifyDatabases(root: string, record: UnfinishedRestoreRecord): Promise<RestoredDatabaseStates> {
+  const states: RestoredDatabaseStates = { unchanged: [], replaced: [], uncertain: [] };
+  for (const relativePath of record.databases) {
+    const databasePath = path.resolve(root, relativePath);
+    const now = await readFingerprint(databasePath);
+    if (sameFingerprint(record.before[relativePath], now)) {
+      states.unchanged.push(databasePath);
+    } else if (!now) {
+      // Nothing there to accept; marking its backups costs at most one extra backup.
+      states.replaced.push(databasePath);
+    } else {
+      const digest = await digestBackupFile(databasePath).then(
+        (result) => result.sha256,
+        () => undefined,
+      );
+      const complete = digest !== undefined && (record.restored[relativePath] ?? []).includes(digest);
+      (complete ? states.replaced : states.uncertain).push(databasePath);
+    }
+  }
+  return states;
 }
 
 /** A database that cannot be read now, or was not read before, counts as replaced. */
@@ -327,13 +384,14 @@ function parseRecord(raw: string): UnfinishedRestoreRecord {
     (entry): entry is string => typeof entry === "string" && isRootRelative(entry),
   );
   if (!parsed || !listed || databases.length !== listed.length) {
-    return { databases: [], before: {}, unreadable: true };
+    return { databases: [], before: {}, restored: {}, unreadable: true };
   }
   return {
     ...(typeof parsed.startedAt === "string" ? { startedAt: parsed.startedAt } : {}),
     ...(typeof parsed.backup === "string" && parsed.backup ? { backup: parsed.backup } : {}),
     databases,
     before: parseFingerprints(parsed.before),
+    restored: parseRestoredDigests(parsed.restored),
   };
 }
 
@@ -349,6 +407,16 @@ function parseFingerprints(value: unknown): Record<string, DatabaseFingerprint> 
         ? [[relativePath, { ino: fingerprint.ino, size: fingerprint.size, mtimeNs: fingerprint.mtimeNs }]]
         : [];
     }),
+  );
+}
+
+function parseRestoredDigests(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([relativePath, digests]) => [
+      relativePath,
+      Array.isArray(digests) ? digests.filter((digest): digest is string => typeof digest === "string") : [],
+    ]),
   );
 }
 

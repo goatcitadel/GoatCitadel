@@ -80,9 +80,13 @@ export interface LatestBackupTrustInspection {
 interface OfflineRestoreHooks {
   /**
    * Runs once the archive is verified and its databases checked, before anything under `rootDir`
-   * changes. Throwing stops the restore.
+   * changes. `restoredDigests` gives, for each database file, the SHA-256 it has once its restored
+   * copy is complete, so a copy cut off partway can be told apart later. Throwing stops the restore.
    */
-  beforeRuntimeWrite?: (databasePaths: readonly string[]) => Promise<void>;
+  beforeRuntimeWrite?: (
+    databasePaths: readonly string[],
+    restoredDigests: Readonly<Record<string, string>>,
+  ) => Promise<void>;
   /**
    * Runs once every restored database is in place, before the restore reports. Throwing fails the
    * restore, with the databases still restored.
@@ -187,7 +191,14 @@ export async function restoreBackupOffline(
           `${describeSqliteRestoreRecovery(runtimeRoot, recovery)} Then restore again.`,
       );
     }
-    await input.beforeRuntimeWrite?.(databaseTargets);
+    // Taken from the private copy each database file is restored from, after it was normalized.
+    const restoredDigests: Record<string, string> = {};
+    for (const [index, databasePath] of replacedDatabasePaths.entries()) {
+      const source = path.resolve(payloadDir, databasePath);
+      ensurePathWithinRoot(source, payloadDir);
+      restoredDigests[databaseTargets[index]!] = (await digestBackupFile(source)).sha256;
+    }
+    await input.beforeRuntimeWrite?.(databaseTargets, restoredDigests);
     const filesRestored = await writeRestoredRuntime(input, {
       files: manifest.files,
       payloadDir,
