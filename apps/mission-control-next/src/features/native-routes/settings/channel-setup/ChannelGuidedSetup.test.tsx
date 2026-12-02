@@ -67,6 +67,32 @@ async function render(element: import("react").ReactElement) {
   });
   return r;
 }
+
+it("renders and requires the Discord channel ID for a send-only webhook with guilds off", async () => {
+  const definition = definitions.find((item) => item.catalog.key === "discord")!;
+  const draft = makeDraft(definition);
+  const step = definition.wizard.steps.find((item) => item.id === "collect-values-destinations")!;
+  const onChange = vi.fn();
+  const values = { guildPolicy: "off", webhookUrl: "https://discord.com/api/webhooks/test" };
+  const fields = step.fields!;
+  const renderer = await render(
+    <ChannelWizardFields draft={draft} fields={fields} values={values} disabled={false} onChange={onChange} />,
+  );
+  const channelId = renderer.root.findByProps({ id: `channel-${draft.draftId}-defaultChannelId` });
+  await act(async () => channelId.props.onChange({ target: { value: "555555555555555555" } }));
+  expect(onChange).toHaveBeenCalledWith({ ...values, defaultChannelId: "555555555555555555" });
+  expect(findMissingFieldLabels(definition, draft, step, values)).toContain("Default channel ID");
+
+  const botValues = { guildPolicy: "off", botToken: "test-bot-token" };
+  await act(async () =>
+    renderer.update(
+      <ChannelWizardFields draft={draft} fields={fields} values={botValues} disabled={false} onChange={onChange} />,
+    ),
+  );
+  expect(renderer.root.findAllByProps({ id: `channel-${draft.draftId}-defaultChannelId` })).toHaveLength(0);
+  expect(findMissingFieldLabels(definition, draft, step, botValues)).not.toContain("Default channel ID");
+  await act(async () => renderer.unmount());
+});
 const targetField: ChannelSetupFieldDefinition = {
   key: "targets",
   label: "Destinations",
@@ -236,10 +262,16 @@ describe("semantic channel step completion", () => {
 });
 
 describe("structured field interaction", () => {
-  it.each([["newline", "\n"], ["comma", ","]])("keeps a typed %s between sender identities", async (_name, separator) => {
+  it.each([
+    ["newline", "\n"],
+    ["comma", ","],
+  ])("keeps a typed %s between sender identities", async (_name, separator) => {
     const senderField: ChannelSetupFieldDefinition = {
-      key: "allowedSenders", label: "Allowed sender identities", type: "sender-list",
-      required: false, explanation: "Enter approved senders",
+      key: "allowedSenders",
+      label: "Allowed sender identities",
+      type: "sender-list",
+      required: false,
+      explanation: "Enter approved senders",
     };
     const update = vi.fn<(senders: string[]) => void>();
     let replaceSenders!: (senders: string[]) => void;

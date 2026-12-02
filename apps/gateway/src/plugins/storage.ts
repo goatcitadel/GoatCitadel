@@ -40,6 +40,10 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   // first, and one started from now on refuses until this Gateway's storage has closed.
   setBootCheckpoint("storage-plugin:restoreLock");
   const restoreLockPhase = startupPhases.open("restore_lock", { owner: "gateway.storage" });
+  let closing = false;
+  fastify.addHook("onClose", async () => {
+    closing = true;
+  });
   let runClaim: HeldRestoreLock;
   try {
     runClaim = await claimGatewayRun(rootDir, {
@@ -62,14 +66,17 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
         "could not remove this Gateway's restore lock marker; restores ignore it once this process exits",
       );
     });
+  if (closing) {
+    await releaseRunClaim();
+    return;
+  }
   const shouldStopBundledPostgres = shouldStopBundledPostgresOnClose();
   let bundledPostgres: Awaited<ReturnType<typeof ensureBundledPostgresRuntime>> | undefined;
   let gateway: (GatewayRuntimePort & GatewayAuthValidationPort) | undefined;
   let closePromise: Promise<void> | undefined;
-  let closing = false;
   // Fastify stops waiting for this plugin at its timeout and closes the app, but it cannot stop the
-  // plugin. While a startup step that uses the data is still running, closing leaves the marker to
-  // that step, which then stops instead of going on and only after that lets a restore in.
+  // plugin. The active step keeps its resources and restore marker until it settles and takes
+  // the abandoned- or failed-startup cleanup path.
   let stepRunning = false;
   const runStep = async <T>(work: () => Promise<T>): Promise<T> => {
     stepRunning = true;
@@ -90,6 +97,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   };
   const closeStorage = () => {
     closing = true;
+    if (stepRunning) return Promise.resolve();
     closePromise ??= (async () => {
       try {
         await gateway?.close();
@@ -98,7 +106,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       }
       // Only now is the database closed, so a restore may begin. After a failed close the marker
       // stays until this process exits, which makes it stale.
-      if (!stepRunning && !postgresLeftRunning) await releaseRunClaim();
+      if (!postgresLeftRunning) await releaseRunClaim();
     })();
     return closePromise;
   };
@@ -106,9 +114,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   const abandonStartup = async (step: string): Promise<void> => {
     fastify.log.warn(`startup stopped while ${step}`);
     try {
-      // Closing may still be closing storage this startup opened, which must finish first.
-      await closePromise;
-      await stopBundledPostgres();
+      await closeStorage();
     } catch (error) {
       // Storage or PostgreSQL may still be open, so, as after a failed close, the marker stays until
       // this process exits.
@@ -118,13 +124,10 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       );
       return;
     }
-    await releaseRunClaim();
   };
   const cleanupFailedStartup = async (error: unknown): Promise<never> => {
     try {
       await closeStorage();
-      // Closing may have started while a startup step ran, which left the marker to this path.
-      await releaseRunClaim();
     } catch (cleanupError) {
       fastify.log.error(cleanupError, "Gateway storage startup cleanup failed");
     }
@@ -146,9 +149,9 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   setBootCheckpoint("storage-plugin:ensureBundledPostgresRuntime");
   const bundledPostgresPhase = startupPhases.open("bundled_postgres", { owner: "gateway.storage" });
   try {
-    bundledPostgres = await runStep(async () => {
+    await runStep(async () => {
       try {
-        return await ensureBundledPostgresRuntime(config);
+        bundledPostgres = await ensureBundledPostgresRuntime(config);
       } catch (error) {
         // Startup stops what it launched before it fails; when that stop failed too, the error says so.
         // Noted while the step still counts as running, so closing never finds the step ended and its

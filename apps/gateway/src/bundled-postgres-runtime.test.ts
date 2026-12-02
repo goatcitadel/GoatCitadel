@@ -33,6 +33,16 @@ function buildBundledConfig(rootDir: string, binDir?: string): never {
 }
 
 describe("bundled postgres runtime helpers", () => {
+  it("bounds log tail reads and preserves UTF-8 across chunk boundaries", async () => {
+    const log = path.join(await makeTempDir(), "postgres.log");
+    const finalLine = `ending ${"a".repeat(16 * 1024 - 17)}`;
+    await fs.writeFile(log, `${"old entry\n".repeat(125_000)}first 🌱${finalLine}\r\n\r\nlast`);
+
+    expect(await __bundledPostgresRuntimeInternals.readLogTail(log, 2)).toBe(`first 🌱${finalLine}\nlast`);
+
+    await fs.writeFile(log, `outside the byte budget\n${"\n".repeat(1024 * 1024)}last`);
+    expect(await __bundledPostgresRuntimeInternals.readLogTail(log, 2)).toBe("last");
+  });
   it("resolves native postgres commands only when both binaries are present", async () => {
     const rootDir = await makeTempDir();
     const binDir = path.join(rootDir, "pg-bin");

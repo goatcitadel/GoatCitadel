@@ -11,6 +11,7 @@
  *   const { draftOf, connectionOf, continueBlockers, port, verdictOf } = guideFinish("channel.line");
  */
 import { vi } from "vitest";
+import { isDiscordBridgeFieldVisible } from "@goatcitadel/contracts";
 import type {
   ChannelSetupDraft,
   ChannelSetupIssue,
@@ -133,7 +134,7 @@ export function guideFinish(catalogId: string, options: GuideFinishOptions = {})
       const missingFields = (step.fields ?? [])
         .filter(
           (field) =>
-            holds(field.visibleWhenFieldEquals) &&
+            (holds(field.visibleWhenFieldEquals) || isDiscordBridgeFieldVisible(field, effective, lifecycleMode)) &&
             field.required &&
             (!field.requiredWhenAnyFieldSet || field.requiredWhenAnyFieldSet.some(filled)) &&
             !filled(field.key),

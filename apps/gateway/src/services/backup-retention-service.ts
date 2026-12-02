@@ -29,7 +29,7 @@ import { RESTORE_LOCK_DIRECTORY } from "../restore-lock.js";
 import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
-import { resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
+import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
   postgresBackupAncillaryEnvironment,
   postgresBackupEnvironment,
@@ -126,6 +126,7 @@ export async function restoreBackupOffline(input: {
       .filter(
         (file) =>
           isWindowsEquivalentBackupPath(file.path, "data/index.db") ||
+          (!manifest.contractCoverage && isLegacyDatabaseMember(file.path)) ||
           (manifest.contractCoverage?.minimumSet.databasePaths ?? []).some((databasePath) =>
             isWindowsEquivalentBackupPath(file.path, databasePath),
           ),
@@ -137,12 +138,7 @@ export async function restoreBackupOffline(input: {
       // Only the private source copy is checkpointed. Legacy archives can hold committed pages in their WAL.
       normalizeSqliteRestoreSource(stagedDatabasePath);
     }
-    // A legacy archive names only data/index.db as a database. One from an install that keeps its
-    // data in another folder holds that install's index.db there, which is copied over the database
-    // all the same, so it is reported as replaced too.
-    const replacedDatabasePaths = manifest.contractCoverage
-      ? sqlitePaths
-      : [...new Set([...sqlitePaths, ...manifest.files.map((file) => file.path).filter(isLegacyDatabaseMember)])];
+    const replacedDatabasePaths = sqlitePaths;
     const databaseTargets = replacedDatabasePaths.map((databasePath) => {
       const target = path.resolve(runtimeRoot, databasePath);
       ensurePathWithinRoot(target, runtimeRoot);
@@ -513,7 +509,13 @@ export class BackupRetentionService {
     // for isFile() here matched nothing, so retention silently never pruned and disk grew
     // unbounded. Filter for the real backup directories and remove them recursively.
     const sortedBackups = backupEntries
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith(".backup"))
+      // Upgrade backups are shared across installs and pruned by the install that owns each record.
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          entry.name.endsWith(".backup") &&
+          !entry.name.toLowerCase().startsWith(PRE_UPGRADE_BACKUP_PREFIX),
+      )
       .sort((left, right) => right.mtimeMs - left.mtimeMs);
     const removableBackups = sortedBackups.slice(Math.max(0, policy.backupsKeep));
     const removedBackupFiles = removableBackups.length;

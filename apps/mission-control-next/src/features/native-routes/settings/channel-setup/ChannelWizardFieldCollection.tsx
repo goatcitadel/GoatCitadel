@@ -34,7 +34,7 @@ export function ChannelWizardFields({
   disabled: boolean;
   onChange: (values: Record<string, unknown>) => void;
 }) {
-  const visible = fields.filter((field) => isFieldVisible(field, values));
+  const visible = fields.filter((field) => isFieldVisible(field, values, draft.lifecycleMode));
   const staysVisible = (field: ChannelSetupFieldDefinition) =>
     !field.advanced ||
     (field.required && !hasFieldValue(draft, values, field.key)) ||

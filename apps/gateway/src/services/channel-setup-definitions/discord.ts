@@ -363,10 +363,9 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
         explicitRuntimeMode === "bridge" || explicitRuntimeMode === "gateway"
           ? explicitRuntimeMode
           : inferDiscordConfigRuntimeMode(config);
-      const hasConfiguredSecret = hasAnyConfiguredSecret(config, [
-        ["botToken", "botTokenEnv", "token", "tokenEnv"],
-        ["webhookUrl", "webhookUrlEnv"],
-      ]);
+      const hasConfiguredBotToken = hasAnyConfiguredSecret(config, [["botToken", "botTokenEnv", "token", "tokenEnv"]]);
+      const hasConfiguredWebhook = hasAnyConfiguredSecret(config, [["webhookUrl", "webhookUrlEnv"]]);
+      const hasConfiguredSecret = hasConfiguredBotToken || hasConfiguredWebhook;
       const ownerActorIds = resolveChannelOwnerActorIds(config);
       const allowedSenders = [...resolveAllowedSenders(config)];
       const inboundAccessMode = readInboundAccessMode(config);
@@ -389,9 +388,9 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
           status: hasConfiguredSecret ? "opaque-secret" : "clean",
           fieldState: {
             runtimeMode: "configured",
-            botTokenEnv: readString(config, "botTokenEnv") ? "configured" : "unknown",
-            botToken: readString(config, "botToken") || readString(config, "botTokenEnv") ? "configured" : "missing",
-            webhookUrl: readString(config, "webhookUrl") ? "configured" : "unknown",
+            botTokenEnv: readString(config, "botTokenEnv") || readString(config, "tokenEnv") ? "configured" : "unknown",
+            botToken: hasConfiguredBotToken ? "configured" : "missing",
+            webhookUrl: hasConfiguredWebhook ? "configured" : "unknown",
             defaultChannelId: readString(config, "defaultChannelId") ? "configured" : "missing",
             // A saved connection with its own server rules already has its route, so the wizard need not ask for the id again.
             defaultGuildId:
@@ -459,7 +458,9 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
         draft.hydration?.fieldState.botTokenEnv === "configured",
       );
       const hasConfiguredWebhook = Boolean(
-        readString(draft.draft, "webhookUrl") || draft.hydration?.fieldState.webhookUrl === "configured",
+        readString(draft.draft, "webhookUrl") ||
+        readString(draft.draft, "webhookUrlEnv") ||
+        draft.hydration?.fieldState.webhookUrl === "configured",
       );
       if (!defaultChannelId && !(runtimeMode === "gateway" && guildPolicy === "off")) {
         issues.push(requiredFieldIssue("defaultChannelId", "Default channel ID is required."));

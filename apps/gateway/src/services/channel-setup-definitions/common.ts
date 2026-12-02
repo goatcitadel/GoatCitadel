@@ -9,6 +9,7 @@ import type {
   IntegrationCatalogEntry,
   IntegrationConnection,
 } from "@goatcitadel/contracts";
+import { resolveDiscordSetupRuntimeMode } from "@goatcitadel/contracts";
 import { isAllowedSecretEnvName } from "../channel-secret-resolution.js";
 import { isConnectionUrlRemoteSafe } from "../connection-url-helpers.js";
 import { isPermittedIntegrationSecretEnvVarName } from "../gateway/integration-secret-envvar-guard.js";
@@ -275,16 +276,7 @@ export function compactRecord(input: Record<string, unknown>): Record<string, un
 }
 
 export function resolveDiscordRuntimeMode(draft: ChannelSetupDraft): "bridge" | "gateway" {
-  const explicit = readString(draft.draft, "runtimeMode");
-  if (explicit === "bridge" || explicit === "gateway") {
-    return explicit;
-  }
-  const hasBotToken = Boolean(readString(draft.draft, "botToken") || readString(draft.draft, "botTokenEnv"));
-  const hasWebhook = Boolean(readString(draft.draft, "webhookUrl"));
-  if (draft.lifecycleMode === "create") {
-    return hasWebhook && !hasBotToken ? "bridge" : "gateway";
-  }
-  return "bridge";
+  return resolveDiscordSetupRuntimeMode(draft.draft, draft.lifecycleMode);
 }
 
 export function inferDiscordConfigRuntimeMode(config: Record<string, unknown>): "bridge" | "gateway" {

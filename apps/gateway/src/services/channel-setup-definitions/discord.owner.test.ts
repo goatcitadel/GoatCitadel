@@ -40,6 +40,21 @@ function draftOf(draft: Record<string, unknown>): ChannelSetupDraft {
 
 const DM_CHANNEL_ID = "555555555555555555";
 
+describe("Discord setup edits with saved credentials", () => {
+  it.each([
+    { token: "saved-token", runtimeMode: "gateway", guildPolicy: "off" },
+    { tokenEnv: "DISCORD_BOT_TOKEN", runtimeMode: "gateway", guildPolicy: "off" },
+    { webhookUrlEnv: "DISCORD_WEBHOOK_URL", runtimeMode: "bridge" },
+  ])("recognizes saved credentials without copying them into the draft (%j)", (config) => {
+    const hydrated = discord.hydrate(connection({ ...config, defaultChannelId: DM_CHANNEL_ID }));
+    expect(hydrated.draft).not.toHaveProperty("token");
+    expect(hydrated.draft).not.toHaveProperty("tokenEnv");
+    expect(hydrated.draft).not.toHaveProperty("webhookUrlEnv");
+    const draft = { ...draftOf(hydrated.draft), lifecycleMode: "edit" as const, hydration: hydrated.hydration };
+    expect(discord.validate(draft)).toEqual([]);
+  });
+});
+
 describe("Discord setup keeps who made the bot", () => {
   it("keeps who made the bot and the application", () => {
     const config = discord.normalize(

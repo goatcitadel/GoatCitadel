@@ -394,6 +394,7 @@ function guidedField(
       ...field,
       inputMode: "numeric",
       visibleWhenFieldEquals: { fieldKey: "guildPolicy", value: "allowlist" },
+      ...(field.key === "defaultChannelId" ? { visibleForDiscordBridge: true } : {}),
     };
   const shared: ChannelSetupFieldDefinition = {
     ...field,

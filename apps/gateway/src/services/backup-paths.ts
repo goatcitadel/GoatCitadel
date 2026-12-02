@@ -1,6 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 
+export const PRE_UPGRADE_BACKUP_PREFIX = "pre-upgrade-";
+
 export interface OfflineRestoreRequiredResponse {
   error: "offline_restore_required";
   code: "offline_restore_required";

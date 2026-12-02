@@ -108,12 +108,34 @@ export interface ChannelSetupFieldDefinition {
   targetAddressKey?: "channel" | "chatId";
   inputMode?: "text" | "numeric" | "decimal" | "email" | "tel" | "url" | "search" | "none";
   visibleWhenFieldEquals?: { fieldKey: string; value: string | boolean };
+  visibleForDiscordBridge?: true;
   /**
    * With `required: true`, the field is asked for only while at least one of these fields has a value (a pasted
    * value, a variable name, or one already saved). A path that sets none of them never uses the field, so it is not
    * asked for there. Without this, a required field is asked for on every path.
    */
   requiredWhenAnyFieldSet?: string[];
+}
+
+export function resolveDiscordSetupRuntimeMode(
+  values: Readonly<Record<string, unknown>>,
+  lifecycleMode: ChannelSetupDraft["lifecycleMode"],
+): "bridge" | "gateway" {
+  const read = (key: string) => (typeof values[key] === "string" ? values[key].trim() : "");
+  const explicit = read("runtimeMode");
+  if (explicit === "bridge" || explicit === "gateway") return explicit;
+  if (lifecycleMode !== "create") return "bridge";
+  const hasBotToken = read("botToken") || read("botTokenEnv");
+  const hasWebhook = read("webhookUrl") || read("webhookUrlEnv");
+  return hasWebhook && !hasBotToken ? "bridge" : "gateway";
+}
+
+export function isDiscordBridgeFieldVisible(
+  field: ChannelSetupFieldDefinition,
+  values: Readonly<Record<string, unknown>>,
+  lifecycleMode: ChannelSetupDraft["lifecycleMode"],
+): boolean {
+  return field.visibleForDiscordBridge === true && resolveDiscordSetupRuntimeMode(values, lifecycleMode) === "bridge";
 }
 
 export interface ChannelSetupChecklistItem {

@@ -1627,9 +1627,34 @@ function stringifyErrorField(value: unknown): string | undefined {
 }
 
 async function readLogTail(filePath: string, maxLines: number): Promise<string | undefined> {
+  if (maxLines <= 0) return undefined;
   try {
-    const content = await fs.readFile(filePath, "utf8");
-    return content.split(/\r?\n/).filter(Boolean).slice(-maxLines).join("\n") || undefined;
+    const handle = await fs.open(filePath, "r");
+    try {
+      const { size } = await handle.stat();
+      const tail = Buffer.allocUnsafe(Math.min(size, 1024 * 1024));
+      let start = tail.length;
+      let lineCount = 0;
+      let lineHasContent = false;
+      // Count complete non-empty lines across chunks, then decode the contiguous bytes once.
+      for (let end = tail.length; end > 0 && lineCount < maxLines; end = start) {
+        start = Math.max(0, end - 16 * 1024);
+        const { bytesRead } = await handle.read(tail, start, end - start, size - tail.length + start);
+        if (bytesRead !== end - start) return undefined;
+        for (let index = end - 1; index >= start; index -= 1) {
+          if (tail[index] === 0x0a) {
+            if (lineHasContent) lineCount += 1;
+            lineHasContent = false;
+          } else if (tail[index] !== 0x0d || tail[index + 1] !== 0x0a) {
+            lineHasContent = true;
+          }
+        }
+      }
+      const content = tail.toString("utf8", start);
+      return content.split(/\r?\n/).filter(Boolean).slice(-maxLines).join("\n") || undefined;
+    } finally {
+      await handle.close();
+    }
   } catch {
     return undefined;
   }

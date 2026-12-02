@@ -5,7 +5,7 @@ import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { attachOperatorSummary } from "../startup-errors.js";
 import { BackupRetentionService } from "./backup-retention-service.js";
-import { resolveBackupDirectory } from "./backup-paths.js";
+import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
 import { STARTED_BUILD_MARKER_FILE, UPGRADE_BACKUP_RECORD_FILE } from "./upgrade-backup-files.js";
 
@@ -18,7 +18,7 @@ import { STARTED_BUILD_MARKER_FILE, UPGRADE_BACKUP_RECORD_FILE } from "./upgrade
  * restore command can put it back.
  */
 
-export const PRE_UPGRADE_BACKUP_PREFIX = "pre-upgrade-";
+export { PRE_UPGRADE_BACKUP_PREFIX } from "./backup-paths.js";
 /** The startup phase the backup runs in, before storage opens. */
 export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
 /** Upgrade backups kept on disk; older ones are removed after a new one is written. */

@@ -171,6 +171,7 @@ export * from "./spawn-env.js";
 export * from "./utf8-truncation.js";
 export * from "./channel-access.js";
 export type * from "./channel-wizard.js";
+export { isDiscordBridgeFieldVisible, resolveDiscordSetupRuntimeMode } from "./channel-wizard.js";
 export * from "./channel-address-host.js";
 export * from "./channel-reply-window.js";
 export * from "./public-web-address.js";

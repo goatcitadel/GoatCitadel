@@ -3,7 +3,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RESTORE_LOCK_DIRECTORY, RestoreInProgressError, acquireRestoreLock } from "../restore-lock.js";
+import {
+  RESTORE_LOCK_DIRECTORY,
+  RestoreInProgressError,
+  acquireRestoreLock,
+  type HeldRestoreLock,
+} from "../restore-lock.js";
 import { BundledPostgresLeftRunningError, readOperatorSummary } from "../startup-errors.js";
 import { gatewayPlugin } from "./storage.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
@@ -15,9 +20,18 @@ const startup = vi.hoisted(() => ({
   backup: vi.fn(async () => ({ status: "not_packaged" })),
   record: vi.fn(async () => undefined),
   order: [] as string[],
+  afterClaim: vi.fn<(claim: HeldRestoreLock) => Promise<HeldRestoreLock>>(async (claim) => claim),
 }));
 vi.mock("../config-files.js", () => ({ repoHasConfigMarker: () => true }));
 vi.mock("../config.js", () => ({ loadGatewayConfig: async () => ({}) }));
+vi.mock("../restore-lock.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../restore-lock.js")>();
+  return {
+    ...original,
+    claimGatewayRun: async (...args: Parameters<typeof original.claimGatewayRun>) =>
+      startup.afterClaim(await original.claimGatewayRun(...args)),
+  };
+});
 vi.mock("../bundled-postgres-runtime.js", () => ({
   ensureBundledPostgresRuntime: () => startup.ensurePostgres(),
   startInstalledNativePostgresRecovery: () => undefined,
@@ -32,6 +46,7 @@ vi.mock("../services/pre-upgrade-backup.js", () => ({
 // The Gateway finds its runtime root through GOATCITADEL_ROOT_DIR, where it leaves its start marker.
 let rootDir = "";
 beforeEach(async () => {
+  startup.afterClaim.mockReset().mockImplementation(async (claim) => claim);
   rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "gc-storage-plugin-"));
   process.env.GOATCITADEL_ROOT_DIR = rootDir;
   startup.ensurePostgres.mockReset().mockImplementation(async () => ({ stop: startup.stop }));
@@ -305,6 +320,26 @@ describe("Gateway storage startup upgrade backup", () => {
     }
   });
 
+  it("releases a late restore claim without continuing startup after Fastify closes", async () => {
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const delayed = heldStep<undefined>();
+    startup.afterClaim.mockImplementationOnce(async (claim) => {
+      await delayed.run();
+      return claim;
+    });
+    startup.ensurePostgres.mockClear();
+    app.register(gatewayPlugin);
+    try {
+      await giveUpDuring(app, delayed.reached);
+      expect(await listLockMarkers()).toHaveLength(1);
+    } finally {
+      delayed.finish(undefined);
+      await app.close().catch(() => undefined);
+    }
+    await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+    expect(startup.ensurePostgres).not.toHaveBeenCalled();
+  });
+
   it("does not open storage when startup gave up while the upgrade backup was still running", async () => {
     // Fastify stops waiting for a plugin at its timeout and closes the app, but the plugin keeps running.
     const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
@@ -466,11 +501,14 @@ describe("Gateway storage startup upgrade backup", () => {
     try {
       app.register(gatewayPlugin);
       await giveUpDuring(app, init.reached);
-      expect(close).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled();
+      expect(startup.stop).not.toHaveBeenCalled();
       expect(await listLockMarkers()).toHaveLength(1);
 
       init.finish(undefined);
       await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(startup.stop).toHaveBeenCalledTimes(1);
       expect(startup.record).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();

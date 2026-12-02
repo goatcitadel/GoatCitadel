@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { channelAddressHost, isChannelAddressHost } from "@goatcitadel/contracts";
+import { channelAddressHost, isChannelAddressHost, isDiscordBridgeFieldVisible } from "@goatcitadel/contracts";
 import type {
   ChannelProbeReport,
   ChannelSetupDefinition,
@@ -94,7 +94,8 @@ export function isStepComplete(
     const hasRequired =
       Boolean(step.requiredAnyOf?.length) ||
       (step.fields ?? []).some(
-        (field) => isFieldVisible(field, effectiveValues) && isFieldRequired(field, draft, effectiveValues),
+        (field) =>
+          isFieldVisible(field, effectiveValues, draft.lifecycleMode) && isFieldRequired(field, draft, effectiveValues),
       );
     return hasRequired || Boolean(visitedStepIds[step.id]);
   }
@@ -132,7 +133,7 @@ export function findMissingFieldLabels(
   values: Record<string, unknown>,
 ): string[] {
   const effectiveValues = wizardValuesWithDefaults(definition, values);
-  const fields = (step.fields ?? []).filter((field) => isFieldVisible(field, effectiveValues));
+  const fields = (step.fields ?? []).filter((field) => isFieldVisible(field, effectiveValues, draft.lifecycleMode));
   const missing = fields
     .filter(
       (field) => isFieldRequired(field, draft, effectiveValues) && !hasFieldValue(draft, effectiveValues, field.key),
@@ -308,9 +309,17 @@ export function fieldsWithResolvedRequired(
   );
 }
 
-export function isFieldVisible(field: ChannelSetupFieldDefinition, values: Record<string, unknown>): boolean {
+export function isFieldVisible(
+  field: ChannelSetupFieldDefinition,
+  values: Record<string, unknown>,
+  lifecycleMode: ChannelSetupDraft["lifecycleMode"] = "create",
+): boolean {
   const condition = field.visibleWhenFieldEquals;
-  return !condition || values[condition.fieldKey] === condition.value;
+  return (
+    !condition ||
+    values[condition.fieldKey] === condition.value ||
+    isDiscordBridgeFieldVisible(field, values, lifecycleMode)
+  );
 }
 
 /**

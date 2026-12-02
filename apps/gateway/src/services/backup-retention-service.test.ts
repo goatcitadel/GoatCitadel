@@ -382,6 +382,12 @@ describe("BackupRetentionService", () => {
     await fs.writeFile(path.join(newBackup, "manifest.json"), "new", "utf8");
     await setAge(oldBackup, 20);
     await setAge(newBackup, 0);
+    const upgradeBackups = ["pre-upgrade-first-install.backup", "pre-upgrade-second-install.backup"];
+    for (const name of upgradeBackups) {
+      const backup = path.join(backupDir, name);
+      await fs.mkdir(backup);
+      await setAge(backup, 30);
+    }
     const oldTranscript = path.join(rootDir, "data", "transcripts", "old.jsonl");
     const oldAudit = path.join(rootDir, "data", "audit", "old.jsonl");
     await fs.writeFile(oldTranscript, "old transcript", "utf8");
@@ -418,6 +424,7 @@ describe("BackupRetentionService", () => {
       removedAuditFiles: 1,
     });
     await expect(fs.stat(oldBackup)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await fs.readdir(backupDir)).sort()).toEqual(["new.backup", ...upgradeBackups]);
     await expect(fs.stat(oldTranscript)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.stat(oldAudit)).rejects.toMatchObject({ code: "ENOENT" });
     expect(storage.realtimeEvents.pruneOlderThan).toHaveBeenCalledTimes(1);
@@ -591,14 +598,19 @@ describe("BackupRetentionService", () => {
     );
   });
 
-  it.each(["data/index.db", "custom/store/runtime.sqlite3", "custom/store/runtime"])(
-    "restores a committed legacy WAL snapshot over crash-retained destination journals: %s",
-    async (databaseRelativePath) => {
+  it.each([
+    ["data/index.db", true],
+    ["custom/store/runtime.sqlite3", true],
+    ["custom/store/runtime", true],
+    ["custom/store/index.db", false],
+  ] as const)(
+    "restores a committed WAL snapshot over crash-retained destination journals: %s (contract: %s)",
+    async (databaseRelativePath, hasContractCoverage) => {
       const backupDir = await makeTempDir("gc-backups-committed-wal-");
-      const backupPath = await createCommittedWalBackup(backupDir, databaseRelativePath);
+      const backupPath = await createCommittedWalBackup(backupDir, databaseRelativePath, hasContractCoverage);
       await expect(verifyBackupOffline({ filePath: backupPath, backupDir })).resolves.toMatchObject({
         verified: true,
-        contractVerified: true,
+        contractVerified: hasContractCoverage,
       });
       const restoreRoot = await makeTempDir("gc-restore-crashed-wal-");
       const databasePath = path.join(restoreRoot, databaseRelativePath);
@@ -1043,7 +1055,11 @@ async function createCrashRetainedWal(databasePath: string, value: string): Prom
   expect((await fs.stat(`${databasePath}-wal`)).size).toBeGreaterThan(32);
 }
 
-async function createCommittedWalBackup(backupDir: string, databaseRelativePath: string): Promise<string> {
+async function createCommittedWalBackup(
+  backupDir: string,
+  databaseRelativePath: string,
+  hasContractCoverage = true,
+): Promise<string> {
   const sourceRoot = await makeTempDir("gc-committed-wal-source-");
   const databasePath = path.join(sourceRoot, databaseRelativePath);
   await fs.mkdir(path.dirname(databasePath), { recursive: true });
@@ -1059,12 +1075,13 @@ async function createCommittedWalBackup(backupDir: string, databaseRelativePath:
     { payloadPath: "data/audit/events.jsonl", bytes: Buffer.from("{}\n") },
     { payloadPath: "config/assistant.config.json", bytes: Buffer.from('{"database":{"driver":"sqlite"}}\n') },
   );
-  return createManualBackup(backupDir, "committed-wal", entries, {
+  const minimumSet = {
     databasePaths: [databaseRelativePath],
     transcriptPaths: ["data/transcripts/session.jsonl"],
     auditPaths: ["data/audit/events.jsonl"],
     configPaths: ["config/assistant.config.json"],
-  });
+  };
+  return createManualBackup(backupDir, "committed-wal", entries, hasContractCoverage ? minimumSet : undefined);
 }
 async function createWalSidecarBackup(backupDir: string): Promise<string> {
   const sourceRoot = await makeTempDir("gc-wal-source-");
