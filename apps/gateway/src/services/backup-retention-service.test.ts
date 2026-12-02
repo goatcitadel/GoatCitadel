@@ -1043,6 +1043,46 @@ describe("BackupRetentionService", () => {
     await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
   });
 
+  it("puts the old database back when flushing its folder is refused, where folders can be flushed", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const backupDir = await makeTempDir("gc-backups-folder-sync-refused-");
+    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+    const restoreRoot = await makeTempDir("gc-restore-folder-sync-refused-");
+    const databasePath = path.join(restoreRoot, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await createCrashRetainedWal(databasePath, "older target");
+    const suffixes = ["", "-wal", "-shm"];
+    const original = await Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)));
+    const open = fs.open.bind(fs);
+    // A folder that takes new files but refuses to be opened for its flush.
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      if (args[0] === path.dirname(databasePath) && args[1] === "r") {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      return await open(...args);
+    });
+    const afterDatabasesPublished = vi.fn(async () => undefined);
+    // As on Linux, where folders can be flushed; Windows skips the folder flush.
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    try {
+      await expect(
+        restoreBackupOffline({
+          rootDir: restoreRoot,
+          filePath: backupPath,
+          backupDir,
+          confirm: true,
+          afterDatabasesPublished,
+        }),
+      ).rejects.toThrow("EACCES: permission denied");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+
+    expect(afterDatabasesPublished).not.toHaveBeenCalled();
+    await expect(Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)))).resolves.toEqual(original);
+    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
+  });
+
   it("leaves no mark on the recovery folder when the marker fails and the rollback cannot finish", async () => {
     const backupDir = await makeTempDir("gc-backups-marker-and-rollback-fail-");
     const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
