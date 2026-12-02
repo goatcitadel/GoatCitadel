@@ -164,11 +164,13 @@ describe("unfinished restore record", () => {
       '(goatcitadel admin backup restore --file "C:\\backups\\nightly.backup" --confirm)',
     );
 
-    await fs.rm(recordPath(rootDir));
-    await beginRestore(rootDir, { backup: "nightly\\\\west.backup", databasePaths });
-    await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
-      "(the same restore command, with the --file value it was given: nightly\\\\west.backup)",
-    );
+    for (const backup of ["nightly\\\\west.backup", ".\\nightly.backup\\", "nightly\nwest.backup"]) {
+      await fs.rm(recordPath(rootDir));
+      await beginRestore(rootDir, { backup, databasePaths });
+      await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
+        `(the same restore command, with the --file value it was given: ${backup})`,
+      );
+    }
   });
 
   it("takes no baseline for a database when it follows a record that cannot be read", async () => {

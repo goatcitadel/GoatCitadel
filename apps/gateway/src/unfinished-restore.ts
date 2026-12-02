@@ -273,11 +273,15 @@ function describeUnfinishedRestore(
 
 /**
  * A name a shell would split or misread inside double quotes is not put in a command line to copy:
- * a quote, a backtick, a dollar sign, or two backslashes in a row, which Bash reads as one.
+ * a quote, a backtick, a dollar sign, a line break, two backslashes in a row, which Bash reads as
+ * one, or a backslash at the end, which escapes the closing quote. Tab completion ends a backup
+ * folder's name with one on Windows.
  */
 function rerunCommand(backup: string | undefined): string {
   if (!backup) return "the same restore command";
-  if (/["`$]|\\\\/u.test(backup)) return `the same restore command, with the --file value it was given: ${backup}`;
+  if (/["`$\r\n]|\\\\|\\$/u.test(backup)) {
+    return `the same restore command, with the --file value it was given: ${backup}`;
+  }
   return `goatcitadel admin backup restore --file "${backup}" --confirm`;
 }
 
