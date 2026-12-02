@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { readOperatorSummary } from "../startup-errors.js";
 import { verifyBackupOffline } from "./backup-retention-service.js";
+import * as postgresBackup from "./postgres-backup-connection.js";
 import {
   PRE_UPGRADE_BACKUP_KEEP,
   PreUpgradeBackupError,
@@ -678,19 +679,52 @@ describe("backupBeforeUpgrade", () => {
     );
   });
 
-  it("backs up a Postgres install, which has no database file to look for", async () => {
-    const install = await createInstall({ withDatabase: false });
-    const createBackup = vi.fn(async (name: string) => ({
-      outputPath: path.join(install.backupDir, `${name}.backup`),
-    }));
+  it("stops when SQLite cannot be accessed instead of treating it as a fresh install", async () => {
+    const install = await createInstall();
+    const access = fs.access.bind(fs);
+    const denied = Object.assign(new Error("Cannot access the configured database"), { code: "EACCES" });
+    vi.spyOn(fs, "access").mockImplementation(async (filePath, mode) => {
+      if (filePath === install.config.dbPath) throw denied;
+      return access(filePath, mode);
+    });
+    const createBackup = vi.fn();
 
-    const outcome = await backupBeforeUpgrade(createConfig(install.rootDir, "postgres"), {
-      appDir: install.appDir,
-      createBackup,
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, createBackup })).rejects.toBe(denied);
+    expect(createBackup).not.toHaveBeenCalled();
+    expect(await listBackups(install.backupDir)).toEqual([]);
+  });
+
+  it("publishes and verifies the Postgres dump through the default backup service", async () => {
+    const install = await createInstall({ withDatabase: false });
+    const config = createConfig(install.rootDir, "postgres");
+    config.assistant.database.postgres = {
+      ...config.assistant.database.postgres,
+      connectionString: "postgresql://fixture@127.0.0.1/upgrade_fixture",
+      pool: { min: 0, max: 1, idleTimeoutMs: 1000, connectionTimeoutMs: 1000 },
+    };
+    vi.stubEnv("GOATCITADEL_PG_DUMP_PATH", "fixture-pg-dump");
+    const dumpBytes = Buffer.from("PGDMP\0mock database dump bytes");
+    const dump = vi.spyOn(postgresBackup, "runNativePostgresDump").mockImplementation(async (_command, outputPath) => {
+      await fs.writeFile(outputPath, dumpBytes);
     });
 
-    expect(outcome).toMatchObject({ status: "backed_up" });
-    expect(createBackup).toHaveBeenCalledWith(expect.stringMatching(/^pre-upgrade-1\.0\.0-0123456789ab-/u));
+    const outcome = await backupBeforeUpgrade(config, { appDir: install.appDir });
+
+    if (outcome.status !== "backed_up") throw new Error("Expected a published Postgres upgrade backup");
+    expect(dump).toHaveBeenCalledExactlyOnceWith(
+      "fixture-pg-dump",
+      expect.stringMatching(/[\\/]database[\\/]postgres\.dump$/u),
+      expect.objectContaining({ uri: expect.stringContaining("/upgrade_fixture") }),
+      expect.any(Object),
+    );
+    const dumpPath = path.join(outcome.backupPath, "payload", "database", "postgres.dump");
+    await expect(fs.readFile(dumpPath)).resolves.toEqual(dumpBytes);
+    if (process.platform !== "win32") expect((await fs.stat(dumpPath)).mode & 0o777).toBe(0o600);
+    await expect(verifyBackupOffline({ filePath: outcome.backupPath })).resolves.toMatchObject({
+      verified: true,
+      contractVerified: true,
+      manifest: { contractCoverage: { minimumSet: { databasePaths: ["database/postgres.dump"] } } },
+    });
   });
 
   it(`keeps only its own newest ${PRE_UPGRADE_BACKUP_KEEP} upgrade backups and leaves other backups alone`, async () => {
