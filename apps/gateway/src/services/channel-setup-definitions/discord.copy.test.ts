@@ -76,7 +76,7 @@ describe("Discord setup guide: what it says up front", () => {
       "To use it in a server: permission to add the bot, and View Channel, Send Messages and Read Message History in that channel.",
     ]);
     expect(paragraphs("first-message")).toEqual([
-      "Wait until the connection shows ready. In a server, mention the bot in the chosen channel. For a direct message, send one, approve the pairing request in Settings › Channels › this connection › Connection operations, then send another and check the reply.",
+      "Wait until the connection shows ready. In a server, mention the bot in the chosen channel. For a direct message, send one, approve the pairing request on this connection's page in Chat › Messaging, under Who can message it, then send another and check the reply.",
     ]);
   });
 
@@ -383,7 +383,7 @@ describe("Discord setup guide: asks each path to tick only what it needs (R50)",
 describe("Discord setup guide: finishing (item 7)", () => {
   it("says where to approve a direct-message pairing and that no public address is needed", () => {
     expect(paragraphs("finish")).toContain(
-      "Approve DM pairing requests in Settings › Channels › this connection › Connection operations. No public web address is needed.",
+      "Approve DM pairing requests on this connection's page in Chat › Messaging, under Who can message it. No public web address is needed.",
     );
   });
 

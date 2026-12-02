@@ -3581,7 +3581,7 @@ export class ImprovementService {
         kind: "routing_rule",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Configure > Agents",
+        nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
         evidenceCount: topRoutingGap.count,
       });
     }
@@ -3594,7 +3594,7 @@ export class ImprovementService {
         kind: "playbook",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Cowork > Replay Overrides",
+        nativeDestination: "System › Improvement (/system/improvement)",
         evidenceCount: Math.max(1, topFinding.recurrenceCount),
       });
     }
@@ -3606,7 +3606,7 @@ export class ImprovementService {
         kind: "specialist_candidate",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "Skills > Candidate Lifecycle",
+        nativeDestination: "System › Improvement (/system/improvement)",
         evidenceCount: Math.max(1, suggestion.evidenceCount),
       });
     }

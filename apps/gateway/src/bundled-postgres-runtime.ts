@@ -23,7 +23,12 @@ import {
   resolveGatewayPostgresConnectionOptions,
 } from "./postgres-runtime-config.js";
 import { probeBundledPostgresTcpPort, tcpPortAcceptsConnections } from "./bundled-postgres-port-probe.js";
-import { BundledPostgresLeftRunningError, NonRetryableStartupError, attachOperatorSummary } from "./startup-errors.js";
+import {
+  BundledPostgresLeftRunningError,
+  NonRetryableStartupError,
+  attachOperatorSummary,
+  isBundledPostgresLeftRunningError,
+} from "./startup-errors.js";
 
 export const POSTGRES_IMAGE = "postgres:16-alpine";
 const READY_POLL_MS = 500;
@@ -193,7 +198,9 @@ export async function ensureBundledPostgresRuntime(
       throw new NonRetryableStartupError(buildNativeCommandsUnavailableMessage(config));
     }
   } catch (error) {
-    if (nativeConfigured || isNativeBundledPostgresOwnedCluster(config)) {
+    // A native server this start could not stop may still hold the port and the data, so it never falls
+    // through to Docker, whatever the native marker says.
+    if (nativeConfigured || isNativeBundledPostgresOwnedCluster(config) || isBundledPostgresLeftRunningError(error)) {
       throw normalizeError(error);
     }
     // No binDir was pinned, so native was either skipped outright or

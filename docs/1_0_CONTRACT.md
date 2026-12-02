@@ -168,7 +168,7 @@ That means:
 
 ## Release Gates
 
-The compound-engineering capabilities documented in [docs/COMPOUND_ENGINEERING.md](./COMPOUND_ENGINEERING.md) are additive, default-off experiments. Their presence does not expand the `1.0` claim until their focused proof lanes, storage parity, packaged UI evidence, and an explicit flag-enablement decision are recorded.
+The compound-engineering capabilities documented in [docs/COMPOUND_ENGINEERING.md](./COMPOUND_ENGINEERING.md) are additive experiments. Their switches (`promptRetuneCampaignV1Enabled`, `structuredReviewV2Enabled`, `delegationScopeExpansionV1Enabled`, `engineeringLearningsV1Enabled`) are on by default, and an operator can turn each off. Their presence does not expand the `1.0` claim until their focused proof lanes, storage parity and packaged UI evidence are recorded.
 
 GoatCitadel may not claim `1.0` until all of these are true:
 

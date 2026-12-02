@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESTORE_LOCK_DIRECTORY, RestoreInProgressError, acquireRestoreLock } from "../restore-lock.js";
-import { readOperatorSummary } from "../startup-errors.js";
+import { BundledPostgresLeftRunningError, readOperatorSummary } from "../startup-errors.js";
 import { UnfinishedRestoreError, beginRestore } from "../unfinished-restore.js";
 import { gatewayPlugin } from "./storage.js";
 import { shouldStartDeferredInitInBackground, shouldStopBundledPostgresOnClose } from "./storage-runtime.js";
@@ -224,6 +224,35 @@ describe("Gateway storage startup and offline restore", () => {
     await app.close().catch(() => undefined);
     expect(await listLockMarkers()).toHaveLength(1);
   });
+
+  it("lets go of its marker when bundled PostgreSQL fails to start and stopped what it launched", async () => {
+    const app = Fastify();
+    startup.ensurePostgres.mockReset().mockRejectedValue(new Error("Bundled Postgres did not become reachable"));
+    startup.backup.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    app.register(gatewayPlugin);
+    await expect(app.ready()).rejects.toThrow("Bundled Postgres did not become reachable");
+    await app.close().catch(() => undefined);
+    expect(await listLockMarkers()).toEqual([]);
+    expect(startup.backup).not.toHaveBeenCalled();
+  });
+
+  it("keeps its marker when bundled PostgreSQL a failed start launched cannot be stopped, until the process exits", async () => {
+    const app = Fastify();
+    const failure = new BundledPostgresLeftRunningError(
+      new Error("Bundled Postgres did not become reachable"),
+      new Error("Bundled Postgres docker shutdown failed."),
+    );
+    startup.ensurePostgres.mockReset().mockRejectedValue(failure);
+    startup.backup.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    app.register(gatewayPlugin);
+    await expect(app.ready()).rejects.toBe(failure);
+    // Closing the app afterwards must not let a restore in either: PostgreSQL may still be running.
+    await app.close().catch(() => undefined);
+    expect(await listLockMarkers()).toHaveLength(1);
+    expect(startup.backup).not.toHaveBeenCalled();
+  });
 });
 
 describe("Gateway storage startup upgrade backup", () => {
@@ -409,6 +438,51 @@ describe("Gateway storage startup upgrade backup", () => {
       expect(await listLockMarkers()).toHaveLength(1);
       expect(startup.stop).toHaveBeenCalledTimes(1);
       expect(startup.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("lets go once a late bundled PostgreSQL start fails and stopped what it launched", async () => {
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const postgres = heldStep<{ stop: typeof startup.stop }>();
+    startup.ensurePostgres.mockReset().mockImplementation(postgres.run);
+    startup.backup.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await giveUpDuring(app, postgres.reached);
+      expect(await listLockMarkers()).toHaveLength(1);
+
+      postgres.fail(new Error("Bundled Postgres did not become reachable"));
+      await vi.waitFor(async () => expect(await listLockMarkers()).toEqual([]));
+      expect(startup.backup).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps its marker when a late bundled PostgreSQL start fails and cannot stop what it launched", async () => {
+    const app = Fastify({ pluginTimeout: PLUGIN_TIMEOUT_MS });
+    const postgres = heldStep<{ stop: typeof startup.stop }>();
+    startup.ensurePostgres.mockReset().mockImplementation(postgres.run);
+    startup.backup.mockReset();
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await giveUpDuring(app, postgres.reached);
+
+      postgres.fail(
+        new BundledPostgresLeftRunningError(
+          new Error("Bundled Postgres did not become reachable"),
+          new Error("Bundled Postgres native shutdown failed."),
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // PostgreSQL may still be running, so a restore stays out.
+      expect(await listLockMarkers()).toHaveLength(1);
+      expect(startup.backup).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }

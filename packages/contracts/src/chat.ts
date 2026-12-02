@@ -2372,7 +2372,7 @@ export interface ChatThreadTurnRecord {
   branch: ChatThreadTurnBranchRecord;
   /**
    * The model's reasoning/"thinking" text for this turn, present only when the
-   * gateway's `chatThinkingStreamV1Enabled` flag was on (default off). The thread
+   * gateway's `chatThinkingStreamV1Enabled` flag was on (on by default). The thread
    * API returns the saved copy; while a turn streams, the reducer accumulates it.
    * Both cap it with `capChatTurnReasoning` (tail kept, head-truncation marker).
    */

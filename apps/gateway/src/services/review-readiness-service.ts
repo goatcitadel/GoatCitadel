@@ -23,6 +23,7 @@ import { redactStructuredSecrets } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { RuntimeReleaseTrustReader, RuntimeReleaseTrustSnapshot } from "./runtime-release-trust-service.js";
+import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
 import {
   buildReleaseIdentityCacheKey,
   classifyReleaseCertificateAttestation,
@@ -800,7 +801,8 @@ export class ReviewReadinessService {
 }
 
 function resolvePackagedBuildIdentity(appDir: string): Omit<RuntimeBuildIdentity, "release"> {
-  const manifest = readBoundedJsonRecord(path.join(appDir, "release-manifest.json"));
+  // A release manifest lists every packaged file, so it runs to several MiB; read it up to the build's own limit.
+  const manifest = readBoundedJsonRecord(path.join(appDir, "release-manifest.json"), MAX_RELEASE_MANIFEST_BYTES);
   if (!manifest || (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2)) {
     return {
       schemaVersion: 1,
@@ -1229,7 +1231,7 @@ function sanitizeHash(value: string | undefined): string {
   return value && SHA256.test(value) ? value.toLowerCase() : "missing";
 }
 
-function readBoundedJsonRecord(filePath: string): Record<string, unknown> | undefined {
+function readBoundedJsonRecord(filePath: string, maxBytes = MAX_JSON_BYTES): Record<string, unknown> | undefined {
   let handle: number | undefined;
   try {
     const beforePathStats = fs.lstatSync(filePath);
@@ -1237,7 +1239,7 @@ function readBoundedJsonRecord(filePath: string): Record<string, unknown> | unde
       !beforePathStats.isFile() ||
       beforePathStats.isSymbolicLink() ||
       beforePathStats.size <= 0 ||
-      beforePathStats.size > MAX_JSON_BYTES
+      beforePathStats.size > maxBytes
     ) {
       return undefined;
     }
