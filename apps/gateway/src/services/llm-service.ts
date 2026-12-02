@@ -4898,7 +4898,7 @@ function hasChatStreamFinishReason(chunk: Record<string, unknown>): boolean {
 }
 
 function isLocalBillingProvider(providerId: string): boolean {
-  return new Set(["genie-ir20", "llamacpp", "lmstudio", "localai", "ollama"]).has(providerId.trim().toLowerCase());
+  return new Set(["llamacpp", "lmstudio", "localai", "ollama"]).has(providerId.trim().toLowerCase());
 }
 
 function normalizeSecretFreeProviderEndpoint(rawUrl: string): string {

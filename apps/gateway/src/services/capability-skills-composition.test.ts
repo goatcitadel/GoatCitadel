@@ -8,11 +8,7 @@ import type {
   SkillSourceListResponse,
 } from "@goatcitadel/contracts";
 import type { SkillUseCount } from "@goatcitadel/storage";
-import {
-  composeCapabilitySkills,
-  SHIPPED_EXTRA_SKILL_FOLDERS,
-  type CapabilitySkillsOwners,
-} from "./capability-skills-composition.js";
+import { composeCapabilitySkills, type CapabilitySkillsOwners } from "./capability-skills-composition.js";
 import { hubApproval, hubItem } from "./capability-skill-install.test-support.js";
 import {
   buildSkillLifecycleApprovalBinding,
@@ -270,7 +266,7 @@ describe("composeCapabilitySkills", () => {
     expect(source).toContain("loadedSkills: () => this.skillsService.list(),");
   });
 
-  it("reads a shipped skill as built in only when it came from this install's own folders", async () => {
+  it("reads a shipped skill as built in only when it came from this install's own packs", async () => {
     const skills = [
       // Installed through Skill Hub from GoatCitadel's own pack, which records the pack's folder as its source.
       installedFrom(
@@ -284,13 +280,6 @@ describe("composeCapabilitySkills", () => {
         path.join(ROOT_DIR, "skills", "extra", "himalaya"),
         path.join(path.resolve("elsewhere"), "import-packs", "himalaya"),
       ),
-      {
-        ...RESEARCH,
-        skillId: "extra:genie-npu-ir20",
-        name: "genie-npu-ir20",
-        source: "extra" as const,
-        dir: path.join(ROOT_DIR, "skills", "genie-npu-ir20"),
-      },
     ];
     const parts = owners({
       skills: { listSkills: vi.fn(async () => skills), setSkillState: vi.fn() },
@@ -301,18 +290,18 @@ describe("composeCapabilitySkills", () => {
     expect(Object.fromEntries(response.items.map((item) => [item.skillId, item.origin]))).toEqual({
       "extra:github-cli": "built_in",
       "extra:himalaya": "imported",
-      "extra:genie-npu-ir20": "built_in",
     });
   });
 
-  it("knows the folders GatewayService loads GoatCitadel's own skills and packs from", () => {
+  it("knows GatewayService loads extra skills from skills/extra alone and packs from skills/import-packs", () => {
     const source = readFileSync(new URL("./gateway-service.ts", import.meta.url), "utf8");
     const extraFolders = [
       ...source.matchAll(/\{ source: "extra", dir: path\.join\(config\.rootDir, "skills", "([^"]+)"\) \}/gu),
     ].map((match) => match[1]);
 
-    // Every extra source but skills/extra itself, where imports land, is one of GoatCitadel's own folders.
-    expect(extraFolders.filter((folder) => folder !== "extra")).toEqual([...SHIPPED_EXTRA_SKILL_FOLDERS]);
+    // A shipped skill reads as built in only by the pack folder it was installed from, so GoatCitadel ships no extra
+    // skill folder of its own: one would read as imported.
+    expect(extraFolders).toEqual(["extra"]);
     expect(source).toContain('shippedSkillPackRoot: path.join(config.rootDir, "skills", "import-packs"),');
     expect(source).toContain("rootDir: this.config.rootDir,");
   });

@@ -19,8 +19,8 @@ import { findBlockedResolvedProviderAddress, LlmService } from "./llm-service.js
 // the configured host is a loopback literal that genuinely resolves to loopback
 // (so llama.cpp / Ollama / LM Studio on 127.0.0.1 keep working). The policy
 // mirrors validateProviderBaseUrl exactly (same predicates, applied to the
-// resolved IP) so no provider that is legal today — including the shipped
-// tailnet genie-ir20 provider on 100.64.0.0/10 — regresses.
+// resolved IP) so no provider that is legal today — including an operator's
+// own Tailnet provider on 100.64.0.0/10 — regresses.
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
@@ -117,10 +117,10 @@ describe("findBlockedResolvedProviderAddress (Finding 4 — resolved-IP policy)"
     expect(findBlockedResolvedProviderAddress("http://api.openai.com/v1", "104.18.0.1")).toBeUndefined();
   });
 
-  it("preserves the shipped tailnet provider range (100.64.0.0/10 is not blocked)", () => {
-    // genie-ir20 ships as http://100.64.0.4:8910/v1 and passes save-time
-    // validation; the fetch-time guard must not regress it.
-    expect(findBlockedResolvedProviderAddress("http://100.64.0.4:8910/v1", "100.64.0.4")).toBeUndefined();
+  it("preserves the Tailnet provider range (100.64.0.0/10 is not blocked)", () => {
+    // An operator's own Tailnet provider, such as http://100.101.102.103:8000/v1,
+    // passes save-time validation; the fetch-time guard must not regress it.
+    expect(findBlockedResolvedProviderAddress("http://100.101.102.103:8000/v1", "100.101.102.103")).toBeUndefined();
   });
 });
 

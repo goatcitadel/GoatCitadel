@@ -175,6 +175,28 @@ describe("LlmService", () => {
     expect(service.getRuntimeConfig().activeProviderId).toBe("local");
   });
 
+  it("keeps a saved Tailnet provider whose template GoatCitadel no longer ships", () => {
+    // An install that saved a provider from a template that was later removed keeps its own copy: the saved provider
+    // still loads and stays active, with the address and model it was saved with.
+    const saved = {
+      providerId: "retired-template",
+      label: "Retired template (Tailnet)",
+      baseUrl: "http://100.101.102.103:8000/v1",
+      apiStyle: "openai-chat-completions",
+      defaultModel: "retired-model",
+    } satisfies LlmProviderConfig;
+    const config: LlmConfigFile = { activeProviderId: saved.providerId, providers: [saved] };
+
+    const service = new LlmService(config, process.env, { secretStore: createNoopSecretStore() });
+
+    expect(service.getRuntimeConfig().activeProviderId).toBe(saved.providerId);
+    expect(service.listProviders().find((item) => item.providerId === saved.providerId)).toMatchObject({
+      label: saved.label,
+      baseUrl: saved.baseUrl,
+      defaultModel: saved.defaultModel,
+    });
+  });
+
   it("does not export plaintext apiKey values", () => {
     const config: LlmConfigFile = {
       activeProviderId: "openai",

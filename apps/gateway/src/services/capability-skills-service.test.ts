@@ -89,7 +89,7 @@ function sources(overrides: Partial<CapabilitySkillsSources> = {}): CapabilitySk
     listSwitchableSkillIds: vi.fn(async () => ["bundled:research", "extra:pdf-tools"]),
     // A workspace that chose nothing: its turns may load every skill listed.
     listWorkspaceTurnSkills: vi.fn(async () => SKILLS),
-    shippedSkillDirs: vi.fn(() => ({ folders: new Set<string>(), packs: new Set<string>() })),
+    shippedSkillDirs: vi.fn(() => ({ packs: new Set<string>() })),
     deploymentProfile: vi.fn(() => "trusted_local" as const),
     readApprovalSkipSetting: vi.fn(async () => false),
     listSkillHub: vi.fn(async () => ({ items: [] })),
@@ -465,7 +465,7 @@ describe("CapabilitySkillsService.list, for a pack switched on through Skill Hub
       updatedAt: "2026-10-01T00:00:00.000Z",
     },
   });
-  const shipped = { folders: new Set<string>(), packs: new Set([PACK_FOLDER]) };
+  const shipped = { packs: new Set([PACK_FOLDER]) };
 
   it.each([
     ["a check of this install's pack folder", { sourceType: "local_path", sourceRef: PACK_FOLDER }, "built_in"],
@@ -594,17 +594,16 @@ describe("CapabilitySkillsService.installs", () => {
       approvals: { install_inactive: hubApproval("install_inactive", "pending") },
     });
     const newer = Array.from({ length: 100 }, (_, index) => hubItem({ snapshotId: `check-newer-${index}` }));
-    const listSkillHub = vi.fn(async (input: {
-      workspaceId: string;
-      limit?: number;
-      snapshotIds?: readonly string[];
-    }) => ({
-      items: input.workspaceId !== WORKSPACE_ID
-        ? []
-        : input.snapshotIds
-          ? [...newer, older].filter((item) => input.snapshotIds!.includes(item.snapshotId))
-          : [...newer, older].slice(0, input.limit),
-    }));
+    const listSkillHub = vi.fn(
+      async (input: { workspaceId: string; limit?: number; snapshotIds?: readonly string[] }) => ({
+        items:
+          input.workspaceId !== WORKSPACE_ID
+            ? []
+            : input.snapshotIds
+              ? [...newer, older].filter((item) => input.snapshotIds!.includes(item.snapshotId))
+              : [...newer, older].slice(0, input.limit),
+      }),
+    );
     const service = new CapabilitySkillsService(sources({ listSkillHub }));
 
     expect((await service.installs(WORKSPACE_ID)).installs).toEqual([]);

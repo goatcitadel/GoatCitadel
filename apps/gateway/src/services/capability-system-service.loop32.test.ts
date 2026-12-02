@@ -191,6 +191,52 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
     );
   });
 
+  it("leaves out a skill an upgraded install switched on before GoatCitadel stopped shipping it", async () => {
+    const rootDir = await createRoot();
+    const bundledSkillDir = path.join(rootDir, "bundled");
+    await fs.mkdir(bundledSkillDir, { recursive: true });
+    await fs.writeFile(path.join(bundledSkillDir, "SKILL.md"), "Bundled instructions\n");
+    const kept: LoadedSkill = {
+      skillId: "skill-bundled",
+      name: "Bundled Skill",
+      description: "Built in",
+      dir: bundledSkillDir,
+      instructionBody: "\n\nBundled instructions",
+      source: "bundled",
+      declaredTools: [],
+      requires: [],
+      keywords: [],
+      mtime: "2026-07-13T00:00:00.000Z",
+    };
+    // The install still holds the switch and the approved record of a skill whose folder no longer ships.
+    const retiredId = "extra:retired-shipped-skill";
+    const retiredRow: SkillLifecycleRecord = {
+      skillId: retiredId,
+      category: "optional",
+      lifecycleState: "approved",
+      trustLabel: "Operator approved import",
+      provenance: { source: "extra" },
+      createdAt: "2026-07-13T00:00:00.000Z",
+      updatedAt: "2026-07-13T00:00:00.000Z",
+    };
+    const states = new Map<string, SkillStateRecord>([
+      [retiredId, { skillId: retiredId, revision: 3, state: "enabled", updatedAt: retiredRow.updatedAt, pinned: true }],
+    ]);
+    const harness = createService({
+      rootDir,
+      skills: [kept],
+      skillStates: states,
+      skillLifecycleRecords: [retiredRow],
+    });
+
+    expect((await harness.service.listSkills()).map((item) => item.skillId)).toEqual(["skill-bundled"]);
+    expect((await harness.service.listCatalog("inspectable")).map((entry) => entry.capabilityId)).not.toContain(
+      `skill:${retiredId}`,
+    );
+    // Nothing rewrites the leftover record.
+    expect(harness.skillLifecycle.get(retiredId)).toEqual(retiredRow);
+  });
+
   it.each(["bundled", "managed"] as const)(
     "binds %s skills to exact bytes across restart and revokes callability on drift",
     async (source) => {

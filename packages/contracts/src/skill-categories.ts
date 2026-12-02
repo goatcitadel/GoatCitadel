@@ -113,7 +113,6 @@ export const SHIPPED_SKILL_CATEGORIES: Readonly<Record<string, SkillCategoryId>>
   "bundled:goatcitadel-native-safe-self-improvement": "operations",
   "extra:citadel-mason": "operations",
   "bundled:personal-assistant": "personal",
-  "extra:genie-npu-ir20": "local_ai",
 };
 
 /**

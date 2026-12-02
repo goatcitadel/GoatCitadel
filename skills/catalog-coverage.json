@@ -187,14 +187,6 @@
       "catalogExposure": "suggestable"
     },
     {
-      "skillId": "extra:genie-npu-ir20",
-      "owner": "settings",
-      "source": "extra",
-      "riskTier": "medium",
-      "expectedTests": ["scripts/check-skill-catalog.mjs"],
-      "catalogExposure": "inspectable"
-    },
-    {
       "skillId": "extra:citadel-mason",
       "owner": "library",
       "source": "extra",

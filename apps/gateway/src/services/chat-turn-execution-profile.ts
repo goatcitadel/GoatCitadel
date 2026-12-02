@@ -165,7 +165,7 @@ export function resolveSustainedLocalCodingProfile(input: {
     return executionProfileFromNormalizationProfile(input.normalizationProfile);
   }
   const providerId = input.providerId?.trim().toLowerCase();
-  return providerId && ["genie-ir20", "llamacpp", "lmstudio", "localai", "ollama"].includes(providerId)
+  return providerId && ["llamacpp", "lmstudio", "localai", "ollama"].includes(providerId)
     ? "sustained_local_coding"
     : "standard";
 }

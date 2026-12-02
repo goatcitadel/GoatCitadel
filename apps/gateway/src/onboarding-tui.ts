@@ -83,10 +83,6 @@ const PROVIDER_TEMPLATE_META: Record<string, { envVar: string; note: string }> =
     envVar: "LOCALAI_API_KEY",
     note: "Local or self-hosted OpenAI-compatible endpoint.",
   },
-  "genie-ir20": {
-    envVar: "",
-    note: "Tailnet-accessible shared runtime. Use only if you intentionally connect to that remote node.",
-  },
   openrouter: {
     envVar: "OPENROUTER_API_KEY",
     note: "Brokered access to many providers.",
