@@ -3,18 +3,18 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "./app.js";
-import { renderDoctorReport, runDoctor } from "./doctor/engine.js";
+import { copyShippedConfig } from "./smoke.js";
 
 type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type EnvSnapshot = Record<string, string | undefined>;
 
 const COVERAGE_ENV_OVERRIDES: Record<string, string> = {
   GOATCITADEL_AUTH_MODE: "none",
+  GOATCITADEL_AUTH_TOKEN: "",
   GOATCITADEL_BUNDLED_POSTGRES_AUTOSTART: "false",
   GOATCITADEL_BUNDLED_POSTGRES_ENABLED: "false",
   GOATCITADEL_DATABASE_DRIVER: "sqlite",
@@ -64,10 +64,12 @@ async function runCoverageExercise(): Promise<void> {
     await withTempRoot(async (app, tempRoot) => {
       const chat = await seedChat(app);
       await exerciseChatCommands(app, chat.sessionId);
+      // The reflective sweep can mutate service instances. Exercise the HTTP clients first.
+      const gatewayBaseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+      await exerciseDoctorEngine(tempRoot, gatewayBaseUrl);
+      await exerciseCliEntryPoints(tempRoot, gatewayBaseUrl);
       const seed = await exerciseRoutes(app, chat);
       await exerciseGatewayServiceMethods(app, seed);
-      await exerciseDoctorEngine(tempRoot);
-      exerciseCliEntryPoints(tempRoot);
     });
     console.log("[coverage-exercise] completed");
   } finally {
@@ -81,11 +83,12 @@ async function withTempRoot(run: (app: FastifyInstance, tempRoot: string) => Pro
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "goatcitadel-coverage-exercise-"));
   const envSnapshot = applyCoverageEnvironment(tempRoot);
   try {
-    await cp(path.join(repoRoot, "config"), path.join(tempRoot, "config"), { recursive: true });
+    await copyShippedConfig(repoRoot, tempRoot);
     await mkdir(path.join(tempRoot, "data", "transcripts"), { recursive: true });
     await mkdir(path.join(tempRoot, "data", "audit"), { recursive: true });
     await mkdir(path.join(tempRoot, "workspace"), { recursive: true });
 
+    const { buildApp } = await import("./app.js");
     const app = await buildApp();
     try {
       await run(app, tempRoot);
@@ -99,15 +102,15 @@ async function withTempRoot(run: (app: FastifyInstance, tempRoot: string) => Pro
 }
 
 function applyCoverageEnvironment(rootDir: string): EnvSnapshot {
-  const keys = ["GOATCITADEL_ROOT_DIR", "GOATCITADEL_BACKUP_DIR", ...Object.keys(COVERAGE_ENV_OVERRIDES)];
+  const fixtureEnvironment = {
+    ...COVERAGE_ENV_OVERRIDES,
+    GOATCITADEL_ROOT_DIR: rootDir,
+    GOATCITADEL_BACKUP_DIR: path.join(rootDir, "backups"),
+    GOATCITADEL_LOCAL_ENV_FILE: path.join(rootDir, ".env"),
+  };
   const snapshot: EnvSnapshot = {};
-  for (const key of keys) {
+  for (const [key, value] of Object.entries(fixtureEnvironment)) {
     snapshot[key] = process.env[key];
-  }
-  process.env.GOATCITADEL_ROOT_DIR = rootDir;
-  // The backup directory does not follow the root; unpinned, the sweep writes into the operator's ~/.GoatCitadel/backups.
-  process.env.GOATCITADEL_BACKUP_DIR = path.join(rootDir, "backups");
-  for (const [key, value] of Object.entries(COVERAGE_ENV_OVERRIDES)) {
     process.env[key] = value;
   }
   return snapshot;
@@ -123,10 +126,11 @@ function restoreEnvironment(snapshot: EnvSnapshot): void {
   }
 }
 
-async function exerciseDoctorEngine(rootDir: string): Promise<void> {
+async function exerciseDoctorEngine(rootDir: string, gatewayBaseUrl: string): Promise<void> {
+  const { renderDoctorReport, runDoctor } = await import("./doctor/engine.js");
   const audit = await runDoctor({
     rootDir,
-    gatewayBaseUrl: "http://127.0.0.1:8787",
+    gatewayBaseUrl,
     profileName: "coverage",
     profilePath: path.join(rootDir, "coverage-profile.json"),
     readOnly: true,
@@ -140,7 +144,7 @@ async function exerciseDoctorEngine(rootDir: string): Promise<void> {
 
   const deepAudit = await runDoctor({
     rootDir,
-    gatewayBaseUrl: "http://127.0.0.1:8787",
+    gatewayBaseUrl,
     profileName: "coverage",
     profilePath: path.join(rootDir, "coverage-profile.json"),
     readOnly: true,
@@ -153,40 +157,46 @@ async function exerciseDoctorEngine(rootDir: string): Promise<void> {
   renderDoctorReport(deepAudit);
 }
 
-function exerciseCliEntryPoints(rootDir: string): void {
+async function exerciseCliEntryPoints(rootDir: string, gatewayBaseUrl: string): Promise<void> {
   const gatewayDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const run = (script: string, args: string[], acceptableExitCodes: number[] = [0, 1]): void => {
-    const result = spawnSync(process.execPath, ["--import", "tsx", script, ...args], {
-      cwd: gatewayDir,
-      env: {
-        ...process.env,
-        GOATCITADEL_ROOT_DIR: rootDir,
-        GOATCITADEL_GATEWAY_URL: "http://127.0.0.1:8787",
-        GOATCITADEL_TUI_AUTH_MODE: "none",
-      },
-      stdio: "pipe",
-      encoding: "utf8",
+  const profileArgs = ["--profile", `coverage-${randomUUID()}`];
+  const run = (script: string, args: string[], acceptableExitCodes: number[] = [0, 1]) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, ["--import", "tsx", script, ...args], {
+        cwd: gatewayDir,
+        env: {
+          ...process.env,
+          GOATCITADEL_ROOT_DIR: rootDir,
+          GOATCITADEL_GATEWAY_URL: gatewayBaseUrl,
+          GOATCITADEL_TUI_AUTH_MODE: "none",
+        },
+        stdio: ["ignore", "inherit", "inherit"],
+        windowsHide: true,
+      });
+      child.once("error", reject);
+      child.once("close", (code, signal) => {
+        if (code === null || !acceptableExitCodes.includes(code)) {
+          reject(new Error(`coverage CLI exercise failed: ${script} exited with ${code ?? signal}`));
+        } else {
+          resolve();
+        }
+      });
     });
 
-    if (result.stdout) {
-      process.stdout.write(result.stdout);
-    }
-    if (result.stderr) {
-      process.stderr.write(result.stderr);
-    }
-
-    const exitCode = result.status ?? 1;
-    if (!acceptableExitCodes.includes(exitCode)) {
-      throw new Error(`coverage CLI exercise failed: ${script} exited with ${exitCode}`);
-    }
-  };
-
-  run("src/admin-cli.ts", []);
-  run("src/admin-cli.ts", ["retention", "show"]);
-  run("src/tui/tools-cli.ts", ["catalog", "--read-only"]);
-  run("src/tui/tools-cli.ts", ["invoke", "--tool", "session.status", "--args", "{}", "--read-only"]);
-  run("src/doctor/cli.ts", ["--audit-only", "--json", "--read-only"], [0, 1, 2]);
-  run("src/tui/main.ts", ["--doctor", "--audit-only", "--json", "--read-only"], [0, 1, 2]);
+  await run("src/admin-cli.ts", []);
+  await run("src/admin-cli.ts", ["retention", "show"]);
+  await run("src/tui/tools-cli.ts", ["catalog", "--read-only", ...profileArgs], [0]);
+  await run("src/tui/tools-cli.ts", [
+    "invoke",
+    "--tool",
+    "session.status",
+    "--args",
+    "{}",
+    "--read-only",
+    ...profileArgs,
+  ]);
+  await run("src/doctor/cli.ts", ["--audit-only", "--json", "--read-only", ...profileArgs], [0, 1, 2]);
+  await run("src/tui/main.ts", ["--doctor", "--audit-only", "--json", "--read-only", ...profileArgs], [0, 1, 2]);
 }
 
 async function seedChat(app: FastifyInstance): Promise<ChatSeed> {

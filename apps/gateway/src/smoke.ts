@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
-import { buildApp } from "./app.js";
+import type { buildApp } from "./app.js";
 import { listMissingTrackedRouteAccessClasses } from "./routes/route-access.js";
 
 interface JsonResponse<T = unknown> {
@@ -65,23 +65,24 @@ export async function runSmoke(options: SmokeOptions = {}): Promise<void> {
   const profile = options.profile ?? resolveSmokeProfile(process.env.GOATCITADEL_SMOKE_PROFILE);
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "goatcitadel-smoke-"));
-  const priorRoot = process.env.GOATCITADEL_ROOT_DIR;
-  const priorAuthMode = process.env.GOATCITADEL_AUTH_MODE;
-  const priorDatabaseDriver = process.env.GOATCITADEL_DATABASE_DRIVER;
-  const priorDisableSecretStore = process.env.GOATCITADEL_DISABLE_SECRET_STORE;
-  const priorInsecureLocalOverride = process.env.GOATCITADEL_I_UNDERSTAND_THIS_IS_INSECURE_LOCAL_ONLY;
+  const smokeEnv: Readonly<Record<string, string>> = {
+    GOATCITADEL_ROOT_DIR: tempRoot,
+    GOATCITADEL_LOCAL_ENV_FILE: path.join(tempRoot, ".env"),
+    GOATCITADEL_AUTH_MODE: "none",
+    GOATCITADEL_DATABASE_DRIVER: "sqlite",
+    GOATCITADEL_DISABLE_SECRET_STORE: "true",
+    GOATCITADEL_I_UNDERSTAND_THIS_IS_INSECURE_LOCAL_ONLY: "true",
+  };
+  const priorEnv = Object.keys(smokeEnv).map((name) => [name, process.env[name]] as const);
 
   try {
     await copyShippedConfig(repoRoot, tempRoot);
     await mkdir(path.join(tempRoot, "data", "transcripts"), { recursive: true });
     await mkdir(path.join(tempRoot, "data", "audit"), { recursive: true });
     await mkdir(path.join(tempRoot, "workspace"), { recursive: true });
-    process.env.GOATCITADEL_ROOT_DIR = tempRoot;
-    process.env.GOATCITADEL_AUTH_MODE = "none";
-    process.env.GOATCITADEL_DATABASE_DRIVER = "sqlite";
-    process.env.GOATCITADEL_DISABLE_SECRET_STORE = "true";
-    process.env.GOATCITADEL_I_UNDERSTAND_THIS_IS_INSECURE_LOCAL_ONLY = "true";
+    Object.assign(process.env, smokeEnv);
 
+    const { buildApp } = await import("./app.js");
     const app = await buildApp();
     try {
       const steps = resolveSmokeSteps(profile);
@@ -94,30 +95,12 @@ export async function runSmoke(options: SmokeOptions = {}): Promise<void> {
       await app.close();
     }
   } finally {
-    if (priorRoot === undefined) {
-      delete process.env.GOATCITADEL_ROOT_DIR;
-    } else {
-      process.env.GOATCITADEL_ROOT_DIR = priorRoot;
-    }
-    if (priorAuthMode === undefined) {
-      delete process.env.GOATCITADEL_AUTH_MODE;
-    } else {
-      process.env.GOATCITADEL_AUTH_MODE = priorAuthMode;
-    }
-    if (priorDatabaseDriver === undefined) {
-      delete process.env.GOATCITADEL_DATABASE_DRIVER;
-    } else {
-      process.env.GOATCITADEL_DATABASE_DRIVER = priorDatabaseDriver;
-    }
-    if (priorDisableSecretStore === undefined) {
-      delete process.env.GOATCITADEL_DISABLE_SECRET_STORE;
-    } else {
-      process.env.GOATCITADEL_DISABLE_SECRET_STORE = priorDisableSecretStore;
-    }
-    if (priorInsecureLocalOverride === undefined) {
-      delete process.env.GOATCITADEL_I_UNDERSTAND_THIS_IS_INSECURE_LOCAL_ONLY;
-    } else {
-      process.env.GOATCITADEL_I_UNDERSTAND_THIS_IS_INSECURE_LOCAL_ONLY = priorInsecureLocalOverride;
+    for (const [name, value] of priorEnv) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
     await rm(tempRoot, { recursive: true, force: true });
   }
