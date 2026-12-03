@@ -19,17 +19,19 @@ internal static class DesktopUpdateHandoff
         return root;
     }
 
-    public static void Begin(string installRoot, string file, DesktopUpdateRelease release)
+    public static void Begin(string installRoot, string file, DesktopUpdateRelease release, DesktopUpdateEvidence? evidence)
     {
         using var host = Process.GetCurrentProcess();
-        var start = CreateStartInfo(installRoot, file, release, host);
+        var start = CreateStartInfo(installRoot, file, release, host, evidence);
         using var helper = Process.Start(start)
             ?? throw new InvalidOperationException("The Windows update helper could not start.");
     }
 
     internal static ProcessStartInfo CreateStartInfo(
-        string installRoot, string file, DesktopUpdateRelease release, Process host)
+        string installRoot, string file, DesktopUpdateRelease release, Process host, DesktopUpdateEvidence? evidence)
     {
+        if (release.PublisherSigned != (evidence is not null))
+            throw new InvalidOperationException("The signed update evidence could not be confirmed. Check for updates and try again.");
         // The system helper and its working directory stay outside the payload being replaced.
         var system = Environment.SystemDirectory;
         var start = new ProcessStartInfo(Path.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"))
@@ -44,6 +46,8 @@ internal static class DesktopUpdateHandoff
         start.Environment["GOAT_UPDATE_ROOT"] = installRoot;
         start.Environment["GOAT_UPDATE_INSTALLER"] = file;
         start.Environment["GOAT_UPDATE_SHA256"] = release.Installer.Sha256;
+        start.Environment["GOAT_UPDATE_CERTIFICATE_SHA256"] = evidence?.CertificateSha256 ?? "";
+        start.Environment["GOAT_UPDATE_PROOF_SHA256"] = evidence?.ProofSha256 ?? "";
         start.Environment["GOAT_UPDATE_VERSION"] = release.Version;
         start.Environment["GOAT_UPDATE_COMMIT"] = release.SourceCommit;
         start.Environment["GOAT_UPDATE_PARENT"] = host.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -70,6 +74,25 @@ internal static class DesktopUpdateHandoff
 
     private const string HelperScript = """
         $ErrorActionPreference = 'Stop'
+        function Open-VerifiedUpdateFile([string]$file, [string]$expectedHash, [long]$maxBytes) {
+            for ($part = $file; $part; $part = [IO.Path]::GetDirectoryName($part)) {
+                if (([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw 'An update file path changed before it could be verified.'
+                }
+            }
+            $stream = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+            try {
+                if ($stream.Length -gt $maxBytes) { throw 'An update file exceeded its allowed size.' }
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+                finally { $sha.Dispose() }
+                if ($actual -ine $expectedHash) { throw 'An update file checksum changed.' }
+                return $stream
+            } catch {
+                $stream.Dispose()
+                throw
+            }
+        }
         $root = $env:GOAT_UPDATE_ROOT
         $updates = Join-Path $root 'runtime\updates'
         $desktop = Join-Path $root 'app\desktop\GoatCitadel-Mission-Control-Windows.exe'
@@ -92,17 +115,20 @@ internal static class DesktopUpdateHandoff
             }
             $restart = $true
             $installer = $env:GOAT_UPDATE_INSTALLER
-            for ($part = $installer; $part; $part = [IO.Path]::GetDirectoryName($part)) {
-                if (([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                    throw 'The installer path changed before handoff.'
-                }
+            $evidence = @()
+            if ($env:GOAT_UPDATE_CERTIFICATE_SHA256) {
+                $evidence = @(
+                    @{ Name = 'release-certificate.json'; Hash = $env:GOAT_UPDATE_CERTIFICATE_SHA256 }
+                    @{ Name = 'release-certificate.sigstore.json'; Hash = $env:GOAT_UPDATE_PROOF_SHA256 }
+                )
             }
-            $stream = [IO.File]::Open($installer, 'Open', 'Read', 'Read')
+            $adjacent = Join-Path ([IO.Path]::GetDirectoryName($installer)) 'release-evidence'
+            $locks = [Collections.Generic.List[IO.FileStream]]::new()
             try {
-                $sha = [Security.Cryptography.SHA256]::Create()
-                try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-                finally { $sha.Dispose() }
-                if ($actual -ine $env:GOAT_UPDATE_SHA256) { throw 'The installer checksum changed before handoff.' }
+                $locks.Add((Open-VerifiedUpdateFile $installer $env:GOAT_UPDATE_SHA256 2GB))
+                foreach ($sidecar in $evidence) {
+                    $locks.Add((Open-VerifiedUpdateFile (Join-Path $adjacent $sidecar.Name) $sidecar.Hash 2MB))
+                }
                 $start = New-Object Diagnostics.ProcessStartInfo
                 $start.FileName = $installer
                 $start.WorkingDirectory = $updates
@@ -110,14 +136,19 @@ internal static class DesktopUpdateHandoff
                 $start.Arguments = '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR="' + $root + '" /LOG="' + $log + '"'
                 $setup = [Diagnostics.Process]::Start($start)
                 if ($null -eq $setup) { throw 'Windows did not start the installer.' }
-            } finally { $stream.Dispose() }
-            try {
-                $setup.WaitForExit()
-                if ($setup.ExitCode -ne 0) { throw ('Setup exited with code ' + $setup.ExitCode + '.') }
-            } finally { $setup.Dispose() }
+                try {
+                    $setup.WaitForExit()
+                    if ($setup.ExitCode -ne 0) { throw ('Setup exited with code ' + $setup.ExitCode + '.') }
+                } finally { $setup.Dispose() }
+            } finally { foreach ($lock in $locks) { $lock.Dispose() } }
             $release = Get-Content -LiteralPath (Join-Path $root 'app\release-manifest.json') -Raw | ConvertFrom-Json
             if ($release.version -cne $env:GOAT_UPDATE_VERSION -or $release.sourceCommit -cne $env:GOAT_UPDATE_COMMIT) {
                 throw 'Setup exited without installing the selected release.'
+            }
+            $installedEvidence = Join-Path $root 'app\release-evidence'
+            foreach ($sidecar in $evidence) {
+                $verified = Open-VerifiedUpdateFile (Join-Path $installedEvidence $sidecar.Name) $sidecar.Hash 2MB
+                $verified.Dispose()
             }
             $result = 'updated'
         } catch {
@@ -126,7 +157,7 @@ internal static class DesktopUpdateHandoff
             $tempReceipt = Join-Path $updates ([Guid]::NewGuid().ToString('N') + '.tmp')
             try {
                 [IO.File]::WriteAllText($tempReceipt, $result)
-                if ([IO.File]::Exists($receipt)) { [IO.File]::Replace($tempReceipt, $receipt, $null) }
+                if ([IO.File]::Exists($receipt)) { [IO.File]::Replace($tempReceipt, $receipt, [NullString]::Value) }
                 else { [IO.File]::Move($tempReceipt, $receipt) }
             } catch {
                 try { Add-Content -LiteralPath $log -Value $_.Exception.Message -ErrorAction Stop } catch {}

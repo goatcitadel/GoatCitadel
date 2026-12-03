@@ -142,7 +142,7 @@ public sealed partial class MainWindow
             try
             {
                 await _updates.LaunchVerifiedDownloadAsync(release,
-                    file => DesktopUpdateHandoff.Begin(root, file, release), token);
+                    (file, evidence) => DesktopUpdateHandoff.Begin(root, file, release, evidence), token);
                 if (!DispatcherQueue.TryEnqueue(Quit))
                     throw new InvalidOperationException("GoatCitadel could not schedule its update shutdown.");
             }

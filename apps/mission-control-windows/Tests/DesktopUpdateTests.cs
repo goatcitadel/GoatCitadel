@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +14,9 @@ public class DesktopUpdateTests
 {
     private string _root = "";
     private static readonly byte[] Installer = Encoding.UTF8.GetBytes("test installer payload");
+    private const string StableTag = "v1.0.0";
+    private const string Certificate = "{\"fixture\":\"café\"}\r\n";
+    private const string Proof = "{\r\n  \"bundle\": true\r\n}\r\n";
 
     [TestInitialize]
     public void Setup()
@@ -91,7 +96,11 @@ public class DesktopUpdateTests
         CollectionAssert.AreEqual(Installer, File.ReadAllBytes(downloaded));
         var offered = service.Status.AvailableRelease!;
         string? launched = null;
-        await service.LaunchVerifiedDownloadAsync(offered, file => launched = file, CancellationToken.None);
+        await service.LaunchVerifiedDownloadAsync(offered, (file, evidence) =>
+        {
+            Assert.IsNull(evidence);
+            launched = file;
+        }, CancellationToken.None);
         Assert.AreEqual(downloaded, launched);
         StringAssert.Contains(service.Status.Message, "Checksum verified.");
         await service.CheckAsync(true);
@@ -101,12 +110,86 @@ public class DesktopUpdateTests
         await Assert.ThrowsExceptionAsync<IOException>(() => service.GetVerifiedDownloadAsync());
         launched = null;
         await Assert.ThrowsExceptionAsync<IOException>(() => service.LaunchVerifiedDownloadAsync(
-            service.Status.AvailableRelease!, file => launched = file, CancellationToken.None));
+            service.Status.AvailableRelease!, (file, _) => launched = file, CancellationToken.None));
         Assert.IsNull(launched);
         await service.CheckAsync(true);
         Assert.AreEqual("available", service.Status.Phase);
         await service.DownloadAsync("preview-2-1");
         CollectionAssert.AreEqual(Installer, File.ReadAllBytes(await service.GetVerifiedDownloadAsync()));
+    }
+
+    [DataTestMethod]
+    [DataRow("x64")]
+    [DataRow("arm64")]
+    public async Task StableDownloadCarriesVerifiedEvidenceThroughHandoff(string arch)
+    {
+        var cachedChecks = 0;
+        using var service = CreateStableService(arch, request =>
+        {
+            if (!request.Headers.IfNoneMatch.Any()) return null;
+            cachedChecks++;
+            return new(HttpStatusCode.NotModified);
+        });
+        await service.CheckAsync(true);
+        var offered = service.Status.AvailableRelease!;
+        Assert.AreEqual($"GoatCitadel-Setup-windows-{arch}.exe", offered.Installer.Name);
+        await service.DownloadAsync(StableTag);
+        Assert.AreEqual("downloaded", service.Status.Phase);
+        var installer = await service.GetVerifiedDownloadAsync();
+        var sidecar = Path.Join(Path.GetDirectoryName(installer), "release-evidence");
+        CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(Certificate), File.ReadAllBytes(
+            Path.Join(sidecar, DesktopUpdateEvidence.CertificateName)));
+        CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(Proof), File.ReadAllBytes(
+            Path.Join(sidecar, DesktopUpdateEvidence.ProofName)));
+
+        await service.CheckAsync(true);
+        Assert.AreEqual(1, cachedChecks);
+        Assert.AreEqual("downloaded", service.Status.Phase);
+        using var host = Process.GetCurrentProcess();
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            DesktopUpdateHandoff.CreateStartInfo(_root, installer, offered, host, evidence: null));
+        ProcessStartInfo? handoff = null;
+        await service.LaunchVerifiedDownloadAsync(offered, (file, evidence) =>
+        {
+            handoff = DesktopUpdateHandoff.CreateStartInfo(_root, file, offered, host, evidence);
+        }, CancellationToken.None);
+        Assert.IsNotNull(handoff);
+        Assert.AreEqual(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Certificate))),
+            handoff.Environment["GOAT_UPDATE_CERTIFICATE_SHA256"]);
+        Assert.AreEqual(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Proof))),
+            handoff.Environment["GOAT_UPDATE_PROOF_SHA256"]);
+    }
+
+    [TestMethod]
+    public async Task StableCacheRejectsTamperedOrMissingEvidenceAndCanRepairIt()
+    {
+        var downloads = 0;
+        using var service = CreateStableService("x64", request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".exe", StringComparison.Ordinal)) downloads++;
+            return null;
+        });
+        await service.CheckAsync(true);
+        await service.DownloadAsync(StableTag);
+        var installer = await service.GetVerifiedDownloadAsync();
+        var offered = service.Status.AvailableRelease!;
+        var sidecar = Path.Join(Path.GetDirectoryName(installer), "release-evidence");
+        var certificate = Path.Join(sidecar, DesktopUpdateEvidence.CertificateName);
+        var proof = Path.Join(sidecar, DesktopUpdateEvidence.ProofName);
+        File.WriteAllText(certificate, Certificate.Replace("café", "cafè", StringComparison.Ordinal));
+        await Assert.ThrowsExceptionAsync<IOException>(() => service.GetVerifiedDownloadAsync());
+        File.WriteAllText(certificate, Certificate);
+        File.Delete(proof);
+        var launched = false;
+        await Assert.ThrowsExceptionAsync<IOException>(() => service.LaunchVerifiedDownloadAsync(
+            offered, (_, _) => launched = true, CancellationToken.None));
+        Assert.IsFalse(launched);
+
+        await service.CheckAsync(true);
+        Assert.AreEqual("available", service.Status.Phase);
+        await service.DownloadAsync(StableTag);
+        Assert.AreEqual(installer, await service.GetVerifiedDownloadAsync());
+        Assert.AreEqual(1, downloads);
     }
 
     [TestMethod]
@@ -329,28 +412,55 @@ public class DesktopUpdateTests
         return new(_root, http, now, "x64");
     }
 
-    private static string Release(long sequence = 2, bool includeArm = true)
+    private DesktopUpdateService CreateStableService(
+        string arch, Func<HttpRequestMessage, HttpResponseMessage?> respond)
     {
-        var tag = $"preview-{sequence}-1";
-        var names = new List<string> { "desktop-update.json", "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-x64.exe.sha256" };
+        var store = new DesktopUpdateStore(_root);
+        store.Write(store.Read() with { Channel = "stable" });
+        var http = new DesktopUpdateHttp(new Handler(request =>
+        {
+            var response = respond(request);
+            if (response is not null) return response;
+            if (request.RequestUri!.Host == "api.github.com")
+            {
+                response = Json("[" + Release(stable: true) + "]");
+                response.Headers.ETag = new EntityTagHeaderValue("\"stable-fixture\"");
+                return response;
+            }
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Installer) };
+        }));
+        return new(_root, http, now: null, architecture: arch, readStableRelease: (_, _) =>
+        {
+            using var manifest = JsonDocument.Parse(Manifest(stable: true));
+            return Task.FromResult<VerifiedStableRelease?>(
+                new(manifest.RootElement.Clone(), new DesktopUpdateEvidence(Certificate, Proof)));
+        });
+    }
+
+    private static string Release(long sequence = 2, bool includeArm = true, bool stable = false)
+    {
+        var tag = stable ? StableTag : $"preview-{sequence}-1";
+        var names = new List<string> { "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-x64.exe.sha256" };
+        if (stable) names.AddRange([DesktopUpdateEvidence.CertificateName, DesktopUpdateEvidence.ProofName]);
+        else names.Add("desktop-update.json");
         if (includeArm) names.AddRange(new[] { "GoatCitadel-Setup-windows-arm64.exe", "GoatCitadel-Setup-windows-arm64.exe.sha256" });
         return JsonSerializer.Serialize(new
         {
-            tag_name = tag, draft = false, prerelease = true, published_at = "2026-09-19T00:00:00Z", body = "A bug fix.",
+            tag_name = tag, draft = false, prerelease = !stable, published_at = "2026-09-19T00:00:00Z", body = "A bug fix.",
             assets = names.Select(name => new { name, state = "uploaded", size = name.EndsWith(".exe", StringComparison.Ordinal) ? Installer.Length : 128,
                 browser_download_url = $"https://github.com/{DesktopUpdatePolicy.Repository}/releases/download/{tag}/{name}" }),
         });
     }
 
-    private static string Manifest(long sequence = 2)
+    private static string Manifest(long sequence = 2, bool stable = false)
     {
         var assets = new Dictionary<string, object>();
         foreach (var arch in new[] { "x64", "arm64" })
             assets["windows-" + arch] = new { name = $"GoatCitadel-Setup-windows-{arch}.exe", sizeBytes = Installer.Length,
                 sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant() };
         return JsonSerializer.Serialize(new { schemaVersion = 1, product = "GoatCitadel", repository = DesktopUpdatePolicy.Repository,
-            version = $"0.1.0-preview.{sequence}.1", sourceCommit = new string('b', 40), buildSequence = sequence,
-            tag = $"preview-{sequence}-1", channel = "preview", publisherSigned = false, assets });
+            version = stable ? "1.0.0" : $"0.1.0-preview.{sequence}.1", sourceCommit = new string('b', 40), buildSequence = sequence,
+            tag = stable ? StableTag : $"preview-{sequence}-1", channel = stable ? "stable" : "preview", publisherSigned = stable, assets });
     }
 
     private static HttpResponseMessage Json(string value) => new(HttpStatusCode.OK)

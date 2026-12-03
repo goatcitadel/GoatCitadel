@@ -10,12 +10,13 @@ public sealed class DesktopUpdateService : IDisposable
 {
     private readonly DesktopUpdateStore _store;
     private readonly DesktopUpdateHttp _http;
-    private readonly DesktopStableReleaseVerifier _stableVerifier;
+    private readonly Func<JsonElement, CancellationToken, Task<VerifiedStableRelease?>> _readStableRelease;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Func<DateTimeOffset> _now;
     private readonly string _arch;
     private readonly long _installedSequence;
     private DesktopUpdatePreferences _preferences;
+    private DesktopUpdateEvidence? _cachedStableEvidence;
     private bool _checkedThisProcess;
     public DesktopUpdateStatus Status { get; private set; }
     public event Action<DesktopUpdateStatus>? Changed;
@@ -23,10 +24,17 @@ public sealed class DesktopUpdateService : IDisposable
 
     public DesktopUpdateService(string installRoot, DesktopUpdateHttp? http = null,
         Func<DateTimeOffset>? now = null, string? architecture = null)
+        : this(installRoot, http, now, architecture, readStableRelease: null)
+    {
+    }
+
+    internal DesktopUpdateService(string installRoot, DesktopUpdateHttp? http,
+        Func<DateTimeOffset>? now, string? architecture,
+        Func<JsonElement, CancellationToken, Task<VerifiedStableRelease?>>? readStableRelease)
     {
         _store = new(installRoot);
         _http = http ?? new();
-        _stableVerifier = new(installRoot, _http);
+        _readStableRelease = readStableRelease ?? new DesktopStableReleaseVerifier(installRoot, _http).ReadVerifiedReleaseAsync;
         _now = now ?? (() => DateTimeOffset.UtcNow);
         _arch = architecture ?? (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         _preferences = _store.Read();
@@ -73,6 +81,7 @@ public sealed class DesktopUpdateService : IDisposable
         {
             _preferences = _preferences with { Channel = channel, Etag = null, CachedRelease = null };
             _store.Write(_preferences);
+            _cachedStableEvidence = null;
             _checkedThisProcess = false;
             SetStatus(Status with { Channel = channel, AvailableRelease = null, DownloadedPath = null,
                 DownloadedBytes = 0, Phase = "idle", NextCheckAt = null, Message = "Update channel changed." });
@@ -105,10 +114,12 @@ public sealed class DesktopUpdateService : IDisposable
         using var response = await _http.OpenAsync(DesktopUpdatePolicy.ReleasesUrl,
             _checkedThisProcess ? _preferences.Etag : null, token);
         DesktopUpdateRelease? candidate = null;
+        DesktopUpdateEvidence? candidateEvidence = null;
         IOException? lastVerificationError = null;
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
             candidate = _preferences.CachedRelease;
+            candidateEvidence = _cachedStableEvidence;
         }
         else
         {
@@ -125,13 +136,19 @@ public sealed class DesktopUpdateService : IDisposable
                 if (Status.Channel == "preview" && !tag.StartsWith("preview-", StringComparison.Ordinal)) continue;
                 if (++inspected > 8) break;
                 JsonElement? manifest;
+                DesktopUpdateEvidence? evidence = null;
                 if (Status.Channel == "stable")
                 {
                     // Releases arrive newest first, but a backported patch can sit above a higher version, so
                     // skip only the releases whose tag cannot beat the verified candidate instead of stopping.
                     if (candidate is not null && System.Version.TryParse(tag.TrimStart('v'), out var tagVersion)
                         && System.Version.TryParse(candidate.Version, out var bestVersion) && tagVersion <= bestVersion) continue;
-                    try { manifest = await _stableVerifier.ReadVerifiedManifestAsync(release, token); }
+                    try
+                    {
+                        var verified = await _readStableRelease(release, token);
+                        manifest = verified?.Manifest;
+                        evidence = verified?.Evidence;
+                    }
                     catch (IOException error) { lastVerificationError = error; continue; }
                 }
                 else
@@ -147,7 +164,10 @@ public sealed class DesktopUpdateService : IDisposable
                 if (manifest is null) continue;
                 var parsedCandidate = DesktopUpdatePolicy.ReadRelease(release, manifest.Value, Status.Channel, _arch);
                 if (parsedCandidate is not null && DesktopUpdatePolicy.IsPreferred(parsedCandidate, candidate))
+                {
                     candidate = parsedCandidate;
+                    candidateEvidence = evidence;
+                }
             }
         }
         if (candidate is not null && candidate.Channel == "preview"
@@ -160,21 +180,29 @@ public sealed class DesktopUpdateService : IDisposable
         string? downloaded = null;
         if (available is not null)
         {
+            var evidence = GetEvidence(available, candidateEvidence);
             var file = Path.Join(_store.DirectoryPath, available.Installer.Sha256, available.Installer.Name);
             if (File.Exists(file))
             {
-                try { await VerifyFileAsync(file, available.Installer, token); downloaded = file; }
+                try
+                {
+                    await VerifyFileAsync(file, available.Installer, token);
+                    if (evidence is not null) await evidence.VerifyAsync(file, token);
+                    downloaded = file;
+                }
                 catch (IOException) { DesktopUpdateStore.AssertRegularPath(file); }
             }
         }
-        _preferences = _preferences with
+        var preferences = _preferences with
         {
             LastSuccessfulCheck = _now(), NextCheckAt = _now().AddMinutes(30),
             Etag = response.Headers.ETag?.ToString() ?? _preferences.Etag, CachedRelease = candidate,
             HighestPreviewSequence = Math.Max(_preferences.HighestPreviewSequence,
                 candidate?.Channel == "preview" ? candidate.BuildSequence : 0),
         };
-        _store.Write(_preferences);
+        _store.Write(preferences);
+        _preferences = preferences;
+        _cachedStableEvidence = candidateEvidence;
         _checkedThisProcess = true;
         SetStatus(Status with
         {
@@ -204,6 +232,7 @@ public sealed class DesktopUpdateService : IDisposable
             deadline.CancelAfter(TimeSpan.FromMinutes(15));
             var candidate = Status.AvailableRelease ?? throw new IOException("Check for updates first.");
             if (candidate.Tag != expectedTag) throw new IOException("The update offer changed. Review the available version.");
+            var evidence = GetEvidence(candidate, _cachedStableEvidence);
             // The request is bound to the displayed immutable release, never a renderer-supplied URL or path.
             var asset = candidate.Installer;
             if (!DesktopUpdatePolicy.IsAssetUrl(asset.Url, candidate.Tag, asset.Name)
@@ -256,6 +285,11 @@ public sealed class DesktopUpdateService : IDisposable
                 File.Move(partial, destination, true);
                 partial = null;
             }
+            if (evidence is not null)
+            {
+                await evidence.StageAsync(destination, deadline.Token);
+                await evidence.VerifyAsync(destination, deadline.Token);
+            }
             SetStatus(Status with { Phase = "downloaded", DownloadedBytes = asset.SizeBytes, DownloadedPath = destination,
                 Message = ReadyToInstallMessage(candidate) });
         }
@@ -272,11 +306,15 @@ public sealed class DesktopUpdateService : IDisposable
             : "Checksum verified. ")
         + "Save your work before updating. GoatCitadel and its local runtime will stop, then the app will reopen.";
 
-    public Task<string> GetVerifiedDownloadAsync(CancellationToken token = default) =>
-        UseVerifiedDownloadAsync(null, null, token);
+    public async Task<string> GetVerifiedDownloadAsync(CancellationToken token = default)
+    {
+        await _gate.WaitAsync(token);
+        try { return await UseVerifiedDownloadAsync(null, null, token); }
+        finally { _gate.Release(); }
+    }
 
-    public async Task LaunchVerifiedDownloadAsync(
-        DesktopUpdateRelease release, Action<string> launch, CancellationToken token)
+    internal async Task LaunchVerifiedDownloadAsync(
+        DesktopUpdateRelease release, Action<string, DesktopUpdateEvidence?> launch, CancellationToken token)
     {
         await _gate.WaitAsync(token);
         try
@@ -287,7 +325,7 @@ public sealed class DesktopUpdateService : IDisposable
     }
 
     private async Task<string> UseVerifiedDownloadAsync(
-        DesktopUpdateRelease? approvedRelease, Action<string>? launch, CancellationToken token)
+        DesktopUpdateRelease? approvedRelease, Action<string, DesktopUpdateEvidence?>? launch, CancellationToken token)
     {
         var candidate = Status.AvailableRelease ?? throw new IOException("No downloaded update.");
         if (approvedRelease is not null && (candidate != approvedRelease || Status.Phase != "downloaded"))
@@ -295,12 +333,19 @@ public sealed class DesktopUpdateService : IDisposable
         var file = Status.DownloadedPath ?? throw new IOException("Download the update first.");
         var expected = Path.Join(_store.DirectoryPath, candidate.Installer.Sha256, candidate.Installer.Name);
         if (!string.Equals(file, expected, StringComparison.OrdinalIgnoreCase)) throw new IOException("Invalid download path.");
+        var evidence = GetEvidence(candidate, _cachedStableEvidence);
         await using var stream = OpenInstallerForVerification(file);
         await VerifyInstallerBytesAsync(stream, candidate.Installer, token);
+        if (evidence is not null) await evidence.VerifyAsync(file, token);
         token.ThrowIfCancellationRequested();
-        launch?.Invoke(file);
+        launch?.Invoke(file, evidence);
         return file;
     }
+
+    private static DesktopUpdateEvidence? GetEvidence(DesktopUpdateRelease release, DesktopUpdateEvidence? evidence) =>
+        release.PublisherSigned
+            ? evidence ?? throw new IOException("Check for updates to verify the signed release evidence.")
+            : null;
 
     public static async Task VerifyFileAsync(string file, DesktopUpdateAsset asset, CancellationToken token)
     {
