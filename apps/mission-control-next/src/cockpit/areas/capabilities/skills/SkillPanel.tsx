@@ -21,10 +21,13 @@ import {
   skillCategoryLabel,
   SKILL_TONE_TEXT,
   skillReviewWarning,
+  type SkillStatePresentation,
 } from "./skill-view";
 import { useSkillSwitch } from "./use-skill-switch";
 
 const NOT_LISTED = <p className="text-sm text-fg-muted">This skill isn&apos;t in the list anymore.</p>;
+/** The states whose reason line gives way to the Gateway's own warning about the skill's files, when it has one. */
+const WARNED_STATES: ReadonlySet<SkillStatePresentation["kind"]> = new Set(["not_usable", "off", "left_out"]);
 
 /** The uses line, and when the skill was last used once the counts say so. */
 function UsesLine({ skillId }: { skillId: string }) {
@@ -55,8 +58,8 @@ function SkillDetails({
   const detail = useQuery(skillDetailQuery(activeWorkspaceId, item.skillId));
   const shown = recordView(detail).record;
   // Files that couldn't be read, or a built-in's that no longer match this release: the Gateway's own warning says why
-  // better than the review state the list gives.
-  const reason = (state.kind === "not_usable" ? skillReviewWarning(item.origin, shown) : undefined) ?? state.reason;
+  // better than the review state the list gives, whether the skill is also off or left out of this workspace.
+  const reason = (WARNED_STATES.has(state.kind) ? skillReviewWarning(item.origin, shown) : undefined) ?? state.reason;
   // Approve changed files asks for the files these details show, and only once the Gateway says they are the files an
   // approval would bind (`reactivatable`): the instructions on the panel are then theirs.
   const files: ShownSkillFiles = {
