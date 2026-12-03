@@ -1,0 +1,104 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { verifyMaterializedBackupAtPath } from "./gateway/backup-verify.js";
+import {
+  assertStablePublishedBackupDirectory,
+  fingerprintPublishedBackup,
+  materializeBackupArchive,
+} from "./backup-published-identity.js";
+
+/** An unchanged backup is fully re-verified at least this often, to catch bit-rot that leaves metadata unchanged. */
+export const BACKUP_TRUST_REVERIFY_MS = 60 * 60_000;
+
+/** Secret-free trust result for the newest published backup directory. */
+export interface LatestBackupTrustInspection {
+  observedAt: string;
+  backupId?: string;
+  createdAt?: string;
+  verified: boolean;
+  contractVerified: boolean;
+  issueCodes: string[];
+  /** Internal: true when this value came from the reader's cache instead of a fresh verification. */
+  cached?: boolean;
+}
+
+/** The newest published backup directory, with the identity fields `lstat` reports for it. */
+export interface PublishedBackupEntry {
+  name: string;
+  size: number;
+  dev: number;
+  ino: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  birthtimeMs: number;
+}
+
+/**
+ * Verifies the newest published backup once per backup. The single cache entry is keyed by a read-free
+ * stat fingerprint, concurrent callers share one inspection, rejections are never cached, and an unchanged
+ * backup is still fully re-verified every `BACKUP_TRUST_REVERIFY_MS`.
+ */
+export class LatestBackupTrustReader {
+  private cache?: { key: string; value: LatestBackupTrustInspection; verifiedAtMs: number };
+  private readonly inflight = new Map<string, Promise<LatestBackupTrustInspection>>();
+
+  public constructor(
+    private readonly now: () => number,
+    private readonly inspectDump: (dumpPath: string) => Promise<void>,
+  ) {}
+
+  public async read(backupDir: string, latest: PublishedBackupEntry): Promise<LatestBackupTrustInspection> {
+    const { name, size, dev, ino, mtimeMs, ctimeMs, birthtimeMs } = latest;
+    const key = JSON.stringify([
+      name,
+      [dev, ino, size, mtimeMs, ctimeMs, birthtimeMs],
+      await fingerprintPublishedBackup(path.join(backupDir, name)),
+    ]);
+    const hit = this.cache;
+    if (hit?.key === key && this.now() - hit.verifiedAtMs < BACKUP_TRUST_REVERIFY_MS) {
+      return { ...hit.value, cached: true };
+    }
+    let pending = this.inflight.get(key);
+    if (!pending) {
+      const verifiedAtMs = this.now();
+      pending = this.verify(backupDir, latest)
+        .then((value) => {
+          this.cache = { key, value, verifiedAtMs };
+          return value;
+        })
+        .finally(() => this.inflight.delete(key));
+      this.inflight.set(key, pending);
+    }
+    return { ...(await pending), cached: false };
+  }
+
+  private async verify(backupDir: string, latest: PublishedBackupEntry): Promise<LatestBackupTrustInspection> {
+    const observedAt = new Date(this.now()).toISOString();
+    const inspectionRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-trust-"));
+    try {
+      const publishedBackupPath = path.join(backupDir, latest.name);
+      const selectedIdentity = await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, latest);
+      const stagedBackupPath = path.join(inspectionRoot, "backup");
+      await materializeBackupArchive(publishedBackupPath, stagedBackupPath);
+      await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, selectedIdentity);
+      const verification = await verifyMaterializedBackupAtPath(
+        stagedBackupPath,
+        stagedBackupPath,
+        async (dumpPath) => {
+          if (dumpPath) await this.inspectDump(dumpPath);
+        },
+      );
+      return {
+        observedAt,
+        backupId: verification.backupId,
+        createdAt: verification.manifest?.createdAt,
+        verified: verification.verified,
+        contractVerified: verification.contractVerified,
+        issueCodes: verification.issues.slice(0, 20).map((issue) => issue.code.slice(0, 80)),
+      };
+    } finally {
+      await fs.rm(inspectionRoot, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}

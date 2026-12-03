@@ -32,8 +32,13 @@ import {
 } from "../unfinished-restore.js";
 import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
-import { assertBackupDestination, assertUnpublishedBackupDestination, publishRestoredFile } from "./backup-restore-destination.js";
-import { assertStablePublishedBackupDirectory, ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
+import {
+  assertBackupDestination,
+  assertUnpublishedBackupDestination,
+  publishRestoredFile,
+} from "./backup-restore-destination.js";
+import { ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
+import { LatestBackupTrustReader, type LatestBackupTrustInspection } from "./backup-trust-inspection.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
   postgresBackupAncillaryEnvironment,
@@ -67,17 +72,12 @@ const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
 export interface BackupRetentionDeps {
   readonly storage: Storage;
   readonly config: GatewayRuntimeConfig;
+  /** Clock seam for the backup trust cache; defaults to `Date.now`. */
+  readonly now?: () => number;
 }
 
-/** Secret-free trust result for the newest published backup directory. */
-export interface LatestBackupTrustInspection {
-  observedAt: string;
-  backupId?: string;
-  createdAt?: string;
-  verified: boolean;
-  contractVerified: boolean;
-  issueCodes: string[];
-}
+export { BACKUP_TRUST_REVERIFY_MS } from "./backup-trust-inspection.js";
+export type { LatestBackupTrustInspection } from "./backup-trust-inspection.js";
 
 /** Each hook receives the database files the restore replaces. */
 interface OfflineRestoreHooks {
@@ -336,10 +336,14 @@ export async function verifyBackupOffline(input: {
 export class BackupRetentionService {
   private readonly storage: Storage;
   private readonly config: GatewayRuntimeConfig;
+  private readonly trustReader: LatestBackupTrustReader;
 
   public constructor(deps: BackupRetentionDeps) {
     this.storage = deps.storage;
     this.config = deps.config;
+    this.trustReader = new LatestBackupTrustReader(deps.now ?? Date.now, (dumpPath) =>
+      inspectPostgresDump(deps.config, dumpPath),
+    );
   }
 
   private get gatewaySql() {
@@ -381,29 +385,7 @@ export class BackupRetentionService {
     if (!latest) {
       return undefined;
     }
-
-    const observedAt = new Date().toISOString();
-    const inspectionRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-trust-"));
-    try {
-      const publishedBackupPath = path.join(backupDir, latest.name);
-      const selectedIdentity = await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, latest);
-      const stagedBackupPath = path.join(inspectionRoot, "backup");
-      await materializeBackupArchive(publishedBackupPath, stagedBackupPath);
-      await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, selectedIdentity);
-      const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, stagedBackupPath, async (dumpPath) => {
-        if (dumpPath) await inspectPostgresDump(this.config, dumpPath);
-      });
-      return {
-        observedAt,
-        backupId: verification.backupId,
-        createdAt: verification.manifest?.createdAt,
-        verified: verification.verified,
-        contractVerified: verification.contractVerified,
-        issueCodes: verification.issues.slice(0, 20).map((issue) => issue.code.slice(0, 80)),
-      };
-    } finally {
-      await fs.rm(inspectionRoot, { recursive: true, force: true }).catch(() => undefined);
-    }
+    return latest && this.trustReader.read(backupDir, latest);
   }
 
   public async createBackup(input?: {
@@ -418,7 +400,8 @@ export class BackupRetentionService {
     const outputPath = input?.outputPath
       ? path.resolve(backupDir, input.outputPath)
       : path.join(backupDir, `${backupId}.backup`);
-    if (path.relative(backupDir, outputPath) === "") throw new Error("Backup output must name an archive within the backup directory.");
+    if (path.relative(backupDir, outputPath) === "")
+      throw new Error("Backup output must name an archive within the backup directory.");
     await assertUnpublishedBackupDestination(backupDir, outputPath);
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
@@ -446,7 +429,8 @@ export class BackupRetentionService {
       for (const includePath of includes) {
         const source = path.resolve(this.config.rootDir, includePath);
         const target = path.join(payloadDir, includePath);
-        const isLogDirectory = sqliteLogs && (includePath === sqliteLogs.transcripts || includePath === sqliteLogs.audit);
+        const isLogDirectory =
+          sqliteLogs && (includePath === sqliteLogs.transcripts || includePath === sqliteLogs.audit);
         const filter = buildBackupCopyFilter(includePath, source, driver === "sqlite" ? this.config.dbPath : undefined);
         await copyPathIfExists(source, target, filter, isLogDirectory);
       }
@@ -459,7 +443,12 @@ export class BackupRetentionService {
         gitRef: readGitRef(this.config.rootDir, ancillaryEnv),
         rootDir: this.config.rootDir,
         files,
-        contractCoverage: buildBackupManifestContractCoverage(files, databasePath, sqliteLogs, input?.recordEmptySqliteLogs),
+        contractCoverage: buildBackupManifestContractCoverage(
+          files,
+          databasePath,
+          sqliteLogs,
+          input?.recordEmptySqliteLogs,
+        ),
       };
       const manifestPath = path.join(tempDir, "manifest.json");
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -561,7 +550,9 @@ export class BackupRetentionService {
     }
 
     if (policy.auditDays !== undefined && gatewaySql.dialect === "postgres") {
-      const audit = this.storage.audit as { pruneOlderThan?: (cutoff: string, options: { dryRun: boolean }) => Promise<number> };
+      const audit = this.storage.audit as {
+        pruneOlderThan?: (cutoff: string, options: { dryRun: boolean }) => Promise<number>;
+      };
       if (typeof audit?.pruneOlderThan !== "function") throw new Error("PostgreSQL audit retention is unavailable.");
       const cutoff = new Date(Date.now() - policy.auditDays * 86_400_000).toISOString();
       removedAuditEvents = await audit.pruneOlderThan(cutoff, { dryRun });
@@ -838,7 +829,11 @@ async function pruneFilesOlderThan(
 
 type BackupCopyFilter = (sourcePath: string, destinationPath: string) => boolean;
 
-function buildBackupCopyFilter(includePath: string, sourceRoot: string, snapshotPath?: string): BackupCopyFilter | undefined {
+function buildBackupCopyFilter(
+  includePath: string,
+  sourceRoot: string,
+  snapshotPath?: string,
+): BackupCopyFilter | undefined {
   const isConfig = includePath.replaceAll("\\", "/") === "config";
   if (!isConfig && !snapshotPath) return undefined;
   const snapshotFamily = snapshotPath ? SQLITE_RESTORE_FAMILY_SUFFIXES.map((suffix) => snapshotPath + suffix) : [];
@@ -928,10 +923,13 @@ function buildBackupManifestContractCoverage(
   const auditPaths = paths.filter(
     sqliteLogs ? (item) => isLogInDirectory(item, sqliteLogs.audit) : isContractAuditPath,
   );
-  const emptySqliteLogDirectories = sqliteLogs && recordEmptySqliteLogs ? {
-    ...(transcriptPaths.length === 0 ? { transcripts: sqliteLogs.transcripts } : {}),
-    ...(auditPaths.length === 0 ? { audit: sqliteLogs.audit } : {}),
-  } : undefined;
+  const emptySqliteLogDirectories =
+    sqliteLogs && recordEmptySqliteLogs
+      ? {
+          ...(transcriptPaths.length === 0 ? { transcripts: sqliteLogs.transcripts } : {}),
+          ...(auditPaths.length === 0 ? { audit: sqliteLogs.audit } : {}),
+        }
+      : undefined;
   return {
     contractVersion: "1.0",
     minimumSet: {
@@ -950,8 +948,11 @@ function isLogInDirectory(filePath: string, directory: string): boolean {
   // Windows retains the spelling on disk even when a config references it with different casing.
   const components = filePath.split("/");
   const parents = directory.split("/").length;
-  return components.length > parents && isWindowsEquivalentBackupPath(components.slice(0, parents).join("/"), directory)
-    && filePath.toLowerCase().endsWith(".jsonl");
+  return (
+    components.length > parents &&
+    isWindowsEquivalentBackupPath(components.slice(0, parents).join("/"), directory) &&
+    filePath.toLowerCase().endsWith(".jsonl")
+  );
 }
 
 function formatBackupVerifyFailure(result: BackupVerifyResponse): string {

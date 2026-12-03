@@ -6,7 +6,12 @@ import { spawnSync } from "node:child_process";
 import { backup, DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findSqliteRestoreRecovery } from "../unfinished-restore.js";
-import { BackupRetentionService, restoreBackupOffline, verifyBackupOffline } from "./backup-retention-service.js";
+import {
+  BACKUP_TRUST_REVERIFY_MS,
+  BackupRetentionService,
+  restoreBackupOffline,
+  verifyBackupOffline,
+} from "./backup-retention-service.js";
 import type { GatewayRuntimeConfig } from "../config.js";
 
 const tempRoots: string[] = [];
@@ -250,7 +255,9 @@ describe("BackupRetentionService", () => {
       auditPaths: ["custom/audit/two.jsonl"],
     });
     expect(created.manifest.contractCoverage.emptySqliteLogDirectories).toBeUndefined();
-    await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({ contractVerified: true });
+    await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({
+      contractVerified: true,
+    });
   });
 
   it("skips config atomic-write staging paths before stat while preserving committed config", async () => {
@@ -383,6 +390,93 @@ describe("BackupRetentionService", () => {
     );
     expect(swapped).toBe(true);
     expect(leakedInspectionRoots).toEqual([]);
+  });
+
+  describe("latest backup trust cache", () => {
+    async function setup(clock: { now: number } = { now: 1_000_000 }) {
+      const rootDir = await createRuntimeFixture();
+      const backupDir = await makeTempDir("gc-backups-trust-cache-");
+      vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+      const storage = createStorageMock({ sqliteSourcePath: path.join(rootDir, "data", "index.db") });
+      const service = new BackupRetentionService({ storage, config: createConfig(rootDir), now: () => clock.now });
+      const created = await service.createBackup({ name: "first-backup" });
+      return { service, created, backupDir, clock, rootDir, storage };
+    }
+
+    it("verifies an unchanged backup once and reuses the verdict and its observation time", async () => {
+      const { service } = await setup();
+      const copy = vi.spyOn(fs, "cp");
+      const first = await service.inspectLatestBackupTrust();
+      const second = await service.inspectLatestBackupTrust();
+      expect(copy).toHaveBeenCalledTimes(1);
+      expect(first).toMatchObject({ verified: true, contractVerified: true });
+      expect(second).toMatchObject({ verified: true, contractVerified: true, observedAt: first?.observedAt });
+      expect(first?.cached).toBe(false);
+      expect(second?.cached).toBe(true);
+    });
+
+    it("shares one inspection between concurrent callers", async () => {
+      const { service } = await setup();
+      const copy = vi.spyOn(fs, "cp");
+      const results = await Promise.all([
+        service.inspectLatestBackupTrust(),
+        service.inspectLatestBackupTrust(),
+        service.inspectLatestBackupTrust(),
+      ]);
+      expect(copy).toHaveBeenCalledTimes(1);
+      expect(new Set(results.map((result) => result?.observedAt)).size).toBe(1);
+    });
+
+    it("re-verifies after an in-place payload change that follows a verified inspection", async () => {
+      const { service, created } = await setup();
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ verified: true });
+      const payload = path.join(created.outputPath, "payload", "data", "transcripts", "session.jsonl");
+      await fs.writeFile(payload, "tampered-in-place\n");
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({
+        verified: false,
+        issueCodes: expect.arrayContaining(["payload_sha256_mismatch"]),
+      });
+    });
+
+    it("inspects a newer published backup instead of the cached one", async () => {
+      const { service } = await setup();
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ backupId: "first-backup" });
+      await service.createBackup({ name: "second-backup" });
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ backupId: "second-backup" });
+    });
+
+    it("does not cache a rejected inspection", async () => {
+      const { service, created } = await setup();
+      const originalCp = fs.cp.bind(fs);
+      const swappedPath = `${created.outputPath}.swapped`;
+      let swapped = false;
+      const copy = vi.spyOn(fs, "cp").mockImplementation(async (source, destination, options) => {
+        if (!swapped && source === created.outputPath) {
+          swapped = true;
+          await fs.rename(created.outputPath, swappedPath);
+          await originalCp(swappedPath, created.outputPath, { recursive: true });
+        }
+        await originalCp(source, destination, options);
+      });
+      await expect(service.inspectLatestBackupTrust()).rejects.toThrow(/Published backup changed/);
+      copy.mockClear();
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ verified: true });
+      expect(copy).toHaveBeenCalledTimes(1);
+    });
+
+    it("re-verifies an unchanged backup once the re-verification interval has passed", async () => {
+      const { service, clock } = await setup();
+      const copy = vi.spyOn(fs, "cp");
+      const first = await service.inspectLatestBackupTrust();
+      clock.now += BACKUP_TRUST_REVERIFY_MS - 1;
+      await service.inspectLatestBackupTrust();
+      expect(copy).toHaveBeenCalledTimes(1);
+      clock.now += 1;
+      const third = await service.inspectLatestBackupTrust();
+      expect(copy).toHaveBeenCalledTimes(2);
+      expect(third?.cached).toBe(false);
+      expect(third?.observedAt).not.toBe(first?.observedAt);
+    });
   });
 
   it("runs the storage-owned online snapshot through semantic verification and restore without changing live DB/WAL bytes", async () => {
@@ -611,7 +705,10 @@ describe("BackupRetentionService", () => {
     const pruneOlderThan = vi.fn(async () => 3);
     const storage = createStorageMock({
       dialect: "postgres",
-      audit: new Proxy({}, { get: (_target, property) => property === "pruneOlderThan" ? pruneOlderThan : undefined }),
+      audit: new Proxy(
+        {},
+        { get: (_target, property) => (property === "pruneOlderThan" ? pruneOlderThan : undefined) },
+      ),
       systemSetting: { realtimeEventsDays: 2, backupsKeep: 5, auditDays: 1 },
     });
     const service = new BackupRetentionService({ storage, config: createConfig(rootDir) });
@@ -1250,38 +1347,43 @@ describe("BackupRetentionService", () => {
     await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("puts the old database back when flushing its folder is refused", async () => {
-    const backupDir = await makeTempDir("gc-backups-folder-sync-refused-");
-    const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
-    const restoreRoot = await makeTempDir("gc-restore-folder-sync-refused-");
-    const databasePath = path.join(restoreRoot, "data", "index.db");
-    await fs.mkdir(path.dirname(databasePath), { recursive: true });
-    await createCrashRetainedWal(databasePath, "older target");
-    const suffixes = ["", "-wal", "-shm"];
-    const original = await Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)));
-    const open = fs.open.bind(fs);
-    // A folder that takes new files but refuses to be opened for its flush.
-    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-      if (args[0] === path.dirname(databasePath) && args[1] === "r") {
-        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
-      }
-      return await open(...args);
-    });
-    const afterDatabasesPublished = vi.fn(async () => undefined);
-    await expect(
-      restoreBackupOffline({
-        rootDir: restoreRoot,
-        filePath: backupPath,
-        backupDir,
-        confirm: true,
-        afterDatabasesPublished,
-      }),
-    ).rejects.toThrow("EACCES: permission denied");
+  it.skipIf(process.platform === "win32")(
+    "puts the old database back when flushing its folder is refused",
+    async () => {
+      const backupDir = await makeTempDir("gc-backups-folder-sync-refused-");
+      const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
+      const restoreRoot = await makeTempDir("gc-restore-folder-sync-refused-");
+      const databasePath = path.join(restoreRoot, "data", "index.db");
+      await fs.mkdir(path.dirname(databasePath), { recursive: true });
+      await createCrashRetainedWal(databasePath, "older target");
+      const suffixes = ["", "-wal", "-shm"];
+      const original = await Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)));
+      const open = fs.open.bind(fs);
+      // A folder that takes new files but refuses to be opened for its flush.
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        if (args[0] === path.dirname(databasePath) && args[1] === "r") {
+          throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        }
+        return await open(...args);
+      });
+      const afterDatabasesPublished = vi.fn(async () => undefined);
+      await expect(
+        restoreBackupOffline({
+          rootDir: restoreRoot,
+          filePath: backupPath,
+          backupDir,
+          confirm: true,
+          afterDatabasesPublished,
+        }),
+      ).rejects.toThrow("EACCES: permission denied");
 
-    expect(afterDatabasesPublished).not.toHaveBeenCalled();
-    await expect(Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)))).resolves.toEqual(original);
-    await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
-  });
+      expect(afterDatabasesPublished).not.toHaveBeenCalled();
+      await expect(Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)))).resolves.toEqual(
+        original,
+      );
+      await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
+    },
+  );
 
   it("leaves no mark on the recovery folder when the marker fails and the rollback cannot finish", async () => {
     const backupDir = await makeTempDir("gc-backups-marker-and-rollback-fail-");
