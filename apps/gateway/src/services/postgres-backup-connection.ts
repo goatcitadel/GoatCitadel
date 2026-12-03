@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type StdioOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -169,26 +169,23 @@ const DOCKER_PASSFILE_SCRIPT = [
   'pg_dump --format=custom --no-password --dbname "$1&passfile=$passfile"',
 ].join("\n");
 
-export function runBundledPostgresDump(
+export async function runBundledPostgresDump(
   containerName: string,
   dumpFd: number,
   connection: PostgresBackupConnection,
   env: NodeJS.ProcessEnv,
-): void {
+): Promise<void> {
   const uri = connection.uri.replace(/@127\.0\.0\.1:\d+\//u, "@127.0.0.1:5432/");
   const record = connection.password ? passfileRecord(connection.password) : undefined;
   try {
-    execFileSync(
+    await runPostgresChild(
       "docker",
       record
         ? ["exec", "-i", containerName, "sh", "-c", DOCKER_PASSFILE_SCRIPT, "goatcitadel-pgdump", uri]
         : ["exec", containerName, "pg_dump", "--format=custom", "--dbname", uri],
-      {
-        stdio: [record ? "pipe" : "ignore", dumpFd, "pipe"],
-        windowsHide: true,
-        env,
-        ...(record ? { input: record } : {}),
-      },
+      [record ? "pipe" : "ignore", dumpFd, "ignore"],
+      env,
+      record,
     );
   } finally {
     record?.fill(0);
@@ -201,22 +198,21 @@ export async function runNativePostgresDump(
   connection: PostgresBackupConnection,
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const dump = (uri: string) => {
+  const dump = async (uri: string) => {
     try {
-      execFileSync(command, [
-        "--format=custom", "--file", dumpPath, ...(connection.password ? ["--no-password"] : []), uri,
-      ], {
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
+      await runPostgresChild(
+        command,
+        ["--format=custom", "--file", dumpPath, ...(connection.password ? ["--no-password"] : []), uri],
+        ["ignore", "ignore", "ignore"],
         env,
-      });
+      );
     } catch {
       // Child diagnostics can echo connection parameters or credential bytes.
       throw new Error(DUMP_FAILURE);
     }
   };
   if (!connection.password) {
-    dump(connection.uri);
+    await dump(connection.uri);
     return;
   }
   const record = passfileRecord(connection.password);
@@ -238,18 +234,7 @@ export async function readPostgresDumpOffline(
       const args = "container" in input
         ? ["exec", "-i", input.container, "pg_restore", "--exit-on-error", "--file=-"]
         : ["--exit-on-error", "--file=-", input.filePath];
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(command, args, {
-          stdio: [archive?.fd ?? "ignore", "ignore", "ignore"],
-          windowsHide: true,
-          env: input.env,
-        });
-        child.once("error", reject);
-        child.once("close", (code) => {
-          if (code === 0) resolve();
-          else reject(new Error("pg_restore exited unsuccessfully."));
-        });
-      });
+      await runPostgresChild(command, args, [archive?.fd ?? "ignore", "ignore", "ignore"], input.env);
     } finally {
       await archive?.close();
     }
@@ -259,7 +244,29 @@ export async function readPostgresDumpOffline(
   }
 }
 
-async function withPrivatePassfile(record: Buffer, run: (file: string) => void): Promise<void> {
+function runPostgresChild(
+  command: string,
+  args: string[],
+  stdio: StdioOptions,
+  env: NodeJS.ProcessEnv,
+  input?: Buffer,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio, windowsHide: true, env });
+    let inputError: Error | undefined;
+    child.once("error", reject);
+    child.once("close", (code) => {
+      if (code === 0 && !inputError) resolve();
+      else reject(inputError ?? new Error("PostgreSQL backup tool exited unsuccessfully."));
+    });
+    if (input && child.stdin) {
+      child.stdin.on("error", (error) => { inputError = error; });
+      child.stdin.end(input);
+    }
+  });
+}
+
+async function withPrivatePassfile(record: Buffer, run: (file: string) => Promise<void>): Promise<void> {
   const windows = process.platform === "win32" ? createWindowsScratchSecurity() : undefined;
   const signal = AbortSignal.timeout(30_000);
   let scratch: string | undefined;
@@ -301,7 +308,7 @@ async function withPrivatePassfile(record: Buffer, run: (file: string) => void):
     throw new Error(PRIVATE_SCRATCH_FAILURE);
   }
   try {
-    run(file);
+    await run(file);
   } finally {
     await removePrivatePassfile(file, scratch);
   }

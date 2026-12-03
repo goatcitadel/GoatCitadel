@@ -20,7 +20,7 @@ afterEach(async () => {
 describe("verifyBackupAtPath", () => {
   it("uses the declared Postgres dump for database-backed transcript and audit coverage", async () => {
     const backupPath = await createDatabaseBackedCoverageFixture("postgres");
-    const result = await verifyBackupAtPath(backupPath);
+    const result = await verifyBackupAtPath(backupPath, async () => undefined);
 
     expect(result).toMatchObject({ verified: true, contractVerified: true, filesVerified: 2, issues: [] });
     expect(result.contractCoverage.reasons).toEqual([]);
@@ -161,20 +161,20 @@ describe("verifyBackupAtPath", () => {
     expect(result.contractCoverage.minimumSet.database.verified).toBe(false);
   });
 
-  it("keeps Postgres dump verification on the existing manifest checksum path", async () => {
+  it("requires semantic inspection even when Postgres dump checksums match", async () => {
     const backupPath = await createBackupFixture("postgres");
 
     const result = await verifyBackupAtPath(backupPath);
 
     expect(result).toMatchObject({
-      verified: true,
-      contractVerified: true,
+      verified: false,
+      contractVerified: false,
       filesVerified: 4,
-      issues: [],
+      issues: [{ code: "postgres_archive_unreadable" }],
     });
     expect(result.contractCoverage.minimumSet.database).toMatchObject({
       expectedPaths: ["database/postgres.dump"],
-      verified: true,
+      verified: false,
     });
   });
 
@@ -195,11 +195,20 @@ describe("verifyBackupAtPath", () => {
   it("returns canonical manifest paths when raw records use Windows separators", async () => {
     const backupPath = await createBackupFixture("postgres-backslash");
 
-    const result = await verifyBackupAtPath(backupPath);
+    const result = await verifyBackupAtPath(backupPath, async () => undefined);
 
     expect(result.verified).toBe(true);
     expect(result.manifest?.files[0]?.path).toBe("database/postgres.dump");
     expect(result.contractCoverage.minimumSet.database.expectedPaths).toEqual(["database/postgres.dump"]);
+  });
+
+  it("checks the integrity of an extensionless SQLite database declared in the contract", async () => {
+    const backupPath = await createBackupFixture("extensionless-corrupt");
+
+    const result = await verifyBackupAtPath(backupPath);
+
+    expect(result.verified).toBe(false);
+    expect(result.issues.some((issue) => issue.path === "data/runtime")).toBe(true);
   });
 });
 
@@ -211,6 +220,7 @@ async function createBackupFixture(
     | "legacy"
     | "contract-incomplete"
     | "corrupt-sqlite"
+    | "extensionless-corrupt"
     | "foreign-key-violation"
     | "postgres"
     | "legacy-case-corrupt"
@@ -224,7 +234,7 @@ async function createBackupFixture(
   await mkdir(path.join(backupPath, "payload", "config"), { recursive: true });
 
   const sqliteBytes =
-    mode === "corrupt-sqlite" || mode === "legacy-case-corrupt"
+    mode === "corrupt-sqlite" || mode === "legacy-case-corrupt" || mode === "extensionless-corrupt"
       ? Buffer.from("this is not a sqlite database\n", "utf8")
       : await createSqliteDatabaseBytes(root, mode === "foreign-key-violation");
   const databaseFile =
@@ -234,7 +244,7 @@ async function createBackupFixture(
           bytes: Buffer.from("opaque postgres custom dump bytes\n", "utf8"),
         }
       : {
-          path: mode === "legacy-case-corrupt" ? "Data/index.db" : "data/index.db",
+          path: mode === "legacy-case-corrupt" ? "Data/index.db" : mode === "extensionless-corrupt" ? "data/runtime" : "data/index.db",
           bytes: sqliteBytes,
         };
   const manifestDatabasePath = mode === "postgres-backslash" ? "database\\postgres.dump" : databaseFile.path;

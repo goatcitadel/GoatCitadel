@@ -107,6 +107,9 @@ function recordCommands(options: {
       options.onAncillary?.(command, args, opts);
       return "synthetic";
     }
+    throw new Error("Unexpected synthetic command");
+  });
+  const runBackupChild = (command: string, args: string[], opts: ChildOptions) => {
     if (command === "docker" && args[0] === "exec") {
       calls.push({ command, args, options: opts, ...(opts.input ? { record: Buffer.from(opts.input) } : {}) });
       const stdout = opts.stdio?.[1];
@@ -123,6 +126,20 @@ function recordCommands(options: {
       return "";
     }
     throw new Error("Unexpected synthetic command");
+  };
+  spawn.mockImplementation((command: string, args: string[], opts: ChildOptions) => {
+    const child = Object.assign(new EventEmitter(), { stdin: new EventEmitter() });
+    const finish = (input?: Buffer) => queueMicrotask(() => {
+      try {
+        runBackupChild(command, args, { ...opts, input });
+        child.emit("close", 0);
+      } catch {
+        child.emit("close", 1);
+      }
+    });
+    if (opts.stdio?.[0] === "pipe") Object.assign(child.stdin, { end: finish });
+    else finish();
+    return child;
   });
   return calls;
 }

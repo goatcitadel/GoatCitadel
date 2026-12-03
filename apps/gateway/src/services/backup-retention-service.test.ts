@@ -197,6 +197,32 @@ describe("BackupRetentionService", () => {
     await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({ verified: true });
   });
 
+  it("includes custom SQLite log paths in a regular backup's contract", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-custom-logs-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const config = createConfig(rootDir);
+    config.assistant.transcriptsDir = path.join(rootDir, "custom", "transcripts");
+    config.assistant.auditDir = "custom/audit";
+    await fs.mkdir(config.assistant.transcriptsDir, { recursive: true });
+    await fs.mkdir(path.join(rootDir, config.assistant.auditDir), { recursive: true });
+    await fs.writeFile(path.join(config.assistant.transcriptsDir, "one.jsonl"), "{}\n");
+    await fs.writeFile(path.join(rootDir, config.assistant.auditDir, "two.jsonl"), "{}\n");
+    const service = new BackupRetentionService({
+      storage: createStorageMock({ sqliteSourcePath: config.dbPath }),
+      config,
+    });
+
+    const created = await service.createBackup();
+
+    expect(created.manifest.contractCoverage.minimumSet).toMatchObject({
+      transcriptPaths: ["custom/transcripts/one.jsonl"],
+      auditPaths: ["custom/audit/two.jsonl"],
+    });
+    expect(created.manifest.contractCoverage.emptySqliteLogDirectories).toBeUndefined();
+    await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({ contractVerified: true });
+  });
+
   it("skips config atomic-write staging paths before stat while preserving committed config", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-config-atomic-race-");

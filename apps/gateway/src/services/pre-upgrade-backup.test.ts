@@ -925,12 +925,12 @@ describe("backupBeforeUpgrade", () => {
       filePath: expect.stringMatching(/[\\/]database[\\/]postgres\.dump$/u),
       command: expect.stringMatching(/pg_restore|fixture-pg-restore/u),
     }));
-    inspect.mockImplementationOnce(() => { throw new Error("truncated fixture"); });
+    inspect.mockRejectedValueOnce(new Error("truncated fixture"));
     await expect(backupBeforeUpgrade(config, { appDir: install.appDir })).rejects.toThrow("could not be verified");
     const dumpPath = path.join(outcome.backupPath, "payload", "database", "postgres.dump");
     await expect(fs.readFile(dumpPath)).resolves.toEqual(dumpBytes);
     if (process.platform !== "win32") expect((await fs.stat(dumpPath)).mode & 0o777).toBe(0o600);
-    await expect(verifyBackupOffline({ filePath: outcome.backupPath })).resolves.toMatchObject({
+    await expect(verifyBackupOffline({ filePath: outcome.backupPath, upgradeConfig: config })).resolves.toMatchObject({
       verified: true,
       contractVerified: true,
       manifest: { contractCoverage: { minimumSet: { databasePaths: ["database/postgres.dump"] } } },

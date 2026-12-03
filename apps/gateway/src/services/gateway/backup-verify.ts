@@ -159,10 +159,13 @@ export async function verifyMaterializedBackupAtPath(
     }
 
     verifySqlitePayloads(payloadDir, manifest, payloadVerifiedPaths, issues);
-    if (inspectPostgresDump && issues.length === 0) {
+    if (issues.length === 0) {
       try {
         const dumpPath = payloadVerifiedPaths.has(POSTGRES_DUMP_PATH) ? path.join(payloadDir, POSTGRES_DUMP_PATH) : undefined;
-        await inspectPostgresDump(dumpPath);
+        if (dumpPath && !inspectPostgresDump) {
+          throw new Error("PostgreSQL archive contents require verification through the configured Gateway.");
+        }
+        await inspectPostgresDump?.(dumpPath);
       } catch (error) {
         payloadVerifiedPaths.delete(POSTGRES_DUMP_PATH);
         issues.push({
@@ -208,7 +211,7 @@ function verifySqlitePayloads(
     }
   }
   for (const databasePath of manifest.contractCoverage?.minimumSet.databasePaths ?? []) {
-    if (isSqliteDatabasePath(databasePath)) {
+    if (!isWindowsEquivalentBackupPath(databasePath, POSTGRES_DUMP_PATH)) {
       sqlitePaths.add(databasePath);
     }
   }
@@ -266,10 +269,6 @@ function verifySqliteDatabaseAtPath(fullPath: string, relativePath: string, issu
   } finally {
     db?.close();
   }
-}
-
-function isSqliteDatabasePath(filePath: string): boolean {
-  return /(?:^|\/)[^/]+\.(?:db|sqlite|sqlite3)$/i.test(filePath);
 }
 
 function summarizeSqliteMessages(messages: string[]): string {
@@ -545,7 +544,7 @@ function buildBackupVerifyContractCoverage(
   const transcriptPaths = manifest.contractCoverage?.minimumSet.transcriptPaths ?? [];
   const auditPaths = manifest.contractCoverage?.minimumSet.auditPaths ?? [];
   const emptyLogs = manifest.contractCoverage?.emptySqliteLogDirectories;
-  const isSqlite = database.expectedPaths.some(isSqliteDatabasePath) && postgresDatabasePaths.length === 0;
+  const isSqlite = database.expectedPaths.length > 0 && postgresDatabasePaths.length === 0;
   const wasEmpty = (directory: string | undefined, expectedPaths: string[]): boolean => {
     if (!directory) return false;
     const prefix = `${toWindowsBackupPathKey(directory)}/`;

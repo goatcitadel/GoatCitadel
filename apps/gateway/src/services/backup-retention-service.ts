@@ -146,17 +146,14 @@ export async function restoreBackupOffline(
     const stagedBackupPath = path.join(restoreStageRoot, "backup");
     await materializeRestoreArchive(resolvedBackup.resolvedPath, stagedBackupPath);
     const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, resolvedBackup.resolvedPath);
-    if (!verification.verified || !verification.manifest) {
-      throw new Error(formatBackupVerifyFailure(verification));
-    }
-
-    const payloadDir = path.join(stagedBackupPath, "payload");
     const manifest = verification.manifest;
-    if (manifest.files.some((file) => isWindowsEquivalentBackupPath(file.path, POSTGRES_DUMP_PATH))) {
+    if (manifest?.files.some((file) => isWindowsEquivalentBackupPath(file.path, POSTGRES_DUMP_PATH))) {
       throw new Error(
         "Postgres backups must be restored with pg_restore; file-copy restore is only available for SQLite backups.",
       );
     }
+    if (!verification.verified || !manifest) throw new Error(formatBackupVerifyFailure(verification));
+    const payloadDir = path.join(stagedBackupPath, "payload");
 
     const topLevelNames = new Set(
       manifest.files.map((file) => file.path.replaceAll("\\", "/").split("/")[0]?.toLowerCase()),
@@ -401,7 +398,9 @@ export class BackupRetentionService {
         errorOnExist: true,
       });
       await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, selectedIdentity);
-      const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, stagedBackupPath);
+      const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, stagedBackupPath, async (dumpPath) => {
+        if (dumpPath) await inspectPostgresDump(this.config, dumpPath);
+      });
       return {
         observedAt,
         backupId: verification.backupId,
@@ -440,8 +439,7 @@ export class BackupRetentionService {
       await fs.mkdir(payloadDir, { mode: 0o700 });
 
       const { driver, postgres } = this.config.assistant.database;
-      const sqliteLogs =
-        driver === "sqlite" && input?.recordEmptySqliteLogs ? this.resolveSqliteLogDirectories() : undefined;
+      const sqliteLogs = driver === "sqlite" ? this.resolveSqliteLogDirectories() : undefined;
       const configuredNames = [postgres?.connectionStringEnv, postgres?.passwordEnv];
       const ancillaryEnv = postgresBackupAncillaryEnvironment(configuredNames);
       let databasePath: string;
@@ -451,7 +449,8 @@ export class BackupRetentionService {
       } else {
         databasePath = await this.snapshotSqliteDatabase(payloadDir);
       }
-      for (const includePath of this.buildBackupIncludePaths(sqliteLogs)) {
+      const includes = new Set(sqliteLogs ? [sqliteLogs.transcripts, sqliteLogs.audit, "config"] : ["config"]);
+      for (const includePath of includes) {
         const source = path.resolve(this.config.rootDir, includePath);
         const target = path.join(payloadDir, includePath);
         const isLogDirectory = sqliteLogs && (includePath === sqliteLogs.transcripts || includePath === sqliteLogs.audit);
@@ -467,7 +466,7 @@ export class BackupRetentionService {
         gitRef: readGitRef(this.config.rootDir, ancillaryEnv),
         rootDir: this.config.rootDir,
         files,
-        contractCoverage: buildBackupManifestContractCoverage(files, databasePath, sqliteLogs),
+        contractCoverage: buildBackupManifestContractCoverage(files, databasePath, sqliteLogs, input?.recordEmptySqliteLogs),
       };
       const manifestPath = path.join(tempDir, "manifest.json");
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -607,16 +606,6 @@ export class BackupRetentionService {
       transcripts: resolveDirectory(this.config.assistant.transcriptsDir),
       audit: resolveDirectory(this.config.assistant.auditDir),
     };
-  }
-
-  private buildBackupIncludePaths(sqliteLogs?: { transcripts: string; audit: string }): string[] {
-    const paths = new Set<string>();
-    if (this.config.assistant.database.driver === "sqlite") {
-      paths.add(sqliteLogs?.transcripts ?? this.config.assistant.transcriptsDir.replaceAll("\\", "/"));
-      paths.add(sqliteLogs?.audit ?? this.config.assistant.auditDir.replaceAll("\\", "/"));
-    }
-    paths.add("config");
-    return [...paths];
   }
 
   private async snapshotSqliteDatabase(payloadDir: string): Promise<string> {
@@ -929,6 +918,7 @@ function buildBackupManifestContractCoverage(
   files: BackupManifestFileRecord[],
   databasePath: string,
   sqliteLogs?: { transcripts: string; audit: string },
+  recordEmptySqliteLogs = false,
 ): BackupManifestContractCoverageRecord {
   const paths = files.map((file) => file.path).sort((left, right) => left.localeCompare(right));
   const transcriptPaths = paths.filter(
@@ -937,7 +927,7 @@ function buildBackupManifestContractCoverage(
   const auditPaths = paths.filter(
     sqliteLogs ? (item) => isLogInDirectory(item, sqliteLogs.audit) : isContractAuditPath,
   );
-  const emptySqliteLogDirectories = sqliteLogs ? {
+  const emptySqliteLogDirectories = sqliteLogs && recordEmptySqliteLogs ? {
     ...(transcriptPaths.length === 0 ? { transcripts: sqliteLogs.transcripts } : {}),
     ...(auditPaths.length === 0 ? { audit: sqliteLogs.audit } : {}),
   } : undefined;
@@ -1088,7 +1078,7 @@ async function tryDumpViaBundledDocker(
   let completed = false;
   try {
     try {
-      runBundledPostgresDump(containerName, output.fd, connection, env);
+      await runBundledPostgresDump(containerName, output.fd, connection, env);
       completed = true;
     } catch {
       // Retain the existing native fallback without forwarding child diagnostics.
