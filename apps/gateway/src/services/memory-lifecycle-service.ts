@@ -249,7 +249,14 @@ export interface MemoryLifecycleApplyResult {
   changedCount: number;
 }
 
+function isDeadMemoryLifecycleApproval(approval: ApprovalRequest): boolean {
+  if (approval.status === "rejected") return true;
+  return approval.status === "pending" && !!approval.expiresAt && Date.parse(approval.expiresAt) <= Date.now();
+}
+
 const MEMORY_LIFECYCLE_APPROVAL_TTL_MS = 15 * 60_000;
+/** Longest chain of successors that may replace denied or expired approvals for one request. */
+const MAX_MEMORY_APPROVAL_SUCCESSORS = 32;
 
 interface MemoryForgetSelectionRow {
   item_id: string;
@@ -704,6 +711,18 @@ export class MemoryLifecycleService {
     return { pendingApproval };
   }
 
+  private async findApprovalOrUndefined(
+    authority: { approvals: Pick<AsyncStorage["approvals"], "get"> },
+    approvalId: string,
+  ): Promise<ApprovalRequest | undefined> {
+    try {
+      return await authority.approvals.get(approvalId);
+    } catch (error) {
+      if (error instanceof NotFoundError) return undefined;
+      throw error;
+    }
+  }
+
   private async commitMemoryLifecycleApproval(input: {
     binding: MemoryLifecycleApprovalBindingV1;
     requesterId: string;
@@ -714,14 +733,32 @@ export class MemoryLifecycleService {
   }): Promise<MemoryLifecyclePendingApproval> {
     const authority = this.requireApprovalAuthority();
     const requesterId = requireCanonicalMemoryActorId(input.requesterId);
-    const approvalId = deriveMemoryLifecycleApprovalId(input.binding);
-    const payload = buildMemoryLifecycleApprovalPayload({
-      binding: input.binding,
-      requesterId,
-      mutation: input.mutation,
-    });
     const runTransaction = requireMemoryBatchTransaction(this.deps.admin.gatewaySql);
+    let binding = input.binding;
+    let approvalId = deriveMemoryLifecycleApprovalId(binding);
     const committed = await runTransaction(async () => {
+      // A denied or expired approval leaves the item unchanged, so the same
+      // request would derive the same dead id for good. Walk a deterministic
+      // successor chain to the first free or live approval; replays walk the
+      // same chain. Live (pending, approved, edited) approvals are never replaced.
+      binding = input.binding;
+      approvalId = deriveMemoryLifecycleApprovalId(binding);
+      for (let successors = 0; ; successors += 1) {
+        const existing = await this.findApprovalOrUndefined(authority, approvalId);
+        if (!existing || !isDeadMemoryLifecycleApproval(existing)) break;
+        if (successors >= MAX_MEMORY_APPROVAL_SUCCESSORS) {
+          throw new ConflictError({
+            message: "This memory change was requested too many times; change the item or try again later.",
+          });
+        }
+        binding = { ...input.binding, supersedesApprovalId: approvalId };
+        approvalId = deriveMemoryLifecycleApprovalId(binding);
+      }
+      const payload = buildMemoryLifecycleApprovalPayload({
+        binding,
+        requesterId,
+        mutation: input.mutation,
+      });
       const stored = await authority.approvals.createDeterministicDetachedWithTtlDuration(
         {
           approvalId,
@@ -752,7 +789,7 @@ export class MemoryLifecycleService {
         await authority.governanceJourneyEvents.create(
           buildMemoryLifecycleRequestJourneyEvent({
             approval: stored.approval,
-            binding: input.binding,
+            binding,
             requesterId,
             itemCount: input.itemIds.length,
           }),
@@ -770,7 +807,7 @@ export class MemoryLifecycleService {
           await authority.governanceJourneyEvents.create(
             buildMemoryLifecycleRequestJourneyEvent({
               approval: stored.approval,
-              binding: input.binding,
+              binding,
               requesterId,
               itemCount: input.itemIds.length,
             }),

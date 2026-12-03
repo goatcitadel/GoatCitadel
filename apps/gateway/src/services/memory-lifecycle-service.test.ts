@@ -2779,3 +2779,85 @@ describe("quality scan trusted actor provenance", () => {
     expect(await h.service.listMemoryQualityIssues({ workspaceId: h.workspaceId })).toEqual([]);
   });
 });
+
+describe("denied or expired memory approvals do not block a new request", () => {
+  const forget = (h: ReturnType<typeof createApprovalFirstMemoryHarness>, itemId: string) =>
+    h.service.requestMemoryForgetApproval({
+      itemIds: [itemId],
+      workspaceId: h.workspaceId,
+      requesterId: h.requesterId,
+    });
+  const rejectApproval = (h: ReturnType<typeof createApprovalFirstMemoryHarness>, approvalId: string) =>
+    h.storage.approvals.resolve(approvalId, { decision: "reject", resolvedBy: h.resolverId });
+
+  it("creates a new pending approval after the first forget was rejected", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-reject");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-1" });
+    const first = await forget(h, "succ-1");
+    const firstId = first.pendingApproval!.approvalId;
+    rejectApproval(h, firstId);
+    const second = await forget(h, "succ-1");
+    expect(second.pendingApproval!.approvalId).not.toBe(firstId);
+    expect(second.pendingApproval!.status).toBe("pending");
+    expect(h.storage.approvals.get(second.pendingApproval!.approvalId).status).toBe("pending");
+  });
+
+  it("creates a new pending approval after the first forget expired", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-expire");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-2" });
+    const first = await forget(h, "succ-2");
+    const firstId = first.pendingApproval!.approvalId;
+    h.storage.gatewaySql
+      .prepare("UPDATE approvals SET expires_at = @expiresAt WHERE approval_id = @approvalId")
+      .run({ expiresAt: "2020-01-01T00:00:00.000Z", approvalId: firstId });
+    const second = await forget(h, "succ-2");
+    expect(second.pendingApproval!.approvalId).not.toBe(firstId);
+    expect(second.pendingApproval!.status).toBe("pending");
+  });
+
+  it("keeps the same approval for a replay while the first is pending", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-pending");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-3" });
+    const first = await forget(h, "succ-3");
+    const second = await forget(h, "succ-3");
+    expect(second.pendingApproval!.approvalId).toBe(first.pendingApproval!.approvalId);
+    expect(countApprovalFirstRows(h, "approvals")).toBe(1);
+  });
+
+  it("walks the successor chain deterministically across repeated rejections", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-chain");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-4" });
+    const first = (await forget(h, "succ-4")).pendingApproval!.approvalId;
+    rejectApproval(h, first);
+    const second = (await forget(h, "succ-4")).pendingApproval!.approvalId;
+    rejectApproval(h, second);
+    const third = (await forget(h, "succ-4")).pendingApproval!.approvalId;
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect((await forget(h, "succ-4")).pendingApproval!.approvalId).toBe(third);
+    expect(countApprovalFirstRows(h, "approvals")).toBe(3);
+  });
+
+  it("applies the same rule to a patch request", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-patch");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-5" });
+    const first = await h.service.requestMemoryItemPatchApproval("succ-5", { title: "New" }, h.requesterId);
+    rejectApproval(h, first.pendingApproval.approvalId);
+    const second = await h.service.requestMemoryItemPatchApproval("succ-5", { title: "New" }, h.requesterId);
+    expect(second.pendingApproval.approvalId).not.toBe(first.pendingApproval.approvalId);
+    expect(second.pendingApproval.status).toBe("pending");
+  });
+
+  it("executes only the approved successor and still refuses the rejected original", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-exec");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-6" });
+    const first = (await forget(h, "succ-6")).pendingApproval!.approvalId;
+    rejectApproval(h, first);
+    const second = (await forget(h, "succ-6")).pendingApproval!.approvalId;
+    h.storage.approvals.resolve(second, { decision: "approve", resolvedBy: h.resolverId });
+    await h.service.executeApprovedMemoryLifecycleMutation({ workspaceId: h.workspaceId, approvalId: second });
+    expect(readApprovalFirstItem(h, "succ-6")).toMatchObject({ status: "forgotten" });
+    await expect(
+      h.service.executeApprovedMemoryLifecycleMutation({ workspaceId: h.workspaceId, approvalId: first }),
+    ).rejects.toThrow();
+  });
+});
