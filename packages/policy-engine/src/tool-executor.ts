@@ -1001,10 +1001,10 @@ function runShellExecToCompletion(
       }
       graceTimer = setTimeout(() => {
         graceTimer = undefined;
-        if (exited === undefined && child.exitCode === null && child.signalCode === null) {
+        if (!forceKilled && exited === undefined && child.exitCode === null && child.signalCode === null) {
           // The command is still alive (it ignored SIGTERM): force-kill it before reporting the
           // tree killed, so nothing keeps running after the call settles. Its exit settles us;
-          // one more grace bounds the wait should the exit never be reported.
+          // one more grace bounds the wait should the exit never be reported (the kill is tried once).
           forceKilled = true;
           forceTerminateShellProcessTree(child, "shell.exec force kill", posixProcessGroup, {
             command: executable.file,
