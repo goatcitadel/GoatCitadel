@@ -67,7 +67,7 @@ export function useDesktopUpdates(): DesktopUpdateStatus | null {
 
 export function requestDesktopUpdate(
   action: DesktopUpdateRequest["action"],
-  options: Pick<DesktopUpdateRequest, "channel" | "releaseTag"> = {},
+  options: Pick<DesktopUpdateRequest, "channel" | "releaseTag" | "rollback"> = {},
 ): Promise<void> {
   connect();
   const host = connected;

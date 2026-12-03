@@ -17,11 +17,32 @@ export interface DesktopUpdateRelease {
   installer: DesktopUpdateAsset;
   publisherSigned: boolean;
 }
+export interface DesktopRollbackRequest {
+  targetBuild: string;
+  installerSha256: string;
+  backupName: string;
+}
+
+export type DesktopRollbackOption = {
+  targetBuild: string;
+  version: string;
+  installedAt: string;
+} & (
+  | {
+      state: "ready";
+      restorePointAt: string;
+      recoveryBackupName: string;
+      request: DesktopRollbackRequest;
+    }
+  | { state: "blocked"; reason: string }
+);
+
 export interface DesktopUpdateStatus {
   channel: DesktopUpdateChannel;
   phase: "idle" | "checking" | "available" | "downloading" | "downloaded" | "error";
   installedVersion: string;
   installedCommit: string | null;
+  rollbackOptions?: DesktopRollbackOption[];
   availableRelease: DesktopUpdateRelease | null;
   lastSuccessfulCheck: string | null;
   nextCheckAt: string | null;
@@ -38,13 +59,15 @@ export type DesktopUpdateAction =
   | "reveal"
   | "notes"
   | "snooze"
-  | "channel";
+  | "channel"
+  | "rollback";
 export interface DesktopUpdateRequest {
   type: "goatcitadel.updates.request";
   requestId: string;
   action: DesktopUpdateAction;
   channel?: DesktopUpdateChannel;
   releaseTag?: string;
+  rollback?: DesktopRollbackRequest;
 }
 export interface DesktopUpdateResponse {
   type: "goatcitadel.updates.status";

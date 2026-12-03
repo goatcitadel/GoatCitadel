@@ -47,7 +47,14 @@ interface UpgradeBackupRecord {
    * Newest first. A superseded backup was taken before an offline restore replaced the data, so it
    * is never reused; it is still kept and pruned like the others.
    */
-  backups: { build: string; name: string; createdAtMs: number; dataGeneration?: string; superseded?: boolean }[];
+  backups: {
+    build: string;
+    fromBuild?: string;
+    name: string;
+    createdAtMs: number;
+    dataGeneration?: string;
+    superseded?: boolean;
+  }[];
   /** The backup being written; a start cut off partway leaves its staging folder behind. */
   pending?: string;
 }
@@ -125,11 +132,13 @@ export async function backupBeforeUpgrade(
   const outgoingStillInstalled = Boolean(options.outgoingAppDir && outgoingBuild?.id !== build);
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
+  // The outgoing installer can be newer than the database after a failed start.
+  const fromBuild = !options.outgoingAppDir || outgoingBuild?.id === previousBuild ? previousBuild : undefined;
   if (!outgoingStillInstalled && previousBuild === build) return { status: "same_build", build };
   // A SQLite install with no database yet has nothing to lose. A Postgres database has no file to
   // look for, and dumping a new, empty one is cheap.
   if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
-    if (started || await exists(config.dbPath + "-wal") || await exists(config.dbPath + "-journal")) {
+    if (started || (await exists(config.dbPath + "-wal")) || (await exists(config.dbPath + "-journal"))) {
       throw new Error("The existing SQLite database is missing. Recover the database before retrying the upgrade.");
     }
     return { status: "fresh_install", build };
@@ -144,7 +153,10 @@ export async function backupBeforeUpgrade(
     ];
     for (const payloadDir of installerPayloadDirs) {
       const relative = path.relative(payloadDir, backupDir);
-      if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))) {
+      if (
+        relative === "" ||
+        (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
+      ) {
         throw new Error("The backup directory must be outside the installer staging and payload directories.");
       }
     }
@@ -153,10 +165,12 @@ export async function backupBeforeUpgrade(
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
-  const reusable = outgoingStillInstalled ? undefined : await findReusableBackup(config, record, backupDir, build, started);
+  const reusable = outgoingStillInstalled
+    ? undefined
+    : await findReusableBackup(config, record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started);
+    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started, fromBuild);
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -170,6 +184,7 @@ async function writeUpgradeBackup(
   packaged: PackagedBuild,
   options: PreUpgradeBackupOptions,
   started?: StartedBuild,
+  fromBuild?: string,
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
@@ -186,7 +201,7 @@ async function writeUpgradeBackup(
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
   await requireVerifiedUpgradeBackup(config, backupPath, backupDir, recordedName);
   const backups = [
-    { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
+    { build, fromBuild, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
   // Later attempts may already include writes from a failed migration. Keep the first recovery
@@ -410,6 +425,7 @@ async function readUpgradeBackupRecord(
     if (
       typeof entry?.build !== "string" ||
       !entry.build.trim() ||
+      (entry.fromBuild !== undefined && (typeof entry.fromBuild !== "string" || !entry.fromBuild.trim())) ||
       !isUpgradeBackupName(entry.name) ||
       !Number.isFinite(createdAtMs) ||
       (entry.dataGeneration !== undefined && (typeof entry.dataGeneration !== "string" || !entry.dataGeneration)) ||
@@ -422,6 +438,7 @@ async function readUpgradeBackupRecord(
     return [
       {
         build: entry.build,
+        ...(typeof entry.fromBuild === "string" ? { fromBuild: entry.fromBuild } : {}),
         name: entry.name,
         createdAtMs,
         ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
@@ -444,6 +461,7 @@ async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBacku
   const tempPath = `${recordPath}.tmp-${process.pid}`;
   const backups = record.backups.map((entry) => ({
     build: entry.build,
+    ...(entry.fromBuild ? { fromBuild: entry.fromBuild } : {}),
     name: entry.name,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.dataGeneration ? { dataGeneration: entry.dataGeneration } : {}),

@@ -8,6 +8,8 @@ import { Button } from "../../ui/Button";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 
+import { DesktopRollbackSettings } from "./DesktopRollbackSettings";
+
 export function DesktopUpdateSettings() {
   const status = useDesktopUpdates();
   const [review, setReview] = useState<string>();
@@ -125,6 +127,11 @@ export function DesktopUpdateSettings() {
               </Button>
             ) : null}
           </div>
+          <DesktopRollbackSettings
+            status={status}
+            disabled={actionBusy}
+            onRollback={(request) => void act("rollback", undefined, request)}
+          />
         </>
       )}
       <Dialog

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
 const payloadValidatorPath = path.join(scriptDir, "validate-windows-bundle.ps1");
+const retentionHelperPath = path.join(scriptDir, "lib", "windows-retain-installer.mjs");
 
 const supportedTargets = {
   "windows-x64": "x64compatible",
@@ -179,6 +180,7 @@ export function renderIss({
 #define MyAppURL "https://github.com/goatcitadel/GoatCitadel"
 #define MyBundleZip "${normalizeForInno(currentBundleZipPath)}"
 #define MyPayloadValidator "${normalizeForInno(currentPayloadValidatorPath)}"
+#define MyRetentionHelper "${normalizeForInno(retentionHelperPath)}"
 #define MyOutputDir "${normalizeForInno(currentOutDir)}"
 #define MyBundleTarget "${bundleTarget}"
 #define MyDesktopExe "app\\desktop\\GoatCitadel-Mission-Control-Windows.exe"
@@ -236,6 +238,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "S
 ; pass before validated extraction can start.
 Source: "{#MyBundleZip}"; DestDir: "{tmp}"; DestName: "bundle.zip"; Flags: dontcopy nocompression
 Source: "{#MyPayloadValidator}"; DestDir: "{tmp}"; DestName: "validate-windows-bundle.ps1"; Flags: dontcopy
+Source: "{#MyRetentionHelper}"; DestDir: "{tmp}"; DestName: "windows-retain-installer.mjs"; Flags: dontcopy
 ; Final release identity cannot be embedded in the signed installer without a
 ; digest cycle. Verified distribution ZIPs place this fixed, data-only
 ; pair beside the installer. PrepareToInstall copies only those exact files
@@ -1073,6 +1076,18 @@ begin
   end;
 end;
 
+procedure RetainInstalledGoatCitadelSetup();
+begin
+  ExtractTemporaryFile('windows-retain-installer.mjs');
+  RunPayloadOperation(
+    ExpandConstant('{app}\\app\\runtime\\node\\node.exe'),
+    AddQuotes(ExpandConstant('{tmp}\\windows-retain-installer.mjs')) + ' ' +
+      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')),
+    ExpandConstant('{app}'),
+    'Saving the committed installer for rollback'
+  );
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
@@ -1103,6 +1118,11 @@ begin
     InstallCommitted := True;
     StagedPayloadPrepared := False;
     CleanupCommittedInstallTransaction();
+    try
+      RetainInstalledGoatCitadelSetup();
+    except
+      Log('GoatCitadel: could not retain this installer for rollback: ' + GetExceptionMessage());
+    end;
     try
       RegisterGoatCitadelIdentity();
     except
