@@ -4,7 +4,7 @@ import { sanitizeForAudit, type AuditAppendOptions, type AuditStream } from "./a
 import { getRequestAttribution } from "./request-attribution.js";
 
 interface AuditPayloadRow {
-  payload?: string | Record<string, unknown>;
+  payload?: unknown;
 }
 
 interface RecentAuditRow extends AuditPayloadRow {
@@ -51,18 +51,18 @@ export class PostgresAuditLog {
       ON CONFLICT (stream_name, event_id) DO NOTHING
     `);
     this.listStmt = db.prepare(`
-      SELECT payload
+      SELECT payload::text
       FROM audit_events
       WHERE stream_name = ?
       ORDER BY event_sequence ASC, occurred_at ASC
     `);
     this.newestPageStmt = db.prepare(`
-      SELECT event_sequence::text, payload FROM audit_events
+      SELECT event_sequence::text, payload::text FROM audit_events
       WHERE stream_name = @streamName
       ORDER BY audit_events.event_sequence DESC LIMIT @limit
     `);
     this.previousPageStmt = db.prepare(`
-      SELECT event_sequence::text, payload FROM audit_events
+      SELECT event_sequence::text, payload::text FROM audit_events
       WHERE stream_name = @streamName AND event_sequence < @beforeSequence
       ORDER BY audit_events.event_sequence DESC LIMIT @limit
     `);
@@ -88,6 +88,9 @@ export class PostgresAuditLog {
       ...(options?.deliveryId ? { eventId: options.deliveryId, deliveryId: options.deliveryId } : {}),
     };
     const sanitizedRecord = sanitizeForAudit(baseRecord);
+    const eventId = assertPostgresAuditText(options?.deliveryId ?? String(payload.eventId ?? randomUUID()), "event ID");
+    const occurredAt = assertPostgresAuditText(baseRecord.timestamp, "timestamp");
+    const actorId = typeof baseRecord.actorId === "string" ? assertPostgresAuditText(baseRecord.actorId, "actor ID") : null;
     this.db.transaction("immediate", () => {
       // PostgreSQL BEGIN does not serialize MAX+1 allocation, including an empty stream.
       this.sequenceLockStmt.get({ streamName: stream });
@@ -96,10 +99,10 @@ export class PostgresAuditLog {
       const payloadJson = JSON.stringify(sanitizeJsonValueForJsonb(sanitizedRecord));
       this.insertStmt.run({
         streamName: stream,
-        eventId: options?.deliveryId ?? String(payload.eventId ?? randomUUID()),
+        eventId,
         eventSequence: nextSequence,
-        occurredAt: String(baseRecord.timestamp),
-        actorId: typeof baseRecord.actorId === "string" ? baseRecord.actorId : null,
+        occurredAt,
+        actorId,
         payload: payloadJson,
       });
     });
@@ -148,14 +151,19 @@ export class PostgresAuditLog {
 }
 
 function parseAuditPayload(row: AuditPayloadRow): Record<string, unknown>[] {
-  if (!row.payload) return [];
-  if (typeof row.payload !== "string") return [row.payload];
   try {
-    const parsed: unknown = JSON.parse(row.payload);
-    return parsed && typeof parsed === "object" ? [parsed as Record<string, unknown>] : [];
+    const parsed: unknown = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? [parsed as Record<string, unknown>] : [];
   } catch {
     return [];
   }
+}
+
+function assertPostgresAuditText(value: string, field: string): string {
+  if (sanitizeJsonbString(value) !== value) {
+    throw new Error(`Audit ${field} contains characters PostgreSQL cannot store.`);
+  }
+  return value;
 }
 
 function sanitizeJsonValueForJsonb(value: unknown): unknown {

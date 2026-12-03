@@ -72,11 +72,26 @@ test("PostgresAuditLog lists JSON strings, object payloads, and skips malformed 
     auditRow({ event_id: "event-json", event_sequence: 3, payload: '{"parsed":true}' }),
     auditRow({ event_id: "event-scalar", event_sequence: 4, payload: '"scalar"' }),
     auditRow({ event_id: "event-bad-json", event_sequence: 5, payload: "{not-json" }),
+    auditRow({ event_id: "event-array", event_sequence: 6, payload: [{ array: true }] }),
+    auditRow({ event_id: "event-array-json", event_sequence: 7, payload: "[{}]" }),
+    auditRow({ event_id: "event-number", event_sequence: 8, payload: 1 }),
+    auditRow({ event_id: "event-boolean", event_sequence: 9, payload: true }),
   );
 
   const listed = await log.list("tool_invocations");
 
   assert.deepEqual(listed, [{ direct: true }, { parsed: true }]);
+  assert.deepEqual(await log.listRecent("tool_invocations", 10), listed);
+});
+
+test("PostgresAuditLog rejects invalid text-column values before inserting", async () => {
+  const db = new InMemoryAuditDb();
+  const log = new PostgresAuditLog(db);
+
+  await assert.rejects(log.append("tool_invocations", { actorId: "bad\u0000actor" }), /Audit actor ID/);
+  await assert.rejects(log.append("tool_invocations", { eventId: "bad\ud800identifier" }), /Audit event ID/);
+  await assert.rejects(log.append("tool_invocations", { timestamp: "bad\u0000timestamp" }), /Audit timestamp/);
+  assert.deepEqual(db.rows, []);
 });
 
 test("PostgresAuditLog appends without actor attribution and sanitizes arrays", async () => {
