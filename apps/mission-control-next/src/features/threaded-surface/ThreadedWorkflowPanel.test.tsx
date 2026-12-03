@@ -260,8 +260,8 @@ describe("ThreadedWorkflowPanel", () => {
       scalability: [],
       harnesses: [
         {
-          harnessId: "codex",
-          label: "Codex CLI",
+          harnessId: "claude_code",
+          label: "Claude Code",
           status: "unavailable",
           callable: false,
           reasons: ["Executable was not found."],
@@ -602,7 +602,7 @@ describe("ThreadedWorkflowPanel", () => {
     });
 
     const rendered = JSON.stringify(renderer!.toJSON());
-    expect(rendered).toContain("Codex CLI");
+    expect(rendered).toContain("Claude Code");
     expect(rendered).toContain("Executable was not found.");
     expect(rendered).toContain("Broken provider");
     expect(rendered).toContain("quarantined");

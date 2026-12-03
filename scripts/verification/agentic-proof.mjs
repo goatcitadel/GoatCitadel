@@ -538,7 +538,7 @@ const CHECK_GROUPS = Object.freeze({
     ],
   },
   harnesses: {
-    title: "External harness availability boundary anchors",
+    title: "Supported harness availability and callable boundaries",
     checks: [
       fileContains("docs/COWORK_CODE_BOUNDARIES.md", [
         "External Harness Boundary",
@@ -577,7 +577,7 @@ const CHECK_GROUPS = Object.freeze({
         {
           timeoutMs: 120_000,
           expectedStdout: [
-            "emits registry-backed records for all external harnesses and the governed scripted runner",
+            "probes only Claude Code, OpenCode, and the governed scripted runner",
             "marks scripted runner not configured until policy-approved tool names are provided",
             "exposes only policy-approved tool names and keeps final output bounded",
           ],

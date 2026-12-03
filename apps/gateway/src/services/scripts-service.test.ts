@@ -1,9 +1,12 @@
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ScriptsService } from "./scripts-service.js";
 import type { AsyncStorage } from "@goatcitadel/storage";
 
 function fixture() {
-  const records = [{ id: "one", workspaceId: "a", title: "Script", kind: "code", sourceId: "immutable", runId: "run" }];
+  const records: Record<string, unknown>[] = [
+    { id: "one", workspaceId: "a", title: "Script", kind: "code", sourceId: "immutable", runId: "run" },
+  ];
   const values = new Map<string, { key: string; value: unknown; updatedAt: string }>();
   const audit = vi.fn();
   const storage = {
@@ -24,6 +27,22 @@ function fixture() {
   };
   return { service: new ScriptsService(storage as unknown as AsyncStorage, "C:\\fixture"), records, audit, storage };
 }
+describe("Scripts workspace paths", () => {
+  it("lists fs.write paths relative to the preview root and drops paths outside it", async () => {
+    const { service, records } = fixture();
+    const inside = path.resolve("C:\\fixture", "scripts", "inside.ts");
+    const outside = path.resolve("C:\\elsewhere", "outside.ts");
+    records.splice(
+      0,
+      records.length,
+      { id: "in", workspaceId: "a", title: "Inside", kind: "workspace", sourceId: "write-in", path: inside },
+      { id: "out", workspaceId: "a", title: "Outside", kind: "workspace", sourceId: "write-out", path: outside },
+    );
+    const items = (await service.list("a")).items;
+    expect(items.find((item) => item.id === "in")?.path).toBe(path.join("scripts", "inside.ts"));
+    expect(items.find((item) => item.id === "out")?.path).toBeUndefined();
+  });
+});
 describe("Scripts retention", () => {
   it("persists labels without expiration or evidence mutation and rejects stale writes", async () => {
     const { service, records, audit } = fixture();

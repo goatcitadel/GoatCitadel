@@ -23,6 +23,14 @@ describe("openclaw parity roadmap alignment", () => {
     }
   });
 
+  it.each(["GC-P0-07", "GC-P2-12"] as const)("marks %s in progress across the contract and status ledger", (epicId) => {
+    const parityStatus = readFileSync(parityStatusPath, "utf8");
+    const epic = OPENCLAW_PARITY_EPICS.find((entry) => entry.epicId === epicId);
+
+    expect(epic?.status).toBe("in_progress");
+    expect(parityStatus.split(/\r?\n/)).toContain(`| \`${epicId}\` | ${epic?.label} | in_progress |`);
+  });
+
   it("keeps every open epic present in the completion program", () => {
     const completionProgram = readFileSync(completionProgramPath, "utf8");
 
@@ -31,7 +39,7 @@ describe("openclaw parity roadmap alignment", () => {
     }
   });
 
-  it("keeps the full-program completion order aligned with the shared contract list", () => {
+  it("keeps the legacy packaging closeout order aligned with the shared contract list", () => {
     const completionProgram = readFileSync(completionProgramPath, "utf8");
     const section = completionProgram.split("## Completion Order")[1];
 

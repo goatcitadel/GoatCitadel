@@ -64,6 +64,7 @@ import { ShellOutputCapture, type CapturedShellOutput } from "./tool-executor/sh
 import {
   killBackgroundProcess,
   registerBackgroundProcess,
+  forceTerminateShellProcessTree,
   terminateShellProcessTree,
 } from "./tool-executor/background-processes.js";
 import { executeArtifactTool, isArtifactToolName } from "./tool-executor/artifact-executor.js";
@@ -105,7 +106,13 @@ const SHELL_EXEC_DEFAULT_TIMEOUT_MS = 20000;
 const SHELL_EXEC_MAX_BUFFER_BYTES = 1024 * 1024;
 const GIT_DIFF_SNIPPET_BYTES = 12_000;
 const GIT_DIFF_ERROR_BYTES = 4_000;
+// How long a command that exited or was killed may wait for its stdout/stderr to reach EOF
+// before the executor destroys the streams: a background descendant can hold them open.
+const SHELL_STDIO_CLOSE_GRACE_MS = 2_000;
+const SHELL_HELD_PIPES_NOTE =
+  "Output streams were still held by a background process after the command exited; stopped reading.";
 let shellExecTimeoutMs = SHELL_EXEC_DEFAULT_TIMEOUT_MS;
+let shellStdioCloseGraceMs = SHELL_STDIO_CLOSE_GRACE_MS;
 
 /**
  * Test-only override for the shell.exec hard-kill timeout. Production keeps the
@@ -114,6 +121,15 @@ let shellExecTimeoutMs = SHELL_EXEC_DEFAULT_TIMEOUT_MS;
  */
 export function setShellExecTimeoutMsForTesting(ms: number = SHELL_EXEC_DEFAULT_TIMEOUT_MS): void {
   shellExecTimeoutMs = Math.max(1, Math.floor(ms));
+}
+
+/**
+ * Test-only override for the grace the executor gives a command's output streams
+ * to close after the command exits or is killed. Pass no argument to restore the
+ * production value.
+ */
+export function setShellStdioCloseGraceMsForTesting(ms: number = SHELL_STDIO_CLOSE_GRACE_MS): void {
+  shellStdioCloseGraceMs = Math.max(1, Math.floor(ms));
 }
 
 const MAX_HTTP_REDIRECTS = 5;
@@ -969,10 +985,44 @@ function runShellExecToCompletion(
     let timedOut = false;
     let aborted = false;
 
+    let overflow: string | undefined;
+    let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+    let forceKilled = false;
+    // A background descendant can hold the output pipes after the command exited or
+    // was killed, so `close` never fires. Give the streams a short grace to reach EOF,
+    // then destroy them and settle with what `close` would have produced.
+    const armStdioGrace = (replace: boolean) => {
+      if (settled || (graceTimer && !replace)) {
+        return;
+      }
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+      }
+      graceTimer = setTimeout(() => {
+        graceTimer = undefined;
+        if (!forceKilled && exited === undefined && child.exitCode === null && child.signalCode === null) {
+          // The command is still alive (it ignored SIGTERM): force-kill it before reporting the
+          // tree killed, so nothing keeps running after the call settles. Its exit settles us;
+          // one more grace bounds the wait should the exit never be reported (the kill is tried once).
+          forceKilled = true;
+          forceTerminateShellProcessTree(child, "shell.exec force kill", posixProcessGroup, {
+            command: executable.file,
+            cwd,
+          });
+          armStdioGrace(true);
+          return;
+        }
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settleFromExit(exited?.code ?? null, exited?.signal ?? null, exited !== undefined);
+      }, shellStdioCloseGraceMs);
+      graceTimer.unref?.();
+    };
     const killTree = (label: string) => {
       terminateShellProcessTree(child, label, posixProcessGroup, { command: executable.file, cwd });
+      armStdioGrace(true);
     };
-    let overflow: string | undefined;
     const collect = (output: ShellOutputCapture, chunk: Buffer, stream: string) => {
       output.append(chunk);
       if (stopOnOverflow && !overflow && output.exceededLimit) {
@@ -1007,6 +1057,10 @@ function runShellExecToCompletion(
       }
       settled = true;
       clearTimeout(timer);
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
       signal?.removeEventListener("abort", onAbort);
       const capturedStderr = stderr.finish();
       if (extraStderr) {
@@ -1024,7 +1078,8 @@ function runShellExecToCompletion(
     child.once("error", (error) => {
       finish(-1, error instanceof Error ? error.message : String(error));
     });
-    child.once("close", (code, closeSignal) => {
+    // `heldPipes` marks an exit whose streams never closed: say so, since output may be incomplete.
+    const settleFromExit = (code: number | null, exitSignal: NodeJS.Signals | null, heldPipes: boolean) => {
       if (timedOut) {
         finish(-1, `shell.exec timed out after ${timeoutMs}ms; process tree killed.`);
         return;
@@ -1037,11 +1092,26 @@ function runShellExecToCompletion(
         finish(-1, overflow);
         return;
       }
+      const heldNote = heldPipes ? SHELL_HELD_PIPES_NOTE : undefined;
       if (typeof code === "number") {
-        finish(code);
+        finish(code, heldNote);
         return;
       }
-      finish(-1, closeSignal ? `Process terminated by signal ${closeSignal}.` : undefined);
+      const signalNote = exitSignal ? `Process terminated by signal ${exitSignal}.` : undefined;
+      finish(-1, [signalNote, heldNote].filter(Boolean).join("\n") || undefined);
+    };
+    child.once("exit", (code, exitSignal) => {
+      exited = { code, signal: exitSignal };
+      if (forceKilled) {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settleFromExit(code, exitSignal, false);
+        return;
+      }
+      armStdioGrace(false);
+    });
+    child.once("close", (code, closeSignal) => {
+      settleFromExit(code, closeSignal, false);
     });
   });
 }

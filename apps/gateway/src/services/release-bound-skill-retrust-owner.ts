@@ -1,8 +1,8 @@
 import { redactSecretText, type SkillLifecycleRecord, type LoadedSkill } from "@goatcitadel/contracts";
 import { BUNDLED_SKILL_LOCK_VERSION, type BundledSkillLockEntry } from "@goatcitadel/skills";
 import type { CapabilitySystemServiceOptions } from "./capability-system-service.js";
+import { EXACT_BYTE_REVIEW_TRUST_LABEL } from "./skill-source-lifecycle.js";
 type ReleaseRetrustHost = Pick<CapabilitySystemServiceOptions, "storage" | "publishRealtime">;
-const EXACT_BYTE_REVIEW_TRUST_LABEL = "Exact-byte review required";
 const SKILL_LIFECYCLE_RETRUST_AUDIT_VERSION = "goatcitadel.skill-lifecycle-retrust-audit.v1" as const;
 const BUNDLED_SKILL_RELEASE_LOCK_ACTOR_ID = "system:bundled-skill-release-lock" as const;
 /** Retains write-ahead audit, immediate-transaction CAS, and post-commit signal ownership. */

@@ -84,7 +84,7 @@ export const OPENCLAW_PARITY_EPICS: OpenclawParityEpicDefinition[] = [
   {
     epicId: "GC-P0-07",
     label: "Canvas / A2UI parity",
-    status: "complete",
+    status: "in_progress",
   },
   {
     epicId: "GC-P1-04",
@@ -114,7 +114,7 @@ export const OPENCLAW_PARITY_EPICS: OpenclawParityEpicDefinition[] = [
   {
     epicId: "GC-P2-12",
     label: "Voice Wake / Talk Mode parity",
-    status: "complete",
+    status: "in_progress",
   },
 ];
 
@@ -128,7 +128,6 @@ export const OPENCLAW_PARITY_OPEN_EPIC_IDS: OpenclawParityEpicId[] = OPENCLAW_PA
   (epic) => epic.status !== "complete",
 ).map((epic) => epic.epicId);
 
-// This is the full-program closeout order for finishing parity end to end.
-// It intentionally differs from the follow-on-only order, which applies only
-// when working the follow-on lanes before planned-channel completion.
+// The legacy closeout order retains packaging. Canvas and voice are tracked
+// through their own 1.0 parity workstreams.
 export const OPENCLAW_PARITY_COMPLETION_ORDER: OpenclawParityEpicId[] = ["GC-P1-09"];

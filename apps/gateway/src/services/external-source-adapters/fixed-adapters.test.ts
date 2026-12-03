@@ -185,8 +185,8 @@ describe("HX-407 fixed external source adapters", () => {
     expect(inspection).toMatchObject({
       producerVersion: SYNTHETIC_CLAUDE_PRODUCER_VERSION,
       messageCount: 2,
-      lineageNodeCount: 4,
-      lineageDepth: 4,
+      lineageNodeCount: 1,
+      lineageDepth: 1,
       disposition: "supported",
       reasonCodes: [],
     });
@@ -388,24 +388,30 @@ describe("HX-407 fixed external source adapters", () => {
     );
   });
 
-  it("quarantines lineage cycles, depth and node overflow, and marks duplicate IDs with different bytes conflicting", async () => {
-    const cycle = claudeSystemJsonl([
-      claudeSystemRecord("aaaaaaaa-aaaa-4aaa-8aaa-000000000001", "aaaaaaaa-aaaa-4aaa-8aaa-000000000002"),
-      claudeSystemRecord("aaaaaaaa-aaaa-4aaa-8aaa-000000000002", "aaaaaaaa-aaaa-4aaa-8aaa-000000000001"),
-    ]);
-    await expectDisposition(cycle, "quarantined", "lineage_cycle");
-
-    const depthRecords = Array.from({ length: EXTERNAL_SOURCE_LIMITS.lineageDepth + 1 }, (_, index) => {
-      const id = syntheticUuid(index + 1);
-      return claudeSystemRecord(id, index === 0 ? null : syntheticUuid(index));
-    });
-    await expectDisposition(claudeSystemJsonl(depthRecords), "quarantined", "lineage_depth_limit");
-
-    const nodeRecords = Array.from({ length: EXTERNAL_SOURCE_LIMITS.lineageNodes + 1 }, (_, index) =>
-      claudeSystemRecord(syntheticUuid(index + 1), null),
+  it("imports long linear Claude sessions and sessions resumed from another file with session-level lineage", async () => {
+    const linear = Array.from({ length: 300 }, (_, index) =>
+      claudeSystemRecord(syntheticUuid(index + 1), index === 0 ? null : syntheticUuid(index)),
     );
-    await expectDisposition(claudeSystemJsonl(nodeRecords), "quarantined", "lineage_node_limit");
+    const inspection = await claudeSessionExternalSourceAdapter.inspect({
+      file: readResult(CLAUDE_PATH, claudeSystemJsonl(linear)),
+      policy: acceptedPolicy(SYNTHETIC_CLAUDE_PRODUCER_VERSION),
+      signal: liveSignal(),
+    });
+    expect(inspection).toMatchObject({
+      disposition: "supported",
+      reasonCodes: [],
+      lineageNodeCount: 1,
+      lineageDepth: 1,
+    });
 
+    const resumed = claudeSystemJsonl([
+      claudeSystemRecord(syntheticUuid(1), syntheticUuid(900)),
+      claudeSystemRecord(syntheticUuid(2), syntheticUuid(1)),
+    ]);
+    await expectDisposition(resumed, "supported", undefined);
+  });
+
+  it("marks duplicate Claude record IDs with different bytes conflicting", async () => {
     const duplicateId = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
     const conflicting = claudeSystemJsonl([
       claudeSystemRecord(duplicateId, null, "first"),

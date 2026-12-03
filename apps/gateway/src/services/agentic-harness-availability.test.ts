@@ -1,85 +1,49 @@
-import { describe, expect, it } from "vitest";
-import {
-  AGENTIC_HARNESS_REGISTRY,
-  probeAgenticHarnessAvailability,
-  type AgenticHarnessId,
-} from "./agentic-harness-availability.js";
+import { describe, expect, it, vi } from "vitest";
+import { AGENTIC_HARNESS_REGISTRY, probeAgenticHarnessAvailability } from "./agentic-harness-availability.js";
 
 describe("probeAgenticHarnessAvailability", () => {
-  it("emits registry-backed records for all external harnesses and the governed scripted runner", () => {
-    expect(AGENTIC_HARNESS_REGISTRY.map((entry) => entry.harnessId)).toEqual([
-      "codex_cli",
-      "claude_code",
-      "opencode",
-      "gemini_cli",
-      "acp",
-      "scripted_runner",
-    ]);
+  it("probes only Claude Code, OpenCode, and the governed scripted runner", () => {
+    const supportedIds = ["claude_code", "opencode", "scripted_runner"];
+    const resolveExecutable = vi.fn((command: string) => `/usr/local/bin/${command}`);
 
     const records = probeAgenticHarnessAvailability({
-      env: {
-        OPENAI_API_KEY: "test-openai",
-        GEMINI_API_KEY: "test-gemini",
-        GOATCITADEL_ACP_ENDPOINT: "http://127.0.0.1:9000",
-      },
+      env: { ANTHROPIC_API_KEY: "test-anthropic", OPENCODE_AUTH_TOKEN: "test-opencode" },
       now: () => "2026-05-05T00:00:00.000Z",
-      resolveExecutable: (command) =>
-        ({
-          codex: "/usr/local/bin/codex",
-          claude: "/usr/local/bin/claude",
-          gemini: "/usr/local/bin/gemini",
-          acp: "/usr/local/bin/acp",
-        })[command],
-      permissions: {
-        codex_cli: true,
-        claude_code: true,
-        gemini_cli: false,
-        acp: true,
-        scripted_runner: true,
-      },
+      resolveExecutable,
+      permissions: { claude_code: true, scripted_runner: true },
       sandbox: { required: true, satisfied: true },
       sandboxByHarness: {
-        acp: {
+        opencode: {
           required: true,
           satisfied: false,
-          reason: "ACP adapter must run in a per-run sandbox before callable exposure.",
+          reason: "OpenCode requires a sandbox for this run.",
         },
       },
       policyApprovedToolNames: ["memory.read", "artifact.write"],
     });
 
-    expect(records).toHaveLength(6);
-    expect(statusByHarness(records)).toEqual({
-      codex_cli: "callable",
-      claude_code: "not_configured",
-      opencode: "unavailable",
-      gemini_cli: "blocked",
-      acp: "blocked",
-      scripted_runner: "callable",
-    });
-    expect(records.find((record) => record.harnessId === "codex_cli")).toMatchObject({
-      executablePath: "/usr/local/bin/codex",
-      callable: true,
-      reasons: [],
-      sandboxRequired: true,
-      sandboxSatisfied: true,
-    });
-    expect(records.find((record) => record.harnessId === "claude_code")?.reasons).toContain(
-      "config: Harness configuration is missing. Checked env keys: ANTHROPIC_API_KEY, CLAUDE_CONFIG_DIR.",
-    );
-    expect(records.find((record) => record.harnessId === "opencode")?.reasons).toEqual(
-      expect.arrayContaining([
-        "executable: Executable not found. Checked: opencode.",
-        "config: Harness configuration is missing. Checked env keys: OPENCODE_AUTH_TOKEN, OPENCODE_CONFIG_DIR.",
-        "permission: Harness is not policy-approved for callable execution.",
-      ]),
-    );
-    expect(records.find((record) => record.harnessId === "gemini_cli")?.reasons).toContain(
-      "permission: Harness is not policy-approved for callable execution.",
-    );
-    expect(records.find((record) => record.harnessId === "acp")?.reasons).toContain(
-      "sandbox: ACP adapter must run in a per-run sandbox before callable exposure.",
-    );
+    expect(AGENTIC_HARNESS_REGISTRY.map((entry) => entry.harnessId)).toEqual(supportedIds);
+    expect(records.map((record) => record.harnessId)).toEqual(supportedIds);
+    expect(resolveExecutable.mock.calls).toEqual([["claude"], ["opencode"]]);
+    expect(records).toMatchObject([
+      {
+        status: "callable",
+        executablePath: "/usr/local/bin/claude",
+        callable: true,
+        reasons: [],
+        sandboxRequired: true,
+        sandboxSatisfied: true,
+      },
+      {
+        status: "blocked",
+        callable: false,
+        reasons: [
+          "sandbox: OpenCode requires a sandbox for this run.",
+          "permission: Harness is not policy-approved for callable execution.",
+        ],
+      },
+      { status: "callable", callable: true },
+    ]);
   });
 
   it("marks scripted runner not configured until policy-approved tool names are provided", () => {
@@ -103,28 +67,19 @@ describe("probeAgenticHarnessAvailability", () => {
   });
 
   it("hides configured harness capability when the executable is missing", () => {
-    const codex = probeAgenticHarnessAvailability({
-      env: { OPENAI_API_KEY: "test-openai" },
+    const claude = probeAgenticHarnessAvailability({
+      env: { ANTHROPIC_API_KEY: "test-anthropic" },
       now: () => "2026-05-05T00:00:00.000Z",
       resolveExecutable: () => undefined,
-      permissions: { codex_cli: true },
+      permissions: { claude_code: true },
       sandbox: { required: true, satisfied: true },
-    }).find((record) => record.harnessId === "codex_cli");
+    }).find((record) => record.harnessId === "claude_code");
 
-    expect(codex).toMatchObject({
+    expect(claude).toMatchObject({
       status: "unavailable",
       callable: false,
       executablePath: undefined,
     });
-    expect(codex?.reasons).toContain("executable: Executable not found. Checked: codex.");
+    expect(claude?.reasons).toContain("executable: Executable not found. Checked: claude.");
   });
 });
-
-function statusByHarness(
-  records: Array<{ harnessId: AgenticHarnessId; status: string }>,
-): Record<AgenticHarnessId, string> {
-  return Object.fromEntries(records.map((record) => [record.harnessId, record.status])) as Record<
-    AgenticHarnessId,
-    string
-  >;
-}

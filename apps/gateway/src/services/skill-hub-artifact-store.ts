@@ -40,8 +40,11 @@ const ERROR_MESSAGES: Readonly<Record<SkillHubArtifactStoreErrorCode, string>> =
 });
 
 export class SkillHubArtifactStoreError extends Error {
-  public constructor(public readonly code: SkillHubArtifactStoreErrorCode) {
-    super(ERROR_MESSAGES[code]);
+  public constructor(
+    public readonly code: SkillHubArtifactStoreErrorCode,
+    options?: { cause?: unknown },
+  ) {
+    super(ERROR_MESSAGES[code], options);
     this.name = "SkillHubArtifactStoreError";
   }
 }
@@ -1210,8 +1213,8 @@ function compareText(left: string, right: string): number {
 
 function mapArtifactError(error: unknown): SkillHubArtifactStoreError {
   if (error instanceof SkillHubArtifactStoreError) return error;
-  if (isErrno(error, "ELOOP")) return new SkillHubArtifactStoreError("unsafe_path");
-  return new SkillHubArtifactStoreError("filesystem_error");
+  if (isErrno(error, "ELOOP")) return new SkillHubArtifactStoreError("unsafe_path", { cause: error });
+  return new SkillHubArtifactStoreError("filesystem_error", { cause: error });
 }
 
 function isUnsupportedSync(error: unknown): boolean {

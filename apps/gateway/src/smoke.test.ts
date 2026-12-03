@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { copyShippedConfig, parseSmokeArgs } from "./smoke.js";
 
 describe("gateway smoke profiles", () => {
@@ -23,6 +23,24 @@ describe("gateway smoke profiles", () => {
 });
 
 describe("gateway smoke config", () => {
+  it("imports the fixture helpers without loading the operator env file", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "gc-smoke-env-"));
+    try {
+      const envFile = path.join(root, "operator.env");
+      await writeFile(envFile, "GOATCITADEL_SMOKE_ENV_PROBE=operator-fixture\n");
+      vi.stubEnv("GOATCITADEL_LOCAL_ENV_FILE", envFile);
+      vi.stubEnv("GOATCITADEL_SMOKE_ENV_PROBE", undefined);
+      vi.resetModules();
+
+      await import("./smoke.js");
+
+      expect(process.env.GOATCITADEL_SMOKE_ENV_PROBE).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("copies only the shipped config files, never operator config", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "gc-smoke-config-"));
     try {

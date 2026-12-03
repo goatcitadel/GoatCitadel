@@ -428,6 +428,16 @@ export class OpenAICodexOAuthService {
     try {
       refreshed = await this.refreshCredential(credential);
     } catch (error) {
+      if (!isReauthRefreshError(error)) {
+        // Transient failure (network, timeout, 5xx, 429): the refresh token may
+        // still be valid, so leave the stored credential untouched.
+        throw new Error(
+          `OpenAI Codex OAuth token refresh failed (${describeTransientRefreshFailure(error)}). Try again shortly.`,
+          {
+            cause: error,
+          },
+        );
+      }
       if (this.isStillStoredCredential(credential, credentialAccount)) {
         this.saveCredential(
           {
@@ -650,7 +660,7 @@ export class OpenAICodexOAuthService {
     );
     const accessToken = trimNonEmptyString(body.access_token);
     if (!accessToken) {
-      throw new Error("OpenAI Codex token refresh did not return an access token.");
+      throw new InvalidRefreshResponseError("OpenAI Codex token refresh did not return an access token.");
     }
     return buildCredentialFromTokens({
       accessToken,
@@ -676,11 +686,51 @@ export class OpenAICodexOAuthService {
       label: "OpenAI Codex OAuth",
     });
     if (!response.ok) {
-      throw new Error(formatOpenAIAuthError(prefix, response, bodyText));
+      throw new OAuthTokenEndpointError(
+        formatOpenAIAuthError(prefix, response, bodyText),
+        response.status,
+        trimNonEmptyString(parseJsonObject(bodyText)?.error),
+      );
     }
     const body = parseJsonObject(bodyText);
     return (body ?? {}) as OAuthTokenPayload;
   }
+}
+
+const REAUTH_OAUTH_ERRORS = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
+
+class OAuthTokenEndpointError extends Error {
+  public constructor(
+    message: string,
+    public readonly status: number,
+    public readonly oauthError?: string,
+  ) {
+    super(message);
+    this.name = "OAuthTokenEndpointError";
+  }
+}
+
+class InvalidRefreshResponseError extends Error {}
+
+function isReauthRefreshError(error: unknown): boolean {
+  return (
+    error instanceof OAuthTokenEndpointError &&
+    error.oauthError !== undefined &&
+    REAUTH_OAUTH_ERRORS.has(error.oauthError)
+  );
+}
+
+function describeTransientRefreshFailure(error: unknown): string {
+  if (error instanceof OAuthTokenEndpointError) {
+    return `HTTP ${error.status}`;
+  }
+  if (error instanceof InvalidRefreshResponseError) {
+    return "invalid response";
+  }
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return "timeout";
+  }
+  return "network error";
 }
 
 function createPkcePair(): { verifier: string; challenge: string } {

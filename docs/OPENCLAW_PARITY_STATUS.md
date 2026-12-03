@@ -1,6 +1,6 @@
 # OpenClaw Parity Status
 
-Last updated: 2026-08-08
+Last updated: 2026-12-03
 
 This document preserves the contract-aligned status of the original GoatCitadel
 parity epic IDs. The aggregate execution order, including newer self-repair,
@@ -18,26 +18,25 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
 | `GC-P0-03` | Ship Tier-1 planned channels | complete |
 | `GC-P0-05` | Channel action API completeness | complete |
 | `GC-P0-06` | Browser control parity | complete |
-| `GC-P0-07` | Canvas / A2UI parity | complete |
+| `GC-P0-07` | Canvas / A2UI parity | in_progress |
 | `GC-P1-04` | Ship Tier-2 planned channels | complete |
 | `GC-P1-08` | Companion apps / nodes / device surfaces | complete |
 | `GC-P1-09` | Packaging and remote deployment parity | in_progress |
 | `GC-P1-10` | Long-tail parity register | complete |
 | `GC-P2-11` | Extension / plugin SDK breadth | complete |
-| `GC-P2-12` | Voice Wake / Talk Mode parity | complete |
+| `GC-P2-12` | Voice Wake / Talk Mode parity | in_progress |
 | `GC-P2-13` | Council / facilitated specialist synthesis (name TBD) | deferred |
 | `GC-P0-14` | Governed self-configuration and self-repair | partial |
 
 ## Current Focus
 
-- `GC-P1-09` remains the only open epic from the original completion program
-  and closes under master tranche `M9`.
+- `GC-P1-09` closes under master tranche `M9`.
 - `GC-P0-14` is partial rather than complete: the first credential repair path
   exists, but its owner contract still holds broader repair classes and real
   packaged/browser/live-provider proof. It closes under master tranche `M5`.
-- `GC-P0-06`, `GC-P0-07`, `GC-P1-08`, `GC-P1-10`, `GC-P2-11`, and
-  `GC-P2-12` remain visible only as completed references. `GC-P2-13` remains a
-  deferred product-design reminder.
+- Canvas (`GC-P0-07`) and voice (`GC-P2-12`) are being completed in the 1.0 parity program (F7, F6).
+- `GC-P0-06`, `GC-P1-08`, `GC-P1-10`, and `GC-P2-11` remain completed references.
+  `GC-P2-13` remains a deferred product-design reminder.
 - New implementation work updates the relevant owner contract and the master
   program rather than creating another competing parity ledger.
 

@@ -42,7 +42,11 @@ import type {
 } from "./skill-hub-operator-service.js";
 import type { SkillHubReviewResult, SkillHubSourceReviewInput } from "./skill-hub-review-service.js";
 import type { InstalledSkillSource, SkillSourceCatalog, SkillSourceReadOptions } from "./skill-import-service.js";
-import type { SkillStateMutationAuthorityInput, SkillStateMutationOutcome } from "./skill-state-service.js";
+import type {
+  SkillStateMutationAuthorityInput,
+  SkillStateMutationOutcome,
+  SkillStateMutationPendingOutcome,
+} from "./skill-state-service.js";
 
 const log = logger.child("capability-skills");
 
@@ -71,10 +75,27 @@ export interface CapabilitySkillsOwners {
     ): Promise<SkillStateMutationOutcome>;
   };
   /**
+   * The skill state owner's ask to approve a changed workspace or managed skill's files: a `skill.lifecycle` approval
+   * that binds the files it hashes now, or a 409 for any other skill and for files that aren't the tree the operator
+   * was shown. It changes nothing itself.
+   */
+  skillReactivation: {
+    requestSkillIntegrityReactivation(
+      skillId: string,
+      expectedTreeSha256: string,
+      authority: { requesterId: string },
+    ): Promise<SkillStateMutationPendingOutcome>;
+  };
+  /**
    * The install's loaded skills: the list the skill state owner looks a skill up in before it asks for a change, so
    * the switch can reach exactly these. A workspace's self-authored skills are not in it.
    */
   loadedSkills(): readonly Pick<SkillListItem, "skillId">[];
+  /**
+   * Reads the loaded skills again from their folders, as the loader's own reload does. The details of a skill whose
+   * changed files wait for approval refresh them first, because the loader keeps the instructions it last read.
+   */
+  reloadLoadedSkills(): Promise<unknown>;
   /**
    * The skills a workspace's turns may load: the list Chat, scheduled turns and remote workers read
    * (`WorkspaceTurnSkills`), which keeps the skills its choices name and its own approved self-authored skills. A listed
@@ -184,7 +205,9 @@ export interface CapabilitySkills {
 export function composeCapabilitySkills({
   chatTurnCapabilityProfiles,
   skills,
+  skillReactivation,
   loadedSkills,
+  reloadLoadedSkills,
   listWorkspaceTurnSkills,
   capabilities,
   approvals,
@@ -217,6 +240,9 @@ export function composeCapabilitySkills({
       findSkillHubSnapshot: (snapshotId) => skillHubSnapshots.find(snapshotId),
       listPluginSkills: async () => pluginsBySkillCheck(await pluginRecords.list()),
       listRemovedPluginSkills: async () => removedPluginSkills(await pluginRecords.listRemoved()),
+      reloadSkills: async () => {
+        await reloadLoadedSkills();
+      },
     },
     reportFailedRead,
   );
@@ -224,6 +250,8 @@ export function composeCapabilitySkills({
     {
       // The switch carries no note; the approval's own preview shows the state change.
       setSkillState: (skillId, state, authority) => skills.setSkillState(skillId, state, undefined, authority),
+      requestSkillIntegrityReactivation: (skillId, expectedTreeSha256, authority) =>
+        skillReactivation.requestSkillIntegrityReactivation(skillId, expectedTreeSha256, authority),
       resolveApproval: (approvalId, input) => approvals.resolveApproval(approvalId, input),
       readApproval: (approvalId) => approvals.getApproval(approvalId),
       appendApprovalAudit: (event, payload) => audit.append("approvals", { event, ...payload }),

@@ -3298,6 +3298,7 @@ export class GatewayService {
         recordAutonomousMutation: (input) => this.autonomyControlService.recordAutonomousMutation(input),
         recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
         publishRealtime: async (eventType, source, payload) => await this.publishRealtime(eventType, source, payload),
+        reloadSkills: () => this.skillsService.reload(),
       },
     );
     this.mcpServerStore = new McpServerStore({
@@ -4053,7 +4054,9 @@ export class GatewayService {
       ...composeCapabilitySkillsAndPlugins({
         chatTurnCapabilityProfiles: this.storage.chatTurnCapabilityProfiles,
         skills: this,
+        skillReactivation: this.skillStateService,
         loadedSkills: () => this.skillsService.list(),
+        reloadLoadedSkills: () => this.skillsService.reload(),
         listWorkspaceTurnSkills: (workspaceId) => this.workspaceTurnSkills.listSkills(workspaceId),
         capabilities: composed.capabilities,
         approvals: composed.approvals,

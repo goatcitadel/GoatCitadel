@@ -12,6 +12,7 @@ import {
   type CapabilitySkillActionOutcome,
   type CapabilitySkillInstall,
   type CapabilitySkillOperationRequest,
+  type CapabilitySkillReactivationRequest,
   type CapabilitySkillRemovalOutcome,
   type CapabilitySkillRemovalRead,
   type CapabilitySkillRemovalRequest,
@@ -42,7 +43,7 @@ import type {
   SkillHubOperatorPluginPass,
 } from "./skill-hub-operator-service.js";
 import type { SkillHubSourceReviewInput } from "./skill-hub-review-service.js";
-import type { SkillStateMutationOutcome } from "./skill-state-service.js";
+import type { SkillStateMutationOutcome, SkillStateMutationPendingOutcome } from "./skill-state-service.js";
 
 /**
  * Why the operator's own switch or install step applied without waiting for the operator's approval, written as the
@@ -99,6 +100,17 @@ export interface CapabilitySkillActionSources {
     state: SkillRuntimeState,
     authority: { expectedRevision: number; requesterId: string },
   ): Promise<SkillStateMutationOutcome>;
+  /**
+   * The skill state owner's ask to approve a changed skill's files. It creates the skill's `skill.lifecycle` approval
+   * (`skill_integrity_reactivate`) with the operator as requester, binding the files it hashes now, and refuses any
+   * skill that isn't a workspace or managed one whose files changed (a 409), and files that aren't the tree the
+   * operator was shown (`expectedTreeSha256`, a 409). Only that approval's effect applies it.
+   */
+  requestSkillIntegrityReactivation(
+    skillId: string,
+    expectedTreeSha256: string,
+    authority: { requesterId: string },
+  ): Promise<SkillStateMutationPendingOutcome>;
   /** The Inbox's own resolve, which records the decision and runs the approval's effect. */
   resolveApproval(approvalId: string, input: ApprovalResolveInput): Promise<unknown>;
   /**
@@ -283,12 +295,40 @@ export class CapabilitySkillActionsService {
     // The owner's approval ids follow from the request, so the same request can hand back the one it already approved.
     // That one is never resolved again, and no second skip is recorded.
     if (status === "approved") return { status: "approved", approvalId };
-    const reason = await this.skipReason(approvalId, input.state);
+    return await this.skipOrWait(approvalId, await this.skipReason(approvalId, input.state), input.actorId);
+  }
+
+  /**
+   * Asks to approve the files a changed workspace or managed skill has now, so the AI can use it again. It always asks
+   * the skill state owner, which creates the approval or refuses the skill; giving the AI a skill back never takes
+   * power away, so only the operator's setting skips it, and never on `remote_hardened`.
+   */
+  public async reactivate(
+    input: CapabilitySkillReactivationRequest & { actorId: string },
+  ): Promise<CapabilitySkillActionOutcome> {
+    const outcome = await this.sources.requestSkillIntegrityReactivation(input.skillId, input.expectedTreeSha256, {
+      requesterId: input.actorId,
+    });
+    const { approvalId, status } = outcome.pendingApproval;
+    // As for a switch: the same request can hand back the one it already approved, which is never resolved again.
+    if (status === "approved") return { status: "approved", approvalId };
+    return await this.skipOrWait(approvalId, await this.skipReason(approvalId), input.actorId);
+  }
+
+  /**
+   * Approves a skill approval at once, as the operator and with the skip's reason as its note, when a reason applies;
+   * otherwise it waits for the operator.
+   */
+  private async skipOrWait(
+    approvalId: string,
+    reason: OperatorSkillSkipReason | undefined,
+    actorId: string,
+  ): Promise<CapabilitySkillActionOutcome> {
     if (!reason) return { status: "waiting", approvalId };
     try {
       await this.sources.resolveApproval(approvalId, {
         decision: "approve",
-        resolvedBy: input.actorId,
+        resolvedBy: actorId,
         resolutionNote: OPERATOR_SKILL_SKIP_NOTES[reason],
       });
     } catch (error) {
@@ -298,7 +338,7 @@ export class CapabilitySkillActionsService {
       this.reportFailure?.("resolve", error);
       return { status: "waiting", approvalId };
     }
-    await this.recordSkip({ approvalId, kind: SKILL_LIFECYCLE_APPROVAL_KIND, reason, actorId: input.actorId });
+    await this.recordSkip({ approvalId, kind: SKILL_LIFECYCLE_APPROVAL_KIND, reason, actorId });
     return { status: "approved", approvalId };
   }
 
@@ -654,12 +694,15 @@ export class CapabilitySkillActionsService {
   /**
    * Why the skip applies, or undefined when the approval waits. `remote_hardened` always asks, and its setting is
    * never read (Ruling R3). Otherwise the setting covers every switch, and a switch that only takes power away applies
-   * even without it.
+   * even without it. Without a switch state (approving a changed skill's files) only the setting applies.
    */
-  private async skipReason(approvalId: string, state: SkillRuntimeState): Promise<OperatorSkillSkipReason | undefined> {
+  private async skipReason(
+    approvalId: string,
+    state?: SkillRuntimeState,
+  ): Promise<OperatorSkillSkipReason | undefined> {
     const deploymentProfile = this.sources.deploymentProfile();
     if (await allowsOperatorApprovalSkip(deploymentProfile, () => this.readSkipSetting())) return "setting";
-    if (deploymentProfile === "remote_hardened") return undefined;
+    if (deploymentProfile === "remote_hardened" || state === undefined) return undefined;
     return (await this.onlyTakesPowerAway(approvalId, state)) ? "tightening" : undefined;
   }
 

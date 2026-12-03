@@ -14,9 +14,11 @@ import {
   type BackgroundReviewService,
   type BackgroundReviewSkillSuggestion,
 } from "./background-review-service.js";
+import { isDurableWorkflowTimeout } from "./durable-control-error.js";
 
 type SourceInput = Omit<LearningReviewSource, "sourceHash">;
 type SourcePacket = { source: LearningReviewSource; userText: string; assistantText: string };
+type OperationSettlement = "settled" | "not_started" | "unknown" | "failed";
 export interface LearningReviewOutcome {
   disposition: "complete" | "deferred";
   reasonCode?: string;
@@ -66,7 +68,7 @@ export interface BackgroundLearningQueueDeps {
     skillProposalIds: string[];
   }): Promise<void>;
   /** Tests may supply an explicit accounting fixture; production reads its repository. */
-  readSettlement?(operationId: string): Promise<"settled" | "not_started" | "unknown">;
+  readSettlement?(operationId: string): Promise<OperationSettlement>;
   now?: () => number;
 }
 
@@ -164,6 +166,7 @@ export class BackgroundLearningQueueService {
         job.operation.result,
       );
       if (settlement === "unknown") return outcome(job, "deferred", "usage_reconciliation_required");
+      if (job.status === "cancelled") return outcome(job, "complete", job.reasonCode);
     }
     const readiness = await this.deps.readiness(job);
     if (readiness.source.state === "blocked") {
@@ -289,6 +292,8 @@ export class BackgroundLearningQueueService {
         if (sharedLocal) this.activeLocalReviews.add(controller);
         const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         let result: Record<string, unknown> | undefined;
+        let settlement: OperationSettlement | undefined;
+        let preempted: boolean | undefined;
         try {
           // Recheck source hashes immediately before dispatch. Extraction is
           // tool-free and happens outside every database transaction.
@@ -326,15 +331,30 @@ export class BackgroundLearningQueueService {
           if (!controller.signal.aborted) throw error;
         } finally {
           this.activeLocalReviews.delete(controller);
-          const settlement = await this.settlement(operation.operationId);
+          // Foreground priority, or the runtime stopping the worker, pausing or
+          // cancelling the run, is not a model failure and never counts toward
+          // the cap. A workflow timeout is the model not answering in time, so
+          // it counts. The queue's own preemption wins when both fired.
+          preempted =
+            controller.signal.aborted || (signal?.aborted === true && !isDurableWorkflowTimeout(signal.reason));
+          settlement = await this.settlement(operation.operationId);
           job = await this.deps.storage.backgroundLearningJobs.settleDispatch(
             job.jobId,
             claim,
             job.revision,
             settlement,
             result,
+            { preempted },
           );
         }
+        // Usage proved the call produced nothing: the next drain dispatches a
+        // new generation, or the job was cancelled after repeated failures.
+        if (settlement === "failed")
+          return outcome(
+            job,
+            job.status === "cancelled" ? "complete" : "deferred",
+            preempted ? "dispatch_preempted" : "learning_model_failed",
+          );
         if (job.operation?.status !== "settled")
           return outcome(
             job,

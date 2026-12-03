@@ -14,6 +14,9 @@ import type { DurableRunRepository } from "./durable-run-repo.js";
 import { CostLedgerRepository } from "./cost-ledger-repo.js";
 import { BackgroundLearningBudgetRepository, LearningBudgetDenied } from "./background-learning-budget-repo.js";
 
+/** A job stops retrying after this many consecutive model calls that produced nothing. */
+export const MAX_LEARNING_DISPATCH_FAILURES = 3;
+
 /** Existing transactional settings and durable-run authorities store data-only
  * job records. No model call, timer, grants or callback crosses this repository. */
 export class BackgroundLearningJobRepository {
@@ -216,18 +219,29 @@ export class BackgroundLearningJobRepository {
       throw error;
     }
   }
+  /** `preempted` marks a failed call that the queue itself aborted (foreground
+   * priority or worker shutdown): it is refunded and retried like any failed
+   * call, but it neither resets nor advances the consecutive-failure count. */
   public settleDispatch(
     jobId: string,
     claim: LearningReviewClaim,
     expectedRevision: number,
-    status: "settled" | "not_started" | "unknown",
+    status: "settled" | "not_started" | "unknown" | "failed",
     result?: Record<string, unknown>,
+    options: { preempted?: boolean } = {},
   ): LearningReviewJob {
     return this.update(jobId, claim, expectedRevision, (job) => {
       if (!job.operation || !["dispatching", "unknown"].includes(job.operation.status))
         throw new ConflictError({ message: "No matching learning dispatch to settle." });
+      // A failed call is retried or cancelled and its result dropped, so its
+      // usage must prove that nothing was produced.
+      if (status === "failed" && this.readOperationSettlement(job.operation.operationId) !== "failed")
+        throw new ConflictError({
+          message: "A learning dispatch cannot be retried without proof that it used nothing.",
+        });
       if (job.operation.budget && job.operation.budgetDay) {
         let actualCostUsd: number | undefined;
+        if (status === "failed") actualCostUsd = 0;
         if (status === "settled") {
           if (job.operation.budget.reservedCostUsd === 0) actualCostUsd = 0;
           else {
@@ -245,10 +259,25 @@ export class BackgroundLearningJobRepository {
           throw new ConflictError({
             message: "A dispatched learning request cannot be refunded without reconciliation.",
           });
-        this.budgets.settle(jobId, job.operation.operationId, job.operation.budgetDay, status, actualCostUsd);
+        this.budgets.settle(
+          jobId,
+          job.operation.operationId,
+          job.operation.budgetDay,
+          status === "failed" ? "settled" : status,
+          actualCostUsd,
+        );
       }
+      if (status === "failed") {
+        const { operation: _failed, ...retryable } = job;
+        if (options.preempted) return { ...retryable, status: "running" };
+        const dispatchFailures = (job.dispatchFailures ?? 0) + 1;
+        return dispatchFailures >= MAX_LEARNING_DISPATCH_FAILURES
+          ? { ...retryable, dispatchFailures, status: "cancelled", reasonCode: "learning_model_failed" }
+          : { ...retryable, dispatchFailures, status: "running" };
+      }
+      const { dispatchFailures: _cleared, ...succeeded } = job;
       return {
-        ...job,
+        ...(status === "settled" ? succeeded : job),
         status: status === "unknown" ? "awaiting_reconciliation" : "running",
         operation: {
           ...job.operation,
@@ -439,33 +468,21 @@ export class BackgroundLearningJobRepository {
       .get<{ run_id: string }>();
     return { active: Boolean(active), ...(recent ? { lastActivityAt: recent.updated_at } : {}) };
   }
-  public readOperationSettlement(operationId: string): "settled" | "not_started" | "unknown" {
+  /** Any unknown attempt keeps the operation unknown; otherwise one complete
+   * attempt settles it, and attempts that all provably used nothing failed. */
+  public readOperationSettlement(operationId: string): "settled" | "not_started" | "unknown" | "failed" {
     if (!operationId || operationId.length > 500) throw new ValidationError({ message: "Invalid learning operation." });
     const rows = this.db
       .prepare(
         `SELECT transport_status,dispatch_reconciliation,terminal_outcome,input_tokens,output_tokens,cost_usd FROM model_usage_events WHERE operation_id = ? ORDER BY started_at LIMIT 65`,
       )
-      .all<{
-        transport_status: string;
-        dispatch_reconciliation: string | null;
-        terminal_outcome: string;
-        input_tokens: number | null;
-        output_tokens: number | null;
-        cost_usd: number | null;
-      }>(operationId);
+      .all<DispatchedUsageRow & { dispatch_reconciliation: string | null }>(operationId);
     if (rows.length > 64) return "unknown";
     const dispatched = rows.filter((row) => row.dispatch_reconciliation !== "confirmed_not_dispatched");
     if (!dispatched.length) return "not_started";
-    return dispatched.every(
-      (row) =>
-        row.transport_status === "accepted" &&
-        row.terminal_outcome !== "in_flight" &&
-        row.input_tokens !== null &&
-        row.output_tokens !== null &&
-        row.cost_usd !== null,
-    )
-      ? "settled"
-      : "unknown";
+    const usage = dispatched.map(classifyDispatchedUsage);
+    if (usage.includes("unknown")) return "unknown";
+    return usage.includes("complete") ? "settled" : "failed";
   }
   public readEligibleSource(
     input: Omit<LearningReviewSource, "sourceHash">,
@@ -559,6 +576,26 @@ export class BackgroundLearningJobRepository {
     );
     return { source: { ...input, sourceHash }, userText: row.user_text, assistantText: row.assistant_text };
   }
+}
+interface DispatchedUsageRow {
+  transport_status: string;
+  terminal_outcome: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+}
+/** Zero-cost (local) providers record cost 0 on every terminal attempt, so a
+ * local provider error lands as failed_after_usage with no tokens. */
+function classifyDispatchedUsage(row: DispatchedUsageRow): "complete" | "no_usage" | "unknown" {
+  if (row.transport_status !== "accepted" || row.terminal_outcome === "in_flight") return "unknown";
+  if (row.input_tokens !== null && row.output_tokens !== null && row.cost_usd !== null) return "complete";
+  if (row.terminal_outcome === "failed_before_usage" && row.input_tokens === null && row.output_tokens === null)
+    return "no_usage";
+  return ["failed_before_usage", "failed_after_usage", "cancelled"].includes(row.terminal_outcome) &&
+    row.cost_usd !== null &&
+    Number(row.cost_usd) === 0
+    ? "no_usage"
+    : "unknown";
 }
 export function learningReviewStageKey(input: { stage: string; from: number; through: number }): string {
   return stageKey(input);

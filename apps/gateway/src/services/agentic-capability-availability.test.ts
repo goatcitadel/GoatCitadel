@@ -156,8 +156,8 @@ describe("buildAgenticRuntimeAvailability", () => {
       generatedAt: "2026-05-05T00:00:00.000Z",
       harnesses: [
         {
-          harnessId: "codex_cli",
-          label: "Codex CLI",
+          harnessId: "claude_code",
+          label: "Claude Code",
           status: "unavailable",
           callable: false,
           reasons: ["executable: missing"],
@@ -194,7 +194,7 @@ describe("buildAgenticRuntimeAvailability", () => {
     expect(response).not.toHaveProperty("plugins");
     expect(response.items.map((item) => [item.capabilityId, item.status, item.callable])).toEqual(
       expect.arrayContaining([
-        ["harness:codex_cli", "unavailable", false],
+        ["harness:claude_code", "unavailable", false],
         ["provider:openai", "not_configured", false],
         ["channel:telegram", "not_configured", false],
         ["scalability:openai_agents_sdk", "blocked", false],

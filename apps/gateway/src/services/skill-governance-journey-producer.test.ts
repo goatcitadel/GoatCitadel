@@ -6,6 +6,7 @@ import {
   buildCapabilityLifecycleApprovalPayload,
   buildSkillLifecycleApprovalBinding,
   buildSkillLifecycleApprovalPayload,
+  buildSkillLifecycleRequestSha256,
   CapabilityLifecycleApplyError,
   createSkillGovernedLifecycleRepository,
   deriveCapabilityLifecycleApprovalId,
@@ -16,6 +17,7 @@ import {
   parseSkillLifecycleApprovalBinding,
   parseSkillLifecycleRequestEnvelope,
   persistApprovedCapabilityCandidateEvidence,
+  persistApprovedSkillIntegrityReactivationEvidence,
   persistApprovedSkillStateEvidence,
   persistCapabilityProposalCreatedEvidence,
   persistCapabilitySystemRevokeEvidence,
@@ -205,6 +207,42 @@ describe("skill governance producer approval identity", () => {
     expect(() => supersedeSkillLifecycleApprovalBinding(binding, "")).toThrow(/superseded approval ID is invalid/);
   });
 
+  it("round-trips a changed skill's approval binding through its payload, parse and hash", () => {
+    const mutation = {
+      skillId: "workspace:meeting-notes",
+      manifestVersion: "goatcitadel.skill-tree.v1",
+      treeSha256: "e".repeat(64),
+      fileCount: 2,
+      totalBytes: 512,
+    };
+    const binding = buildSkillLifecycleApprovalBinding({
+      subjectKind: "skill",
+      subjectId: "workspace:meeting-notes",
+      action: "skill_integrity_reactivate",
+      mutation,
+      expectedState: { lifecycleState: "candidate", treeSha256: "e".repeat(64) },
+    });
+    const payload = buildSkillLifecycleApprovalPayload({ binding, requesterId: "operator-one", mutation });
+
+    const parsed = parseSkillLifecycleApprovalBinding(payload.skillLifecycle);
+    expect(parsed).toEqual(binding);
+    expect(deriveSkillLifecycleApprovalId(parsed!)).toBe(deriveSkillLifecycleApprovalId(binding));
+    expect(parseSkillLifecycleRequestEnvelope(payload)).toMatchObject({ requesterId: "operator-one", mutation });
+    expect(
+      buildSkillLifecycleRequestSha256({
+        subjectKind: parsed!.subjectKind,
+        subjectId: parsed!.subjectId,
+        action: parsed!.action,
+        mutation: parseSkillLifecycleRequestEnvelope(payload)!.mutation,
+      }),
+    ).toBe(binding.requestSha256);
+    // A different action over the same request and state is a different approval.
+    expect(deriveSkillLifecycleApprovalId(binding)).not.toBe(
+      deriveSkillLifecycleApprovalId({ ...binding, action: "skill_state_set" }),
+    );
+    expect(parseSkillLifecycleApprovalBinding({ ...binding, action: "skill_integrity_reset" })).toBeUndefined();
+  });
+
   it("fail-closed parses the capability binding", () => {
     const binding = buildCapabilityLifecycleApprovalBinding({
       subjectId: "candidate-1",
@@ -256,6 +294,51 @@ describe("governed skill/capability evidence writes", () => {
     await expect(persistApprovedSkillStateEvidence(repository, { ...input, state: "sleep" as const })).rejects.toThrow(
       ConflictError,
     );
+  });
+
+  it("writes a changed skill's approved files as evidence, with the approved hash only, and converges replays", async () => {
+    const storage = createStorage();
+    const repository = createSkillGovernedLifecycleRepository(createSqliteAsyncStorage(storage));
+    const input = {
+      authority,
+      skillId: "workspace:meeting-notes",
+      treeSha256: "b".repeat(64),
+      activationEventId: "activation-2",
+    };
+
+    const first = await persistApprovedSkillIntegrityReactivationEvidence(repository, input);
+    expect(first.event).toMatchObject({
+      eventId: `skill-lifecycle:${authority.approvalId}:workspace:meeting-notes`,
+      domain: "skill_state",
+      operation: "enabled",
+      targetKind: "skill",
+      targetId: "workspace:meeting-notes",
+      actorId: authority.actorId,
+      actorType: "operator",
+      approvalId: authority.approvalId,
+      sourceKind: "skill_activation_event",
+      sourceId: "activation-2",
+    });
+    expect(first.journeyEvent).toMatchObject({
+      idempotencyKey: `skill:lifecycle:${authority.approvalId}:workspace:meeting-notes:integrity_reactivated`,
+      eventType: "skill_state_lifecycle",
+      action: "integrity_reactivated",
+      approvalId: authority.approvalId,
+      actorId: authority.actorId,
+      provenance: { requesterId: authority.requesterId, requestSha256: authority.requestSha256 },
+      summary: { treeSha256: "b".repeat(64), skillMutationObserved: true },
+    });
+    // Permanent evidence names only the approved files: no earlier hash that could read as the one replaced.
+    expect(first.journeyEvent.summary).not.toHaveProperty("previousTreeSha256");
+    const replay = await persistApprovedSkillIntegrityReactivationEvidence(repository, input);
+    expect(replay.event.materialSha256).toBe(first.event.materialSha256);
+    await expect(
+      persistApprovedSkillIntegrityReactivationEvidence(repository, { ...input, treeSha256: "not-a-hash" }),
+    ).rejects.toThrow(TypeError);
+    // The same identity with other files conflicts inside the owner.
+    await expect(
+      persistApprovedSkillIntegrityReactivationEvidence(repository, { ...input, treeSha256: "c".repeat(64) }),
+    ).rejects.toThrow(ConflictError);
   });
 
   it("writes approved capability-candidate evidence with approval linkage", async () => {

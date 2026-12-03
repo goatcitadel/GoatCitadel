@@ -12,6 +12,7 @@ import {
   normalizePluginProviderRuntimeStatus,
   runtimeStatusToCapabilityAvailability,
 } from "./plugin-provider-governance-service.js";
+import type { AgenticHarnessId } from "./agentic-harness-availability.js";
 
 const OPENAI_API_HOSTNAME = "api.openai.com";
 
@@ -31,9 +32,11 @@ export interface AgenticCapabilityRuntimeAvailabilityInput {
   checkedAt?: string;
 }
 
+type SupportedHarnessAvailability = AgenticHarnessAvailabilityRecord & { harnessId: AgenticHarnessId };
+
 export interface AgenticRuntimeAvailabilityBuildInput {
   generatedAt?: string;
-  harnesses?: AgenticHarnessAvailabilityRecord[];
+  harnesses?: SupportedHarnessAvailability[];
   providers?: LlmProviderSummary[];
   channelCatalog?: IntegrationCatalogEntry[];
   channelConnections?: IntegrationConnection[];
@@ -111,7 +114,7 @@ export function buildAgenticRuntimeAvailability(
 }
 
 export function harnessAvailabilityToCapabilityAvailability(
-  input: AgenticHarnessAvailabilityRecord,
+  input: SupportedHarnessAvailability,
 ): AgenticCapabilityAvailability {
   return {
     capabilityId: `harness:${input.harnessId}`,

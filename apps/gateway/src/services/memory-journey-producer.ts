@@ -33,6 +33,8 @@ export interface MemoryLifecycleApprovalBindingV1 {
   requestSha256: string;
   expectedStateSha256: string;
   correctionActionId?: string;
+  /** Set only on a successor request that replaces a denied or expired approval. */
+  supersedesApprovalId?: string;
 }
 
 export interface ApprovedMemoryMutationAuthority {
@@ -350,6 +352,7 @@ function parseBinding(value: unknown): MemoryLifecycleApprovalBindingV1 | undefi
     "requestSha256",
     "expectedStateSha256",
     "correctionActionId",
+    "supersedesApprovalId",
   ]);
   if (Object.keys(value).some((key) => !allowed.has(key))) return undefined;
   if (
@@ -362,7 +365,8 @@ function parseBinding(value: unknown): MemoryLifecycleApprovalBindingV1 | undefi
     (value.action !== "item_updated" && value.action !== "items_forgotten" && value.action !== "batch_mutated") ||
     !isSha256(value.requestSha256) ||
     !isSha256(value.expectedStateSha256) ||
-    (value.correctionActionId !== undefined && !isCanonicalId(value.correctionActionId))
+    (value.correctionActionId !== undefined && !isCanonicalId(value.correctionActionId)) ||
+    (value.supersedesApprovalId !== undefined && !isCanonicalId(value.supersedesApprovalId))
   ) {
     return undefined;
   }

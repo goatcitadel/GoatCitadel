@@ -235,3 +235,235 @@ it("reserves concurrent background cost before dispatch and never refunds unknow
   assert.ok(dispatches[0]);
   assert.equal(dispatches[1], undefined);
 });
+const paidBudget = {
+  providerId: "openai",
+  model: "fixture",
+  pricingCatalogVersion: "fixture",
+  pricingCatalogHash: "b".repeat(64),
+  reservedCostUsd: 0.2,
+  dailyCostCeilingUsd: 1,
+};
+type UsageRow = {
+  transport?: "intent" | "accepted" | "dispatch_unknown";
+  outcome:
+    | "in_flight"
+    | "succeeded"
+    | "failed_before_usage"
+    | "failed_after_usage"
+    | "interrupted_after_dispatch"
+    | "cancelled";
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+};
+let usageSequence = 0;
+/** One canonical attempt row, shaped as the accounting service records it. */
+function recordUsage(f: ReturnType<typeof fixture>, operationId: string, row: UsageRow): void {
+  usageSequence += 1;
+  f.db
+    .prepare(
+      `INSERT INTO model_usage_events (event_id,idempotency_key,source,call_kind,operation_id,dispatch_generation,dispatch_owner_id,dispatch_lease_expires_at,started_at,transport_status,terminal_outcome,input_tokens,output_tokens,cost_usd) VALUES (?,?,'manual_test','utility',?,'generation','owner',?,?,?,?,?,?,?)`,
+    )
+    .run(
+      `usage-${usageSequence}`,
+      `usage-key-${usageSequence}`,
+      operationId,
+      new Date(Date.now() + 600_000).toISOString(),
+      new Date(Date.now() + usageSequence).toISOString(),
+      row.transport ?? "accepted",
+      row.outcome,
+      row.inputTokens ?? null,
+      row.outputTokens ?? null,
+      row.costUsd ?? null,
+    );
+}
+function claimFrozenJob(f: ReturnType<typeof fixture>, sources = 1) {
+  const queued = f.repo.enqueue({ source: source(1), kind: "review", due: true });
+  for (let index = 2; index <= sources; index++) f.repo.enqueue({ source: source(index), kind: "review", due: false });
+  const queuedJob = f.repo.get(queued.jobId)!;
+  const run = f.runs.tryClaimQueuedRunWithDatabaseClock({
+    runId: queuedJob.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  const claim = { runId: run.runId, leaseOwnerId: run.leaseOwnerId! };
+  return { claim, job: f.repo.freeze(queued.jobId, claim) };
+}
+it("classifies dispatched usage as complete, provably unused or unknown", () => {
+  const f = fixture();
+  const cases: Array<[string, UsageRow[], ReturnType<typeof f.repo.readOperationSettlement>]> = [
+    ["paid provider error before generation", [{ outcome: "failed_before_usage" }], "failed"],
+    // Zero-cost (local) providers record cost 0 on every terminal row, so a
+    // local provider error lands as failed_after_usage with no tokens.
+    ["local provider error", [{ outcome: "failed_after_usage", costUsd: 0 }], "failed"],
+    ["local model preempted", [{ outcome: "cancelled", costUsd: 0 }], "failed"],
+    ["paid cancellation", [{ outcome: "cancelled" }], "unknown"],
+    ["paid failure after usage without cost", [{ outcome: "failed_after_usage", inputTokens: 40 }], "unknown"],
+    ["failure before usage that reports tokens", [{ outcome: "failed_before_usage", inputTokens: 40 }], "unknown"],
+    ["interrupted after dispatch", [{ outcome: "interrupted_after_dispatch", costUsd: 0 }], "unknown"],
+    ["still in flight", [{ outcome: "in_flight" }], "unknown"],
+    ["local dispatch unknown", [{ transport: "dispatch_unknown", outcome: "in_flight", costUsd: 0 }], "unknown"],
+    [
+      "transport retry succeeded",
+      [{ outcome: "failed_before_usage" }, { outcome: "succeeded", inputTokens: 10, outputTokens: 5, costUsd: 0.01 }],
+      "settled",
+    ],
+    [
+      "failure beside an uncertain attempt",
+      [{ outcome: "failed_before_usage" }, { transport: "dispatch_unknown", outcome: "in_flight" }],
+      "unknown",
+    ],
+  ];
+  for (const [name, rows, expected] of cases) {
+    const operationId = `classify:${name}`;
+    for (const row of rows) recordUsage(f, operationId, row);
+    assert.equal(f.repo.readOperationSettlement(operationId), expected, name);
+  }
+  for (let index = 0; index < 65; index++) recordUsage(f, "classify:bounded", { outcome: "failed_before_usage" });
+  assert.equal(f.repo.readOperationSettlement("classify:bounded"), "unknown");
+});
+it("returns a job whose model call failed before usage to the queue and refunds its reservation", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f),
+    claim = frozen.claim;
+  let job = frozen.job;
+  job = f.repo.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "failed-call", stage: "memory", from: 0, through: 1, budget: paidBudget },
+    job.revision,
+  )!;
+  assert.equal(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()).reservedCostUsd, 0.2);
+  recordUsage(f, "failed-call", { outcome: "failed_before_usage" });
+  assert.equal(f.repo.readOperationSettlement("failed-call"), "failed");
+  job = f.repo.settleDispatch(job.jobId, claim, job.revision, "failed", { facts: [] });
+  assert.equal(job.status, "running");
+  assert.equal(job.operation, undefined);
+  assert.deepEqual(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()), {
+    spentCostUsd: 0,
+    reservedCostUsd: 0,
+    unsettledOperations: 0,
+  });
+  const retry = f.repo.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "retried-call", stage: "memory", from: 0, through: 1 },
+    job.revision,
+  );
+  assert.equal(retry?.operation?.generation, 2);
+});
+it("settles a transport retry that succeeded after a failed attempt at the succeeded cost", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f),
+    claim = frozen.claim;
+  let job = frozen.job;
+  job = f.repo.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "retried-transport", stage: "memory", from: 0, through: 1, budget: paidBudget },
+    job.revision,
+  )!;
+  recordUsage(f, "retried-transport", { outcome: "failed_before_usage" });
+  recordUsage(f, "retried-transport", { outcome: "succeeded", inputTokens: 120, outputTokens: 30, costUsd: 0.05 });
+  assert.equal(f.repo.readOperationSettlement("retried-transport"), "settled");
+  job = f.repo.settleDispatch(job.jobId, claim, job.revision, "settled", { facts: [] });
+  assert.equal(job.operation?.status, "settled");
+  assert.deepEqual(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()), {
+    spentCostUsd: 0.05,
+    reservedCostUsd: 0,
+    unsettledOperations: 0,
+  });
+});
+it("still holds an uncertain dispatch for reconciliation and refuses to call it failed", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f),
+    claim = frozen.claim;
+  let job = frozen.job;
+  job = f.repo.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "uncertain-call", stage: "memory", from: 0, through: 1, budget: paidBudget },
+    job.revision,
+  )!;
+  recordUsage(f, "uncertain-call", { transport: "dispatch_unknown", outcome: "in_flight" });
+  assert.equal(f.repo.readOperationSettlement("uncertain-call"), "unknown");
+  assert.throws(() => f.repo.settleDispatch(job.jobId, claim, job.revision, "failed"));
+  job = f.repo.settleDispatch(job.jobId, claim, job.revision, "unknown");
+  assert.equal(job.status, "awaiting_reconciliation");
+  assert.equal(job.operation?.status, "unknown");
+  assert.equal(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()).reservedCostUsd, 0.2);
+});
+it("cancels a job after its third consecutive failed model call, not after earlier settled work", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f, 2),
+    claim = frozen.claim;
+  let job = frozen.job;
+  job = f.repo.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "first-window", stage: "memory", from: 0, through: 1 },
+    job.revision,
+  )!;
+  recordUsage(f, "first-window", { outcome: "succeeded", inputTokens: 10, outputTokens: 5, costUsd: 0 });
+  job = f.repo.settleDispatch(job.jobId, claim, job.revision, "settled", { facts: [] });
+  for (const stage of ["memory", "skill"] as const)
+    job = f.repo.recordStageResult(job.jobId, claim, job.revision, { stage, from: 0, through: 1 });
+  job = f.repo.advance(job.jobId, claim, job.revision, 1);
+  const failures: UsageRow[] = [
+    { outcome: "failed_before_usage" },
+    { outcome: "failed_after_usage", costUsd: 0 },
+    { outcome: "cancelled", costUsd: 0 },
+  ];
+  for (const [index, row] of failures.entries()) {
+    const operationId = `second-window-${index + 1}`;
+    job = f.repo.beginDispatch(job.jobId, claim, { operationId, stage: "memory", from: 1, through: 2 }, job.revision)!;
+    recordUsage(f, operationId, row);
+    job = f.repo.settleDispatch(job.jobId, claim, job.revision, "failed");
+    assert.equal(job.status, index < 2 ? "running" : "cancelled", `after failure ${index + 1}`);
+    assert.equal(job.operation, undefined);
+  }
+  assert.equal(job.reasonCode, "learning_model_failed");
+  assert.equal(job.dispatchGeneration, 4);
+  assert.equal(f.repo.get(job.jobId)?.status, "cancelled");
+});
+it("refunds a preempted call without counting it: preemption neither resets nor advances the failure count", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f),
+    claim = frozen.claim,
+    localBudget = { ...paidBudget, providerId: "llamacpp", reservedCostUsd: 0 };
+  let job = frozen.job;
+  const modelError: UsageRow = { outcome: "failed_after_usage", costUsd: 0 },
+    preemption: UsageRow = { outcome: "cancelled", costUsd: 0 };
+  const steps = [
+    { preempted: false, row: modelError },
+    { preempted: true, row: preemption },
+    { preempted: false, row: modelError },
+    { preempted: true, row: preemption },
+    { preempted: true, row: preemption },
+    { preempted: false, row: modelError },
+  ];
+  const observed: Array<[string, number | undefined]> = [];
+  for (const [index, step] of steps.entries()) {
+    const operationId = `preemption-${index + 1}`;
+    job = f.repo.beginDispatch(
+      job.jobId,
+      claim,
+      { operationId, stage: "memory", from: 0, through: 1, budget: localBudget },
+      job.revision,
+    )!;
+    recordUsage(f, operationId, step.row);
+    job = f.repo.settleDispatch(job.jobId, claim, job.revision, "failed", undefined, { preempted: step.preempted });
+    assert.equal(job.operation, undefined);
+    assert.equal(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()).unsettledOperations, 0);
+    observed.push([job.status, job.dispatchFailures]);
+  }
+  assert.deepEqual(observed, [
+    ["running", 1],
+    ["running", 1],
+    ["running", 2],
+    ["running", 2],
+    ["running", 2],
+    ["cancelled", 3],
+  ]);
+  assert.equal(job.reasonCode, "learning_model_failed");
+});

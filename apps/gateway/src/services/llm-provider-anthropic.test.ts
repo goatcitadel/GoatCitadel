@@ -570,6 +570,44 @@ describe("anthropicProviderAdapter", () => {
     ]);
   });
 
+  it("completes a long Anthropic stream of 3000 content_block_delta events", async () => {
+    const encoder = new TextEncoder();
+    const frames = [
+      `data: ${JSON.stringify({ type: "message_start", message: { id: "msg_long", model: "claude-test" } })}`,
+      `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}`,
+      ...Array.from(
+        { length: 3000 },
+        () =>
+          `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "t" } })}`,
+      ),
+      `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`,
+      `data: ${JSON.stringify({ type: "message_stop" })}`,
+      "data: [DONE]",
+      "",
+    ];
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(frames.join("\n\n")));
+        controller.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    );
+
+    let text = "";
+    for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+      { messages: [{ role: "user", content: "stream" }], timeoutMs: -1 },
+      resolved,
+      "claude-test",
+      host,
+    )) {
+      const choice = (chunk as { choices?: Array<{ delta?: { content?: string } }> }).choices?.[0];
+      text += choice?.delta?.content ?? "";
+    }
+    expect(text).toBe("t".repeat(3000));
+  });
+
   it("keeps parallel tool calls distinct with stable per-tool indices during streaming", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({

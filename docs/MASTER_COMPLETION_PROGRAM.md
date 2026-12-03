@@ -2250,6 +2250,12 @@ product or harness failures.
 The dated `qa_pre_qa_usability_2026-07-29` workbook is a useful campaign
 checklist, but its results belong to an older SHA and are not current status.
 
+## 1.0 parity workstreams
+
+Canvas `GC-P0-07` (F7) and voice `GC-P2-12` (F6) are `in_progress` and are being
+completed in the 1.0 parity program. The [status ledger](./OPENCLAW_PARITY_STATUS.md)
+records both epic statuses.
+
 ## Deferred portfolio register
 
 | Item | Status | Entry condition |
@@ -2265,8 +2271,8 @@ checklist, but its results belong to an older SHA and are not current status.
 
 ## Explicitly closed or superseded inputs
 
-- Original parity epics `GC-P0-06`, `GC-P0-07`, `GC-P1-08`, `GC-P1-10`,
-  `GC-P2-11`, and `GC-P2-12` are complete and do not belong in an active order.
+- Original parity epics `GC-P0-06`, `GC-P1-08`, `GC-P1-10`, and `GC-P2-11`
+  are complete.
 - Google Meet is implemented as a governed voice/session integration; it is not
   a missing channel adapter.
 - Agent fanout tool-run weighting is implemented.
