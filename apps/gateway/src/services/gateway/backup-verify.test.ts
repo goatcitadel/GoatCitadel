@@ -127,6 +127,43 @@ describe("verifyBackupAtPath", () => {
     expect(result.issues.map((issue) => issue.code)).toContain("payload_untracked_file");
   });
 
+  it("returns a failed verification if the payload path is a file", async () => {
+    const backupPath = await createBackupFixture("valid");
+    const payload = path.join(backupPath, "payload");
+    await rename(payload, path.join(backupPath, "detached-payload"));
+    await writeFile(payload, "not a directory");
+
+    const result = await verifyBackupAtPath(backupPath);
+
+    expect(result.verified).toBe(false);
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "payload_missing" }));
+  });
+
+  it("keeps PostgreSQL coverage unverified when earlier issues prevented inspection", async () => {
+    const backupPath = await createBackupFixture("postgres");
+    const inspect = vi.fn(async () => undefined);
+    await writeFile(path.join(backupPath, "payload", "config", "llm-providers.json"), "bad");
+
+    const result = await verifyBackupAtPath(backupPath, inspect);
+
+    expect(inspect).not.toHaveBeenCalled();
+    expect(result.contractCoverage.minimumSet.database.verified).toBe(false);
+  });
+
+  it.each([false, true])("rejects Windows file/directory conflicts in either order (parent first: %s)", async (parentFirst) => {
+    const backupPath = await createBackupFixture("valid");
+    const manifestPath = path.join(backupPath, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    const entries = [ "config/Foo", "config/foo/settings.json" ];
+    if (!parentFirst) entries.reverse();
+    manifest.files.push(...entries.map((member) => ({ ...manifest.files[0], path: member })));
+    await writeFile(manifestPath, JSON.stringify(manifest));
+
+    const result = await verifyBackupAtPath(backupPath);
+
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "manifest_conflicting_path", path: entries[1] }));
+  });
+
   it("rejects manifest traversal paths", async () => {
     const backupPath = await createBackupFixture("traversal");
     const result = await verifyBackupAtPath(backupPath);

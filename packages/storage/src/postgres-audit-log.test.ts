@@ -52,6 +52,16 @@ test("PostgresAuditLog strips lone surrogate escapes from JSONB payloads before 
   assert.equal(String(stored.payload).includes("😀"), true);
 });
 
+test("PostgresAuditLog preserves literal Unicode escape text", async () => {
+  const db = new InMemoryAuditDb();
+  const log = new PostgresAuditLog(db);
+  const literal = "\\u0000 \\ud800 \\udc00";
+
+  await log.append("tool_invocations", { detail: literal });
+
+  assert.equal((await log.list("tool_invocations"))[0]?.detail, literal);
+});
+
 test("PostgresAuditLog lists JSON strings, object payloads, and skips malformed payload rows", async () => {
   const db = new InMemoryAuditDb();
   const log = new PostgresAuditLog(db);

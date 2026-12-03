@@ -3,6 +3,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensurePathWithinRoot } from "./backup-published-identity.js";
 
+export async function assertUnpublishedBackupDestination(root: string, target: string): Promise<void> {
+  await assertBackupDestination(root, target, "directory");
+  try {
+    await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error("A backup already exists at the selected output path. Choose a different name.");
+}
+
 export async function assertBackupDestination(
   runtimeRoot: string,
   target: string,

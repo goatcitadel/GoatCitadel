@@ -33,6 +33,21 @@ describe("BackupRetentionService", () => {
     await expect(fs.readdir(backupDir)).resolves.toEqual(["previous.backup"]);
   });
 
+  it("preserves a published archive when its name is reused", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-existing-name-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const storage = createStorageMock({ sqliteSourcePath: path.join(rootDir, "data", "index.db") });
+    const service = new BackupRetentionService({ storage, config: createConfig(rootDir) });
+    const backup = await service.createBackup({ name: "retained" });
+    const manifestPath = path.join(backup.outputPath, "manifest.json");
+    const original = await fs.readFile(manifestPath);
+
+    await expect(service.createBackup({ name: "retained" })).rejects.toThrow("A backup already exists");
+    await expect(fs.readFile(manifestPath)).resolves.toEqual(original);
+    expect(storage.createSqliteSnapshot).toHaveBeenCalledOnce();
+  });
+
   it("creates, lists, verifies, and restores a SQLite backup with contract coverage", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-");
@@ -1893,6 +1908,7 @@ function createStorageMock(options?: {
     transcripts: options?.transcripts,
     audit: options?.audit,
     gatewaySql: {
+      dialect: options?.dialect ?? "sqlite",
       exec: vi.fn(),
       prepare: vi.fn(() => ({
         get: vi.fn(() => ({ count: options?.realtimeCount ?? 0 })),

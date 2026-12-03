@@ -32,7 +32,7 @@ import {
 } from "../unfinished-restore.js";
 import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
-import { assertBackupDestination, publishRestoredFile } from "./backup-restore-destination.js";
+import { assertBackupDestination, assertUnpublishedBackupDestination, publishRestoredFile } from "./backup-restore-destination.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
@@ -419,7 +419,7 @@ export class BackupRetentionService {
       ? path.resolve(backupDir, input.outputPath)
       : path.join(backupDir, `${backupId}.backup`);
     if (path.relative(backupDir, outputPath) === "") throw new Error("Backup output must name an archive within the backup directory.");
-    await assertBackupDestination(backupDir, outputPath, "directory");
+    await assertUnpublishedBackupDestination(backupDir, outputPath);
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
     const payloadDir = path.join(tempDir, "payload");
@@ -465,8 +465,7 @@ export class BackupRetentionService {
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
       await fs.writeFile(manifestPath, manifestRaw, "utf8");
 
-      await assertBackupDestination(backupDir, outputPath, "directory");
-      await fs.rm(outputPath, { recursive: true, force: true });
+      await assertUnpublishedBackupDestination(backupDir, outputPath);
       await fs.rename(tempDir, outputPath);
       published = true;
 
@@ -513,8 +512,9 @@ export class BackupRetentionService {
     let removedAuditEvents: number | undefined;
     let reclaimedBytes = 0;
 
+    const gatewaySql = this.gatewaySql;
     const realtimeCutoff = new Date(Date.now() - policy.realtimeEventsDays * 24 * 60 * 60 * 1000).toISOString();
-    const realtimeCountRow = (await this.gatewaySql
+    const realtimeCountRow = (await gatewaySql
       .prepare("SELECT COUNT(*) AS count FROM realtime_events WHERE created_at < ?")
       .get(realtimeCutoff)) as { count: number } | undefined;
     const removedRealtimeEvents = Number(realtimeCountRow?.count ?? 0);
@@ -554,13 +554,13 @@ export class BackupRetentionService {
         transcriptsDir,
         cutoff,
         dryRun,
-        this.storage.db.dialect,
+        gatewaySql.dialect,
       );
       removedTranscriptFiles = pruned.removedFiles + pruned.removedEvents;
       reclaimedBytes += pruned.reclaimedBytes;
     }
 
-    if (policy.auditDays !== undefined && this.storage.db.dialect === "postgres") {
+    if (policy.auditDays !== undefined && gatewaySql.dialect === "postgres") {
       const audit = this.storage.audit as { pruneOlderThan?: (cutoff: string, options: { dryRun: boolean }) => Promise<number> };
       if (typeof audit?.pruneOlderThan !== "function") throw new Error("PostgreSQL audit retention is unavailable.");
       const cutoff = new Date(Date.now() - policy.auditDays * 86_400_000).toISOString();

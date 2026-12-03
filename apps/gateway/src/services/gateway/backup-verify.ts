@@ -81,6 +81,7 @@ export async function verifyMaterializedBackupAtPath(
   if (manifest) {
     const seenPaths = new Set<string>();
     const seenWindowsPaths = new Set<string>();
+    const seenWindowsDirectories = new Set<string>();
     for (const file of manifest.files) {
       const normalizedPath = normalizeBackupRelativePath(file.path);
       if (!normalizedPath) {
@@ -110,6 +111,14 @@ export async function verifyMaterializedBackupAtPath(
         continue;
       }
       seenWindowsPaths.add(windowsPathKey);
+      if (registerWindowsParentPaths(windowsPathKey, seenWindowsPaths, seenWindowsDirectories)) {
+        issues.push({
+          code: "manifest_conflicting_path",
+          message: `Windows would resolve a file and directory to the same path: ${normalizedPath}.`,
+          path: normalizedPath,
+        });
+        continue;
+      }
 
       const fullPath = path.join(payloadDir, normalizedPath);
       ensurePathWithinRoot(fullPath, payloadDir);
@@ -152,15 +161,16 @@ export async function verifyMaterializedBackupAtPath(
     }
 
     verifySqlitePayloads(payloadDir, manifest, payloadVerifiedPaths, issues);
+    const dumpMatched = payloadVerifiedPaths.delete(POSTGRES_DUMP_PATH);
     if (issues.length === 0) {
       try {
-        const dumpPath = payloadVerifiedPaths.has(POSTGRES_DUMP_PATH) ? path.join(payloadDir, POSTGRES_DUMP_PATH) : undefined;
+        const dumpPath = dumpMatched ? path.join(payloadDir, POSTGRES_DUMP_PATH) : undefined;
         if (dumpPath && !inspectPostgresDump) {
           throw new Error("PostgreSQL archive contents require verification through the configured Gateway.");
         }
         await inspectPostgresDump?.(dumpPath);
+        if (dumpPath) payloadVerifiedPaths.add(POSTGRES_DUMP_PATH);
       } catch (error) {
-        payloadVerifiedPaths.delete(POSTGRES_DUMP_PATH);
         issues.push({
           code: "postgres_archive_unreadable",
           message: error instanceof Error ? error.message : "The PostgreSQL archive could not be read.",
@@ -460,16 +470,6 @@ function normalizeContractPaths(input: unknown[], issues: BackupVerifyIssue[]): 
 
 async function collectPayloadFiles(payloadDir: string, issues: BackupVerifyIssue[]): Promise<Map<string, string>> {
   const files = new Map<string, string>();
-  try {
-    await fs.access(payloadDir);
-  } catch (error) {
-    issues.push({
-      code: "payload_missing",
-      message: `Backup payload directory is missing or unreadable: ${(error as Error).message}`,
-      path: "payload",
-    });
-    return files;
-  }
 
   const walk = async (current: string): Promise<void> => {
     const entries = await fs.readdir(current, { withFileTypes: true });
@@ -506,7 +506,17 @@ async function collectPayloadFiles(payloadDir: string, issues: BackupVerifyIssue
     }
   };
 
-  await walk(payloadDir);
+  try {
+    if (!(await fs.lstat(payloadDir)).isDirectory()) throw new Error("Expected a regular directory.");
+    await walk(payloadDir);
+  } catch (error) {
+    issues.push({
+      code: "payload_missing",
+      message: `Backup payload directory is missing or unreadable: ${(error as Error).message}`,
+      path: "payload",
+    });
+    files.clear();
+  }
   return files;
 }
 
@@ -672,4 +682,13 @@ function canonicalReservedBackupPath(input: string): string | undefined {
 
 function toWindowsBackupPathKey(input: string): string {
   return input.replaceAll("\\", "/").toLocaleLowerCase("en-US");
+}
+
+function registerWindowsParentPaths(file: string, files: Set<string>, directories: Set<string>): boolean {
+  if (directories.has(file)) return true;
+  for (let parent = path.posix.dirname(file); parent !== "."; parent = path.posix.dirname(parent)) {
+    if (files.has(parent)) return true;
+    directories.add(parent);
+  }
+  return false;
 }

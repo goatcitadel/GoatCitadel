@@ -27,9 +27,10 @@ test(
       await admin.query(`CREATE TABLE ${schema}.audit_events (
       stream_name TEXT NOT NULL, event_id TEXT NOT NULL, event_sequence BIGINT NOT NULL,
       occurred_at TIMESTAMPTZ NOT NULL, payload JSONB NOT NULL,
+      legacy_offset BIGINT, actor_id TEXT,
       PRIMARY KEY (stream_name, event_id), UNIQUE (stream_name, event_sequence)
     )`);
-      await admin.query(`INSERT INTO ${schema}.audit_events
+      await admin.query(`INSERT INTO ${schema}.audit_events (stream_name, event_id, event_sequence, occurred_at, payload)
       SELECT 'approvals', n::text, n, '2026-11-02'::timestamptz,
         jsonb_build_object('sequence', n, 'match', n % 300 = 0)
       FROM generate_series(1, 5000) n`);
@@ -70,12 +71,23 @@ test(
       assert.deepEqual(await log.listRecent("approvals", Number.NaN), []);
       const cutoff = "2026-11-03T00:00:00Z";
       await admin.query(
-        `INSERT INTO ${schema}.audit_events VALUES ('approvals', 'cutoff', 5001, $1, '{"retained":true}')`,
+        `INSERT INTO ${schema}.audit_events (stream_name, event_id, event_sequence, occurred_at, payload)
+          VALUES ('approvals', 'cutoff', 5001, $1, '{"retained":true}')`,
         [cutoff],
       );
       assert.equal(await log.pruneOlderThan(cutoff, { dryRun: true }), 5000);
       assert.equal(await log.pruneOlderThan(cutoff, { dryRun: false }), 5000);
       assert.deepEqual(await log.list("approvals"), [{ retained: true }]);
+      await admin.query(
+        `INSERT INTO ${schema}.audit_events (stream_name, event_id, event_sequence, occurred_at, payload)
+          VALUES ('runtime_repairs', 'prior', 9007199254740992, $1, '{}')`,
+        [cutoff],
+      );
+      await log.append("runtime_repairs", { eventId: "next" });
+      const next = await admin.query(
+        `SELECT event_sequence::text AS sequence FROM ${schema}.audit_events WHERE event_id = 'next'`,
+      );
+      assert.equal(next.rows[0]?.sequence, "9007199254740993");
     } finally {
       db?.close();
       await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

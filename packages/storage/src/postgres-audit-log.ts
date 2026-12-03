@@ -20,15 +20,13 @@ export class PostgresAuditLog {
   private readonly listStmt;
   private readonly newestPageStmt;
   private readonly previousPageStmt;
-  private readonly countOlderStmt;
-  private readonly deleteOlderStmt;
 
   public constructor(private readonly db: DatabaseClient) {
     this.sequenceLockStmt = db.prepare(`
       SELECT pg_advisory_xact_lock(hashtextextended('goatcitadel:audit-sequence:' || @streamName, 0))
     `);
     this.nextSequenceStmt = db.prepare(`
-      SELECT COALESCE(MAX(event_sequence), 0) + 1 AS next_sequence
+      SELECT (COALESCE(MAX(event_sequence), 0) + 1)::text AS next_sequence
       FROM audit_events
       WHERE stream_name = ?
     `);
@@ -59,17 +57,15 @@ export class PostgresAuditLog {
       ORDER BY event_sequence ASC, occurred_at ASC
     `);
     this.newestPageStmt = db.prepare(`
-      SELECT event_sequence, payload FROM audit_events
+      SELECT event_sequence::text, payload FROM audit_events
       WHERE stream_name = @streamName
-      ORDER BY event_sequence DESC LIMIT @limit
+      ORDER BY audit_events.event_sequence DESC LIMIT @limit
     `);
     this.previousPageStmt = db.prepare(`
-      SELECT event_sequence, payload FROM audit_events
+      SELECT event_sequence::text, payload FROM audit_events
       WHERE stream_name = @streamName AND event_sequence < @beforeSequence
-      ORDER BY event_sequence DESC LIMIT @limit
+      ORDER BY audit_events.event_sequence DESC LIMIT @limit
     `);
-    this.countOlderStmt = db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE occurred_at < ?");
-    this.deleteOlderStmt = db.prepare("DELETE FROM audit_events WHERE occurred_at < ?");
   }
 
   public async append(
@@ -95,9 +91,9 @@ export class PostgresAuditLog {
     this.db.transaction("immediate", () => {
       // PostgreSQL BEGIN does not serialize MAX+1 allocation, including an empty stream.
       this.sequenceLockStmt.get({ streamName: stream });
-      const nextSequenceRow = this.nextSequenceStmt.get(stream) as { next_sequence?: number } | undefined;
-      const nextSequence = Number(nextSequenceRow?.next_sequence ?? 1);
-      const payloadJson = sanitizeJsonbPayloadText(JSON.stringify(sanitizeJsonValueForJsonb(sanitizedRecord)));
+      const nextSequenceRow = this.nextSequenceStmt.get(stream) as { next_sequence?: string | bigint | number } | undefined;
+      const nextSequence = nextSequenceRow?.next_sequence ?? 1;
+      const payloadJson = JSON.stringify(sanitizeJsonValueForJsonb(sanitizedRecord));
       this.insertStmt.run({
         streamName: stream,
         eventId: options?.deliveryId ?? String(payload.eventId ?? randomUUID()),
@@ -115,10 +111,11 @@ export class PostgresAuditLog {
 
   public async pruneOlderThan(cutoff: string, options: { dryRun: boolean }): Promise<number> {
     if (options.dryRun) {
-      const row = this.countOlderStmt.get(cutoff) as { count: string | number } | undefined;
+      const row = this.db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE occurred_at < ?")
+        .get<{ count: string | number }>(cutoff);
       return Number(row?.count ?? 0);
     }
-    return this.deleteOlderStmt.run(cutoff).changes;
+    return this.db.prepare("DELETE FROM audit_events WHERE occurred_at < ?").run(cutoff).changes;
   }
 
   /** Newest `limit` matching records in stream order (parity with AuditLog.listRecent). */
@@ -200,11 +197,4 @@ function sanitizeJsonbString(value: string): string {
     sanitized += value.charAt(index);
   }
   return sanitized;
-}
-
-function sanitizeJsonbPayloadText(value: string): string {
-  return value
-    .replace(/\\u0000/gi, "")
-    .replace(/\\u(d[89ab][0-9a-f]{2})(?!\\u(d[cdef][0-9a-f]{2}))/gi, "")
-    .replace(/(?<!\\u(d[89ab][0-9a-f]{2}))\\u(d[cdef][0-9a-f]{2})/gi, "");
 }
