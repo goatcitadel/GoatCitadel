@@ -198,6 +198,8 @@ export interface CapabilitySkillStateRequest {
  * Asks to approve the files a `reactivatable` skill has now. It answers a `CapabilitySkillActionOutcome` (never
  * `unchanged`): the approval binds the exact files read when it was asked for, and applying it reads them again. Any
  * skill that isn't `reactivatable` is refused with a `409` (`STATE_CONFLICT`, `details.reason` `not_reactivatable`).
+ * Files that no longer match the list's read of them (they changed again since) are a `409` (`WRITE_CONFLICT`,
+ * `details.reason` `files_changed_again`): the operator refreshes and reviews the files the skill has now.
  */
 export interface CapabilitySkillReactivationRequest {
   skillId: string;

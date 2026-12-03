@@ -224,7 +224,8 @@ export const capabilitySkillsRoutes: FastifyPluginAsync = async (fastify) => {
    * again, install-wide. It always asks the skill state owner, which hashes the files and creates the skill's usual
    * approval; only the operator's own setting approves it at once, never on `remote_hardened`. It answers as the switch
    * does: 202 with `approved` or `waiting`, 200 with `declined` for the expiry race. Any other skill is a 409
-   * (`STATE_CONFLICT`, `details.reason` `not_reactivatable`), and someone else's identical request is the switch's
+   * (`STATE_CONFLICT`, `details.reason` `not_reactivatable`); files that changed again since the list read them are a
+   * 409 (`WRITE_CONFLICT`, `details.reason` `files_changed_again`); and someone else's identical request is the switch's
    * `duplicate`. None names the skill.
    */
   fastify.post("/api/v1/capabilities/skills/reactivation", operatorSwitch, async (request, reply) => {

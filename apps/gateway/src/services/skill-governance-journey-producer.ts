@@ -632,8 +632,6 @@ export async function persistApprovedSkillStateEvidence(
 export interface ApprovedSkillIntegrityReactivationEvidenceInput {
   authority: ApprovedSkillLifecycleAuthority;
   skillId: string;
-  /** The exact-byte hash the stored row named before the approval: `null` for a legacy row that had none. */
-  previousTreeSha256: string | null;
   /** The exact-byte hash the operator approved, which the row now names. */
   treeSha256: string;
   activationEventId: string;
@@ -650,8 +648,8 @@ export async function persistApprovedSkillIntegrityReactivationEvidence(
 ): Promise<GovernedSkillLifecycleEvidence> {
   const skillId = requireCanonicalId(input.skillId, "skill ID");
   const eventId = `skill-lifecycle:${requireCanonicalId(input.authority.approvalId, "approval ID")}:${skillId}`;
-  if (!isSha256(input.treeSha256) || (input.previousTreeSha256 !== null && !isSha256(input.previousTreeSha256))) {
-    throw new TypeError("Approved skill files evidence needs exact-byte hashes.");
+  if (!isSha256(input.treeSha256)) {
+    throw new TypeError("Approved skill files evidence needs an exact-byte hash.");
   }
   const record: GovernedLifecycleEventRecord = {
     schemaVersion: GOVERNED_LIFECYCLE_EVENT_VERSION,
@@ -665,7 +663,6 @@ export async function persistApprovedSkillIntegrityReactivationEvidence(
       approvalId: input.authority.approvalId,
       skillId,
       action: "skill_integrity_reactivate",
-      previousTreeSha256: input.previousTreeSha256,
       treeSha256: input.treeSha256,
       requestSha256: input.authority.requestSha256,
       expectedStateSha256: input.authority.expectedStateSha256,
@@ -711,7 +708,6 @@ export async function persistApprovedSkillIntegrityReactivationEvidence(
       historyOwner: SKILL_STATE_SOURCE_KIND,
     },
     summary: {
-      previousTreeSha256: input.previousTreeSha256,
       treeSha256: input.treeSha256,
       skillMutationObserved: true,
       journeyMutationAuthority: false,

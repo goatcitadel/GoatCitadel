@@ -7,11 +7,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoadedSkill, SkillLifecycleRecord, SkillStateRecord, ToolInvokeResult } from "@goatcitadel/contracts";
 import type { BundledSkillLockEntry } from "@goatcitadel/skills";
 import { resolveBundledSkillLockEntry } from "@goatcitadel/skills";
+import { buildCapabilitySkillDetail } from "./capability-skills-projection.js";
 import { CapabilitySystemService } from "./capability-system-service.js";
 import { SKILL_CONTENT_INTEGRITY_LIMITS, captureSkillContentIntegrity } from "./skill-content-integrity.js";
 
 const FILES_CHANGED_WARNING =
   "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
+const BUILT_IN_FILES_CHANGED_WARNING =
+  "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
 const FILES_UNREADABLE_WARNING =
   "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
 
@@ -288,7 +291,8 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
         lifecycleState: "candidate",
         callable: false,
         trustLabel: "Exact-byte review required",
-        reviewWarning: FILES_CHANGED_WARNING,
+        // Only the release lock vouches for a built-in's files, so it never asks the operator to approve them.
+        reviewWarning: source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING,
       });
       expect(await restarted.service.listCatalog("callable")).toEqual([]);
     },
@@ -336,12 +340,19 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
         const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [stored] });
         const blocker = await makeUnreadable(skillDir);
 
-        expect((await restarted.service.listSkills())[0]).toMatchObject({
+        const unreadable = (await restarted.service.listSkills())[0]!;
+        expect(unreadable).toMatchObject({
           lifecycleState: "candidate",
           callable: false,
           trustLabel: "Files unreadable",
           reviewWarning: FILES_UNREADABLE_WARNING,
+          lifecycle: { provenance: { source } },
         });
+        // Neither the list nor the details show the last verified hash as the files' current one.
+        expect(unreadable.lifecycle?.provenance?.contentIntegrity).toBeUndefined();
+        const detail = buildCapabilitySkillDetail(unreadable, undefined);
+        expect(detail).toMatchObject({ trustLabel: "Files unreadable", reviewWarning: FILES_UNREADABLE_WARNING });
+        expect(detail.provenance).toEqual({ source });
         expect(await restarted.service.listCatalog("callable")).toEqual([]);
         // Nothing is written for a read that couldn't check the files.
         expect(restarted.skillLifecycle.get(skill.skillId)).toEqual(stored);
@@ -617,6 +628,7 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
           lifecycleState: "candidate",
           callable: false,
           trustLabel: "Exact-byte review required",
+          reviewWarning: source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING,
         });
         expect(harness.audit.append).not.toHaveBeenCalled();
         expect(harness.publishRealtime).not.toHaveBeenCalled();

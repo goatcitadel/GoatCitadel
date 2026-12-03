@@ -296,13 +296,12 @@ describe("governed skill/capability evidence writes", () => {
     );
   });
 
-  it("writes a changed skill's approved files as evidence, with the old and new hashes, and converges replays", async () => {
+  it("writes a changed skill's approved files as evidence, with the approved hash only, and converges replays", async () => {
     const storage = createStorage();
     const repository = createSkillGovernedLifecycleRepository(createSqliteAsyncStorage(storage));
     const input = {
       authority,
       skillId: "workspace:meeting-notes",
-      previousTreeSha256: "a".repeat(64),
       treeSha256: "b".repeat(64),
       activationEventId: "activation-2",
     };
@@ -327,17 +326,15 @@ describe("governed skill/capability evidence writes", () => {
       approvalId: authority.approvalId,
       actorId: authority.actorId,
       provenance: { requesterId: authority.requesterId, requestSha256: authority.requestSha256 },
-      summary: { previousTreeSha256: "a".repeat(64), treeSha256: "b".repeat(64), skillMutationObserved: true },
+      summary: { treeSha256: "b".repeat(64), skillMutationObserved: true },
     });
+    // Permanent evidence names only the approved files: no earlier hash that could read as the one replaced.
+    expect(first.journeyEvent.summary).not.toHaveProperty("previousTreeSha256");
     const replay = await persistApprovedSkillIntegrityReactivationEvidence(repository, input);
     expect(replay.event.materialSha256).toBe(first.event.materialSha256);
-    // A legacy row had no hash to replace.
-    const legacy = await persistApprovedSkillIntegrityReactivationEvidence(repository, {
-      ...input,
-      authority: { ...authority, approvalId: "0adf1111-2222-3333-4444-555566668888" },
-      previousTreeSha256: null,
-    });
-    expect(legacy.journeyEvent.summary).toMatchObject({ previousTreeSha256: null });
+    await expect(
+      persistApprovedSkillIntegrityReactivationEvidence(repository, { ...input, treeSha256: "not-a-hash" }),
+    ).rejects.toThrow(TypeError);
     // The same identity with other files conflicts inside the owner.
     await expect(
       persistApprovedSkillIntegrityReactivationEvidence(repository, { ...input, treeSha256: "c".repeat(64) }),

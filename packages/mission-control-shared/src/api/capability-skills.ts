@@ -75,8 +75,9 @@ export async function setCapabilitySkillState(
 /**
  * Asks to approve the files a `reactivatable` skill has now, so the AI can use it again. The Gateway hashes the files
  * itself; the answer is the switch's: `approved` or `waiting` with the approval, or `declined` (expired) when it ran
- * out of time just as the operator's setting approved it. Any other skill is a 409 (`not_reactivatable`). The client
- * adds the Idempotency-Key every non-GET carries.
+ * out of time just as the operator's setting approved it. Any other skill is a 409 (`not_reactivatable`), and so are
+ * files that changed again since the list was read (`files_changed_again`: refresh, then ask again). The client adds
+ * the Idempotency-Key every non-GET carries.
  */
 export async function reactivateCapabilitySkill(skillId: string): Promise<CapabilitySkillActionOutcome> {
   const body: CapabilitySkillReactivationRequest = { skillId };

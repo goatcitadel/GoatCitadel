@@ -160,10 +160,10 @@ import {
   verifySkillContentIntegritySync,
 } from "./skill-content-integrity.js";
 import {
+  BUILT_IN_FILES_CHANGED_WARNING,
+  buildUnreadableSkillLifecycleProjection,
   EXACT_BYTE_REVIEW_TRUST_LABEL,
   FILES_CHANGED_WARNING,
-  FILES_UNREADABLE_TRUST_LABEL,
-  FILES_UNREADABLE_WARNING,
   mapSkillSource,
   type SkillSourceManifestRead,
 } from "./skill-source-lifecycle.js";
@@ -740,14 +740,9 @@ export class CapabilitySystemService {
         return existing;
       }
       // A read that couldn't hash the files can't tell whether they changed, so it writes nothing: the stored row
-      // keeps its binding, and only this read reports the skill as one the AI can't use.
+      // keeps its binding, and only this read reports the skill as one the AI can't use, with no hash shown as current.
       if (sourceManifest.integrityStatus === "unreadable") {
-        return {
-          ...existing,
-          lifecycleState: "candidate",
-          trustLabel: FILES_UNREADABLE_TRUST_LABEL,
-          reviewWarning: FILES_UNREADABLE_WARNING,
-        };
+        return buildUnreadableSkillLifecycleProjection(existing);
       }
       const integrityMatches = skillLifecycleExactIntegrityMatches(existing, projected);
       const retrust = resolveReleaseBoundSkillRetrust({
@@ -765,8 +760,9 @@ export class CapabilitySystemService {
       if (!integrityMatches) {
         projected.lifecycleState = "candidate";
         projected.trustLabel = EXACT_BYTE_REVIEW_TRUST_LABEL;
-        // Changed files and a legacy row with no exact-byte binding read the same: approve the files it has now.
-        projected.reviewWarning = FILES_CHANGED_WARNING;
+        // Changed files and a legacy row with no exact-byte binding read the same: approve the files it has now. Only
+        // the release lock vouches for a built-in's files, so a built-in waits for GoatCitadel itself to change.
+        projected.reviewWarning = skill.source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING;
       } else {
         projected.lifecycleState = existing.lifecycleState;
         projected.trustLabel = existing.trustLabel;

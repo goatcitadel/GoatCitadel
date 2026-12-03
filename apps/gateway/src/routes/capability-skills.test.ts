@@ -540,11 +540,16 @@ describe("capability skill reactivation route", () => {
     expect(reactivate).toHaveBeenCalledExactlyOnceWith({ ...REACTIVATION_BODY, actorId: "operator-1" });
   });
 
-  it("answers the owner's refusal with a plain 409", async () => {
-    const refusal = new ConflictError({
-      message: "Only a workspace or managed skill whose files changed can be approved again.",
-      details: { reason: "not_reactivatable" },
-    });
+  it.each([
+    [
+      "STATE_CONFLICT",
+      "Only a workspace or managed skill whose files changed can be approved again.",
+      "not_reactivatable",
+    ],
+    // The files changed again since the list read them: the operator refreshes and reviews the new ones.
+    ["WRITE_CONFLICT", "This skill's files changed again. Refresh and review the new version.", "files_changed_again"],
+  ] as const)("answers the owner's %s refusal with a plain 409", async (code, message, reason) => {
+    const refusal = new ConflictError({ code, message, details: { reason } });
     const { server } = await build({
       reactivate: vi.fn(async () => {
         throw refusal;
@@ -554,11 +559,7 @@ describe("capability skill reactivation route", () => {
     const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
 
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({
-      error: "Only a workspace or managed skill whose files changed can be approved again.",
-      code: "STATE_CONFLICT",
-      details: { reason: "not_reactivatable" },
-    });
+    expect(response.json()).toEqual({ error: message, code, details: { reason } });
   });
 
   it("answers someone else's identical request as the switch does", async () => {

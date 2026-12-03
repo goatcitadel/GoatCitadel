@@ -13,8 +13,16 @@ export const FILES_UNREADABLE_WARNING =
 export const FILES_CHANGED_WARNING =
   "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
 
+/** A built-in skill's changed files can't be approved: only the release lock vouches for a built-in's files. */
+export const BUILT_IN_FILES_CHANGED_WARNING =
+  "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
+
 export const SKILL_REACTIVATION_REFUSED_MESSAGE =
   "Only a workspace or managed skill whose files changed can be approved again.";
+
+/** The files on disk are no longer the ones the operator was shown, so they must look again before approving. */
+export const SKILL_FILES_CHANGED_AGAIN_MESSAGE =
+  "This skill's files changed again. Refresh and review the new version.";
 
 export interface SkillSourceManifestRead {
   provenance?: SkillLifecycleRecord["provenance"];
@@ -111,22 +119,30 @@ export interface SkillIntegrityReactivateMutationV1 {
   totalBytes: number;
 }
 
-/** Hashes the skill's folder now. Undefined when its files can't be read within the exact-byte limits. */
+/** What hashing a skill's folder now found: its exact files, or that they couldn't be read within the limits. */
+export type SkillIntegrityReactivationCapture =
+  | { readable: true; mutation: SkillIntegrityReactivateMutationV1 }
+  | { readable: false; error: unknown };
+
+/** Hashes the skill's folder now. A locked, oversized or vanished file reads as `readable: false`, never as a change. */
 export function captureSkillIntegrityReactivation(
   skillId: string,
   skillDir: string,
-): SkillIntegrityReactivateMutationV1 | undefined {
+): SkillIntegrityReactivationCapture {
   try {
     const integrity = captureSkillContentIntegritySync(skillDir);
     return {
-      skillId,
-      manifestVersion: integrity.manifestVersion,
-      treeSha256: integrity.treeSha256,
-      fileCount: integrity.fileCount,
-      totalBytes: integrity.totalBytes,
+      readable: true,
+      mutation: {
+        skillId,
+        manifestVersion: integrity.manifestVersion,
+        treeSha256: integrity.treeSha256,
+        fileCount: integrity.fileCount,
+        totalBytes: integrity.totalBytes,
+      },
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    return { readable: false, error };
   }
 }
 
@@ -167,6 +183,24 @@ export function skillIntegrityReactivationMatches(
     current.fileCount === approved.fileCount &&
     current.totalBytes === approved.totalBytes
   );
+}
+
+/**
+ * What a read that couldn't hash a workspace, managed or built-in skill's files reports, without storing it: the AI
+ * can't use the skill, and the projection drops the row's exact-byte binding, so neither the list nor the details show
+ * the last verified hash as the files' current one. The stored row keeps its binding.
+ */
+export function buildUnreadableSkillLifecycleProjection(existing: SkillLifecycleRecord): SkillLifecycleRecord {
+  const { provenance, ...row } = existing;
+  const projection: SkillLifecycleRecord = {
+    ...row,
+    lifecycleState: "candidate",
+    trustLabel: FILES_UNREADABLE_TRUST_LABEL,
+    reviewWarning: FILES_UNREADABLE_WARNING,
+  };
+  if (!provenance) return projection;
+  const { contentIntegrity: _lastVerified, ...unbound } = provenance;
+  return { ...projection, provenance: unbound };
 }
 
 /** The stored lifecycle row a `skill_integrity_reactivate` approval reviewed: its state and the hash it names. */

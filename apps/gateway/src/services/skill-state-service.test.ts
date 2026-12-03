@@ -11,6 +11,7 @@ import {
 } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { ApprovalEffectsService } from "./approval-resolution-effects-service.js";
+import { CapabilitySystemService } from "./capability-system-service.js";
 import type { ServiceContext } from "./service-context.js";
 import { SKILL_CONTENT_INTEGRITY_LIMITS, captureSkillContentIntegritySync } from "./skill-content-integrity.js";
 import {
@@ -1001,6 +1002,7 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
   const FILES_CHANGED_WARNING =
     "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
   const REFUSAL = "Only a workspace or managed skill whose files changed can be approved again.";
+  const CHANGED_AGAIN = "This skill's files changed again. Refresh and review the new version.";
   const skillDirs: string[] = [];
 
   afterEach(() => {
@@ -1061,6 +1063,70 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
 
   function approve(harness: Harness, approvalId: string): void {
     harness.storage.approvals.resolve(approvalId, { decision: "approve", resolvedBy: harness.resolverId });
+  }
+
+  /** The approval effect worker over the harness's storage, applying through the skill state owner. */
+  function approvalEffects(harness: Harness) {
+    const backgroundTasks = new Set<Promise<void>>();
+    const effects = new ApprovalEffectsService(
+      { storage: harness.asyncStorage, publishRealtime: vi.fn() } as unknown as ServiceContext,
+      {
+        backgroundTasks,
+        wakeDurableRun: vi.fn(() => ({ outcome: "not_found" }) as never),
+        requestRunProcessing: vi.fn(),
+        findProactiveDurableRunIdsForApproval: vi.fn(() => []),
+        executeCodeModePendingApproval: vi.fn(),
+        executeApprovedPendingAction: vi.fn(),
+        enqueueAfterHooks: vi.fn(),
+        resolveApprovalHookWorkspaceId: vi.fn(() => "default"),
+        executeApprovedSkillLifecycleMutation: (input) => harness.service.executeApprovedSkillLifecycleMutation(input),
+      },
+    );
+    return {
+      async enqueue(approvalId: string) {
+        const enqueued = await effects.enqueueResolutionEffects(harness.storage.approvals.get(approvalId), {
+          decision: "approve",
+          resolvedBy: harness.resolverId,
+        });
+        const effect = enqueued.find((item) => item.effectKind === "skill_lifecycle_apply");
+        if (!effect) throw new Error("expected a skill_lifecycle_apply effect");
+        return effect;
+      },
+      async drain() {
+        effects.requestEffectProcessing();
+        await Promise.all([...backgroundTasks]);
+        effects.stopWorker();
+      },
+    };
+  }
+
+  /** The capability catalog the AI plans with, reading the same stored rows and switches as the skill state owner. */
+  function capabilityCatalog(harness: Harness, skills: LoadedSkill[]): CapabilitySystemService {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-skill-reactivate-root-"));
+    skillDirs.push(rootDir);
+    const unavailable = vi.fn(async (): Promise<never> => {
+      throw new Error("This fixture must not execute tools or approvals.");
+    });
+    return new CapabilitySystemService({
+      rootDir,
+      storage: harness.asyncStorage,
+      runtimeConfig: {
+        candidateRoot: "candidates",
+        codeModeArtifactRoot: "code",
+        tempRoot: "temp",
+        codeModeSandbox: { mode: "best_effort_host", required: true, bestEffortHostEnabled: false },
+      },
+      listLoadedSkills: () => skills,
+      listToolCatalog: () => [],
+      listSwitchedOffToolNames: () => new Set(),
+      readSkillStates: () => harness.service.readSkillStates(),
+      readFeatureFlags: async () => ({ codeModeV1Enabled: false }),
+      invokeTool: unavailable,
+      createApproval: unavailable,
+      resolveApproval: unavailable,
+      publishRealtime: async () => {},
+      readPolicySnapshot: async () => ({}),
+    });
   }
 
   it.each([
@@ -1149,8 +1215,9 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
         approvalId,
         actorId: harness.resolverId,
         provenance: { requesterId: harness.requesterId },
-        summary: { previousTreeSha256: approvedTree.treeSha256, treeSha256: approvedTree.treeSha256 },
+        summary: { treeSha256: approvedTree.treeSha256 },
       });
+      expect(journey?.summary).not.toHaveProperty("previousTreeSha256");
       const activation = harness.storage.gatewaySql
         .prepare(
           `SELECT event_type AS eventType, payload_json AS payloadJson FROM skill_activation_events WHERE skill_id = @skillId`,
@@ -1159,6 +1226,7 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
       expect(activation).toHaveLength(1);
       expect(activation[0]!.eventType).toBe("integrity_reactivated");
       expect(JSON.parse(activation[0]!.payloadJson)).toMatchObject({ approvalId, treeSha256: approvedTree.treeSha256 });
+      expect(JSON.parse(activation[0]!.payloadJson)).not.toHaveProperty("previousTreeSha256");
       expect(harness.storage.skillAggregateRevisions.ensure("runtime_skill", skillId).revision).toBe(2);
       expect(harness.publishRealtime).toHaveBeenCalledWith("skill_integrity_reactivated", "skills", {
         approvalId,
@@ -1175,25 +1243,34 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
     },
   );
 
-  it("binds a legacy row with no exact-byte hash, and records that it had none", async () => {
+  it("refuses files that changed again since the read the operator saw, before any approval", async () => {
+    const dir = skillDir();
+    const row = demotedRow("workspace:meeting-notes", "workspace", dir);
+    const harness = reactivationHarness("workspace:meeting-notes", "workspace", dir, row);
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "Edited again before asking.\n");
+
+    const refusal = await requestReactivation(harness, "workspace:meeting-notes").catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ConflictError);
+    expect(refusal).toMatchObject({
+      code: "WRITE_CONFLICT",
+      message: CHANGED_AGAIN,
+      details: { reason: "files_changed_again" },
+    });
+    expect(countRows(harness, "approvals")).toBe(0);
+    expect(harness.storage.skillLifecycle.find("workspace:meeting-notes")).toEqual(row);
+  });
+
+  it("refuses a legacy row no read has bound to its files yet, before any approval", async () => {
     const dir = skillDir();
     const legacy = demotedRow("workspace:legacy", "workspace", dir, { provenance: { source: "workspace" } });
     const harness = reactivationHarness("workspace:legacy", "workspace", dir, legacy);
 
-    const { approvalId } = (await requestReactivation(harness, "workspace:legacy")).pendingApproval;
-    approve(harness, approvalId);
-    await harness.service.executeApprovedSkillLifecycleMutation({ approvalId });
-
-    const treeSha256 = captureSkillContentIntegritySync(dir).treeSha256;
-    expect(harness.storage.skillLifecycle.find("workspace:legacy")).toMatchObject({
-      lifecycleState: "approved",
-      provenance: { contentIntegrity: { treeSha256, verified: true } },
+    await expect(requestReactivation(harness, "workspace:legacy")).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+      message: CHANGED_AGAIN,
+      details: { reason: "files_changed_again" },
     });
-    expect(
-      harness.storage.governanceJourneyEvents.findByIdempotencyKey(
-        `skill:lifecycle:${approvalId}:workspace:legacy:integrity_reactivated`,
-      )?.summary,
-    ).toMatchObject({ previousTreeSha256: null, treeSha256 });
+    expect(countRows(harness, "approvals")).toBe(0);
   });
 
   it("fails the apply with state drift when the files change between the request and the apply", async () => {
@@ -1212,6 +1289,44 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
     expect((failure as SkillLifecycleApplyError).code).toBe("skill_lifecycle_state_drift");
     expect(harness.storage.skillLifecycle.find("workspace:meeting-notes")).toEqual(row);
     expect(countRows(harness, "governed_lifecycle_events")).toBe(0);
+  });
+
+  it("keeps the approval when the files can't be read at apply, and applies once they read the same", async () => {
+    const dir = skillDir();
+    const row = demotedRow("workspace:meeting-notes", "workspace", dir);
+    const harness = reactivationHarness("workspace:meeting-notes", "workspace", dir, row);
+    const { approvalId } = (await requestReactivation(harness, "workspace:meeting-notes")).pendingApproval;
+    approve(harness, approvalId);
+    const blocker = path.join(dir, "blocker.bin");
+    fs.writeFileSync(blocker, Buffer.alloc(SKILL_CONTENT_INTEGRITY_LIMITS.maxFileBytes + 1));
+
+    const failure = await harness.service
+      .executeApprovedSkillLifecycleMutation({ approvalId })
+      .catch((error: unknown) => error);
+    // A plain infrastructure error, never the terminal drift: nothing changed, the files just couldn't be checked.
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(SkillLifecycleApplyError);
+    expect(harness.storage.skillLifecycle.find("workspace:meeting-notes")).toEqual(row);
+    expect(countRows(harness, "governed_lifecycle_events")).toBe(0);
+
+    // The approval's own effect schedules a retry instead of failing.
+    const worker = approvalEffects(harness);
+    const effect = await worker.enqueue(approvalId);
+    await worker.drain();
+    const deferred = harness.storage.approvalEffects.get(effect.effectId);
+    expect(deferred.status).not.toBe("failed");
+    expect(deferred.status).not.toBe("completed");
+    expect(deferred.result).toMatchObject({ deliveryState: "retry_scheduled", delivered: false });
+
+    fs.rmSync(blocker);
+    expect(await harness.service.executeApprovedSkillLifecycleMutation({ approvalId })).toMatchObject({
+      disposition: "applied",
+      action: "skill_integrity_reactivate",
+    });
+    expect(harness.storage.skillLifecycle.find("workspace:meeting-notes")).toMatchObject({
+      lifecycleState: "approved",
+      trustLabel: "Project-local",
+    });
   });
 
   it("fails the apply with state drift when the stored row changed since the request", async () => {
@@ -1270,6 +1385,47 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
     expect(countRows(harness, "approvals")).toBe(0);
   });
 
+  it("keeps a changed skill out of the AI's callable catalog until its approved files are applied", async () => {
+    const skillId = "workspace:meeting-notes";
+    const dir = skillDir("Approved version.\n");
+    const skill: LoadedSkill = {
+      skillId,
+      name: "Meeting notes",
+      dir,
+      instructionBody: "Approved version.",
+      source: "workspace",
+      declaredTools: [],
+      requires: [],
+      keywords: [],
+      mtime: "2026-12-03T00:00:00.000Z",
+    };
+    const harness = createHarness({ loadedSkills: [skill] });
+    const catalog = capabilityCatalog(harness, [skill]);
+    const listed = async () => (await catalog.listSkills())[0];
+    const callableIds = async () => (await catalog.listCatalog("callable")).map((entry) => entry.capabilityId);
+
+    expect(await listed()).toMatchObject({ lifecycleState: "approved", callable: true });
+    expect(await callableIds()).toContain(`skill:${skillId}`);
+
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "Edited version.\n");
+    expect(await listed()).toMatchObject({
+      lifecycleState: "candidate",
+      callable: false,
+      reviewWarning: FILES_CHANGED_WARNING,
+    });
+    expect(await callableIds()).not.toContain(`skill:${skillId}`);
+
+    // Asking, and even approving, is not applying: the AI still can't use it.
+    const { approvalId } = (await requestReactivation(harness, skillId)).pendingApproval;
+    expect(await listed()).toMatchObject({ lifecycleState: "candidate", callable: false });
+    approve(harness, approvalId);
+    expect(await callableIds()).not.toContain(`skill:${skillId}`);
+
+    await harness.service.executeApprovedSkillLifecycleMutation({ approvalId });
+    expect(await listed()).toMatchObject({ lifecycleState: "approved", callable: true, trustLabel: "Project-local" });
+    expect(await callableIds()).toContain(`skill:${skillId}`);
+  });
+
   it("applies through the approval's own effect once approved", async () => {
     const dir = skillDir();
     const harness = reactivationHarness(
@@ -1280,37 +1436,17 @@ describe("approving a changed skill's files again (skill_integrity_reactivate)",
     );
     const { approvalId } = (await requestReactivation(harness, "workspace:meeting-notes")).pendingApproval;
     approve(harness, approvalId);
-    const backgroundTasks = new Set<Promise<void>>();
-    const effects = new ApprovalEffectsService(
-      { storage: harness.asyncStorage, publishRealtime: vi.fn() } as unknown as ServiceContext,
-      {
-        backgroundTasks,
-        wakeDurableRun: vi.fn(() => ({ outcome: "not_found" }) as never),
-        requestRunProcessing: vi.fn(),
-        findProactiveDurableRunIdsForApproval: vi.fn(() => []),
-        executeCodeModePendingApproval: vi.fn(),
-        executeApprovedPendingAction: vi.fn(),
-        enqueueAfterHooks: vi.fn(),
-        resolveApprovalHookWorkspaceId: vi.fn(() => "default"),
-        executeApprovedSkillLifecycleMutation: (input) => harness.service.executeApprovedSkillLifecycleMutation(input),
-      },
-    );
+    const worker = approvalEffects(harness);
 
-    const enqueued = await effects.enqueueResolutionEffects(harness.storage.approvals.get(approvalId), {
-      decision: "approve",
-      resolvedBy: harness.resolverId,
-    });
-    const effect = enqueued.find((item) => item.effectKind === "skill_lifecycle_apply");
-    expect(effect?.payload).toMatchObject({
+    const effect = await worker.enqueue(approvalId);
+    expect(effect.payload).toMatchObject({
       action: "skill_integrity_reactivate",
       subjectKind: "skill",
       subjectId: "workspace:meeting-notes",
     });
-    effects.requestEffectProcessing();
-    await Promise.all([...backgroundTasks]);
-    effects.stopWorker();
+    await worker.drain();
 
-    const settled = harness.storage.approvalEffects.get(effect!.effectId);
+    const settled = harness.storage.approvalEffects.get(effect.effectId);
     expect(settled.status).toBe("completed");
     expect(settled.result).toMatchObject({ disposition: "applied", action: "skill_integrity_reactivate" });
     expect(harness.storage.skillLifecycle.find("workspace:meeting-notes")).toMatchObject({
