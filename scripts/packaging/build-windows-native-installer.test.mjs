@@ -121,11 +121,13 @@ test("installer promotes during ssInstall before Inno managed state can commit",
   const postInstallStep = curSteps.slice(postInstallIndex);
   const stopRuntimeIndex = installStep.indexOf("StopExistingGoatCitadelRuntime(False);");
   const stopPayloadIndex = installStep.indexOf("StopExistingGoatCitadelPayloadProcesses(False);");
+  const backupIndex = installStep.indexOf("PrepareVerifiedUpgradeBackup();");
   const promoteIndex = installStep.indexOf("PromoteStagedGoatCitadelPayload();");
   const chromiumIndex = installStep.indexOf("InstallChromiumRuntime();");
   const voiceIndex = installStep.indexOf("InstallVoiceRuntime();");
   assert.ok(stopRuntimeIndex >= 0 && stopRuntimeIndex < stopPayloadIndex);
-  assert.ok(stopPayloadIndex < promoteIndex);
+  assert.ok(stopPayloadIndex >= 0 && stopPayloadIndex < backupIndex);
+  assert.ok(backupIndex < promoteIndex);
   assert.ok(promoteIndex < chromiumIndex);
   assert.ok(promoteIndex < voiceIndex);
   assert.doesNotMatch(installStep, /RemoveGoatCitadelPayload\(\)/);
@@ -134,6 +136,10 @@ test("installer promotes during ssInstall before Inno managed state can commit",
   assert.match(installStep, /before Inno begins its managed install transaction/);
   assert.match(installStep, /Selected runtime components are part of install truth/);
   assert.match(iss, /procedure InstallChromiumRuntime\(\);[\s\S]*?RunOrFail\(/);
+  assert.match(
+    iss,
+    /procedure PrepareVerifiedUpgradeBackup\(\);[\s\S]*?GoatCitadelInstallStageRoot\(\)[\s\S]*?RunPayloadOperation\([\s\S]*?installer-backup-preflight[\s\S]*?except[\s\S]*?RaiseException\(/,
+  );
   assert.match(iss, /procedure InstallVoiceRuntime\(\);[\s\S]*?RunOrFail\(/);
 });
 
@@ -361,7 +367,8 @@ test("installer never passes paths to PowerShell as trailing -Command arguments"
 
   assert.match(iss, /\$payloadRoot = ' \+ PowerShellLiteral\(PayloadRoot\)/);
   assert.match(iss, /Remove-Item -LiteralPath ' \+ PowerShellLiteral\(DirectoryPath\)/);
-  assert.match(iss, /-Command "& ' \+ StopCommand \+ ' stop --json"/);
+  assert.match(iss, /-Command "' \+\s*ProfileEnvironment \+ '& ' \+ StopCommand \+ ' stop --json"/);
+  assert.match(iss, /ProfileEnvironment :=[\s\S]*?PowerShellLiteral\(ExpandConstant\('\{app\}\\runtime-root'\)\)/);
   assert.match(iss, /PowerShellLiteral\('\\\\\?\\' \+ AppPayloadPath\)/);
 
   // {app} must never be spliced into a single-quoted PowerShell string by ExpandConstant

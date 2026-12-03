@@ -55,10 +55,10 @@ function Get-UpgradeProfileSnapshot {
 }
 
 function New-BetaUpgradeProfile {
-  param([string]$GatewayUrl)
+  param([string]$GatewayUrl, [string]$WorkspaceName = "Installer upgrade verification")
 
   $seed = Invoke-UpgradeProofRequest $GatewayUrl "/api/v1/dev/verification/seed" "POST" @{
-    workspaceName = "Installer upgrade verification"
+    workspaceName = $WorkspaceName
     sessionTitle = "Installer upgrade transcript"
     sessionCount = 1
     longThreadTurns = 4

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import readline from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 import {
   atomicCompareAndPublishJson,
   atomicCompareAndRemove,
@@ -128,7 +129,6 @@ const runtimeStateDir = path.join(baseDir, "runtime");
 const runtimeLogDir = path.join(runtimeStateDir, "logs");
 const gatewayPidPath = path.join(runtimeStateDir, "gateway.pid");
 const uiPidPath = path.join(runtimeStateDir, "ui.pid");
-const defaultGatewayUrl = `http://127.0.0.1:${readInstalledRuntimeSettings(baseDir).gatewayPort}`;
 const rest = installArgs.passthrough;
 const taskTitle = resolveTaskTitle(command);
 const verboseEnv = installArgs.verbose ? { GOATCITADEL_VERBOSE: "1" } : {};
@@ -144,6 +144,11 @@ async function main() {
 
   if (command === "help" || command === "-h" || command === "--help") {
     printHelp();
+    return;
+  }
+
+  if (command === "installer-backup-preflight") {
+    await runInstallerBackupPreflight(rest);
     return;
   }
 
@@ -742,10 +747,14 @@ function ownsWindowsInstalledProfile() {
 
 function withInstalledProfileLock(operation) {
   if (!ownsWindowsInstalledProfile()) return operation();
+  return withDesktopProfileLock(baseDir, operation);
+}
+
+function withDesktopProfileLock(profileHome, operation) {
   // Seed, stop, and switch under the same lock so a second launcher can't
   // create or start a profile between the shutdown and the directory moves.
   return withManagedLifecycleLock({
-    lockPath: path.join(runtimeStateDir, "locks", "desktop-profile.lifecycle.lock"),
+    lockPath: path.join(profileHome, "runtime", "locks", "desktop-profile.lifecycle.lock"),
     service: "desktop-profile",
     timeoutMs: MANAGED_LIFECYCLE_LOCK_TIMEOUT_MS,
   }, operation);
@@ -1336,7 +1345,7 @@ async function runMcpServerModeStdio(argv) {
   const options = parseMcpServerArgs(argv);
   const state = {
     gatewayUrl: normalizeLauncherGatewayUrl(
-      options.gatewayUrl || process.env.GOATCITADEL_GATEWAY_URL || defaultGatewayUrl,
+      options.gatewayUrl || process.env.GOATCITADEL_GATEWAY_URL || defaultGatewayOrigin(),
     ),
     agentId: options.agentId || process.env.GOATCITADEL_MCP_AGENT_ID || "mcp-stdio-client",
     sessionId:
@@ -1448,7 +1457,7 @@ Usage:
   goatcitadel mcp-server [--gateway-url <url>] [--agent-id <id>] [--session-id <id>] [--workspace-id <id>]
 
 Environment:
-  GOATCITADEL_GATEWAY_URL                     Gateway base URL (default ${defaultGatewayUrl})
+  GOATCITADEL_GATEWAY_URL                     Gateway base URL (default ${defaultGatewayOrigin()})
   GOATCITADEL_AUTH_TOKEN                      Bearer token for Gateway auth
   GOATCITADEL_AUTH_BASIC_USERNAME/PASSWORD    Basic auth credentials
   GOATCITADEL_MCP_AGENT_ID                    Agent id recorded in Gateway policy/audit
@@ -1856,20 +1865,57 @@ function copyMissingEntries(sourceDir, destinationDir) {
 // A packaged install has no workspace tooling; its Gateway ships the compiled admin CLI. Run it
 // against the same runtime root and address as the installed Gateway, so commands such as
 // `admin backup restore` act on the installed data and can tell when that Gateway is running.
-function runPackagedAdmin(adminArgs) {
-  const gatewayUrl = new URL(resolveLauncherRuntimeEndpoints().gateway.url);
-  const profileId = ownsWindowsInstalledProfile() ? readDesktopProfileId(packagedRuntimeRoot) : undefined;
-  run(resolvePackagedNodeExecutable(), [path.join(packagedGatewayDir, "dist", "admin-cli.js"), ...adminArgs], {
-    cwd: packagedGatewayDir,
+function runPackagedAdmin(adminArgs, installer) {
+  const profileHome = installer?.profileHome ?? baseDir;
+  const runtimeRoot = path.join(profileHome, "runtime-root");
+  const adminAppDir = installer?.stagedAppDir ?? appDir;
+  const gatewayDir = path.join(adminAppDir, "gateway");
+  const gatewayUrl = installer
+    ? new URL(`http://127.0.0.1:${readInstalledRuntimeSettings(profileHome).gatewayPort}`)
+    : new URL(resolveLauncherRuntimeEndpoints().gateway.url);
+  const profileId = installer || ownsWindowsInstalledProfile() ? readDesktopProfileId(runtimeRoot) : undefined;
+  const selectedEnvFile = process.env.GOATCITADEL_LOCAL_ENV_FILE?.trim();
+  run(installer ? process.execPath : resolvePackagedNodeExecutable(), [path.join(gatewayDir, "dist", "admin-cli.js"), ...adminArgs], {
+    cwd: gatewayDir,
     env: {
       ...runtimeProcessEnv,
-      GOATCITADEL_APP_DIR: appDir,
-      GOATCITADEL_ROOT_DIR: packagedRuntimeRoot,
-      GOATCITADEL_WINDOWS_PROFILE_RESOURCE: profileId ? desktopCredentialResource(baseDir, profileId) : "",
+      GOATCITADEL_APP_DIR: adminAppDir,
+      GOATCITADEL_ROOT_DIR: runtimeRoot,
+      GOATCITADEL_WINDOWS_PROFILE_RESOURCE: profileId ? desktopCredentialResource(profileHome, profileId) : "",
+      ...(installer && selectedEnvFile
+        ? { GOATCITADEL_LOCAL_ENV_FILE: path.resolve(installer.outgoingAppDir, "gateway", selectedEnvFile) }
+        : {}),
       GATEWAY_HOST: gatewayUrl.hostname.replace(/^\[(.*)\]$/u, "$1"),
       GATEWAY_PORT: gatewayUrl.port || "8787",
     },
   });
+}
+
+async function runInstallerBackupPreflight(input) {
+  const [installDir] = input;
+  if (process.platform !== "win32" || input.length !== 1 || !path.isAbsolute(installDir)) {
+    throw new Error("The Windows installer backup preflight requires an absolute install directory.");
+  }
+  const installRoot = path.resolve(installDir);
+  const outgoingAppDir = path.join(installRoot, "app");
+  // The script runs from the validated staging directory, regardless of launcher environment.
+  const stagedAppDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const existingInstallRoot = fs.lstatSync(path.join(installRoot, "runtime-root"), { throwIfNoEntry: false });
+  const profileHome = existingInstallRoot || !process.env.GOATCITADEL_HOME?.trim() ? installRoot : baseDir;
+  const runBackup = () => runPackagedAdmin(["backup", "prepare-upgrade", "--outgoing-app-dir", outgoingAppDir], {
+    profileHome,
+    stagedAppDir,
+    outgoingAppDir,
+  });
+  if (!fs.lstatSync(path.join(profileHome, "runtime-root"), { throwIfNoEntry: false })) {
+    runBackup();
+    return;
+  }
+  await withDesktopProfileLock(profileHome, runBackup);
+}
+
+function defaultGatewayOrigin() {
+  return `http://127.0.0.1:${readInstalledRuntimeSettings(baseDir).gatewayPort}`;
 }
 
 function resolvePackagedNodeExecutable() {

@@ -14,6 +14,8 @@ export interface BackupManifestContractMinimumSetRecord {
 export interface BackupManifestContractCoverageRecord {
   contractVersion: "1.0";
   minimumSet: BackupManifestContractMinimumSetRecord;
+  /** A SQLite upgrade backup inspected these configured directories and found no JSONL logs. */
+  emptySqliteLogDirectories?: { transcripts?: string; audit?: string };
 }
 
 export interface BackupManifestRecord {

@@ -25,7 +25,9 @@ param(
   [string]$BetaInstallerPath,
 
   [ValidatePattern("^[0-9a-f]{64}$")]
-  [string]$BetaInstallerSha256
+  [string]$BetaInstallerSha256,
+
+  [hashtable]$UnsignedUpgradeProof
 )
 
 Set-StrictMode -Version Latest
@@ -51,6 +53,22 @@ if (Test-Path -LiteralPath $smokeRoot) {
 $installer = (Resolve-Path -LiteralPath $InstallerPath -ErrorAction Stop).Path
 $signedMode = $TrustMode -eq "signed"
 $upgradeMode = -not [string]::IsNullOrWhiteSpace($BetaInstallerPath)
+$matrixUpgrade = $null -ne $UnsignedUpgradeProof
+$upgradeStorageBackend = "sqlite"
+$expectedBetaCommit = "627c83d8afa870f5278816a30b1677e29d7fda83"
+if ($matrixUpgrade) {
+  $runnerArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+  if (-not $upgradeMode -or $signedMode -or $env:GITHUB_ACTIONS -ne "true" -or
+      $env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $Target -cne "windows-$runnerArch" -or
+      $UnsignedUpgradeProof["RunnerArchitecture"] -cne $runnerArch -or
+      $UnsignedUpgradeProof["SourceCommit"] -cnotmatch '^[0-9a-f]{40}$' -or
+      $UnsignedUpgradeProof["StorageBackend"] -cnotin @("sqlite", "bundled-postgres")) {
+    throw "Unsigned upgrade backup proof needs a pinned preview and a disposable runner on the matching architecture."
+  }
+  $upgradeStorageBackend = $UnsignedUpgradeProof["StorageBackend"]
+  $expectedBetaCommit = $UnsignedUpgradeProof["SourceCommit"]
+  . (Join-Path $PSScriptRoot "lib/windows-unsigned-upgrade-proof.ps1")
+}
 $liveMode = $PSCmdlet.ParameterSetName -eq "InstalledLive"
 $recallMode = -not [string]::IsNullOrWhiteSpace($RecallEvidenceDirectory)
 if ($recallMode) {
@@ -99,6 +117,13 @@ $bundledNode = Join-Path $installDir "app/runtime/node/node.exe"
 $launcher = Join-Path $installDir "app/bin/goatcitadel.mjs"
 $appHome = Join-Path $installDir "app"
 $runtimeBase = Join-Path $smokeRoot "runtime"
+$upgradeRuntimeRoot = Join-Path $runtimeBase "runtime-root"
+$upgradeBackupRoot = Join-Path $smokeRoot "automatic-upgrade-backups"
+$postgresBin = if ($upgradeStorageBackend -ceq "bundled-postgres") { $UnsignedUpgradeProof["PostgresBin"] } else { $null }
+if ($upgradeStorageBackend -ceq "bundled-postgres" -and
+    $postgresBin -cne (Join-Path $scratchFullPath "pgsql/bin")) {
+  throw "PostgreSQL upgrade proof requires the pinned tools under the job's scratch directory."
+}
 $webViewDataDir = Join-Path $runtimeBase "webview2"
 $runtimeLogDir = Join-Path $runtimeBase "runtime/logs"
 $desktopStartupPath = Join-Path $runtimeLogDir "desktop-startup.json"
@@ -294,11 +319,10 @@ try {
   $ownsSmokeRoot = $true
   $env:GOATCITADEL_HOME = $runtimeBase
   $env:GOATCITADEL_APP_DIR = $appHome
-  # Exercise the shipped database default on a clean install. Pin SQLite only for
-  # the historical beta upgrade fixture.
+  # Clean installs exercise the shipped default. Upgrade cases select the fixture's established database driver.
   Remove-Item Env:GOATCITADEL_DATABASE_DRIVER -ErrorAction SilentlyContinue
   if ($upgradeMode) {
-    $env:GOATCITADEL_DATABASE_DRIVER = "sqlite"
+    $env:GOATCITADEL_DATABASE_DRIVER = if ($upgradeStorageBackend -ceq "bundled-postgres") { "postgres" } else { "sqlite" }
   }
   $env:WEBVIEW2_USER_DATA_FOLDER = $webViewDataDir
   Remove-Item Env:GOATCITADEL_DESKTOP_LAUNCHER -ErrorAction SilentlyContinue
@@ -318,6 +342,24 @@ try {
       GOATCITADEL_DISABLE_SECRET_STORE = "true"
       GOATCITADEL_DEV_DIAGNOSTICS_ENABLED = "true"
     }
+    if ($matrixUpgrade) {
+      $upgradeSettings["GOATCITADEL_BACKUP_DIR"] = $upgradeBackupRoot
+    }
+    if ($postgresBin) {
+      $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+      $listener.Start()
+      try { $postgresPort = $listener.LocalEndpoint.Port }
+      finally { $listener.Stop() }
+      $upgradeSettings += @{
+        GOATCITADEL_POSTGRES_MODE = "bundled"
+        GOATCITADEL_BUNDLED_POSTGRES_ENABLED = "true"
+        GOATCITADEL_BUNDLED_POSTGRES_AUTOSTART = "true"
+        GOATCITADEL_BUNDLED_POSTGRES_BIN_DIR = $postgresBin
+        GOATCITADEL_BUNDLED_POSTGRES_DATA_DIR = "./data/postgres"
+        GOATCITADEL_BUNDLED_POSTGRES_PORT = [string]$postgresPort
+        LC_ALL = "C"
+      }
+    }
     foreach ($name in $upgradeSettings.Keys) {
       $upgradeEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
       [Environment]::SetEnvironmentVariable($name, $upgradeSettings[$name], "Process")
@@ -327,13 +369,15 @@ try {
       throw "Beta installer exited with $($betaInstall.ExitCode)"
     }
     $betaManifest = Get-Content -LiteralPath (Join-Path $appHome "release-manifest.json") -Raw | ConvertFrom-Json
-    if ($betaManifest.target -cne $Target -or $betaManifest.version -cne "0.9.2-beta.2" -or
-        $betaManifest.sourceCommit -cne "627c83d8afa870f5278816a30b1677e29d7fda83" -or $betaManifest.sourceModified -ne $false) {
+    if ($betaManifest.target -cne $Target -or $betaManifest.sourceCommit -cne $expectedBetaCommit -or
+        [string]::IsNullOrWhiteSpace([string]$betaManifest.version) -or
+        (-not $matrixUpgrade -and $betaManifest.version -cne "0.9.2-beta.2") -or
+        $betaManifest.sourceModified -ne $false) {
       throw "Installed beta manifest does not match the pinned upgrade source."
     }
     $originalNodePath = [Environment]::GetEnvironmentVariable("NODE_PATH", "Process")
     try {
-      if ($Target -eq "windows-arm64") {
+      if ($Target -eq "windows-arm64" -and -not $matrixUpgrade) {
         $env:NODE_PATH = New-BetaArm64SeedModulePath $appHome $detachedReleaseManifestPath (Join-Path $smokeRoot "beta-seed-modules")
       }
       $betaLaunchOutput = & $bundledNode $launcher launch --no-open --wait --json 2>$launchStderr
@@ -352,7 +396,56 @@ try {
       throw "The pinned beta did not reach packaged runtime readiness."
     }
     $betaSnapshot = New-BetaUpgradeProfile $betaLaunch.gatewayUrl
+    if ($postgresBin) { $originalPostgresId = Get-UnsignedUpgradePostgresClusterId $postgresBin $upgradeRuntimeRoot }
     Stop-InstalledProcesses
+    if ($matrixUpgrade) {
+      if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
+      $refusal = @{ Installer = $installer; SetupArgs = $installerArgs; AppHome = $appHome; Scratch = $smokeRoot }
+      $blockedBackupRoot = Join-Path $smokeRoot "file-blocking-backup-directory"
+      Set-Content -LiteralPath $blockedBackupRoot -Value "Disposable upgrade fixture"
+      $refusal["Fault"] = "backup-create-failure"
+      $refusal["EnvironmentOverrides"] = @{ GOATCITADEL_BACKUP_DIR = $blockedBackupRoot }
+      $refusal["ExpectedReason"] = "could not create and verify an upgrade backup"
+      $creationRefusal = Assert-UnsignedUpgradeBackupRefusal @refusal
+
+      $refusal["Fault"] = "backup-verify-failure"
+      if ($postgresBin) {
+        $faultBin = Join-Path $smokeRoot "postgres-backup-verification-fault"
+        Copy-Item -LiteralPath $postgresBin -Destination $faultBin -Recurse
+        # pg_dump writes a real archive. Its sibling verifier refuses pg_restore's arguments.
+        Copy-Item -LiteralPath (Join-Path $postgresBin "pg_isready.exe") -Destination (Join-Path $faultBin "pg_restore.exe") -Force
+        $refusal["EnvironmentOverrides"] = @{ GOATCITADEL_PG_DUMP_PATH = (Join-Path $faultBin "pg_dump.exe") }
+        $refusal["ExpectedReason"] = "pg_restore could not read the complete PostgreSQL backup archive"
+        $verificationRefusal = Assert-UnsignedUpgradeBackupRefusal @refusal
+      } else {
+        $sqliteDatabase = Join-Path $upgradeRuntimeRoot "data/index.db"
+        $refusal["EnvironmentOverrides"] = @{}
+        $refusal["ExpectedReason"] = "SQLite foreign_key_check found a violation"
+        Set-UnsignedUpgradeSqliteBackupFault $bundledNode $sqliteDatabase "add"
+        try {
+          $verificationRefusal = Assert-UnsignedUpgradeBackupRefusal @refusal
+        }
+        finally {
+          Set-UnsignedUpgradeSqliteBackupFault $bundledNode $sqliteDatabase "remove"
+        }
+      }
+
+      $relaunch = & $bundledNode $launcher launch --no-open --wait --json 2>$launchStderr
+      $relaunchExitCode = $LASTEXITCODE
+      $relaunchLine = $relaunch | Where-Object { $_.TrimStart().StartsWith("{") } | Select-Object -Last 1
+      if ($relaunchExitCode -ne 0 -or -not $relaunchLine) {
+        throw "The outgoing preview did not reopen after both backup refusals."
+      }
+      $prior = $relaunchLine | ConvertFrom-Json
+      if ($prior.status -ne "ready") { throw "The outgoing preview did not become ready for retry." }
+      $unchanged = Get-UpgradeProfileSnapshot $prior.gatewayUrl $betaSnapshot.WorkspaceId $betaSnapshot.SessionId $betaSnapshot.Marker
+      if ($unchanged.WorkspaceName -cne $betaSnapshot.WorkspaceName -or $unchanged.Transcript -cne $betaSnapshot.Transcript) {
+        throw "Backup refusals changed the outgoing preview's seeded data."
+      }
+      $retrySnapshot = New-BetaUpgradeProfile $prior.gatewayUrl "Installer upgrade retry verification"
+      Stop-InstalledProcesses
+      if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
+    }
     $env:GOATCITADEL_DEV_DIAGNOSTICS_ENABLED = "false"
   }
   $install = Start-Process -FilePath $installer -ArgumentList $installerArgs -Wait -PassThru
@@ -460,6 +553,19 @@ try {
   }
   if ($liveMode -and $releaseManifest.sourceCommit -cne $LiveAcceptance.CandidateCommit) {
     throw "The installed manifest does not identify the requested candidate commit."
+  }
+  if ($matrixUpgrade) {
+    $preLaunchBackup = @{
+      Node = $bundledNode
+      Launcher = $launcher
+      RuntimeRoot = $upgradeRuntimeRoot
+      BackupRoot = $upgradeBackupRoot
+      Candidate = $releaseManifest
+      StorageBackend = $upgradeStorageBackend
+      PostgresBin = $postgresBin
+      RetrySessionId = $retrySnapshot.SessionId
+    }
+    $beforeFirstLaunch = Test-UnsignedUpgradeBackupBeforeLaunch @preLaunchBackup
   }
   & $payloadValidatorPath `
     -StageRoot $installDir `
@@ -710,7 +816,16 @@ try {
     if ($current.WorkspaceName -cne $betaSnapshot.WorkspaceName -or $current.Transcript -cne $betaSnapshot.Transcript) {
       throw "Unattended upgrade changed the beta workspace or saved transcript."
     }
-    Write-Host "Beta upgrade preserved the workspace, transcript, guidance file, and setting in SQLite."
+    if ($matrixUpgrade) {
+      $afterRetry = Get-UpgradeProfileSnapshot $runtimeStatus.gatewayUrl $retrySnapshot.WorkspaceId $retrySnapshot.SessionId $retrySnapshot.Marker
+      if ($afterRetry.Transcript -cne $retrySnapshot.Transcript) {
+        throw "Unattended upgrade did not retain the transcript written after both backup refusals."
+      }
+    }
+    if ($postgresBin -and (Get-UnsignedUpgradePostgresClusterId $postgresBin $upgradeRuntimeRoot) -cne $originalPostgresId) {
+      throw "The upgraded profile did not reopen its original PostgreSQL cluster."
+    }
+    Write-Host "Beta upgrade preserved the workspace, transcript, guidance file, and setting in $upgradeStorageBackend."
   }
 
   if (-not $upgradeMode -and -not (Test-Path -LiteralPath (Join-Path $runtimeBase "runtime-root/data/index.db") -PathType Leaf)) {
@@ -718,6 +833,7 @@ try {
   }
 
   Stop-InstalledProcesses
+  if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
   Start-Sleep -Seconds 2
 
   if ($liveMode) {
@@ -768,23 +884,35 @@ try {
     }
   }
   if ($upgradeMode) {
-    $dataPreserved = Test-Path -LiteralPath (Join-Path $runtimeBase "runtime-root/data/index.db") -PathType Leaf
+    $databaseMarker = if ($postgresBin) { "data/postgres/PG_VERSION" } else { "data/index.db" }
+    $dataPreserved = Test-Path -LiteralPath (Join-Path $upgradeRuntimeRoot $databaseMarker) -PathType Leaf
     if (-not $dataPreserved) {
-      throw "Uninstaller did not retain the upgrade profile's SQLite data."
+      throw "Uninstaller did not retain the upgrade profile's $upgradeStorageBackend data."
     }
     $upgradeProofPath = Join-Path $scratchFullPath "$Target-beta-upgrade-proof.json"
-    [ordered]@{
+    $upgradeProof = [ordered]@{
       target = $Target
-      storageBackend = "sqlite"
+      storageBackend = $upgradeStorageBackend
       fromVersion = $betaManifest.version
       fromCommit = $betaManifest.sourceCommit
       fromInstallerSha256 = $observedBetaHash.ToLowerInvariant()
       candidateVersion = $releaseManifest.version
       candidateCommit = $releaseManifest.sourceCommit
       candidateInstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-      betaSeedDependency = if ($Target -eq "windows-arm64") { "@img/sharp-win32-arm64 from the manifested candidate" } else { $null }
+      betaSeedDependency = if ($Target -eq "windows-arm64" -and -not $matrixUpgrade) { "@img/sharp-win32-arm64 from the manifested candidate" } else { $null }
       retained = @("workspace", "chat transcript", "guidance file", "workspace setting", "uninstalled profile data")
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $upgradeProofPath -Encoding UTF8
+    }
+    if ($matrixUpgrade) {
+      $upgradeProof["preview"] = $UnsignedUpgradeProof["Preview"]
+      $upgradeProof["runnerArchitecture"] = $UnsignedUpgradeProof["RunnerArchitecture"]
+      $upgradeProof["postgresToolArchitecture"] = if ($postgresBin) { "x64" } else { $null }
+      $upgradeProof["postgresClusterPreserved"] = if ($postgresBin) { $true } else { $null }
+      $upgradeProof["backupBeforeFirstLaunch"] = $beforeFirstLaunch
+      $upgradeProof["backupCreateRefusal"] = $creationRefusal
+      $upgradeProof["backupVerifyRefusal"] = $verificationRefusal
+      $upgradeProof["outgoingBuildReadback"] = $true
+    }
+    $upgradeProof | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $upgradeProofPath -Encoding UTF8
   }
   if ($liveMode -or $recallMode) {
     $lifecycleEvidence = if ($liveMode) { $LiveAcceptance.EvidenceDirectory } else { $RecallEvidenceDirectory }
@@ -824,6 +952,7 @@ finally {
     if ($ownsSmokeRoot) {
       try {
         Stop-InstalledProcesses
+        if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
       }
       catch {
         $cleanupFailures.Add("Installed process cleanup failed: $($_.Exception.Message)")
