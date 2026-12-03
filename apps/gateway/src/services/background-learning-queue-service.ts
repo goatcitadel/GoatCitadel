@@ -292,6 +292,7 @@ export class BackgroundLearningQueueService {
         const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         let result: Record<string, unknown> | undefined;
         let settlement: OperationSettlement | undefined;
+        let preempted: boolean | undefined;
         try {
           // Recheck source hashes immediately before dispatch. Extraction is
           // tool-free and happens outside every database transaction.
@@ -329,6 +330,9 @@ export class BackgroundLearningQueueService {
           if (!controller.signal.aborted) throw error;
         } finally {
           this.activeLocalReviews.delete(controller);
+          // Foreground priority or the worker's own signal stopped the call;
+          // the model did not fail, so it never counts toward the failure cap.
+          preempted = combined.aborted;
           settlement = await this.settlement(operation.operationId);
           job = await this.deps.storage.backgroundLearningJobs.settleDispatch(
             job.jobId,
@@ -336,12 +340,17 @@ export class BackgroundLearningQueueService {
             job.revision,
             settlement,
             result,
+            { preempted },
           );
         }
         // Usage proved the call produced nothing: the next drain dispatches a
         // new generation, or the job was cancelled after repeated failures.
         if (settlement === "failed")
-          return outcome(job, job.status === "cancelled" ? "complete" : "deferred", "learning_model_failed");
+          return outcome(
+            job,
+            job.status === "cancelled" ? "complete" : "deferred",
+            preempted ? "dispatch_preempted" : "learning_model_failed",
+          );
         if (job.operation?.status !== "settled")
           return outcome(
             job,

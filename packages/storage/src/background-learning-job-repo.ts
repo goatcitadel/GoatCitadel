@@ -219,12 +219,16 @@ export class BackgroundLearningJobRepository {
       throw error;
     }
   }
+  /** `preempted` marks a failed call that the queue itself aborted (foreground
+   * priority or worker shutdown): it is refunded and retried like any failed
+   * call, but it neither resets nor advances the consecutive-failure count. */
   public settleDispatch(
     jobId: string,
     claim: LearningReviewClaim,
     expectedRevision: number,
     status: "settled" | "not_started" | "unknown" | "failed",
     result?: Record<string, unknown>,
+    options: { preempted?: boolean } = {},
   ): LearningReviewJob {
     return this.update(jobId, claim, expectedRevision, (job) => {
       if (!job.operation || !["dispatching", "unknown"].includes(job.operation.status))
@@ -265,6 +269,7 @@ export class BackgroundLearningJobRepository {
       }
       if (status === "failed") {
         const { operation: _failed, ...retryable } = job;
+        if (options.preempted) return { ...retryable, status: "running" };
         const dispatchFailures = (job.dispatchFailures ?? 0) + 1;
         return dispatchFailures >= MAX_LEARNING_DISPATCH_FAILURES
           ? { ...retryable, dispatchFailures, status: "cancelled", reasonCode: "learning_model_failed" }

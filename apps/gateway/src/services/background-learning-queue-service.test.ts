@@ -517,3 +517,78 @@ it("releases a job parked for reconciliation once its usage proves the call used
   expect(result.reasonCode).not.toBe("usage_reconciliation_required");
   expect(f.extract).toHaveBeenCalledTimes(1);
 });
+
+it("cancels a job after three counted model failures and reports it complete", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true }),
+    job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  f.extract.mockImplementation(async () => {
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    recordLocalUsage(f.storage, operationId, { outcome: "failed_after_usage" });
+    return [];
+  });
+  const outcomes = [];
+  for (let attempt = 0; attempt < 3; attempt++) outcomes.push(await f.service().process(run));
+  expect(outcomes.map((item) => [item.disposition, item.reasonCode])).toEqual([
+    ["deferred", "learning_model_failed"],
+    ["deferred", "learning_model_failed"],
+    ["complete", "learning_model_failed"],
+  ]);
+  expect(f.storage.backgroundLearningJobs.get(job.jobId)).toMatchObject({
+    status: "cancelled",
+    reasonCode: "learning_model_failed",
+    dispatchFailures: 3,
+  });
+  expect(await f.service().process(run)).toMatchObject({ disposition: "complete" });
+  expect(f.extract).toHaveBeenCalledTimes(3);
+  expect(f.propose).not.toHaveBeenCalled();
+});
+
+it("does not count preempted dispatches as model failures", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const service = f.service(),
+    worker = new AbortController();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true }),
+    job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  // Foreground Chat, then the worker's own shutdown signal, then Chat again.
+  const preemptions = [
+    () => service.notifyForegroundActivity(),
+    () => worker.abort(new Error("Worker is stopping.")),
+    () => service.notifyForegroundActivity(),
+  ];
+  f.extract.mockImplementation(async () => {
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    const preempt = preemptions.shift();
+    if (!preempt) {
+      recordLocalUsage(f.storage, operationId, { outcome: "succeeded", inputTokens: 90, outputTokens: 20 });
+      return [{ kind: "preference" as const, content: "Prefer concise replies", confidence: 0.9 }];
+    }
+    preempt();
+    recordLocalUsage(f.storage, operationId, { outcome: "cancelled" });
+    // The review service swallows the abort and returns no facts.
+    return [];
+  });
+  for (let attempt = 0; attempt < 3; attempt++)
+    expect(await service.process(run, attempt === 1 ? worker.signal : undefined)).toMatchObject({
+      disposition: "deferred",
+      reasonCode: "dispatch_preempted",
+    });
+  const preempted = f.storage.backgroundLearningJobs.get(job.jobId)!;
+  expect(preempted).toMatchObject({ status: "running", dispatchGeneration: 3 });
+  expect(preempted.dispatchFailures).toBeUndefined();
+  expect(preempted.operation).toBeUndefined();
+  expect(await service.process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
+  expect(f.extract).toHaveBeenCalledTimes(4);
+});

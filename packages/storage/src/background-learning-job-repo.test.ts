@@ -426,3 +426,44 @@ it("cancels a job after its third consecutive failed model call, not after earli
   assert.equal(job.dispatchGeneration, 4);
   assert.equal(f.repo.get(job.jobId)?.status, "cancelled");
 });
+it("refunds a preempted call without counting it: preemption neither resets nor advances the failure count", () => {
+  const f = fixture();
+  const frozen = claimFrozenJob(f),
+    claim = frozen.claim,
+    localBudget = { ...paidBudget, providerId: "llamacpp", reservedCostUsd: 0 };
+  let job = frozen.job;
+  const modelError: UsageRow = { outcome: "failed_after_usage", costUsd: 0 },
+    preemption: UsageRow = { outcome: "cancelled", costUsd: 0 };
+  const steps = [
+    { preempted: false, row: modelError },
+    { preempted: true, row: preemption },
+    { preempted: false, row: modelError },
+    { preempted: true, row: preemption },
+    { preempted: true, row: preemption },
+    { preempted: false, row: modelError },
+  ];
+  const observed: Array<[string, number | undefined]> = [];
+  for (const [index, step] of steps.entries()) {
+    const operationId = `preemption-${index + 1}`;
+    job = f.repo.beginDispatch(
+      job.jobId,
+      claim,
+      { operationId, stage: "memory", from: 0, through: 1, budget: localBudget },
+      job.revision,
+    )!;
+    recordUsage(f, operationId, step.row);
+    job = f.repo.settleDispatch(job.jobId, claim, job.revision, "failed", undefined, { preempted: step.preempted });
+    assert.equal(job.operation, undefined);
+    assert.equal(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()).unsettledOperations, 0);
+    observed.push([job.status, job.dispatchFailures]);
+  }
+  assert.deepEqual(observed, [
+    ["running", 1],
+    ["running", 1],
+    ["running", 2],
+    ["running", 2],
+    ["running", 2],
+    ["cancelled", 3],
+  ]);
+  assert.equal(job.reasonCode, "learning_model_failed");
+});
