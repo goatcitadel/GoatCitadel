@@ -34,19 +34,27 @@ function displayState(value: unknown): CapabilitySkillState | undefined {
 
 /**
  * Review the pending change next to the control that asked for it: the switch, or Approve changed files. A decline
- * publishes no skill event, so check it here without waiting for the next scheduled read.
+ * publishes no skill event, so check it here without waiting for the next scheduled read. When the control that asked
+ * has gone by the time the decision settles (Approve changed files, once another read stopped offering it), focus goes
+ * to `fallbacks`, the first that is on the page: the switch, then the panel itself.
  */
 function ApprovalInPlace({
   item,
   sw,
   approvalId,
   returnTo,
+  fallbacks,
 }: {
   item: CapabilitySkillItem;
   sw: SkillSwitch;
   approvalId: string;
   returnTo: RefObject<HTMLButtonElement | null>;
+  fallbacks: readonly RefObject<HTMLElement | null>[];
 }) {
+  const returnFocus = () => {
+    const target = [returnTo, ...fallbacks].map((ref) => ref.current).find((element) => element?.isConnected);
+    target?.focus({ preventScroll: true });
+  };
   return (
     <SettingsApprovalDialog
       approvalId={approvalId}
@@ -70,7 +78,7 @@ function ApprovalInPlace({
       }}
       presentation="inline"
       loadFailureHint="Reload to try again."
-      returnFocus={() => returnTo.current?.focus({ preventScroll: true })}
+      returnFocus={returnFocus}
       onResolved={() => sw.checkApproval()}
     />
   );
@@ -106,6 +114,16 @@ function useApproveFilesButton(
   return { button, ref };
 }
 
+/** The files the panel's details show, which Approve changed files asks for. */
+export interface ShownSkillFiles {
+  /** Their tree, once the details say an approval would bind exactly these files (`reactivatable`); else absent. */
+  treeSha256: string | undefined;
+  /** The details are being read, so what they show may be about to change. */
+  reading: boolean;
+  /** Reads the details again. */
+  readAgain(): void;
+}
+
 /**
  * The panel's switch, named "Turn it on or off: <name>" so it never shares a name with the skill's row. The state word
  * stands once, in the badge at the top of the panel, so the switch prints none beside itself. Under it: why the change
@@ -117,6 +135,9 @@ function useApproveFilesButton(
  * they apply. It is described by the panel's reason line (`reasonId`), which says why the files need approving, and by
  * the note. `panel` is the whole panel, which takes focus when the button goes and there is no switch to take it.
  *
+ * The button asks for exactly the files the details show (`files`): while they are read it stays busy, and details
+ * that don't say these are the files an approval would bind are read again rather than guessed at.
+ *
  * Beside the page the skill's row reads the wait and a failure out, so the panel stays quiet; a modal inspector hides
  * the page, so there (`announce`) the panel reads them out itself.
  */
@@ -127,6 +148,7 @@ export function SkillPanelSwitch({
   announce,
   reasonId,
   panel,
+  files,
 }: {
   item: CapabilitySkillItem;
   sw: SkillSwitch;
@@ -134,6 +156,7 @@ export function SkillPanelSwitch({
   announce: boolean;
   reasonId: string;
   panel: RefObject<HTMLElement | null>;
+  files: ShownSkillFiles;
 }) {
   const noteId = useId();
   const skillsInChatOn = useFeatureSwitchOn("chatSkillInstructionsV1Enabled");
@@ -187,12 +210,13 @@ export function SkillPanelSwitch({
         {item.pinned ? <p>{PINNED_NOTE}</p> : null}
       </div>
       {offersFiles ? (
-        // Busy rather than disabled while its change is under way, so a keyboard operator keeps their place.
+        // Busy rather than disabled while its change is under way or the details are read, so a keyboard operator
+        // keeps their place.
         <Button
           ref={approveFiles.ref}
           size="sm"
-          loading={busy}
-          onClick={sw.reactivate}
+          loading={busy || files.reading}
+          onClick={() => (files.treeSha256 ? sw.reactivate(files.treeSha256) : files.readAgain())}
           aria-describedby={`${reasonId} ${noteId}`}
         >
           Approve changed files
@@ -205,6 +229,7 @@ export function SkillPanelSwitch({
           sw={sw}
           approvalId={sw.waitingApprovalId}
           returnTo={sw.reactivation || !item.switchable ? approveFiles.button : switchButton}
+          fallbacks={[switchButton, panel]}
         />
       ) : null}
       {sw.failure ? (

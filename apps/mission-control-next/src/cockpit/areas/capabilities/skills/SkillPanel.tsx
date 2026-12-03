@@ -12,7 +12,7 @@ import { Section } from "../../../ui/Section";
 import { StatusBadge } from "../../../ui/StatusBadge";
 import { FromPluginLink } from "../plugins/FromPluginLink";
 import { SkillPanelDetail } from "./SkillPanelDetail";
-import { SkillPanelSwitch } from "./SkillPanelSwitch";
+import { SkillPanelSwitch, type ShownSkillFiles } from "./SkillPanelSwitch";
 import { SkillRemoval } from "./SkillRemoval";
 import { removalLeftoversKey } from "./skill-removal-outcome";
 import {
@@ -21,10 +21,13 @@ import {
   skillCategoryLabel,
   SKILL_TONE_TEXT,
   skillReviewWarning,
+  type SkillStatePresentation,
 } from "./skill-view";
 import { useSkillSwitch } from "./use-skill-switch";
 
 const NOT_LISTED = <p className="text-sm text-fg-muted">This skill isn&apos;t in the list anymore.</p>;
+/** The states whose reason line gives way to the Gateway's own warning about the skill's files, when it has one. */
+const WARNED_STATES: ReadonlySet<SkillStatePresentation["kind"]> = new Set(["not_usable", "off", "left_out"]);
 
 /** The uses line, and when the skill was last used once the counts say so. */
 function UsesLine({ skillId }: { skillId: string }) {
@@ -53,11 +56,17 @@ function SkillDetails({
   // The uses line has its own section here, so an On skill's reason is left empty.
   const state = presentSkillState(item, sw);
   const detail = useQuery(skillDetailQuery(activeWorkspaceId, item.skillId));
+  const shown = recordView(detail).record;
   // Files that couldn't be read, or a built-in's that no longer match this release: the Gateway's own warning says why
-  // better than the review state the list gives.
-  const reason =
-    (state.kind === "not_usable" ? skillReviewWarning(item.origin, recordView(detail).record) : undefined) ??
-    state.reason;
+  // better than the review state the list gives, whether the skill is also off or left out of this workspace.
+  const reason = (WARNED_STATES.has(state.kind) ? skillReviewWarning(item.origin, shown) : undefined) ?? state.reason;
+  // Approve changed files asks for the files these details show, and only once the Gateway says they are the files an
+  // approval would bind (`reactivatable`): the instructions on the panel are then theirs.
+  const files: ShownSkillFiles = {
+    treeSha256: shown?.reactivatable ? shown.provenance?.treeSha256 : undefined,
+    reading: detail.isFetching,
+    readAgain: () => void detail.refetch(),
+  };
   const reasonId = useId();
   // Where focus goes when the control that had it leaves and the skill has no switch to take it.
   const panel = useRef<HTMLDivElement>(null);
@@ -87,7 +96,15 @@ function SkillDetails({
         ) : null}
       </div>
       <p className="text-sm text-fg-secondary">{item.description}</p>
-      <SkillPanelSwitch item={item} sw={sw} state={state} announce={announce} reasonId={reasonId} panel={panel} />
+      <SkillPanelSwitch
+        item={item}
+        sw={sw}
+        state={state}
+        announce={announce}
+        reasonId={reasonId}
+        panel={panel}
+        files={files}
+      />
       {item.removable ? <SkillRemoval skillId={item.skillId} name={item.name} workspaceId={activeWorkspaceId} /> : null}
       <Section title="Uses" headingLevel={3}>
         <UsesLine skillId={item.skillId} />

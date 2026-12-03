@@ -17,6 +17,8 @@ const BUILT_IN_FILES_CHANGED_WARNING =
   "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
 const FILES_UNREADABLE_WARNING =
   "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+const FILES_NOT_CHECKED_WARNING =
+  "GoatCitadel hasn't checked this skill's files yet, so the AI can't use it until you approve them.";
 
 const tempRoots: string[] = [];
 
@@ -339,8 +341,21 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
         const { rootDir, skillDir, skill, stored } = await approvedSkill(source);
         const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [stored] });
         const blocker = await makeUnreadable(skillDir);
+        const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
         const unreadable = (await restarted.service.listSkills())[0]!;
+        // Why, for whoever reads the Gateway's log: the skill and the kind of error, never a path inside its folder.
+        const warnings = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(skill.skillId));
+        stderr.mockRestore();
+        expect(warnings.length).toBeGreaterThan(0);
+        expect(JSON.parse(warnings[0]!)).toMatchObject({
+          level: "warn",
+          component: "core:capability-system",
+          skillId: skill.skillId,
+          errorName: "SkillContentIntegrityLimitError",
+        });
+        expect(warnings.join("\n")).not.toContain("blocker.bin");
+        expect(warnings.join("\n")).not.toContain(path.basename(rootDir));
         expect(unreadable).toMatchObject({
           lifecycleState: "candidate",
           callable: false,
@@ -404,14 +419,20 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
       expect(firstSight?.provenance?.contentIntegrity).toBeUndefined();
       expect(await harness.service.listCatalog("callable")).toEqual([]);
 
-      // Once readable, it waits for the operator to approve its files, like any row with no exact-byte binding.
+      // Once readable, it waits for the operator to approve its files, like any row with no exact-byte binding. Nobody
+      // approved it, so it never says its files changed since an approval.
       await fs.rm(blocker);
-      expect((await harness.service.listSkills())[0]).toMatchObject({
+      const waiting = {
         lifecycleState: "candidate",
         callable: false,
         trustLabel: "Exact-byte review required",
-        reviewWarning: FILES_CHANGED_WARNING,
-      });
+        reviewWarning: FILES_NOT_CHECKED_WARNING,
+      };
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
+      // Files edited before anyone approved them still haven't been approved.
+      await fs.writeFile(path.join(skillDir, "SKILL.md"), "Edited before any approval.\n");
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
     });
 
     it.each(["workspace", "managed"] as const)(
@@ -439,7 +460,7 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
       },
     );
 
-    it("tells a legacy row with no exact-byte binding the same way", async () => {
+    it("tells a legacy row with no exact-byte binding that its files haven't been checked yet", async () => {
       const { rootDir, skill, stored } = await approvedSkill("workspace");
       const legacy: SkillLifecycleRecord = { ...stored, provenance: { source: "workspace" } };
       const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [legacy] });
@@ -447,7 +468,7 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
       expect((await restarted.service.listSkills())[0]).toMatchObject({
         lifecycleState: "candidate",
         callable: false,
-        reviewWarning: FILES_CHANGED_WARNING,
+        reviewWarning: FILES_NOT_CHECKED_WARNING,
       });
     });
   });

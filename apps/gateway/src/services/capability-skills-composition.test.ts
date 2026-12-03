@@ -92,6 +92,7 @@ function owners(overrides: Partial<CapabilitySkillsOwners> = {}): CapabilitySkil
       requestSkillIntegrityReactivation: vi.fn(async () => REACTIVATION_WAITING),
     },
     loadedSkills: vi.fn(() => [{ skillId: "bundled:research" }]),
+    reloadLoadedSkills: vi.fn(async () => []),
     // A workspace that chose nothing: its turns may load every skill.
     listWorkspaceTurnSkills: vi.fn(async () => [RESEARCH]),
     capabilities: { listCapabilityCatalog: vi.fn(async () => []) },
@@ -277,6 +278,30 @@ describe("composeCapabilitySkills", () => {
     // The state owner's host looks skills up here, and so does the Skills tab's switchable flag.
     expect(source).toContain("listSkills: async () => this.skillsService.list(),");
     expect(source).toContain("loadedSkills: () => this.skillsService.list(),");
+    // Both read the loader's cache, and both refresh that same cache: the details of a changed skill before they show
+    // its instructions, and the state owner once approved files apply.
+    expect(source).toContain("reloadLoadedSkills: () => this.skillsService.reload(),");
+    expect(source).toContain("reloadSkills: () => this.skillsService.reload(),");
+  });
+
+  it("refreshes the loaded skills for the details of a skill whose changed files wait for approval", async () => {
+    const changed: SkillListItem = {
+      ...RESEARCH,
+      skillId: "workspace:notes",
+      source: "workspace",
+      capabilityCategory: "project_local",
+      lifecycleState: "candidate",
+      trustLabel: "Exact-byte review required",
+    };
+    const parts = owners({
+      skills: { listSkills: vi.fn(async () => [changed]), setSkillState: vi.fn(async () => WAITING) },
+      reloadLoadedSkills: vi.fn(async () => []),
+    });
+
+    const detail = await composeCapabilitySkills(parts).skills.detail("workspace-a", "workspace:notes");
+
+    expect(parts.reloadLoadedSkills).toHaveBeenCalledTimes(1);
+    expect(detail.skillId).toBe("workspace:notes");
   });
 
   it("reads a shipped skill as built in only when it came from this install's own packs", async () => {
@@ -396,12 +421,14 @@ describe("composeCapabilitySkills", () => {
 
     const outcome = await composeCapabilitySkills(parts).actions.reactivate({
       skillId: "workspace:notes",
+      expectedTreeSha256: "ab".repeat(32),
       actorId: "operator-1",
     });
 
     expect(outcome).toEqual({ status: "waiting", approvalId: "approval-notes" });
     expect(parts.skillReactivation.requestSkillIntegrityReactivation).toHaveBeenCalledExactlyOnceWith(
       "workspace:notes",
+      "ab".repeat(32),
       { requesterId: "operator-1" },
     );
     expect(parts.skills.setSkillState).not.toHaveBeenCalled();

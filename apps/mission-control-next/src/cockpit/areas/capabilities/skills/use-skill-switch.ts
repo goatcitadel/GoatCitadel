@@ -96,10 +96,11 @@ export interface SkillSwitch {
   /** Pauses the skill (`sleep`) or resumes it (`enabled`). The panel offers it; the row doesn't. */
   setPaused(next: boolean): void;
   /**
-   * Asks to approve the files a `reactivatable` skill has now, so the AI can use it again. Its state stays as it is.
-   * The panel offers it; the row doesn't.
+   * Asks to approve the files a `reactivatable` skill has now, so the AI can use it again: the ones the panel showed,
+   * by their tree (`expectedTreeSha256`, the tree its `reactivatable` details name). Its state stays as it is. The
+   * panel offers it; the row doesn't.
    */
-  reactivate(): void;
+  reactivate(expectedTreeSha256: string): void;
   /** Reads the list again and drops the last failure. */
   reload(): void;
   /**
@@ -414,16 +415,17 @@ async function send(
 }
 
 /**
- * Asks to approve the files a changed skill has now. The Gateway reads the flag and the files itself; this only offers
- * the request for a skill the list marks `reactivatable`, once nothing else is under way for it.
+ * Asks to approve the files a changed skill has now, the ones the panel showed (`expectedTreeSha256`). The Gateway
+ * reads the flag and the files itself, and refuses files that are no longer that tree; this only offers the request
+ * for a skill the list marks `reactivatable`, once nothing else is under way for it.
  */
-async function reactivate(item: CapabilitySkillItem, context: ListContext, scope: number) {
+async function reactivate(item: CapabilitySkillItem, expectedTreeSha256: string, context: ListContext, scope: number) {
   if (scope !== custody) return;
   const { skillId } = item;
   const current = readSkillSwitch(skillId);
   if (!item.reactivatable || (current && current.phase !== "failed")) return;
   const change: SkillChange = { from: item.state, review: reviewOf(item), kind: "reactivation" };
-  await request(skillId, change, () => reactivateCapabilitySkill(skillId), context, scope);
+  await request(skillId, change, () => reactivateCapabilitySkill(skillId, expectedTreeSha256), context, scope);
 }
 
 /**
@@ -514,7 +516,7 @@ export function useSkillSwitch(item: CapabilitySkillItem): SkillSwitch {
     reactivation: approvesFiles(entry),
     setOn: (next) => void send(item, next ? "on" : "off", workspaceId, context, scope),
     setPaused: (next) => void send(item, next ? "paused" : "on", workspaceId, context, scope),
-    reactivate: () => void reactivate(item, context, scope),
+    reactivate: (expectedTreeSha256) => void reactivate(item, expectedTreeSha256, context, scope),
     reload: () => {
       if (scope !== custody) return;
       if (readSkillSwitch(item.skillId)?.phase === "failed") setSkillSwitch(item.skillId, undefined);
