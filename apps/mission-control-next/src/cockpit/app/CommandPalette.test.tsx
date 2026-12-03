@@ -387,6 +387,22 @@ describe("CommandPalette", () => {
     expect(document.body.textContent).toContain("Go to Library › Memory");
   });
 
+  it("finds System › Repairs when searching for repairs", async () => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "repairs");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const item = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((node) =>
+      node.textContent?.includes("Go to System › Repairs"),
+    );
+    expect(item).toBeDefined();
+    act(() => item!.click());
+    expect(controls.navigate).toHaveBeenCalledWith("/system/repairs");
+  });
+
   it.each([
     ["Skills", "/capabilities/skills"],
     ["Plugins", "/capabilities/plugins"],

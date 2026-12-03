@@ -2,15 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AreaHeader } from "../../ui/AreaHeader";
 import { SystemArea } from "./SystemArea";
 
 const route = vi.hoisted(() => ({ rest: [] as string[] }));
 vi.mock("../../app/use-cockpit-route", () => ({ useCockpitRoute: () => ({ rest: route.rest, navigate: vi.fn() }) }));
-vi.mock("../../ui/AreaHeader", () => ({
-  AreaTabsProvider: ({ current, children }: { current: string; children: React.ReactNode }) => (
-    <div data-current={current}>{children}</div>
-  ),
-}));
+vi.mock("../../app/scope-line", () => ({ ScopeLine: () => null }));
 vi.mock("./HealthOverview", () => ({ HealthOverview: () => <p>Health page</p> }));
 vi.mock("./SystemRuntime", () => ({
   SystemRuntime: ({ section }: { section?: string }) => <p>Runtime page {section ?? ""}</p>,
@@ -21,10 +18,11 @@ vi.mock("./SpendOverview", () => ({ SpendOverview: () => <p>Spend page</p> }));
 vi.mock("./SystemActivity", () => ({ SystemActivity: () => <p>Activity page</p> }));
 vi.mock("./SystemSessions", () => ({ SystemSessions: () => <p>Sessions page</p> }));
 vi.mock("./SystemDashboards", () => ({ SystemDashboards: () => <p>Dashboards page</p> }));
-vi.mock("./SystemDiagnostics", () => ({ SystemDiagnostics: () => <p>Diagnostics page</p> }));
+vi.mock("./SystemDiagnostics", () => ({ SystemDiagnostics: () => <AreaHeader title="Diagnostics page" /> }));
 vi.mock("./SystemQuality", () => ({ SystemQuality: () => <p>Quality page</p> }));
 vi.mock("./SystemBrowserSessions", () => ({ SystemBrowserSessions: () => <p>Browser sessions page</p> }));
 vi.mock("./SystemImprovement", () => ({ SystemImprovement: () => <p>Improvement page</p> }));
+vi.mock("./SystemRepairs", () => ({ SystemRepairs: () => <AreaHeader title="Repairs" /> }));
 
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -40,8 +38,17 @@ afterEach(() => {
 it("keeps old runtime diagnostics bookmarks on the native Diagnostics page", () => {
   route.rest = ["runtime", "diagnostics"];
   act(() => root.render(<SystemArea />));
-  expect(host.textContent).toBe("Diagnostics page");
-  expect(host.querySelector("[data-current]")?.getAttribute("data-current")).toBe("diagnostics");
+  expect(host.querySelector("h1")?.textContent).toBe("Diagnostics page");
+  expect(host.querySelector('[href="/system/diagnostics"]')?.getAttribute("aria-current")).toBe("page");
+});
+
+it("selects the Repairs tab on the Repairs page", () => {
+  route.rest = ["repairs"];
+  act(() => root.render(<SystemArea />));
+  expect(host.querySelector("h1")?.textContent).toBe("Repairs");
+  const tab = host.querySelector('nav[aria-label="System views"] a[href="/system/repairs"]');
+  expect(tab?.textContent).toBe("Repairs");
+  expect(tab?.getAttribute("aria-current")).toBe("page");
 });
 
 it("opens the native Runtime page at System › Runtime", () => {

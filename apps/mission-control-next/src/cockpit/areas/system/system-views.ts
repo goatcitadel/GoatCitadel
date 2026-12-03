@@ -1,7 +1,8 @@
-/** System's tabs, in order. The tab row and the document title both read these labels, so they cannot drift. */
+/** System's tabs, in order. The tab row, command palette, and document title share these labels. */
 export const SYSTEM_VIEWS = [
   { id: "health", label: "Health", path: "/system" },
   { id: "runtime", label: "Runtime", path: "/system/runtime" },
+  { id: "repairs", label: "Repairs", path: "/system/repairs" },
   { id: "spend", label: "Spend", path: "/system/spend" },
   { id: "quality", label: "Quality", path: "/system/quality" },
   { id: "diagnostics", label: "Diagnostics", path: "/system/diagnostics" },
@@ -16,11 +17,4 @@ export const SYSTEM_IMPROVEMENT_VIEW = {
   id: "improvement",
   label: "Improvement",
   path: "/system/improvement",
-} as const;
-
-/** Repairs watches only in Phase 0: reachable by direct link, not a tab, until it can act (docs/RUNTIME_REPAIR_SWEEP.md). */
-export const SYSTEM_REPAIRS_VIEW = {
-  id: "repairs",
-  label: "Repairs",
-  path: "/system/repairs",
 } as const;

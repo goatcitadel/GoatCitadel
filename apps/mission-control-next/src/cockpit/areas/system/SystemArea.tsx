@@ -19,11 +19,8 @@ const TABS = VIEWS.map((item) => ({ id: item.id, label: item.label, href: item.p
 
 export function SystemArea() {
   const { rest, navigate } = useCockpitRoute();
-  // Improvement is experimental and Repairs watches only: both are reachable by direct link, not a tab.
-  const view =
-    rest[0] === "improvement" || rest[0] === "repairs"
-      ? rest[0]
-      : (VIEWS.find((item) => item.id === rest[0])?.id ?? "health");
+  // The experimental Improvement page is reachable by direct link.
+  const view = rest[0] === "improvement" ? rest[0] : (VIEWS.find((item) => item.id === rest[0])?.id ?? "health");
   return (
     <AreaTabsProvider
       label="System views"
