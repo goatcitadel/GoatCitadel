@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { ConflictError, ValidationError, type A2ATaskExportPreviewRequest } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  ValidationError,
+  type A2ATaskExportPreviewRequest,
+  type AgenticRuntimeAvailabilityResponse,
+} from "@goatcitadel/contracts";
 import { buildA2ABridgeStatus, buildA2ATaskExportPreview } from "../services/a2a-bridge-service.js";
 import { tasksRoutes } from "./tasks.js";
 
@@ -113,8 +118,13 @@ describe("tasks routes", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      harnesses: expect.any(Array),
+    const availability = response.json<AgenticRuntimeAvailabilityResponse>();
+    const supportedHarnessIds = ["claude_code", "opencode", "scripted_runner"];
+    expect(availability.harnesses.map(({ harnessId }) => harnessId)).toEqual(supportedHarnessIds);
+    expect(
+      availability.items.filter(({ family }) => family === "harness").map(({ capabilityId }) => capabilityId),
+    ).toEqual(supportedHarnessIds.map((id) => `harness:${id}`));
+    expect(availability).toMatchObject({
       providers: [
         expect.objectContaining({
           runtimeId: "provider-openai",

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 import type { AgenticHarnessAvailabilityRecord, AgenticHarnessAvailabilityStatus } from "@goatcitadel/contracts";
 
-export type AgenticHarnessId = "codex_cli" | "claude_code" | "opencode" | "gemini_cli" | "acp" | "scripted_runner";
+export type AgenticHarnessId = "claude_code" | "opencode" | "scripted_runner";
 
 export type AgenticHarnessReasonKind = "executable" | "config" | "sandbox" | "permission";
 
@@ -48,14 +48,6 @@ export interface AgenticHarnessProbeOptions {
 
 export const AGENTIC_HARNESS_REGISTRY: AgenticHarnessRegistryEntry[] = [
   {
-    harnessId: "codex_cli",
-    label: "Codex CLI",
-    executableNames: ["codex"],
-    configEnvKeys: ["OPENAI_API_KEY", "CODEX_HOME"],
-    requiresSandbox: true,
-    requiresPermission: true,
-  },
-  {
     harnessId: "claude_code",
     label: "Claude Code",
     executableNames: ["claude"],
@@ -68,22 +60,6 @@ export const AGENTIC_HARNESS_REGISTRY: AgenticHarnessRegistryEntry[] = [
     label: "OpenCode",
     executableNames: ["opencode"],
     configEnvKeys: ["OPENCODE_AUTH_TOKEN", "OPENCODE_CONFIG_DIR"],
-    requiresSandbox: true,
-    requiresPermission: true,
-  },
-  {
-    harnessId: "gemini_cli",
-    label: "Gemini CLI",
-    executableNames: ["gemini"],
-    configEnvKeys: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"],
-    requiresSandbox: true,
-    requiresPermission: true,
-  },
-  {
-    harnessId: "acp",
-    label: "Agent Client Protocol",
-    executableNames: ["acp"],
-    configEnvKeys: ["GOATCITADEL_ACP_ENDPOINT", "ACP_ENDPOINT"],
     requiresSandbox: true,
     requiresPermission: true,
   },
