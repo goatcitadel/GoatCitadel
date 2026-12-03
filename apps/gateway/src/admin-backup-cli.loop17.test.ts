@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   finishRestore: vi.fn(),
   findPendingRestore: vi.fn(),
   findSqliteRestoreRecovery: vi.fn(),
-  findReplacedDatabases: vi.fn(),
+  classifyDatabases: vi.fn(),
+  keepUnknownScope: vi.fn(),
   order: [] as string[],
 }));
 
@@ -58,6 +59,23 @@ vi.mock("./services/backup-retention-service.js", () => ({
 
 const { runOfflineBackupCommand } = await import("./admin-backup-cli.js");
 
+const RECORD_PATH = "C:/goat/root/.goatcitadel-restore-lock/unfinished-restore.json";
+
+/** The record `beginRestore` hands back, naming `databasePaths`. */
+function startedRestore(databasePaths: readonly string[], extra: Record<string, unknown> = {}) {
+  return {
+    recordPath: RECORD_PATH,
+    unreadable: false,
+    followsUnreadable: false,
+    databasePaths,
+    classifyDatabases: mocks.classifyDatabases,
+    keepUnknownScope: mocks.keepUnknownScope,
+    revert: mocks.revertRestore,
+    finish: mocks.finishRestore,
+    ...extra,
+  };
+}
+
 const originalRootDir = process.env.GOATCITADEL_ROOT_DIR;
 
 describe("admin backup CLI", () => {
@@ -90,17 +108,15 @@ describe("admin backup CLI", () => {
     mocks.finishRestore.mockReset().mockImplementation(async () => {
       mocks.order.push("finish unfinished-restore record");
     });
-    mocks.findReplacedDatabases.mockReset().mockResolvedValue([]);
+    mocks.classifyDatabases.mockReset().mockResolvedValue({ unchanged: [], replaced: [], uncertain: [] });
+    mocks.keepUnknownScope.mockReset().mockImplementation(async () => {
+      mocks.order.push("leave a record naming no database");
+    });
     mocks.beginRestore
       .mockReset()
       .mockImplementation(async (_rootDir: string, restore: { databasePaths: readonly string[] }) => {
         mocks.order.push("write unfinished-restore record");
-        return {
-          databasePaths: restore.databasePaths,
-          findReplacedDatabases: mocks.findReplacedDatabases,
-          revert: mocks.revertRestore,
-          finish: mocks.finishRestore,
-        };
+        return startedRestore(restore.databasePaths);
       });
     mocks.findPendingRestore.mockReset().mockResolvedValue(undefined);
     mocks.findSqliteRestoreRecovery.mockReset().mockResolvedValue(undefined);
@@ -323,38 +339,109 @@ describe("admin backup CLI", () => {
     expect(mocks.finishRestore).not.toHaveBeenCalled();
   });
 
-  it("records only the databases it published, and any an earlier unfinished restore replaced", async () => {
-    process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
-    // An earlier attempt named data/a.db and changed nothing there; this rerun publishes data/b.db.
-    mocks.beginRestore.mockImplementation(async () => {
-      mocks.order.push("write unfinished-restore record");
-      return {
-        databasePaths: ["data/a.db", "data/b.db"],
-        findReplacedDatabases: mocks.findReplacedDatabases,
-        revert: mocks.revertRestore,
-        finish: mocks.finishRestore,
+  describe("a rerun after an earlier unfinished restore", () => {
+    beforeEach(() => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      // An earlier attempt named data/a.db; this rerun publishes only data/b.db.
+      mocks.beginRestore.mockImplementation(async () => {
+        mocks.order.push("write unfinished-restore record");
+        return startedRestore(["data/a.db", "data/b.db"]);
+      });
+      mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
+        await input.beforeRuntimeWrite?.(["data/b.db"]);
+        await input.afterDatabasesPublished?.(["data/b.db"]);
+        return { restored: true };
+      });
+    });
+
+    it("records the databases it published, and any other the earlier restore replaced that a clear would accept", async () => {
+      mocks.classifyDatabases.mockResolvedValue({ unchanged: ["data/a.db"], replaced: [], uncertain: [] });
+
+      await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+
+      // Its own databases are complete copies, so only the rest are judged.
+      expect(mocks.classifyDatabases).toHaveBeenCalledWith({ except: ["data/b.db"] });
+      expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath)).toEqual(["data/b.db"]);
+      expect(mocks.finishRestore).toHaveBeenCalledTimes(1);
+
+      // Had the earlier attempt put a complete copy of data/a.db in place, it is recorded too.
+      mocks.recordDataRestored.mockClear();
+      mocks.classifyDatabases.mockResolvedValue({ unchanged: [], replaced: ["data/a.db"], uncertain: [] });
+      await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
+      expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath).sort()).toEqual([
+        "data/a.db",
+        "data/b.db",
+      ]);
+    });
+
+    it("keeps the record while the earlier restore left a database that may be a copy cut off partway", async () => {
+      mocks.classifyDatabases.mockResolvedValue({ unchanged: [], replaced: [], uncertain: ["data/a.db"] });
+
+      await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+        "The backup was restored, but data/a.db, which an earlier unfinished restore was replacing, is neither the file that restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. " +
+          `GoatCitadel will not start until that restore is run again to finish it. If you can no longer run it, check the data, then delete ${RECORD_PATH} yourself.`,
+      );
+      // What it published itself is recorded, so no upgrade backup from before it is reused.
+      expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath)).toEqual(["data/b.db"]);
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+      expect(mocks.keepUnknownScope).not.toHaveBeenCalled();
+    });
+
+    it("leaves a record naming no database when an earlier record could not say which databases it replaced", async () => {
+      mocks.beginRestore.mockImplementation(async () => {
+        mocks.order.push("write unfinished-restore record");
+        return startedRestore(["data/b.db"], { followsUnreadable: true });
+      });
+
+      await expect(runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"])).rejects.toThrow(
+        "The backup was restored and its databases recorded as restored, but it followed an earlier restore whose record cannot say which databases it replaced, " +
+          `so GoatCitadel will not start until you check the data, then delete ${RECORD_PATH} yourself; that marks no upgrade backup as out of date.`,
+      );
+      expect(mocks.order.slice(-3)).toEqual([
+        "record restore beside data/b.db",
+        "leave a record naming no database",
+        "release lock",
+      ]);
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+    });
+
+    it("never points at --clear-pending, which refuses, after a record that could not say which databases it replaced", async () => {
+      mocks.beginRestore.mockImplementation(async () => {
+        mocks.order.push("write unfinished-restore record");
+        return startedRestore(["data/b.db"], { followsUnreadable: true });
+      });
+      const until =
+        `GoatCitadel will not start until you check the data, then delete ${RECORD_PATH} yourself, running the restore again first if you want it finished: ` +
+        "it followed an earlier restore whose record cannot say which databases it replaced.";
+      const failures = {
+        "recording the restore fails": () => {
+          mocks.recordDataRestored.mockRejectedValueOnce(new Error("ENOSPC"));
+        },
+        "a copy fails after the restore began changing data": () => {
+          mocks.restoreBackupOffline.mockImplementationOnce(async (input: RestoreHooks) => {
+            await input.beforeRuntimeWrite?.(["data/b.db"]);
+            throw new Error("ENOSPC: copyfile");
+          });
+        },
+        "a restore that changed nothing cannot take its record back": () => {
+          mocks.revertRestore.mockRejectedValueOnce(new Error("EPERM"));
+          mocks.restoreBackupOffline.mockImplementationOnce(async (input: RestoreHooks) => {
+            await input.beforeRuntimeWrite?.(["data/b.db"]);
+            await input.afterRuntimeUnchanged?.(["data/b.db"]);
+            throw new Error("EIO: read");
+          });
+        },
       };
+
+      for (const [failure, arrange] of Object.entries(failures)) {
+        arrange();
+        const refusal = await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]).catch(
+          (error: unknown) => error as Error,
+        );
+        expect(refusal?.message, failure).toContain(until);
+        expect(refusal?.message, failure).not.toContain("--clear-pending");
+      }
     });
-    mocks.findReplacedDatabases.mockResolvedValue(["data/b.db"]);
-    mocks.restoreBackupOffline.mockImplementation(async (input: RestoreHooks) => {
-      await input.beforeRuntimeWrite?.(["data/b.db"]);
-      await input.afterDatabasesPublished?.(["data/b.db"]);
-      return { restored: true };
-    });
-
-    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
-
-    expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath)).toEqual(["data/b.db"]);
-    expect(mocks.finishRestore).toHaveBeenCalledTimes(1);
-
-    // Had the earlier attempt replaced data/a.db, it is recorded too.
-    mocks.recordDataRestored.mockClear();
-    mocks.findReplacedDatabases.mockResolvedValue(["data/a.db", "data/b.db"]);
-    await runOfflineBackupCommand("restore", ["--file", "backup.zip", "--confirm"]);
-    expect(mocks.recordDataRestored.mock.calls.map(([databasePath]) => databasePath).sort()).toEqual([
-      "data/a.db",
-      "data/b.db",
-    ]);
   });
 
   it("releases the restore lock when the restore fails", async () => {
@@ -481,8 +568,9 @@ describe("admin backup CLI", () => {
 
     function pendingRestore(replaced: readonly string[], extra: Record<string, unknown> = {}) {
       return {
-        recordPath: "C:/goat/root/.goatcitadel-restore-lock/unfinished-restore.json",
+        recordPath: RECORD_PATH,
         unreadable: false,
+        followsUnreadable: false,
         databasePaths: pendingPaths,
         findReplacedDatabases: async () => [...replaced],
         classifyDatabases: async () => ({
@@ -500,7 +588,20 @@ describe("admin backup CLI", () => {
       mocks.findPendingRestore.mockResolvedValue(pendingRestore([], { unreadable: true, databasePaths: [] }));
 
       await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
-        "The unfinished restore was not cleared, because its record C:/goat/root/.goatcitadel-restore-lock/unfinished-restore.json cannot be read, so which databases it replaced is unknown. Run the restore again to finish it.",
+        `The unfinished restore was not cleared, because its record ${RECORD_PATH} cannot say which databases it replaced. ` +
+          "Run the restore again if you still want it, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+      );
+      expect(mocks.recordDataRestored).not.toHaveBeenCalled();
+      expect(mocks.finishRestore).not.toHaveBeenCalled();
+    });
+
+    it("does not clear a restore that followed a record that could not say which databases it replaced", async () => {
+      process.env.GOATCITADEL_ROOT_DIR = "C:/goat/root";
+      mocks.findPendingRestore.mockResolvedValue(pendingRestore(pendingPaths, { followsUnreadable: true }));
+
+      await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
+        "The unfinished restore was not cleared, because it followed an earlier restore whose record cannot say which databases it replaced. " +
+          `Run the restore again to finish it, check the data, then delete ${RECORD_PATH} yourself; that marks no upgrade backup as out of date.`,
       );
       expect(mocks.recordDataRestored).not.toHaveBeenCalled();
       expect(mocks.finishRestore).not.toHaveBeenCalled();
@@ -515,7 +616,8 @@ describe("admin backup CLI", () => {
       );
 
       await expect(runOfflineBackupCommand("restore", ["--clear-pending", "--confirm"])).rejects.toThrow(
-        `The unfinished restore was not cleared, because ${pendingPaths[0]} is neither the file the restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. Run the restore again to finish it.`,
+        `The unfinished restore was not cleared, because ${pendingPaths[0]} is neither the file the restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. Run the restore again to finish it. ` +
+          `If you can no longer run it, check the data, then delete ${RECORD_PATH} yourself.`,
       );
       expect(mocks.recordDataRestored).not.toHaveBeenCalled();
       expect(mocks.finishRestore).not.toHaveBeenCalled();

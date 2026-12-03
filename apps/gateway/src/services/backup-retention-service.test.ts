@@ -692,13 +692,21 @@ describe("BackupRetentionService", () => {
       expect(retainedWal.length).toBeGreaterThan(32);
       const sourceWal = await fs.readFile(path.join(backupPath, "payload", `${databaseRelativePath}-wal`));
       expect(sourceWal.length).toBeGreaterThan(32);
+      const beforeRuntimeWrite = vi.fn(async () => undefined);
 
       const result = await restoreBackupOffline({
         rootDir: restoreRoot,
         filePath: backupPath,
         backupDir,
         confirm: true,
+        beforeRuntimeWrite,
       });
+      // The digest a clear accepts is the restored file's, with the WAL's committed rows in it, even
+      // for a legacy archive's database outside data/.
+      const restoredDigest = createHash("sha256")
+        .update(await fs.readFile(databasePath))
+        .digest("hex");
+      expect(beforeRuntimeWrite).toHaveBeenCalledWith([databasePath], { [databasePath]: restoredDigest });
       // Capture journal presence before opening: a read-only SQLite open can itself recover/checkpoint it.
       const journalPresence = await Promise.all(
         ["-wal", "-shm"].map(async (suffix) =>

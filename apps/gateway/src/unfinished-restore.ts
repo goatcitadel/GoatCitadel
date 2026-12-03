@@ -21,6 +21,11 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * backup, where leaving it unmarked could let a backup of the data from before the restore be reused
  * for the restored data. Anything else may be a copy cut off partway, which SQLite's own checks do
  * not always catch, so clearing refuses it and the restore must be run again.
+ *
+ * A record that cannot be read says nothing of which databases its restore was replacing, and
+ * nothing later can find out. A restore after it carries that unknown along, and once it finishes it
+ * leaves a record that names no database, so the Gateway stays stopped until the operator has
+ * checked the data and deleted the record.
  */
 
 /** Kept in the restore lock folder, which a restore never copies from an archive. */
@@ -59,7 +64,15 @@ interface UnfinishedRestoreRecord {
   restored: Record<string, string[]>;
   /** The record is there but cannot be read, so which databases it named is unknown. */
   unreadable?: true;
+  /** An earlier restore's record could not be read, so which databases that one named is unknown. */
+  followsUnreadable?: true;
 }
+
+/**
+ * Left once a restore after a record that could not be read has finished: it names no database, so
+ * it reads as a record that cannot be read, and nothing clears it on a guess.
+ */
+const NO_KNOWN_DATABASES_RECORD = `${JSON.stringify({ databasesUnknown: true })}\n`;
 
 /** Where each database the record names stands now, as absolute paths. */
 export interface RestoredDatabaseStates {
@@ -81,14 +94,27 @@ export interface PendingRestore {
    * is unknown, and nothing may be cleared on a guess.
    */
   readonly unreadable: boolean;
+  /**
+   * It came after a record that could not be read, so besides `databasePaths`, which databases an
+   * earlier restore replaced is unknown: neither finishing it nor clearing it may remove the record.
+   */
+  readonly followsUnreadable: boolean;
   /** Absolute paths of every database the restore was replacing. */
   readonly databasePaths: readonly string[];
   /** Those that changed since the restore began, or whose earlier state is not known. */
   findReplacedDatabases(): Promise<string[]>;
-  /** Sorts the databases by whether a clear may accept them, hashing those that changed. */
-  classifyDatabases(): Promise<RestoredDatabaseStates>;
+  /**
+   * Sorts the databases by whether a clear may accept them, hashing those that changed. `except`
+   * leaves out databases a restore has just published, which are complete copies.
+   */
+  classifyDatabases(options?: { except?: readonly string[] }): Promise<RestoredDatabaseStates>;
   /** Removes the record once each replaced database is recorded as restored. */
   finish(): Promise<void>;
+  /**
+   * For a restore that followed a record that could not be read, once its databases are recorded
+   * as restored: leaves a record that names no database, which keeps the Gateway stopped.
+   */
+  keepUnknownScope(): Promise<void>;
 }
 
 /** The record a restore wrote before changing anything. */
@@ -126,8 +152,9 @@ export class UnfinishedRestoreError extends Error {
  * Records that a restore from `backup` is about to replace `databasePaths`. A record left by an
  * earlier restore that did not finish is kept in its list, with how its databases looked before
  * that restore, since they may hold its data; it is put back if this restore stops having changed
- * nothing. An earlier record that cannot be read names no database: this restore, run to the end,
- * records the archive's own databases as restored and removes it.
+ * nothing. An earlier record that cannot be read names no database, so this one says it followed
+ * such a record: run to the end, it records the archive's own databases as restored and leaves a
+ * record that names no database.
  */
 export async function beginRestore(
   rootDir: string,
@@ -145,12 +172,13 @@ export async function beginRestore(
   const earlier = earlierRaw === undefined ? undefined : parseRecord(earlierRaw);
   const added = restore.databasePaths.map((target) => toRootRelative(root, target));
   const databases = [...new Set([...(earlier?.databases ?? []), ...added])];
+  const followsUnreadable = earlier?.unreadable === true || earlier?.followsUnreadable === true;
   const before: Record<string, DatabaseFingerprint> = { ...earlier?.before };
   for (const relativePath of added) {
     // A database an earlier unfinished restore named may already hold that restore's data, and one
     // whose record cannot be read may have named any of them: either way, how the database looks
     // now is no baseline, so it counts as replaced unless this restore finishes.
-    if (earlier?.unreadable || earlier?.databases.includes(relativePath)) continue;
+    if (followsUnreadable || earlier?.databases.includes(relativePath)) continue;
     const fingerprint = await readFingerprint(path.resolve(root, relativePath));
     if (fingerprint) before[relativePath] = fingerprint;
   }
@@ -167,16 +195,19 @@ export async function beginRestore(
     databases,
     before,
     restored,
+    ...(followsUnreadable ? { followsUnreadable: true as const } : {}),
   };
   const revert = () => (earlierRaw === undefined ? removeRecord(recordPath) : writeRecordText(recordPath, earlierRaw));
   try {
     await writeRecordText(recordPath, `${JSON.stringify(record)}\n`);
   } catch (error) {
     // The rename may have landed before flushing its folder failed, so the record is taken back.
+    const until = followsUnreadable
+      ? `you check the data, then delete ${recordPath} yourself: an earlier restore's record cannot say which databases it replaced`
+      : `${CLEAR_PENDING_RESTORE_COMMAND} clears it`;
     const leftNote = await revert().then(
       () => "",
-      () =>
-        ` Its record may still be there, which keeps GoatCitadel from starting until ${CLEAR_PENDING_RESTORE_COMMAND} clears it.`,
+      () => ` Its record may still be there, which keeps GoatCitadel from starting until ${until}.`,
     );
     throw new Error(
       `Could not record the restore in ${recordPath}, so the restore stopped before changing any data. ${errorMessage(error)}${leftNote}`,
@@ -259,8 +290,17 @@ function describeUnfinishedRestore(
     return [
       head,
       ...folder,
-      `${run} the restore again to finish it. Its record, ${pending.recordPath}, cannot be read, so which databases it replaced is unknown and ${CLEAR_PENDING_RESTORE_COMMAND} will not guess. ` +
-        "If you cannot run the restore again, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+      `${run} the restore again if you still want it. Its record, ${pending.recordPath}, cannot say which databases it replaced, so neither a restore nor ${CLEAR_PENDING_RESTORE_COMMAND} will remove it: ` +
+        "check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+    ].join(" ");
+  }
+  if (pending.followsUnreadable) {
+    return [
+      head,
+      ...folder,
+      `${run} the restore again to finish it (${rerunCommand(pending.backup)}). ` +
+        `It followed an earlier restore whose record cannot say which databases it replaced, so once it has finished, check the data, then delete ${pending.recordPath} yourself; ` +
+        "that marks no upgrade backup as out of date.",
     ].join(" ");
   }
   return [
@@ -291,6 +331,7 @@ function pendingRestore(root: string, recordPath: string, record: UnfinishedRest
     ...(record.backup ? { backup: record.backup } : {}),
     recordPath,
     unreadable: record.unreadable === true,
+    followsUnreadable: record.followsUnreadable === true,
     databasePaths: record.databases.map((relativePath) => path.resolve(root, relativePath)),
     findReplacedDatabases: async () => {
       const replaced: string[] = [];
@@ -302,15 +343,22 @@ function pendingRestore(root: string, recordPath: string, record: UnfinishedRest
       }
       return replaced;
     },
-    classifyDatabases: () => classifyDatabases(root, record),
+    classifyDatabases: (options) => classifyDatabases(root, record, options?.except ?? []),
     finish: () => removeRecord(recordPath),
+    keepUnknownScope: () => writeRecordText(recordPath, NO_KNOWN_DATABASES_RECORD),
   };
 }
 
-async function classifyDatabases(root: string, record: UnfinishedRestoreRecord): Promise<RestoredDatabaseStates> {
+async function classifyDatabases(
+  root: string,
+  record: UnfinishedRestoreRecord,
+  except: readonly string[],
+): Promise<RestoredDatabaseStates> {
+  const skipped = new Set(except.map((databasePath) => path.resolve(root, databasePath)));
   const states: RestoredDatabaseStates = { unchanged: [], replaced: [], uncertain: [] };
   for (const relativePath of record.databases) {
     const databasePath = path.resolve(root, relativePath);
+    if (skipped.has(databasePath)) continue;
     const now = await readFingerprint(databasePath);
     if (sameFingerprint(record.before[relativePath], now)) {
       states.unchanged.push(databasePath);
@@ -389,7 +437,8 @@ function isRootRelative(relativePath: string): boolean {
 
 /**
  * A record that cannot be read still blocks the start, but names no database: guessing one could
- * clear the record while a database it really named keeps backups from before the restore.
+ * clear the record while a database it really named keeps backups from before the restore. The
+ * record a finished restore leaves after such a record has no database list, so it reads the same.
  */
 function parseRecord(raw: string): UnfinishedRestoreRecord {
   const parsed = parseJsonObject(raw);
@@ -406,6 +455,7 @@ function parseRecord(raw: string): UnfinishedRestoreRecord {
     databases,
     before: parseFingerprints(parsed.before),
     restored: parseRestoredDigests(parsed.restored),
+    ...(parsed.followsUnreadable === true ? { followsUnreadable: true as const } : {}),
   };
 }
 
