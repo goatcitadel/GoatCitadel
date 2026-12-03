@@ -158,6 +158,13 @@ describe("ChatTurnAgentRunner mid-turn steers", () => {
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     expect(sentMessages[0]).not.toContainEqual(STEER_MESSAGE);
     expect(sentMessages[1]).toContainEqual(STEER_MESSAGE);
+    // The steer may refer to the answer it interrupted, so that answer comes right before it.
+    const steerIndex = sentMessages[1]!.findIndex((message) => message.content === STEER_MESSAGE.content);
+    expect(sentMessages[1]![steerIndex - 1]).toEqual({
+      role: "assistant",
+      content: "The coast is about 5 miles away.",
+    });
+    expect(sentMessages[1]!.filter((message) => message.role === "assistant")).toHaveLength(1);
     expect(steers.recorded).toEqual(["use metric units"]);
     expect(result.assistantContent).toBe("The coast is about 8 km away.");
     expect(result.turnTrace.status).toBe("completed");
@@ -255,6 +262,8 @@ describe("ChatTurnAgentRunner mid-turn steers", () => {
         sentMessages[1]!.some((message) => String(message.content ?? "").includes("Prompt Lab compliance check")),
       ).toBe(true);
       expect(sentMessages[1]).toContainEqual(STEER_MESSAGE);
+      // The retry replaces the unverified answer, so it keeps its own shape: no answer is re-added.
+      expect(sentMessages[1]!.some((message) => message.role === "assistant")).toBe(false);
       expect(steers.recorded).toEqual(["use metric units"]);
     } finally {
       nowSpy.mockRestore();

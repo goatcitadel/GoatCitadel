@@ -4581,11 +4581,10 @@ export class ChatTurnAgentRunner {
     // Steers delivered to the model this turn. The fallback synthesis pass rebuilds
     // its messages from scratch, so it is handed these to keep the steers in view.
     const deliveredSteerMessages: ChatCompletionMessage[] = [];
-    const drainSteersIntoConversation = async (): Promise<number> => {
+    const drainDeliveredSteers = async (): Promise<ChatCompletionMessage[]> => {
       const drained = (await input.drainSteers?.()) ?? [];
-      conversationMessages.push(...drained);
       deliveredSteerMessages.push(...drained);
-      return drained.length;
+      return drained;
     };
 
     const researchSaturationTurn = isResearchSaturationTurn({
@@ -4618,7 +4617,7 @@ export class ChatTurnAgentRunner {
           }
           throwIfChatTurnCancelled(input);
           // Steers the operator sent since the previous model call, including while tools ran.
-          await drainSteersIntoConversation();
+          conversationMessages.push(...(await drainDeliveredSteers()));
           const optionalInput = await collectOptionalInput();
           if (optionalInput.prompt?.promptId !== visibleOptionalPromptId) {
             visibleOptionalPromptId = optionalInput.prompt?.promptId;
@@ -5202,13 +5201,23 @@ export class ChatTurnAgentRunner {
             // A steer sent during the final provider request gets the same bounded
             // boundary; without budget it is still recorded and the turn ends. It
             // joins the conversation either way, so a later retry call sees it.
+            const finalAnswerSteers = await drainDeliveredSteers();
             if (
-              (await drainSteersIntoConversation()) > 0 &&
+              finalAnswerSteers.length > 0 &&
               loop + 1 < executionBudget.maxToolLoops &&
               turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs
             ) {
+              // The steer may refer to the answer it interrupted ("expand the second
+              // option"), so the next call sees that answer first. Only this path adds
+              // it: the retries below add their own draft or drop an unverified one.
+              const interruptedAnswer = extractMessageContent(message);
+              if (interruptedAnswer.trim().length > 0) {
+                conversationMessages.push({ role: "assistant", content: interruptedAnswer });
+              }
+              conversationMessages.push(...finalAnswerSteers);
               continue;
             }
+            conversationMessages.push(...finalAnswerSteers);
             const requestedArtifactTool = intents.presentationArtifact
               ? "presentations.create"
               : intents.documentArtifact
