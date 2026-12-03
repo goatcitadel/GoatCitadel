@@ -140,7 +140,7 @@ function parseClaudeSession(input: {
 }) {
   const records = parseJsonlRecords(input.file.bytes, input.signal);
   const entries: ExternalSourceNormalizedEntry[] = [];
-  const nodes = new Map<string, { rawSha256: string; node: ExternalSourceLineageNode }>();
+  const recordHashes = new Map<string, string>();
   let sessionId: string | undefined;
   let producerVersion: string | undefined;
   let messageCount = 0;
@@ -168,17 +168,12 @@ function parseClaudeSession(input: {
 
     if (metadata.uuid !== undefined) {
       const rawSha256 = sha256(record.rawLine);
-      const prior = nodes.get(metadata.uuid);
-      if (prior !== undefined) {
-        if (prior.rawSha256 !== rawSha256) duplicateConflict();
+      const priorRawSha256 = recordHashes.get(metadata.uuid);
+      if (priorRawSha256 !== undefined) {
+        if (priorRawSha256 !== rawSha256) duplicateConflict();
         continue;
       }
-      const node: ExternalSourceLineageNode = {
-        id: metadata.uuid,
-        ...(metadata.parentUuid === undefined ? {} : { parentId: metadata.parentUuid }),
-      };
-      nodes.set(metadata.uuid, { rawSha256, node });
-      input.state.lineageNodes.push(node);
+      recordHashes.set(metadata.uuid, rawSha256);
     }
 
     if (recordType === "user" || recordType === "assistant") {
@@ -194,14 +189,13 @@ function parseClaudeSession(input: {
     } else {
       validateExcludedClaudeRecord(value, recordType);
     }
-    if (nodes.size > EXTERNAL_SOURCE_LIMITS.lineageNodes) {
-      adapterIssue("quarantined", "lineage_node_limit");
-    }
   }
 
   if (!sessionId || !producerVersion) adapterIssue("quarantined", "missing_session_identity");
   assertSessionMatchesPath(input.file.relativePath, sessionId);
-  const lineageNodes = [...input.state.lineageNodes];
+  // Session-level lineage, like the Codex rollout adapter: record parentUuid
+  // chains span the whole transcript and may point into another file.
+  const lineageNodes: ExternalSourceLineageNode[] = [{ id: sessionId }];
   input.state.lineageNodes = lineageNodes;
   return {
     foreignIdentity: sessionId,

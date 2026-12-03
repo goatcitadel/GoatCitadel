@@ -334,6 +334,88 @@ describe("OpenAICodexOAuthService", () => {
     });
   });
 
+  describe("refresh failure classification", () => {
+    const storedAccount = "provider:openai-codex:oauth";
+
+    function seedExpired(secretStore: SecretStoreService): void {
+      secretStore.setSecret(
+        storedAccount,
+        JSON.stringify({
+          accessToken: "expired-access",
+          refreshToken: "kept-refresh",
+          expiresAt: Date.now() + 1,
+          updatedAt: Date.now(),
+        }),
+      );
+    }
+
+    function storedCredential(secretStore: SecretStoreService): Record<string, unknown> {
+      return JSON.parse(secretStore.getSecret(storedAccount) ?? "{}") as Record<string, unknown>;
+    }
+
+    const transientCases: Array<{ name: string; reason: string; respond: () => Promise<Response> }> = [
+      {
+        name: "a network error",
+        reason: "network error",
+        respond: async () => {
+          throw new TypeError("fetch failed");
+        },
+      },
+      {
+        name: "a request timeout",
+        reason: "timeout",
+        respond: async () => {
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        },
+      },
+      { name: "HTTP 503", reason: "HTTP 503", respond: async () => new Response("unavailable", { status: 503 }) },
+      { name: "HTTP 429", reason: "HTTP 429", respond: async () => new Response("{}", { status: 429 }) },
+      {
+        name: "an unparsable HTTP 400",
+        reason: "HTTP 400",
+        respond: async () => new Response("<html>", { status: 400 }),
+      },
+    ];
+
+    for (const testCase of transientCases) {
+      it(`keeps the credential and asks to retry on ${testCase.name}`, async () => {
+        const secretStore = createMemorySecretStore();
+        seedExpired(secretStore);
+        const fetchMock = vi.fn(testCase.respond);
+        service = new OpenAICodexOAuthService(secretStore, fetchMock as unknown as typeof fetch);
+
+        await expect(service.resolveAccessToken()).rejects.toThrow(
+          `OpenAI Codex OAuth token refresh failed (${testCase.reason}). Try again shortly.`,
+        );
+        expect(storedCredential(secretStore).requiresReauth).toBeFalsy();
+        expect(storedCredential(secretStore).refreshToken).toBe("kept-refresh");
+
+        fetchMock.mockImplementation(
+          async () => new Response(JSON.stringify({ access_token: "new-access", expires_in: 3600 }), { status: 200 }),
+        );
+        await expect(service.resolveAccessToken()).resolves.toBe("new-access");
+      });
+    }
+
+    for (const [status, code] of [
+      [400, "invalid_grant"],
+      [401, "invalid_client"],
+      [400, "unauthorized_client"],
+    ] as const) {
+      it(`marks reauth for HTTP ${status} ${code}`, async () => {
+        const secretStore = createMemorySecretStore();
+        seedExpired(secretStore);
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: code }), { status }));
+        service = new OpenAICodexOAuthService(secretStore, fetchMock as unknown as typeof fetch);
+
+        await expect(service.resolveAccessToken()).rejects.toThrow(
+          "OpenAI Codex OAuth token refresh failed. Reconnect ChatGPT OAuth in Settings.",
+        );
+        expect(storedCredential(secretStore).requiresReauth).toBe(true);
+      });
+    }
+  });
+
   it("force-refreshes a rejected token even when its stored expiry is still in the future", async () => {
     const secretStore = createMemorySecretStore();
     secretStore.setSecret(
@@ -682,7 +764,7 @@ describe("OpenAICodexOAuthService", () => {
       ) as unknown as typeof fetch,
     );
     await expect(service.resolveAccessToken()).rejects.toThrow(
-      "OpenAI Codex OAuth token refresh failed. Reconnect ChatGPT OAuth in Settings.",
+      "OpenAI Codex OAuth token refresh failed (invalid response). Try again shortly.",
     );
 
     const port = await getFreePort();
