@@ -17,6 +17,7 @@ import {
   buildMemoryLifecycleApprovalPayload,
   deriveMemoryLifecycleApprovalId,
 } from "./memory-domain-journey-producer.js";
+import { MemoryLifecycleApplyError } from "./memory-domain-journey-producer.js";
 import { MemoryLifecycleService } from "./memory-lifecycle-service.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -2821,6 +2822,7 @@ describe("denied or expired memory approvals do not block a new request", () => 
     const first = await forget(h, "succ-3");
     const second = await forget(h, "succ-3");
     expect(second.pendingApproval!.approvalId).toBe(first.pendingApproval!.approvalId);
+    expect(second.pendingApproval!.replayed).toBe(true);
     expect(countApprovalFirstRows(h, "approvals")).toBe(1);
   });
 
@@ -2854,10 +2856,33 @@ describe("denied or expired memory approvals do not block a new request", () => 
     rejectApproval(h, first);
     const second = (await forget(h, "succ-6")).pendingApproval!.approvalId;
     h.storage.approvals.resolve(second, { decision: "approve", resolvedBy: h.resolverId });
+    const executeFirst = () =>
+      h.service.executeApprovedMemoryLifecycleMutation({ workspaceId: h.workspaceId, approvalId: first });
+    const refusal = await executeFirst().catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(MemoryLifecycleApplyError);
+    expect(refusal).toMatchObject({ code: "memory_lifecycle_approval_not_executable" });
+    expect(readApprovalFirstItem(h, "succ-6")).toMatchObject({ status: "active" });
     await h.service.executeApprovedMemoryLifecycleMutation({ workspaceId: h.workspaceId, approvalId: second });
     expect(readApprovalFirstItem(h, "succ-6")).toMatchObject({ status: "forgotten" });
-    await expect(
-      h.service.executeApprovedMemoryLifecycleMutation({ workspaceId: h.workspaceId, approvalId: first }),
-    ).rejects.toThrow();
+    await expect(executeFirst()).rejects.toMatchObject({ code: "memory_lifecycle_approval_not_executable" });
+  });
+
+  it("allows the original plus 32 successors, then refuses the next request", async () => {
+    const h = createApprovalFirstMemoryHarness("succ-cap");
+    insertApprovalFirstMemoryItem(h, { itemId: "succ-7" });
+    const ids = new Set<string>();
+    // Original (attempt 0) plus 32 successors may each be created and rejected.
+    for (let attempt = 0; attempt <= 32; attempt += 1) {
+      const id = (await forget(h, "succ-7")).pendingApproval!.approvalId;
+      expect(ids.has(id)).toBe(false);
+      ids.add(id);
+      rejectApproval(h, id);
+    }
+    expect(ids.size).toBe(33);
+    // All 33 are dead, so the 33rd successor is refused.
+    await expect(forget(h, "succ-7")).rejects.toThrow(
+      "This memory change was requested too many times; change the item or try again later.",
+    );
+    expect(countApprovalFirstRows(h, "approvals")).toBe(33);
   });
 });

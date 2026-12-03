@@ -249,11 +249,6 @@ export interface MemoryLifecycleApplyResult {
   changedCount: number;
 }
 
-function isDeadMemoryLifecycleApproval(approval: ApprovalRequest): boolean {
-  if (approval.status === "rejected") return true;
-  return approval.status === "pending" && !!approval.expiresAt && Date.parse(approval.expiresAt) <= Date.now();
-}
-
 const MEMORY_LIFECYCLE_APPROVAL_TTL_MS = 15 * 60_000;
 /** Longest chain of successors that may replace denied or expired approvals for one request. */
 const MAX_MEMORY_APPROVAL_SUCCESSORS = 32;
@@ -288,7 +283,10 @@ interface MemoryLifecycleAdminDependencies extends MemoryItemHost {
  * mutation entry point fails closed when the host is absent.
  */
 export interface MemoryLifecycleApprovalAuthorityHost {
-  approvals: Pick<AsyncStorage["approvals"], "createDeterministicDetachedWithTtlDuration" | "get">;
+  approvals: Pick<
+    AsyncStorage["approvals"],
+    "createDeterministicDetachedWithTtlDuration" | "get" | "isExpiredPendingAtDatabaseNow"
+  >;
   approvalEvents: Pick<AsyncStorage["approvalEvents"], "append">;
   governanceJourneyEvents: Pick<AsyncStorage["governanceJourneyEvents"], "create" | "findByIdempotencyKey">;
 }
@@ -735,7 +733,7 @@ export class MemoryLifecycleService {
     const requesterId = requireCanonicalMemoryActorId(input.requesterId);
     const runTransaction = requireMemoryBatchTransaction(this.deps.admin.gatewaySql);
     let binding = input.binding;
-    let approvalId = deriveMemoryLifecycleApprovalId(binding);
+    let approvalId = "";
     const committed = await runTransaction(async () => {
       // A denied or expired approval leaves the item unchanged, so the same
       // request would derive the same dead id for good. Walk a deterministic
@@ -745,7 +743,11 @@ export class MemoryLifecycleService {
       approvalId = deriveMemoryLifecycleApprovalId(binding);
       for (let successors = 0; ; successors += 1) {
         const existing = await this.findApprovalOrUndefined(authority, approvalId);
-        if (!existing || !isDeadMemoryLifecycleApproval(existing)) break;
+        const dead =
+          existing !== undefined &&
+          (existing.status === "rejected" ||
+            (existing.status === "pending" && (await authority.approvals.isExpiredPendingAtDatabaseNow(approvalId))));
+        if (!dead) break;
         if (successors >= MAX_MEMORY_APPROVAL_SUCCESSORS) {
           throw new ConflictError({
             message: "This memory change was requested too many times; change the item or try again later.",
