@@ -103,10 +103,12 @@ export interface CapabilitySkillActionSources {
   /**
    * The skill state owner's ask to approve a changed skill's files. It creates the skill's `skill.lifecycle` approval
    * (`skill_integrity_reactivate`) with the operator as requester, binding the files it hashes now, and refuses any
-   * skill that isn't a workspace or managed one whose files changed (a 409). Only that approval's effect applies it.
+   * skill that isn't a workspace or managed one whose files changed (a 409), and files that aren't the tree the
+   * operator was shown (`expectedTreeSha256`, a 409). Only that approval's effect applies it.
    */
   requestSkillIntegrityReactivation(
     skillId: string,
+    expectedTreeSha256: string,
     authority: { requesterId: string },
   ): Promise<SkillStateMutationPendingOutcome>;
   /** The Inbox's own resolve, which records the decision and runs the approval's effect. */
@@ -304,7 +306,9 @@ export class CapabilitySkillActionsService {
   public async reactivate(
     input: CapabilitySkillReactivationRequest & { actorId: string },
   ): Promise<CapabilitySkillActionOutcome> {
-    const outcome = await this.sources.requestSkillIntegrityReactivation(input.skillId, { requesterId: input.actorId });
+    const outcome = await this.sources.requestSkillIntegrityReactivation(input.skillId, input.expectedTreeSha256, {
+      requesterId: input.actorId,
+    });
     const { approvalId, status } = outcome.pendingApproval;
     // As for a switch: the same request can hand back the one it already approved, which is never resolved again.
     if (status === "approved") return { status: "approved", approvalId };

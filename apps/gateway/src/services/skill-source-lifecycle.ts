@@ -17,6 +17,22 @@ export const FILES_CHANGED_WARNING =
 export const BUILT_IN_FILES_CHANGED_WARNING =
   "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
 
+/** A skill no exact-byte read bound before waits for its first approval: nobody approved files that then changed. */
+export const FILES_NOT_CHECKED_WARNING =
+  "GoatCitadel hasn't checked this skill's files yet, so the AI can't use it until you approve them.";
+
+/**
+ * Why a skill whose files no longer match its stored row waits. A built-in waits for GoatCitadel itself to change. A
+ * row no read bound to exact bytes (a legacy row, or one first seen with files it couldn't read) never had files
+ * approved, and neither has one still waiting for that first approval, so it never says its files changed since one.
+ */
+export function changedFilesWarning(source: LoadedSkill["source"], existing: SkillLifecycleRecord): string {
+  if (source === "bundled") return BUILT_IN_FILES_CHANGED_WARNING;
+  const neverApproved =
+    existing.provenance?.contentIntegrity === undefined || existing.reviewWarning === FILES_NOT_CHECKED_WARNING;
+  return neverApproved ? FILES_NOT_CHECKED_WARNING : FILES_CHANGED_WARNING;
+}
+
 export const SKILL_REACTIVATION_REFUSED_MESSAGE =
   "Only a workspace or managed skill whose files changed can be approved again.";
 
@@ -203,14 +219,22 @@ export function buildUnreadableSkillLifecycleProjection(existing: SkillLifecycle
   return { ...projection, provenance: unbound };
 }
 
-/** The stored lifecycle row a `skill_integrity_reactivate` approval reviewed: its state and the hash it names. */
-export function buildSkillIntegrityStateMaterial(row: SkillLifecycleRecord | undefined): Record<string, unknown> {
+/**
+ * The stored lifecycle row a `skill_integrity_reactivate` approval reviewed: its state, the hash it names, and the
+ * skill's `runtime_skill` revision. Every applied reactivation advances that revision, so a row that comes back to the
+ * same state and hash later (files restored after another edit) is a new review, never the used approval again.
+ */
+export function buildSkillIntegrityStateMaterial(
+  row: SkillLifecycleRecord | undefined,
+  runtimeSkillRevision: number,
+): Record<string, unknown> {
   return {
     exists: row !== undefined,
     category: row?.category ?? null,
     lifecycleState: row?.lifecycleState ?? null,
     trustLabel: row?.trustLabel ?? null,
     treeSha256: row?.provenance?.contentIntegrity?.treeSha256 ?? null,
+    runtimeSkillRevision,
   };
 }
 

@@ -837,7 +837,18 @@ describe("Skill panel changed files", () => {
       .find((entry) => entry.querySelector("h3")?.textContent === "Where it came from")
       ?.querySelector("p")?.textContent;
 
+  /** Field notes' details as the Gateway reads them for a skill whose files wait: the files an approval would bind. */
+  function changedDetails() {
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      detailOf(
+        skillId,
+        skillId === "field-notes" ? { reactivatable: true, provenance: { source: "workspace", treeSha256: TREE } } : {},
+      ),
+    );
+  }
+
   async function openChanged(item: CapabilitySkillItem = FIELD_NOTES) {
+    if (item.reactivatable) changedDetails();
     api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, item]));
     await renderTab();
     await openPanel(item.name);
@@ -870,7 +881,8 @@ describe("Skill panel changed files", () => {
     await openChanged();
 
     await press(approveFiles());
-    expect(api.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("field-notes");
+    // It asks for the files the panel shows, by the tree its details name.
+    expect(api.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("field-notes", TREE);
     expect(api.setCapabilitySkillState).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(buttonIn(review(), "Approve once")).toBeDefined());
     expect(dialog()).toBeUndefined();
@@ -894,6 +906,59 @@ describe("Skill panel changed files", () => {
     expect(sourceLine()).toBe("From this workspace's skills folder · Reviewed");
     // The decision handed focus back to Approve changed files, which went with it: focus ends on the switch.
     await vi.waitFor(() => expect(document.activeElement).toBe(theSwitch()));
+  });
+
+  it("asks nothing until the details show the files, so it never asks for ones you haven't seen", async () => {
+    const details = deferred<CapabilitySkillDetail>();
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      skillId === "field-notes" ? await details.promise : detailOf(skillId),
+    );
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, FIELD_NOTES]));
+    api.reactivateCapabilitySkill.mockResolvedValue({ status: "waiting", approvalId: APPROVAL_ID });
+    stored = reactivationApproval();
+    await renderTab();
+    await openPanel("Field notes");
+
+    // Busy, not gone: a keyboard operator keeps their place while the details are read.
+    expect(approveFiles()?.getAttribute("aria-busy")).toBe("true");
+    await press(approveFiles());
+    expect(api.reactivateCapabilitySkill).not.toHaveBeenCalled();
+
+    await act(async () =>
+      details.resolve(
+        detailOf("field-notes", { reactivatable: true, provenance: { source: "workspace", treeSha256: TREE } }),
+      ),
+    );
+    await settle();
+    expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
+    await press(approveFiles());
+    expect(api.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("field-notes", TREE);
+  });
+
+  it("reads the details again, asking nothing, when they don't show the files an approval would bind", async () => {
+    // The files changed while the Gateway read the details: they show the newest files, with nothing to approve yet.
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      detailOf(
+        skillId,
+        skillId === "field-notes" ? { provenance: { source: "workspace", treeSha256: "cd".repeat(32) } } : {},
+      ),
+    );
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, FIELD_NOTES]));
+    await renderTab();
+    await openPanel("Field notes");
+    const detailReads = api.fetchCapabilitySkillDetail.mock.calls.length;
+    changedDetails();
+
+    await press(approveFiles());
+    expect(api.reactivateCapabilitySkill).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(api.fetchCapabilitySkillDetail.mock.calls.length).toBeGreaterThan(detailReads));
+    await settle();
+
+    // Read again, they show the files an approval would bind, and the next press asks for exactly those.
+    stored = reactivationApproval();
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "waiting", approvalId: APPROVAL_ID });
+    await press(approveFiles());
+    expect(api.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("field-notes", TREE);
   });
 
   it("says the approved files are being applied until the list shows the skill usable, in the panel and the row", async () => {

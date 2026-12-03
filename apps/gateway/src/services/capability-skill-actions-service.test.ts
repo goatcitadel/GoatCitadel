@@ -371,7 +371,8 @@ describe("CapabilitySkillActionsService", () => {
 });
 
 describe("CapabilitySkillActionsService.reactivate", () => {
-  const ask = { skillId: SKILL_W, actorId: ACTOR };
+  const SHOWN_TREE = "fe".repeat(32);
+  const ask = { skillId: SKILL_W, expectedTreeSha256: SHOWN_TREE, actorId: ACTOR };
 
   it.each([
     ["trusted_local", "on", "approved"],
@@ -389,8 +390,10 @@ describe("CapabilitySkillActionsService.reactivate", () => {
     const outcome = await new CapabilitySkillActionsService(parts).reactivate(ask);
 
     expect(outcome).toEqual({ status, approvalId: "approval-r" });
-    // The owner is always asked first, with the operator as the requester.
-    expect(parts.requestSkillIntegrityReactivation).toHaveBeenCalledExactlyOnceWith(SKILL_W, { requesterId: ACTOR });
+    // The owner is always asked first, for the files the operator was shown, with the operator as the requester.
+    expect(parts.requestSkillIntegrityReactivation).toHaveBeenCalledExactlyOnceWith(SKILL_W, SHOWN_TREE, {
+      requesterId: ACTOR,
+    });
     expect(parts.setSkillState).not.toHaveBeenCalled();
     if (status === "approved") {
       expect(parts.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-r", {

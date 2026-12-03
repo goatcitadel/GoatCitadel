@@ -492,7 +492,8 @@ describe("capability skill state route", () => {
 });
 
 const REACTIVATION_URL = "/api/v1/capabilities/skills/reactivation";
-const REACTIVATION_BODY = { skillId: "workspace:meeting-notes" };
+// The skill, and the tree of the files its details showed the operator.
+const REACTIVATION_BODY = { skillId: "workspace:meeting-notes", expectedTreeSha256: "a".repeat(64) };
 
 describe("capability skill reactivation route", () => {
   let app: FastifyInstance | null = null;
@@ -591,12 +592,17 @@ describe("capability skill reactivation route", () => {
   });
 
   it.each([
-    ["an empty skill id", { skillId: "" }],
-    ["a skill id over 300 characters", { skillId: "s".repeat(301) }],
-    ["no skill id", {}],
+    ["an empty skill id", { ...REACTIVATION_BODY, skillId: "" }],
+    ["a skill id over 300 characters", { ...REACTIVATION_BODY, skillId: "s".repeat(301) }],
+    ["no skill id", { expectedTreeSha256: REACTIVATION_BODY.expectedTreeSha256 }],
+    // Without the tree it was shown, a request could approve files another read bound since.
+    ["no tree the operator was shown", { skillId: REACTIVATION_BODY.skillId }],
+    ["a tree that isn't a SHA-256", { ...REACTIVATION_BODY, expectedTreeSha256: "a".repeat(63) }],
+    ["an upper-case tree", { ...REACTIVATION_BODY, expectedTreeSha256: "A".repeat(64) }],
+    ["a tree that isn't text", { ...REACTIVATION_BODY, expectedTreeSha256: 7 }],
     ["a field that chooses the skip", { ...REACTIVATION_BODY, skip: true }],
     ["a workspace", { ...REACTIVATION_BODY, workspaceId: "default" }],
-    ["a hash", { ...REACTIVATION_BODY, treeSha256: "a".repeat(64) }],
+    ["a hash under another name", { ...REACTIVATION_BODY, treeSha256: "a".repeat(64) }],
   ])("rejects %s", async (_label, payload) => {
     const reactivate = vi.fn();
     const { server } = await build({ reactivate });

@@ -96,6 +96,7 @@ function sources(overrides: Partial<CapabilitySkillsSources> = {}): CapabilitySk
     findSkillHubSnapshot: vi.fn(async () => undefined),
     listPluginSkills: vi.fn(async () => new Map()),
     listRemovedPluginSkills: vi.fn(async () => new Map()),
+    reloadSkills: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -444,6 +445,114 @@ describe("CapabilitySkillsService.detail", () => {
         "bundled:research",
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+});
+
+describe("CapabilitySkillsService.detail, for a skill whose changed files wait for approval", () => {
+  const SKILL_ID = "workspace:meeting-notes";
+  const TREE = "ab".repeat(32);
+
+  /** A workspace skill demoted to a candidate, its row bound to `treeSha256`, as the list reads it. */
+  function changed(instructionBody: string, treeSha256 = TREE): SkillListItem {
+    return skill({
+      skillId: SKILL_ID,
+      source: "workspace",
+      dir: "skills/workspace/meeting-notes",
+      instructionBody,
+      capabilityCategory: "project_local",
+      lifecycleState: "candidate",
+      trustLabel: "Exact-byte review required",
+      callable: false,
+      lifecycle: {
+        skillId: SKILL_ID,
+        category: "project_local",
+        lifecycleState: "candidate",
+        trustLabel: "Exact-byte review required",
+        provenance: {
+          source: "workspace",
+          contentIntegrity: {
+            manifestVersion: "goatcitadel.skill-tree.v1",
+            treeSha256,
+            fileCount: 1,
+            totalBytes: 16,
+            verified: true,
+          },
+        },
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      },
+    });
+  }
+
+  it("reads the details of a skill with nothing to approve from the list as it is, with no refresh", async () => {
+    const reads = sources();
+
+    await new CapabilitySkillsService(reads).detail(WORKSPACE_ID, "extra:pdf-tools");
+
+    expect(reads.reloadSkills).not.toHaveBeenCalled();
+    expect(reads.listSkills).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the loaded skills and shows the instructions of the files the approval would bind", async () => {
+    const reads = sources({
+      listSkills: vi
+        .fn()
+        .mockResolvedValueOnce([changed("Approved version.")])
+        .mockResolvedValueOnce([changed("Edited version.")]),
+    });
+
+    const detail = await new CapabilitySkillsService(reads).detail(WORKSPACE_ID, SKILL_ID);
+
+    expect(reads.reloadSkills).toHaveBeenCalledTimes(1);
+    expect(reads.listSkills).toHaveBeenCalledTimes(2);
+    expect(detail).toMatchObject({
+      instructionBody: "Edited version.",
+      reactivatable: true,
+      provenance: { source: "workspace", treeSha256: TREE },
+    });
+  });
+
+  it("offers nothing to approve when the files changed while the details were read", async () => {
+    const reads = sources({
+      listSkills: vi
+        .fn()
+        .mockResolvedValueOnce([changed("Edited version.")])
+        .mockResolvedValueOnce([changed("Edited again.", "cd".repeat(32))]),
+    });
+
+    const detail = await new CapabilitySkillsService(reads).detail(WORKSPACE_ID, SKILL_ID);
+
+    // What it shows is the newest read, with the tree it names; the next read offers that one.
+    expect(detail).toMatchObject({ instructionBody: "Edited again.", provenance: { treeSha256: "cd".repeat(32) } });
+    expect(detail).not.toHaveProperty("reactivatable");
+  });
+
+  it("offers nothing to approve when the skills can't be read afresh", async () => {
+    const reportFailure = vi.fn();
+    const reads = sources({
+      listSkills: vi.fn(async () => [changed("Approved version.")]),
+      reloadSkills: failing("skills folder locked"),
+    });
+
+    const detail = await new CapabilitySkillsService(reads, reportFailure).detail(WORKSPACE_ID, SKILL_ID);
+
+    // Its instructions may be older than the files, so nothing on these details can be approved.
+    expect(detail).not.toHaveProperty("reactivatable");
+    expect(reads.listSkills).toHaveBeenCalledTimes(1);
+    expect(reportFailure).toHaveBeenCalledWith("skills", expect.any(Error));
+  });
+
+  it("finds no skill the refresh no longer loads", async () => {
+    const reads = sources({
+      listSkills: vi
+        .fn()
+        .mockResolvedValueOnce([changed("Approved version.")])
+        .mockResolvedValueOnce([]),
+    });
+
+    await expect(new CapabilitySkillsService(reads).detail(WORKSPACE_ID, SKILL_ID)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 });
 
