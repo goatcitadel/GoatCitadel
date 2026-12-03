@@ -46,6 +46,8 @@ This means Hermes/OpenClaw-style curator or autonomous improvement patterns can 
 
 ## External Harness Boundary
 
+The Gateway availability list includes Claude Code, OpenCode, and the Governed Scripted Runner. OpenAI Codex model access and Codex conversation imports use their own provider and import flows.
+
 External harnesses are gated by availability and operator intent:
 
 - A lane may verify that GoatCitadel has the anchors needed to call or compare against a harness.
