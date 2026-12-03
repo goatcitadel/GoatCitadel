@@ -684,6 +684,8 @@ describe("capability plugin routes", () => {
       }),
     });
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The terminal logger prints Fastify's request lines to console.log; keep them out of the test output.
+    const infoLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       const { server } = await build(service, { loggerInstance: createGatewayLogger(false) });
       const list = await server.inject({ method: "GET", url: LIST_URL });
@@ -695,6 +697,7 @@ describe("capability plugin routes", () => {
       expect(lines).toContain("filesystem_error");
     } finally {
       errorLog.mockRestore();
+      infoLog.mockRestore();
     }
   });
 

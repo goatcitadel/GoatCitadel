@@ -22,7 +22,7 @@ export interface SkillHubWindowsSecurityPort {
   ): Promise<{ ownerSid: string }>;
 }
 
-// Errors raised because the worker itself failed (timeout, exit, spawn or stdin error). Only these are retried.
+// Errors raised because the worker itself failed (timeout, exit, spawn, stdin or stderr-overflow error). Only these are retried.
 const workerFailures = new WeakSet<SkillHubWindowsSecurityError>();
 
 function workerFailure(): SkillHubWindowsSecurityError {

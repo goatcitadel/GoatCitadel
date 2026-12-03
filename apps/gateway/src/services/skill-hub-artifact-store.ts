@@ -1213,7 +1213,7 @@ function compareText(left: string, right: string): number {
 
 function mapArtifactError(error: unknown): SkillHubArtifactStoreError {
   if (error instanceof SkillHubArtifactStoreError) return error;
-  if (isErrno(error, "ELOOP")) return new SkillHubArtifactStoreError("unsafe_path");
+  if (isErrno(error, "ELOOP")) return new SkillHubArtifactStoreError("unsafe_path", { cause: error });
   return new SkillHubArtifactStoreError("filesystem_error", { cause: error });
 }
 

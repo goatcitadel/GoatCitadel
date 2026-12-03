@@ -124,10 +124,51 @@ describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
       expect(workers[0]!.kill).toHaveBeenCalled();
       expect(workers).toHaveLength(2);
       await flush();
+      expect(workers[1]!.requestLines).toHaveLength(1);
       // The replacement worker is fresh, so it gets the 30s startup budget before the final failure.
       await vi.advanceTimersByTimeAsync(30_100);
       expect(workers).toHaveLength(2);
       await expect(settled).resolves.toEqual(new SkillHubWindowsSecurityError("command_failed"));
+    });
+
+    it("retries two pending requests once on a single fresh worker when one times out", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const first = protocol.request("attributes", target, "file", new AbortController().signal);
+      const second = protocol.request("acl", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers[0]!.requestLines).toHaveLength(2);
+
+      await vi.advanceTimersByTimeAsync(30_100);
+      expect(workers[0]!.kill).toHaveBeenCalled();
+      expect(workers).toHaveLength(2);
+      await flush();
+      expect(workers[1]!.requestLines).toHaveLength(2);
+
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|7
+`);
+      workers[1]!.stdout.write(`${workers[1]!.requestId(1)}|OK|S-1-5-21-1
+`);
+      await expect(first).resolves.toBe("7");
+      await expect(second).resolves.toBe("S-1-5-21-1");
+      expect(workers).toHaveLength(2);
+      protocol.dispose();
+    });
+
+    it("retries on a fresh worker when the child exits with a request pending", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const result = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers[0]!.requestLines).toHaveLength(1);
+
+      workers[0]!.emit("exit", 1, null);
+      await flush();
+      expect(workers).toHaveLength(2);
+      expect(workers[1]!.requestLines).toHaveLength(1);
+
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|5
+`);
+      await expect(result).resolves.toBe("5");
+      protocol.dispose();
     });
 
     it("does not retry a script ERR reply", async () => {
