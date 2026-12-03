@@ -22,6 +22,18 @@ vi.mock("../../shell-preference", async (importOriginal) => ({
 }));
 const preload = vi.hoisted(() => vi.fn());
 vi.mock("./use-cockpit-preload", () => ({ useCockpitPreload: () => preload }));
+vi.mock("@goatcitadel/mission-control-shared/api/durable", () => ({
+  fetchDurableRunHistory: vi.fn(async () => ({ items: [] })),
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/citadels", () => ({
+  getCitadelStructureSnapshot: vi.fn(async (citadelId: string) => ({
+    citadelId,
+    record: { citadelId, name: "Personal", lifecycleStatus: "active" },
+  })),
+}));
 vi.mock("../data/use-operator-inbox", () => ({
   useOperatorInbox: () => ({
     data: {

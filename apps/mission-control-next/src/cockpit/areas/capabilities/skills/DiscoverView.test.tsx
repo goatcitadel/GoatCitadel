@@ -25,6 +25,10 @@ const api = vi.hoisted(() => ({
   setCapabilitySkillState: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => api);
+vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => ({
+  ...(await original<object>()),
+  fetchSettings: vi.fn(async () => ({ revision: 1 })),
+}));
 const approvals = vi.hoisted(() => ({ fetchApproval: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (original) => ({
   ...(await original<object>()),

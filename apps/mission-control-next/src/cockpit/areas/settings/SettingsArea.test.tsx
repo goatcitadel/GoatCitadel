@@ -25,6 +25,14 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (importOriginal)
 }));
 const catalog = vi.hoisted(() => ({ read: vi.fn(async () => ({ items: [], issues: [], callableKnown: false })) }));
 vi.mock("../library/capability-catalog", () => ({ loadCapabilityCatalog: catalog.read }));
+vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => ({
+  ...(await original<object>()),
+  fetchSettings: vi.fn(async () => ({ revision: 1, llm: { activeProviderId: "", providers: [] } })),
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", async (original) => ({
+  ...(await original<object>()),
+  fetchChatMessaging: vi.fn(async (workspaceId: string) => ({ workspaceId, channels: [] })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeCitadelId: "citadel-a", activeWorkspaceId: "workspace-a" }),
 }));

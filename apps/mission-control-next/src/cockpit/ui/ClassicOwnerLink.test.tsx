@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import type { Window as HappyDomWindow } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClassicOwnerLink } from "./ClassicOwnerLink";
 import { useSessionDraft, __resetSessionDraftsForTests } from "../../features/native-routes/library/session-drafts";
@@ -10,11 +11,12 @@ const open = vi.hoisted(() => vi.fn());
 vi.mock("../../shell-preference", () => ({ switchShell: open, writeShellPreference: vi.fn() }));
 vi.mock("./Dialog", () => ({ Dialog: () => null }));
 let renderer: ReactTestRenderer;
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
   __resetSessionDraftsForTests();
   __resetFormDirtyRegistryForTests();
   window.history.replaceState(null, "", "/work?shell=cockpit");
+  await (window as unknown as Pick<HappyDomWindow, "happyDOM">).happyDOM.waitUntilComplete();
 });
 afterEach(async () => {
   await act(async () => renderer?.unmount());

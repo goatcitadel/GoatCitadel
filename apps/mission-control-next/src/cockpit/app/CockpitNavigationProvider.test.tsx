@@ -610,6 +610,7 @@ it("replaces a compatibility entry once while preserving state, scope and fragme
   expect(route.search).toContain("workspaceId=w");
 });
 it("reviews a compatibility navigation and leaves it untouched on cancel", async () => {
+  await settleHistoryEvents();
   await render();
   await act(async () => {
     draft.setValue({ name: "Unsaved" });

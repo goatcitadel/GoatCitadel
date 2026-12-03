@@ -16,7 +16,15 @@ const api = vi.hoisted(() => ({
   fetchAgenticChannelDeliveries: vi.fn(),
 }));
 // What a selected connection's panel reads about itself; no test here may reach a real Gateway for it.
-const operations = vi.hoisted(() => ({ fetchChannelSetupJourney: vi.fn(), fetchTelegramChannelPairings: vi.fn() }));
+const operations = vi.hoisted(() => ({
+  fetchChannelSetupJourney: vi.fn(),
+  fetchTelegramChannelPairings: vi.fn(),
+  fetchChannelSetupDraftEvidence: vi.fn(async (draftId: string, draftRevision: number) => ({
+    draftId,
+    draftRevision,
+    items: [],
+  })),
+}));
 const route = vi.hoisted(() => ({ search: "", navigate: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
   ...(await original<object>()),

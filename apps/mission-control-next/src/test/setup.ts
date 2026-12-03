@@ -1,12 +1,48 @@
 /* eslint-disable no-console */
 import { createElement, type ReactNode } from "react";
 import type { ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const originalConsoleError = console.error.bind(console);
 const activeTestRenderers = new Set<ReactTestRenderer>();
+const unmockedRequests = new Map<string, Error>();
+
+function blockNetworkRequest(transport: string, url: string | URL): never {
+  const message = `Unmocked ${transport} request to ${url}`;
+  const error = new Error(message);
+  if (!unmockedRequests.has(message)) unmockedRequests.set(message, error);
+  throw error;
+}
+
+const blockedFetch: typeof fetch = async (input) =>
+  blockNetworkRequest("fetch", typeof input === "object" && "url" in input ? input.url : input);
+
+class BlockedEventSource {
+  constructor(url: string | URL) {
+    blockNetworkRequest("EventSource", url);
+  }
+}
+
+// Install outside vi.stubGlobal so restoring a test's explicit mock restores the guard.
+for (const target of typeof window === "undefined" ? [globalThis] : [globalThis, window]) {
+  Object.defineProperties(target, {
+    fetch: { configurable: true, writable: true, value: blockedFetch },
+    EventSource: { configurable: true, writable: true, value: BlockedEventSource },
+  });
+}
+
+function assertNetworkWasMocked() {
+  const requests = [...unmockedRequests.values()];
+  unmockedRequests.clear();
+  if (requests.length === 1) throw requests[0];
+  if (requests.length > 0) throw new AggregateError(requests, requests.map((request) => request.message).join("\n"));
+}
+
+// Query and stream owners can handle transport failures internally. Fail the test even if it caught the error.
+afterEach(assertNetworkWasMocked);
+afterAll(assertNetworkWasMocked);
 
 export function cleanupTestRenderers(renderers: Set<Pick<ReactTestRenderer, "unmount">>): void {
   let cleanupError: unknown;

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useLayoutEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { Window as HappyDomWindow } from "happy-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
 import type { ChatSessionsResponse } from "@goatcitadel/mission-control-shared/api/client";
@@ -68,6 +69,8 @@ function Harness() {
 }
 async function render(path: string) {
   window.history.replaceState(null, "", path);
+  // Drain the emulator's hashchange from the fixture URL before the navigation owner captures its history.
+  await (window as unknown as Pick<HappyDomWindow, "happyDOM">).happyDOM.waitUntilComplete();
   await act(async () =>
     root.render(
       <CockpitNavigationProvider>

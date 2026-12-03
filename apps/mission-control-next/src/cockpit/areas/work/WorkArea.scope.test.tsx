@@ -11,6 +11,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/durable", () => ({
   fetchObserveRunTrace: vi.fn(),
   fetchDurableRunHistory: vi.fn(),
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: "workspace-a" }),
 }));

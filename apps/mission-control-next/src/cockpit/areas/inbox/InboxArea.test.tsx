@@ -5,7 +5,12 @@ import { act } from "react";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ApprovalRequest, OperatorInboxItem, OperatorInboxResponse } from "@goatcitadel/contracts";
+import {
+  CHAT_SESSION_STATUS_VERSION,
+  type ApprovalRequest,
+  type OperatorInboxItem,
+  type OperatorInboxResponse,
+} from "@goatcitadel/contracts";
 import { UiPreferencesProvider, useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InspectorPanel, InspectorProvider } from "../../app/inspector";
@@ -35,6 +40,15 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => apiMocks);
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: apiMocks.fetchApproval,
   fetchApprovals: apiMocks.fetchApprovals,
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", async (original) => ({
+  ...(await original<object>()),
+  fetchChatSessionStatus: vi.fn(async (sessionId: string) => ({
+    schemaVersion: CHAT_SESSION_STATUS_VERSION,
+    workspaceId: "default",
+    sessionId,
+  })),
+  fetchChatMessages: vi.fn(async () => ({ items: [] })),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
   fetchWorkspaces: vi.fn(async () => ({ items: [] })),

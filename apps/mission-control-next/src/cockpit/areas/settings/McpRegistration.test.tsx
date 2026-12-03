@@ -26,6 +26,18 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
   ...(await original<object>()),
   ...api,
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/mcp-operations", async (original) => ({
+  ...(await original<object>()),
+  fetchMcpServerTestEvidence: vi.fn(async (serverId: string, workspaceId: string) => ({
+    serverId,
+    workspaceId,
+    observedAt: "2026-09-28T00:00:00Z",
+    state: "unverified",
+    historyLimit: 10,
+    toolLimitPerTurn: 10,
+    schemaSource: "cached_inventory",
+  })),
+}));
 vi.mock("../../ui/Dialog", () => ({
   Dialog: ({ open, title, children }: ComponentProps<typeof Dialog>) =>
     open ? <section aria-label={title}>{children}</section> : null,

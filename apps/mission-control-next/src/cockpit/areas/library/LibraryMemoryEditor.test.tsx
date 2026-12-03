@@ -30,6 +30,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
   forgetMemoryItem: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/settings", () => ({ fetchSettings: vi.fn() }));
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: vi.fn(),
   fetchApprovalReplay: vi.fn(),

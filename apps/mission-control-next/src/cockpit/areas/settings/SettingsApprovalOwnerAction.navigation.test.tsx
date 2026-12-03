@@ -28,6 +28,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/operator-inbox", async (importO
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/operator-inbox")>()),
   fetchOperatorInbox: api.inbox,
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/client")>()),
   resolveApproval: api.resolve,

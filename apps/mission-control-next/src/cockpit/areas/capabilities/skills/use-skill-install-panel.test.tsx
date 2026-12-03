@@ -43,7 +43,10 @@ vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (original) =>
   ...(await original<object>()),
   ...approvals,
 }));
-const decisions = vi.hoisted(() => ({ resolveApproval: vi.fn() }));
+const decisions = vi.hoisted(() => ({
+  resolveApproval: vi.fn(),
+  fetchSettings: vi.fn(async () => ({ revision: 1 })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
   ...(await original<object>()),
   ...decisions,

@@ -33,6 +33,9 @@ const mcp = vi.hoisted(() => ({
 vi.mock("@goatcitadel/mission-control-shared/api/mcp-operations", () => mcp);
 const connectorsApi = vi.hoisted(() => ({ fetchCapabilityConnectors: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-connectors", () => connectorsApi);
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
 const approvalApi = vi.hoisted(() => ({ fetchApproval: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (original) => ({
   ...(await original<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),
