@@ -139,6 +139,7 @@ describe("streamPreparedAgentChatTurn", () => {
     const host = createHost();
     const prepared = createPreparedTurn({ subagentPolicy: "auto_when_useful" });
     const drain = vi.spyOn(host.steerService, "drainPending");
+    const closeSteers = vi.spyOn(host.steerService, "closeActiveTurn");
     let insideFence = 0;
     const canonicalWriteFence = async <T>(work: () => T | Promise<T>): Promise<Awaited<T>> => {
       insideFence++;
@@ -199,6 +200,11 @@ describe("streamPreparedAgentChatTurn", () => {
     expect(host.agentSendChatMessage).not.toHaveBeenCalled();
     expect(host.agentSendChatMessageStream).not.toHaveBeenCalled();
     expect(drain).not.toHaveBeenCalled();
+    expect(closeSteers).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "session-1",
+      turnId: "turn-1",
+      reason: "This reply is finishing. Send your note as a new message.",
+    });
     expect(recordAssistantCommit).toHaveBeenCalledExactlyOnceWith("assistant-1", "Verified worker answer.");
     expect(host.ingestEvent).toHaveBeenCalledWith(
       expect.any(String),
@@ -2715,6 +2721,77 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     expect(ingestedMessages(host)).toEqual([{ role: "user", content: "use metric units", steered: true }]);
     expect(queueAtUnregister()).toEqual([]);
     expect(chunks.map((chunk) => chunk.type)).toEqual(["message_start", "approval_required", "trace_update"]);
+  });
+
+  it("keeps the steers after a failed steer ingest queued and records them before the turn ends", async () => {
+    const host = createHost();
+    const queueAtUnregister = captureQueueAtUnregister(host);
+    const ingestEvent = host.ingestEvent;
+    const steerIngestAttempts: string[] = [];
+    host.ingestEvent = vi.fn(async (idempotencyKey, payload, options) => {
+      const message = payload.message as { content?: string; steered?: boolean } | undefined;
+      if (message?.steered) {
+        steerIngestAttempts.push(String(message.content));
+        if (message.content === "second") throw new Error("transcript write failed");
+      }
+      return await ingestEvent(idempotencyKey, payload, options);
+    }) as never;
+    let drainError: unknown;
+    host.turnRuntime.runStream = vi.fn(async function* (input: ChatTurnAgentRunnerInput) {
+      for (const instruction of ["first", "second", "third"]) {
+        host.steerService.enqueue({ sessionId: "session-1", instruction });
+      }
+      drainError = await input.drainSteers?.().catch((error: unknown) => error);
+      yield answer("Answer.");
+    }) as never;
+
+    for await (const _chunk of streamPreparedAgentChatTurn(
+      host,
+      "session-1",
+      { content: "How far is the coast?" },
+      createPreparedTurn(),
+      "chat_thread_turn_appended",
+    )) {
+      // Drain the turn.
+    }
+
+    expect((drainError as Error).message).toBe("transcript write failed");
+    // The failed steer is never retried, since its write may have committed. The one after it
+    // stayed queued and is recorded once, after the answer, by the end-of-turn drain.
+    expect(steerIngestAttempts).toEqual(["first", "second", "third"]);
+    const messages = ingestedMessages(host);
+    expect(messages.findIndex((message) => message?.content === "third")).toBeGreaterThan(
+      messages.findIndex((message) => message?.role === "assistant"),
+    );
+    expect(queueAtUnregister()).toEqual([]);
+  });
+
+  it("refuses a steer sent once the finishing turn closes its queue and records the ones sent before", async () => {
+    const host = createHost();
+    const queueAtUnregister = captureQueueAtUnregister(host);
+    const steerService = host.steerService;
+    const close = steerService.closeActiveTurn.bind(steerService);
+    let sentAfterClose: unknown;
+    vi.spyOn(steerService, "closeActiveTurn").mockImplementation((input) => {
+      expect(steerService.enqueue({ sessionId: "session-1", instruction: "sent before close" }).accepted).toBe(true);
+      close(input);
+      sentAfterClose = steerService.enqueue({ sessionId: "session-1", instruction: "sent after close" });
+    });
+
+    await runDirectTurn(host);
+
+    expect(sentAfterClose).toEqual({
+      sessionId: "session-1",
+      turnId: "turn-1",
+      accepted: false,
+      reason: "This reply is finishing. Send your note as a new message.",
+    });
+    expect(
+      ingestedMessages(host)
+        .filter((message) => message?.steered === true)
+        .map((message) => message?.content),
+    ).toEqual(["sent before close"]);
+    expect(queueAtUnregister()).toEqual([]);
   });
 
   it("keeps the turn's outcome and logs without the steer text when a late steer cannot be recorded", async () => {

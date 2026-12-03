@@ -33,4 +33,61 @@ describe("ChatSteerService", () => {
     const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
     expect(drained).toEqual([]);
   });
+
+  it("puts requeued steers back ahead of steers sent since the drain", () => {
+    const service = new ChatSteerService();
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
+    service.enqueue({ sessionId: "s-1", instruction: "first" });
+    service.enqueue({ sessionId: "s-1", instruction: "second" });
+    const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
+    service.enqueue({ sessionId: "s-1", instruction: "third" });
+
+    service.requeuePending({ sessionId: "s-1", turnId: "t-1", items: drained.slice(1) });
+
+    expect(service.drainPending({ sessionId: "s-1", turnId: "t-1" }).map((item) => item.instruction)).toEqual([
+      "second",
+      "third",
+    ]);
+  });
+
+  it("ignores a requeue for a turn that is no longer the active one", () => {
+    const service = new ChatSteerService();
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
+    service.enqueue({ sessionId: "s-1", instruction: "first" });
+    const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-2" });
+
+    service.requeuePending({ sessionId: "s-1", turnId: "t-1", items: drained });
+    service.requeuePending({ sessionId: "s-2", turnId: "t-1", items: drained });
+
+    expect(service.drainPending({ sessionId: "s-1", turnId: "t-2" })).toEqual([]);
+    expect(service.drainPending({ sessionId: "s-2", turnId: "t-1" })).toEqual([]);
+  });
+
+  it("refuses new steers once the turn closes but still drains the ones queued before", () => {
+    const service = new ChatSteerService();
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
+    service.enqueue({ sessionId: "s-1", instruction: "before close" });
+
+    service.closeActiveTurn({ sessionId: "s-1", turnId: "t-1", reason: "This reply is finishing." });
+
+    expect(service.enqueue({ sessionId: "s-1", instruction: "after close" })).toEqual({
+      sessionId: "s-1",
+      turnId: "t-1",
+      accepted: false,
+      reason: "This reply is finishing.",
+    });
+    expect(service.drainPending({ sessionId: "s-1", turnId: "t-1" }).map((item) => item.instruction)).toEqual([
+      "before close",
+    ]);
+  });
+
+  it("leaves a newer turn open when an older turn closes", () => {
+    const service = new ChatSteerService();
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-2" });
+
+    service.closeActiveTurn({ sessionId: "s-1", turnId: "t-1", reason: "This reply is finishing." });
+
+    expect(service.enqueue({ sessionId: "s-1", instruction: "x" }).accepted).toBe(true);
+  });
 });

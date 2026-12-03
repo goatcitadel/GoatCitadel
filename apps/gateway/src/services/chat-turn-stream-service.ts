@@ -124,6 +124,13 @@ function buildPreparedRoutedContextUsageAttribution(
 }
 
 const log = logger.child("chat-turn-stream-service");
+/** Why a steer sent after the turn starts finishing is refused. */
+const STEER_TURN_FINISHING_REASON = "This reply is finishing. Send your note as a new message.";
+/**
+ * Each end-of-turn drain pass removes at least one steer and the closed queue takes no new
+ * ones, so the drain always ends; this cap only guards against a broken queue.
+ */
+const MAX_LATE_STEER_DRAIN_PASSES = 100;
 const LOCAL_BUSINESS_RESEARCH_TOOL_NAME = "local_business.research";
 const LOCAL_BUSINESS_CONTACT_TASK_PATTERN =
   /\b(?:board\s*game|boardgame|tabletop|game store|hobby store|local business|businesses|stores?|shops?|contact|email|address(?:es)?|who I should address)\b/i;
@@ -250,7 +257,9 @@ const executeUnfencedChatTurnWrite: ChatTurnCanonicalWriteFence = async <T>(
  * Drain the operator's steers queued for this turn, record each one as a steered user
  * message through the canonical write fence, and return the user-role messages to append
  * to the next LLM call so the model sees them. Returns an empty array when no steers are
- * pending.
+ * pending. When a steer cannot be recorded, the steers after it go back to the front of the
+ * queue before the error is rethrown; the failed one does not, since its write may have
+ * committed.
  */
 async function drainAndIngestSteers(
   host: ChatTurnSteerCollaborator & ChatTurnTranscriptIngress,
@@ -262,35 +271,53 @@ async function drainAndIngestSteers(
   },
 ): Promise<Array<{ role: "user"; content: string }>> {
   const drained = host.steerService.drainPending({ sessionId: input.sessionId, turnId: input.turnId });
-  for (const steerItem of drained) {
-    let steerCommitted = false;
-    await host.ingestEvent(
-      randomUUID(),
-      {
-        eventId: randomUUID(),
-        route: input.route,
-        actor: { type: "user", id: "operator" },
-        message: {
-          role: "user",
-          content: steerItem.instruction,
-          steered: true,
-        },
-      },
-      {
-        onCommit: async () =>
-          await input.canonicalWriteFence(() => {
-            steerCommitted = true;
-          }),
-      },
-    );
-    if (!steerCommitted) {
-      throw new Error(`Chat turn ${input.turnId} steer ingest skipped its canonical write fence.`);
+  for (const [index, steerItem] of drained.entries()) {
+    try {
+      await ingestSteer(host, input, steerItem.instruction);
+    } catch (error) {
+      host.steerService.requeuePending({
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        items: drained.slice(index + 1),
+      });
+      throw error;
     }
   }
   return drained.map((item) => ({
     role: "user" as const,
     content: `[Steer] ${item.instruction}`,
   }));
+}
+
+/** Record one steer as a steered user message through the turn's canonical write fence. */
+async function ingestSteer(
+  host: ChatTurnTranscriptIngress,
+  input: { turnId: string; route: PreparedAgentChatTurn["route"]; canonicalWriteFence: ChatTurnCanonicalWriteFence },
+  instruction: string,
+): Promise<void> {
+  let steerCommitted = false;
+  await host.ingestEvent(
+    randomUUID(),
+    {
+      eventId: randomUUID(),
+      route: input.route,
+      actor: { type: "user", id: "operator" },
+      message: {
+        role: "user",
+        content: instruction,
+        steered: true,
+      },
+    },
+    {
+      onCommit: async () =>
+        await input.canonicalWriteFence(() => {
+          steerCommitted = true;
+        }),
+    },
+  );
+  if (!steerCommitted) {
+    throw new Error(`Chat turn ${input.turnId} steer ingest skipped its canonical write fence.`);
+  }
 }
 
 export async function collectOrchestrationToolRuns(
@@ -3024,21 +3051,25 @@ export async function* streamPreparedAgentChatTurn(
     throw error;
   } finally {
     externalAbortListener?.();
+    // From here a new steer is refused with a reason instead of being accepted and then
+    // dropped at unregister; steers accepted before this are still drained below.
+    host.steerService?.closeActiveTurn?.({ sessionId, turnId, reason: STEER_TURN_FINISHING_REASON });
     // Steers that arrived after the last model call (post-loop passes, approval waits, early
     // exits, finalization) are recorded without another model call. Draining until empty
-    // leaves nothing queued at unregister. A failure here never changes the turn's outcome.
+    // leaves nothing queued at unregister. A steer that cannot be recorded is logged and
+    // skipped, and the ones after it are still drained. A failure here never changes the
+    // turn's outcome.
     if (drainLateSteers) {
-      try {
-        let recorded: unknown[];
-        do {
-          recorded = await drainLateSteers();
-        } while (recorded.length > 0);
-      } catch (error) {
-        log.warn("could not record steers that arrived after the last model call", {
-          sessionId,
-          turnId,
-          errorName: error instanceof Error ? error.name : typeof error,
-        });
+      for (let pass = 0; pass < MAX_LATE_STEER_DRAIN_PASSES; pass += 1) {
+        try {
+          if ((await drainLateSteers()).length === 0) break;
+        } catch (error) {
+          log.warn("could not record steers that arrived after the last model call", {
+            sessionId,
+            turnId,
+            errorName: error instanceof Error ? error.name : typeof error,
+          });
+        }
       }
     }
     host.steerService?.unregisterActiveTurn?.({ sessionId, turnId });
