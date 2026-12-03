@@ -2374,6 +2374,7 @@ export async function* streamPreparedAgentChatTurn(
                 fullWebAccess: input.fullWebAccess,
                 historyMessages: historyWithSteers,
                 drainSteers,
+                startupSteerMessages: steerHistoryMessages,
                 hasPreparedRecallEvidence: prepared.hasPreparedRecallEvidence,
                 modelRouter: prepared.modelRouterDecision,
                 selectionSource: input.routeDecision?.selectionSource,

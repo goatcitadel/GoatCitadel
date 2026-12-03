@@ -2572,6 +2572,8 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
 
     const runnerInput = vi.mocked(host.turnRuntime.runStream).mock.calls[0]?.[0] as ChatTurnAgentRunnerInput;
     expect(runnerInput.historyMessages).toEqual([{ role: "user", content: "[Steer] keep it short" }]);
+    // Passed again on their own, so passes that rebuild their messages (the fallback answer) keep them.
+    expect(runnerInput.startupSteerMessages).toEqual([{ role: "user", content: "[Steer] keep it short" }]);
     expect(host.ingestEvent).toHaveBeenCalledWith(
       expect.any(String),
       steeredUserMessage("keep it short"),

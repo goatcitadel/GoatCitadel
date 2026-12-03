@@ -103,6 +103,7 @@ function turnInput(sessionId: string, drainSteers?: ChatTurnAgentRunnerInput["dr
     model: "gpt-5.4",
     webMode: "off",
     memoryMode: "off",
+    retrievalMode: "standard",
     thinkingLevel: "standard",
     toolAutonomy: "safe_auto",
     historyMessages: [{ role: "user", content }],
@@ -219,6 +220,37 @@ describe("ChatTurnAgentRunner mid-turn steers", () => {
     // The fallback pass rebuilds its messages; the steer follows the original request, like a clarification reply.
     expect(synthesisCall!.at(-1)).toEqual(STEER_MESSAGE);
     expect(steers.recorded).toEqual(["use metric units"]);
+    expect(result.assistantContent).toContain("8 km");
+  });
+
+  it("keeps a steer sent before the runner started in the fallback synthesis pass", async () => {
+    const { createChatCompletion, sentMessages } = createScriptedCompletion([
+      () => memorySearchCompletion(1, "distance to the coast"),
+      () => textCompletion(""),
+      () => textCompletion("The coast is about 8 km away."),
+    ]);
+    const base = turnInput("sess-startup-steer-fallback", createSteerQueue().drainSteers);
+    // The stream service drains steers queued before the runner starts into the history.
+    const input: ChatTurnAgentRunnerInput = {
+      ...base,
+      historyMessages: [...base.historyMessages, STEER_MESSAGE],
+      startupSteerMessages: [STEER_MESSAGE],
+    };
+
+    const result = await createRunner(
+      createChatCompletion,
+      vi.fn(async () => MEMORY_SEARCH_RESULT),
+    ).run(input);
+
+    const steerCount = (messages: Array<Record<string, unknown>>) =>
+      messages.filter((message) => message.content === STEER_MESSAGE.content).length;
+    expect(steerCount(sentMessages[0]!)).toBe(1);
+    const synthesisCall = sentMessages.find((messages) =>
+      messages.some((message) => String(message.content ?? "").includes("final response synthesizer")),
+    );
+    expect(synthesisCall).toBeDefined();
+    expect(synthesisCall!.at(-1)).toEqual(STEER_MESSAGE);
+    expect(steerCount(synthesisCall!)).toBe(1);
     expect(result.assistantContent).toContain("8 km");
   });
 

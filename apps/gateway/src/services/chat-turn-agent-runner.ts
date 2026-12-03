@@ -731,6 +731,11 @@ export interface ChatTurnAgentRunnerInput {
    * model call. Absent for remote-worker execution.
    */
   drainSteers?: () => Promise<Array<{ role: "user"; content: string }>>;
+  /**
+   * `[Steer]` messages the owner drained before this runner started. They are already in
+   * `historyMessages`; passes that rebuild their messages (the fallback answer) re-add them.
+   */
+  startupSteerMessages?: Array<{ role: "user"; content: string }>;
   /** Server-owned signal for recall evidence already included in the prepared prompt. */
   hasPreparedRecallEvidence?: boolean;
   outputMessageId?: string;
@@ -4578,9 +4583,10 @@ export class ChatTurnAgentRunner {
       } as ChatCompletionMessage);
     }
 
-    // Steers delivered to the model this turn. The fallback synthesis pass rebuilds
-    // its messages from scratch, so it is handed these to keep the steers in view.
-    const deliveredSteerMessages: ChatCompletionMessage[] = [];
+    // Steers delivered to the model this turn, starting with those already in the history.
+    // The fallback synthesis pass rebuilds its messages from scratch, so it is handed these
+    // to keep the steers in view.
+    const deliveredSteerMessages: ChatCompletionMessage[] = [...(input.startupSteerMessages ?? [])];
     const drainDeliveredSteers = async (): Promise<ChatCompletionMessage[]> => {
       const drained = (await input.drainSteers?.()) ?? [];
       deliveredSteerMessages.push(...drained);
