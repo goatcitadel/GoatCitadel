@@ -18,11 +18,26 @@ const DEFAULT_GRACE_MS = 3000;
 
 export function terminateProcessTree(options: TerminateProcessTreeOptions): void {
   const pid = options.child.pid;
-  if (typeof pid !== "number" || options.child.exitCode !== null || options.child.signalCode !== null) {
+  if (typeof pid !== "number") {
     return;
   }
 
   const platform = options.platform ?? process.platform;
+  if (options.child.exitCode !== null || options.child.signalCode !== null) {
+    // The leader already exited, but descendants may still be running (and holding its
+    // output pipes). A POSIX process group outlives its leader, so it can still be
+    // signalled; `taskkill /T` cannot find the children of an exited pid.
+    if (platform !== "win32" && options.posixProcessGroup) {
+      terminateExitedLeaderGroup(options, pid);
+    } else if (platform === "win32") {
+      options.logger?.warn(`${options.label} process already exited; background descendants may still be running`, {
+        ...options.context,
+        pid,
+      });
+    }
+    return;
+  }
+
   if (platform === "win32") {
     terminateWindowsChildTree(options.child, options, pid);
     return;
@@ -44,6 +59,50 @@ export function terminateProcessTree(options: TerminateProcessTreeOptions): void
       killTimer = undefined;
     }
   });
+}
+
+/**
+ * Immediately and forcefully ends a still-running leader and its tree, without the
+ * SIGTERM grace: SIGKILL to the process group when `posixProcessGroup` is set (else to
+ * the child), and `taskkill /T /F` again on Windows. A no-op once the leader exited.
+ */
+export function forceTerminateProcessTree(options: TerminateProcessTreeOptions): void {
+  const pid = options.child.pid;
+  if (typeof pid !== "number" || options.child.exitCode !== null || options.child.signalCode !== null) {
+    return;
+  }
+  if ((options.platform ?? process.platform) === "win32") {
+    terminateWindowsChildTree(options.child, options, pid);
+    return;
+  }
+  sendPosixSignal(options.child, options, pid, "SIGKILL");
+}
+
+function terminateExitedLeaderGroup(options: TerminateProcessTreeOptions, pid: number): void {
+  // Returns false when the group is gone.
+  const signalGroup = (signal: NodeJS.Signals): boolean => {
+    try {
+      process.kill(-pid, signal);
+      return true;
+    } catch (error) {
+      // ESRCH means no descendant is left in the group, which is the normal outcome.
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+        options.logger?.warn(`${options.label} signal failed`, {
+          ...options.context,
+          pid,
+          signal,
+          err: (error as Error).message,
+        });
+      }
+      return false;
+    }
+  };
+  if (!signalGroup("SIGTERM")) {
+    // An empty group may be reused by an unrelated process later, so never escalate against it.
+    return;
+  }
+  const killTimer = setTimeout(() => signalGroup("SIGKILL"), Math.max(0, options.graceMs ?? DEFAULT_GRACE_MS));
+  killTimer.unref?.();
 }
 
 function sendPosixSignal(
