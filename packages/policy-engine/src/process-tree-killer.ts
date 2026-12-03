@@ -30,11 +30,26 @@ const DEFAULT_GRACE_MS = 3000;
  */
 export function terminateProcessTree(options: TerminateProcessTreeOptions): void {
   const pid = options.child.pid;
-  if (typeof pid !== "number" || options.child.exitCode !== null || options.child.signalCode !== null) {
+  if (typeof pid !== "number") {
     return;
   }
 
   const platform = options.platform ?? process.platform;
+  if (options.child.exitCode !== null || options.child.signalCode !== null) {
+    // The leader already exited, but descendants may still be running (and holding its
+    // output pipes). A POSIX process group outlives its leader, so it can still be
+    // signalled; `taskkill /T` cannot find the children of an exited pid.
+    if (platform !== "win32" && options.posixProcessGroup) {
+      terminateExitedLeaderGroup(options, pid);
+    } else if (platform === "win32") {
+      options.logger?.warn(`${options.label} process already exited; background descendants may still be running`, {
+        ...options.context,
+        pid,
+      });
+    }
+    return;
+  }
+
   if (platform === "win32") {
     terminateWindowsChildTree(options.child, options, pid);
     return;
@@ -56,6 +71,27 @@ export function terminateProcessTree(options: TerminateProcessTreeOptions): void
       killTimer = undefined;
     }
   });
+}
+
+function terminateExitedLeaderGroup(options: TerminateProcessTreeOptions, pid: number): void {
+  const signalGroup = (signal: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, signal);
+    } catch (error) {
+      // ESRCH means no descendant is left in the group, which is the normal outcome.
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+        options.logger?.warn(`${options.label} signal failed`, {
+          ...options.context,
+          pid,
+          signal,
+          err: (error as Error).message,
+        });
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  const killTimer = setTimeout(() => signalGroup("SIGKILL"), Math.max(0, options.graceMs ?? DEFAULT_GRACE_MS));
+  killTimer.unref?.();
 }
 
 function sendPosixSignal(
