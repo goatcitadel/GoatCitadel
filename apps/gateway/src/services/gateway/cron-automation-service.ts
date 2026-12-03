@@ -31,6 +31,7 @@ import {
 } from "../shared-host-lifecycle-service.js";
 import {
   type AgentTurnCronRunHandler,
+  isAgentTurnSessionBusyConflict,
   normalizeAgentTurnCronActionConfig,
   runAgentTurnCronJob,
 } from "./cron-agent-turn-support.js";
@@ -908,7 +909,8 @@ export class CronAutomationService {
         publishRealtime: this.deps.publishRealtime,
       });
     } catch (error) {
-      if (!(error instanceof ScheduledChatProviderRouteError)) throw error;
+      // Both refusals happen before any child is admitted; settle so the job keeps no active run.
+      if (!(error instanceof ScheduledChatProviderRouteError) && !isAgentTurnSessionBusyConflict(error)) throw error;
       await this.settleCanonicalAgentTurnCronRun(current, "failed", {
         failureMessage: error.message,
       });

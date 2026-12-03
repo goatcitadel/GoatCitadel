@@ -1,9 +1,10 @@
-import type {
-  CronAgentTurnConfig,
-  CronJobRecord,
-  CronRunExecutionToken,
-  CronRunLinkage,
-  CronRunRecord,
+import {
+  ConflictError,
+  type CronAgentTurnConfig,
+  type CronJobRecord,
+  type CronRunExecutionToken,
+  type CronRunLinkage,
+  type CronRunRecord,
 } from "@goatcitadel/contracts";
 import { normalizeFollowThroughSchedule } from "../follow-through-schedule-input.js";
 
@@ -48,6 +49,19 @@ export type AgentTurnCronRunHandler = (input: {
   /** Server-resolved workspace of the job's citadel; absent for global jobs. */
   workspaceId?: string;
 }) => Promise<AgentTurnCronRunOutcome>;
+
+/**
+ * The session admission owner refused the child turn because the Chat session
+ * already holds its one active turn. Nothing was admitted for the occurrence,
+ * so the cron owner can settle it instead of leaving it admitting.
+ */
+export function isAgentTurnSessionBusyConflict(error: unknown): error is ConflictError {
+  return (
+    error instanceof ConflictError &&
+    (error.details as { sessionMutationAdmissionCode?: unknown } | undefined)?.sessionMutationAdmissionCode ===
+      "SESSION_MUTATION_TURN_ALREADY_ACTIVE"
+  );
+}
 
 /**
  * Normalize + validate the `agent_turn` action config. Rejects an empty prompt
