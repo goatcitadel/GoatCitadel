@@ -93,8 +93,13 @@ export function ChatSessionOverflow({
   onInspect?: () => void;
   /** Present while the build editor is available and closed; the way back stays a visible header button. */
   onOpenBuildEditor?: () => void;
-  /** On a phone the header keeps one row, so Projects and New conversation move into this menu. */
-  phoneActions?: { onOpenProjects: () => void; onNewConversation: () => void; newConversationDisabled?: boolean };
+  /** On a phone the header keeps one row, with secondary actions in this menu. */
+  phoneActions?: {
+    onOpenProjects: () => void;
+    onNewConversation: () => void;
+    newConversationDisabled?: boolean;
+    onReturnToSetup?: () => void;
+  };
 }) {
   if (!dock && !onOpenBuildEditor && !phoneActions) return null;
   // Archive acts at once (CH-R08): the conversation stays recoverable in Archived.
@@ -121,6 +126,11 @@ export function ChatSessionOverflow({
               <MenuItem className="max-sm:min-h-11" onSelect={phoneActions.onOpenProjects}>
                 Projects
               </MenuItem>
+              {phoneActions.onReturnToSetup ? (
+                <MenuItem className="max-sm:min-h-11" onSelect={phoneActions.onReturnToSetup}>
+                  Return to setup
+                </MenuItem>
+              ) : null}
             </>
           ) : null}
           {onOpenBuildEditor ? (

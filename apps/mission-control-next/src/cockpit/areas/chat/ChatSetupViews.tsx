@@ -2,7 +2,7 @@ import type { OnboardingState } from "@goatcitadel/contracts";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { Button } from "../../ui/Button";
-import { projectFirstRunState } from "../settings/first-run-state";
+import { chatSetupProgress } from "./chat-setup-progress";
 import { startConversation } from "./conversation-reuse";
 
 /**
@@ -33,16 +33,6 @@ export function ChatSetupBanner({
       </Button>
     </div>
   );
-}
-
-/** The setup banner, shown while setup is unfinished and the setup state could be read. */
-function chatSetupProgress(onboarding: { data?: OnboardingState; isError: boolean } | undefined) {
-  const state = onboarding?.data;
-  if (!state || onboarding.isError || state.completed) return undefined;
-  const progress = projectFirstRunState(state);
-  const provider = state.setupReadiness?.items.find((item) => item.id === "provider");
-  if (progress.modelConfigured && (!provider || provider.status === "unknown")) return undefined;
-  return progress;
 }
 
 export function ChatSetupGate({

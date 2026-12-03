@@ -2,7 +2,7 @@ import type { ChatSessionRecord } from "@goatcitadel/contracts";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
-import { PanelRight } from "lucide-react";
+import { MessagesSquare, PanelRight } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
@@ -19,8 +19,8 @@ type ActiveSession = MissionThreadedRenderSurfaceInput["activeSessionSurfaceProp
 
 /**
  * Title, conversations and session actions in one row. Below the desktop rail a Conversations button opens the list
- * in a sheet; Projects opens from the list's project filter. On a phone the row is only the title, Conversations and the actions menu, which also holds Projects and
- * New conversation, so the transcript keeps the screen; an open build editor keeps its visible way back.
+ * in a sheet; Projects opens from the list's project filter. On phones an icon opens the sheet, and the actions menu
+ * holds Projects and New conversation. An open build editor keeps its visible way back.
  */
 export function ChatSessionHeader(props: Parameters<typeof ChatSessionHeaderRow>[0]) {
   return (
@@ -40,6 +40,7 @@ function ChatSessionHeaderRow({
   buildEditor,
   onOpenProjects,
   onOpenConversations,
+  onReturnToSetup,
   conversationsOpen = false,
   inspecting = false,
   onInspect,
@@ -56,6 +57,7 @@ function ChatSessionHeaderRow({
   onOpenProjects: () => void;
   /** Opens the conversations sheet; the button shows only below the desktop rail. */
   onOpenConversations: () => void;
+  onReturnToSetup?: () => void;
   conversationsOpen?: boolean;
   /** Whether the Chat inspector is showing; Inspect is a toggle, not navigation. */
   inspecting?: boolean;
@@ -77,18 +79,12 @@ function ChatSessionHeaderRow({
   const title = (
     <ChatSessionTitle key={selectedSessionId} title={active?.sessionTitle ?? "Chat"} dock={input.contextDockProps} />
   );
-  const conversations = (
-    <Button
-      size="sm"
-      className={phone ? "h-11 shrink-0 px-3" : railYields ? "xl:hidden" : "lg:hidden"}
-      aria-haspopup="dialog"
-      aria-expanded={conversationsOpen}
-      disabled={rail.loading}
-      onClick={onOpenConversations}
-    >
-      Conversations
-    </Button>
-  );
+  const conversationsTrigger = {
+    "aria-haspopup": "dialog",
+    "aria-expanded": conversationsOpen,
+    disabled: rail.loading,
+    onClick: onOpenConversations,
+  } as const;
   const newConversation = (
     <Button
       size="sm"
@@ -139,6 +135,7 @@ function ChatSessionHeaderRow({
                 onOpenProjects,
                 onNewConversation: createConversation,
                 newConversationDisabled: rail.creatingSession || rail.loading,
+                onReturnToSetup,
               }
             : undefined
         }
@@ -153,7 +150,12 @@ function ChatSessionHeaderRow({
           <ScopeLine />
           <SelectedThreadActivity session={session} active={active} />
         </div>
-        {conversations}
+        <IconButton
+          {...conversationsTrigger}
+          label="Conversations"
+          icon={<MessagesSquare aria-hidden="true" className="size-4" />}
+          className="size-11 shrink-0 border border-line"
+        />
         {build}
         {overflow}
       </header>
@@ -175,7 +177,9 @@ function ChatSessionHeaderRow({
         />
       </div>
       {/* Projects sits with the conversation list's project filter; a phone keeps it in the actions menu. */}
-      {conversations}
+      <Button {...conversationsTrigger} size="sm" className={railYields ? "xl:hidden" : "lg:hidden"}>
+        Conversations
+      </Button>
       {newConversation}
       {continueInNewChat}
       {active ? (

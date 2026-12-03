@@ -1,5 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
+import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useQuery } from "@tanstack/react-query";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
@@ -10,6 +12,7 @@ import {
 import { ChatConversationRail } from "./ChatConversationRail";
 import { unsentConversationId } from "./conversation-reuse";
 import { ChatSessionHeader } from "./ChatAreaChrome";
+import { canMoveChatSetupToMenu } from "./chat-setup-progress";
 import { CHAT_SHELL_FRAME } from "./ChatHostStatus";
 import { ChatTranscript } from "./ChatTranscript";
 import { ChatNoticeText } from "./ChatNoticeText";
@@ -115,6 +118,7 @@ export function ChatAreaView({
   gatewayUnavailable?: boolean;
 }) {
   const { navigate, rest, search } = useCockpitRoute();
+  const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const onboarding = useQuery({ queryKey: ["system", "onboarding"], queryFn: fetchOnboardingState, staleTime: 60_000 });
   const { open, close, content: inspectorContent, register, closeIfOpen, getDismissalGeneration } = useInspector();
@@ -201,7 +205,10 @@ export function ChatAreaView({
   const session = [...missionSessions, ...externalSessions].find((item) => item.sessionId === selectedSessionId);
   const channel = useSelectedChannelConversation(activeWorkspaceId ?? "default", session, selectedSessionId);
   const composerProps = useChannelComposerProps(active, channel, activeWorkspaceId ?? "default", session);
-  const latestTurnId = active?.thread?.turns.filter((turn) => turn.branch.isSelectedPath).at(-1)?.turnId;
+  const visibleTurns = active?.thread?.turns.filter((turn) => turn.branch.isSelectedPath);
+  const latestTurnId = visibleTurns?.at(-1)?.turnId;
+  const setupInMenu = phone && !buildOpen && canMoveChatSetupToMenu(onboarding, visibleTurns);
+  const openSetup = () => navigate("/settings/first-run");
   const openInspector = (turnId?: string, tab?: ChatInspectorTab) => {
     if (inspectorView.current !== renderedInspectorView) return;
     inspectorTurnId.current = turnId ?? null;
@@ -313,6 +320,7 @@ export function ChatAreaView({
           }
           onOpenProjects={openProjects}
           onOpenConversations={() => setConversationsOpen(true)}
+          onReturnToSetup={setupInMenu ? openSetup : undefined}
           conversationsOpen={conversationsOpen}
           inspecting={inspectorContent?.source === "chat"}
           onInspect={() => (inspectorContent?.source === "chat" ? close() : openInspector())}
@@ -322,12 +330,13 @@ export function ChatAreaView({
         {active ? (
           <DeferredProjectAssignmentReview active={active} search={search} identity={inspectorIdentity} />
         ) : null}
-        {!buildOpen && active && onboarding.data && !onboarding.data.completed && !onboarding.isError ? (
-          <DeferredChatSetup
-            identity={selectedSessionId ?? ""}
-            onboarding={onboarding}
-            onSetup={() => navigate("/settings/first-run")}
-          />
+        {!setupInMenu &&
+        !buildOpen &&
+        active &&
+        onboarding.data &&
+        !onboarding.data.completed &&
+        !onboarding.isError ? (
+          <DeferredChatSetup identity={selectedSessionId ?? ""} onboarding={onboarding} onSetup={openSetup} />
         ) : null}
         {buildOpen && active?.streamError ? (
           <DeferredChatStreamErrorNotice
@@ -368,7 +377,7 @@ export function ChatAreaView({
             identity={selectedSessionId ?? ""}
             rail={input.sessionRail}
             onboarding={onboarding}
-            onSetup={() => navigate("/settings/first-run")}
+            onSetup={openSetup}
             onOpenConversations={() => setConversationsOpen(true)}
             railYields={Boolean(inspectorContent)}
           />

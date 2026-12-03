@@ -79,7 +79,7 @@ function input(): MissionThreadedRenderSurfaceInput {
   } as unknown as MissionThreadedRenderSurfaceInput;
 }
 
-function renderHeader(build = false, railYields = false) {
+function renderHeader(build = false, railYields = false, onReturnToSetup?: () => void) {
   const view = input();
   const onOpenProjects = vi.fn();
   const onToggle = vi.fn();
@@ -94,6 +94,7 @@ function renderHeader(build = false, railYields = false) {
         buildEditor={build ? { open: false, onToggle } : null}
         onOpenProjects={onOpenProjects}
         onOpenConversations={onOpenConversations}
+        onReturnToSetup={onReturnToSetup}
         onInspect={vi.fn()}
         railYields={railYields}
       />,
@@ -234,6 +235,9 @@ describe("ChatSessionHeader", () => {
       "Conversations",
       "Conversation actions",
     ]);
+    expect(buttons[0]?.getAttribute("aria-label")).toBe("Conversations");
+    expect(buttons[0]?.textContent).toBe("");
+    expect(buttons[0]?.getAttribute("aria-haspopup")).toBe("dialog");
     expect(header.querySelector("select")).toBeNull();
     expect(header.querySelector('button[aria-label="New conversation"]')).toBeNull();
     expect([...header.querySelectorAll("button")].some((button) => button.textContent === "Projects")).toBe(false);
@@ -256,6 +260,19 @@ describe("ChatSessionHeader", () => {
     expect(items.map((item) => item.textContent)).toEqual(["New conversation", "Projects"]);
     await act(async () => items[0]!.click());
     expect(rail.onCreateSession).toHaveBeenCalledOnce();
+  });
+
+  it("routes the phone's Return to setup menu action to first-run setup", async () => {
+    media.phone = true;
+    const onReturnToSetup = vi.fn();
+    const { header } = renderHeader(false, false, onReturnToSetup);
+    const items = await openPhoneMenu(
+      header.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!,
+    );
+    const setup = items.find((item) => item.textContent === "Return to setup");
+    expect(setup).toBeDefined();
+    await act(async () => setup!.click());
+    expect(onReturnToSetup).toHaveBeenCalledOnce();
   });
 });
 
