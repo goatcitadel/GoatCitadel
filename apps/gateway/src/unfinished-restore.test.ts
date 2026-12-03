@@ -110,7 +110,8 @@ describe("unfinished restore record", () => {
 
     await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
       "An offline restore did not finish, so GoatCitadel stopped before opening data the restore may have changed only partly. " +
-        `Run the restore again to finish it. Its record, ${recordPath(rootDir)}, cannot be read, so which databases it replaced is unknown and ${CLEAR_PENDING_RESTORE_COMMAND} will not guess.`,
+        `Run the restore again if you still want it. Its record, ${recordPath(rootDir)}, cannot say which databases it replaced, so neither a restore nor ${CLEAR_PENDING_RESTORE_COMMAND} will remove it: ` +
+        "check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
     );
     await expect(findPendingRestore(rootDir)).resolves.toMatchObject({
       unreadable: true,
@@ -139,6 +140,38 @@ describe("unfinished restore record", () => {
     expect(started.databasePaths).toEqual([path.join(rootDir, "data", "index.db")]);
     await started.revert();
     await expect(fs.readFile(recordPath(rootDir), "utf8")).resolves.toBe("{not json");
+  });
+
+  it("keeps a record's unknown scope through reruns, and leaves a record naming no database once one finishes", async () => {
+    const rootDir = await makeRoot();
+    const databasePath = path.join(rootDir, "data", "index.db");
+    await fs.mkdir(path.dirname(databasePath), { recursive: true });
+    await fs.writeFile(databasePath, "database an earlier restore may have written");
+    await fs.mkdir(path.dirname(recordPath(rootDir)), { recursive: true });
+    await fs.writeFile(recordPath(rootDir), "{not json");
+
+    const started = await beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [databasePath] });
+    expect(started.followsUnreadable).toBe(true);
+    // Cut off: the record names this restore's database, and still that an earlier one's are unknown.
+    await expect(findPendingRestore(rootDir)).resolves.toMatchObject({
+      unreadable: false,
+      followsUnreadable: true,
+      databasePaths: [databasePath],
+    });
+    await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow(
+      `Run the restore again to finish it (goatcitadel admin backup restore --file "nightly.backup" --confirm). ` +
+        `It followed an earlier restore whose record cannot say which databases it replaced, so once it has finished, check the data, then delete ${recordPath(rootDir)} yourself; ` +
+        "that marks no upgrade backup as out of date.",
+    );
+
+    // A rerun after that one keeps the unknown scope too, and takes no baseline for its database.
+    const rerun = await beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [databasePath] });
+    expect(rerun.followsUnreadable).toBe(true);
+    expect(JSON.parse(await fs.readFile(recordPath(rootDir), "utf8"))).toMatchObject({ before: {} });
+
+    await rerun.keepUnknownScope();
+    await expect(findPendingRestore(rootDir)).resolves.toMatchObject({ unreadable: true, databasePaths: [] });
+    await expect(assertNoUnfinishedRestore(rootDir)).rejects.toThrow("cannot say which databases it replaced");
   });
 
   it("does not print a command to copy for a backup name a shell would misread", async () => {
@@ -312,6 +345,31 @@ describe("telling which databases an unfinished restore replaced", () => {
     });
   });
 
+  it("leaves out the databases a rerun has just published itself", async () => {
+    const rootDir = await makeRoot();
+    const earlier = await makeDatabase(rootDir, "custom-data/index.db", "older database");
+    const published = await makeDatabase(rootDir, "data/index.db", "older database");
+    await beginRestore(rootDir, {
+      backup: "older.backup",
+      databasePaths: [earlier],
+      restoredDigests: { [earlier]: sha256("older restored copy") },
+    });
+    // That restore was cut off while copying; a rerun of another archive publishes only data/index.db.
+    await replaceWith(earlier, "older restored co");
+    await beginRestore(rootDir, {
+      backup: "nightly.backup",
+      databasePaths: [published],
+      restoredDigests: { [published]: sha256("nightly restored copy") },
+    });
+    await replaceWith(published, "nightly restored copy");
+
+    await expect((await findPendingRestore(rootDir))!.classifyDatabases({ except: [published] })).resolves.toEqual({
+      unchanged: [],
+      replaced: [],
+      uncertain: [earlier],
+    });
+  });
+
   it("does not take a database it cannot read as gone", async () => {
     const rootDir = await makeRoot();
     const databasePath = await makeDatabase(rootDir, "data/index.db", "older database");
@@ -478,5 +536,26 @@ describe("flushing a folder's entries", () => {
       beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [path.join(rootDir, "data", "index.db")] }),
     ).rejects.toThrow("so the restore stopped before changing any data. EIO: injected");
     await expect(fs.stat(recordPath(rootDir))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("says to delete a record it could not take back itself when it followed one that could not be read", async () => {
+    onLinux();
+    const rootDir = await makeRoot();
+    const lockFolder = path.dirname(recordPath(rootDir));
+    await fs.mkdir(lockFolder, { recursive: true });
+    await fs.writeFile(recordPath(rootDir), "{not json");
+    const open = fs.open.bind(fs);
+    // Flushing the folder fails for this restore's record and again for putting the earlier one back.
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      if (args[0] === lockFolder) throw failure("EIO");
+      return await open(...args);
+    });
+
+    await expect(
+      beginRestore(rootDir, { backup: "nightly.backup", databasePaths: [path.join(rootDir, "data", "index.db")] }),
+    ).rejects.toThrow(
+      `Its record may still be there, which keeps GoatCitadel from starting until you check the data, then delete ${recordPath(rootDir)} yourself: ` +
+        "an earlier restore's record cannot say which databases it replaced.",
+    );
   });
 });

@@ -126,26 +126,64 @@ async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreL
   } catch (error) {
     if (!started || settled) throw error;
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${reason} The restore had already begun changing your data, so GoatCitadel will not start until you run the restore again or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now.`,
-      { cause: error },
+    const until = whatLetsItStart(
+      started,
+      `GoatCitadel will not start until you run the restore again or run ${CLEAR_PENDING_RESTORE_COMMAND} to keep the data as it is now`,
     );
+    throw new Error(`${reason} The restore had already begun changing your data, so ${until}.`, { cause: error });
   }
 }
 
 /**
- * Records this restore's databases as restored, and any an earlier unfinished restore named that no
- * longer looks as it did before that restore: one it never replaced keeps its upgrade backups.
+ * What lets GoatCitadel start again. `otherwise` is for a restore a clear can settle; a clear never
+ * guesses past an earlier record that could not say which databases it replaced.
+ */
+function whatLetsItStart(pending: PendingRestore, otherwise: string): string {
+  if (!pending.followsUnreadable) return otherwise;
+  return (
+    `GoatCitadel will not start until you check the data, then delete ${pending.recordPath} yourself, running the restore again first if you want it finished: ` +
+    "it followed an earlier restore whose record cannot say which databases it replaced"
+  );
+}
+
+/**
+ * Records this restore's databases as restored. Any other database an earlier unfinished restore
+ * named is judged as a clear judges it: one it never replaced keeps its upgrade backups, and a
+ * complete copy or one that is gone is recorded as restored. One that may be a copy cut off partway
+ * keeps the record, as does an earlier record that could not say which databases it named.
  */
 async function recordPublishedRestore(started: StartedRestore, publishedPaths: readonly string[]): Promise<void> {
+  let uncertain: readonly string[];
   try {
-    const replaced = new Set([...publishedPaths, ...(await started.findReplacedDatabases())]);
-    await recordRestoreFinished(started, [...replaced]);
+    const earlier = await started.classifyDatabases({ except: publishedPaths });
+    uncertain = earlier.uncertain;
+    await recordRestored([...publishedPaths, ...earlier.replaced]);
+    if (uncertain.length === 0) {
+      await (started.followsUnreadable ? started.keepUnknownScope() : started.finish());
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    const until = whatLetsItStart(
+      started,
+      `GoatCitadel will not start until the restore is run again or ${CLEAR_PENDING_RESTORE_COMMAND} clears it`,
+    );
+    throw new Error(`The backup was restored, but the restore could not be recorded, so ${until}. ${reason}`, {
+      cause: error,
+    });
+  }
+  if (uncertain.length > 0) {
+    const unknownScope = started.followsUnreadable
+      ? " Either way, an earlier restore's record cannot say which databases it replaced, so check all the data before you delete that record."
+      : "";
     throw new Error(
-      `The backup was restored, but the restore could not be recorded, so GoatCitadel will not start until the restore is run again or ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
-      { cause: error },
+      `The backup was restored, but ${uncertain.join(", ")}, which an earlier unfinished restore was replacing, is neither the file that restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. ` +
+        `GoatCitadel will not start until that restore is run again to finish it. If you can no longer run it, check the data, then delete ${started.recordPath} yourself.${unknownScope}`,
+    );
+  }
+  if (started.followsUnreadable) {
+    throw new Error(
+      "The backup was restored and its databases recorded as restored, but it followed an earlier restore whose record cannot say which databases it replaced, " +
+        `so GoatCitadel will not start until you check the data, then delete ${started.recordPath} yourself; that marks no upgrade backup as out of date.`,
     );
   }
 }
@@ -155,17 +193,20 @@ async function revertUnchangedRestore(started: StartedRestore): Promise<void> {
     await started.revert();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    const until = whatLetsItStart(
+      started,
+      `GoatCitadel will not start until ${CLEAR_PENDING_RESTORE_COMMAND} clears it`,
+    );
     throw new Error(
-      `The restore changed nothing, but its unfinished-restore record could not be removed, so GoatCitadel will not start until ${CLEAR_PENDING_RESTORE_COMMAND} clears it. ${reason}`,
+      `The restore changed nothing, but its unfinished-restore record could not be removed, so ${until}. ${reason}`,
       { cause: error },
     );
   }
 }
 
-/** Marks every upgrade backup beside each database as taken before the restore, then removes the record. */
-async function recordRestoreFinished(pending: PendingRestore, databasePaths: readonly string[]): Promise<void> {
+/** Marks every upgrade backup beside each database as taken before the restore. */
+async function recordRestored(databasePaths: readonly string[]): Promise<void> {
   for (const databasePath of databasePaths) await recordDataRestored(databasePath);
-  await pending.finish();
 }
 
 /**
@@ -189,19 +230,26 @@ async function clearPendingRestore(
   if (!pending) return { cleared: false };
   if (pending.unreadable) {
     throw new Error(
-      `The unfinished restore was not cleared, because its record ${pending.recordPath} cannot be read, so which databases it replaced is unknown. ` +
-        "Run the restore again to finish it. If you cannot, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+      `The unfinished restore was not cleared, because its record ${pending.recordPath} cannot say which databases it replaced. ` +
+        "Run the restore again if you still want it, check the data, then delete that record yourself; that marks no upgrade backup as out of date.",
+    );
+  }
+  if (pending.followsUnreadable) {
+    throw new Error(
+      "The unfinished restore was not cleared, because it followed an earlier restore whose record cannot say which databases it replaced. " +
+        `Run the restore again to finish it, check the data, then delete ${pending.recordPath} yourself; that marks no upgrade backup as out of date.`,
     );
   }
   const { unchanged, replaced, uncertain } = await pending.classifyDatabases();
   if (uncertain.length > 0) {
     throw new Error(
       `The unfinished restore was not cleared, because ${uncertain.join(", ")} is neither the file the restore found nor the complete copy it was writing, as a restore cut off while copying it leaves it. ` +
-        "Run the restore again to finish it.",
+        `Run the restore again to finish it. If you can no longer run it, check the data, then delete ${pending.recordPath} yourself.`,
     );
   }
   try {
-    await recordRestoreFinished(pending, replaced);
+    await recordRestored(replaced);
+    await pending.finish();
     return { cleared: true, recordedAsRestored: replaced, unchanged };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
