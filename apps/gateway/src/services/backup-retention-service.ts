@@ -32,7 +32,7 @@ import {
 } from "../unfinished-restore.js";
 import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
-import { assertRestoreDestination, publishRestoredFile } from "./backup-restore-destination.js";
+import { assertBackupDestination, publishRestoredFile } from "./backup-restore-destination.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
@@ -186,12 +186,12 @@ export async function restoreBackupOffline(
     });
     for (const file of manifest.files) {
       if (isCopiedRestoreMember(file.path, sqlitePaths)) {
-        await assertRestoreDestination(runtimeRoot, path.resolve(runtimeRoot, file.path));
+        await assertBackupDestination(runtimeRoot, path.resolve(runtimeRoot, file.path));
       }
     }
     for (const target of databaseTargets) {
       for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
-        await assertRestoreDestination(runtimeRoot, target + suffix);
+        await assertBackupDestination(runtimeRoot, target + suffix);
       }
     }
     // Taken from the private copy each database file is restored from, after it was normalized.
@@ -251,7 +251,7 @@ async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWr
     // Publish SQLite families only after the ordinary payload files are in place.
     for (const target of write.databaseTargets) {
       for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
-        await assertRestoreDestination(write.runtimeRoot, target + suffix);
+        await assertBackupDestination(write.runtimeRoot, target + suffix);
       }
     }
     await publishSqliteRestoreFamilies(write.payloadDir, write.runtimeRoot, write.sqlitePaths);
@@ -418,8 +418,8 @@ export class BackupRetentionService {
     const outputPath = input?.outputPath
       ? path.resolve(backupDir, input.outputPath)
       : path.join(backupDir, `${backupId}.backup`);
-    ensurePathWithinRoot(outputPath, backupDir);
     if (path.relative(backupDir, outputPath) === "") throw new Error("Backup output must name an archive within the backup directory.");
+    await assertBackupDestination(backupDir, outputPath, "directory");
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
     const payloadDir = path.join(tempDir, "payload");
@@ -465,6 +465,7 @@ export class BackupRetentionService {
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
       await fs.writeFile(manifestPath, manifestRaw, "utf8");
 
+      await assertBackupDestination(backupDir, outputPath, "directory");
       await fs.rm(outputPath, { recursive: true, force: true });
       await fs.rename(tempDir, outputPath);
       published = true;
@@ -509,6 +510,7 @@ export class BackupRetentionService {
     const startedAt = new Date().toISOString();
     let removedTranscriptFiles = 0;
     let removedAuditFiles = 0;
+    let removedAuditEvents: number | undefined;
     let reclaimedBytes = 0;
 
     const realtimeCutoff = new Date(Date.now() - policy.realtimeEventsDays * 24 * 60 * 60 * 1000).toISOString();
@@ -558,7 +560,12 @@ export class BackupRetentionService {
       reclaimedBytes += pruned.reclaimedBytes;
     }
 
-    if (policy.auditDays !== undefined) {
+    if (policy.auditDays !== undefined && this.storage.db.dialect === "postgres") {
+      const audit = this.storage.audit as { pruneOlderThan?: (cutoff: string, options: { dryRun: boolean }) => Promise<number> };
+      if (typeof audit?.pruneOlderThan !== "function") throw new Error("PostgreSQL audit retention is unavailable.");
+      const cutoff = new Date(Date.now() - policy.auditDays * 86_400_000).toISOString();
+      removedAuditEvents = await audit.pruneOlderThan(cutoff, { dryRun });
+    } else if (policy.auditDays !== undefined) {
       const auditDir = path.resolve(this.config.rootDir, this.config.assistant.auditDir);
       const cutoff = Date.now() - policy.auditDays * 24 * 60 * 60 * 1000;
       const pruned = await pruneFilesOlderThan(auditDir, cutoff, dryRun);
@@ -574,6 +581,7 @@ export class BackupRetentionService {
       removedBackupFiles,
       removedTranscriptFiles,
       removedAuditFiles,
+      ...(removedAuditEvents === undefined ? {} : { removedAuditEvents }),
       reclaimedBytes,
     };
   }

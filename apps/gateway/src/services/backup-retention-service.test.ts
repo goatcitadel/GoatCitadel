@@ -590,6 +590,25 @@ describe("BackupRetentionService", () => {
     expect(transcriptBackend.pruneOlderThan).toHaveBeenCalledWith(expect.any(String), { dryRun: false });
   });
 
+  it.each([true, false])("routes PostgreSQL audit retention to storage (dry run: %s)", async (dryRun) => {
+    const rootDir = await createRuntimeFixture();
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", await makeTempDir("gc-backups-audit-retention-"));
+    const pruneOlderThan = vi.fn(async () => 3);
+    const storage = createStorageMock({
+      dialect: "postgres",
+      audit: new Proxy({}, { get: (_target, property) => property === "pruneOlderThan" ? pruneOlderThan : undefined }),
+      systemSetting: { realtimeEventsDays: 2, backupsKeep: 5, auditDays: 1 },
+    });
+    const service = new BackupRetentionService({ storage, config: createConfig(rootDir) });
+
+    await expect(service.pruneRetention({ dryRun })).resolves.toMatchObject({
+      applied: !dryRun,
+      removedAuditFiles: 0,
+      removedAuditEvents: 3,
+    });
+    expect(pruneOlderThan).toHaveBeenCalledWith(expect.any(String), { dryRun });
+  });
+
   it("keeps backup paths jailed and reports manifest failures through offline verification", async () => {
     const backupDir = await makeTempDir("gc-backups-");
     const brokenBackup = path.join(backupDir, "broken.backup");
@@ -1851,6 +1870,7 @@ function createStorageMock(options?: {
   realtimeCount?: number;
   dialect?: "sqlite" | "postgres";
   transcripts?: unknown;
+  audit?: unknown;
   sqliteSourcePath?: string;
   snapshotImpl?: (destinationPath: string) => Promise<void>;
 }) {
@@ -1871,6 +1891,7 @@ function createStorageMock(options?: {
       dialect: options?.dialect ?? "sqlite",
     },
     transcripts: options?.transcripts,
+    audit: options?.audit,
     gatewaySql: {
       exec: vi.fn(),
       prepare: vi.fn(() => ({

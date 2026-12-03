@@ -68,6 +68,14 @@ test(
       assert.ok(materialized.reduce((total, count) => total + count, 0) <= 1024);
       assert.deepEqual(await log.listRecent("approvals", 0), []);
       assert.deepEqual(await log.listRecent("approvals", Number.NaN), []);
+      const cutoff = "2026-11-03T00:00:00Z";
+      await admin.query(
+        `INSERT INTO ${schema}.audit_events VALUES ('approvals', 'cutoff', 5001, $1, '{"retained":true}')`,
+        [cutoff],
+      );
+      assert.equal(await log.pruneOlderThan(cutoff, { dryRun: true }), 5000);
+      assert.equal(await log.pruneOlderThan(cutoff, { dryRun: false }), 5000);
+      assert.deepEqual(await log.list("approvals"), [{ retained: true }]);
     } finally {
       db?.close();
       await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

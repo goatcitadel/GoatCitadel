@@ -91,6 +91,7 @@ export interface RetentionPruneResult {
   removedBackupFiles: number;
   removedTranscriptFiles: number;
   removedAuditFiles: number;
+  removedAuditEvents?: number;
   reclaimedBytes: number;
 }
 

@@ -121,6 +121,23 @@ describe("pg_dump failure redaction", () => {
 });
 
 describe("restoreBackupOffline — credential perms (S8)", () => {
+  it("rejects an archive output whose parent is a directory link", async () => {
+    const sourceRoot = await createSensitiveRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-jail-");
+    const external = await makeTempDir("gc-external-jail-");
+    await fs.symlink(external, path.join(backupDir, "linked"), "junction");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const service = new BackupRetentionService({
+      storage: createStorageMock(path.join(sourceRoot, "data", "index.db")),
+      config: createConfig(sourceRoot),
+    });
+
+    await expect(service.createBackup({ outputPath: "linked/test.backup" })).rejects.toThrow(
+      "Backup destination must use regular files and directories",
+    );
+    expect(await fs.readdir(external)).toEqual([]);
+  });
+
   it("keeps the existing credential file when staging permissions cannot be restricted", async () => {
     const runtime = await makeTempDir("gc-restore-permission-");
     const source = path.join(runtime, "staged-auth.json");
@@ -163,7 +180,7 @@ describe("restoreBackupOffline — credential perms (S8)", () => {
         backupDir,
         beforeRuntimeWrite,
       }),
-    ).rejects.toThrow("Restore destination must use regular files and directories");
+    ).rejects.toThrow("Backup destination must use regular files and directories");
     expect(beforeRuntimeWrite).not.toHaveBeenCalled();
     expect(await fs.readdir(external)).toEqual([]);
   });

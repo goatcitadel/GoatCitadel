@@ -20,6 +20,8 @@ export class PostgresAuditLog {
   private readonly listStmt;
   private readonly newestPageStmt;
   private readonly previousPageStmt;
+  private readonly countOlderStmt;
+  private readonly deleteOlderStmt;
 
   public constructor(private readonly db: DatabaseClient) {
     this.sequenceLockStmt = db.prepare(`
@@ -66,6 +68,8 @@ export class PostgresAuditLog {
       WHERE stream_name = @streamName AND event_sequence < @beforeSequence
       ORDER BY event_sequence DESC LIMIT @limit
     `);
+    this.countOlderStmt = db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE occurred_at < ?");
+    this.deleteOlderStmt = db.prepare("DELETE FROM audit_events WHERE occurred_at < ?");
   }
 
   public async append(
@@ -107,6 +111,14 @@ export class PostgresAuditLog {
 
   public async list(stream: AuditStream): Promise<Record<string, unknown>[]> {
     return (this.listStmt.all(stream) as AuditPayloadRow[]).flatMap(parseAuditPayload);
+  }
+
+  public async pruneOlderThan(cutoff: string, options: { dryRun: boolean }): Promise<number> {
+    if (options.dryRun) {
+      const row = this.countOlderStmt.get(cutoff) as { count: string | number } | undefined;
+      return Number(row?.count ?? 0);
+    }
+    return this.deleteOlderStmt.run(cutoff).changes;
   }
 
   /** Newest `limit` matching records in stream order (parity with AuditLog.listRecent). */

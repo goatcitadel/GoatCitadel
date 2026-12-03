@@ -3,7 +3,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensurePathWithinRoot } from "./backup-published-identity.js";
 
-export async function assertRestoreDestination(runtimeRoot: string, target: string): Promise<void> {
+export async function assertBackupDestination(
+  runtimeRoot: string,
+  target: string,
+  kind: "file" | "directory" = "file",
+): Promise<void> {
   ensurePathWithinRoot(target, runtimeRoot);
   const relative = path.relative(runtimeRoot, target).split(path.sep);
   let current = runtimeRoot;
@@ -15,14 +19,14 @@ export async function assertRestoreDestination(runtimeRoot: string, target: stri
       throw error;
     });
     if (!stats) return;
-    const regular = depth === relative.length ? stats.isFile() : stats.isDirectory();
+    const regular = depth === relative.length && kind === "file" ? stats.isFile() : stats.isDirectory();
     if (!regular || stats.isSymbolicLink()) {
-      throw new Error(`Restore destination must use regular files and directories: ${current}`);
+      throw new Error(`Backup destination must use regular files and directories: ${current}`);
     }
     const canonical = await fs.realpath(current);
     canonicalRoot ??= canonical;
     if (path.relative(path.join(canonicalRoot, ...relative.slice(0, depth)), canonical)) {
-      throw new Error(`Restore destination resolves outside its expected path: ${current}`);
+      throw new Error(`Backup destination resolves outside its expected path: ${current}`);
     }
   }
 }
@@ -33,7 +37,7 @@ export async function publishRestoredFile(
   source: string,
   relativePath: string,
 ): Promise<void> {
-  await assertRestoreDestination(runtimeRoot, target);
+  await assertBackupDestination(runtimeRoot, target);
   const directory = path.dirname(target);
   await fs.mkdir(directory, { recursive: true });
   const staging = await fs.mkdtemp(path.join(directory, ".goatcitadel-restore-"));
@@ -41,7 +45,7 @@ export async function publishRestoredFile(
   try {
     await fs.copyFile(source, staged, constants.COPYFILE_EXCL);
     await restrictCredentialFilePermsIfSensitive(staged, relativePath);
-    await assertRestoreDestination(runtimeRoot, target);
+    await assertBackupDestination(runtimeRoot, target);
     await fs.rename(staged, target);
   } finally {
     await fs.unlink(staged).catch(() => undefined);
