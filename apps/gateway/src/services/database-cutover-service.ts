@@ -14,7 +14,11 @@ import type {
   DatabaseVerifyResponse,
 } from "@goatcitadel/contracts";
 import { ConflictError, isGoatError, ValidationError } from "@goatcitadel/contracts";
-import { PostgresDatabaseClient, runPostgresMigrations } from "@goatcitadel/storage";
+import {
+  PostgresDatabaseClient,
+  assertSupportedPostgresServerVersion,
+  runPostgresMigrations,
+} from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { ensureBundledPostgresRuntime } from "../bundled-postgres-runtime.js";
 import { isBundledPostgresMode, resolveGatewayPostgresConnectionOptions } from "../postgres-runtime-config.js";
@@ -164,6 +168,7 @@ export class DatabaseCutoverService {
         },
       );
       try {
+        await assertSupportedPostgresServerVersion(postgres);
         const migrationRun = await runPostgresMigrations(postgres);
         completeStep(steps, "migrate", `Latest Postgres migration version ${migrationRun.latestVersion}`);
 
