@@ -913,7 +913,7 @@ describe("pieces a plugin added, in their own tabs", () => {
       skills: [skill, other],
       pendingApprovalIds: new Map(),
       switchableSkillIds: new Set(),
-      shippedSkillDirs: { folders: new Set(), packs: new Set() },
+      shippedSkillDirs: { packs: new Set() },
       pluginSkills: new Map([[SKILL_CHECK, fromPlugin]]),
     });
     expect(items.find((item) => item.skillId === "extra:browser-qa")?.fromPlugin).toEqual(fromPlugin);

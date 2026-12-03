@@ -22,8 +22,6 @@ const STATE_BY_RUNTIME_STATE: Readonly<Record<SkillRuntimeState, CapabilitySkill
 
 /** Where GoatCitadel's own skills outside `skills/bundled` come from on this install. */
 export interface ShippedSkillDirs {
-  /** Folders GoatCitadel ships its own `extra` skills in, such as `skills/genie-npu-ir20`: a skill's `dir` there. */
-  readonly folders: ReadonlySet<string>;
   /**
    * The folder Skill Hub reads each of GoatCitadel's own packs from (`skills/import-packs/<packId>`). A skill installed
    * from one records that folder as its local source.
@@ -38,7 +36,7 @@ export interface PluginOfSkill {
   trust?: PluginTrust;
 }
 
-type OriginFacts = Pick<SkillListItem, "skillId" | "source" | "capabilityCategory" | "dir" | "lifecycle">;
+type OriginFacts = Pick<SkillListItem, "skillId" | "source" | "capabilityCategory" | "lifecycle">;
 
 /** No Skill Hub check of GoatCitadel's own packs is known. */
 const NO_PACK_SNAPSHOTS: ReadonlySet<string> = new Set();
@@ -62,11 +60,11 @@ export function skillOriginFor(
 
 /**
  * A shipped id alone proves nothing: anyone can name a skill `github-cli` (Ruling R13). It counts as GoatCitadel's own
- * only when it loaded from one of GoatCitadel's own folders, or its recorded source is one of GoatCitadel's own pack
- * folders on this install, a local path no Git or remote-bundle source can be. A pack switched on through Skill Hub
- * records the Hub check it came from instead (its snapshot id), so it counts when that check read one of those pack
- * folders (`packSnapshotIds`, Ruling R43). Provenance that can't tell (none recorded, a pack folder from another
- * install, or a check that can't be read) reads as imported, which errs toward less trust.
+ * only when its recorded source is one of GoatCitadel's own pack folders on this install, a local path no Git or
+ * remote-bundle source can be. A pack switched on through Skill Hub records the Hub check it came from instead (its
+ * snapshot id), so it counts when that check read one of those pack folders (`packSnapshotIds`, Ruling R43).
+ * Provenance that can't tell (none recorded, a pack folder from another install, or a check that can't be read) reads
+ * as imported, which errs toward less trust.
  */
 function cameFromGoatCitadel(
   skill: OriginFacts,
@@ -74,7 +72,6 @@ function cameFromGoatCitadel(
   packSnapshotIds: ReadonlySet<string>,
 ): boolean {
   if (!Object.hasOwn(SHIPPED_SKILL_CATEGORIES, skill.skillId)) return false;
-  if (shipped.folders.has(skill.dir)) return true;
   const provenance = skill.lifecycle?.provenance;
   if (provenance?.sourceRef === undefined) return false;
   if (provenance.sourceProvider === "local" && shipped.packs.has(provenance.sourceRef)) return true;

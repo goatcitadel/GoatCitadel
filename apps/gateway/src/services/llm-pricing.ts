@@ -30,7 +30,7 @@ interface CanonicalUsageObserver {
   }): void;
 }
 
-const ZERO_COST_PROVIDER_IDS = new Set(["genie-ir20", "llamacpp", "lmstudio", "localai", "ollama"]);
+const ZERO_COST_PROVIDER_IDS = new Set(["llamacpp", "lmstudio", "localai", "ollama"]);
 export const MODEL_PRICING_CATALOG_VERSION = "2026-07-13";
 
 // Pricing snapshot as of 2026-07-13.

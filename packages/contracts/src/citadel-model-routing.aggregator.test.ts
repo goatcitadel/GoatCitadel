@@ -44,7 +44,7 @@ describe("isAggregatorProvider", () => {
     expect(isAggregatorProvider("vercel")).toBe(true);
     expect(isAggregatorProvider("huggingface")).toBe(true);
     expect(isAggregatorProvider(" OpenRouter ")).toBe(true);
-    for (const local of ["ollama", "llamacpp", "lmstudio", "localai", "genie-ir20"]) {
+    for (const local of ["ollama", "llamacpp", "lmstudio", "localai"]) {
       expect(isAggregatorProvider(local), `${local} is a local engine, not an aggregator`).toBe(false);
     }
     for (const direct of ["anthropic", "openai", "google", "glm", "moonshot", "perplexity", "mistral", "deepseek"]) {

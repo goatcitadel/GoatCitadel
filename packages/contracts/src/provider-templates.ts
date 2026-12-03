@@ -117,11 +117,6 @@ const connectionTemplates = {
     baseUrl: "http://127.0.0.1:8080/v1",
     apiStyle: "openai-chat-completions",
   },
-  "genie-ir20": {
-    label: "Genie IR20 (Tailnet)",
-    baseUrl: "http://100.64.0.4:8910/v1",
-    apiStyle: "openai-chat-completions",
-  },
   openrouter: {
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",

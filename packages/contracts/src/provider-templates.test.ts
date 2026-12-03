@@ -68,6 +68,14 @@ describe("provider templates", () => {
     });
   });
 
+  it("ships no template that points at someone's own network: each is HTTPS or this machine", () => {
+    for (const template of providerTemplates) {
+      const url = new URL(template.baseUrl);
+      const thisMachine = url.protocol === "http:" && url.hostname === "127.0.0.1";
+      expect(url.protocol === "https:" || thisMachine, `${template.providerId}: ${template.baseUrl}`).toBe(true);
+    }
+  });
+
   it("ships an Amazon Bedrock template keyed to Converse inference profiles", () => {
     expect(findProviderTemplate("bedrock")).toMatchObject({
       label: "Amazon Bedrock",

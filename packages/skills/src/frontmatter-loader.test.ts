@@ -345,7 +345,7 @@ describe("resolveSkillNameViolation", () => {
   it("accepts identifier-safe names, including legacy capitalized single tokens", () => {
     expect(resolveSkillNameViolation("goatcitadel-native-safe-self-improvement")).toBeUndefined();
     expect(resolveSkillNameViolation("Direct")).toBeUndefined();
-    expect(resolveSkillNameViolation("genie-npu-ir20")).toBeUndefined();
+    expect(resolveSkillNameViolation("edge-node-r20")).toBeUndefined();
     expect(resolveSkillNameViolation("x".repeat(200))).toBeUndefined();
   });
 

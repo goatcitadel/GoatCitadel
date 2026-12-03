@@ -78,9 +78,8 @@ function candidateEntry(
   };
 }
 
-/** GoatCitadel's own folders on an install rooted at /srv/goatcitadel. */
+/** GoatCitadel's own pack folders on an install rooted at /srv/goatcitadel. */
 const SHIPPED: ShippedSkillDirs = {
-  folders: new Set(["/srv/goatcitadel/skills/genie-npu-ir20"]),
   packs: new Set(["/srv/goatcitadel/skills/import-packs/github-cli", "/srv/goatcitadel/skills/import-packs/himalaya"]),
 };
 
@@ -148,16 +147,6 @@ describe("skillOriginFor", () => {
     [
       "a skill that isn't shipped, from a pack folder",
       installed("pdf-tools", "local", "/srv/goatcitadel/skills/import-packs/github-cli"),
-      "imported",
-    ],
-    [
-      "GoatCitadel's own skill folder",
-      { skillId: "extra:genie-npu-ir20", source: "extra", dir: "/srv/goatcitadel/skills/genie-npu-ir20" },
-      "built_in",
-    ],
-    [
-      "an import named like GoatCitadel's own skill folder",
-      { skillId: "extra:genie-npu-ir20", source: "extra", dir: "/srv/goatcitadel/skills/extra/genie-npu-ir20" },
       "imported",
     ],
     [

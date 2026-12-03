@@ -166,12 +166,6 @@ export interface SkillHubCheckSource {
   workspaceId: string;
 }
 
-/**
- * GoatCitadel's own skill folders that load as `extra` skills from outside `skills/extra`, as GatewayService lists them
- * among its skill sources.
- */
-export const SHIPPED_EXTRA_SKILL_FOLDERS: readonly string[] = ["genie-npu-ir20"];
-
 /** The services behind the Capabilities Skills routes. */
 export interface CapabilitySkills {
   usage: CapabilitySkillUsageService;
@@ -276,14 +270,12 @@ export function composeCapabilitySkills({
 }
 
 /**
- * The same paths GatewayService gives its skill loader for GoatCitadel's own folders, and the folder Skill Hub's pack
- * review resolves each shipped pack to (`path.join(path.resolve(packRoot), packId)`), which an install records as its
- * source.
+ * The folder Skill Hub's pack review resolves each shipped pack to (`path.join(path.resolve(packRoot), packId)`), which
+ * an install records as its source.
  */
 function shippedSkillDirs(rootDir: string): ShippedSkillDirs {
   const packRoot = path.resolve(path.join(rootDir, "skills", "import-packs"));
   return {
-    folders: new Set(SHIPPED_EXTRA_SKILL_FOLDERS.map((folder) => path.join(rootDir, "skills", folder))),
     packs: new Set(SHIPPED_SKILL_PACKS.map((pack) => path.join(packRoot, pack.packId))),
   };
 }

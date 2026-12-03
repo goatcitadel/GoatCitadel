@@ -952,7 +952,7 @@ test("capability disposition classifier separates direct, skill, named, limitati
     CAPABILITY_DISPOSITIONS.SKILL_ACTIVATION_CONTRACT,
   );
   assert.equal(
-    classifyCapabilityDisposition({ capabilityId: "candidate:genie-npu-ir20", kind: "candidate" }, false),
+    classifyCapabilityDisposition({ capabilityId: "candidate:draft-skill", kind: "candidate" }, false),
     CAPABILITY_DISPOSITIONS.CATALOG_ONLY_DENIED,
   );
 });

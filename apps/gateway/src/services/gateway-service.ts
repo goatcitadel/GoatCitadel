@@ -1592,7 +1592,6 @@ export class GatewayService {
     });
     this.skillsService = new SkillsService([
       { source: "extra", dir: path.join(config.rootDir, "skills", "extra") },
-      { source: "extra", dir: path.join(config.rootDir, "skills", "genie-npu-ir20") },
       { source: "bundled", dir: path.join(config.rootDir, "skills", "bundled") },
       { source: "managed", dir: path.join(config.rootDir, ".assistant", "skills") },
       { source: "workspace", dir: path.join(config.rootDir, "skills", "workspace") },

@@ -162,7 +162,7 @@ describe("isHostAllowed", () => {
   it("blocks every private, malformed, multicast, and unique-local address family", () => {
     for (const host of [
       "10.0.0.5",
-      "100.64.0.4",
+      "100.64.0.1",
       "100.127.255.254",
       "127.0.0.1",
       "0.0.0.0",

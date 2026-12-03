@@ -120,9 +120,6 @@ export const providerModelDefaults = {
   localai: {
     defaultModel: "local-model",
   },
-  "genie-ir20": {
-    defaultModel: "IBM-Granite",
-  },
   openrouter: {
     defaultModel: "openai/gpt-5.4",
     knownModels: [
@@ -174,7 +171,6 @@ const FOREIGN_MODEL_PROVIDER_IDS = new Set([
   "ollama",
   "llamacpp",
   "localai",
-  "genie-ir20",
   "fireworks",
 ]);
 
