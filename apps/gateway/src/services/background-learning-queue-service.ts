@@ -14,6 +14,7 @@ import {
   type BackgroundReviewService,
   type BackgroundReviewSkillSuggestion,
 } from "./background-review-service.js";
+import { isDurableWorkflowTimeout } from "./durable-control-error.js";
 
 type SourceInput = Omit<LearningReviewSource, "sourceHash">;
 type SourcePacket = { source: LearningReviewSource; userText: string; assistantText: string };
@@ -330,9 +331,12 @@ export class BackgroundLearningQueueService {
           if (!controller.signal.aborted) throw error;
         } finally {
           this.activeLocalReviews.delete(controller);
-          // Foreground priority or the worker's own signal stopped the call;
-          // the model did not fail, so it never counts toward the failure cap.
-          preempted = combined.aborted;
+          // Foreground priority, or the runtime stopping the worker, pausing or
+          // cancelling the run, is not a model failure and never counts toward
+          // the cap. A workflow timeout is the model not answering in time, so
+          // it counts. The queue's own preemption wins when both fired.
+          preempted =
+            controller.signal.aborted || (signal?.aborted === true && !isDurableWorkflowTimeout(signal.reason));
           settlement = await this.settlement(operation.operationId);
           job = await this.deps.storage.backgroundLearningJobs.settleDispatch(
             job.jobId,

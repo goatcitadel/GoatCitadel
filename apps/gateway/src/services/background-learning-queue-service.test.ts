@@ -592,3 +592,87 @@ it("does not count preempted dispatches as model failures", async () => {
   expect(await service.process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
   expect(f.extract).toHaveBeenCalledTimes(4);
 });
+
+/** Durable runtime abort reasons are matched by name, as the runtime defines them. */
+const durableAbort = (name: string) => Object.assign(new Error(`${name} fixture`), { name });
+
+it("counts a durable workflow timeout as a model failure", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const service = f.service();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true }),
+    job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  let step = new AbortController();
+  f.extract.mockImplementation(async () => {
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    step.abort(durableAbort("DurableWorkflowTimeoutError"));
+    recordLocalUsage(f.storage, operationId, { outcome: "cancelled" });
+    return [];
+  });
+  const outcomes = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    step = new AbortController();
+    outcomes.push(await service.process(run, step.signal));
+  }
+  expect(outcomes.map((item) => [item.disposition, item.reasonCode])).toEqual([
+    ["deferred", "learning_model_failed"],
+    ["deferred", "learning_model_failed"],
+    ["complete", "learning_model_failed"],
+  ]);
+  expect(f.storage.backgroundLearningJobs.get(job.jobId)).toMatchObject({
+    status: "cancelled",
+    reasonCode: "learning_model_failed",
+    dispatchFailures: 3,
+  });
+});
+
+it("does not count worker interruption, pause, cancel or a foreground preemption that beats a timeout", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const service = f.service();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true }),
+    job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  let step = new AbortController();
+  const stops = [
+    () => step.abort(durableAbort("DurableWorkerInterruptionError")),
+    () => step.abort(durableAbort("DurableRunPausedError")),
+    () => step.abort(durableAbort("DurableRunCancelledError")),
+    () => {
+      service.notifyForegroundActivity();
+      step.abort(durableAbort("DurableWorkflowTimeoutError"));
+    },
+  ];
+  f.extract.mockImplementation(async () => {
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    const stop = stops.shift();
+    if (!stop) {
+      recordLocalUsage(f.storage, operationId, { outcome: "succeeded", inputTokens: 90, outputTokens: 20 });
+      return [{ kind: "preference" as const, content: "Prefer concise replies", confidence: 0.9 }];
+    }
+    stop();
+    recordLocalUsage(f.storage, operationId, { outcome: "cancelled" });
+    return [];
+  });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    step = new AbortController();
+    expect(await service.process(run, step.signal)).toMatchObject({
+      disposition: "deferred",
+      reasonCode: "dispatch_preempted",
+    });
+  }
+  const stopped = f.storage.backgroundLearningJobs.get(job.jobId)!;
+  expect(stopped).toMatchObject({ status: "running", dispatchGeneration: 4 });
+  expect(stopped.dispatchFailures).toBeUndefined();
+  expect(await service.process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
+  expect(f.extract).toHaveBeenCalledTimes(5);
+});
