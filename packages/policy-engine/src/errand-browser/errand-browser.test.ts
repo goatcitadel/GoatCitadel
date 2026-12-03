@@ -247,17 +247,24 @@ describe("errand browser launcher", () => {
         ],
       );
     try {
-      // Register the browser inside the step so a launch that finishes after its bound is still closed in afterEach.
-      const guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, async () => {
-        const launched = await launchErrandBrowser({
-          channel: "chrome",
-          profileDir: makeProfileDir(),
-          headless: HEADLESS,
-          networkAllowlist: ["127.0.0.1", "*"],
-        });
-        openBrowsers.push(launched);
-        return launched;
+      const managedLaunch = launchErrandBrowser({
+        channel: "chrome",
+        profileDir: makeProfileDir(),
+        headless: HEADLESS,
+        networkAllowlist: ["127.0.0.1", "*"],
       });
+      let guarded: ErrandBrowser;
+      try {
+        guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => managedLaunch);
+      } catch (error) {
+        // A launch that finishes after its bound must not leak a Chrome process.
+        void managedLaunch.then(
+          (late) => late.close().catch(() => undefined),
+          () => undefined,
+        );
+        throw error;
+      }
+      openBrowsers.push(guarded);
       expect(hasGatewayErrandEgress(guarded)).toBe(true);
       expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
       const guardedPage = guarded.page();
@@ -283,7 +290,7 @@ describe("errand browser launcher", () => {
       } catch (error) {
         // A launch that finishes after its bound must not leak a Chrome process.
         void ordinaryLaunch.then(
-          (late) => late.close(),
+          (late) => late.close().catch(() => undefined),
           () => undefined,
         );
         throw error;
