@@ -11,6 +11,7 @@ import type {
   BackupVerifyResponse,
 } from "@goatcitadel/contracts";
 import { digestBackupFile } from "../backup-file-digest.js";
+import { materializeBackupArchive } from "../backup-published-identity.js";
 
 export const POSTGRES_DUMP_PATH = "database/postgres.dump";
 type InspectPostgresDump = (filePath: string | undefined) => Promise<void>;
@@ -23,16 +24,9 @@ export async function verifyBackupAtPath(
   const materializationRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-verify-"));
   const materializedBackupPath = path.join(materializationRoot, "backup");
   try {
-    await fs.cp(resolvedBackupPath, materializedBackupPath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
+    await materializeBackupArchive(resolvedBackupPath, materializedBackupPath);
   } catch (error) {
     await fs.rm(materializationRoot, { recursive: true, force: true }).catch(() => undefined);
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return verifyMaterializedBackupAtPath(resolvedBackupPath, resolvedBackupPath, inspectPostgresDump);
-    }
     const issues: BackupVerifyIssue[] = [
       {
         code: "backup_materialization_failed",

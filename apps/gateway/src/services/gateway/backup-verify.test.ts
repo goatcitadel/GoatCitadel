@@ -1,9 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { verifyBackupAtPath } from "./backup-verify.js";
 
 const TEMP_ROOTS: string[] = [];
@@ -18,6 +18,36 @@ afterEach(async () => {
 });
 
 describe("verifyBackupAtPath", () => {
+  it("rejects an archive whose payload is a linked directory", async () => {
+    const backupPath = await createDatabaseBackedCoverageFixture("postgres");
+    const payload = path.join(backupPath, "payload");
+    const detachedPayload = path.join(path.dirname(backupPath), "detached-payload");
+    await rename(payload, detachedPayload);
+    await symlink(detachedPayload, payload, "junction");
+    const inspect = vi.fn(async () => undefined);
+
+    await expect(verifyBackupAtPath(backupPath, inspect)).resolves.toMatchObject({
+      verified: false,
+      issues: [{ code: "backup_materialization_failed" }],
+    });
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a path disappears while creating the private snapshot", async () => {
+    const backupPath = await createDatabaseBackedCoverageFixture("postgres");
+    const inspect = vi.fn(async () => undefined);
+    const copy = vi.spyOn(fs, "cp").mockRejectedValueOnce(Object.assign(new Error("Path disappeared"), { code: "ENOENT" }));
+    try {
+      await expect(verifyBackupAtPath(backupPath, inspect)).resolves.toMatchObject({
+        verified: false,
+        issues: [{ code: "backup_materialization_failed" }],
+      });
+      expect(inspect).not.toHaveBeenCalled();
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
   it("uses the declared Postgres dump for database-backed transcript and audit coverage", async () => {
     const backupPath = await createDatabaseBackedCoverageFixture("postgres");
     const result = await verifyBackupAtPath(backupPath, async () => undefined);
@@ -49,7 +79,7 @@ describe("verifyBackupAtPath", () => {
         await writeFile(manifestPath, JSON.stringify(manifest));
       }
 
-      const result = await verifyBackupAtPath(backupPath);
+      const result = await verifyBackupAtPath(backupPath, async () => undefined);
       expect(result.contractVerified).toBe(false);
       expect(result.contractCoverage.minimumSet.transcripts.verified).toBe(false);
       expect(result.contractCoverage.minimumSet.audit.verified).toBe(false);

@@ -1,6 +1,37 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+/** Copy an archive into a caller-owned private directory without retaining links. */
+export async function materializeBackupArchive(archive: string, snapshot: string): Promise<void> {
+  if (!(await fs.lstat(archive)).isDirectory()) throw new Error("Expected a regular backup archive directory.");
+  await fs.cp(archive, snapshot, {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    filter: async (source) => {
+      await assertRegularArchiveEntry(source);
+      return true;
+    },
+  });
+  // A source entry may have changed between the filter and the copy.
+  await checkSnapshot(snapshot);
+}
+
+async function assertRegularArchiveEntry(filePath: string) {
+  const stats = await fs.lstat(filePath);
+  if (!stats.isFile() && !stats.isDirectory()) {
+    throw new Error("Backup archives require regular files and directories.");
+  }
+  return stats;
+}
+
+async function checkSnapshot(filePath: string): Promise<void> {
+  if (!(await assertRegularArchiveEntry(filePath)).isDirectory()) return;
+  for (const name of await fs.readdir(filePath)) {
+    await checkSnapshot(path.join(filePath, name));
+  }
+}
+
 // Moved out of backup-retention-service.ts unchanged, to keep that file under the line cap.
 
 export function ensurePathWithinRoot(targetPath: string, rootDir: string): void {

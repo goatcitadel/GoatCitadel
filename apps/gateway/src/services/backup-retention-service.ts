@@ -32,12 +32,8 @@ import {
 } from "../unfinished-restore.js";
 import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
-import {
-  assertRestoreDestination,
-  materializeRestoreArchive,
-  publishRestoredFile,
-} from "./backup-restore-destination.js";
-import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
+import { assertRestoreDestination, publishRestoredFile } from "./backup-restore-destination.js";
+import { assertStablePublishedBackupDirectory, ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
   postgresBackupAncillaryEnvironment,
@@ -144,7 +140,7 @@ export async function restoreBackupOffline(
     // operator-selected archive may otherwise change after verification and
     // before file-copy restore consumes it.
     const stagedBackupPath = path.join(restoreStageRoot, "backup");
-    await materializeRestoreArchive(resolvedBackup.resolvedPath, stagedBackupPath);
+    await materializeBackupArchive(resolvedBackup.resolvedPath, stagedBackupPath);
     const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, resolvedBackup.resolvedPath);
     const manifest = verification.manifest;
     if (manifest?.files.some((file) => isWindowsEquivalentBackupPath(file.path, POSTGRES_DUMP_PATH))) {
@@ -392,11 +388,7 @@ export class BackupRetentionService {
       const publishedBackupPath = path.join(backupDir, latest.name);
       const selectedIdentity = await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, latest);
       const stagedBackupPath = path.join(inspectionRoot, "backup");
-      await fs.cp(publishedBackupPath, stagedBackupPath, {
-        recursive: true,
-        force: false,
-        errorOnExist: true,
-      });
+      await materializeBackupArchive(publishedBackupPath, stagedBackupPath);
       await assertStablePublishedBackupDirectory(publishedBackupPath, backupDir, selectedIdentity);
       const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, stagedBackupPath, async (dumpPath) => {
         if (dumpPath) await inspectPostgresDump(this.config, dumpPath);

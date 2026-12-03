@@ -3,21 +3,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensurePathWithinRoot } from "./backup-published-identity.js";
 
-export async function materializeRestoreArchive(archive: string, snapshot: string): Promise<void> {
-  await fs.cp(archive, snapshot, {
-    recursive: true,
-    force: false,
-    errorOnExist: true,
-    filter: async (source) => {
-      const stats = await fs.lstat(source);
-      if (!stats.isFile() && !stats.isDirectory()) {
-        throw new Error("Backup restore requires regular archive files and directories.");
-      }
-      return true;
-    },
-  });
-}
-
 export async function assertRestoreDestination(runtimeRoot: string, target: string): Promise<void> {
   ensurePathWithinRoot(target, runtimeRoot);
   const relative = path.relative(runtimeRoot, target).split(path.sep);
