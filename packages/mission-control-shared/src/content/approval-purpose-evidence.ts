@@ -1,7 +1,10 @@
 import type { ApprovalRequest } from "@goatcitadel/contracts";
 import { externalSourceKnowledgeApprovalEvidence } from "./external-source-approval-evidence.js";
 import { communicationsMailSendApprovalEvidence } from "./communications-approval-evidence.js";
-import { skillStateApprovalEvidence } from "./skill-state-approval-evidence.js";
+import {
+  skillIntegrityReactivationApprovalEvidence,
+  skillStateApprovalEvidence,
+} from "./skill-state-approval-evidence.js";
 import { codeModeRequestInput } from "./code-mode-request-input.js";
 import {
   buildApprovalReviewEvidenceModel,
@@ -29,7 +32,7 @@ export function buildApprovalRequestReviewEvidenceModel(approval: ApprovalReques
     if (errandEvidence) return errandEvidence;
   }
   if (approval.kind === "skill.lifecycle") {
-    const skillEvidence = skillStateApprovalEvidence(approval);
+    const skillEvidence = skillStateApprovalEvidence(approval) ?? skillIntegrityReactivationApprovalEvidence(approval);
     if (skillEvidence) return skillEvidence;
   }
   return citadelWardApprovalEvidence(approval) ?? buildApprovalReviewEvidenceModel(approval.preview);

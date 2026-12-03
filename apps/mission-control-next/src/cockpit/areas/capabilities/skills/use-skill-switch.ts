@@ -8,22 +8,34 @@ import type {
   CapabilitySkillsResponse,
   SkillRuntimeState,
 } from "@goatcitadel/contracts";
-import { subscribeGatewayAccessChange, subscribeGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
+import {
+  subscribeGatewayAccessChange,
+  subscribeGatewayCallerScope,
+} from "@goatcitadel/mission-control-shared/api/access-scope";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
-import { setCapabilitySkillState } from "@goatcitadel/mission-control-shared/api/capability-skills";
+import {
+  reactivateCapabilitySkill,
+  setCapabilitySkillState,
+} from "@goatcitadel/mission-control-shared/api/capability-skills";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { skillStateApprovalEvidence } from "@goatcitadel/mission-control-shared/content/skill-state-approval-evidence";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { skillListQuery } from "../../../data/capability-skills-query";
+import { skillDetailQuery, skillListQuery } from "../../../data/capability-skills-query";
 import { approvalExpiredUnresolved } from "../../inbox/approval-settlement";
 import {
+  approvesFiles,
+  changeOf,
   clearSkillSwitchStore,
   followSignal,
+  kindOf,
   readSkillSwitch,
+  reviewOf,
   SAVING,
   scheduleSkillSwitchTick,
   setSkillSwitch,
   setSkillSwitchTicker,
+  shows,
   useSkillSwitchEntry,
   type SkillChange,
   type SkillSwitchEntry,
@@ -74,10 +86,20 @@ export interface SkillSwitch {
    * failure it was already showing from a new one.
    */
   failure?: { message: string; conflict: boolean };
+  /**
+   * The change under way, its wait or its last failure asks to approve the skill's changed files (`reactivate`), not
+   * to switch it.
+   */
+  reactivation: boolean;
   /** Switches the skill on (`enabled`) or off (`disabled`). */
   setOn(next: boolean): void;
   /** Pauses the skill (`sleep`) or resumes it (`enabled`). The panel offers it; the row doesn't. */
   setPaused(next: boolean): void;
+  /**
+   * Asks to approve the files a `reactivatable` skill has now, so the AI can use it again. Its state stays as it is.
+   * The panel offers it; the row doesn't.
+   */
+  reactivate(): void;
   /** Reads the list again and drops the last failure. */
   reload(): void;
   /**
@@ -91,11 +113,18 @@ type Failure = NonNullable<SkillSwitch["failure"]>;
 type WaitingEntry = Extract<SkillSwitchEntry, { phase: "waiting" }>;
 type FailedEntry = Extract<SkillSwitchEntry, { phase: "failed" }>;
 
-/** Where one skill's list lives, for the checks that run once no view of the skill is mounted. */
+/** Where one skill's list and details live, for the checks that run once no view of the skill is mounted. */
 interface ListContext {
   readonly client: QueryClient;
   readonly listKey: QueryKey;
+  readonly detailKey: QueryKey;
 }
+
+const contextOf = (client: QueryClient, workspaceId: string, skillId: string): ListContext => ({
+  client,
+  listKey: skillListQuery(workspaceId).queryKey,
+  detailKey: skillDetailQuery(workspaceId, skillId).queryKey,
+});
 
 const contexts = new Map<string, ListContext>();
 /** Skills whose approval is being read now. */
@@ -127,12 +156,6 @@ function failureOf(entry: SkillSwitchEntry | undefined): Failure | undefined {
   return shown;
 }
 
-/** Whether the list's row shows the change: the state asked for, or after a reload any move away from the old one. */
-const shows = (change: SkillChange, row: CapabilitySkillItem) =>
-  change.target ? row.state === change.target : row.state !== change.from;
-
-const changeOf = ({ target, from }: SkillChange): SkillChange => ({ ...(target ? { target } : {}), from });
-
 function rowOf({ client, listKey }: ListContext, skillId: string) {
   return client.getQueryData<CapabilitySkillsResponse>(listKey)?.items.find((row) => row.skillId === skillId);
 }
@@ -146,6 +169,11 @@ function readList({ client, listKey }: ListContext) {
   return client.refetchQueries({ queryKey: listKey, exact: true }, { cancelRefetch: false });
 }
 
+/** Marks the skill's details stale, so the open panel reads them again: its files or its review changed. */
+function readDetail({ client, detailKey }: ListContext) {
+  void client.invalidateQueries({ queryKey: detailKey, exact: true });
+}
+
 function forget(skillId: string) {
   beats.delete(skillId);
   misses.delete(skillId);
@@ -157,6 +185,9 @@ function finish(skillId: string) {
   if (entry?.phase === "waiting") settled.add(entry.approvalId);
   setSkillSwitch(skillId, undefined);
   forget(skillId);
+  // Approved files change the skill's review, which its details word too.
+  const context = contexts.get(skillId);
+  if (approvesFiles(entry) && context) readDetail(context);
 }
 
 function fail(
@@ -166,7 +197,8 @@ function fail(
     conflict = false,
     change,
     readAgain = true,
-  }: { conflict?: boolean; change?: SkillChange; readAgain?: boolean } = {},
+    kind,
+  }: { conflict?: boolean; change?: SkillChange; readAgain?: boolean; kind?: "reactivation" } = {},
 ) {
   const entry = readSkillSwitch(skillId);
   if (entry?.phase === "waiting") settled.add(entry.approvalId);
@@ -179,6 +211,7 @@ function fail(
     conflict,
     ...(change ? { change } : {}),
     ...(revision === undefined ? {} : { revision }),
+    ...(kind === "reactivation" || approvesFiles(entry) ? { kind: "reactivation" as const } : {}),
   });
   forget(skillId);
   // Whatever happened, the list shows what is held now. A decline sends no skill event, so this also drops the
@@ -239,7 +272,19 @@ function missedRead(skillId: string, approvalId: string) {
   nextApprovalCheck(skillId);
 }
 
-function approvalSettled(skillId: string, current: WaitingEntry, approval: ApprovalRequest) {
+/**
+ * A wait picked up for a changed skill is taken as approving its files. When its approval turns out to switch the
+ * skill instead, it is followed as a switch from here on, so the state moving ends it too.
+ */
+function asApproval(wait: WaitingEntry, approval: ApprovalRequest): WaitingEntry {
+  if (!wait.recovered || wait.kind !== "reactivation" || !skillStateApprovalEvidence(approval)) return wait;
+  const { kind: _kind, ...asSwitch } = wait;
+  return asSwitch;
+}
+
+function approvalSettled(skillId: string, read: WaitingEntry, approval: ApprovalRequest) {
+  const current = asApproval(read, approval);
+  if (current !== read) setSkillSwitch(skillId, current);
   if (approval.status === "approved") {
     settled.add(current.approvalId);
     return startApplying(skillId, current);
@@ -289,37 +334,66 @@ setSkillSwitchTicker((skillId) => {
   return undefined;
 });
 
-/** The route's own plain line for a refusal (pinned, stale, duplicate, can't be switched); otherwise a plain summary. */
+/** Refusals whose way forward is reading the skill again: it changed since the list was read, or its files did. */
+const READ_AGAIN_REASONS: ReadonlySet<unknown> = new Set(["stale", "files_changed_again"]);
+
+/**
+ * The route's own plain line for a refusal (pinned, stale, duplicate, can't be switched, files that can't be approved
+ * or changed again); otherwise a plain summary.
+ */
 function refusalOf(error: unknown): Failure {
   if (isApiRequestError(error) && (error.status === 409 || error.status === 404)) {
     const body = (typeof error.body === "object" && error.body !== null ? error.body : {}) as {
       error?: unknown;
       details?: { reason?: unknown };
     };
-    const conflict = error.status === 409 && body.details?.reason === "stale";
+    const conflict = error.status === 409 && READ_AGAIN_REASONS.has(body.details?.reason);
     if (typeof body.error === "string" && body.error.trim()) return { message: body.error.trim(), conflict };
   }
   return { message: describeApiError(error).summary, conflict: false };
 }
 
-function receive(item: CapabilitySkillItem, target: CapabilitySkillState, outcome: CapabilitySkillActionOutcome, scope: number) {
-  const { skillId, state: from } = item;
+function receive(skillId: string, change: SkillChange, outcome: CapabilitySkillActionOutcome, scope: number) {
   if (outcome.status === "approved") {
     settled.add(outcome.approvalId);
-    return startApplying(skillId, { target, from });
+    return startApplying(skillId, change);
   }
   if (outcome.status === "waiting") {
-    return startWaiting({ phase: "waiting", skillId, approvalId: outcome.approvalId, target, from });
+    return startWaiting({ phase: "waiting", skillId, approvalId: outcome.approvalId, ...change });
   }
   if (outcome.status === "declined") {
     settled.add(outcome.approvalId);
-    return fail(skillId, outcome.expired ? EXPIRED : DECLINED, { readAgain: false });
+    return fail(skillId, outcome.expired ? EXPIRED : DECLINED, { readAgain: false, ...kindOf(change) });
   }
   // Unchanged: the skill already had that state, so the list is read once to show it.
   const context = contexts.get(skillId);
   void (context ? readList(context) : Promise.resolve()).then(() => {
     if (scope === custody && readSkillSwitch(skillId) === SAVING) finish(skillId);
   });
+}
+
+/** Sends one change the switch follows from here: its request, then the route's answer or its refusal. */
+async function request(
+  skillId: string,
+  change: SkillChange,
+  call: () => Promise<CapabilitySkillActionOutcome>,
+  context: ListContext,
+  scope: number,
+) {
+  contexts.set(skillId, context);
+  setSkillSwitch(skillId, SAVING);
+  let outcome: CapabilitySkillActionOutcome;
+  try {
+    outcome = await call();
+  } catch (error) {
+    if (scope !== custody || readSkillSwitch(skillId) !== SAVING) return;
+    const refusal = refusalOf(error);
+    // Files that changed again since the list was read: the panel reads the ones it would approve now.
+    if (refusal.conflict && change.kind === "reactivation") readDetail(context);
+    fail(skillId, refusal.message, { conflict: refusal.conflict, ...kindOf(change) });
+    return;
+  }
+  if (scope === custody && readSkillSwitch(skillId) === SAVING) receive(skillId, change, outcome, scope);
 }
 
 /** Never sends the state the skill already has: the request carries no note, so it would clear one. */
@@ -334,35 +408,42 @@ async function send(
   const { skillId } = item;
   const current = readSkillSwitch(skillId);
   if (!item.switchable || item.state === target || (current && current.phase !== "failed")) return;
-  contexts.set(skillId, context);
-  setSkillSwitch(skillId, SAVING);
-  let outcome: CapabilitySkillActionOutcome;
-  try {
-    outcome = await setCapabilitySkillState({
-      workspaceId,
-      skillId,
-      state: REQUEST_STATE[target],
-      expectedRevision: item.revision,
-    });
-  } catch (error) {
-    if (scope !== custody || readSkillSwitch(skillId) !== SAVING) return;
-    const refusal = refusalOf(error);
-    fail(skillId, refusal.message, { conflict: refusal.conflict });
-    return;
-  }
-  if (scope === custody && readSkillSwitch(skillId) === SAVING) receive(item, target, outcome, scope);
+  const state = REQUEST_STATE[target];
+  const call = () => setCapabilitySkillState({ workspaceId, skillId, state, expectedRevision: item.revision });
+  await request(skillId, { target, from: item.state }, call, context, scope);
+}
+
+/**
+ * Asks to approve the files a changed skill has now. The Gateway reads the flag and the files itself; this only offers
+ * the request for a skill the list marks `reactivatable`, once nothing else is under way for it.
+ */
+async function reactivate(item: CapabilitySkillItem, context: ListContext, scope: number) {
+  if (scope !== custody) return;
+  const { skillId } = item;
+  const current = readSkillSwitch(skillId);
+  if (!item.reactivatable || (current && current.phase !== "failed")) return;
+  const change: SkillChange = { from: item.state, review: reviewOf(item), kind: "reactivation" };
+  await request(skillId, change, () => reactivateCapabilitySkill(skillId), context, scope);
 }
 
 /**
  * Follows the approval the list marks as waiting, unless this tab already took on how it ended. Says whether it did.
  * Nobody here asked for it, so it is a picked-up wait: not read out, and the row opens no panel for it. A panel
- * already open for the skill still shows its approval in place.
+ * already open for the skill still shows its approval in place. For a skill whose files changed it is taken as
+ * approving them (`asApproval` corrects that once its approval is read), so its review moving on ends it.
  */
 function pickUpWait(item: CapabilitySkillItem, context: ListContext): boolean {
   const { skillId, pendingApprovalId: approvalId } = item;
   if (!approvalId || settled.has(approvalId)) return false;
   contexts.set(skillId, context);
-  startWaiting({ phase: "waiting", skillId, approvalId, from: item.state, recovered: true });
+  startWaiting({
+    phase: "waiting",
+    skillId,
+    approvalId,
+    from: item.state,
+    ...(item.reactivatable ? { review: reviewOf(item), kind: "reactivation" as const } : {}),
+    recovered: true,
+  });
   return true;
 }
 
@@ -411,16 +492,15 @@ export function useSkillSwitch(item: CapabilitySkillItem): SkillSwitch {
   const client = useQueryClient();
   const [scope] = useState(() => custody);
   const { activeWorkspaceId: workspaceId } = useUiPreferences();
-  const listKey = skillListQuery(workspaceId).queryKey;
   const stored = useSkillSwitchEntry(item.skillId);
   const entry = scope === custody ? stored : undefined;
 
   useEffect(() => {
     if (scope !== custody) return;
-    observe(item, { client, listKey: skillListQuery(workspaceId).queryKey });
+    observe(item, contextOf(client, workspaceId, item.skillId));
   }, [client, workspaceId, item, entry, scope]);
 
-  const context = { client, listKey };
+  const context = contextOf(client, workspaceId, item.skillId);
   const failure = failureOf(entry);
   return {
     checked: item.state !== "off",
@@ -431,8 +511,10 @@ export function useSkillSwitch(item: CapabilitySkillItem): SkillSwitch {
     ...(entry?.phase === "waiting" && entry.target ? { waitingTarget: entry.target } : {}),
     waitStartedHere: entry?.phase === "waiting" && !entry.recovered,
     ...(failure ? { failure } : {}),
+    reactivation: approvesFiles(entry),
     setOn: (next) => void send(item, next ? "on" : "off", workspaceId, context, scope),
     setPaused: (next) => void send(item, next ? "paused" : "on", workspaceId, context, scope),
+    reactivate: () => void reactivate(item, context, scope),
     reload: () => {
       if (scope !== custody) return;
       if (readSkillSwitch(item.skillId)?.phase === "failed") setSkillSwitch(item.skillId, undefined);

@@ -31,6 +31,7 @@ import {
   parseSkillLifecycleApprovalBinding,
   parseSkillLifecycleRequestEnvelope,
   persistApprovedActivationPolicyEvidence,
+  persistApprovedSkillIntegrityReactivationEvidence,
   persistApprovedSkillStateEvidence,
   persistSkillSystemDisableEvidence,
   skillLifecycleRequestJourneyIdempotencyKey,
@@ -43,6 +44,17 @@ import {
   type SkillLifecycleSubjectKind,
 } from "./skill-governance-journey-producer.js";
 import { curatorIdleSnapshotKey, SKILL_STATE_METADATA_SETTING_KEY } from "./skill-state-keys.js";
+import {
+  buildReactivatedSkillLifecycle,
+  buildSkillIntegrityStateMaterial,
+  captureSkillIntegrityReactivation,
+  isSkillIntegrityReactivatable,
+  parseSkillIntegrityReactivateMutation,
+  SKILL_FILES_CHANGED_AGAIN_MESSAGE,
+  SKILL_REACTIVATION_REFUSED_MESSAGE,
+  skillIntegrityReactivationMatches,
+  type SkillIntegrityReactivateMutationV1,
+} from "./skill-source-lifecycle.js";
 import { logger } from "@goatcitadel/gateway-core";
 
 const skillStateLog = logger.child("skill-state");
@@ -118,8 +130,11 @@ export interface SkillStateServiceCtx {
  * matter; they are only invoked at call time.
  */
 export interface SkillStateServiceHost {
-  /** Known skills for the state-mutation existence check. */
-  listSkills(): Promise<Array<{ skillId: string }>>;
+  /**
+   * Known skills for the state-mutation existence check. Approving a changed skill's files also reads where it loads
+   * from (`source`, `dir`) and what it is called.
+   */
+  listSkills(): Promise<Array<{ skillId: string } & Partial<Pick<LoadedSkill, "name" | "source" | "dir">>>>;
   /** Unified autonomous-mutation audit (curator idle-archive snapshots). */
   recordAutonomousMutation(input: {
     kind: "curator_archive";
@@ -288,6 +303,11 @@ export class SkillStateService {
     return authority;
   }
 
+  /** The loaded skill with this id, from the install's loaded skills. */
+  private async findLoadedSkill(skillId: string) {
+    return (await this.host.listSkills()).find((skill) => skill.skillId === skillId);
+  }
+
   async readSkillStates(): Promise<Map<string, SkillStateRecord>> {
     const rows = await this.readPersistedSkillStates();
     const metadata = await this.readSkillStateMetadata();
@@ -365,7 +385,7 @@ export class SkillStateService {
     note: string | undefined,
     authority: SkillStateMutationAuthorityInput,
   ): Promise<SkillStateMutationOutcome> {
-    const knownSkill = (await this.host.listSkills()).find((skill) => skill.skillId === skillId);
+    const knownSkill = await this.findLoadedSkill(skillId);
     if (!knownSkill) {
       throw new NotFoundError({ entity: "skill", id: skillId });
     }
@@ -401,6 +421,70 @@ export class SkillStateService {
         state,
         ...(normalizedNote === undefined ? {} : { note: normalizedNote }),
         currentState: currentState?.state ?? "enabled",
+      },
+    });
+    return { pendingApproval };
+  }
+
+  /**
+   * Request approval of the files a demoted workspace or managed skill has now, so the AI can use it again. It hashes
+   * the files when asked, and the approval binds that exact hash and the stored lifecycle row it reviewed; the
+   * recovered effect hashes them again before it applies. Never mutates. Anything else, including a skill whose files
+   * can't be read now, is refused before any approval exists, and so are files that are no longer the ones the stored
+   * row names: the operator approves the files they were shown.
+   */
+  async requestSkillIntegrityReactivation(
+    skillId: string,
+    authority: { requesterId?: string },
+  ): Promise<SkillStateMutationPendingOutcome> {
+    const loaded = await this.findLoadedSkill(skillId);
+    const existing = loaded ? await this.ctx.storage.skillLifecycle.find(skillId) : undefined;
+    const eligible =
+      existing !== undefined &&
+      isSkillIntegrityReactivatable({
+        source: loaded?.source,
+        category: existing.category,
+        lifecycleState: existing.lifecycleState,
+        trustLabel: existing.trustLabel,
+      });
+    const capture = eligible && loaded?.dir ? captureSkillIntegrityReactivation(skillId, loaded.dir) : undefined;
+    if (!capture?.readable) {
+      throw new ConflictError({
+        code: "STATE_CONFLICT",
+        message: SKILL_REACTIVATION_REFUSED_MESSAGE,
+        details: { reason: "not_reactivatable" },
+      });
+    }
+    const { mutation } = capture;
+    // The read the operator saw bound the row to the files it showed. Files that changed since, or a row no read has
+    // bound yet, are not what they were shown, so they look again first.
+    if (existing?.provenance?.contentIntegrity?.treeSha256 !== mutation.treeSha256) {
+      throw new ConflictError({
+        code: "WRITE_CONFLICT",
+        message: SKILL_FILES_CHANGED_AGAIN_MESSAGE,
+        details: { reason: "files_changed_again" },
+      });
+    }
+    const binding = buildSkillLifecycleApprovalBinding({
+      subjectKind: "skill",
+      subjectId: skillId,
+      action: "skill_integrity_reactivate",
+      mutation,
+      expectedState: buildSkillIntegrityStateMaterial(existing),
+    });
+    const pendingApproval = await this.commitSkillLifecycleApproval({
+      binding,
+      requesterId: normalizeRequesterId(authority.requesterId),
+      mutation,
+      skillIds: [skillId],
+      preview: {
+        title: "Approve this skill's changed files",
+        action: binding.action,
+        skillId,
+        skillName: loaded?.name ?? skillId,
+        treeSha256: mutation.treeSha256,
+        fileCount: mutation.fileCount,
+        totalBytes: mutation.totalBytes,
       },
     });
     return { pendingApproval };
@@ -665,6 +749,13 @@ export class SkillStateService {
           mutation.note,
         );
       }
+      if (binding.action === "skill_integrity_reactivate") {
+        const mutation = parseSkillIntegrityReactivateMutation(envelope.mutation);
+        if (!mutation || binding.subjectKind !== "skill" || mutation.skillId !== binding.subjectId) {
+          throw new SkillLifecycleApplyError("skill_lifecycle_approval_not_executable");
+        }
+        return await this.applyApprovedIntegrityReactivation(binding, applyAuthority, mutation);
+      }
       if (binding.action === "skill_state_bulk_set") {
         const mutation = parseSkillStateBulkSetMutation(envelope.mutation);
         if (!mutation) {
@@ -808,6 +899,90 @@ export class SkillStateService {
     });
   }
 
+  /**
+   * Applies an approved `skill_integrity_reactivate`: inside one immediate transaction it re-reads the stored row and
+   * re-hashes the files, and only when both are exactly what the operator approved does it bind the row to that hash
+   * with the source's own callable state, write the activation event and the governed evidence, and fence the skill's
+   * revision. The skill's switch is untouched. A row or files that changed since are terminal state drift; files it
+   * can't read now throw a plain error, so the effect worker retries and the approval isn't used up.
+   */
+  private async applyApprovedIntegrityReactivation(
+    binding: SkillLifecycleApprovalBindingV1,
+    applyAuthority: {
+      approvalId: string;
+      actorId: string;
+      requesterId: string;
+      occurredAt: string;
+      requestSha256: string;
+      expectedStateSha256: string;
+    },
+    mutation: SkillIntegrityReactivateMutationV1,
+  ): Promise<SkillLifecycleApplyResult> {
+    const repository = this.getGovernedLifecycleRepository();
+    const { storage, skillAggregateRevisions } = this.ctx;
+    const { skillId } = mutation;
+    const { approvalId, occurredAt } = applyAuthority;
+    const loaded = await this.findLoadedSkill(skillId);
+    const applied = await storage.runImmediateTransaction(async () => {
+      // Every write for one approval commits in this transaction, so its governed event proves it applied.
+      if ((await repository.find(`skill-lifecycle:${approvalId}:${skillId}`)) !== undefined) return false;
+      const existing = await storage.skillLifecycle.find(skillId);
+      if (buildSkillLifecycleStateSha256(buildSkillIntegrityStateMaterial(existing)) !== binding.expectedStateSha256) {
+        throw new SkillLifecycleApplyError("skill_lifecycle_state_drift");
+      }
+      const current = loaded?.dir ? captureSkillIntegrityReactivation(skillId, loaded.dir) : undefined;
+      if (current?.readable === false) {
+        // Not a change: a locked, oversized or vanished file only means this attempt couldn't check them.
+        throw new Error(`The files of skill ${skillId} couldn't be read to check them; the approval will be retried.`, {
+          cause: current.error,
+        });
+      }
+      if (
+        !existing ||
+        !loaded?.source ||
+        !skillIntegrityReactivationMatches(mutation, current?.mutation) ||
+        !isSkillIntegrityReactivatable({
+          source: loaded.source,
+          category: existing.category,
+          lifecycleState: existing.lifecycleState,
+          trustLabel: existing.trustLabel,
+        })
+      ) {
+        throw new SkillLifecycleApplyError("skill_lifecycle_state_drift");
+      }
+      const revision = (await skillAggregateRevisions.ensure("runtime_skill", skillId)).revision;
+      await skillAggregateRevisions.fenceExpectedRevision("runtime_skill", skillId, revision, occurredAt);
+      await storage.skillLifecycle.upsert(
+        buildReactivatedSkillLifecycle(loaded.source, existing, mutation, occurredAt),
+      );
+      const activationEventId = await this.recordSkillStateEvent(skillId, undefined, undefined, occurredAt, {
+        approvalId,
+        eventId: `skill-activation:${approvalId}:${skillId}`,
+        eventType: "integrity_reactivated",
+        payload: { approvalId, treeSha256: mutation.treeSha256 },
+      });
+      await persistApprovedSkillIntegrityReactivationEvidence(repository, {
+        authority: applyAuthority,
+        skillId,
+        treeSha256: mutation.treeSha256,
+        activationEventId,
+      });
+      await skillAggregateRevisions.advanceExpectedRevision("runtime_skill", skillId, revision, occurredAt);
+      return true;
+    });
+    if (applied) {
+      await this.host.publishRealtime?.("skill_integrity_reactivated", "skills", { approvalId, skillId });
+    }
+    return {
+      disposition: "applied",
+      action: binding.action,
+      subjectKind: binding.subjectKind,
+      subjectId: skillId,
+      skillIds: [skillId],
+      changedCount: 1,
+    };
+  }
+
   private async applyApprovedActivationPolicy(
     binding: SkillLifecycleApprovalBindingV1,
     applyAuthority: {
@@ -920,7 +1095,7 @@ export class SkillStateService {
    * inputs can never mint the authority object this path verifies.
    */
   async systemDisableSkill(skillId: string, reason: string | undefined): Promise<SkillStateRecord> {
-    const knownSkill = (await this.host.listSkills()).find((skill) => skill.skillId === skillId);
+    const knownSkill = await this.findLoadedSkill(skillId);
     if (!knownSkill) {
       throw new NotFoundError({ entity: "skill", id: skillId });
     }

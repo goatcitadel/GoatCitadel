@@ -6,6 +6,7 @@ import {
   APPROVAL_EXPIRY_ACTOR_ID,
   type ApprovalRequest,
   type CapabilitySkillActionOutcome,
+  type CapabilitySkillDetail,
   type CapabilitySkillItem,
   type CapabilitySkillState,
   type CapabilitySkillsResponse,
@@ -17,7 +18,7 @@ import {
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { skillListQuery } from "../../../data/capability-skills-query";
+import { skillDetailQuery, skillListQuery } from "../../../data/capability-skills-query";
 import { __resetSkillSwitchesForTests, useSkillSwitch, type SkillSwitch } from "./use-skill-switch";
 
 const skills = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const skills = vi.hoisted(() => ({
   fetchCapabilitySkillUsage: vi.fn(),
   fetchCapabilitySkillDetail: vi.fn(),
   setCapabilitySkillState: vi.fn(),
+  reactivateCapabilitySkill: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => skills);
 const approvals = vi.hoisted(() => ({ fetchApproval: vi.fn() }));
@@ -131,7 +133,10 @@ async function settle() {
   });
 }
 
-async function render(skillIds: readonly ShownSkill[] = ["writer", "planner", "notes"], activity?: "hidden" | "visible") {
+async function render(
+  skillIds: readonly ShownSkill[] = ["writer", "planner", "notes"],
+  activity?: "hidden" | "visible",
+) {
   const probes = skillIds.map((skillId) => <Probe key={skillId} skillId={skillId} />);
   await act(async () =>
     root.render(
@@ -140,7 +145,9 @@ async function render(skillIds: readonly ShownSkill[] = ["writer", "planner", "n
           <Activity mode={activity}>
             <Fragment key={getGatewayAccessRevision()}>{probes}</Fragment>
           </Activity>
-        ) : probes}
+        ) : (
+          probes
+        )}
       </QueryClientProvider>,
     ),
   );
@@ -196,6 +203,7 @@ beforeEach(() => {
   setGatewayCallerScope("skill-test-caller-a");
   skills.fetchCapabilitySkills.mockReset();
   skills.setCapabilitySkillState.mockReset();
+  skills.reactivateCapabilitySkill.mockReset();
   approvals.fetchApproval.mockReset();
   server = listOf();
   skills.fetchCapabilitySkills.mockImplementation(async () => server);
@@ -883,5 +891,260 @@ describe("useSkillSwitch", () => {
     expect(sw("writer")).toMatchObject({ checked: false, pending: false });
     expect(listReads()).toBe(1);
     await expectNoMoreChecks();
+  });
+});
+
+describe("useSkillSwitch approving a skill's changed files", () => {
+  /** How the Gateway lists a workspace or managed skill whose files changed after it was approved. */
+  const CHANGED: Partial<CapabilitySkillItem> = { callable: false, lifecycleState: "candidate", reactivatable: true };
+  /** The same skill once its new files are approved: its review state moved on and the AI can use it. */
+  const REACTIVATED: Partial<CapabilitySkillItem> = { callable: true, lifecycleState: "approved" };
+  const DETAIL_KEY = skillDetailQuery("ws-1", "writer").queryKey;
+  /** Writer's details as an open panel holds them; only whether they are marked stale matters here. */
+  const WRITER_DETAIL = { skillId: "writer" } as CapabilitySkillDetail;
+
+  /** The Gateway's approval to turn Writer off, at `status`: a switch change, not approving its files. */
+  function turnWriterOff(status: ApprovalRequest["status"], approvalId: string): ApprovalRequest {
+    return {
+      ...approval(status, "operator", approvalId),
+      payload: {
+        skillLifecycle: {
+          schemaVersion: "goatcitadel.skill-lifecycle-approval.v1",
+          scopeKind: "global",
+          subjectKind: "skill",
+          subjectId: "writer",
+          action: "skill_state_set",
+          requestSha256: "a".repeat(64),
+          expectedStateSha256: "b".repeat(64),
+        },
+        request: {
+          schemaVersion: "goatcitadel.skill-lifecycle-request-envelope.v1",
+          requesterId: "operator",
+          mutation: { skillId: "writer", state: "disabled", note: null },
+        },
+      },
+      preview: { action: "skill_state_set", skillId: "writer", state: "disabled", currentState: "enabled" },
+    };
+  }
+
+  /** Writer, on, with changed files; `extra` adds to it. */
+  function changedWriter(extra: Partial<CapabilitySkillItem> = {}) {
+    server = listOf({}, { writer: { ...CHANGED, ...extra } });
+    client.setQueryData(KEY, server);
+  }
+
+  async function reactivateWriter() {
+    await act(async () => sw("writer").reactivate());
+    await settle();
+  }
+
+  it("waits for the approval, then follows the list until the AI can use the skill, never its state", async () => {
+    changedWriter();
+    skills.reactivateCapabilitySkill.mockResolvedValueOnce(WAITING);
+    await render();
+    expect(sw("writer").reactivation).toBe(false);
+
+    await reactivateWriter();
+    expect(skills.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("writer");
+    expect(skills.setCapabilitySkillState).not.toHaveBeenCalled();
+    expect(sw("writer")).toMatchObject({
+      checked: true,
+      waiting: true,
+      waitingApprovalId: "approval-1",
+      waitStartedHere: true,
+      reactivation: true,
+    });
+    expect(sw("writer").waitingTarget).toBeUndefined();
+
+    approvals.fetchApproval.mockResolvedValue(approval("approved"));
+    await beat(5_000);
+    expect(sw("writer")).toMatchObject({ pending: true, waiting: false, reactivation: true });
+
+    // The skill was paused meanwhile: its state moved on, but its files are still not approved, so it keeps following.
+    server = listOf({ writer: "paused" }, { writer: CHANGED });
+    await beat(1_000);
+    expect(listReads()).toBe(1);
+    // Nothing about the switch moved, so the probes are drawn again to read the list's new row.
+    await render();
+    expect(sw("writer")).toMatchObject({ paused: true, pending: true });
+
+    server = listOf({ writer: "paused" }, { writer: REACTIVATED });
+    await beat(2_000);
+    expect(sw("writer")).toMatchObject({ pending: false, waiting: false, reactivation: false });
+    expect(sw("writer").failure).toBeUndefined();
+    await expectNoMoreChecks();
+  });
+
+  it("takes the operator's own approval at once and reads the skill's details again once the list shows it", async () => {
+    changedWriter();
+    client.setQueryData(DETAIL_KEY, WRITER_DETAIL);
+    skills.reactivateCapabilitySkill.mockResolvedValueOnce(APPROVED);
+    await render();
+
+    await reactivateWriter();
+    expect(sw("writer")).toMatchObject({ pending: true, waiting: false, reactivation: true });
+    expect(approvals.fetchApproval).not.toHaveBeenCalled();
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(false);
+
+    server = listOf({}, { writer: REACTIVATED });
+    await beat(1_000);
+    expect(listReads()).toBe(1);
+    expect(sw("writer")).toMatchObject({ checked: true, pending: false, reactivation: false });
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(true);
+    await expectNoMoreChecks();
+  });
+
+  it("says it is still applying when the checks run out, until the AI can use the skill", async () => {
+    changedWriter();
+    skills.reactivateCapabilitySkill.mockResolvedValueOnce(APPROVED);
+    await render();
+    await reactivateWriter();
+
+    for (let second = 1; second <= 15; second += 1) await beat(1_000);
+    expect(listReads()).toBe(4);
+    expect(sw("writer")).toMatchObject({
+      pending: false,
+      reactivation: true,
+      failure: { message: "Still applying. Refresh to check.", conflict: false },
+    });
+    await expectNoMoreChecks();
+
+    // A state that moved on says nothing about the files; the AI being able to use the skill does.
+    server = listOf({ writer: "paused" }, { writer: CHANGED });
+    await act(async () => client.invalidateQueries({ queryKey: KEY }));
+    await settle();
+    expect(sw("writer").failure?.message).toBe("Still applying. Refresh to check.");
+    server = listOf({}, { writer: REACTIVATED });
+    await act(async () => client.invalidateQueries({ queryKey: KEY }));
+    await settle();
+    expect(sw("writer").failure).toBeUndefined();
+  });
+
+  it("says a declined or expired approval in the switch's words, and asks again", async () => {
+    changedWriter();
+    skills.reactivateCapabilitySkill
+      .mockResolvedValueOnce(WAITING)
+      .mockResolvedValueOnce({ status: "declined", approvalId: "approval-2", expired: true });
+    await render();
+    await reactivateWriter();
+
+    approvals.fetchApproval.mockResolvedValue(approval("rejected"));
+    await beat(5_000);
+    expect(sw("writer")).toMatchObject({
+      waiting: false,
+      reactivation: true,
+      failure: { message: "Not changed. The change was declined.", conflict: false },
+    });
+    // A decline sends no skill event, so the list is read again.
+    expect(listReads()).toBe(1);
+
+    await reactivateWriter();
+    expect(skills.reactivateCapabilitySkill).toHaveBeenCalledTimes(2);
+    expect(sw("writer").failure).toEqual({ message: "Not changed. The request expired.", conflict: false });
+  });
+
+  it("shows the route's refusal, and reads the list and the details again when the files changed again", async () => {
+    const notReactivatable = "Only a workspace or managed skill whose files changed can be approved again.";
+    const changedAgain = "This skill's files changed again. Refresh and review the new version.";
+    changedWriter();
+    client.setQueryData(DETAIL_KEY, WRITER_DETAIL);
+    skills.reactivateCapabilitySkill
+      .mockRejectedValueOnce(refused(409, notReactivatable, "not_reactivatable"))
+      .mockRejectedValueOnce(refused(409, changedAgain, "files_changed_again"));
+    await render();
+
+    await reactivateWriter();
+    expect(sw("writer")).toMatchObject({ reactivation: true, failure: { message: notReactivatable, conflict: false } });
+    expect(listReads()).toBe(1);
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(false);
+
+    // The new files are what the operator reviews next, so the panel's instructions are read again too.
+    await reactivateWriter();
+    expect(sw("writer").failure).toEqual({ message: changedAgain, conflict: true });
+    expect(listReads()).toBe(2);
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("sends nothing for a skill whose files it can't approve, and nothing while a change is under way", async () => {
+    await render();
+    await reactivateWriter();
+    expect(skills.reactivateCapabilitySkill).not.toHaveBeenCalled();
+    expect(sw("writer")).toMatchObject({ pending: false, reactivation: false });
+
+    act(() => changedWriter());
+    await settle();
+    skills.reactivateCapabilitySkill.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => {
+      sw("writer").reactivate();
+      sw("writer").reactivate();
+      sw("writer").setOn(false);
+    });
+    await settle();
+    expect(skills.reactivateCapabilitySkill).toHaveBeenCalledOnce();
+    expect(skills.setCapabilitySkillState).not.toHaveBeenCalled();
+    expect(sw("writer").pending).toBe(true);
+  });
+
+  it("ends a changed skill's wait found on load once its review moves on, though its state never does", async () => {
+    changedWriter({ pendingApprovalId: "approval-9" });
+    client.setQueryData(DETAIL_KEY, WRITER_DETAIL);
+    await render();
+    // Taken as approving the files, so the panel hands focus back to Approve changed files and words it that way.
+    expect(sw("writer")).toMatchObject({
+      waiting: true,
+      waitingApprovalId: "approval-9",
+      waitStartedHere: false,
+      reactivation: true,
+    });
+
+    approvals.fetchApproval.mockResolvedValue(approval("approved", "operator", "approval-9"));
+    await beat(5_000);
+    expect(sw("writer")).toMatchObject({ pending: true, waiting: false, reactivation: true });
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(false);
+
+    server = listOf({}, { writer: REACTIVATED });
+    await beat(1_000);
+    expect(sw("writer")).toMatchObject({ checked: true, pending: false, waiting: false, reactivation: false });
+    expect(sw("writer").failure).toBeUndefined();
+    // Approved files change the skill's review, so its details are read again.
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("follows a changed skill's wait found on load as a switch once its approval says it switches the skill", async () => {
+    changedWriter({ pendingApprovalId: "approval-9" });
+    client.setQueryData(DETAIL_KEY, WRITER_DETAIL);
+    await render();
+    expect(sw("writer").reactivation).toBe(true);
+
+    approvals.fetchApproval.mockResolvedValue(turnWriterOff("approved", "approval-9"));
+    await beat(5_000);
+    expect(sw("writer")).toMatchObject({ pending: true, waiting: false, reactivation: false });
+
+    // The switch moved and the files are still not approved: the change it waited on shows, so the wait ends.
+    server = listOf({ writer: "off" }, { writer: CHANGED });
+    await beat(1_000);
+    expect(sw("writer")).toMatchObject({ checked: false, pending: false, waiting: false, reactivation: false });
+    expect(sw("writer").failure).toBeUndefined();
+    expect(client.getQueryState(DETAIL_KEY)?.isInvalidated).toBe(false);
+    await expectNoMoreChecks();
+  });
+
+  it("takes up the waiting approval after a duplicate refusal, as approving the files", async () => {
+    const duplicate = "Someone already asked for this exact change, and it is waiting for approval.";
+    changedWriter();
+    skills.reactivateCapabilitySkill.mockRejectedValueOnce(refused(409, duplicate, "duplicate"));
+    await render();
+    // The list this tab holds doesn't show the wait yet; the route does, and so does the list read after the refusal.
+    server = listOf({}, { writer: { ...CHANGED, pendingApprovalId: "approval-5" } });
+
+    await reactivateWriter();
+    expect(listReads()).toBe(1);
+    expect(sw("writer")).toMatchObject({
+      waiting: true,
+      waitingApprovalId: "approval-5",
+      waitStartedHere: false,
+      reactivation: true,
+    });
+    expect(sw("writer").failure).toBeUndefined();
   });
 });

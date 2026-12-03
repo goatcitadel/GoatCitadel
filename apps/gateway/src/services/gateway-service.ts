@@ -4053,6 +4053,7 @@ export class GatewayService {
       ...composeCapabilitySkillsAndPlugins({
         chatTurnCapabilityProfiles: this.storage.chatTurnCapabilityProfiles,
         skills: this,
+        skillReactivation: this.skillStateService,
         loadedSkills: () => this.skillsService.list(),
         listWorkspaceTurnSkills: (workspaceId) => this.workspaceTurnSkills.listSkills(workspaceId),
         capabilities: composed.capabilities,

@@ -7,7 +7,7 @@ import type {
   OperatorInboxResponse,
   OperatorInboxSourceCoverage,
 } from "@goatcitadel/contracts";
-import { isInstallWideApproval } from "@goatcitadel/contracts";
+import { capabilitySkillReactivationSummary, isInstallWideApproval } from "@goatcitadel/contracts";
 import { codeRunSummary, shellCommandSummary } from "./inbox-preview-text.js";
 import { redactUrlForError } from "@goatcitadel/policy-engine";
 import { redactLocalHomePaths } from "./user-facing-failure-text.js";
@@ -104,7 +104,7 @@ function skillChangeTitle(preview: Record<string, unknown>, verb: string | undef
 /**
  * A skill change reads as the change: "Turn on skill planner", "Pause skill planner" or "Turn off skill planner"
  * from its preview, or "Turn on 3 skills" for a bulk change, else the preview's own title. A skill switch applies to
- * the whole install, so it says so.
+ * the whole install, so it says so. Approving a changed skill's files says which skill they are, by its name or id.
  */
 function skillLifecycleApproval(
   kind: string,
@@ -114,7 +114,12 @@ function skillLifecycleApproval(
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
   const verb = typeof preview.state === "string" ? SKILL_STATE_VERBS.get(preview.state) : undefined;
   const title = skillChangeTitle(preview, verb) ?? text(preview.title);
-  return { ...(title ? { title: bounded(title) } : {}), summary: "Applies to every workspace." };
+  const changedSkill =
+    preview.action === "skill_integrity_reactivate" ? (text(preview.skillName) ?? text(preview.skillId)) : undefined;
+  return {
+    ...(title ? { title: bounded(title) } : {}),
+    summary: changedSkill ? bounded(capabilitySkillReactivationSummary(changedSkill)) : "Applies to every workspace.",
+  };
 }
 
 const SHELL_TOOLS = new Set(["shell.exec", "shell.exec_background"]);

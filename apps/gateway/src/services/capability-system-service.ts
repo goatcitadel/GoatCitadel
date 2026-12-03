@@ -159,6 +159,14 @@ import {
   readBoundedSkillSourceManifestSync,
   verifySkillContentIntegritySync,
 } from "./skill-content-integrity.js";
+import {
+  BUILT_IN_FILES_CHANGED_WARNING,
+  buildUnreadableSkillLifecycleProjection,
+  EXACT_BYTE_REVIEW_TRUST_LABEL,
+  FILES_CHANGED_WARNING,
+  mapSkillSource,
+  type SkillSourceManifestRead,
+} from "./skill-source-lifecycle.js";
 import type { ApprovalResolveResult } from "./approval-types.js";
 import { CodeModeVerificationService } from "./code-mode-verification-service.js";
 import {
@@ -719,7 +727,8 @@ export class CapabilitySystemService {
     const { skillLifecycle } = this.options.storage;
     const existing = await skillLifecycle.find(skill.skillId);
     if (!existing && importedSkillFolderGone(skill)) return undefined;
-    const projected = buildSkillLifecycleRecord(skill, existing?.createdAt);
+    const sourceManifest = readSkillSourceManifest(skill);
+    const projected = buildSkillLifecycleRecord(skill, existing?.createdAt, sourceManifest);
     if (skill.source !== "extra") {
       if (!existing) {
         return await skillLifecycle.upsert(projected);
@@ -729,6 +738,11 @@ export class CapabilitySystemService {
       // accept; the row stays exactly as revoked.
       if (existing.lifecycleState === "revoked") {
         return existing;
+      }
+      // A read that couldn't hash the files can't tell whether they changed, so it writes nothing: the stored row
+      // keeps its binding, and only this read reports the skill as one the AI can't use, with no hash shown as current.
+      if (sourceManifest.integrityStatus === "unreadable") {
+        return buildUnreadableSkillLifecycleProjection(existing);
       }
       const integrityMatches = skillLifecycleExactIntegrityMatches(existing, projected);
       const retrust = resolveReleaseBoundSkillRetrust({
@@ -746,9 +760,9 @@ export class CapabilitySystemService {
       if (!integrityMatches) {
         projected.lifecycleState = "candidate";
         projected.trustLabel = EXACT_BYTE_REVIEW_TRUST_LABEL;
-        projected.reviewWarning = existing.provenance?.contentIntegrity
-          ? "Skill content changed after its trusted exact-byte lifecycle binding; review and reactivate this version before use."
-          : "Legacy skill lifecycle is missing exact-byte provenance; review and reactivate this version before use.";
+        // Changed files and a legacy row with no exact-byte binding read the same: approve the files it has now. Only
+        // the release lock vouches for a built-in's files, so a built-in waits for GoatCitadel itself to change.
+        projected.reviewWarning = skill.source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING;
       } else {
         projected.lifecycleState = existing.lifecycleState;
         projected.trustLabel = existing.trustLabel;
@@ -5908,9 +5922,12 @@ function summarizeCodeModeRunForComparison(run: CodeModeRunRecord): CodeModeRunC
   };
 }
 
-function buildSkillLifecycleRecord(skill: LoadedSkill, existingCreatedAt?: string): SkillLifecycleRecord {
+function buildSkillLifecycleRecord(
+  skill: LoadedSkill,
+  existingCreatedAt?: string,
+  sourceManifest: SkillSourceManifestRead = readSkillSourceManifest(skill),
+): SkillLifecycleRecord {
   const now = new Date().toISOString();
-  const sourceManifest = readSkillSourceManifest(skill);
   const mapped = mapSkillSource(skill.source, sourceManifest);
   return {
     skillId: skill.skillId,
@@ -5961,9 +5978,6 @@ function skillLifecycleExactIntegrityMatches(existing: SkillLifecycleRecord, pro
     governed.totalBytes === current.totalBytes,
   );
 }
-
-/** Trust label shared by every exact-byte demotion of a non-imported skill row. */
-const EXACT_BYTE_REVIEW_TRUST_LABEL = "Exact-byte review required";
 
 interface ReleaseBoundSkillRetrust {
   lockEntry: BundledSkillLockEntry;
@@ -6022,11 +6036,6 @@ function resolveReleaseBoundSkillRetrust(input: {
   return { lockEntry };
 }
 
-interface SkillSourceManifestRead {
-  provenance?: SkillLifecycleRecord["provenance"];
-  integrityStatus?: "verified" | "missing" | "mismatch";
-}
-
 function readSkillSourceManifest(skill: LoadedSkill): SkillSourceManifestRead {
   if (skill.source !== "extra") {
     try {
@@ -6047,7 +6056,7 @@ function readSkillSourceManifest(skill: LoadedSkill): SkillSourceManifestRead {
     } catch {
       return {
         provenance: { source: skill.source },
-        integrityStatus: "mismatch",
+        integrityStatus: "unreadable",
       };
     }
   }
@@ -6117,57 +6126,6 @@ function parseOptionalSkillCommitSha(value: unknown): string | undefined {
     throw new Error("Skill provenance commitSha must be a 7-64 character hexadecimal Git object id.");
   }
   return value;
-}
-
-function mapSkillSource(
-  source: LoadedSkill["source"],
-  manifest: SkillSourceManifestRead,
-): Pick<SkillLifecycleRecord, "category" | "lifecycleState" | "trustLabel" | "reviewWarning"> {
-  const exactBytesUnavailable = manifest.integrityStatus !== "verified";
-  switch (source) {
-    case "bundled":
-      return {
-        category: "built_in",
-        lifecycleState: exactBytesUnavailable ? "candidate" : "trusted",
-        trustLabel: exactBytesUnavailable ? EXACT_BYTE_REVIEW_TRUST_LABEL : "Built-in",
-        reviewWarning: exactBytesUnavailable
-          ? "Built-in skill content could not be bound to a bounded exact-byte manifest and is not callable."
-          : undefined,
-      };
-    case "managed":
-      return {
-        category: "optional",
-        lifecycleState: exactBytesUnavailable ? "candidate" : "trusted",
-        trustLabel: exactBytesUnavailable ? EXACT_BYTE_REVIEW_TRUST_LABEL : "Managed optional",
-        reviewWarning: exactBytesUnavailable
-          ? "Managed skill content could not be bound to a bounded exact-byte manifest and is not callable."
-          : undefined,
-      };
-    case "workspace":
-      return {
-        category: "project_local",
-        lifecycleState: exactBytesUnavailable ? "candidate" : "approved",
-        trustLabel: exactBytesUnavailable ? EXACT_BYTE_REVIEW_TRUST_LABEL : "Project-local",
-        reviewWarning: exactBytesUnavailable
-          ? "Workspace skill content could not be bound to a bounded exact-byte manifest and is not callable."
-          : undefined,
-      };
-    case "extra":
-    default:
-      return {
-        category: "community_imported",
-        lifecycleState: "candidate",
-        trustLabel: "Imported/community",
-        reviewWarning:
-          manifest.integrityStatus === "mismatch"
-            ? "Imported skill content does not match its validated exact-byte provenance; re-import or re-review before activation."
-            : manifest.integrityStatus === "missing"
-              ? manifest.provenance?.sourceRef
-                ? "Imported skill is missing exact-byte provenance and remains non-callable until re-imported and governed activation is recorded."
-                : "Missing provenance manifest; imported skill remains non-callable until governed activation."
-              : "Imported skill remains inspectable only until governed durable activation is recorded.",
-      };
-  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SKILL_ORIGIN_LABELS, type CapabilitySkillItem } from "@goatcitadel/contracts";
 import { formatRelativeTime } from "@goatcitadel/mission-control-shared/content/format";
@@ -15,7 +15,13 @@ import { SkillPanelDetail } from "./SkillPanelDetail";
 import { SkillPanelSwitch } from "./SkillPanelSwitch";
 import { SkillRemoval } from "./SkillRemoval";
 import { removalLeftoversKey } from "./skill-removal-outcome";
-import { presentSkillState, presentSkillUses, skillCategoryLabel, SKILL_TONE_TEXT } from "./skill-view";
+import {
+  presentSkillState,
+  presentSkillUses,
+  skillCategoryLabel,
+  SKILL_TONE_TEXT,
+  skillReviewWarning,
+} from "./skill-view";
 import { useSkillSwitch } from "./use-skill-switch";
 
 const NOT_LISTED = <p className="text-sm text-fg-muted">This skill isn&apos;t in the list anymore.</p>;
@@ -47,8 +53,16 @@ function SkillDetails({
   // The uses line has its own section here, so an On skill's reason is left empty.
   const state = presentSkillState(item, sw);
   const detail = useQuery(skillDetailQuery(activeWorkspaceId, item.skillId));
+  // Files that couldn't be read, or a built-in's that no longer match this release: the Gateway's own warning says why
+  // better than the review state the list gives.
+  const reason =
+    (state.kind === "not_usable" ? skillReviewWarning(item.origin, recordView(detail).record) : undefined) ??
+    state.reason;
+  const reasonId = useId();
+  // Where focus goes when the control that had it leaves and the skill has no switch to take it.
+  const panel = useRef<HTMLDivElement>(null);
   return (
-    <div className="space-y-4">
+    <div ref={panel} tabIndex={-1} className="space-y-4 focus:outline-none">
       {/* The inspector's title names the skill, so the panel starts with its state, origin and category. */}
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -57,13 +71,13 @@ function SkillDetails({
           {item.fromPlugin ? <FromPluginLink plugin={item.fromPlugin} className="text-sm" /> : null}
           <span className="text-sm text-fg-secondary">{skillCategoryLabel(item.category)}</span>
         </div>
-        {/* A wait's reason stands under the switch, beside the way to review the change. */}
-        {!sw.waiting && (state.reason || state.link) ? (
-          <p className={cn("text-sm", SKILL_TONE_TEXT[state.tone])}>
-            {state.reason}
+        {/* A wait's reason, and that of approved files being applied, stands under the switch, beside the change. */}
+        {state.kind !== "waiting" && state.kind !== "applying" && (reason || state.link) ? (
+          <p id={reasonId} className={cn("text-sm", SKILL_TONE_TEXT[state.tone])}>
+            {reason}
             {state.link ? (
               <>
-                {state.reason ? " " : null}
+                {reason ? " " : null}
                 <NativeOwnerLink scope={item.skillId} href={state.link.href}>
                   {state.link.label}
                 </NativeOwnerLink>
@@ -73,7 +87,7 @@ function SkillDetails({
         ) : null}
       </div>
       <p className="text-sm text-fg-secondary">{item.description}</p>
-      <SkillPanelSwitch item={item} sw={sw} state={state} announce={announce} />
+      <SkillPanelSwitch item={item} sw={sw} state={state} announce={announce} reasonId={reasonId} panel={panel} />
       {item.removable ? <SkillRemoval skillId={item.skillId} name={item.name} workspaceId={activeWorkspaceId} /> : null}
       <Section title="Uses" headingLevel={3}>
         <UsesLine skillId={item.skillId} />
@@ -129,10 +143,12 @@ function SkillPanelBody({
 
 /**
  * The details panel of one installed skill, shown in the inspector: its state, origin and category, its description,
- * its switch with Pause or Resume and the approval in place, how often it was used, its tags (each one searches the
- * tab), its instructions, where it came from, and the collapsed Technical details. It reads the skill from the list the
- * Skills tab keeps, so the switch and the state follow that list; only the instructions and the technical details are
- * read for the panel.
+ * its switch with Pause or Resume, Approve changed files for a skill whose files changed since you approved it, and
+ * the approval in place, how often it was used, its tags (each one searches the tab), its instructions, where it came
+ * from, and the collapsed Technical details. A skill whose files couldn't be read, or a built-in whose files no longer
+ * match this release, says so in the Gateway's own words, with nothing to approve. It reads the skill from the list
+ * the Skills tab keeps, so the switch and the state follow that list; only the instructions and the technical details
+ * are read for the panel.
  *
  * Beside the page the skill's row announces its switch, so the docked panel stays quiet; a modal inspector (the phone
  * sheet, the expanded panel) hides the page from screen readers, so there the panel announces itself. A panel opened

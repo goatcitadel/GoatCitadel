@@ -502,6 +502,46 @@ describe("Gateway inbox projection", () => {
     expect(item("approval-linked")?.title).toBe("Review fs write");
   });
 
+  it("words a changed skill's approval with its name, and falls back to its id or its own title", async () => {
+    const deps = dependencies();
+    const reactivation = (approvalId: string, preview: Record<string, unknown>) => ({
+      approvalId,
+      kind: "skill.lifecycle",
+      status: "pending",
+      riskLevel: "danger",
+      payload: {},
+      // The preview the skill state owner writes for a changed skill's files (`skill-state-service.ts`).
+      preview: { title: "Approve this skill's changed files", action: "skill_integrity_reactivate", ...preview },
+      createdAt: "2026-12-03T12:00:00.000Z",
+    });
+    vi.mocked(deps.storage.approvals.listPage).mockResolvedValue({
+      items: [
+        reactivation("named", { skillId: "workspace:notes", skillName: "Meeting notes" }),
+        reactivation("unnamed", { skillId: "workspace:notes" }),
+        reactivation("bare", {}),
+      ],
+    } as never);
+
+    const projection = await new InboxProjectionService(deps).getProjection("workspace-a");
+
+    const read = (approvalId: string) => {
+      const item = projection.items.find((entry) => entry.id === `approval:${approvalId}`);
+      return { title: item?.title, summary: item?.summary };
+    };
+    expect(read("named")).toEqual({
+      title: "Approve this skill's changed files",
+      summary: "Approve the changed files of Meeting notes so the AI can use it again.",
+    });
+    expect(read("unnamed")).toEqual({
+      title: "Approve this skill's changed files",
+      summary: "Approve the changed files of workspace:notes so the AI can use it again.",
+    });
+    expect(read("bare")).toEqual({
+      title: "Approve this skill's changed files",
+      summary: "Applies to every workspace.",
+    });
+  });
+
   it("words a skill approval from its preview and keeps other kinds' titles and summaries", async () => {
     const deps = dependencies();
     const skill = (approvalId: string, preview: Record<string, unknown>, kind = "skill.lifecycle") => ({

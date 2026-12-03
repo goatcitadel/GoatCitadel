@@ -5,7 +5,10 @@ const FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const OWNER_SID = /^S-\d+(?:-\d+)+$/u;
 const MAX_PATH_BYTES = 32 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
-const IDLE_SHUTDOWN_MS = 100;
+// A cold PowerShell start (antivirus, AMSI, load) can take far longer than a warm request.
+const STARTUP_REQUEST_TIMEOUT_MS = 30_000;
+// Long enough that a burst of serial requests reuses one worker instead of respawning PowerShell.
+const DEFAULT_IDLE_SHUTDOWN_MS = 2_000;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 export type SkillHubWindowsAclKind = "directory" | "file";
@@ -17,6 +20,15 @@ export interface SkillHubWindowsSecurityPort {
     kind: SkillHubWindowsAclKind,
     signal: AbortSignal,
   ): Promise<{ ownerSid: string }>;
+}
+
+// Errors raised because the worker itself failed (timeout, exit, spawn, stdin or stderr-overflow error). Only these are retried.
+const workerFailures = new WeakSet<SkillHubWindowsSecurityError>();
+
+function workerFailure(): SkillHubWindowsSecurityError {
+  const error = new SkillHubWindowsSecurityError("command_failed");
+  workerFailures.add(error);
+  return error;
 }
 
 export interface SkillHubWindowsSecurityProtocol {
@@ -111,10 +123,12 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   private readonly abandoned = new Set<string>();
   private stdoutBuffer = "";
   private stderrBytes = 0;
+  // True once the current worker has answered a request; reset on every spawn.
+  private ready = false;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   public constructor(options: PowerShellSkillHubWindowsSecurityProtocolOptions = {}) {
-    const idleShutdownMs = options.idleShutdownMs ?? IDLE_SHUTDOWN_MS;
+    const idleShutdownMs = options.idleShutdownMs ?? DEFAULT_IDLE_SHUTDOWN_MS;
     // Node turns a finite timer delay above MAX_TIMER_DELAY_MS into 1ms, which
     // would quietly restore per-request respawns; only Infinity means "never".
     const validFinite = Number.isFinite(idleShutdownMs) && idleShutdownMs >= 0 && idleShutdownMs <= MAX_TIMER_DELAY_MS;
@@ -137,9 +151,26 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     kind: SkillHubWindowsAclKind,
     signal: AbortSignal,
   ): Promise<string> {
+    try {
+      return await this.requestOnce(operation, absolutePath, kind, signal);
+    } catch (error) {
+      // failWorker already stopped the stalled child, so the retry spawns a fresh worker. Both operations are safe
+      // to repeat: `attributes` is a read and `acl` reapplies the same owner-only ACL.
+      if (!(error instanceof SkillHubWindowsSecurityError) || !workerFailures.has(error) || signal.aborted) throw error;
+      return this.requestOnce(operation, absolutePath, kind, signal);
+    }
+  }
+
+  private async requestOnce(
+    operation: "acl" | "attributes",
+    absolutePath: string,
+    kind: SkillHubWindowsAclKind,
+    signal: AbortSignal,
+  ): Promise<string> {
     if (process.platform !== "win32") throw new SkillHubWindowsSecurityError("command_failed");
     if (signal.aborted) throw new SkillHubWindowsSecurityError("cancelled");
     const child = this.ensureChild();
+    const timeoutMs = this.ready ? REQUEST_TIMEOUT_MS : STARTUP_REQUEST_TIMEOUT_MS;
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
@@ -159,15 +190,12 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
         pendingRequest.signal.removeEventListener("abort", pendingRequest.abortHandler);
         pendingRequest.reject(new SkillHubWindowsSecurityError("cancelled"));
       };
-      const timeout = setTimeout(
-        () => this.failWorker(new SkillHubWindowsSecurityError("command_failed")),
-        REQUEST_TIMEOUT_MS,
-      );
+      const timeout = setTimeout(() => this.failWorker(workerFailure()), timeoutMs);
       timeout.unref();
       this.pending.set(requestId, { resolve, reject, signal, abortHandler, timeout });
       signal.addEventListener("abort", abortHandler, { once: true });
       child.stdin.write(line, "utf8", (error) => {
-        if (error && this.child === child) this.failWorker(new SkillHubWindowsSecurityError("command_failed"));
+        if (error && this.child === child) this.failWorker(workerFailure());
       });
     });
   }
@@ -176,6 +204,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     if (this.child && !this.child.killed) return this.child;
     this.stdoutBuffer = "";
     this.stderrBytes = 0;
+    this.ready = false;
     const child = spawn(
       windowsPowerShellExecutable(),
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", WINDOWS_SECURITY_SCRIPT_ENCODED],
@@ -194,15 +223,15 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     child.stderr.on("data", (chunk: Buffer) => {
       if (this.child !== child) return;
       this.stderrBytes += chunk.byteLength;
-      if (this.stderrBytes > 64 * 1024) this.failWorker(new SkillHubWindowsSecurityError("command_failed"));
+      if (this.stderrBytes > 64 * 1024) this.failWorker(workerFailure());
     });
     child.once("error", () => {
-      if (this.child === child) this.failWorker(new SkillHubWindowsSecurityError("command_failed"));
+      if (this.child === child) this.failWorker(workerFailure());
     });
     child.once("exit", () => {
       if (this.child !== child) return;
       this.child = undefined;
-      if (this.pending.size > 0) this.rejectPending(new SkillHubWindowsSecurityError("command_failed"));
+      if (this.pending.size > 0) this.rejectPending(workerFailure());
     });
     return child;
   }
@@ -231,6 +260,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
       this.failWorker(new SkillHubWindowsSecurityError("invalid_response"));
       return;
     }
+    this.ready = true;
     const pending = this.pending.get(match[1]);
     if (!pending) {
       if (this.abandoned.delete(match[1])) {

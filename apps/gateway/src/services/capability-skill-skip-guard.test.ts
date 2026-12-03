@@ -28,6 +28,7 @@ const REQUEST_METHODS = new Set([
   "requestSkillStateApproval",
   "requestSkillStateBulkApproval",
   "requestActivationPolicyApproval",
+  "requestSkillIntegrityReactivation",
   "createSkillHubApproval",
 ]);
 const RESOLVE_METHOD = "resolveApproval";
@@ -50,7 +51,7 @@ const SWITCH_COMPOSITION = "apps/gateway/src/services/capability-skills-composit
  * A call of the composed switch or install steps (or the source check that starts them), or a read of them off the
  * composed services (the route reads them, then calls them).
  */
-const SWITCH_CALL = /\bactions\??\.(?:setState|checkSource|requestStep)\(|\bcapabilitySkills\??\.actions\b/u;
+const SWITCH_CALL = /\bactions\??\.(?:setState|reactivate|checkSource|requestStep)\(|\bcapabilitySkills\??\.actions\b/u;
 const SWITCH_CONSTRUCTION = /\bnew\s+CapabilitySkillActionsService\b/u;
 /**
  * A plugin's uninstall revokes its skills through one bound function the Skills composition makes over the switch's
@@ -231,6 +232,34 @@ describe("Capabilities skill switch skip guard", () => {
       ]),
     ).rejects.toThrow(
       "A skill approval is resolved by code that also asks for it, outside the Capabilities skill switch: apps/gateway/src/services/gateway-service.ts, apps/gateway/src/routes/skills.ts",
+    );
+  });
+
+  it("names the offending file when anything else asks to approve a changed skill's files and resolves it", async () => {
+    const reactivationSkip = [
+      "async function approveFiles(skills: any, approvals: any) {",
+      "  const asked = await skills.requestSkillIntegrityReactivation('workspace:a', { requesterId: 'x' });",
+      "  await approvals.resolveApproval(asked.pendingApproval.approvalId, { decision: 'approve', resolvedBy: 'x' });",
+      "}",
+    ].join("\n");
+    await expect(
+      assertOnlySwitchResolvesItsRequest([
+        { relativePath: SKIP_SERVICE, content: reactivationSkip },
+        { relativePath: "apps/gateway/src/routes/skills.ts", content: reactivationSkip },
+      ]),
+    ).rejects.toThrow(
+      "A skill approval is resolved by code that also asks for it, outside the Capabilities skill switch: apps/gateway/src/routes/skills.ts",
+    );
+    expect(() =>
+      assertOnlyRouteCallsSwitch([
+        { relativePath: SWITCH_ROUTE, content: "await requireActions(fastify).reactivate(body);" },
+        {
+          relativePath: "apps/gateway/src/services/chat-command-service.ts",
+          content: "await this.actions.reactivate({ skillId, actorId });",
+        },
+      ]),
+    ).toThrow(
+      "The Capabilities skill switch is called outside its route: apps/gateway/src/services/chat-command-service.ts",
     );
   });
 

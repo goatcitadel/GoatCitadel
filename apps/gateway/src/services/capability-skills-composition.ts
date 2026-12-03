@@ -42,7 +42,11 @@ import type {
 } from "./skill-hub-operator-service.js";
 import type { SkillHubReviewResult, SkillHubSourceReviewInput } from "./skill-hub-review-service.js";
 import type { InstalledSkillSource, SkillSourceCatalog, SkillSourceReadOptions } from "./skill-import-service.js";
-import type { SkillStateMutationAuthorityInput, SkillStateMutationOutcome } from "./skill-state-service.js";
+import type {
+  SkillStateMutationAuthorityInput,
+  SkillStateMutationOutcome,
+  SkillStateMutationPendingOutcome,
+} from "./skill-state-service.js";
 
 const log = logger.child("capability-skills");
 
@@ -69,6 +73,16 @@ export interface CapabilitySkillsOwners {
       note: string | undefined,
       authority: SkillStateMutationAuthorityInput,
     ): Promise<SkillStateMutationOutcome>;
+  };
+  /**
+   * The skill state owner's ask to approve a changed workspace or managed skill's files: a `skill.lifecycle` approval
+   * that binds the files it hashes now, or a 409 for any other skill. It changes nothing itself.
+   */
+  skillReactivation: {
+    requestSkillIntegrityReactivation(
+      skillId: string,
+      authority: { requesterId: string },
+    ): Promise<SkillStateMutationPendingOutcome>;
   };
   /**
    * The install's loaded skills: the list the skill state owner looks a skill up in before it asks for a change, so
@@ -184,6 +198,7 @@ export interface CapabilitySkills {
 export function composeCapabilitySkills({
   chatTurnCapabilityProfiles,
   skills,
+  skillReactivation,
   loadedSkills,
   listWorkspaceTurnSkills,
   capabilities,
@@ -224,6 +239,8 @@ export function composeCapabilitySkills({
     {
       // The switch carries no note; the approval's own preview shows the state change.
       setSkillState: (skillId, state, authority) => skills.setSkillState(skillId, state, undefined, authority),
+      requestSkillIntegrityReactivation: (skillId, authority) =>
+        skillReactivation.requestSkillIntegrityReactivation(skillId, authority),
       resolveApproval: (approvalId, input) => approvals.resolveApproval(approvalId, input),
       readApproval: (approvalId) => approvals.getApproval(approvalId),
       appendApprovalAudit: (event, payload) => audit.append("approvals", { event, ...payload }),

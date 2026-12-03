@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import rateLimit from "@fastify/rate-limit";
 import {
   ConflictError,
@@ -22,6 +22,7 @@ import { PluginIdReservedError } from "../services/capability-plugin-actions-ser
 import { PluginOwnedError } from "../services/plugin-owned-refusal.js";
 import { MutationIdempotencyRepository } from "@goatcitadel/storage";
 import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
+import { createGatewayLogger } from "../runtime-ux.js";
 import {
   MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
   TempMigratedDatabases,
@@ -161,12 +162,17 @@ describe("capability plugin routes", () => {
    */
   async function build(
     service: CapabilityPluginsRouteService | undefined,
-    options: { operator?: boolean; mutationStore?: MutationIdempotencyStore; actor?: string } = {},
+    options: {
+      operator?: boolean;
+      mutationStore?: MutationIdempotencyStore;
+      actor?: string;
+      loggerInstance?: FastifyBaseLogger;
+    } = {},
   ) {
     const requireOperatorAuth = vi.fn(async (_request: FastifyRequest, reply: FastifyReply) => {
       if (options.operator === false) return reply.code(403).send({ error: "Operator authentication is required." });
     });
-    app = Fastify();
+    app = Fastify(options.loggerInstance ? { loggerInstance: options.loggerInstance } : {});
     await app.register(rateLimit, { global: false });
     // The Gateway's Idempotency-Key plugin, as the real app registers it: a mutation without the header never runs.
     await app.register(idempotencyHeaderPlugin, options.mutationStore ? { mutationStore: options.mutationStore } : {});
@@ -667,6 +673,38 @@ describe("capability plugin routes", () => {
       expect(response.statusCode).toBe(503);
       expect(response.json()).toEqual({ error: "Plugins can't be read right now.", code: "EXTERNAL_SERVICE_FAILED" });
     }
+    expect(read.statusCode).toBe(404);
+  });
+
+  it("logs the message and code of a plugin failure through the compact logger", async () => {
+    const failure = Object.assign(new Error("filesystem blew up"), { code: "filesystem_error" });
+    const { service } = routeService({
+      listInstalled: vi.fn(async () => {
+        throw failure;
+      }),
+    });
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The terminal logger prints Fastify's request lines to console.log; keep them out of the test output.
+    const infoLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const { server } = await build(service, { loggerInstance: createGatewayLogger(false) });
+      const list = await server.inject({ method: "GET", url: LIST_URL });
+      expect(list.statusCode).toBe(503);
+      expect(list.json()).toEqual({ error: "Plugins can't be read right now.", code: "EXTERNAL_SERVICE_FAILED" });
+      const lines = errorLog.mock.calls.map((call) => String(call[0])).join(" ");
+      expect(lines).toContain("a plugins request failed");
+      expect(lines).toContain("filesystem blew up");
+      expect(lines).toContain("filesystem_error");
+    } finally {
+      errorLog.mockRestore();
+      infoLog.mockRestore();
+    }
+  });
+
+  it("answers an unknown check with a plain 404", async () => {
+    const { service } = routeService({ readInspection: vi.fn(async () => undefined) });
+    const { server } = await build(service);
+    const read = await server.inject({ method: "GET", url: INSPECTION_URL });
     expect(read.statusCode).toBe(404);
     expect(read.json()).toEqual({
       error: "That plugin check wasn't found, or it ran out of time. Check the plugin again.",
