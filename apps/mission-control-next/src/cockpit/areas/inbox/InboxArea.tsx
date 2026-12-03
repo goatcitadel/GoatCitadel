@@ -41,6 +41,7 @@ import { useInboxLinkedItem } from "./use-inbox-linked-item";
 import { useInboxSelection, type InboxOpenArguments } from "./use-inbox-selection";
 import { inboxUpdateVersion, useInboxViewedUpdates } from "./inbox-viewed-updates";
 import { useInboxAcknowledge } from "./use-inbox-acknowledge";
+import { useCoarsePointer } from "../../lib/use-coarse-pointer";
 
 export function InboxArea() {
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
@@ -127,6 +128,7 @@ export function InboxArea() {
   const [contextSelection, setContextSelection] = useState<{ scope: string; id: string } | null>(null);
   const [shortcutsEnabled, setShortcutsEnabled] = useInboxShortcutsPreference();
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const coarsePointer = useCoarsePointer();
   const priorItems = useRef<OperatorInboxItem[]>([]);
   const listHandles = useRef(new Map<string, WindowedRecordListHandle>());
   const decisionFocus = useInboxDecisionFocus({ orderedItems, groupOf, listHandles, select: selectItem, announce });
@@ -237,14 +239,14 @@ export function InboxArea() {
         description="Decisions and work that need your attention in this workspace."
         actions={
           <>
-            <InboxShortcutsToggle open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />
+            {coarsePointer ? null : <InboxShortcutsToggle open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />}
             <Button size="sm" onClick={() => void inbox.refetch()} loading={inbox.isFetching}>
               <RefreshCw aria-hidden="true" className="size-4" /> Refresh
             </Button>
           </>
         }
       >
-        {shortcutHelpOpen ? (
+        {!coarsePointer && shortcutHelpOpen ? (
           <InboxShortcutsPanel enabled={shortcutsEnabled} onEnabledChange={setShortcutsEnabled} />
         ) : null}
       </AreaHeader>

@@ -106,12 +106,14 @@ function WorkspaceProbe() {
 }
 let root: Root;
 let container: HTMLDivElement;
+let coarsePointer: boolean;
 
 beforeEach(() => {
   // These existing list/keyboard tests exercise the docked desktop layout.
+  coarsePointer = false;
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
-    matches: false,
+    matches: coarsePointer && media === "(pointer: coarse)",
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
@@ -899,6 +901,18 @@ it("keeps the installation-wide rejection, and its receipt, after this page's de
   });
   expect(container.textContent).toContain("Reject everything pending");
 });
+
+it.each([
+  { pointer: "coarse", visible: false },
+  { pointer: "fine", visible: true },
+])(
+  "shows the keyboard shortcut disclosure on a $pointer pointer only when appropriate",
+  async ({ pointer, visible }) => {
+    coarsePointer = pointer === "coarse";
+    await renderUpdates(new QueryClient());
+    expect(Boolean(container.querySelector('button[aria-label="Keyboard shortcuts"]'))).toBe(visible);
+  },
+);
 
 it("lets operators disable single-letter shortcuts", async () => {
   await renderUpdates(new QueryClient());
