@@ -34,6 +34,7 @@ const syntheticSid = "S-1-5-21-1";
 interface ChildOptions {
   env?: NodeJS.ProcessEnv;
   input?: Buffer;
+  stdio?: Array<string | number>;
 }
 
 afterEach(async () => {
@@ -82,6 +83,7 @@ async function fixture(mode: "external" | "bundled", connectionString = uri) {
 function recordCommands(options: {
   dockerFails?: boolean;
   nativeFails?: boolean;
+  dockerDump?: Buffer;
   onAncillary?: (command: string, args: string[], options: ChildOptions) => void;
 } = {}) {
   const calls: Array<{ command: string; args: string[]; options: ChildOptions; passfile?: string; record?: Buffer }> = [];
@@ -104,8 +106,11 @@ function recordCommands(options: {
     }
     if (command === "docker" && args[0] === "exec") {
       calls.push({ command, args, options: opts, ...(opts.input ? { record: Buffer.from(opts.input) } : {}) });
+      const stdout = opts.stdio?.[1];
+      if (typeof stdout !== "number") throw new Error("Docker dump must use a file descriptor");
+      fsSync.writeFileSync(stdout, options.dockerDump ?? dump);
       if (options.dockerFails) throw Object.assign(new Error(password), { stderr: password });
-      return dump;
+      return null;
     }
     if (command === "synthetic-pg-dump") {
       const passfile = new URL(args.at(-1)!).searchParams.get("passfile") ?? undefined;
@@ -120,6 +125,17 @@ function recordCommands(options: {
 }
 
 describe("Postgres backup subprocess credential custody", () => {
+  it("publishes a Docker dump larger than the child process stdout buffer", async () => {
+    const { service } = await fixture("bundled");
+    const largeDump = Buffer.concat([dump, Buffer.alloc(2 * 1024 * 1024, 0x61)]);
+    const calls = recordCommands({ dockerDump: largeDump });
+
+    const result = await service.createBackup({ name: "large-docker-dump" });
+
+    expect(calls.map(({ command }) => command)).toEqual(["docker"]);
+    expect(await fs.readFile(path.join(result.outputPath, "payload", "database", "postgres.dump"))).toEqual(largeDump);
+  });
+
   it.each(["external", "bundled"] as const)("keeps the %s pg_dump credential out of argv and child env", async (mode) => {
     const { service, rootDir } = await fixture(mode);
     const calls = recordCommands();

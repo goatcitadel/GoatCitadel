@@ -1357,7 +1357,7 @@ describe("BackupRetentionService", () => {
     await expect(fs.readFile(databasePath)).resolves.toEqual(original);
   });
 
-  it("runs neither hook when a copy fails after settings or transcripts were copied, though no database was replaced", async () => {
+  it("runs neither hook when publication fails after settings or transcripts were restored", async () => {
     const backupDir = await makeTempDir("gc-backups-copy-fails-");
     const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
     const restoreRoot = await makeTempDir("gc-restore-copy-fails-");
@@ -1366,10 +1366,10 @@ describe("BackupRetentionService", () => {
     await createCrashRetainedWal(databasePath, "kept target");
     const original = await fs.readFile(databasePath);
     const auditTarget = path.join(restoreRoot, "data", "audit", "events.jsonl");
-    const copyFile = fs.copyFile.bind(fs);
-    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
-      if (args[1] === auditTarget) throw new Error("injected copy failure");
-      await copyFile(...args);
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (...args: Parameters<typeof fs.rename>) => {
+      if (args[1] === auditTarget) throw new Error("injected publication failure");
+      await rename(...args);
     });
     const afterDatabasesPublished = vi.fn(async () => undefined);
     const afterRuntimeUnchanged = vi.fn(async () => undefined);
@@ -1383,7 +1383,7 @@ describe("BackupRetentionService", () => {
         afterDatabasesPublished,
         afterRuntimeUnchanged,
       }),
-    ).rejects.toThrow("injected copy failure");
+    ).rejects.toThrow("injected publication failure");
 
     // The archive's transcript is already in place next to the database it did not replace.
     await expect(fs.readFile(path.join(restoreRoot, "data", "transcripts", "session.jsonl"), "utf8")).resolves.toBe(
@@ -1459,7 +1459,7 @@ describe("BackupRetentionService", () => {
     ).rejects.toThrow("injected mkdir failure. the record could not be removed.");
   });
 
-  it("leaves a legacy archive's database unpublished and runs neither hook when an earlier file copy fails", async () => {
+  it("reports the runtime unchanged when the first legacy file cannot be published", async () => {
     const backupDir = await makeTempDir("gc-backups-legacy-copy-fails-");
     const sourceRoot = await makeTempDir("gc-legacy-copy-fails-source-");
     const sourceDatabase = path.join(sourceRoot, "index.db");
@@ -1480,10 +1480,10 @@ describe("BackupRetentionService", () => {
     await fs.mkdir(path.dirname(databaseTarget), { recursive: true });
     await fs.writeFile(databaseTarget, "database from before the restore");
     const notesTarget = path.join(restoreRoot, "custom-data", "notes.txt");
-    const copyFile = fs.copyFile.bind(fs);
-    vi.spyOn(fs, "copyFile").mockImplementation(async (...args: Parameters<typeof fs.copyFile>) => {
-      if (args[1] === notesTarget) throw new Error("injected copy failure");
-      await copyFile(...args);
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (...args: Parameters<typeof fs.rename>) => {
+      if (args[1] === notesTarget) throw new Error("injected publication failure");
+      await rename(...args);
     });
     const afterDatabasesPublished = vi.fn(async () => undefined);
     const afterRuntimeUnchanged = vi.fn(async () => undefined);
@@ -1497,11 +1497,10 @@ describe("BackupRetentionService", () => {
         afterDatabasesPublished,
         afterRuntimeUnchanged,
       }),
-    ).rejects.toThrow("injected copy failure");
+    ).rejects.toThrow("injected publication failure");
 
     await expect(fs.readFile(databaseTarget, "utf8")).resolves.toBe("database from before the restore");
-    // The notes copy had started, so the data is not known to be as it was.
-    expect(afterRuntimeUnchanged).not.toHaveBeenCalled();
+    expect(afterRuntimeUnchanged.mock.calls).toEqual([[[databaseTarget]]]);
     expect(afterDatabasesPublished).not.toHaveBeenCalled();
   });
 

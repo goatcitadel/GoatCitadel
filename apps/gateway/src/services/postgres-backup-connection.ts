@@ -171,20 +171,25 @@ const DOCKER_PASSFILE_SCRIPT = [
 
 export function runBundledPostgresDump(
   containerName: string,
+  dumpFd: number,
   connection: PostgresBackupConnection,
   env: NodeJS.ProcessEnv,
-): Buffer {
+): void {
   const uri = connection.uri.replace(/@127\.0\.0\.1:\d+\//u, "@127.0.0.1:5432/");
   const record = connection.password ? passfileRecord(connection.password) : undefined;
   try {
-    return execFileSync("docker", record
-      ? ["exec", "-i", containerName, "sh", "-c", DOCKER_PASSFILE_SCRIPT, "goatcitadel-pgdump", uri]
-      : ["exec", containerName, "pg_dump", "--format=custom", "--dbname", uri], {
-      stdio: [record ? "pipe" : "ignore", "pipe", "pipe"],
-      windowsHide: true,
-      env,
-      ...(record ? { input: record } : {}),
-    });
+    execFileSync(
+      "docker",
+      record
+        ? ["exec", "-i", containerName, "sh", "-c", DOCKER_PASSFILE_SCRIPT, "goatcitadel-pgdump", uri]
+        : ["exec", containerName, "pg_dump", "--format=custom", "--dbname", uri],
+      {
+        stdio: [record ? "pipe" : "ignore", dumpFd, "pipe"],
+        windowsHide: true,
+        env,
+        ...(record ? { input: record } : {}),
+      },
+    );
   } finally {
     record?.fill(0);
   }

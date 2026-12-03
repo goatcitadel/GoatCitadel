@@ -120,6 +120,33 @@ describe("pg_dump failure redaction", () => {
 });
 
 describe("restoreBackupOffline — credential perms (S8)", () => {
+  it("rejects a linked destination directory before calling the restore bookkeeping hook", async () => {
+    const sourceRoot = await createSensitiveRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-sec-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const service = new BackupRetentionService({
+      storage: createStorageMock(path.join(sourceRoot, "data", "index.db")),
+      config: createConfig(sourceRoot),
+    });
+    const created = await service.createBackup({ name: "restore-destination" });
+    const restoreRoot = await makeTempDir("gc-restore-sec-");
+    const external = await makeTempDir("gc-external-sec-");
+    await fs.symlink(external, path.join(restoreRoot, "config"), "junction");
+    const beforeRuntimeWrite = vi.fn();
+
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: created.outputPath,
+        confirm: true,
+        backupDir,
+        beforeRuntimeWrite,
+      }),
+    ).rejects.toThrow("Restore destination must use regular files and directories");
+    expect(beforeRuntimeWrite).not.toHaveBeenCalled();
+    expect(await fs.readdir(external)).toEqual([]);
+  });
+
   it("locks restored config/*.json files to 0600 on POSIX even when the archive contained 0644", async () => {
     if (process.platform === "win32") {
       return;

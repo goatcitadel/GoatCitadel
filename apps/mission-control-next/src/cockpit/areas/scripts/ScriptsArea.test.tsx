@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
-import { fetchScripts } from "@goatcitadel/mission-control-shared/api/scripts";
+import { fetchScriptPreview, fetchScripts } from "@goatcitadel/mission-control-shared/api/scripts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ScriptsArea } from "./ScriptsArea";
 
@@ -16,13 +16,19 @@ vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: "one", activeCitadelId: "personal" }),
 }));
 vi.mock("../../../features/native-routes/projects/use-project-access", () => ({
-  useProjectAccess: () => ({ current: () => true, identity: "access" }),
+  useProjectAccess: () => {
+    const identity = accessIdentity;
+    return { current: () => identity === accessIdentity, identity };
+  },
 }));
 
 let root: Root, host: HTMLDivElement, client: QueryClient;
+let accessIdentity: string;
 
 beforeEach(() => {
+  accessIdentity = "access";
   vi.mocked(fetchScripts).mockReset();
+  vi.mocked(fetchScriptPreview).mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -50,6 +56,46 @@ function apiError(status: number) {
 
 const findButton = (label: string) =>
   [...host.querySelectorAll("button")].find((button) => button.textContent === label);
+
+it("discards an in-flight preview when operator access changes", async () => {
+  vi.mocked(fetchScripts).mockResolvedValue({
+    items: [
+      {
+        id: "one",
+        workspaceId: "one",
+        title: "Example script",
+        kind: "workspace",
+        sourceId: "file",
+        retention: "temporary",
+        retentionVersion: 0,
+        expiresAt: null,
+      },
+    ],
+    coverage: "",
+  });
+  let resolveOldPreview!: (value: { content: string }) => void;
+  const oldPreview = new Promise<{ content: string }>((resolve) => {
+    resolveOldPreview = resolve;
+  });
+  vi.mocked(fetchScriptPreview)
+    .mockReturnValueOnce(oldPreview)
+    .mockResolvedValueOnce({ content: "Current authorized preview" });
+  render();
+  await vi.waitFor(() => expect(findButton("Preview")).toBeDefined());
+  act(() => findButton("Preview")!.click());
+  await vi.waitFor(() => expect(fetchScriptPreview).toHaveBeenCalledOnce());
+
+  accessIdentity = "new-access";
+  await act(async () => resolveOldPreview({ content: "Previous access preview" }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace access changed."));
+  expect(document.body.textContent).not.toContain("Previous access preview");
+
+  render();
+  await vi.waitFor(() => expect(findButton("Preview")).toBeDefined());
+  act(() => findButton("Preview")!.click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Current authorized preview"));
+  expect(document.body.textContent).not.toContain("Previous access preview");
+});
 
 it("links an initial permission error to Settings › Access without offering Refresh", async () => {
   vi.mocked(fetchScripts).mockRejectedValue(apiError(403));

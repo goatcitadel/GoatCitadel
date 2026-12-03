@@ -32,6 +32,11 @@ import {
 } from "../unfinished-restore.js";
 import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
+import {
+  assertRestoreDestination,
+  materializeRestoreArchive,
+  publishRestoredFile,
+} from "./backup-restore-destination.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
@@ -139,12 +144,8 @@ export async function restoreBackupOffline(
     // operator-selected archive may otherwise change after verification and
     // before file-copy restore consumes it.
     const stagedBackupPath = path.join(restoreStageRoot, "backup");
-    await fs.cp(resolvedBackup.resolvedPath, stagedBackupPath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
-    const verification = await verifyBackupAtPath(stagedBackupPath);
+    await materializeRestoreArchive(resolvedBackup.resolvedPath, stagedBackupPath);
+    const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, resolvedBackup.resolvedPath);
     if (!verification.verified || !verification.manifest) {
       throw new Error(formatBackupVerifyFailure(verification));
     }
@@ -190,6 +191,16 @@ export async function restoreBackupOffline(
       ensurePathWithinRoot(target, runtimeRoot);
       return target;
     });
+    for (const file of manifest.files) {
+      if (isCopiedRestoreMember(file.path, sqlitePaths)) {
+        await assertRestoreDestination(runtimeRoot, path.resolve(runtimeRoot, file.path));
+      }
+    }
+    for (const target of databaseTargets) {
+      for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
+        await assertRestoreDestination(runtimeRoot, target + suffix);
+      }
+    }
     // Taken from the private copy each database file is restored from, after it was normalized.
     const restoredDigests: Record<string, string> = {};
     for (const [index, databasePath] of replacedDatabasePaths.entries()) {
@@ -239,14 +250,17 @@ async function writeRestoredRuntime(hooks: OfflineRestoreHooks, write: RestoreWr
       ensurePathWithinRoot(source, write.payloadDir);
       const target = path.resolve(write.runtimeRoot, file.path);
       ensurePathWithinRoot(target, write.runtimeRoot);
-      await fs.mkdir(path.dirname(target), { recursive: true });
+      await publishRestoredFile(write.runtimeRoot, target, source, file.path);
       fileCopied = true;
-      await fs.copyFile(source, target);
-      await restrictCredentialFilePermsIfSensitive(target, file.path);
       filesRestored += 1;
     }
 
-    // Ordinary payload copies keep their existing semantics; publish SQLite families only after they succeed.
+    // Publish SQLite families only after the ordinary payload files are in place.
+    for (const target of write.databaseTargets) {
+      for (const suffix of SQLITE_RESTORE_FAMILY_SUFFIXES) {
+        await assertRestoreDestination(write.runtimeRoot, target + suffix);
+      }
+    }
     await publishSqliteRestoreFamilies(write.payloadDir, write.runtimeRoot, write.sqlitePaths);
   } catch (error) {
     if (isCommittedSqliteRestoreError(error)) {
@@ -639,13 +653,16 @@ export class BackupRetentionService {
     const dumpPath = path.join(payloadDir, POSTGRES_DUMP_PATH);
     await fs.mkdir(path.dirname(dumpPath), { recursive: true });
     if (mode === "bundled") {
-      const bundledDump = tryDumpViaBundledDocker(this.config, connection, env, ancillaryEnv);
-      if (bundledDump) {
-        await fs.writeFile(dumpPath, bundledDump, { mode: 0o600 });
+      if (await tryDumpViaBundledDocker(this.config, dumpPath, connection, env, ancillaryEnv)) {
         return;
       }
     }
-    await runNativePostgresDump(resolvePostgresBackupTool("pg_dump", this.config, ancillaryEnv), dumpPath, connection, env);
+    await runNativePostgresDump(
+      resolvePostgresBackupTool("pg_dump", this.config, ancillaryEnv),
+      dumpPath,
+      connection,
+      env,
+    );
     if (process.platform !== "win32") await fs.chmod(dumpPath, 0o600);
   }
 }
@@ -1004,40 +1021,6 @@ function readGitRef(rootDir: string, env: NodeJS.ProcessEnv): string | undefined
   }
 }
 
-/**
- * After restoring a sensitive credential file (.env, config/*.json containing
- * auth state, OAuth tokens, signing secrets), lock perms to 0600 so the file
- * is owner-read/write only. No-op on win32 where chmod does not map to ACLs;
- * Windows hardening relies on the parent dir's ACL.
- */
-async function restrictCredentialFilePermsIfSensitive(
-  absoluteTargetPath: string,
-  manifestRelativePath: string,
-): Promise<void> {
-  if (!isSensitiveCredentialFile(manifestRelativePath)) {
-    return;
-  }
-  if (process.platform === "win32") {
-    return;
-  }
-  try {
-    await fs.chmod(absoluteTargetPath, 0o600);
-  } catch {
-    // best-effort: restore succeeded; some filesystems silently ignore chmod
-  }
-}
-
-function isSensitiveCredentialFile(manifestRelativePath: string): boolean {
-  const normalized = manifestRelativePath.replace(/\\/g, "/");
-  if (normalized === ".env" || normalized.endsWith("/.env")) {
-    return true;
-  }
-  if (normalized.startsWith("config/") && normalized.endsWith(".json")) {
-    return true;
-  }
-  return false;
-}
-
 function isContractTranscriptPath(filePath: string): boolean {
   return filePath.startsWith("data/transcripts/") && filePath.endsWith(".jsonl");
 }
@@ -1081,25 +1064,34 @@ function isEphemeralSqliteSidecar(filePath: string): boolean {
   return /\.(?:db|sqlite|sqlite3)(?:-shm|-wal|-journal)$/iu.test(filePath);
 }
 
-function tryDumpViaBundledDocker(
+async function tryDumpViaBundledDocker(
   config: GatewayRuntimeConfig,
+  dumpPath: string,
   connection: ReturnType<typeof preparePostgresBackupConnection>,
   env: NodeJS.ProcessEnv,
   ancillaryEnv: NodeJS.ProcessEnv,
-): Buffer | undefined {
+): Promise<boolean> {
   if (!canUseDockerCli(ancillaryEnv)) {
-    return undefined;
+    return false;
   }
   const containerName = buildBundledDockerContainerName(config.rootDir);
   if (!isDockerContainerRunning(containerName, ancillaryEnv)) {
-    return undefined;
+    return false;
   }
+  const output = await fs.open(dumpPath, "wx", 0o600);
+  let completed = false;
   try {
-    return runBundledPostgresDump(containerName, connection, env);
-  } catch {
-    // Retain the existing native fallback without forwarding child diagnostics.
-    return undefined;
+    try {
+      runBundledPostgresDump(containerName, output.fd, connection, env);
+      completed = true;
+    } catch {
+      // Retain the existing native fallback without forwarding child diagnostics.
+    }
+  } finally {
+    await output.close();
+    if (!completed) await fs.unlink(dumpPath);
   }
+  return completed;
 }
 
 function canUseDockerCli(env: NodeJS.ProcessEnv): boolean {

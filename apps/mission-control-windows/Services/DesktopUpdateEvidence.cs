@@ -38,7 +38,7 @@ internal sealed class DesktopUpdateEvidence(string certificateText, string proof
     private static async Task WriteFileAsync(string path, byte[] bytes, CancellationToken token)
     {
         DesktopUpdateStore.AssertRegularPath(path);
-        var temporary = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".tmp");
+        var temporary = Path.Join(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N") + ".tmp");
         var created = false;
         try
         {

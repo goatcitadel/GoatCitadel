@@ -34,14 +34,14 @@ export async function main(): Promise<void> {
   ]);
   const config = await loadGatewayConfig(resolveRootDir());
   let bundledPostgres: BundledPostgresRuntimeHandle | undefined;
-  if (config.assistant.database.driver === "postgres") {
-    const { ensureBundledPostgresRuntime } = await import("./bundled-postgres-runtime.js");
-    bundledPostgres = await ensureBundledPostgresRuntime(config);
-  }
-  const gateway = createGatewayAdminRuntime(config);
-  await gateway.init();
-
+  let gateway: GatewayAdminPort | undefined;
   try {
+    if (config.assistant.database.driver === "postgres") {
+      const { ensureBundledPostgresRuntime } = await import("./bundled-postgres-runtime.js");
+      bundledPostgres = await ensureBundledPostgresRuntime(config);
+    }
+    gateway = createGatewayAdminRuntime(config);
+    await gateway.init();
     if (group === "backup") {
       await runBackupCommand(gateway, action, rest);
       return;
@@ -60,8 +60,11 @@ export async function main(): Promise<void> {
     }
     await runDatabaseCommand(gateway, action, rest);
   } finally {
-    await gateway.close();
-    await bundledPostgres?.stop();
+    try {
+      await gateway?.close();
+    } finally {
+      await bundledPostgres?.stop();
+    }
   }
 }
 

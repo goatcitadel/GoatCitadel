@@ -102,14 +102,18 @@ if (scriptAssets.length !== 1) {
 }
 
 const entryScript = scriptAssets[0];
-const entryScriptPath = path.join(assetsRoot, entryScript);
-if (!fs.existsSync(entryScriptPath)) {
-  fail(`Entry script ${entryScript} referenced by index.html was not found.`);
-}
-
-const entryScriptSize = fs.statSync(entryScriptPath).size;
-if (entryScriptSize > budgets.initialJsBytes) {
-  fail(`Initial shell JS is ${entryScriptSize} bytes; budget is ${budgets.initialJsBytes} bytes.`);
+const initialJsAssets = new Set([entryScript, ...modulePreloads.filter((asset) => asset.endsWith(".js"))]);
+const initialJsSize = [...initialJsAssets].reduce((total, asset) => {
+  const file = path.join(assetsRoot, asset);
+  if (!fs.existsSync(file)) {
+    fail(`Initial JS asset ${asset} referenced by index.html was not found.`);
+  }
+  return total + fs.statSync(file).size;
+}, 0);
+if (initialJsSize > budgets.initialJsBytes) {
+  fail(
+    `Initial shell JS is ${initialJsSize} bytes; budget is ${budgets.initialJsBytes} bytes (${[...initialJsAssets].join(", ")}).`,
+  );
 }
 
 const cockpitStartupFiles = cockpitStartupAssets();
@@ -201,7 +205,7 @@ if (oversizedLazyAsset) {
 }
 
 console.log("[perf-check:next] Mission Control Next budgets passed.");
-console.log(`[perf-check:next] entry JS: ${entryScriptSize} bytes (${entryScript})`);
+console.log(`[perf-check:next] initial JS: ${initialJsSize} bytes (${[...initialJsAssets].join(", ")})`);
 console.log(`[perf-check:next] ${cockpitStartupBudget}`);
 console.log(`[perf-check:next] initial CSS: ${initialCssSize} bytes (${stylesheetAssets.join(", ")})`);
 console.log(`[perf-check:next] lazy JS chunks checked: ${lazyJsAssets.length}`);
