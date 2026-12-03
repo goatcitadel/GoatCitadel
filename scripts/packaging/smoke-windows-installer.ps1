@@ -448,8 +448,14 @@ try {
     }
     $env:GOATCITADEL_DEV_DIAGNOSTICS_ENABLED = "false"
   }
-  $install = Start-Process -FilePath $installer -ArgumentList $installerArgs -Wait -PassThru
+  $candidateSetupArgs = $installerArgs
+  if ($matrixUpgrade) {
+    $candidateSetupLog = Join-Path $smokeRoot "candidate-setup.log"
+    $candidateSetupArgs += @('/LOG="' + $candidateSetupLog + '"')
+  }
+  $install = Start-Process -FilePath $installer -ArgumentList $candidateSetupArgs -Wait -PassThru
   if ($install.ExitCode -ne 0) {
+    if ($matrixUpgrade) { Write-RedactedContent $candidateSetupLog 80 }
     throw "Installer exited with $($install.ExitCode)"
   }
   $installed = $true
