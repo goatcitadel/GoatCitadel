@@ -1,6 +1,6 @@
 # OpenClaw Parity Completion Program
 
-Last updated: 2026-08-08
+Last updated: 2026-12-03
 
 This document preserves the narrow closeout status of the original
 contract-backed OpenClaw epic set. It no longer owns cross-workstream order;
@@ -9,11 +9,13 @@ that order is canonical in
 
 The detailed remote-worker owner contract remains
 [OPENCLAW_HERMES_PARITY_PROGRAM.md](./OPENCLAW_HERMES_PARITY_PROGRAM.md). The
-completion row below is retained only for the original epic ID.
+completion order below retains the original packaging closeout.
 
 ## Open Epics
 
 - `GC-P1-09` Packaging and remote deployment parity
+- `GC-P0-07` Canvas / A2UI parity, being completed in the 1.0 parity program (F7).
+- `GC-P2-12` Voice Wake / Talk Mode parity, being completed in the 1.0 parity program (F6).
 
 ## Completion Order
 
@@ -21,9 +23,8 @@ completion row below is retained only for the original epic ID.
 
 ## Program Notes
 
-- The original epic set contains only this remaining open epic. Its execution is
-  intentionally delayed until the master program's release-bearing dependencies
-  are stable, so packaging proof is not repeated after later changes.
+- Packaging closeout follows the master program's release-bearing dependencies
+  so packaging proof is current when they land.
 - Follow-on epic status is preserved in
   [FOLLOW_ON_PARITY_REGISTER.md](./FOLLOW_ON_PARITY_REGISTER.md), but only the
   master program owns implementation order.

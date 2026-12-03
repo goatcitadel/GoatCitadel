@@ -21,6 +21,18 @@ describe("follow-on parity roadmap alignment", () => {
     }
   });
 
+  it.each([
+    ["GC-P0-07", "Canvas / A2UI parity", "F7"],
+    ["GC-P2-12", "Voice Wake / Talk Mode parity", "F6"],
+  ])("tracks %s as in progress under its 1.0 workstream", (epicId, label, workstream) => {
+    const followOnRegister = readFileSync(followOnRegisterPath, "utf8");
+    const masterCompletionProgram = readFileSync(masterCompletionProgramPath, "utf8");
+    const owner = `Being completed in the 1.0 parity program (${workstream})`;
+
+    expect(followOnRegister.split(/\r?\n/)).toContain(`| \`${epicId}\` | ${label} | \`in_progress\` | ${owner} |`);
+    expect(masterCompletionProgram).toContain(`\`${epicId}\` (${workstream})`);
+  });
+
   it("delegates cross-workstream ordering to the canonical master program", () => {
     const followOnRegister = readFileSync(followOnRegisterPath, "utf8");
     const masterCompletionProgram = readFileSync(masterCompletionProgramPath, "utf8");
