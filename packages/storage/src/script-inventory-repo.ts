@@ -11,13 +11,15 @@ export class ScriptInventoryRepository {
   public list(workspaceId: string): Reference[] {
     const items: Reference[] = [];
     const add = (item: Omit<Reference, "id" | "workspaceId">) => {
-      items.push({
+      const reference: Reference = {
         ...item,
         workspaceId,
         id: createHash("sha256")
           .update(JSON.stringify([workspaceId, item.kind, item.sourceId, item.runId ?? null]))
           .digest("hex"),
-      });
+      };
+      items.push(reference);
+      return reference;
     };
     const generated = this.db
       .prepare(
@@ -55,8 +57,9 @@ export class ScriptInventoryRepository {
       ORDER BY r.project_id, r.path_key LIMIT 1000`,
       )
       .all<{ project_id: string; path: string; path_key: string; revision_id: string }>(workspaceId);
-    for (const file of files)
-      add({
+    const managedByRevision = new Map<string, Reference[]>();
+    for (const file of files) {
+      const reference = add({
         kind: "managed",
         sourceId: JSON.stringify([file.project_id, file.path_key]),
         title: file.path,
@@ -64,6 +67,11 @@ export class ScriptInventoryRepository {
         projectId: file.project_id,
         revision: file.revision_id,
       });
+      const key = JSON.stringify([file.project_id, file.revision_id]);
+      const matches = managedByRevision.get(key);
+      if (matches) matches.push(reference);
+      else managedByRevision.set(key, [reference]);
+    }
     const toolArtifacts = this.db
       .prepare(
         `SELECT a.artifact_id, a.session_id, a.turn_id, a.tool_name, a.created_at, m.title
@@ -112,13 +120,9 @@ export class ScriptInventoryRepository {
         continue;
       }
       if (write.tool_name === "project.files.save") {
-        const managed = items.find(
-          (item) =>
-            item.kind === "managed" &&
-            item.sessionId === undefined &&
-            item.revision === result?.revisionId &&
-            item.projectId === result?.projectId,
-        );
+        if (typeof result?.projectId !== "string" || typeof result?.revisionId !== "string") continue;
+        const key = JSON.stringify([result.projectId, result.revisionId]);
+        const managed = managedByRevision.get(key)?.shift();
         if (managed) {
           managed.sessionId = write.session_id;
           managed.turnId = write.turn_id;
