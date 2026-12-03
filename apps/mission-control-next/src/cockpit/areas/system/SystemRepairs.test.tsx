@@ -139,8 +139,12 @@ it("lists open findings in plain words, links each to the thing it names, and of
   expect(container.textContent).toContain(
     "Now: On. A run that stopped after a temporary failure is retried once, at most 5 repairs an hour.",
   );
-  await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-  expect(container.querySelector("#automatic-repairs [role=switch]")?.getAttribute("aria-checked")).toBe("true");
+  await vi.waitFor(() =>
+    expect(container.querySelector("#automatic-repairs [role=switch]")?.getAttribute("aria-checked")).toBe("true"),
+  );
+  const openFindings = container.querySelector('[aria-label="Open problems"]')!;
+  const automatic = container.querySelector("#automatic-repairs")!;
+  expect(openFindings.compareDocumentPosition(automatic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(container.textContent).toContain("Needs you");
   expect(container.textContent).toContain("Fixed automatically");
   expect(container.textContent).toContain("Retried once automatically. The run is queued to run again.");
@@ -206,6 +210,11 @@ it("says nothing looks stuck once every check ran, and still lists the checks", 
   vi.mocked(fetchRuntimeRepairs).mockResolvedValue({ ...withFindings, detectors, open: [] });
   await open();
   await vi.waitFor(() => expect(container.textContent).toContain("Nothing looks stuck"));
+  const status = [...container.querySelectorAll("h2")].find(
+    (heading) => heading.textContent === "Nothing looks stuck",
+  )!;
+  const automatic = container.querySelector("#automatic-repairs")!;
+  expect(status.compareDocumentPosition(automatic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(container.textContent).toContain("Answered approvals whose run didn't continue");
   expect(container.textContent).not.toContain("Open run");
 });

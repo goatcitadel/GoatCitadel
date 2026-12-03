@@ -83,7 +83,6 @@ export function SystemRepairs() {
           Repairs couldn't refresh. Showing the last available results.
         </Callout>
       ) : null}
-      {query.data ? <RepairsAutomaticControl status={query.data.automatic} /> : null}
       {query.isError && !page ? (
         <EmptyState
           tone="error"
@@ -93,14 +92,10 @@ export function SystemRepairs() {
         />
       ) : null}
       {page?.state === "first_check_pending" ? (
-        <>
-          <EmptyState
-            title="The first check hasn't run yet"
-            description="It runs about a minute after GoatCitadel starts, then every 5 minutes."
-          />
-          {/* Right after the desktop app restarts GoatCitadel, the first check hasn't run, but the restart has. */}
-          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
-        </>
+        <EmptyState
+          title="The first check hasn't run yet"
+          description="It runs about a minute after GoatCitadel starts, then every 5 minutes."
+        />
       ) : null}
       {page?.state === "all_clear" ? (
         <>
@@ -115,8 +110,6 @@ export function SystemRepairs() {
               <ClearedSection cleared={page.cleared} />
             </>
           ) : null}
-          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
-          <ChecksSection checks={page.checks} />
         </>
       ) : null}
       {page?.state === "findings" ? (
@@ -135,10 +128,12 @@ export function SystemRepairs() {
             </Section>
           ) : null}
           {page.cleared.length ? <ClearedSection cleared={page.cleared} /> : null}
-          {page.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
-          <ChecksSection checks={page.checks} />
         </>
       ) : null}
+      {query.data ? <RepairsAutomaticControl status={query.data.automatic} /> : null}
+      {/* A desktop restart can be recorded before the first check. */}
+      {page?.desktopRestarts ? <RepairsDesktopRestarts restarts={page.desktopRestarts} /> : null}
+      {page && page.state !== "first_check_pending" ? <ChecksSection checks={page.checks} /> : null}
     </section>
   );
 }

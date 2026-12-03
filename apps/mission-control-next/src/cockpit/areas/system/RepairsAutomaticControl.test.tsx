@@ -74,14 +74,14 @@ describe("automatic repairs switch", () => {
     api.fetchSettings.mockResolvedValue(settingsAt(3, false));
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(toggle(container)?.getAttribute("aria-checked")).toBe("false"));
       expect(container.querySelector("h2")?.textContent).toBe("Automatic repairs");
       expect(container.textContent).toContain("Off by default.");
       // The introduction promises no particular number of retries; the limits list says how many.
       expect(container.textContent).not.toContain("retries a stopped run once");
       expect(container.textContent).toContain("Now: Off. GoatCitadel only watches and lists what looks stuck.");
+      expect(container.textContent).not.toContain("Current: Off");
       expect(toggle(container).getAttribute("aria-label")).toBe("Retry stopped runs automatically");
-      expect(toggle(container).getAttribute("aria-checked")).toBe("false");
       const facts = document.getElementById(toggle(container).getAttribute("aria-describedby")!)!;
       expect(facts.textContent).toContain(
         "Only chats, memory maintenance and curator runs. Message and webhook deliveries are never retried. A retried chat starts its turn again and can repeat tool calls it made.",
@@ -112,7 +112,7 @@ describe("automatic repairs switch", () => {
     api.fetchChangePlan.mockResolvedValue(canonical);
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(toggle(container)?.getAttribute("aria-checked")).toBe("false"));
       await act(async () => toggle(container).click());
       expect(container.textContent).toContain("Unsaved draft: On");
       await act(async () => {
@@ -140,7 +140,7 @@ describe("automatic repairs switch", () => {
     api.fetchSettings.mockResolvedValue(settingsAt(4, true));
     const { container, unmount } = await mount(off);
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
+      await vi.waitFor(() => expect(toggle(container)?.getAttribute("aria-checked")).toBe("true"));
       expect(container.textContent).toContain("Repairs start at the next check, within 5 minutes.");
     } finally {
       unmount();
@@ -183,8 +183,8 @@ describe("automatic repairs copy", () => {
     expect(automaticRepairPendingNote(false, { ...off, enabled: true, blockedBy: undefined })).toBe(
       "Repairs stop at the next check, within 5 minutes.",
     );
-    expect(automaticRepairPendingNote(true, { ...off, blockedBy: "remote_hardened" })).toContain(
-      "hardened remote profile",
+    expect(automaticRepairPendingNote(true, { ...off, blockedBy: "remote_hardened" })).toBe(
+      "This installation uses the hardened remote profile, so repairs never run here, whatever this switch says.",
     );
     expect(automaticRepairPendingNote(false, off)).toBe("");
     expect(automaticRepairPendingNote(true, { ...off, enabled: true, blockedBy: undefined })).toBe("");

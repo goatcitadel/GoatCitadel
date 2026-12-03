@@ -76,7 +76,7 @@ export function automaticRepairFacts(status: RuntimeRepairAutomaticStatus | unde
 export function automaticRepairPendingNote(saved: boolean, status: RuntimeRepairAutomaticStatus | undefined): string {
   if (!status) return "";
   if (status.blockedBy === "remote_hardened") {
-    return "This installation uses the hardened remote profile, so it only watches whatever this switch says.";
+    return "This installation uses the hardened remote profile, so repairs never run here, whatever this switch says.";
   }
   if (saved && !status.enabled && status.blockedBy === "flag_off") {
     return "Repairs start at the next check, within 5 minutes.";
@@ -129,7 +129,6 @@ export function RepairsAutomaticControl({ status }: { status: RuntimeRepairAutom
       />
       {ready ? (
         <>
-          <p className="mt-3 text-xs text-fg-muted">Current: {onOff(current)}</p>
           {pending ? <p className="mt-1 text-xs text-fg-muted">{pending}</p> : null}
           <TechnicalDetails>
             <p className="break-all font-mono text-xs">
