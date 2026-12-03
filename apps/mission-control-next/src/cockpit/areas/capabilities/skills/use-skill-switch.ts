@@ -19,6 +19,7 @@ import {
 } from "@goatcitadel/mission-control-shared/api/capability-skills";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { skillStateApprovalEvidence } from "@goatcitadel/mission-control-shared/content/skill-state-approval-evidence";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { skillDetailQuery, skillListQuery } from "../../../data/capability-skills-query";
 import { approvalExpiredUnresolved } from "../../inbox/approval-settlement";
@@ -271,7 +272,19 @@ function missedRead(skillId: string, approvalId: string) {
   nextApprovalCheck(skillId);
 }
 
-function approvalSettled(skillId: string, current: WaitingEntry, approval: ApprovalRequest) {
+/**
+ * A wait picked up for a changed skill is taken as approving its files. When its approval turns out to switch the
+ * skill instead, it is followed as a switch from here on, so the state moving ends it too.
+ */
+function asApproval(wait: WaitingEntry, approval: ApprovalRequest): WaitingEntry {
+  if (!wait.recovered || wait.kind !== "reactivation" || !skillStateApprovalEvidence(approval)) return wait;
+  const { kind: _kind, ...asSwitch } = wait;
+  return asSwitch;
+}
+
+function approvalSettled(skillId: string, read: WaitingEntry, approval: ApprovalRequest) {
+  const current = asApproval(read, approval);
+  if (current !== read) setSkillSwitch(skillId, current);
   if (approval.status === "approved") {
     settled.add(current.approvalId);
     return startApplying(skillId, current);
@@ -416,8 +429,8 @@ async function reactivate(item: CapabilitySkillItem, context: ListContext, scope
 /**
  * Follows the approval the list marks as waiting, unless this tab already took on how it ended. Says whether it did.
  * Nobody here asked for it, so it is a picked-up wait: not read out, and the row opens no panel for it. A panel
- * already open for the skill still shows its approval in place. For a skill whose files changed it may approve them,
- * so its review moving on ends it too.
+ * already open for the skill still shows its approval in place. For a skill whose files changed it is taken as
+ * approving them (`asApproval` corrects that once its approval is read), so its review moving on ends it.
  */
 function pickUpWait(item: CapabilitySkillItem, context: ListContext): boolean {
   const { skillId, pendingApprovalId: approvalId } = item;
@@ -428,7 +441,7 @@ function pickUpWait(item: CapabilitySkillItem, context: ListContext): boolean {
     skillId,
     approvalId,
     from: item.state,
-    ...(item.reactivatable ? { review: reviewOf(item) } : {}),
+    ...(item.reactivatable ? { review: reviewOf(item), kind: "reactivation" as const } : {}),
     recovered: true,
   });
   return true;

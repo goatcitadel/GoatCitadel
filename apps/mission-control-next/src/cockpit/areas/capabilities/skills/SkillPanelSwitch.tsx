@@ -77,22 +77,22 @@ function ApprovalInPlace({
 }
 
 /**
- * Approve changed files goes once the list no longer offers it, usually because its change went through. When it had
- * focus as it went, focus moves to the switch (or the first control left in the panel) rather than to the page. Only a
- * button that goes while the panel stays hands focus on: closing the panel moves focus by its own rules.
+ * Approve changed files goes once its files are approved, or once the list no longer offers it. When it had focus as
+ * it went, focus moves to the switch, or to the panel itself for a skill with no switch, rather than to the page. Only
+ * a button that goes while the panel stays hands focus on: closing the panel moves focus by its own rules.
  */
 function useApproveFilesButton(
   offered: boolean,
   switchButton: RefObject<HTMLButtonElement | null>,
-  region: RefObject<HTMLDivElement | null>,
+  panel: RefObject<HTMLElement | null>,
 ): { button: RefObject<HTMLButtonElement | null>; ref: RefCallback<HTMLButtonElement> } {
   const button = useRef<HTMLButtonElement | null>(null);
   const hadFocus = useRef(false);
   useEffect(() => {
     if (offered || !hadFocus.current) return;
     hadFocus.current = false;
-    restoreFocusAfterClose(switchButton.current, region.current);
-  }, [offered, switchButton, region]);
+    restoreFocusAfterClose(switchButton.current ?? panel.current, panel.current);
+  }, [offered, switchButton, panel]);
   const ref = useCallback<RefCallback<HTMLButtonElement>>((node) => {
     button.current = node;
     hadFocus.current = false;
@@ -113,7 +113,9 @@ function useApproveFilesButton(
  * approval; why the last change didn't happen; and Pause or Resume.
  *
  * A skill the switch can't reach (a workspace's own skill) still takes Approve changed files, its approval and its
- * line, under the note that says it can't be switched from here.
+ * line, under the note that says it can't be switched from here. The button goes once its files are approved, while
+ * they apply. It is described by the panel's reason line (`reasonId`), which says why the files need approving, and by
+ * the note. `panel` is the whole panel, which takes focus when the button goes and there is no switch to take it.
  *
  * Beside the page the skill's row reads the wait and a failure out, so the panel stays quiet; a modal inspector hides
  * the page, so there (`announce`) the panel reads them out itself.
@@ -123,28 +125,32 @@ export function SkillPanelSwitch({
   sw,
   state,
   announce,
+  reasonId,
+  panel,
 }: {
   item: CapabilitySkillItem;
   sw: SkillSwitch;
   state: SkillStatePresentation;
   announce: boolean;
+  reasonId: string;
+  panel: RefObject<HTMLElement | null>;
 }) {
   const noteId = useId();
   const skillsInChatOn = useFeatureSwitchOn("chatSkillInstructionsV1Enabled");
-  const region = useRef<HTMLDivElement>(null);
   const switchButton = useRef<HTMLButtonElement>(null);
-  const offersFiles = item.reactivatable === true;
-  const approveFiles = useApproveFilesButton(offersFiles, switchButton, region);
+  // Approved files are being applied: the list still marks the skill until it reads it again.
+  const offersFiles = item.reactivatable === true && state.kind !== "applying";
+  const approveFiles = useApproveFilesButton(offersFiles, switchButton, panel);
   // A failure the store kept from before the panel opened was read out when it happened (see SkillRow).
   const mountedWith = useRef(sw.failure);
-  if (!item.switchable && !offersFiles && !sw.reactivation) {
+  if (!item.switchable && !item.reactivatable && !sw.reactivation) {
     // A skill removed with its plugin has nothing to switch, pause or resume: the reason under the badge says why.
     return item.removedWithPlugin ? null : <p className="text-sm text-fg-secondary">{CANT_SWITCH_NOTE}</p>;
   }
   const busy = sw.pending || sw.waiting;
   const announceFailure = announce && sw.failure !== mountedWith.current;
   return (
-    <div ref={region} className="space-y-2">
+    <div className="space-y-2">
       {item.switchable ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm font-medium text-fg">Turn it on or off</span>
@@ -166,7 +172,7 @@ export function SkillPanelSwitch({
       <div id={noteId} role={announce ? "status" : undefined} className="space-y-1 text-xs text-fg-secondary">
         {/* The notes say what On and Paused do, so only a skill the AI can use here takes one; the reason line under
             the badge already says why any other skill can't be used. */}
-        {state.kind === "waiting" ? (
+        {state.kind === "waiting" || state.kind === "applying" ? (
           <p className="font-medium text-fg">{state.reason}</p>
         ) : state.kind === "on" ? (
           <p>{ON_NOTE}</p>
@@ -182,7 +188,13 @@ export function SkillPanelSwitch({
       </div>
       {offersFiles ? (
         // Busy rather than disabled while its change is under way, so a keyboard operator keeps their place.
-        <Button ref={approveFiles.ref} size="sm" loading={busy} onClick={sw.reactivate} aria-describedby={noteId}>
+        <Button
+          ref={approveFiles.ref}
+          size="sm"
+          loading={busy}
+          onClick={sw.reactivate}
+          aria-describedby={`${reasonId} ${noteId}`}
+        >
           Approve changed files
         </Button>
       ) : null}

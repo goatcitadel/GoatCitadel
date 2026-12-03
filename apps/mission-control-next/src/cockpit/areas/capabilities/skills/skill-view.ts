@@ -44,7 +44,16 @@ export interface SkillStateLink {
  * Which row of `presentSkillState`'s order a skill matched. Only `on` and `paused` mean the AI can use the skill here,
  * so only they take the panel's note about what the state does.
  */
-export type SkillStateKind = "waiting" | "removed" | "changed" | "off" | "left_out" | "not_usable" | "paused" | "on";
+export type SkillStateKind =
+  | "waiting"
+  | "applying"
+  | "removed"
+  | "changed"
+  | "off"
+  | "left_out"
+  | "not_usable"
+  | "paused"
+  | "on";
 
 /**
  * The state word of a skill, the tone it reads in, and the line that says why, with the link that goes with it, and the
@@ -94,8 +103,19 @@ const CHANGED_FILES: SkillStatePresentation = {
 };
 
 /**
- * What one skill reads as, the first match winning: a change waiting on your approval, removed with its plugin, files
- * that changed since you approved them, off, left out of this workspace
+ * Approved changed files, between the approval and the list that shows the skill usable again. The list still marks
+ * the skill `reactivatable` until it reads it again, so this comes before Changed: the files were just approved.
+ */
+const APPLYING_FILES: SkillStatePresentation = {
+  label: "Applying",
+  tone: "running",
+  reason: "Approved. The AI can use it once the new version is applied.",
+  kind: "applying",
+};
+
+/**
+ * What one skill reads as, the first match winning: a change waiting on your approval, approved changed files being
+ * applied, removed with its plugin, files that changed since you approved them, off, left out of this workspace
  * by its skill choices, not usable (said by its review state), paused, and on. A paused skill is usable when it is
  * approved or trusted, which is why the not-usable rows come before Paused. Changed files come before Off and Left out
  * because approving them is what the panel offers for the skill; the switch still shows whether it is off.
@@ -107,7 +127,7 @@ const CHANGED_FILES: SkillStatePresentation = {
  */
 export function presentSkillState(
   item: CapabilitySkillItem,
-  sw: Pick<SkillSwitch, "waiting">,
+  sw: Pick<SkillSwitch, "waiting"> & Partial<Pick<SkillSwitch, "pending" | "reactivation">>,
   uses = "",
 ): SkillStatePresentation {
   if (sw.waiting) {
@@ -118,6 +138,7 @@ export function presentSkillState(
       kind: "waiting",
     };
   }
+  if (sw.reactivation && sw.pending) return APPLYING_FILES;
   // GoatCitadel marks a skill removed with its plugin only once the AI can't use it, so this comes before the rest.
   if (item.removedWithPlugin) {
     return {
@@ -171,16 +192,22 @@ export function presentSkillChange(
 
 /** The Gateway's trust label for a skill whose files it couldn't read to check them, on this read only. */
 const FILES_UNREADABLE_TRUST_LABEL = "Files unreadable";
+/** The Gateway's trust label for a skill whose exact files wait for a review; a built-in's can't be approved. */
+const EXACT_BYTE_REVIEW_TRUST_LABEL = "Exact-byte review required";
 
 /**
- * The Gateway's own warning for a skill whose files it couldn't read, which says why the AI can't use it better than
- * the list can; otherwise nothing. Only that label's warning is plain enough for the panel: every other review warning
- * stays in Technical details.
+ * The Gateway's own warning for a skill the AI can't use, when it says why better than the list can: files it couldn't
+ * read, or a built-in skill whose files no longer match this release (only reinstalling or updating GoatCitadel brings
+ * it back); otherwise nothing. Every other review warning stays in Technical details.
  */
-export function unreadableFilesWarning(
+export function skillReviewWarning(
+  origin: SkillOrigin,
   detail: Pick<CapabilitySkillDetail, "trustLabel" | "reviewWarning"> | undefined,
 ): string | undefined {
-  const warning = detail?.trustLabel === FILES_UNREADABLE_TRUST_LABEL ? detail.reviewWarning?.trim() : undefined;
+  const plain =
+    detail?.trustLabel === FILES_UNREADABLE_TRUST_LABEL ||
+    (origin === "built_in" && detail?.trustLabel === EXACT_BYTE_REVIEW_TRUST_LABEL);
+  const warning = plain ? detail?.reviewWarning?.trim() : undefined;
   return warning || undefined;
 }
 

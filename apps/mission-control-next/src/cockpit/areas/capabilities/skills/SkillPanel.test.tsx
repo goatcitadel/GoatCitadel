@@ -760,6 +760,9 @@ describe("Skill panel changed files", () => {
     "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
   const UNREADABLE =
     "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+  const BUILT_IN_CHANGED =
+    "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
+  const APPLYING_LINE = "Approved. The AI can use it once the new version is applied.";
   /** A workspace skill whose files changed after it was approved, as the Gateway lists it. */
   const FIELD_NOTES = skill({
     skillId: "field-notes",
@@ -822,6 +825,17 @@ describe("Skill panel changed files", () => {
 
   const badge = () => body()!.querySelector("[data-tone]")?.textContent;
   const approveFiles = () => buttonIn(body(), "Approve changed files");
+  const theSwitch = () => body()?.querySelector('[role="switch"]');
+  /** What a control's `aria-describedby` reads out: the text of every element it names that is on the page. */
+  const description = (element: Element | undefined) =>
+    (element?.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+  const sourceLine = () =>
+    [...body()!.querySelectorAll("section")]
+      .find((entry) => entry.querySelector("h3")?.textContent === "Where it came from")
+      ?.querySelector("p")?.textContent;
 
   async function openChanged(item: CapabilitySkillItem = FIELD_NOTES) {
     api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, item]));
@@ -841,6 +855,10 @@ describe("Skill panel changed files", () => {
     expect(panelText()).not.toContain("It hasn't been reviewed");
     expect(approveFiles()).toBeDefined();
     expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
+    // The button is described by the line that says why the files need approving.
+    expect(description(approveFiles())).toContain(CHANGED_LINE);
+    // It was reviewed once: where it came from says its files changed since, not that it was never reviewed.
+    expect(sourceLine()).toBe("From this workspace's skills folder · Changed since it was reviewed");
     // The row says it too; the files are approved in the panel.
     expect(rowOf("Field notes").textContent).toContain("Changed since you approved it");
     expect(buttonIn(rowOf("Field notes"), "Approve changed files")).toBeUndefined();
@@ -873,6 +891,51 @@ describe("Skill panel changed files", () => {
     expect(approveFiles()).toBeUndefined();
     expect(panelText()).not.toContain(CHANGED_LINE);
     expect(panelText()).not.toContain("Not changed");
+    expect(sourceLine()).toBe("From this workspace's skills folder · Reviewed");
+    // The decision handed focus back to Approve changed files, which went with it: focus ends on the switch.
+    await vi.waitFor(() => expect(document.activeElement).toBe(theSwitch()));
+  });
+
+  it("says the approved files are being applied until the list shows the skill usable, in the panel and the row", async () => {
+    stored = reactivationApproval();
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "waiting", approvalId: APPROVAL_ID });
+    await openChanged();
+    await press(approveFiles());
+    await vi.waitFor(() => expect(buttonIn(review(), "Approve once")).toBeDefined());
+
+    // Approved, and the list this tab holds still marks the skill: it never asks again for what was just approved.
+    await press(buttonIn(review(), "Approve once"));
+    await vi.waitFor(() => expect(badge()).toBe("Applying"));
+    expect(panelText()).toContain(APPLYING_LINE);
+    expect(panelText()).not.toContain(CHANGED_LINE);
+    expect(panelText()).not.toContain("Changed since you approved it");
+    expect(panelText()).not.toContain("Waiting for your approval");
+    expect(approveFiles()).toBeUndefined();
+    expect(buttonIn(body(), "Approve once")).toBeUndefined();
+    expect(rowOf("Field notes").textContent).toContain("Applying");
+    expect(rowOf("Field notes").textContent).toContain(APPLYING_LINE);
+    expect(rowOf("Field notes").textContent).not.toContain(CHANGED_LINE);
+    await vi.waitFor(() => expect(document.activeElement).toBe(theSwitch()));
+
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, APPROVED_NOTES]));
+    await vi.waitFor(() => expect(badge()).toBe("On"), { timeout: 4_000 });
+    expect(panelText()).not.toContain(APPLYING_LINE);
+    expect(rowOf("Field notes").textContent).not.toContain("Applying");
+  });
+
+  it("takes up the waiting approval in place after a duplicate refusal", async () => {
+    const duplicate = "Someone already asked for this exact change, and it is waiting for approval.";
+    stored = reactivationApproval();
+    api.reactivateCapabilitySkill.mockRejectedValueOnce(refusedReactivation(duplicate, "ALREADY_EXISTS", "duplicate"));
+    await openChanged();
+    // The list read after the refusal marks the approval someone already asked for.
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, { ...FIELD_NOTES, pendingApprovalId: APPROVAL_ID }]));
+
+    await press(approveFiles());
+    await vi.waitFor(() => expect(buttonIn(review(), "Approve once")).toBeDefined());
+    expect(review()?.textContent).toContain("Approve the changed files of Field notes so the AI can use it again.");
+    expect(badge()).toBe("Waiting for your approval");
+    expect(panelText()).not.toContain(duplicate);
   });
 
   it("applies at once when your setting approves it, reads the panel again, and keeps focus in the panel", async () => {
@@ -882,7 +945,11 @@ describe("Skill panel changed files", () => {
     api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, APPROVED_NOTES]));
 
     await press(approveFiles());
-    expect(approveFiles()?.getAttribute("aria-busy")).toBe("true");
+    // Approved at once: until the list shows it, the panel says the files are being applied and asks nothing more.
+    expect(badge()).toBe("Applying");
+    expect(panelText()).toContain(APPLYING_LINE);
+    expect(panelText()).not.toContain(CHANGED_LINE);
+    expect(approveFiles()).toBeUndefined();
     expect(buttonIn(body(), "Approve once")).toBeUndefined();
     await vi.waitFor(() => expect(badge()).toBe("On"), { timeout: 4_000 });
     expect(approveFiles()).toBeUndefined();
@@ -891,6 +958,24 @@ describe("Skill panel changed files", () => {
     expect(approvals.fetchApproval).not.toHaveBeenCalled();
     // The button went with the change it asked for, so focus moves to the skill's switch, not to the page.
     await vi.waitFor(() => expect(document.activeElement).toBe(body()?.querySelector('[role="switch"]')));
+  });
+
+  it("keeps focus in the panel when a skill it can't switch has its files approved", async () => {
+    const notes = { ...FIELD_NOTES, switchable: false };
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "approved", approvalId: APPROVAL_ID });
+    await openChanged(notes);
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, { ...APPROVED_NOTES, switchable: false }]));
+
+    await press(approveFiles());
+    expect(badge()).toBe("Applying");
+    expect(approveFiles()).toBeUndefined();
+    // No switch to take focus: the panel keeps it, rather than the page.
+    await vi.waitFor(() => expect(body()?.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.tagName).not.toBe("H1");
+
+    await vi.waitFor(() => expect(badge()).toBe("On"), { timeout: 4_000 });
+    expect(body()?.contains(document.activeElement)).toBe(true);
   });
 
   it("says a declined approval was declined and offers to ask again", async () => {
@@ -956,7 +1041,19 @@ describe("Skill panel changed files", () => {
     expect(approveFiles()).toBeUndefined();
   });
 
-  it("offers nothing to approve for a built-in skill whose files changed", async () => {
+  it("says a built-in skill whose files changed needs GoatCitadel reinstalled or updated, and offers nothing", async () => {
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      detailOf(
+        skillId,
+        skillId === "research"
+          ? {
+              trustLabel: "Exact-byte review required",
+              reviewWarning: BUILT_IN_CHANGED,
+              provenance: { source: "bundled" },
+            }
+          : {},
+      ),
+    );
     await openChanged(
       skill({
         skillId: "research",
@@ -967,6 +1064,10 @@ describe("Skill panel changed files", () => {
       }),
     );
     expect(badge()).toBe("Not usable yet");
+    // Said on the panel itself, with Technical details off as they are by default.
+    await vi.waitFor(() => expect(panelText()).toContain(BUILT_IN_CHANGED));
+    expect(body()!.querySelector("details")).toBeNull();
+    expect(panelText()).not.toContain("It hasn't been reviewed");
     expect(approveFiles()).toBeUndefined();
   });
 });

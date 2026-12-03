@@ -14,7 +14,8 @@ export interface SkillReview {
  *
  * `review` is set for a change that may approve the skill's changed files. Approving them (`kind: "reactivation"`)
  * switches nothing, so only the list's `callable` or review state moving away from `review` ends it, never the state.
- * A wait picked up for a skill whose files changed may be either kind, so either one moving ends it.
+ * A wait picked up for a skill whose files changed is taken as approving them until its approval says it switches the
+ * skill; it then keeps `review` without `kind`, so either one moving ends it.
  */
 export interface SkillChange {
   readonly target?: CapabilitySkillState;

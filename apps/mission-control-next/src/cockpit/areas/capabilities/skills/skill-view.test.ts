@@ -12,8 +12,8 @@ import {
   presentSkillUses,
   skillCategoryOptions,
   skillOriginOptions,
+  skillReviewWarning,
   skillSearchSuggestion,
-  unreadableFilesWarning,
 } from "./skill-view";
 
 function skill(overrides: Partial<CapabilitySkillItem> = {}): CapabilitySkillItem {
@@ -40,12 +40,13 @@ const USES = "Used 3 times in the last year";
 const CHANGED: Partial<CapabilitySkillItem> = { callable: false, lifecycleState: "candidate", reactivatable: true };
 const CHANGED_REASON =
   "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
+const APPLYING_REASON = "Approved. The AI can use it once the new version is applied.";
 
 describe("presentSkillState", () => {
   const CASES: ReadonlyArray<{
     name: string;
     item?: Partial<CapabilitySkillItem>;
-    wait?: { waiting: boolean; waitingApprovalId?: string };
+    wait?: { waiting: boolean; waitingApprovalId?: string; pending?: boolean; reactivation?: boolean };
     label: string;
     tone: string;
     reason: string;
@@ -86,6 +87,45 @@ describe("presentSkillState", () => {
       tone: "waiting",
       reason: "The change applies once you approve it.",
       kind: "waiting",
+    },
+    {
+      // The list still marks the skill until it reads it again; the files were just approved, so it says so.
+      name: "approved changed files being applied",
+      item: CHANGED,
+      wait: { waiting: false, pending: true, reactivation: true },
+      label: "Applying",
+      tone: "running",
+      reason: APPLYING_REASON,
+      kind: "applying",
+    },
+    {
+      name: "approved changed files being applied, though the skill is off",
+      item: { ...CHANGED, state: "off" },
+      wait: { waiting: false, pending: true, reactivation: true },
+      label: "Applying",
+      tone: "running",
+      reason: APPLYING_REASON,
+      kind: "applying",
+    },
+    {
+      // A switch change being applied keeps the list's own words until the list shows it.
+      name: "changed files while a switch change is applied",
+      item: CHANGED,
+      wait: { waiting: false, pending: true, reactivation: false },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
+    },
+    {
+      // The checks ran out or the approval was declined: the files still wait, and the panel offers them again.
+      name: "changed files after approving them failed",
+      item: CHANGED,
+      wait: { waiting: false, pending: false, reactivation: true },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
     },
     {
       name: "a skill whose files changed since you approved it",
@@ -273,28 +313,39 @@ describe("presentSkillChange", () => {
   });
 });
 
-describe("unreadableFilesWarning", () => {
+describe("skillReviewWarning", () => {
   const UNREADABLE =
     "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+  const BUILT_IN_CHANGED =
+    "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
+  const EXACT_BYTE = "Exact-byte review required";
 
   it("gives the Gateway's own warning for a skill whose files couldn't be read", () => {
-    expect(unreadableFilesWarning({ trustLabel: "Files unreadable", reviewWarning: UNREADABLE })).toBe(UNREADABLE);
+    for (const origin of ["built_in", "workspace", "imported"] as const) {
+      expect(skillReviewWarning(origin, { trustLabel: "Files unreadable", reviewWarning: UNREADABLE })).toBe(
+        UNREADABLE,
+      );
+    }
+  });
+
+  it("gives the Gateway's own warning for a built-in skill whose files no longer match this release", () => {
+    // Only reinstalling or updating GoatCitadel brings it back, so the panel says so rather than "not reviewed".
+    expect(skillReviewWarning("built_in", { trustLabel: EXACT_BYTE, reviewWarning: BUILT_IN_CHANGED })).toBe(
+      BUILT_IN_CHANGED,
+    );
   });
 
   it("gives nothing for any other skill, or before the details are read", () => {
-    expect(unreadableFilesWarning(undefined)).toBeUndefined();
-    expect(unreadableFilesWarning({ trustLabel: "Files unreadable" })).toBeUndefined();
-    expect(unreadableFilesWarning({ trustLabel: "Files unreadable", reviewWarning: "  " })).toBeUndefined();
-    // A built-in skill whose files changed keeps its warning in Technical details: its review label is the raw one.
+    expect(skillReviewWarning("built_in", undefined)).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: "Files unreadable" })).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: "Files unreadable", reviewWarning: "  " })).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: EXACT_BYTE })).toBeUndefined();
+    // A workspace or managed skill's changed files are offered for approval instead; their line says so.
+    expect(skillReviewWarning("workspace", { trustLabel: EXACT_BYTE, reviewWarning: "Its files changed." })).toBe(
+      undefined,
+    );
     expect(
-      unreadableFilesWarning({
-        trustLabel: "Exact-byte review required",
-        reviewWarning:
-          "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.",
-      }),
-    ).toBeUndefined();
-    expect(
-      unreadableFilesWarning({ trustLabel: "operator_reviewed", reviewWarning: "Reads the files you name." }),
+      skillReviewWarning("imported", { trustLabel: "operator_reviewed", reviewWarning: "Reads the files you name." }),
     ).toBe(undefined);
   });
 });
