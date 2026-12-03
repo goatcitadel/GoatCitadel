@@ -3,20 +3,22 @@ using System.Text.Json;
 
 namespace GoatCitadel.MissionControl.Windows.Services;
 
+internal sealed record VerifiedStableRelease(JsonElement Manifest, DesktopUpdateEvidence Evidence);
+
 /// <summary>Reuses the packaged runtime's pinned Sigstore verifier without starting the Gateway.</summary>
 public sealed class DesktopStableReleaseVerifier(string installRoot, DesktopUpdateHttp http)
 {
-    public async Task<JsonElement?> ReadVerifiedManifestAsync(JsonElement release, CancellationToken token)
+    internal async Task<VerifiedStableRelease?> ReadVerifiedReleaseAsync(JsonElement release, CancellationToken token)
     {
         var tag = release.GetProperty("tag_name").GetString()!;
         var assets = release.GetProperty("assets").EnumerateArray().ToArray();
-        var certificate = FindAsset(assets, tag, "release-certificate.json");
-        var proof = FindAsset(assets, tag, "release-certificate.sigstore.json");
+        var certificate = FindAsset(assets, tag, DesktopUpdateEvidence.CertificateName);
+        var proof = FindAsset(assets, tag, DesktopUpdateEvidence.ProofName);
         var node = Path.Join(installRoot, "app", "runtime", "node", "node.exe");
         var script = Path.Join(installRoot, "app", "runtime", "verify-stable-update.mjs");
         if (certificate is null || proof is null || !File.Exists(node) || !File.Exists(script)) return null;
-        var certificateText = await http.ReadTextAsync(certificate, 2 * 1024 * 1024, token);
-        var proofText = await http.ReadTextAsync(proof, 2 * 1024 * 1024, token);
+        var certificateText = await http.ReadTextAsync(certificate, DesktopUpdateEvidence.MaxFileBytes, token);
+        var proofText = await http.ReadTextAsync(proof, DesktopUpdateEvidence.MaxFileBytes, token);
         var start = new ProcessStartInfo(node)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
@@ -38,7 +40,7 @@ public sealed class DesktopStableReleaseVerifier(string installRoot, DesktopUpda
             _ = await stderr;
             if (process.ExitCode != 0 || output.Length > 65536) throw new IOException("Stable release evidence could not be verified.");
             using var parsed = JsonDocument.Parse(output);
-            return parsed.RootElement.Clone();
+            return new(parsed.RootElement.Clone(), new DesktopUpdateEvidence(certificateText, proofText));
         }
         finally
         {
