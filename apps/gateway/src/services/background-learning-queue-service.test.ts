@@ -424,3 +424,96 @@ it("files an already settled proposal when the last model call consumed the rema
   expect(await f.service().process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
   expect(f.propose).toHaveBeenCalledTimes(1);
 });
+
+let usageRows = 0;
+/** A canonical local-model attempt row: zero-cost providers record cost 0. */
+function recordLocalUsage(
+  storage: Storage,
+  operationId: string,
+  row: { outcome: "succeeded" | "failed_after_usage" | "cancelled"; inputTokens?: number; outputTokens?: number },
+): void {
+  usageRows += 1;
+  storage.db
+    .prepare(
+      `INSERT INTO model_usage_events (event_id,idempotency_key,source,call_kind,operation_id,dispatch_generation,dispatch_owner_id,dispatch_lease_expires_at,started_at,transport_status,terminal_outcome,input_tokens,output_tokens,cost_usd) VALUES (?,?,'manual_test','utility',?,'generation','owner',?,?,'accepted',?,?,?,0)`,
+    )
+    .run(
+      `learning-usage-${usageRows}`,
+      `learning-usage-key-${usageRows}`,
+      operationId,
+      new Date(Date.now() + 600_000).toISOString(),
+      new Date(Date.now() + usageRows).toISOString(),
+      row.outcome,
+      row.inputTokens ?? null,
+      row.outputTokens ?? null,
+    );
+}
+
+it("retries a learning model call that failed without usage instead of parking it for reconciliation", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true }),
+    job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  const attempts = [
+    { usage: { outcome: "failed_after_usage" as const }, facts: [] },
+    {
+      usage: { outcome: "succeeded" as const, inputTokens: 90, outputTokens: 20 },
+      facts: [{ kind: "preference" as const, content: "Prefer concise replies", confidence: 0.9 }],
+    },
+  ];
+  f.extract.mockImplementation(async () => {
+    const attempt = attempts.shift()!;
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    recordLocalUsage(f.storage, operationId, attempt.usage);
+    return attempt.facts;
+  });
+  expect(await f.service().process(run)).toMatchObject({
+    disposition: "deferred",
+    reasonCode: "learning_model_failed",
+  });
+  const retrying = f.storage.backgroundLearningJobs.get(job.jobId)!;
+  expect(retrying).toMatchObject({ status: "running", dispatchGeneration: 1 });
+  expect(retrying.operation).toBeUndefined();
+  expect(await f.service().isReadyToClaim(run)).toBe(true);
+  expect(await f.service().process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
+  expect(f.extract).toHaveBeenCalledTimes(2);
+  expect(f.propose).toHaveBeenCalledTimes(1);
+});
+
+it("releases a job parked for reconciliation once its usage proves the call used nothing", async () => {
+  const f = fixture();
+  delete f.deps.readSettlement;
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: f.storage.backgroundLearningJobs.get(queued.jobId)!.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  const claim = { runId: run.runId, leaseOwnerId: run.leaseOwnerId! };
+  let job = f.storage.backgroundLearningJobs.freeze(queued.jobId, claim);
+  job = f.storage.backgroundLearningJobs.beginDispatch(
+    job.jobId,
+    claim,
+    { operationId: "preempted-call", stage: "memory", from: 0, through: 1 },
+    job.revision,
+  )!;
+  recordLocalUsage(f.storage, "preempted-call", { outcome: "cancelled" });
+  // How a failed call was parked before usage settlement could prove "failed".
+  job = f.storage.backgroundLearningJobs.settleDispatch(job.jobId, claim, job.revision, "unknown", { facts: [] });
+  expect(job.status).toBe("awaiting_reconciliation");
+  expect(await f.service().isReadyToClaim(run)).toBe(true);
+  f.extract.mockImplementation(async () => {
+    const operationId = f.storage.backgroundLearningJobs.get(job.jobId)!.operation!.operationId;
+    recordLocalUsage(f.storage, operationId, { outcome: "succeeded", inputTokens: 90, outputTokens: 20 });
+    return [{ kind: "preference" as const, content: "Prefer concise replies", confidence: 0.9 }];
+  });
+  const result = await f.service().process(run);
+  expect(result).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
+  expect(result.reasonCode).not.toBe("usage_reconciliation_required");
+  expect(f.extract).toHaveBeenCalledTimes(1);
+});
