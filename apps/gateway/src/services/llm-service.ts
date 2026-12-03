@@ -135,11 +135,10 @@ const log = logger.child("llm-service");
 const MAX_PROVIDER_ERROR_BODY_BYTES = 64 * 1024;
 const PROVIDER_ERROR_BODY_TIMEOUT_MS = 5000;
 const MAX_PROVIDER_SSE_BYTES = 16 * 1024 * 1024;
-const MAX_PROVIDER_SSE_EVENTS = 2048;
-// Responses Lite can emit thousands of bounded reasoning/control deltas before
-// the first visible output chunk. Keep arbitrary provider streams on the tighter
-// default while retaining byte, event, and request-time bounds for this route.
-const MAX_OPENAI_CODEX_RESPONSES_LITE_SSE_EVENTS = 64 * 1024;
+// OpenAI-compatible and local servers send about one token per SSE event, and
+// Responses Lite emits thousands of reasoning/control deltas before visible
+// output. The byte cap above is the real memory bound.
+const MAX_PROVIDER_SSE_EVENTS = 64 * 1024;
 // The ChatGPT Codex catalog requires a semantic client version to select compatible models.
 const OPENAI_CODEX_CATALOG_CLIENT_VERSION = "1.0.0";
 
@@ -2038,7 +2037,7 @@ export class LlmService {
           model,
           timeoutMs,
           usesOpenAICodexResponsesLite(resolved.provider, coordinatorModel)
-            ? MAX_OPENAI_CODEX_RESPONSES_LITE_SSE_EVENTS
+            ? MAX_PROVIDER_SSE_EVENTS
             : MAX_CODEX_IMAGE_SSE_EVENTS,
         );
         data.push(...adapted.data);
@@ -2739,7 +2738,7 @@ export class LlmService {
             rawCompletion = await collectOpenAiResponsesStreamCompletion(
               dispatched.response,
               model,
-              resolveProviderSseEventLimit(resolved.provider, model),
+              MAX_PROVIDER_SSE_EVENTS,
             );
           } catch (error) {
             const providerErrorText = readProviderOwnedOutputCapFailureText(error);
@@ -2941,7 +2940,7 @@ export class LlmService {
 
         for await (const event of streamJsonSseResponse(dispatched.response, {
           forceSse: shouldParseAsSse,
-          maxEvents: resolveProviderSseEventLimit(resolved.provider, model),
+          maxEvents: MAX_PROVIDER_SSE_EVENTS,
         })) {
           await accounting?.renewLease();
           const eventType = typeof event.type === "string" ? event.type : "";
@@ -2997,7 +2996,7 @@ export class LlmService {
             continue;
           }
 
-          if (eventType === "response.completed" && isRecord(event.response)) {
+          if ((eventType === "response.completed" || eventType === "response.incomplete") && isRecord(event.response)) {
             const adapted = adaptOpenAiResponsesResponse(event.response);
             const finalChunk = applyEstimatedCostToStreamChunkWithSource(
               {
@@ -5665,15 +5664,6 @@ function usesOpenAICodexResponsesLite(
   );
 }
 
-function resolveProviderSseEventLimit(
-  provider: Pick<LlmProviderConfig, "providerId" | "apiStyle">,
-  model: string,
-): number {
-  return usesOpenAICodexResponsesLite(provider, model)
-    ? MAX_OPENAI_CODEX_RESPONSES_LITE_SSE_EVENTS
-    : MAX_PROVIDER_SSE_EVENTS;
-}
-
 function applyOpenAICodexResponsesLiteHeader(
   headers: Record<string, string>,
   provider: Pick<LlmProviderConfig, "providerId" | "apiStyle">,
@@ -5701,7 +5691,7 @@ async function collectOpenAiResponsesStreamCompletion(
       streamedOutputItems.push(event.item);
       continue;
     }
-    if (eventType === "response.completed" && isRecord(event.response)) {
+    if ((eventType === "response.completed" || eventType === "response.incomplete") && isRecord(event.response)) {
       const providerOutput = Array.isArray(event.response.output) ? event.response.output.filter(isRecord) : [];
       const completion = adaptOpenAiResponsesResponse({
         ...event.response,
