@@ -160,10 +160,9 @@ import {
   verifySkillContentIntegritySync,
 } from "./skill-content-integrity.js";
 import {
-  BUILT_IN_FILES_CHANGED_WARNING,
   buildUnreadableSkillLifecycleProjection,
+  changedFilesWarning,
   EXACT_BYTE_REVIEW_TRUST_LABEL,
-  FILES_CHANGED_WARNING,
   mapSkillSource,
   type SkillSourceManifestRead,
 } from "./skill-source-lifecycle.js";
@@ -760,9 +759,9 @@ export class CapabilitySystemService {
       if (!integrityMatches) {
         projected.lifecycleState = "candidate";
         projected.trustLabel = EXACT_BYTE_REVIEW_TRUST_LABEL;
-        // Changed files and a legacy row with no exact-byte binding read the same: approve the files it has now. Only
-        // the release lock vouches for a built-in's files, so a built-in waits for GoatCitadel itself to change.
-        projected.reviewWarning = skill.source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING;
+        // Changed files and a legacy row with no exact-byte binding both wait: approve the files it has now. Only the
+        // release lock vouches for a built-in's files, so a built-in waits for GoatCitadel itself to change.
+        projected.reviewWarning = changedFilesWarning(skill.source, existing);
       } else {
         projected.lifecycleState = existing.lifecycleState;
         projected.trustLabel = existing.trustLabel;
@@ -6036,6 +6035,16 @@ function resolveReleaseBoundSkillRetrust(input: {
   return { lockEntry };
 }
 
+/** The bounded kind of a failed exact-byte capture: the error's name and its `code` when it has one (`EBUSY`). */
+function describeCaptureFailure(error: unknown): { errorName: string; errorCode?: string } {
+  const name = error instanceof Error ? error.name : typeof error;
+  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  return {
+    errorName: name.slice(0, 100),
+    ...(typeof code === "string" ? { errorCode: code.slice(0, 100) } : {}),
+  };
+}
+
 function readSkillSourceManifest(skill: LoadedSkill): SkillSourceManifestRead {
   if (skill.source !== "extra") {
     try {
@@ -6053,7 +6062,13 @@ function readSkillSourceManifest(skill: LoadedSkill): SkillSourceManifestRead {
         },
         integrityStatus: "verified",
       };
-    } catch {
+    } catch (error) {
+      // Why, for the Gateway's log: the skill and the kind of error only, because the message can name paths inside
+      // the skill's folder.
+      log.warn("A skill's files couldn't be read to check them.", {
+        skillId: skill.skillId,
+        ...describeCaptureFailure(error),
+      });
       return {
         provenance: { source: skill.source },
         integrityStatus: "unreadable",

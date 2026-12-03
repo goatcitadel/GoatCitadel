@@ -41,8 +41,11 @@ const stateBodySchema = z
   })
   .strict();
 
-// Only the skill: the Gateway hashes its files itself, and there is no field that chooses the skip.
-const reactivationBodySchema = z.object({ skillId: z.string().min(1).max(300) }).strict();
+// The skill and the tree of the files its details showed, which the Gateway checks against its own hash of them. There
+// is no field that chooses the skip.
+const reactivationBodySchema = z
+  .object({ skillId: z.string().min(1).max(300), expectedTreeSha256: z.string().regex(/^[a-f0-9]{64}$/u) })
+  .strict();
 
 // The same bounds the Skill Hub review applies, so a key it would refuse is refused here as a plain 400.
 const idempotencyKeySchema = z
@@ -223,9 +226,10 @@ export const capabilitySkillsRoutes: FastifyPluginAsync = async (fastify) => {
    * Asks to approve the files a changed workspace or managed skill (`reactivatable`) has now, so the AI can use it
    * again, install-wide. It always asks the skill state owner, which hashes the files and creates the skill's usual
    * approval; only the operator's own setting approves it at once, never on `remote_hardened`. It answers as the switch
-   * does: 202 with `approved` or `waiting`, 200 with `declined` for the expiry race. Any other skill is a 409
-   * (`STATE_CONFLICT`, `details.reason` `not_reactivatable`); files that changed again since the list read them are a
-   * 409 (`WRITE_CONFLICT`, `details.reason` `files_changed_again`); and someone else's identical request is the switch's
+   * does: 202 with `approved` or `waiting`, 200 with `declined` for the expiry race. A body without the tree the
+   * operator was shown (`expectedTreeSha256`) is a 400. Any other skill is a 409 (`STATE_CONFLICT`, `details.reason`
+   * `not_reactivatable`); files that are no longer that tree, on disk or in the latest read of them, are a 409
+   * (`WRITE_CONFLICT`, `details.reason` `files_changed_again`); and someone else's identical request is the switch's
    * `duplicate`. None names the skill.
    */
   fastify.post("/api/v1/capabilities/skills/reactivation", operatorSwitch, async (request, reply) => {

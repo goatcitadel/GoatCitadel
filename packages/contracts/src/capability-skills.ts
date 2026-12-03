@@ -144,7 +144,11 @@ export interface CapabilitySkillDetail {
   stateUpdatedAt?: string;
   /** The inspectable catalog's `skill:<id>` entry, for the policy and source inspectors. Absent when unreadable. */
   catalogEntry?: CapabilityCatalogEntry;
-  /** As on the list item: the operator can approve this skill's changed files. Absent otherwise. */
+  /**
+   * As on the list item: the operator can approve this skill's changed files. On the details it also means their
+   * `instructionBody` was read from the files `provenance.treeSha256` names, the ones an approval would bind. Absent
+   * otherwise, and absent when the files changed while the details were read: the next read shows the new ones.
+   */
   reactivatable?: true;
 }
 
@@ -198,11 +202,18 @@ export interface CapabilitySkillStateRequest {
  * Asks to approve the files a `reactivatable` skill has now. It answers a `CapabilitySkillActionOutcome` (never
  * `unchanged`): the approval binds the exact files read when it was asked for, and applying it reads them again. Any
  * skill that isn't `reactivatable` is refused with a `409` (`STATE_CONFLICT`, `details.reason` `not_reactivatable`).
- * Files that no longer match the list's read of them (they changed again since) are a `409` (`WRITE_CONFLICT`,
- * `details.reason` `files_changed_again`): the operator refreshes and reviews the files the skill has now.
+ * Unless the files on disk and the latest read of them both are the tree the requester was shown
+ * (`expectedTreeSha256`), the request is a `409` (`WRITE_CONFLICT`, `details.reason` `files_changed_again`): the
+ * operator refreshes and reviews the files the skill has now.
  */
 export interface CapabilitySkillReactivationRequest {
   skillId: string;
+  /**
+   * The tree of the files the requester was shown: the `provenance.treeSha256` of a `reactivatable`
+   * `CapabilitySkillDetail`, as lower-case SHA-256 hex. Required, so a request never approves files another read bound
+   * after the requester looked.
+   */
+  expectedTreeSha256: string;
 }
 
 /** What approving a changed skill's files does, in the approval's own words. */

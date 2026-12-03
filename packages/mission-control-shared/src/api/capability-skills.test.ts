@@ -73,12 +73,12 @@ it("sends the switch as a JSON POST and returns the Gateway's outcome", async ()
   expect(outcome).toEqual({ status: "waiting", approvalId: "ap-1" });
 });
 
-it("asks to approve a changed skill's files with only its id, and returns the Gateway's outcome", async () => {
+it("asks to approve a changed skill's files by its id and the tree it was shown, and returns the outcome", async () => {
   request.mockResolvedValueOnce({ status: "waiting", approvalId: "ap-2" } as never);
-  const outcome = await reactivateCapabilitySkill("workspace:meeting notes");
+  const outcome = await reactivateCapabilitySkill("workspace:meeting notes", "fe".repeat(32));
   expect(request).toHaveBeenCalledWith("/api/v1/capabilities/skills/reactivation", {
     method: "POST",
-    body: JSON.stringify({ skillId: "workspace:meeting notes" }),
+    body: JSON.stringify({ skillId: "workspace:meeting notes", expectedTreeSha256: "fe".repeat(32) }),
   });
   expect(outcome).toEqual({ status: "waiting", approvalId: "ap-2" });
 });

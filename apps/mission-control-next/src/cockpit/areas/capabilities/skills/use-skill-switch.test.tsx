@@ -933,8 +933,11 @@ describe("useSkillSwitch approving a skill's changed files", () => {
     client.setQueryData(KEY, server);
   }
 
+  /** The tree of the files Writer's panel showed. */
+  const SHOWN_TREE = "fe".repeat(32);
+
   async function reactivateWriter() {
-    await act(async () => sw("writer").reactivate());
+    await act(async () => sw("writer").reactivate(SHOWN_TREE));
     await settle();
   }
 
@@ -945,7 +948,8 @@ describe("useSkillSwitch approving a skill's changed files", () => {
     expect(sw("writer").reactivation).toBe(false);
 
     await reactivateWriter();
-    expect(skills.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("writer");
+    // It asks for the files the panel showed, by their tree.
+    expect(skills.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("writer", SHOWN_TREE);
     expect(skills.setCapabilitySkillState).not.toHaveBeenCalled();
     expect(sw("writer")).toMatchObject({
       checked: true,
@@ -1075,8 +1079,8 @@ describe("useSkillSwitch approving a skill's changed files", () => {
     await settle();
     skills.reactivateCapabilitySkill.mockReturnValueOnce(new Promise(() => {}));
     await act(async () => {
-      sw("writer").reactivate();
-      sw("writer").reactivate();
+      sw("writer").reactivate(SHOWN_TREE);
+      sw("writer").reactivate(SHOWN_TREE);
       sw("writer").setOn(false);
     });
     await settle();
