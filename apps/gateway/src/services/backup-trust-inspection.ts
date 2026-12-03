@@ -40,7 +40,8 @@ export interface PublishedBackupEntry {
  * backup is still fully re-verified every `BACKUP_TRUST_REVERIFY_MS`.
  */
 export class LatestBackupTrustReader {
-  private cache?: { key: string; value: LatestBackupTrustInspection; verifiedAtMs: number };
+  private cache?: { key: string; value: LatestBackupTrustInspection; verifiedAtMs: number; startedSeq: number };
+  private inspectionSeq = 0;
   private readonly inflight = new Map<string, Promise<LatestBackupTrustInspection>>();
 
   private readonly now: () => number;
@@ -69,10 +70,11 @@ export class LatestBackupTrustReader {
     let pending = this.inflight.get(key);
     if (!pending) {
       const verifiedAtMs = this.now();
+      const startedSeq = ++this.inspectionSeq;
       pending = this.verify(backupDir, latest)
         .then((value) => {
-          // A slower inspection of an older backup must not replace a newer entry.
-          if (verifiedAtMs >= (this.cache?.verifiedAtMs ?? -Infinity)) this.cache = { key, value, verifiedAtMs };
+          // Ordered by start, not clock time: a slower inspection of an older backup must not replace a newer entry.
+          if (startedSeq >= (this.cache?.startedSeq ?? 0)) this.cache = { key, value, verifiedAtMs, startedSeq };
           return value;
         })
         .finally(() => this.inflight.delete(key));

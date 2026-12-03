@@ -487,6 +487,8 @@ describe("BackupRetentionService", () => {
       clock.now -= 60_000;
       await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ cached: false });
       expect(copy).toHaveBeenCalledTimes(2);
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ cached: true });
+      expect(copy).toHaveBeenCalledTimes(2);
     });
 
     it("re-verifies an unchanged backup once the re-verification interval has passed", async () => {
