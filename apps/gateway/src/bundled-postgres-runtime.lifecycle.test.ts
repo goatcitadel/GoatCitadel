@@ -402,9 +402,10 @@ describe("bundled postgres runtime lifecycle", () => {
       buildConfig(rootDir, { binDir: "auto" }),
     );
 
-    expect(message.split("\n")[0]).toBe(
-      `GoatCitadel needs PostgreSQL 16 or newer. Found PostgreSQL 15 at ${bin15}, which is too old to use.`,
-    );
+    // The refusal also lists any real old install on the host, so assert only the synthetic one (PATH entries come first).
+    const firstLine = message.split("\n")[0] ?? "";
+    expect(firstLine.startsWith("GoatCitadel needs PostgreSQL 16 or newer. Found ")).toBe(true);
+    expect(firstLine).toContain(`PostgreSQL 15 at ${bin15}`);
     expect(message).toContain("Bundled Postgres native backend is required but unavailable.");
   });
 
