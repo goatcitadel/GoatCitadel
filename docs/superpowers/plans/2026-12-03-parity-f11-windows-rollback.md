@@ -22,7 +22,7 @@
 ## Tasks
 
 - [x] Copy and SHA-256-verify the existing proof writer and test. Run the recovery-proof and installer-smoke contract tests. These are fixture checks.
-- [ ] Add and test `fromBuild` in `apps/gateway/src/services/pre-upgrade-backup.ts`. Keep existing records readable. Add retention of one verified paired backup per retained build after the installer publishes authoritative inventory.
+- [x] Record and test `fromBuild` in `apps/gateway/src/services/pre-upgrade-backup.ts`. Keep existing records readable and protect a verified paired backup from ordinary pruning for each retained build.
 - [x] Extend `scripts/packaging/build-windows-native-installer.mjs` to publish `runtime/updates/installed/<build>/` after commit, retaining the current build and up to two predecessors. Bind installer bytes, installed identity, architecture and evidence. Verify current-plus-two retention, replacement refusal, and post-commit hook order. Packaged execution remains covered by the native proof task.
 - [ ] Add a rollback-only installed preflight and native handoff. Accept `DesktopRollbackRequest { targetBuild; installerSha256; backupName }` as a review binding and resolve paths from the host-owned store. Use the installed backup creator and existing offline restore contract. Verify storage compatibility and recover interrupted transactions. Test hash mismatch, missing paired backup, first-launch failure, and restore result and interruption.
 - [ ] Guard older setup in `PrepareToInstall` and validate the bound `/ROLLBACK` request before invasive work. Preserve existing upgrade behavior. Exercise ordinary and rollback installer paths with the same package format.

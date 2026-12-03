@@ -49,3 +49,24 @@ test("retention refuses to overwrite a setup for an existing build with differen
   await assert.rejects(retainWindowsInstaller({ installRoot, installer }), /does not match/);
   assert.equal(await readFile(path.join(store, build, "installer.exe"), "utf8"), "installer bytes 1");
 });
+
+test("detached evidence is retained in Setup's existing adjacent layout", async (t) => {
+  const { install, installRoot, store } = await fixture(t);
+  const sidecars = path.join(installRoot, "app", "release-evidence");
+  await mkdir(sidecars);
+  await writeFile(path.join(sidecars, "release-certificate.json"), "fixture certificate");
+  await writeFile(path.join(sidecars, "release-certificate.sigstore.json"), "fixture proof");
+  const build = await install(1);
+  const root = path.join(store, build);
+  assert.equal(
+    await readFile(path.join(root, "release-evidence", "release-certificate.json"), "utf8"),
+    "fixture certificate",
+  );
+  assert.equal(
+    await readFile(path.join(root, "release-evidence", "release-certificate.sigstore.json"), "utf8"),
+    "fixture proof",
+  );
+  const record = JSON.parse(await readFile(path.join(root, "evidence.json"), "utf8"));
+  assert.match(record.detachedEvidence["release-certificate.json"], /^[a-f0-9]{64}$/);
+  assert.match(record.detachedEvidence["release-certificate.sigstore.json"], /^[a-f0-9]{64}$/);
+});

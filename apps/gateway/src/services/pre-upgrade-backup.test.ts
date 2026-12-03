@@ -182,6 +182,33 @@ describe("backupBeforeUpgrade", () => {
     expect(record.backups[0]).not.toHaveProperty("fromBuild");
   });
 
+  it("keeps a verified backup associated with a retained Windows build past ordinary pruning", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const outgoingAppDir = await createStagedApp("1.0.0");
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: outgoingAppDir }));
+    const sourceBuild = `1.0.0-${SHA}`;
+    const retained = path.join(path.dirname(outgoingAppDir), "runtime", "updates", "installed", sourceBuild);
+    await fs.mkdir(retained, { recursive: true });
+    await fs.writeFile(path.join(retained, "evidence.json"), JSON.stringify({ schemaVersion: 1, build: sourceBuild }));
+
+    const firstUpgrade = await backupBeforeUpgrade(install.config, {
+      appDir: await createStagedApp("1.0.1"),
+      outgoingAppDir,
+    });
+    if (firstUpgrade.status !== "backed_up") throw new Error("Expected the paired backup");
+    await recordStartedBuild(install.config, firstUpgrade);
+    for (const version of ["1.0.2", "1.0.3", "1.0.4"]) {
+      const appDir = await createStagedApp(version);
+      await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir, outgoingAppDir }));
+    }
+
+    await expect(verifyBackupOffline({ filePath: firstUpgrade.backupPath })).resolves.toMatchObject({
+      verified: true,
+      contractVerified: true,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(PRE_UPGRADE_BACKUP_KEEP + 1);
+  });
+
   it("requires integrity and contract verification before recording a backup as reusable", async () => {
     const install = await createInstall();
     const originalCreate = BackupRetentionService.prototype.createBackup;
@@ -560,7 +587,6 @@ describe("backupBeforeUpgrade", () => {
         build: `1.0.1-${SHA}`,
         name: expect.any(String),
         createdAt: at(5).toISOString(),
-        fromBuild: `1.0.0-${SHA}`,
         dataGeneration: expect.any(String),
         superseded: true,
       },

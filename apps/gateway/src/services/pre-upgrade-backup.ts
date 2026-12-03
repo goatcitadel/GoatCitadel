@@ -27,6 +27,8 @@ const MARKER_FILE = STARTED_BUILD_MARKER_FILE;
 const RECORD_FILE = UPGRADE_BACKUP_RECORD_FILE;
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
 const BACKUP_FOLDER_SUFFIX = ".backup";
+const RETAINED_WINDOWS_BUILD_PATTERN = /^\d+\.\d+\.\d+(?:[-.][0-9a-z.-]+)?-[a-f0-9]{40}$/iu;
+const RETAINED_WINDOWS_BUILD_LIMIT = 3;
 const BUILD_NAME_PART_MAX = 32;
 
 /** A packaged build: its full identity, and a short form of it for backup folder names. */
@@ -133,7 +135,7 @@ export async function backupBeforeUpgrade(
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
   // The outgoing installer can be newer than the database after a failed start.
-  const fromBuild = !options.outgoingAppDir || outgoingBuild?.id === previousBuild ? previousBuild : undefined;
+  const fromBuild = options.outgoingAppDir && outgoingBuild?.id === previousBuild ? previousBuild : undefined;
   if (!outgoingStillInstalled && previousBuild === build) return { status: "same_build", build };
   // A SQLite install with no database yet has nothing to lose. A Postgres database has no file to
   // look for, and dumping a new, empty one is cheap.
@@ -170,7 +172,15 @@ export async function backupBeforeUpgrade(
     : await findReusableBackup(config, record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started, fromBuild);
+    const backupPath = await writeUpgradeBackup(
+      config,
+      record,
+      backupDir,
+      packaged,
+      { ...options, appDir },
+      started,
+      fromBuild,
+    );
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -209,13 +219,48 @@ async function writeUpgradeBackup(
   const firstRecoveryCopy = [...backups].reverse().find((entry) => backupMatchesDataGeneration(entry, started));
   const kept = backups.slice(0, PRE_UPGRADE_BACKUP_KEEP);
   if (firstRecoveryCopy && !kept.includes(firstRecoveryCopy)) kept[kept.length - 1] = firstRecoveryCopy;
-  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: kept });
+  for (const entry of await selectRetainedBuildBackups(backups, options.outgoingAppDir ?? options.appDir)) {
+    if (!kept.includes(entry)) kept.push(entry);
+  }
+  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), {
+    backups: backups.filter((entry) => kept.includes(entry)),
+  });
   for (const entry of backups.filter((entry) => !kept.includes(entry))) {
     // The new backup is safely written, so an old one that can't be removed (a file held open) must
     // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
     await fs.rm(backupFolderPath(backupDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
   }
   return backupPath;
+}
+
+async function selectRetainedBuildBackups(
+  backups: UpgradeBackupRecord["backups"],
+  installedAppDir: string | undefined,
+): Promise<UpgradeBackupRecord["backups"]> {
+  if (!installedAppDir || path.basename(installedAppDir) !== "app") return [];
+  const store = path.join(path.dirname(installedAppDir), "runtime", "updates", "installed");
+  const matching = new Map<string, UpgradeBackupRecord["backups"][number]>();
+  for (const entry of backups) {
+    const fromBuild = entry.fromBuild;
+    if (!fromBuild || entry.superseded || !RETAINED_WINDOWS_BUILD_PATTERN.test(fromBuild) || matching.has(fromBuild)) {
+      continue;
+    }
+    const evidence = path.join(store, fromBuild, "evidence.json");
+    try {
+      // This can pin a backup against pruning. It does not make the archive
+      // eligible for rollback, which requires a fresh owner verification.
+      const stat = await fs.lstat(evidence);
+      if (!stat.isFile() || stat.size > MAX_RELEASE_MANIFEST_BYTES) continue;
+      const retained = JSON.parse(await fs.readFile(evidence, "utf8"));
+      if (retained?.schemaVersion !== 1 || retained.build !== fromBuild) continue;
+      matching.set(fromBuild, entry);
+      if (matching.size === RETAINED_WINDOWS_BUILD_LIMIT) break;
+    } catch {
+      // Older installs and interrupted saves can have no usable retained evidence.
+      continue;
+    }
+  }
+  return [...matching.values()];
 }
 
 /**
