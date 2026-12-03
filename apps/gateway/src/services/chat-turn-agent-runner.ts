@@ -725,6 +725,12 @@ export interface ChatTurnAgentRunnerInput {
   policyTaskId?: string;
   fullWebAccess?: boolean;
   historyMessages: ChatCompletionRequest["messages"];
+  /**
+   * Stream-owned drain for operator steers queued while this turn runs. The owner records
+   * each steer as a steered user message and returns its `[Steer]` message for the next
+   * model call. Absent for remote-worker execution.
+   */
+  drainSteers?: () => Promise<Array<{ role: "user"; content: string }>>;
   /** Server-owned signal for recall evidence already included in the prepared prompt. */
   hasPreparedRecallEvidence?: boolean;
   outputMessageId?: string;
@@ -4601,6 +4607,8 @@ export class ChatTurnAgentRunner {
             }
           }
           throwIfChatTurnCancelled(input);
+          // Steers the operator sent since the previous model call, including while tools ran.
+          conversationMessages.push(...((await input.drainSteers?.()) ?? []));
           const optionalInput = await collectOptionalInput();
           if (optionalInput.prompt?.promptId !== visibleOptionalPromptId) {
             visibleOptionalPromptId = optionalInput.prompt?.promptId;
@@ -5179,6 +5187,17 @@ export class ChatTurnAgentRunner {
               loop + 1 < executionBudget.maxToolLoops &&
               turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs
             ) {
+              continue;
+            }
+            // A steer sent during the final provider request gets the same bounded
+            // boundary; without budget it is still recorded and the turn ends.
+            const finalAnswerSteers = (await input.drainSteers?.()) ?? [];
+            if (
+              finalAnswerSteers.length > 0 &&
+              loop + 1 < executionBudget.maxToolLoops &&
+              turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs
+            ) {
+              conversationMessages.push(...finalAnswerSteers);
               continue;
             }
             const requestedArtifactTool = intents.presentationArtifact

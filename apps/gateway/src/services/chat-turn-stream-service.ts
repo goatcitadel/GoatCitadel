@@ -246,15 +246,46 @@ const executeUnfencedChatTurnWrite: ChatTurnCanonicalWriteFence = async <T>(
 ): Promise<Awaited<T>> => await work();
 
 /**
- * Build the user-role chat messages that should be appended to the next LLM call so the
- * model sees the operator's mid-turn steers. Returns an empty array when no steers are
- * pending. Drains the steer queue as a side effect.
+ * Drain the operator's steers queued for this turn, record each one as a steered user
+ * message through the canonical write fence, and return the user-role messages to append
+ * to the next LLM call so the model sees them. Returns an empty array when no steers are
+ * pending.
  */
-export function drainSteerMessagesForLlm(
-  steerService: ChatTurnStreamHost["steerService"],
-  input: { sessionId: string; turnId: string },
-): Array<{ role: "user"; content: string }> {
-  const drained = steerService.drainPending({ sessionId: input.sessionId, turnId: input.turnId });
+async function drainAndIngestSteers(
+  host: ChatTurnSteerCollaborator & ChatTurnTranscriptIngress,
+  input: {
+    sessionId: string;
+    turnId: string;
+    route: PreparedAgentChatTurn["route"];
+    canonicalWriteFence: ChatTurnCanonicalWriteFence;
+  },
+): Promise<Array<{ role: "user"; content: string }>> {
+  const drained = host.steerService.drainPending({ sessionId: input.sessionId, turnId: input.turnId });
+  for (const steerItem of drained) {
+    let steerCommitted = false;
+    await host.ingestEvent(
+      randomUUID(),
+      {
+        eventId: randomUUID(),
+        route: input.route,
+        actor: { type: "user", id: "operator" },
+        message: {
+          role: "user",
+          content: steerItem.instruction,
+          steered: true,
+        },
+      },
+      {
+        onCommit: async () =>
+          await input.canonicalWriteFence(() => {
+            steerCommitted = true;
+          }),
+      },
+    );
+    if (!steerCommitted) {
+      throw new Error(`Chat turn ${input.turnId} steer ingest skipped its canonical write fence.`);
+    }
+  }
   return drained.map((item) => ({
     role: "user" as const,
     content: `[Steer] ${item.instruction}`,
@@ -710,46 +741,17 @@ export async function executePreparedModeOrchestration(
       createChatCompletion: async (request, attribution = {}) => {
         const completionIndex = orchestrationCompletionIndex;
         orchestrationCompletionIndex += 1;
-        const orchestrationDrainedSteers = host.steerService.drainPending({
+        const orchestrationSteerMessages = await drainAndIngestSteers(host, {
           sessionId: prepared.session.sessionId,
           turnId: prepared.turnId,
+          route: prepared.route,
+          canonicalWriteFence,
         });
-        for (const steerItem of orchestrationDrainedSteers) {
-          let steerCommitted = false;
-          await host.ingestEvent(
-            randomUUID(),
-            {
-              eventId: randomUUID(),
-              route: prepared.route,
-              actor: { type: "user", id: "operator" },
-              message: {
-                role: "user",
-                content: steerItem.instruction,
-                steered: true,
-              },
-            },
-            {
-              onCommit: async () =>
-                await canonicalWriteFence(() => {
-                  steerCommitted = true;
-                }),
-            },
-          );
-          if (!steerCommitted) {
-            throw new Error(`Chat turn ${prepared.turnId} steer ingest skipped its canonical write fence.`);
-          }
-        }
         const composed =
-          orchestrationDrainedSteers.length > 0
+          orchestrationSteerMessages.length > 0
             ? {
                 ...request,
-                messages: [
-                  ...request.messages,
-                  ...orchestrationDrainedSteers.map((item) => ({
-                    role: "user" as const,
-                    content: `[Steer] ${item.instruction}`,
-                  })),
-                ],
+                messages: [...request.messages, ...orchestrationSteerMessages],
               }
             : request;
         const logicalOperationId = attribution.operationId ?? `orchestration-call-${completionIndex}`;
@@ -2237,15 +2239,6 @@ export async function* streamPreparedAgentChatTurn(
     const streamReasoning = new ChatTurnReasoningRecorder();
     const readTurnTrace = () => host.storage.chatTurnTraces.get(turnId);
     const readSavedReasoning = async () => (await readTurnTrace()).reasoning;
-    const drainedSteers = options?.remoteWorkerExecution
-      ? []
-      : host.steerService.drainPending({ sessionId, turnId: prepared.turnId });
-    const steerHistoryMessages = drainedSteers.map((item) => ({
-      role: "user" as const,
-      content: `[Steer] ${item.instruction}`,
-    }));
-    const historyWithSteers =
-      drainedSteers.length > 0 ? [...prepared.history, ...steerHistoryMessages] : prepared.history;
     if (!options?.remoteWorkerExecution)
       await recordRuntimeDecision(
         host,
@@ -2281,31 +2274,12 @@ export async function* streamPreparedAgentChatTurn(
         },
         canonicalWriteFence,
       );
-    for (const steerItem of drainedSteers) {
-      let steerCommitted = false;
-      await host.ingestEvent(
-        randomUUID(),
-        {
-          eventId: randomUUID(),
-          route: prepared.route,
-          actor: { type: "user", id: "operator" },
-          message: {
-            role: "user",
-            content: steerItem.instruction,
-            steered: true,
-          },
-        },
-        {
-          onCommit: async () =>
-            await canonicalWriteFence(() => {
-              steerCommitted = true;
-            }),
-        },
-      );
-      if (!steerCommitted) {
-        throw new Error(`Chat turn ${turnId} steer ingest skipped its canonical write fence.`);
-      }
-    }
+    // The runner drains again before each later model call, so steers sent mid-turn reach the model.
+    const drainSteers = () =>
+      drainAndIngestSteers(host, { sessionId, turnId, route: prepared.route, canonicalWriteFence });
+    const steerHistoryMessages = options?.remoteWorkerExecution ? [] : await drainSteers();
+    const historyWithSteers =
+      steerHistoryMessages.length > 0 ? [...prepared.history, ...steerHistoryMessages] : prepared.history;
     const serverContextUsageAttribution = buildPreparedRoutedContextUsageAttribution(prepared);
     const directStream = options?.remoteWorkerExecution
       ? options.remoteWorkerExecution.stream({ signal: controller.signal, canonicalWriteFence })
@@ -2395,6 +2369,7 @@ export async function* streamPreparedAgentChatTurn(
                 policyTaskId: input.policyTaskId,
                 fullWebAccess: input.fullWebAccess,
                 historyMessages: historyWithSteers,
+                drainSteers,
                 hasPreparedRecallEvidence: prepared.hasPreparedRecallEvidence,
                 modelRouter: prepared.modelRouterDecision,
                 selectionSource: input.routeDecision?.selectionSource,
