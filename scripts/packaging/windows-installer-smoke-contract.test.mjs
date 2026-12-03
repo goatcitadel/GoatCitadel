@@ -193,7 +193,11 @@ test("desktop launch and cleanup are pinned to an isolated runtime before host s
   assert.ok(homeAssignment >= 0 && homeAssignment < hostLaunch);
   assert.ok(appAssignment >= 0 && appAssignment < hostLaunch);
   assert.ok(databaseClear >= 0 && databaseClear < hostLaunch);
-  assert.match(smokeScript, /if \(\$upgradeMode\) \{\s*\$env:GOATCITADEL_DATABASE_DRIVER = "sqlite"\s*\}/);
+  assert.match(smokeScript, /\$upgradeStorageBackend = "sqlite"/);
+  assert.match(
+    smokeScript,
+    /if \(\$upgradeMode\) \{\s*\$env:GOATCITADEL_DATABASE_DRIVER = if \(\$upgradeStorageBackend -ceq "bundled-postgres"\) \{ "postgres" \} else \{ "sqlite" \}/,
+  );
   assert.match(smokeScript, /Clean Windows install did not create its default SQLite database/);
   assert.match(smokeScript, /\$env:GOATCITADEL_DATABASE_DRIVER = \$previousDatabaseDriver/);
   assert.ok(webViewAssignment >= 0 && webViewAssignment < hostLaunch);

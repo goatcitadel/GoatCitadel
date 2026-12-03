@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { readOperatorSummary } from "../startup-errors.js";
 import { assertNoUnfinishedRestore, beginRestore, findPendingRestore } from "../unfinished-restore.js";
-import { verifyBackupOffline } from "./backup-retention-service.js";
+import { BackupRetentionService, verifyBackupOffline } from "./backup-retention-service.js";
 import * as postgresBackup from "./postgres-backup-connection.js";
+import * as nativePostgres from "../native-postgres-discovery.js";
 import {
   PRE_UPGRADE_BACKUP_KEEP,
   PreUpgradeBackupError,
@@ -55,8 +56,6 @@ async function createInstall(options: { withDatabase?: boolean; version?: string
   }
   const backupDir = await makeTempDir("gc-pre-upgrade-backups-");
   vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
-  // A developer's own opt-out must not switch the backup off for every test; one test sets it.
-  vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "");
   return { appDir, rootDir, backupDir, config: createConfig(rootDir) };
 }
 
@@ -107,6 +106,87 @@ describe("backupBeforeUpgrade", () => {
 
     expect(again).toMatchObject({ status: "same_build" });
     expect(await listBackups(install.backupDir)).toHaveLength(1);
+  });
+
+  it("takes a new installer backup when the old launchable build may have written since a previous attempt", async () => {
+    const install = await createInstall();
+    const stage = await makeTempDir("gc-pre-upgrade-stage-");
+    const appDir = path.join(stage, "app");
+    await fs.mkdir(appDir);
+    await fs.writeFile(path.join(appDir, "release-manifest.json"), JSON.stringify({ version: "1.0.1", sourceCommit: SHA }));
+    const options = { appDir, outgoingAppDir: install.appDir };
+    const first = await backupBeforeUpgrade(install.config, options);
+    const database = new DatabaseSync(install.config.dbPath);
+    try {
+      database.exec("INSERT INTO conversations VALUES ('added after setup stopped');");
+    } finally {
+      database.close();
+    }
+
+    const second = await backupBeforeUpgrade(install.config, options);
+
+    expect(first.status).toBe("backed_up");
+    if (second.status !== "backed_up") throw new Error("Expected a fresh installer backup");
+    const snapshot = new DatabaseSync(path.join(second.backupPath, "payload", "data", "index.db"), { readOnly: true });
+    try {
+      expect(snapshot.prepare("SELECT title FROM conversations ORDER BY rowid").all()).toEqual([
+        { title: "kept across upgrades" },
+        { title: "added after setup stopped" },
+      ]);
+    } finally {
+      snapshot.close();
+    }
+    await expect(backupBeforeUpgrade(install.config, { appDir })).resolves.toMatchObject({
+      status: "already_backed_up",
+      backupPath: second.backupPath,
+    });
+  });
+
+  it("requires integrity and contract verification before recording a backup as reusable", async () => {
+    const install = await createInstall();
+    const originalCreate = BackupRetentionService.prototype.createBackup;
+    const damaged = vi.spyOn(BackupRetentionService.prototype, "createBackup").mockImplementationOnce(async function (
+      this: BackupRetentionService,
+      input,
+    ) {
+      const archive = await originalCreate.call(this, input);
+      await fs.appendFile(path.join(archive.outputPath, "payload", "config", "assistant.config.json"), "damage");
+      return archive;
+    });
+    vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
+
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).rejects.toThrow(
+      "The backup did not verify",
+    );
+    expect(damaged).toHaveBeenCalledOnce();
+    const recordFile = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
+    expect(JSON.parse(await fs.readFile(recordFile, "utf8"))).toMatchObject({ backups: [], pending: expect.any(String) });
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).resolves.toMatchObject({
+      status: "backed_up",
+    });
+  });
+
+  it("backs up configured SQLite log paths and records a log directory observed empty", async () => {
+    const install = await createInstall();
+    const transcriptsDir = path.join(install.rootDir, "custom", "conversations");
+    await fs.mkdir(transcriptsDir, { recursive: true });
+    await fs.writeFile(path.join(transcriptsDir, "sentinel.jsonl"), "{}\n");
+    install.config.assistant.transcriptsDir = transcriptsDir;
+    install.config.assistant.auditDir = "custom/audit";
+
+    const outcome = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+
+    if (outcome.status !== "backed_up") throw new Error("Expected a verified SQLite upgrade backup");
+    await expect(verifyBackupOffline({ filePath: outcome.backupPath })).resolves.toMatchObject({
+      verified: true,
+      contractVerified: true,
+      manifest: {
+        contractCoverage: {
+          minimumSet: { transcriptPaths: ["custom/conversations/sentinel.jsonl"], auditPaths: [] },
+          emptySqliteLogDirectories: { audit: "custom/audit" },
+        },
+      },
+    });
   });
 
   it("keeps the first backup when a start fails before it is recorded and is retried", async () => {
@@ -708,7 +788,7 @@ describe("backupBeforeUpgrade", () => {
 
     await expect(attempt).rejects.toBeInstanceOf(ReleaseManifestError);
     await expect(attempt).rejects.toThrow(/could not read its release manifest/u);
-    await expect(attempt).rejects.toThrow(/GOATCITADEL_PRE_UPGRADE_BACKUP=off/u);
+    await expect(attempt).rejects.toThrow(/Reinstall GoatCitadel and try again/u);
     const error = await attempt.catch((caught: unknown) => caught);
     expect(readOperatorSummary(error)).toBe(
       "GoatCitadel's installed files look damaged, so it stopped before changing anything. Reinstall GoatCitadel, then start it again. Open Logs for details.",
@@ -731,15 +811,12 @@ describe("backupBeforeUpgrade", () => {
     expect(await listBackups(install.backupDir)).toEqual([]);
   });
 
-  it("can still be switched off when the release manifest cannot be read", async () => {
+  it("still refuses a damaged release manifest when the former opt-out is set", async () => {
     const install = await createInstall();
     await fs.writeFile(path.join(install.appDir, "release-manifest.json"), "not json\n");
     vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
 
-    expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toEqual({
-      status: "disabled",
-      build: "unknown",
-    });
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).rejects.toBeInstanceOf(ReleaseManifestError);
     expect(await listBackups(install.backupDir)).toEqual([]);
   });
 
@@ -764,27 +841,26 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
-  it("can be switched off", async () => {
+  it("writes a verified backup even when the former opt-out is set", async () => {
     const install = await createInstall();
     vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
 
     expect(await backupBeforeUpgrade(install.config, { appDir: install.appDir })).toMatchObject({
-      status: "disabled",
+      status: "backed_up",
     });
-    expect(await listBackups(install.backupDir)).toEqual([]);
+    expect(await listBackups(install.backupDir)).toHaveLength(1);
   });
 
-  it("honors the explicit opt-out without reading a damaged started-build marker", async () => {
+  it("still refuses a damaged started-build marker when the former opt-out is set", async () => {
     const install = await createInstall();
     const marker = path.join(install.rootDir, "data", "last-started-build.json");
     await fs.writeFile(marker, "{ damaged");
     vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
     const createBackup = vi.fn();
 
-    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, createBackup })).resolves.toEqual({
-      status: "disabled",
-      build: `1.0.0-${SHA}`,
-    });
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir, createBackup })).rejects.toThrow(
+      /started.build/i,
+    );
     expect(createBackup).not.toHaveBeenCalled();
     await expect(fs.readFile(marker, "utf8")).resolves.toBe("{ damaged");
   });
@@ -798,8 +874,7 @@ describe("backupBeforeUpgrade", () => {
     const attempt = backupBeforeUpgrade(install.config, { appDir: install.appDir });
 
     await expect(attempt).rejects.toBeInstanceOf(PreUpgradeBackupError);
-    await expect(attempt).rejects.toThrow(/could not back up your data before starting 1\.0\.0-0123456789ab/u);
-    await expect(attempt).rejects.toThrow(/GOATCITADEL_PRE_UPGRADE_BACKUP=off/u);
+    await expect(attempt).rejects.toThrow(/could not create and verify an upgrade backup for 1\.0\.0-0123456789ab/u);
     const error = await attempt.catch((caught: unknown) => caught);
     expect(readOperatorSummary(error)).toBe(
       "GoatCitadel could not back up your data before upgrading, so it stopped before changing anything. Free some disk space and press Retry. Open Logs for details.",
@@ -834,6 +909,8 @@ describe("backupBeforeUpgrade", () => {
     const dump = vi.spyOn(postgresBackup, "runNativePostgresDump").mockImplementation(async (_command, outputPath) => {
       await fs.writeFile(outputPath, dumpBytes);
     });
+    vi.spyOn(nativePostgres, "discoverNativePostgresTool").mockReturnValue("fixture-pg-restore");
+    const inspect = vi.spyOn(postgresBackup, "readPostgresDumpOffline").mockImplementation(() => undefined);
 
     const outcome = await backupBeforeUpgrade(config, { appDir: install.appDir });
 
@@ -844,6 +921,12 @@ describe("backupBeforeUpgrade", () => {
       expect.objectContaining({ uri: expect.stringContaining("/upgrade_fixture") }),
       expect.any(Object),
     );
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      filePath: expect.stringMatching(/[\\/]database[\\/]postgres\.dump$/u),
+      command: expect.stringMatching(/pg_restore|fixture-pg-restore/u),
+    }));
+    inspect.mockImplementationOnce(() => { throw new Error("truncated fixture"); });
+    await expect(backupBeforeUpgrade(config, { appDir: install.appDir })).rejects.toThrow("could not be verified");
     const dumpPath = path.join(outcome.backupPath, "payload", "database", "postgres.dump");
     await expect(fs.readFile(dumpPath)).resolves.toEqual(dumpBytes);
     if (process.platform !== "win32") expect((await fs.stat(dumpPath)).mode & 0o777).toBe(0o600);

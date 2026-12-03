@@ -78,6 +78,46 @@ test("packaged admin runs the shipped Gateway admin script against the installed
   }
 });
 
+test("installer backup preflight uses the staged launcher on a fresh Windows install", { skip: process.platform !== "win32" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel staged preflight "));
+  const stageRoot = path.join(root, ".goatcitadel-install-stage");
+  const stagedApp = path.join(stageRoot, "app");
+  const stagedLauncher = path.join(stagedApp, "bin", "goatcitadel.mjs");
+  const runtimeRoot = path.join(root, "runtime-root");
+  try {
+    writePackagedLayout(stageRoot);
+    fs.mkdirSync(path.dirname(stagedLauncher), { recursive: true });
+    fs.mkdirSync(path.join(stagedApp, "scripts"));
+    fs.copyFileSync(launcherPath, stagedLauncher);
+    fs.cpSync(path.join(repoRoot, "scripts", "lib"), path.join(stagedApp, "scripts", "lib"), { recursive: true });
+    fs.writeFileSync(path.join(stagedApp, "gateway", "dist", "admin-cli.js"), `
+      process.stdout.write(JSON.stringify({
+        args: process.argv.slice(2),
+        root: process.env.GOATCITADEL_ROOT_DIR,
+        app: process.env.GOATCITADEL_APP_DIR,
+        port: process.env.GATEWAY_PORT,
+      }));
+    `);
+    const env = {
+      ...process.env,
+      GOATCITADEL_HOME: "",
+      GOATCITADEL_APP_DIR: path.join(root, "app"),
+      GOATCITADEL_GATEWAY_URL: "http://127.0.0.1:12345",
+    };
+    const result = spawnSync(process.execPath, [stagedLauncher, "installer-backup-preflight", root], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      args: ["backup", "prepare-upgrade", "--outgoing-app-dir", path.join(root, "app")],
+      root: runtimeRoot,
+      app: stagedApp,
+      port: "8787",
+    });
+    assert.equal(fs.existsSync(runtimeRoot), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("packaged update refuses the source-bootstrap updater without deleting the payload", () => {
   const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-packaged-update-"));
   const appRoot = path.join(installRoot, "app");

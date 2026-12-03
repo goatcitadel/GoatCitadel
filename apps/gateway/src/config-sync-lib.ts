@@ -270,6 +270,27 @@ async function buildUnifiedFromSplitFiles(configDir: string): Promise<Record<str
   return buildUnifiedConfigPayload(assistant, toolPolicy, budgets, llm, cronJobs);
 }
 
+/** Projects the canonical sections without materializing or updating the split files. */
+export async function readUnifiedConfigMirrors(rootDir: string): Promise<Map<string, string>> {
+  const unifiedPath = path.join(rootDir, "config", UNIFIED_FILENAME);
+  const mirrors = new Map<string, string>();
+  let parsed: unknown;
+  try {
+    parsed = await readJson(unifiedPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return mirrors;
+    throw error;
+  }
+  if (!isRecord(parsed)) throw new Error("Unified config must be a JSON object.");
+  for (const target of SECTION_TARGETS) {
+    const section = readSection(parsed, target.aliases);
+    if (section !== undefined) {
+      mirrors.set(target.filename, serializeJson(normalizeSection(section, target.filename)));
+    }
+  }
+  return mirrors;
+}
+
 async function readJson(filePath: string): Promise<unknown> {
   const raw = await fs.readFile(filePath, "utf8");
   return parseJson(raw, filePath);

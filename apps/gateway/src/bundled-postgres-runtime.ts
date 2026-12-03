@@ -130,6 +130,7 @@ interface DockerPortBinding {
 
 export async function ensureBundledPostgresRuntime(
   config: GatewayRuntimeConfig,
+  { existingOnly = false }: { existingOnly?: boolean } = {},
 ): Promise<BundledPostgresRuntimeHandle | undefined> {
   if (!isBundledPostgresMode(config)) {
     return undefined;
@@ -149,7 +150,7 @@ export async function ensureBundledPostgresRuntime(
   setBootCheckpoint("bundled-pg:probe-returned");
   if (probe.matchesExpectedRoot) {
     assertReachableBundledDockerPostgresIsHardened(config, probe.dataDirectory);
-    await ensureDatabaseExists(config);
+    if (!existingOnly) await ensureDatabaseExists(config);
     return undefined;
   }
   if (probe.reachable) {
@@ -183,14 +184,14 @@ export async function ensureBundledPostgresRuntime(
   setBootCheckpoint(`bundled-pg:try-native-start (nativeConfigured=${nativeConfigured})`);
   let nativeRuntime: BundledPostgresRuntimeHandle | undefined;
   try {
-    nativeRuntime = await tryStartNativeBundledPostgres(config);
+    nativeRuntime = await tryStartNativeBundledPostgres(config, existingOnly);
     setBootCheckpoint(`bundled-pg:try-native-returned (got-runtime=${Boolean(nativeRuntime)})`);
     if (nativeRuntime) {
       return await finishOrStopLaunchedBundledPostgres(nativeRuntime, async () => {
         setBootCheckpoint("bundled-pg:waitForBundledPostgres");
         await waitForBundledPostgres(config);
         setBootCheckpoint("bundled-pg:ensureDatabaseExists");
-        await ensureDatabaseExists(config);
+        if (!existingOnly) await ensureDatabaseExists(config);
         setBootCheckpoint("bundled-pg:native-path-complete");
       });
     }
@@ -208,12 +209,12 @@ export async function ensureBundledPostgresRuntime(
     // the native backend, so fall through to Docker as a best-effort default.
   }
 
-  const dockerRuntime = await tryStartDockerBundledPostgres(config);
+  const dockerRuntime = await tryStartDockerBundledPostgres(config, existingOnly);
   if (dockerRuntime) {
     // A Docker container outlives this process, so a failed start must stop what it launched.
     return finishOrStopLaunchedBundledPostgres(dockerRuntime, async () => {
       await waitForBundledPostgres(config);
-      await ensureDatabaseExists(config);
+      if (!existingOnly) await ensureDatabaseExists(config);
     });
   }
 
@@ -556,10 +557,12 @@ function postmasterPidFileExists(dataDir: string): boolean {
 
 async function tryStartNativeBundledPostgres(
   config: GatewayRuntimeConfig,
+  existingOnly = false,
 ): Promise<BundledPostgresRuntimeHandle | undefined> {
   setBootCheckpoint("native-pg:resolveCommands");
   const dataDir = path.resolve(config.rootDir, config.assistant.database.bundledPostgres.dataDir);
   const initialized = bundledClusterIsInitialized(dataDir);
+  if (!initialized && existingOnly) throw new Error("The existing bundled PostgreSQL data directory is unavailable.");
 
   // An explicit binDir always wins. Auto-discovery only adopts a host install
   // for a data directory we have not initialised yet: an existing cluster may
@@ -729,6 +732,7 @@ function launchNativeBundledPostgres(
 
 async function tryStartDockerBundledPostgres(
   config: GatewayRuntimeConfig,
+  existingOnly = false,
 ): Promise<BundledPostgresRuntimeHandle | undefined> {
   if (!canUseDocker()) {
     return undefined;
@@ -736,7 +740,7 @@ async function tryStartDockerBundledPostgres(
 
   const containerName = buildBundledDockerContainerName(config.rootDir);
   const dataDir = path.resolve(config.rootDir, config.assistant.database.bundledPostgres.dataDir);
-  await fs.mkdir(dataDir, { recursive: true });
+  if (!existingOnly) await fs.mkdir(dataDir, { recursive: true });
 
   const state = inspectDockerContainerState(containerName);
   if (state === "running") {
@@ -760,6 +764,8 @@ async function tryStartDockerBundledPostgres(
       stop: () => stopDockerBundledPostgres(config, containerName),
     };
   }
+
+  if (existingOnly) throw new Error("The existing bundled PostgreSQL container is unavailable.");
 
   // SECURITY (codex finding #2): The bundled Postgres container previously
   // bound `--publish ${port}:5432`, which Docker maps to all host

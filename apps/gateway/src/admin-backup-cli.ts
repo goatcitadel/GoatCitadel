@@ -1,10 +1,12 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { repoHasConfigMarker } from "./config-files.js";
 import { probeGatewayAddress } from "./gateway-liveness-probe.js";
 import { acquireRestoreLock, type RestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
-import { checkRestoreCanBeRecorded, recordDataRestored } from "./services/pre-upgrade-backup.js";
+import { backupBeforeUpgrade, checkRestoreCanBeRecorded, recordDataRestored } from "./services/pre-upgrade-backup.js";
 import {
+  assertNoUnfinishedRestore,
   beginRestore,
   CLEAR_PENDING_RESTORE_COMMAND,
   describeSqliteRestoreRecovery,
@@ -16,6 +18,18 @@ import {
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
   const rootDir = resolveRootDir();
+  if (action === "prepare-upgrade") {
+    const [flag, outgoingAppDir] = args;
+    const stagedAppDir = process.env.GOATCITADEL_APP_DIR?.trim();
+    if (
+      args.length !== 2 || flag !== "--outgoing-app-dir" || !outgoingAppDir || !path.isAbsolute(outgoingAppDir)
+      || !stagedAppDir || !path.isAbsolute(stagedAppDir)
+    ) {
+      throw new Error("Upgrade backup requires absolute staged and outgoing app paths.");
+    }
+    await prepareUpgradeBackup(rootDir, stagedAppDir, outgoingAppDir);
+    return;
+  }
   if (action === "restore" && args.includes("--clear-pending")) {
     // `--file --clear-pending` once named an archive called --clear-pending; it must never clear.
     if (args.includes("--file")) {
@@ -62,6 +76,36 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
   }
 
   throw new Error("Unknown backup command");
+}
+
+async function prepareUpgradeBackup(rootDir: string, stagedAppDir: string, outgoingAppDir: string): Promise<void> {
+  const root = await fs.lstat(rootDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!root) {
+    process.stdout.write('{"status":"fresh_install"}\n');
+    return;
+  }
+  if (!root.isDirectory()) throw new Error("The installed runtime root is not a regular directory.");
+  await withRestoreLock(rootDir, async (lock) => {
+    await assertGatewayStopped("back up the installed data");
+    await assertNoUnfinishedRestore(rootDir);
+    const { loadGatewayConfig } = await import("./config.js");
+    const config = await loadGatewayConfig(rootDir, { readOnly: true });
+    const { ensureBundledPostgresRuntime } = await import("./bundled-postgres-runtime.js");
+    const bundledPostgres = await ensureBundledPostgresRuntime(config, { existingOnly: true });
+    let outcome;
+    try {
+      await lock.confirm();
+      outcome = await backupBeforeUpgrade(config, { appDir: stagedAppDir, outgoingAppDir });
+    } finally {
+      await bundledPostgres?.stop();
+    }
+    await assertGatewayStopped("back up the installed data");
+    await lock.confirm();
+    process.stdout.write(`${JSON.stringify(outcome)}\n`);
+  });
 }
 
 /**
@@ -263,17 +307,17 @@ async function clearPendingRestore(
  * A running Gateway holds the database open: on Windows the swap fails after other files were
  * already copied, and elsewhere it keeps writing to the replaced file.
  */
-async function assertGatewayStopped(): Promise<void> {
+async function assertGatewayStopped(operation = "restore"): Promise<void> {
   const probe = await probeGatewayAddress();
   if (probe.state === "answering") {
     throw new Error(
-      `GoatCitadel is still running at ${probe.origin}. Stop it first (goatcitadel stop, or quit the desktop app), then restore.`,
+      `GoatCitadel is still running at ${probe.origin}. Stop it first (goatcitadel stop, or quit the desktop app), then ${operation}.`,
     );
   }
   if (probe.state === "unconfirmed") {
     throw new Error(
       `Could not confirm that GoatCitadel is stopped at ${probe.origin}: ${probe.reason}. ` +
-        "Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then restore.",
+        `Stop it first (goatcitadel stop, or quit the desktop app), check that GATEWAY_HOST and GATEWAY_PORT name its address, then ${operation}.`,
     );
   }
 }

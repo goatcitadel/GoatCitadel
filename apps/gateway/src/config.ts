@@ -27,7 +27,7 @@ import { normalizeFirecrawlApiKeyEnvName } from "@goatcitadel/policy-engine";
 import { ZodError, type ZodType } from "zod";
 import { materializeConfigFilesFromExamples } from "./config-files.js";
 import { buildRuntimeWriteProtection, resolveOperatorWriteRoots } from "./config-operator-write-roots.js";
-import { syncUnifiedConfig } from "./config-sync-lib.js";
+import { readUnifiedConfigMirrors, syncUnifiedConfig } from "./config-sync-lib.js";
 import {
   configurationFeatureFlags,
   resolveGatewayFeatureFlags,
@@ -35,7 +35,7 @@ import {
 } from "./services/gateway/feature-flags.js";
 import { AUTO_NATIVE_BIN_DIR } from "./postgres-runtime-config.js";
 import { isVerboseLoggingEnabled } from "./runtime-ux.js";
-import { recoverLastGoodConfigGeneration } from "./services/config-generation-service.js";
+import { assertConfigGenerationSettled, recoverLastGoodConfigGeneration } from "./services/config-generation-service.js";
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 
 const configLog = logger.child("config");
@@ -551,26 +551,36 @@ function configMtimesEqual(a: Record<string, number>, b: Record<string, number>)
   return true;
 }
 
-export async function loadGatewayConfig(rootDir: string): Promise<GatewayRuntimeConfig> {
-  await recoverLastGoodConfigGeneration(rootDir);
-  const syncResult = await syncUnifiedConfig(rootDir, { createUnifiedIfMissing: true });
-  if (syncResult.createdUnified || syncResult.materializedExamples.length > 0 || syncResult.syncedSections.length > 0) {
-    const changes = [
-      ...syncResult.materializedExamples.map((name) => `materialized ${name} from example`),
-      syncResult.createdUnified ? "created config/goatcitadel.json" : undefined,
-      ...syncResult.syncedSections.map((name) => `synced ${name}`),
-    ].filter(Boolean);
-    const prefix = isVerboseLoggingEnabled() ? "[goatcitadel:config]" : "[goatcitadel]";
-    // Config sync is intentionally visible so first-run bootstrap is understandable.
-    // eslint-disable-next-line no-console
-    console.info(`${prefix} config sync: ${changes.join(", ")}`);
+export async function loadGatewayConfig(
+  rootDir: string,
+  { readOnly = false }: { readOnly?: boolean } = {},
+): Promise<GatewayRuntimeConfig> {
+  let mirrors: Map<string, string> | undefined;
+  if (readOnly) {
+    await assertConfigGenerationSettled(rootDir);
+    mirrors = await readUnifiedConfigMirrors(rootDir);
+  } else {
+    await recoverLastGoodConfigGeneration(rootDir);
+    const syncResult = await syncUnifiedConfig(rootDir, { createUnifiedIfMissing: true });
+    if (syncResult.createdUnified || syncResult.materializedExamples.length > 0 || syncResult.syncedSections.length > 0) {
+      const changes = [
+        ...syncResult.materializedExamples.map((name) => `materialized ${name} from example`),
+        syncResult.createdUnified ? "created config/goatcitadel.json" : undefined,
+        ...syncResult.syncedSections.map((name) => `synced ${name}`),
+      ].filter(Boolean);
+      const prefix = isVerboseLoggingEnabled() ? "[goatcitadel:config]" : "[goatcitadel]";
+      // Config sync is intentionally visible so first-run bootstrap is understandable.
+      // eslint-disable-next-line no-console
+      console.info(`${prefix} config sync: ${changes.join(", ")}`);
+    }
   }
 
   const configDir = path.join(rootDir, "config");
 
   const cacheKey = path.resolve(rootDir);
-  const currentMtimes = await readConfigMtimes(configDir, TRACKED_CONFIG_FILES);
+  const currentMtimes = readOnly ? undefined : await readConfigMtimes(configDir, TRACKED_CONFIG_FILES);
   if (
+    currentMtimes &&
     configMtimeCache &&
     configMtimeCache.key === cacheKey &&
     configMtimesEqual(configMtimeCache.entry.mtimes, currentMtimes)
@@ -580,10 +590,10 @@ export async function loadGatewayConfig(rootDir: string): Promise<GatewayRuntime
   }
 
   const [assistantRaw, toolPolicyRaw, budgetsRaw, llmRaw] = await Promise.all([
-    fs.readFile(path.join(configDir, "assistant.config.json"), "utf8"),
-    fs.readFile(path.join(configDir, "tool-policy.json"), "utf8"),
-    fs.readFile(path.join(configDir, "budgets.json"), "utf8"),
-    readFileWithDefault(path.join(configDir, "llm-providers.json"), defaultLlmConfig()),
+    mirrors?.get("assistant.config.json") ?? fs.readFile(path.join(configDir, "assistant.config.json"), "utf8"),
+    mirrors?.get("tool-policy.json") ?? fs.readFile(path.join(configDir, "tool-policy.json"), "utf8"),
+    mirrors?.get("budgets.json") ?? fs.readFile(path.join(configDir, "budgets.json"), "utf8"),
+    mirrors?.get("llm-providers.json") ?? readFileWithDefault(path.join(configDir, "llm-providers.json"), defaultLlmConfig()),
   ]);
 
   const assistantPath = path.join(configDir, "assistant.config.json");
@@ -635,11 +645,13 @@ export async function loadGatewayConfig(rootDir: string): Promise<GatewayRuntime
   // path (which can mutate split files on first run) are reflected in the
   // cache key. Without this, the next call could think files changed and
   // miss the cache forever.
-  const postLoadMtimes = await readConfigMtimes(configDir, TRACKED_CONFIG_FILES);
-  configMtimeCache = {
-    key: cacheKey,
-    entry: { mtimes: postLoadMtimes, value: result },
-  };
+  if (!readOnly) {
+    const postLoadMtimes = await readConfigMtimes(configDir, TRACKED_CONFIG_FILES);
+    configMtimeCache = {
+      key: cacheKey,
+      entry: { mtimes: postLoadMtimes, value: result },
+    };
+  }
 
   return result;
 }

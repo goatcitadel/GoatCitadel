@@ -215,7 +215,11 @@ Saved sign-ins stay in Windows Credential Manager. An interactive uninstall show
 
 ### Upgrade backups and restore on a packaged install
 
-The first time a newly installed build starts, it backs up your data before it updates the database. The backup is named `pre-upgrade-<version>-<commit>-<time>-<id>` and lands in your backup folder (`GOATCITADEL_BACKUP_DIR`, or `.GoatCitadel\backups` in your user folder). Each install keeps its own newest three, and never reuses or removes another install's upgrade backups in the same folder. If the backup cannot be written, or the installed release manifest is damaged, GoatCitadel stops without changing the database, so the previous version still opens it; reinstall to fix a damaged manifest. Once a newer version has updated the database, the older version may not open it again; to go back, restore that version's upgrade backup (below). Setting `GOATCITADEL_PRE_UPGRADE_BACKUP=off` skips the backup, and then there is no upgrade backup to restore.
+The Windows Unsigned Upgrades workflow builds unsigned x64 and ARM64 installers from the same pinned source commit. It upgrades disposable SQLite and bundled PostgreSQL profiles from both `preview-0.9.10-r2` and `preview-0.9.11`. Each result records the installer digests, the two backup refusals, the verified backup before first launch, and whether the new app can read the preserved data. The PostgreSQL cases use pinned x64 server tools and record that architecture separately from the runner and desktop app.
+
+Windows setup stops the installed runtime and creates and verifies a backup before replacing the app. The Gateway checks for a verified backup before applying any database migrations on the new build. The backup is named `pre-upgrade-<version>-<commit>-<time>-<id>` and lands in your backup folder (`GOATCITADEL_BACKUP_DIR`, or `.GoatCitadel\backups` in your user folder). Each install keeps its own upgrade backup history.
+
+If setup reports a backup error, the existing app remains installed. Check the setup log, resolve the backup error, and retry. The gate has no override. Once a newer version has applied database migrations, the older version may require restoring that upgrade's backup before it can open the data again (see below).
 
 To put a backup back, stop GoatCitadel first, then run:
 

@@ -23,11 +23,8 @@ export { PRE_UPGRADE_BACKUP_PREFIX } from "./backup-paths.js";
 export const PRE_UPGRADE_BACKUP_PHASE = "pre_upgrade_backup";
 /** Upgrade backups kept on disk; older ones are removed after a new one is written. */
 export const PRE_UPGRADE_BACKUP_KEEP = 3;
-const DISABLE_ENV = "GOATCITADEL_PRE_UPGRADE_BACKUP";
 const MARKER_FILE = STARTED_BUILD_MARKER_FILE;
 const RECORD_FILE = UPGRADE_BACKUP_RECORD_FILE;
-/** Names the build in the started-build record when its release manifest cannot be read. */
-const UNKNOWN_BUILD = "unknown";
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
 const BACKUP_FOLDER_SUFFIX = ".backup";
 const BUILD_NAME_PART_MAX = 32;
@@ -65,13 +62,14 @@ export type PreUpgradeBackupOutcome =
   | { status: "not_packaged" }
   | { status: "same_build"; build: string }
   | { status: "fresh_install"; build: string }
-  | { status: "disabled"; build: string }
   | { status: "already_backed_up"; build: string; backupPath: string }
   | { status: "backed_up"; build: string; previousBuild?: string; backupPath: string };
 
 export interface PreUpgradeBackupOptions {
   /** The packaged app folder holding `release-manifest.json`. Defaults to `GOATCITADEL_APP_DIR`. */
   appDir?: string;
+  /** Installer preflight runs while the outgoing payload is still installed here. */
+  outgoingAppDir?: string;
   now?: () => Date;
   /** Writes one backup under the given name. Defaults to the backup service with an offline SQLite snapshot. */
   createBackup?: (name: string) => Promise<{ outputPath: string }>;
@@ -83,7 +81,7 @@ export class ReleaseManifestError extends Error {
     const reason = cause instanceof Error ? cause.message : String(cause);
     super(
       `GoatCitadel could not read its release manifest (${manifestPath}), so it cannot tell which build is starting and stopped before changing the database. ` +
-        `${reason} Reinstall GoatCitadel, or set ${DISABLE_ENV}=off to start without an upgrade backup.`,
+        `${reason} Reinstall GoatCitadel and try again.`,
       { cause },
     );
     this.name = "ReleaseManifestError";
@@ -94,16 +92,12 @@ export class ReleaseManifestError extends Error {
   }
 }
 
-function isBackupSwitchedOff(): boolean {
-  return process.env[DISABLE_ENV]?.trim().toLowerCase() === "off";
-}
-
 export class PreUpgradeBackupError extends Error {
   public constructor(build: string, cause: unknown) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     super(
-      `GoatCitadel could not back up your data before starting ${build}, so it stopped before changing the database. ` +
-        `${reason} Free some disk space and start GoatCitadel again, or set ${DISABLE_ENV}=off to start without a backup.`,
+      `GoatCitadel could not create and verify an upgrade backup for ${build}, so it stopped before changing the database. ` +
+        `${reason} Resolve the backup error and try again.`,
       { cause },
     );
     this.name = "PreUpgradeBackupError";
@@ -118,33 +112,48 @@ export async function backupBeforeUpgrade(
   config: GatewayRuntimeConfig,
   options: PreUpgradeBackupOptions = {},
 ): Promise<PreUpgradeBackupOutcome> {
-  let packaged: PackagedBuild | undefined;
-  try {
-    packaged = await readPackagedBuild(options.appDir ?? process.env.GOATCITADEL_APP_DIR);
-  } catch (error) {
-    // The operator chose to start without a backup. The started-build record then names no build,
-    // so the next start with a readable manifest backs up and reuses nothing taken before this one.
-    if (isBackupSwitchedOff()) return { status: "disabled", build: UNKNOWN_BUILD };
-    throw error;
+  const appDir = options.appDir ?? process.env.GOATCITADEL_APP_DIR;
+  const packaged = await readPackagedBuild(appDir);
+  if (!packaged || !appDir) {
+    if (options.outgoingAppDir) throw new Error("The staged installer is missing its release manifest.");
+    return { status: "not_packaged" };
   }
-  if (!packaged) return { status: "not_packaged" };
   const build = packaged.id;
-  if (isBackupSwitchedOff()) return { status: "disabled", build };
+  const outgoingBuild = options.outgoingAppDir ? await readPackagedBuild(options.outgoingAppDir) : undefined;
+  // An earlier installer attempt may have left the outgoing build usable. It
+  // can have written more data, especially if it predates started-build records.
+  const outgoingStillInstalled = Boolean(options.outgoingAppDir && outgoingBuild?.id !== build);
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
-  if (previousBuild === build) return { status: "same_build", build };
+  if (!outgoingStillInstalled && previousBuild === build) return { status: "same_build", build };
   // A SQLite install with no database yet has nothing to lose. A Postgres database has no file to
   // look for, and dumping a new, empty one is cheap.
   if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
+    if (started || await exists(config.dbPath + "-wal") || await exists(config.dbPath + "-journal")) {
+      throw new Error("The existing SQLite database is missing. Recover the database before retrying the upgrade.");
+    }
     return { status: "fresh_install", build };
   }
 
   const backupDir = resolveBackupDirectory();
+  if (options.outgoingAppDir) {
+    const installerPayloadDirs = [
+      path.dirname(appDir),
+      options.outgoingAppDir,
+      path.join(path.dirname(options.outgoingAppDir), "bin"),
+    ];
+    for (const payloadDir of installerPayloadDirs) {
+      const relative = path.relative(payloadDir, backupDir);
+      if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))) {
+        throw new Error("The backup directory must be outside the installer staging and payload directories.");
+      }
+    }
+  }
   const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
-  const reusable = await findReusableBackup(record, backupDir, build, started);
+  const reusable = outgoingStillInstalled ? undefined : await findReusableBackup(config, record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
     const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started);
@@ -175,6 +184,7 @@ async function writeUpgradeBackup(
   // Record the folder the backup service actually wrote, so a retry finds it by the same name.
   const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
+  await requireVerifiedUpgradeBackup(config, backupPath, backupDir, recordedName);
   const backups = [
     { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
     ...record.backups.filter((entry) => entry.name !== recordedName),
@@ -299,7 +309,7 @@ async function createOfflineBackup(config: GatewayRuntimeConfig, name: string): 
     createSqliteSnapshot: (destinationPath: string) => snapshotSqliteDatabaseFile(config.dbPath, destinationPath),
   };
   const service = new BackupRetentionService({ storage: storage as never, config });
-  return await service.createBackup({ name });
+  return await service.createBackup({ name, recordEmptySqliteLogs: true });
 }
 
 /**
@@ -448,6 +458,7 @@ async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBacku
 }
 
 async function findReusableBackup(
+  config: GatewayRuntimeConfig,
   record: UpgradeBackupRecord,
   backupDir: string,
   build: string,
@@ -461,14 +472,7 @@ async function findReusableBackup(
   try {
     const stat = await fs.lstat(folder);
     if (!stat.isDirectory()) throw new Error("The recorded path is not a backup directory.");
-    const verification = await verifyBackupOffline({ filePath: folder, backupDir });
-    if (
-      !verification.verified ||
-      !verification.contractCoverage.minimumSet.database.verified ||
-      verification.backupId !== candidate.name
-    ) {
-      throw new Error("The recorded backup manifest and database payload did not verify.");
-    }
+    await requireVerifiedUpgradeBackup(config, folder, backupDir, candidate.name);
   } catch (cause) {
     throw attachOperatorSummary(
       new Error(
@@ -479,6 +483,19 @@ async function findReusableBackup(
     );
   }
   return folder;
+}
+
+async function requireVerifiedUpgradeBackup(
+  config: GatewayRuntimeConfig,
+  filePath: string,
+  backupDir: string,
+  backupId: string,
+): Promise<void> {
+  const verification = await verifyBackupOffline({ filePath, backupDir, upgradeConfig: config });
+  if (!verification.verified || !verification.contractVerified || verification.backupId !== backupId) {
+    const detail = verification.issues[0]?.message ?? verification.contractCoverage.reasons.join(", ");
+    throw new Error(`The backup did not verify against the GoatCitadel backup contract.${detail ? " " + detail : ""}`);
+  }
 }
 
 function backupMatchesDataGeneration(entry: UpgradeBackupRecord["backups"][number], started?: StartedBuild): boolean {

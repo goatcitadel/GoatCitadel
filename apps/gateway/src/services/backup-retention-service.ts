@@ -19,6 +19,7 @@ import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { buildBundledDockerContainerName } from "../bundled-postgres-runtime.js";
 import {
   isWindowsEquivalentBackupPath,
+  POSTGRES_DUMP_PATH,
   verifyBackupAtPath,
   verifyMaterializedBackupAtPath,
 } from "./gateway/backup-verify.js";
@@ -40,6 +41,7 @@ import {
   preparePostgresBackupConnection,
   runBundledPostgresDump,
   runNativePostgresDump,
+  readPostgresDumpOffline,
 } from "./postgres-backup-connection.js";
 import {
   isCommittedSqliteRestoreError,
@@ -53,7 +55,6 @@ import { isUpgradeBackupBookkeepingPath } from "./upgrade-backup-files.js";
 const RETENTION_SETTINGS_KEY = "retention_policy";
 const CONFIG_GENERATION_TEMP_FILE_PATTERN = /^\..+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/iu;
 const CONFIG_SYNC_TEMP_FILE_PATTERN = /\.tmp-\d+-[a-z0-9]+-[a-z0-9]+$/iu;
-const POSTGRES_DUMP_PATH = "database/postgres.dump";
 
 const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   realtimeEventsDays: 14,
@@ -306,12 +307,17 @@ export async function verifyBackupAtRuntime(
 export async function verifyBackupOffline(input: {
   filePath: string;
   backupDir?: string;
+  upgradeConfig?: GatewayRuntimeConfig;
 }): Promise<BackupVerifyResponse> {
   const resolvedBackup = resolveBackupPathWithinDirectory(input.filePath, input.backupDir);
   if (!resolvedBackup.ok) {
     throw new Error(resolvedBackup.error);
   }
-  return verifyBackupAtPath(resolvedBackup.resolvedPath);
+  const config = input.upgradeConfig;
+  return verifyBackupAtPath(
+    resolvedBackup.resolvedPath,
+    config?.assistant.database.driver === "postgres" ? (filePath) => inspectPostgresDump(config, filePath) : undefined,
+  );
 }
 
 export class BackupRetentionService {
@@ -389,7 +395,11 @@ export class BackupRetentionService {
     }
   }
 
-  public async createBackup(input?: { name?: string; outputPath?: string }): Promise<BackupCreateResponse> {
+  public async createBackup(input?: {
+    name?: string;
+    outputPath?: string;
+    recordEmptySqliteLogs?: boolean;
+  }): Promise<BackupCreateResponse> {
     const now = new Date();
     const timestamp = formatBackupTimestamp(now);
     const backupId = sanitizeBackupName(input?.name) ?? `backup-${timestamp}-${randomUUID().slice(0, 8)}`;
@@ -410,6 +420,8 @@ export class BackupRetentionService {
       await fs.mkdir(payloadDir, { mode: 0o700 });
 
       const { driver, postgres } = this.config.assistant.database;
+      const sqliteLogs =
+        driver === "sqlite" && input?.recordEmptySqliteLogs ? this.resolveSqliteLogDirectories() : undefined;
       const configuredNames = [postgres?.connectionStringEnv, postgres?.passwordEnv];
       const ancillaryEnv = postgresBackupAncillaryEnvironment(configuredNames);
       let databasePath: string;
@@ -419,10 +431,12 @@ export class BackupRetentionService {
       } else {
         databasePath = await this.snapshotSqliteDatabase(payloadDir);
       }
-      for (const includePath of this.buildBackupIncludePaths()) {
+      for (const includePath of this.buildBackupIncludePaths(sqliteLogs)) {
         const source = path.resolve(this.config.rootDir, includePath);
         const target = path.join(payloadDir, includePath);
-        await copyPathIfExists(source, target, buildBackupCopyFilter(includePath, source));
+        const isLogDirectory = sqliteLogs && (includePath === sqliteLogs.transcripts || includePath === sqliteLogs.audit);
+        const filter = buildBackupCopyFilter(includePath, source, sqliteLogs ? this.config.dbPath : undefined);
+        await copyPathIfExists(source, target, filter, isLogDirectory);
       }
 
       const files = await collectBackupFileRecords(payloadDir);
@@ -433,7 +447,7 @@ export class BackupRetentionService {
         gitRef: readGitRef(this.config.rootDir, ancillaryEnv),
         rootDir: this.config.rootDir,
         files,
-        contractCoverage: buildBackupManifestContractCoverage(files, databasePath),
+        contractCoverage: buildBackupManifestContractCoverage(files, databasePath, sqliteLogs),
       };
       const manifestPath = path.join(tempDir, "manifest.json");
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -558,11 +572,28 @@ export class BackupRetentionService {
     return resolveBackupDirectory();
   }
 
-  private buildBackupIncludePaths(): string[] {
+  private resolveSqliteLogDirectories(): { transcripts: string; audit: string } {
+    const root = path.resolve(this.config.rootDir);
+    const resolveDirectory = (configured: string): string => {
+      const directory = path.resolve(root, configured);
+      ensurePathWithinRoot(directory, root);
+      const relative = path.relative(root, directory).replaceAll("\\", "/");
+      if (!relative) {
+        throw new Error("SQLite log directories must identify directories within the runtime root.");
+      }
+      return relative;
+    };
+    return {
+      transcripts: resolveDirectory(this.config.assistant.transcriptsDir),
+      audit: resolveDirectory(this.config.assistant.auditDir),
+    };
+  }
+
+  private buildBackupIncludePaths(sqliteLogs?: { transcripts: string; audit: string }): string[] {
     const paths = new Set<string>();
     if (this.config.assistant.database.driver === "sqlite") {
-      paths.add(this.config.assistant.transcriptsDir.replaceAll("\\", "/"));
-      paths.add(this.config.assistant.auditDir.replaceAll("\\", "/"));
+      paths.add(sqliteLogs?.transcripts ?? this.config.assistant.transcriptsDir.replaceAll("\\", "/"));
+      paths.add(sqliteLogs?.audit ?? this.config.assistant.auditDir.replaceAll("\\", "/"));
     }
     paths.add("config");
     return [...paths];
@@ -614,7 +645,7 @@ export class BackupRetentionService {
         return;
       }
     }
-    await runNativePostgresDump(resolvePgDumpCommand(this.config, ancillaryEnv), dumpPath, connection, env);
+    await runNativePostgresDump(resolvePostgresBackupTool("pg_dump", this.config, ancillaryEnv), dumpPath, connection, env);
     if (process.platform !== "win32") await fs.chmod(dumpPath, 0o600);
   }
 }
@@ -794,11 +825,13 @@ async function pruneFilesOlderThan(
 
 type BackupCopyFilter = (sourcePath: string, destinationPath: string) => boolean;
 
-function buildBackupCopyFilter(includePath: string, sourceRoot: string): BackupCopyFilter | undefined {
-  if (includePath.replaceAll("\\", "/") !== "config") {
-    return undefined;
-  }
-  return (sourcePath) => shouldCopyRuntimeConfigPath(sourceRoot, sourcePath);
+function buildBackupCopyFilter(includePath: string, sourceRoot: string, snapshotPath?: string): BackupCopyFilter | undefined {
+  const isConfig = includePath.replaceAll("\\", "/") === "config";
+  if (!isConfig && !snapshotPath) return undefined;
+  const snapshotFamily = snapshotPath ? SQLITE_RESTORE_FAMILY_SUFFIXES.map((suffix) => snapshotPath + suffix) : [];
+  return (sourcePath) =>
+    !snapshotFamily.some((relativePath) => path.relative(relativePath, sourcePath) === "") &&
+    (!isConfig || shouldCopyRuntimeConfigPath(sourceRoot, sourcePath));
 }
 
 function shouldCopyRuntimeConfigPath(configRoot: string, sourcePath: string): boolean {
@@ -818,22 +851,29 @@ function shouldCopyRuntimeConfigPath(configRoot: string, sourcePath: string): bo
   return !CONFIG_GENERATION_TEMP_FILE_PATTERN.test(fileName) && !CONFIG_SYNC_TEMP_FILE_PATTERN.test(fileName);
 }
 
-async function copyPathIfExists(source: string, target: string, filter?: BackupCopyFilter): Promise<void> {
+async function copyPathIfExists(
+  source: string,
+  target: string,
+  filter?: BackupCopyFilter,
+  requireDirectory = false,
+): Promise<void> {
   let stats: fsSync.Stats;
   try {
-    stats = await fs.stat(source);
+    stats = requireDirectory ? await fs.lstat(source) : await fs.stat(source);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return;
     }
     throw error;
   }
+  if (requireDirectory && !stats.isDirectory()) throw new Error(`Cannot back up the log directory at ${source}.`);
   if (stats.isDirectory()) {
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.cp(source, target, { recursive: true, force: true, filter });
     return;
   }
   if (stats.isFile()) {
+    if (filter && !filter(source, target)) return;
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.copyFile(source, target);
   }
@@ -865,17 +905,39 @@ async function collectBackupFileRecords(payloadDir: string): Promise<BackupManif
 function buildBackupManifestContractCoverage(
   files: BackupManifestFileRecord[],
   databasePath: string,
+  sqliteLogs?: { transcripts: string; audit: string },
 ): BackupManifestContractCoverageRecord {
   const paths = files.map((file) => file.path).sort((left, right) => left.localeCompare(right));
+  const transcriptPaths = paths.filter(
+    sqliteLogs ? (item) => isLogInDirectory(item, sqliteLogs.transcripts) : isContractTranscriptPath,
+  );
+  const auditPaths = paths.filter(
+    sqliteLogs ? (item) => isLogInDirectory(item, sqliteLogs.audit) : isContractAuditPath,
+  );
+  const emptySqliteLogDirectories = sqliteLogs ? {
+    ...(transcriptPaths.length === 0 ? { transcripts: sqliteLogs.transcripts } : {}),
+    ...(auditPaths.length === 0 ? { audit: sqliteLogs.audit } : {}),
+  } : undefined;
   return {
     contractVersion: "1.0",
     minimumSet: {
       databasePaths: [databasePath],
-      transcriptPaths: paths.filter(isContractTranscriptPath),
-      auditPaths: paths.filter(isContractAuditPath),
+      transcriptPaths,
+      auditPaths,
       configPaths: paths.filter(isContractConfigPath),
     },
+    ...(emptySqliteLogDirectories && Object.keys(emptySqliteLogDirectories).length > 0
+      ? { emptySqliteLogDirectories }
+      : {}),
   };
+}
+
+function isLogInDirectory(filePath: string, directory: string): boolean {
+  // Windows retains the spelling on disk even when a config references it with different casing.
+  const components = filePath.split("/");
+  const parents = directory.split("/").length;
+  return components.length > parents && isWindowsEquivalentBackupPath(components.slice(0, parents).join("/"), directory)
+    && filePath.toLowerCase().endsWith(".jsonl");
 }
 
 function formatBackupVerifyFailure(result: BackupVerifyResponse): string {
@@ -988,10 +1050,26 @@ function isContractConfigPath(filePath: string): boolean {
   return filePath.startsWith("config/") && filePath.endsWith(".json");
 }
 
-function resolvePgDumpCommand(config: GatewayRuntimeConfig, env: NodeJS.ProcessEnv): string {
+function inspectPostgresDump(config: GatewayRuntimeConfig, filePath: string): void {
+  const { postgres } = config.assistant.database;
+  const env = postgresBackupAncillaryEnvironment([postgres.connectionStringEnv, postgres.passwordEnv]);
+  if (postgres.mode === "bundled") {
+    const container = buildBundledDockerContainerName(config.rootDir);
+    if (isDockerContainerRunning(container, env)) {
+      readPostgresDumpOffline({ filePath, env, container });
+      return;
+    }
+  }
+  readPostgresDumpOffline({ filePath, env, command: resolvePostgresBackupTool("pg_restore", config, env) });
+}
+
+function resolvePostgresBackupTool(tool: "pg_dump" | "pg_restore", config: GatewayRuntimeConfig, env: NodeJS.ProcessEnv): string {
   const explicitPath = process.env.GOATCITADEL_PG_DUMP_PATH?.trim();
-  if (explicitPath) {
-    return explicitPath;
+  if (tool === "pg_dump" && explicitPath) return explicitPath;
+  const fileName = process.platform === "win32" ? `${tool}.exe` : tool;
+  if (tool === "pg_restore" && explicitPath && path.isAbsolute(explicitPath)) {
+    const sibling = path.join(path.dirname(explicitPath), fileName);
+    if (fsSync.existsSync(sibling)) return sibling;
   }
 
   // "auto" is the native-discovery sentinel, not a directory; resolving it as
@@ -1001,26 +1079,26 @@ function resolvePgDumpCommand(config: GatewayRuntimeConfig, env: NodeJS.ProcessE
     const baseDir = path.isAbsolute(configuredBinDir)
       ? configuredBinDir
       : path.resolve(config.rootDir, configuredBinDir);
-    const configuredCommand = path.join(baseDir, process.platform === "win32" ? "pg_dump.exe" : "pg_dump");
+    const configuredCommand = path.join(baseDir, fileName);
     if (fsSync.existsSync(configuredCommand)) {
       return configuredCommand;
     }
   }
 
-  const resolvedOnPath = resolveCommandOnPath(process.platform === "win32" ? "pg_dump.exe" : "pg_dump", env);
+  const resolvedOnPath = resolveCommandOnPath(fileName, env);
   if (resolvedOnPath) {
     return resolvedOnPath;
   }
 
   // The same standard install locations the native bundled runtime
   // auto-discovers (e.g. Program Files\PostgreSQL\16\bin), often not on PATH.
-  const discovered = discoverNativePostgresTool("pg_dump");
+  const discovered = discoverNativePostgresTool(tool);
   if (discovered) {
     return discovered;
   }
 
   throw new Error(
-    "Postgres backup requested but pg_dump is unavailable: it is not on PATH or in a standard PostgreSQL install location. Set GOATCITADEL_PG_DUMP_PATH or assistant.database.bundledPostgres.binDir.",
+    `Postgres backup requires ${tool} from PATH or a standard PostgreSQL install. Configure assistant.database.bundledPostgres.binDir with the PostgreSQL client tool directory.`,
   );
 }
 

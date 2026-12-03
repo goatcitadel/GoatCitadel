@@ -188,14 +188,12 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     preUpgradePhase.close(preUpgrade.status);
     if (preUpgrade.status === "backed_up") {
       fastify.log.info({ build: preUpgrade.build, backupPath: preUpgrade.backupPath }, "backed up data before upgrade");
-    } else if (preUpgrade.status === "disabled") {
-      fastify.log.warn({ build: preUpgrade.build }, "upgrade backup is switched off; starting without one");
     }
   } catch (error) {
     preUpgradePhase.fail(formatStartupPhaseError(error));
     fastify.log.error(
       error,
-      "upgrade backup failed. If startup ran out of time, raise GOATCITADEL_FASTIFY_PLUGIN_TIMEOUT_MS; set GOATCITADEL_PRE_UPGRADE_BACKUP=off to start without a backup",
+      "upgrade backup failed. If startup ran out of time, raise GOATCITADEL_FASTIFY_PLUGIN_TIMEOUT_MS and retry",
     );
     return cleanupFailedStartup(error);
   }

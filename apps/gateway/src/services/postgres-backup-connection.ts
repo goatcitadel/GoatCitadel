@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -170,6 +171,34 @@ export async function runNativePostgresDump(
     await withPrivatePassfile(record, (file) => dump(connection.uri + "&passfile=" + encodeURIComponent(file)));
   } finally {
     record.fill(0);
+  }
+}
+
+/** Decode every archive entry to discarded SQL without connecting to a database. */
+export function readPostgresDumpOffline(
+  input: { filePath: string; env: NodeJS.ProcessEnv } & ({ command: string } | { container: string }),
+): void {
+  let archiveFd: number | undefined;
+  try {
+    if ("container" in input) {
+      archiveFd = openSync(input.filePath, "r");
+      execFileSync("docker", ["exec", "-i", input.container, "pg_restore", "--exit-on-error", "--file=-"], {
+        stdio: [archiveFd, "ignore", "pipe"],
+        windowsHide: true,
+        env: input.env,
+      });
+    } else {
+      execFileSync(input.command, ["--exit-on-error", "--file=-", input.filePath], {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+        env: input.env,
+      });
+    }
+  } catch {
+    // pg_restore diagnostics can contain archived SQL and table or database names.
+    throw new Error("pg_restore could not read the complete PostgreSQL backup archive.");
+  } finally {
+    if (archiveFd !== undefined) closeSync(archiveFd);
   }
 }
 

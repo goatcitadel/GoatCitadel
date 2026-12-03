@@ -212,6 +212,7 @@ SolidCompression=yes
 PrivilegesRequired=lowest
 WizardStyle=modern
 CloseApplications=force
+SetupLogging=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\\{#MyDesktopExe}
 
@@ -470,6 +471,7 @@ var
   NodePath: String;
   LauncherPath: String;
   StopCommand: String;
+  ProfileEnvironment: String;
   Parameters: String;
 begin
   if not GoatCitadelInstallMarkerExists() then
@@ -483,6 +485,11 @@ begin
     // The legacy cmd wrapper always replaces GOATCITADEL_HOME. Use the
     // bundled launcher directly so an explicit runtime profile stays in scope.
     StopCommand := PowerShellLiteral(NodePath) + ' ' + PowerShellLiteral(LauncherPath);
+    ProfileEnvironment :=
+      'if ((Test-Path -LiteralPath ' + PowerShellLiteral(ExpandConstant('{app}\\runtime-root')) +
+      ') -or [string]::IsNullOrWhiteSpace($env:GOATCITADEL_HOME)) { $env:GOATCITADEL_HOME = ' +
+      PowerShellLiteral(ExpandConstant('{app}')) + ' }; $env:GOATCITADEL_APP_DIR = ' +
+      PowerShellLiteral(ExpandConstant('{app}\\app')) + '; ';
   end
   else
   begin
@@ -493,7 +500,8 @@ begin
     end;
     StopCommand := PowerShellLiteral(LauncherPath);
   end;
-  Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& ' + StopCommand + ' stop --json"';
+  Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' +
+    ProfileEnvironment + '& ' + StopCommand + ' stop --json"';
   if DuringUninstall then
   begin
     RunUninstallBestEffort(
@@ -1045,6 +1053,26 @@ begin
   end;
 end;
 
+procedure PrepareVerifiedUpgradeBackup();
+var
+  StagedAppRoot: String;
+begin
+  StagedAppRoot := AddBackslash(GoatCitadelInstallStageRoot()) + 'app';
+  try
+    RunPayloadOperation(
+      AddBackslash(StagedAppRoot) + 'runtime\\node\\node.exe',
+      '"' + AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs" installer-backup-preflight "' + ExpandConstant('{app}') + '"',
+      StagedAppRoot,
+      'Backing up and verifying existing GoatCitadel data'
+    );
+  except
+    RaiseException(
+      'GoatCitadel could not verify an upgrade backup. The existing app is still installed. ' +
+      'Open the installer log for details, resolve the backup error, and retry. ' + GetExceptionMessage()
+    );
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
@@ -1054,6 +1082,7 @@ begin
     // failure reaches DeinitializeSetup with the old payload backup still available.
     StopExistingGoatCitadelRuntime(False);
     StopExistingGoatCitadelPayloadProcesses(False);
+    PrepareVerifiedUpgradeBackup();
     PromoteStagedGoatCitadelPayload();
     // Selected runtime components are part of install truth, not advisory extras. Install them
     // fail-hard while the old payload backup is retained; DeinitializeSetup restores on error.

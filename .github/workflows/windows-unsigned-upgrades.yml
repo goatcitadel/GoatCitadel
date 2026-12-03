@@ -1,0 +1,166 @@
+name: Windows Unsigned Upgrades
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_commit:
+        description: Full source SHA of the combined Windows candidate
+        required: true
+        type: string
+      candidate_version:
+        description: Version to embed in the unsigned candidate
+        default: 1.0.0-rc.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PNPM_VERSION: 10.31.0
+  NODE_VERSION: 22.23.4
+  DOTNET_VERSION: 10.0.300
+  GOATCITADEL_WINDOWS_MSIX_PUBLISHER: CN=GoatCitadel
+  CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+  CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+
+jobs:
+  build:
+    name: Build unsigned ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-latest
+            arch: x64
+          - target: windows-arm64
+            runner: windows-11-arm
+            arch: arm64
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Verify the requested candidate
+        shell: pwsh
+        run: |
+          if ($env:CANDIDATE_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or $env:CANDIDATE_COMMIT -cne $env:GITHUB_SHA) {
+            throw "The selected ref does not match the pinned candidate commit."
+          }
+          if ($env:CANDIDATE_VERSION -cnotmatch '^[1-9][0-9]*\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
+            throw "Choose a 1.0-or-later candidate version."
+          }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          architecture: ${{ matrix.arch }}
+          cache: pnpm
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install the pinned Inno Setup compiler
+        shell: pwsh
+        run: |
+          $compilerSetup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.3.exe"
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $compilerSetup
+          if ((Get-FileHash -LiteralPath $compilerSetup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') {
+            throw "Inno Setup SHA-256 mismatch."
+          }
+          $process = Start-Process -FilePath $compilerSetup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Inno Setup installation exited $($process.ExitCode)." }
+      - name: Build the unsigned installer
+        shell: pwsh
+        run: |
+          $hostOptions = @('--target', $env:TARGET)
+          if ($env:TARGET -ceq 'windows-x64') { $hostOptions += '--require-process-identity' }
+          pnpm package:windows-host @hostOptions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm package:windows-msix --allow-unsigned --version $env:CANDIDATE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm package:bundle --target $env:TARGET --version $env:CANDIDATE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm package:windows --target $env:TARGET --version $env:CANDIDATE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Bind the installer and manifest to this commit
+        shell: pwsh
+        run: |
+          $manifestPath = "artifacts/installers/bundles/GoatCitadel-$env:CANDIDATE_VERSION-$env:TARGET/app/release-manifest.json"
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.sourceCommit -cne $env:CANDIDATE_COMMIT -or $manifest.sourceModified -ne $false -or
+              $manifest.target -cne $env:TARGET -or $manifest.version -cne $env:CANDIDATE_VERSION) {
+            throw "The unsigned bundle does not describe the pinned clean candidate."
+          }
+          $asset = "GoatCitadel-Setup-$env:TARGET.exe"
+          $installer = "artifacts/installers/windows/$asset"
+          if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'NotSigned') {
+            throw "The unsigned lane requires an unsigned installer."
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'windows-upgrade-candidate'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Copy-Item -LiteralPath $installer -Destination $out
+          Copy-Item -LiteralPath $manifestPath -Destination $out
+          Set-Content -LiteralPath (Join-Path $out "$asset.sha256") -Value "$digest *$asset"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.target }}-unsigned-upgrade-candidate
+          path: ${{ runner.temp }}/windows-upgrade-candidate/
+          compression-level: 0
+          if-no-files-found: error
+
+  upgrade:
+    name: ${{ matrix.target }} / ${{ matrix.preview }} / ${{ matrix.storage }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-x64, windows-arm64]
+        preview: [preview-0.9.10-r2, preview-0.9.11]
+        storage: [sqlite, bundled-postgres]
+        include:
+          - target: windows-x64
+            runner: windows-latest
+          - target: windows-arm64
+            runner: windows-11-arm
+    env:
+      TARGET: ${{ matrix.target }}
+      PREVIEW: ${{ matrix.preview }}
+      STORAGE_BACKEND: ${{ matrix.storage }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.target }}-unsigned-upgrade-candidate
+          path: ${{ runner.temp }}/windows-upgrade-candidate
+      - name: Check the upgrade with a disposable installed profile
+        shell: pwsh
+        run: |
+          $scenario = @{
+            Target = $env:TARGET
+            Preview = $env:PREVIEW
+            StorageBackend = $env:STORAGE_BACKEND
+            CandidateCommit = $env:CANDIDATE_COMMIT
+            CandidateVersion = $env:CANDIDATE_VERSION
+          }
+          & ./scripts/packaging/run-windows-unsigned-upgrade.ps1 @scenario
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.target }}-${{ matrix.preview }}-${{ matrix.storage }}-upgrade-proof
+          path: ${{ runner.temp }}/windows-upgrade-proof/*-beta-upgrade-proof.json
+          if-no-files-found: error
+          retention-days: 30

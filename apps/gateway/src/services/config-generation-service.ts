@@ -823,6 +823,23 @@ export async function recoverLastGoodConfigGeneration(rootDir: string): Promise<
   return result;
 }
 
+/** Offline upgrade backup may read a settled generation but cannot repair or publish one. */
+export async function assertConfigGenerationSettled(rootDir: string): Promise<void> {
+  const configDir = path.join(rootDir, "config");
+  if (await readTransactionMarkerIfExists(path.join(configDir, GENERATIONS_DIRNAME, TRANSACTION_FILENAME))) {
+    throw new Error("GoatCitadel has unfinished settings changes. Start the current build to recover them, then retry setup.");
+  }
+  const activePath = path.join(configDir, ACTIVE_CONFIG_FILENAME);
+  try {
+    const active = await readCompleteUnifiedConfig(activePath);
+    assertValidCompleteUnifiedConfig(active, activePath);
+    assertGenerationDigest(active, activePath);
+  } catch (error) {
+    // Older installations can have only split settings.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
 async function recoverLastGoodConfigGenerationInternal(rootDir: string): Promise<ConfigGenerationRecoveryResult> {
   const configDir = path.join(rootDir, "config");
   const activePath = path.join(configDir, ACTIVE_CONFIG_FILENAME);

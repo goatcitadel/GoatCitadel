@@ -12,7 +12,12 @@ import type {
 } from "@goatcitadel/contracts";
 import { digestBackupFile } from "../backup-file-digest.js";
 
-export async function verifyBackupAtPath(backupPath: string): Promise<BackupVerifyResponse> {
+export const POSTGRES_DUMP_PATH = "database/postgres.dump";
+
+export async function verifyBackupAtPath(
+  backupPath: string,
+  inspectPostgresDump?: (filePath: string) => void,
+): Promise<BackupVerifyResponse> {
   const resolvedBackupPath = path.resolve(backupPath);
   const materializationRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-verify-"));
   const materializedBackupPath = path.join(materializationRoot, "backup");
@@ -25,7 +30,7 @@ export async function verifyBackupAtPath(backupPath: string): Promise<BackupVeri
   } catch (error) {
     await fs.rm(materializationRoot, { recursive: true, force: true }).catch(() => undefined);
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return verifyMaterializedBackupAtPath(resolvedBackupPath, resolvedBackupPath);
+      return verifyMaterializedBackupAtPath(resolvedBackupPath, resolvedBackupPath, inspectPostgresDump);
     }
     const issues: BackupVerifyIssue[] = [
       {
@@ -45,7 +50,7 @@ export async function verifyBackupAtPath(backupPath: string): Promise<BackupVeri
   }
 
   try {
-    return await verifyMaterializedBackupAtPath(materializedBackupPath, resolvedBackupPath);
+    return await verifyMaterializedBackupAtPath(materializedBackupPath, resolvedBackupPath, inspectPostgresDump);
   } finally {
     await fs.rm(materializationRoot, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -55,6 +60,7 @@ export async function verifyBackupAtPath(backupPath: string): Promise<BackupVeri
 export async function verifyMaterializedBackupAtPath(
   backupPath: string,
   reportedBackupPath: string,
+  inspectPostgresDump?: (filePath: string) => void,
 ): Promise<BackupVerifyResponse> {
   const resolvedBackupPath = path.resolve(backupPath);
   const issues: BackupVerifyIssue[] = [];
@@ -152,6 +158,19 @@ export async function verifyMaterializedBackupAtPath(
     }
 
     verifySqlitePayloads(payloadDir, manifest, payloadVerifiedPaths, issues);
+    if (inspectPostgresDump && issues.length === 0) {
+      try {
+        if (!payloadVerifiedPaths.has(POSTGRES_DUMP_PATH)) throw new Error("The PostgreSQL dump is missing.");
+        inspectPostgresDump(path.join(payloadDir, POSTGRES_DUMP_PATH));
+      } catch (error) {
+        payloadVerifiedPaths.delete(POSTGRES_DUMP_PATH);
+        issues.push({
+          code: "postgres_archive_unreadable",
+          message: error instanceof Error ? error.message : "The PostgreSQL archive could not be read.",
+          path: POSTGRES_DUMP_PATH,
+        });
+      }
+    }
   }
 
   const contractCoverage = buildBackupVerifyContractCoverage(manifest, payloadVerifiedPaths, issues);
@@ -384,6 +403,7 @@ function parseManifestContractCoverage(
     });
     return undefined;
   }
+  const emptySqliteLogDirectories = parseEmptySqliteLogDirectories(record.emptySqliteLogDirectories, issues);
   return {
     contractVersion: "1.0",
     minimumSet: {
@@ -392,7 +412,32 @@ function parseManifestContractCoverage(
       auditPaths: normalizeContractPaths(minimumSet.auditPaths, issues),
       configPaths: normalizeContractPaths(minimumSet.configPaths, issues),
     },
+    ...(emptySqliteLogDirectories ? { emptySqliteLogDirectories } : {}),
   };
+}
+
+function parseEmptySqliteLogDirectories(
+  input: unknown,
+  issues: BackupVerifyIssue[],
+): BackupManifestContractCoverageRecord["emptySqliteLogDirectories"] {
+  if (input === undefined) return undefined;
+  const parsed: NonNullable<BackupManifestContractCoverageRecord["emptySqliteLogDirectories"]> = {};
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const entries = Object.entries(input);
+    if (entries.length > 0 && entries.every(([key, value]) => {
+      if ((key !== "transcripts" && key !== "audit") || typeof value !== "string") return false;
+      const directory = normalizeBackupRelativePath(value);
+      if (!directory) return false;
+      parsed[key] = directory;
+      return true;
+    })) return parsed;
+  }
+  issues.push({
+    code: "manifest_invalid_contract_coverage",
+    message: "Backup manifest contains invalid empty SQLite log directory metadata.",
+    path: "manifest.json",
+  });
+  return undefined;
 }
 
 function normalizeContractPaths(input: unknown[], issues: BackupVerifyIssue[]): string[] {
@@ -488,10 +533,6 @@ function buildBackupVerifyContractCoverage(
   if (legacyManifest) {
     reasons.add("legacy_manifest_missing_contract_coverage");
   }
-  if (issues.length > 0) {
-    reasons.add("payload_integrity_failed");
-  }
-
   const database = buildContractSection(
     manifest.contractCoverage?.minimumSet.databasePaths ?? [],
     payloadVerifiedPaths,
@@ -499,20 +540,45 @@ function buildBackupVerifyContractCoverage(
   // Postgres stores transcript and audit events in the database, so its full
   // dump covers those sections when no separate files are declared. Keep the
   // dump as explicit coverage evidence: missing or hash-invalid bytes must fail.
-  const postgresDatabasePaths = database.expectedPaths.filter((item) => item === "database/postgres.dump");
+  const postgresDatabasePaths = database.expectedPaths.filter((item) => item === POSTGRES_DUMP_PATH);
   const transcriptPaths = manifest.contractCoverage?.minimumSet.transcriptPaths ?? [];
   const auditPaths = manifest.contractCoverage?.minimumSet.auditPaths ?? [];
+  const emptyLogs = manifest.contractCoverage?.emptySqliteLogDirectories;
+  const isSqlite = database.expectedPaths.some(isSqliteDatabasePath) && postgresDatabasePaths.length === 0;
+  const wasEmpty = (directory: string | undefined, expectedPaths: string[]): boolean => {
+    if (!directory) return false;
+    const prefix = `${toWindowsBackupPathKey(directory)}/`;
+    const containsLogs = manifest.files.some(({ path: filePath }) => {
+      const key = toWindowsBackupPathKey(filePath);
+      return key.startsWith(prefix) && key.endsWith(".jsonl");
+    });
+    if (isSqlite && expectedPaths.length === 0 && !containsLogs) return true;
+    issues.push({
+      code: "manifest_invalid_contract_coverage",
+      message: `Backup manifest claims an empty SQLite log directory that conflicts with its coverage: ${directory}`,
+      path: "manifest.json",
+    });
+    return false;
+  };
+  const transcriptDirectoryWasEmpty = wasEmpty(emptyLogs?.transcripts, transcriptPaths);
+  const auditDirectoryWasEmpty = wasEmpty(emptyLogs?.audit, auditPaths);
   const transcripts = buildContractSection(
     transcriptPaths.length > 0 ? transcriptPaths : postgresDatabasePaths,
     payloadVerifiedPaths,
+    transcriptDirectoryWasEmpty,
   );
-  const audit = buildContractSection(auditPaths.length > 0 ? auditPaths : postgresDatabasePaths, payloadVerifiedPaths);
+  const audit = buildContractSection(
+    auditPaths.length > 0 ? auditPaths : postgresDatabasePaths,
+    payloadVerifiedPaths,
+    auditDirectoryWasEmpty,
+  );
   const config = buildContractSection(manifest.contractCoverage?.minimumSet.configPaths ?? [], payloadVerifiedPaths);
 
   appendContractReasons(reasons, "database", database);
   appendContractReasons(reasons, "transcripts", transcripts);
   appendContractReasons(reasons, "audit", audit);
   appendContractReasons(reasons, "config", config);
+  if (issues.length > 0) reasons.add("payload_integrity_failed");
 
   return {
     contractVersion: "1.0",
@@ -527,7 +593,11 @@ function buildBackupVerifyContractCoverage(
   };
 }
 
-function buildContractSection(expectedPaths: string[], payloadVerifiedPaths: Set<string>): BackupVerifyContractSection {
+function buildContractSection(
+  expectedPaths: string[],
+  payloadVerifiedPaths: Set<string>,
+  observedEmpty = false,
+): BackupVerifyContractSection {
   const normalizedExpected = [...new Set(expectedPaths)].sort((left, right) => left.localeCompare(right));
   const verifiedPaths = normalizedExpected.filter((item) => payloadVerifiedPaths.has(item));
   const missingPaths = normalizedExpected.filter((item) => !payloadVerifiedPaths.has(item));
@@ -535,7 +605,7 @@ function buildContractSection(expectedPaths: string[], payloadVerifiedPaths: Set
     expectedPaths: normalizedExpected,
     verifiedPaths,
     missingPaths,
-    verified: normalizedExpected.length > 0 && missingPaths.length === 0,
+    verified: (normalizedExpected.length > 0 || observedEmpty) && missingPaths.length === 0,
   };
 }
 
@@ -544,6 +614,7 @@ function appendContractReasons(
   sectionName: "database" | "transcripts" | "audit" | "config",
   section: BackupVerifyContractSection,
 ): void {
+  if (section.verified) return;
   if (section.expectedPaths.length === 0) {
     reasons.add(`minimum_set_${sectionName}_missing`);
     return;
@@ -582,7 +653,7 @@ export function isWindowsEquivalentBackupPath(left: string, right: string): bool
 }
 
 function canonicalReservedBackupPath(input: string): string | undefined {
-  for (const canonicalPath of ["data/index.db", "database/postgres.dump"] as const) {
+  for (const canonicalPath of ["data/index.db", POSTGRES_DUMP_PATH] as const) {
     if (isWindowsEquivalentBackupPath(input, canonicalPath)) {
       return canonicalPath;
     }
