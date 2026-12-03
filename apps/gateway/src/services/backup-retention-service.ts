@@ -24,14 +24,13 @@ import {
   verifyMaterializedBackupAtPath,
 } from "./gateway/backup-verify.js";
 import type { GatewayRuntimeConfig } from "../config.js";
-import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
 import { RESTORE_LOCK_DIRECTORY } from "../restore-lock.js";
 import {
   describeSqliteRestoreRecovery,
   findSqliteRestoreRecovery,
   SQLITE_RESTORE_RECOVERY_DIRECTORY,
 } from "../unfinished-restore.js";
-import { AUTO_NATIVE_BIN_DIR, resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
+import { resolveGatewayPostgresConnectionString } from "../postgres-runtime-config.js";
 import { digestBackupFile } from "./backup-file-digest.js";
 import { assertStablePublishedBackupDirectory, ensurePathWithinRoot } from "./backup-published-identity.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
@@ -39,6 +38,7 @@ import {
   postgresBackupAncillaryEnvironment,
   postgresBackupEnvironment,
   preparePostgresBackupConnection,
+  resolvePostgresBackupTool,
   runBundledPostgresDump,
   runNativePostgresDump,
   readPostgresDumpOffline,
@@ -1063,45 +1063,6 @@ function inspectPostgresDump(config: GatewayRuntimeConfig, filePath: string): vo
   readPostgresDumpOffline({ filePath, env, command: resolvePostgresBackupTool("pg_restore", config, env) });
 }
 
-function resolvePostgresBackupTool(tool: "pg_dump" | "pg_restore", config: GatewayRuntimeConfig, env: NodeJS.ProcessEnv): string {
-  const explicitPath = process.env.GOATCITADEL_PG_DUMP_PATH?.trim();
-  if (tool === "pg_dump" && explicitPath) return explicitPath;
-  const fileName = process.platform === "win32" ? `${tool}.exe` : tool;
-  if (tool === "pg_restore" && explicitPath && path.isAbsolute(explicitPath)) {
-    const sibling = path.join(path.dirname(explicitPath), fileName);
-    if (fsSync.existsSync(sibling)) return sibling;
-  }
-
-  // "auto" is the native-discovery sentinel, not a directory; resolving it as
-  // one looks for <root>/auto/pg_dump and misses the discovered install.
-  const configuredBinDir = config.assistant.database.bundledPostgres.binDir?.trim();
-  if (configuredBinDir && configuredBinDir !== AUTO_NATIVE_BIN_DIR) {
-    const baseDir = path.isAbsolute(configuredBinDir)
-      ? configuredBinDir
-      : path.resolve(config.rootDir, configuredBinDir);
-    const configuredCommand = path.join(baseDir, fileName);
-    if (fsSync.existsSync(configuredCommand)) {
-      return configuredCommand;
-    }
-  }
-
-  const resolvedOnPath = resolveCommandOnPath(fileName, env);
-  if (resolvedOnPath) {
-    return resolvedOnPath;
-  }
-
-  // The same standard install locations the native bundled runtime
-  // auto-discovers (e.g. Program Files\PostgreSQL\16\bin), often not on PATH.
-  const discovered = discoverNativePostgresTool(tool);
-  if (discovered) {
-    return discovered;
-  }
-
-  throw new Error(
-    `Postgres backup requires ${tool} from PATH or a standard PostgreSQL install. Configure assistant.database.bundledPostgres.binDir with the PostgreSQL client tool directory.`,
-  );
-}
-
 function redactPgDumpFailure(error: unknown, connectionString: string): string {
   const stderr = (error as { stderr?: unknown } | null)?.stderr;
   const detail =
@@ -1114,25 +1075,6 @@ function redactPgDumpFailure(error: unknown, connectionString: string): string {
     .split(connectionString)
     .join("[redacted connection string]")
     .replace(/(postgres(?:ql)?:\/\/)[^@\s/]*@/gi, "$1[redacted]@");
-}
-
-function resolveCommandOnPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
-  try {
-    const locator = process.platform === "win32" ? "where.exe" : "which";
-    const output = execFileSync(locator, [command], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-      env,
-    }).trim();
-    const first = output
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean);
-    return first || undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function isEphemeralSqliteSidecar(filePath: string): boolean {

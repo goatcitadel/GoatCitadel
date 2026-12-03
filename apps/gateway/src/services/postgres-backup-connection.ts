@@ -1,14 +1,62 @@
 import { execFileSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { GatewayRuntimeConfig } from "../config.js";
+import { discoverNativePostgresTool } from "../native-postgres-discovery.js";
+import { AUTO_NATIVE_BIN_DIR } from "../postgres-runtime-config.js";
 import { createWindowsScratchSecurity } from "./external-source-windows-security.js";
 
 const UNSUPPORTED_CONNECTION = "Postgres backup requires a supported PostgreSQL connection URI. Use an external passfile for credentials that cannot be carried safely.";
 const PRIVATE_SCRATCH_FAILURE = "Postgres backup could not establish or clean up private pg_dump credential storage.";
 const DUMP_FAILURE = "pg_dump failed for the configured PostgreSQL connection. Check database access and pg_dump availability.";
 const UNSUPPORTED_CONTROL_CHARACTERS = ["\u0000", "\n", "\r", "\u001a"] as const;
+
+export function resolvePostgresBackupTool(
+  tool: "pg_dump" | "pg_restore",
+  config: GatewayRuntimeConfig,
+  env: NodeJS.ProcessEnv,
+): string {
+  const explicitPath = process.env.GOATCITADEL_PG_DUMP_PATH?.trim();
+  if (tool === "pg_dump" && explicitPath) return explicitPath;
+  const fileName = process.platform === "win32" ? `${tool}.exe` : tool;
+  if (tool === "pg_restore" && explicitPath && path.isAbsolute(explicitPath)) {
+    const sibling = path.join(path.dirname(explicitPath), fileName);
+    if (existsSync(sibling)) return sibling;
+  }
+
+  // "auto" selects native discovery through PATH and standard install locations.
+  const configuredBinDir = config.assistant.database.bundledPostgres.binDir?.trim();
+  if (configuredBinDir && configuredBinDir !== AUTO_NATIVE_BIN_DIR) {
+    const configuredCommand = path.resolve(config.rootDir, configuredBinDir, fileName);
+    if (existsSync(configuredCommand)) return configuredCommand;
+  }
+
+  const discovered = resolveCommandOnPath(fileName, env) ?? discoverNativePostgresTool(tool);
+  if (discovered) return discovered;
+
+  throw new Error(
+    `Postgres backup requires ${tool} from PATH or a standard PostgreSQL install. Configure assistant.database.bundledPostgres.binDir with the PostgreSQL client tool directory.`,
+  );
+}
+
+function resolveCommandOnPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    const locator = process.platform === "win32" ? "where.exe" : "which";
+    return execFileSync(locator, [command], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+      env,
+    })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+  } catch {
+    return undefined;
+  }
+}
 
 function hasUnsupportedControlCharacter(value: string): boolean {
   return UNSUPPORTED_CONTROL_CHARACTERS.some((character) => value.includes(character));
