@@ -10,6 +10,7 @@ const monacoRoot = path.join(distRoot, "vendor", "monaco", "vs");
 const budgets = {
   initialCssBytes: 100 * 1024,
   initialJsBytes: 450 * 1024,
+  cockpitStartupJsBytes: 1_200_000,
   lazyJsBytes: 900 * 1024,
 };
 
@@ -49,6 +50,30 @@ function requireMatchingAsset(assetFiles, label, matcher) {
   return match;
 }
 
+function cockpitStartupAssets() {
+  const manifestPath = path.join(distRoot, ".vite", "manifest.json");
+  if (!fs.existsSync(manifestPath)) {
+    fail("Mission Control Next dist output is missing its Vite manifest. Run the build first.");
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const cockpitEntry = manifest["index.html"]?.dynamicImports?.find((key) => manifest[key]?.name === "cockpit-entry");
+  if (!cockpitEntry) fail("Expected the page entry to load Cockpit in the Vite manifest.");
+  const pending = ["index.html", cockpitEntry];
+  const files = new Set();
+  while (pending.length > 0) {
+    const key = pending.pop();
+    const chunk = manifest[key];
+    if (!chunk?.file?.endsWith(".js") || !fs.existsSync(path.join(distRoot, chunk.file))) {
+      fail(`Expected Cockpit startup chunk ${key} from the Vite manifest.`);
+    }
+    if (files.has(chunk.file)) continue;
+    files.add(chunk.file);
+    // Static imports include the runtime and shared vendors. Deferred routes have their own per-chunk budget.
+    pending.push(...(chunk.imports ?? []));
+  }
+  return [...files];
+}
+
 const indexHtml = readIndexHtml();
 const assetFiles = listAssetFiles();
 
@@ -85,6 +110,16 @@ if (!fs.existsSync(entryScriptPath)) {
 const entryScriptSize = fs.statSync(entryScriptPath).size;
 if (entryScriptSize > budgets.initialJsBytes) {
   fail(`Initial shell JS is ${entryScriptSize} bytes; budget is ${budgets.initialJsBytes} bytes.`);
+}
+
+const cockpitStartupFiles = cockpitStartupAssets();
+const cockpitStartupSize = cockpitStartupFiles.reduce(
+  (sum, file) => sum + fs.statSync(path.join(distRoot, file)).size,
+  0,
+);
+const cockpitStartupBudget = `Cockpit startup JS: ${cockpitStartupSize} bytes / ${budgets.cockpitStartupJsBytes} bytes (${cockpitStartupFiles.map(normalizeAssetName).join(", ")})`;
+if (cockpitStartupSize > budgets.cockpitStartupJsBytes) {
+  fail(`${cockpitStartupBudget}; budget exceeded.`);
 }
 
 const initialCssSize = stylesheetAssets.reduce((sum, assetName) => {
@@ -167,5 +202,6 @@ if (oversizedLazyAsset) {
 
 console.log("[perf-check:next] Mission Control Next budgets passed.");
 console.log(`[perf-check:next] entry JS: ${entryScriptSize} bytes (${entryScript})`);
+console.log(`[perf-check:next] ${cockpitStartupBudget}`);
 console.log(`[perf-check:next] initial CSS: ${initialCssSize} bytes (${stylesheetAssets.join(", ")})`);
 console.log(`[perf-check:next] lazy JS chunks checked: ${lazyJsAssets.length}`);

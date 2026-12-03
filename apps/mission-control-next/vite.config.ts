@@ -695,6 +695,7 @@ export default defineConfig(({ mode, command }) => {
     },
     build: {
       target: ["chrome120", "edge120", "firefox120", "safari17"],
+      manifest: true,
       modulePreload: {
         resolveDependencies: (_chunk, dependencies, { hostId, hostType }) =>
           // The Cockpit entry and its static runtime are already evaluating when a deferred entry runs.
