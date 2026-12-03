@@ -320,9 +320,20 @@ function refusalBody(message: string, details: CapabilityPluginRefusal["details"
 
 function diagnosticOf(error: unknown): unknown {
   if (error === undefined) return undefined;
-  const diagnostic =
-    error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : { value: error };
+  // `error` and `code` are keys the non-verbose logger keeps; `name`, `stack` and `cause` show in verbose logs.
+  const diagnostic = error instanceof Error ? errorDiagnostic(error) : { value: error };
   return redactStructuredSecrets(diagnostic).value;
+}
+
+function errorDiagnostic(error: Error): Record<string, unknown> {
+  const code = (error as { code?: unknown }).code;
+  return {
+    error: error.message,
+    ...(typeof code === "string" || typeof code === "number" ? { code } : {}),
+    name: error.name,
+    stack: error.stack,
+    ...(error.cause instanceof Error ? { cause: error.cause.message } : {}),
+  };
 }
 
 function requirePlugins(fastify: FastifyInstance) {

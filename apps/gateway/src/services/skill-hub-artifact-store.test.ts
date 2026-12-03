@@ -109,6 +109,17 @@ class FailStagingPermissionsFilesystem extends TestArtifactFilesystem {
   }
 }
 
+class FailWithKnownCauseFilesystem extends TestArtifactFilesystem {
+  public constructor(private readonly failure: Error) {
+    super();
+  }
+
+  public override async chmod(absolutePath: string, mode: number, signal: AbortSignal): Promise<void> {
+    if (absolutePath.includes(".staging-") && mode === 0o700) throw this.failure;
+    await super.chmod(absolutePath, mode, signal);
+  }
+}
+
 class ClaimIdentitySwapAfterStageFilesystem extends TestArtifactFilesystem {
   public stageCreated = false;
   public renameCount = 0;
@@ -355,6 +366,23 @@ describe("SkillHubArtifactStore", () => {
     );
     const prefix = path.join(storeRoot, "sha256", expected.treeSha256.slice(0, 2));
     await expect(fs.readdir(prefix)).resolves.toEqual([]);
+  });
+
+  it("keeps the original failure as the cause of a filesystem_error", async () => {
+    const { source, storeRoot } = await fixture();
+    const expected = await captureSkillContentIntegrity(source);
+    const original = new Error("synthetic ACL failure");
+    const store = new SkillHubArtifactStore(storeRoot, { filesystem: new FailWithKnownCauseFilesystem(original) });
+
+    const failure = await store
+      .publishFromDirectory({ sourceDir: source, expectedTreeSha256: expected.treeSha256 })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(failure).toBeInstanceOf(SkillHubArtifactStoreError);
+    expect((failure as SkillHubArtifactStoreError).code).toBe("filesystem_error");
+    expect((failure as SkillHubArtifactStoreError).cause).toBe(original);
   });
 
   it("recovers an exact directory installed before settlement without replacing its identity", async () => {
