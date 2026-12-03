@@ -4314,6 +4314,7 @@ describe("LlmService", () => {
           .join("");
         expect(text).toBe("partial answer");
         expect(finishReasonsOf(chunks)).toEqual(["length"]);
+        expect(chunks.at(-1)?.usage).toMatchObject({ input_tokens: 4, output_tokens: 900 });
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -4371,6 +4372,7 @@ describe("LlmService", () => {
           messages: [{ role: "user", content: "hello" }],
         });
         expect(completion.choices?.[0]?.finish_reason).toBe("length");
+        expect(completion.usage).toMatchObject({ input_tokens: 4, output_tokens: 900 });
         expect((completion.choices?.[0]?.message as Record<string, unknown> | undefined)?.content).toBe("cut off");
       } finally {
         globalThis.fetch = originalFetch;
