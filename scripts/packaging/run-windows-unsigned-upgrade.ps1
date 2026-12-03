@@ -59,6 +59,14 @@ if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvarian
 
 $postgresBin = $null
 if ($StorageBackend -ceq "bundled-postgres") {
+  # PostgreSQL drops the Administrators group on Windows. Give the runner account
+  # direct access to this job's disposable profile and tool directories.
+  $runnerIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+  try { $runnerSid = $runnerIdentity.User.Value }
+  finally { $runnerIdentity.Dispose() }
+  & icacls.exe $scratch /grant "*${runnerSid}:(OI)(CI)M" | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "Could not set the PostgreSQL fixture permissions." }
+
   # EDB ships these Windows tools as x64. Record the tool architecture separately from the app and runner.
   $archiveName = "postgresql-16.16-2-windows-x64-binaries.zip"
   $archive = Join-Path $scratch $archiveName
