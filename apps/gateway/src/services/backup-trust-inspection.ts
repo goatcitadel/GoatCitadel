@@ -56,7 +56,9 @@ export class LatestBackupTrustReader {
       await fingerprintPublishedBackup(path.join(backupDir, name)),
     ]);
     const hit = this.cache;
-    if (hit?.key === key && this.now() - hit.verifiedAtMs < BACKUP_TRUST_REVERIFY_MS) {
+    // A clock stepped backwards (negative elapsed time) counts as expired rather than stretching the window.
+    const elapsedMs = hit ? this.now() - hit.verifiedAtMs : -1;
+    if (hit?.key === key && elapsedMs >= 0 && elapsedMs < BACKUP_TRUST_REVERIFY_MS) {
       return { ...hit.value, cached: true };
     }
     let pending = this.inflight.get(key);
@@ -64,7 +66,8 @@ export class LatestBackupTrustReader {
       const verifiedAtMs = this.now();
       pending = this.verify(backupDir, latest)
         .then((value) => {
-          this.cache = { key, value, verifiedAtMs };
+          // A slower inspection of an older backup must not replace a newer entry.
+          if (verifiedAtMs >= (this.cache?.verifiedAtMs ?? -Infinity)) this.cache = { key, value, verifiedAtMs };
           return value;
         })
         .finally(() => this.inflight.delete(key));

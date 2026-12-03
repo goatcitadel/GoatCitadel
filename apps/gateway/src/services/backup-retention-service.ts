@@ -385,7 +385,7 @@ export class BackupRetentionService {
     if (!latest) {
       return undefined;
     }
-    return latest && this.trustReader.read(backupDir, latest);
+    return this.trustReader.read(backupDir, latest);
   }
 
   public async createBackup(input?: {

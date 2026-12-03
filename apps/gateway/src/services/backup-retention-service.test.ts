@@ -464,6 +464,31 @@ describe("BackupRetentionService", () => {
       expect(copy).toHaveBeenCalledTimes(1);
     });
 
+    it("does not cache a copy failure on an unchanged backup", async () => {
+      const { service } = await setup();
+      const originalCp = fs.cp.bind(fs);
+      let failed = false;
+      const copy = vi.spyOn(fs, "cp").mockImplementation(async (source, destination, options) => {
+        if (!failed) {
+          failed = true;
+          throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+        }
+        await originalCp(source, destination, options);
+      });
+      await expect(service.inspectLatestBackupTrust()).rejects.toThrow(/EIO/);
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ verified: true, cached: false });
+      expect(copy).toHaveBeenCalledTimes(2);
+    });
+
+    it("treats a backwards clock step as expired instead of extending the reuse window", async () => {
+      const { service, clock } = await setup();
+      const copy = vi.spyOn(fs, "cp");
+      await service.inspectLatestBackupTrust();
+      clock.now -= 60_000;
+      await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({ cached: false });
+      expect(copy).toHaveBeenCalledTimes(2);
+    });
+
     it("re-verifies an unchanged backup once the re-verification interval has passed", async () => {
       const { service, clock } = await setup();
       const copy = vi.spyOn(fs, "cp");
