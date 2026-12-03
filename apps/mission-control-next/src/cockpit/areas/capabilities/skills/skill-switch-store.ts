@@ -1,14 +1,26 @@
 import { useSyncExternalStore } from "react";
-import type { CapabilitySkillState } from "@goatcitadel/contracts";
+import type { CapabilitySkillItem, CapabilitySkillState, SkillLifecycleState } from "@goatcitadel/contracts";
+
+/** Whether the AI could use a skill, and its review state, as the list showed them when a change began. */
+export interface SkillReview {
+  readonly callable: boolean;
+  readonly lifecycleState?: SkillLifecycleState;
+}
 
 /**
  * A change the switch asked for and is following: the state it asked for, and the state the list showed when it
  * asked. `target` is unknown for a wait picked up from the list after a reload, so the list's state moving away from
  * `from` is what ends it then.
+ *
+ * `review` is set for a change that may approve the skill's changed files. Approving them (`kind: "reactivation"`)
+ * switches nothing, so only the list's `callable` or review state moving away from `review` ends it, never the state.
+ * A wait picked up for a skill whose files changed may be either kind, so either one moving ends it.
  */
 export interface SkillChange {
   readonly target?: CapabilitySkillState;
   readonly from: CapabilitySkillState;
+  readonly review?: SkillReview;
+  readonly kind?: "reactivation";
 }
 
 /**
@@ -34,7 +46,7 @@ export type SkillSwitchEntry =
    * Why the last change didn't happen. `change` is set only when the checks ran out while the change was still being
    * applied, so the line goes once the list shows it. `revision` is the skill's version in the list when it failed:
    * a line without `change` goes once the skill moves past it some other way, except a conflict, whose line stays until
-   * Reload or the next click.
+   * Reload or the next click. `kind` says the change was approving the skill's changed files.
    */
   | {
       readonly phase: "failed";
@@ -42,11 +54,46 @@ export type SkillSwitchEntry =
       readonly conflict: boolean;
       readonly change?: SkillChange;
       readonly revision?: number;
+      readonly kind?: "reactivation";
     };
 
 export type FollowingEntry = Extract<SkillSwitchEntry, { phase: "waiting" | "applying" }>;
 
 export const SAVING: SkillSwitchEntry = { phase: "saving" };
+
+/**
+ * Whether the list's row shows the change: the state asked for, or after a reload any move away from the old one. A
+ * change that may approve the skill's changed files also shows once the AI can use it or its review state moves on;
+ * approving them switches nothing, so for that change only its review counts.
+ */
+export function shows(change: SkillChange, row: CapabilitySkillItem): boolean {
+  if (change.target) return row.state === change.target;
+  const reviewed =
+    change.review !== undefined &&
+    (row.callable !== change.review.callable || row.lifecycleState !== change.review.lifecycleState);
+  return reviewed || (change.kind !== "reactivation" && row.state !== change.from);
+}
+
+/** Only the change an entry follows, without its phase or its wait. */
+export const changeOf = ({ target, from, review, kind }: SkillChange): SkillChange => ({
+  ...(target ? { target } : {}),
+  from,
+  ...(review ? { review } : {}),
+  ...(kind ? { kind } : {}),
+});
+
+/** The change's kind, to spread into an entry or a failure. */
+export const kindOf = ({ kind }: SkillChange) => (kind ? { kind } : {});
+
+/** Whether the AI can use the skill, and its review state, as the list shows them now. */
+export const reviewOf = ({ callable, lifecycleState }: CapabilitySkillItem): SkillReview => ({
+  callable,
+  ...(lifecycleState ? { lifecycleState } : {}),
+});
+
+/** The change an entry follows, waits on or failed at approves the skill's changed files. */
+export const approvesFiles = (entry: SkillSwitchEntry | undefined) =>
+  entry !== undefined && entry.phase !== "saving" && entry.kind === "reactivation";
 
 // Entries live for this app session, outside any component. One skill can show as a row and in the open panel at
 // once, and a wait for an approval outlasts both. Nothing here is stored in the browser.

@@ -15,7 +15,13 @@ import { SkillPanelDetail } from "./SkillPanelDetail";
 import { SkillPanelSwitch } from "./SkillPanelSwitch";
 import { SkillRemoval } from "./SkillRemoval";
 import { removalLeftoversKey } from "./skill-removal-outcome";
-import { presentSkillState, presentSkillUses, skillCategoryLabel, SKILL_TONE_TEXT } from "./skill-view";
+import {
+  presentSkillState,
+  presentSkillUses,
+  skillCategoryLabel,
+  SKILL_TONE_TEXT,
+  unreadableFilesWarning,
+} from "./skill-view";
 import { useSkillSwitch } from "./use-skill-switch";
 
 const NOT_LISTED = <p className="text-sm text-fg-muted">This skill isn&apos;t in the list anymore.</p>;
@@ -47,6 +53,9 @@ function SkillDetails({
   // The uses line has its own section here, so an On skill's reason is left empty.
   const state = presentSkillState(item, sw);
   const detail = useQuery(skillDetailQuery(activeWorkspaceId, item.skillId));
+  // Files that couldn't be read: the Gateway's own warning says why better than the review state the list gives.
+  const reason =
+    (state.kind === "not_usable" ? unreadableFilesWarning(recordView(detail).record) : undefined) ?? state.reason;
   return (
     <div className="space-y-4">
       {/* The inspector's title names the skill, so the panel starts with its state, origin and category. */}
@@ -58,12 +67,12 @@ function SkillDetails({
           <span className="text-sm text-fg-secondary">{skillCategoryLabel(item.category)}</span>
         </div>
         {/* A wait's reason stands under the switch, beside the way to review the change. */}
-        {!sw.waiting && (state.reason || state.link) ? (
+        {!sw.waiting && (reason || state.link) ? (
           <p className={cn("text-sm", SKILL_TONE_TEXT[state.tone])}>
-            {state.reason}
+            {reason}
             {state.link ? (
               <>
-                {state.reason ? " " : null}
+                {reason ? " " : null}
                 <NativeOwnerLink scope={item.skillId} href={state.link.href}>
                   {state.link.label}
                 </NativeOwnerLink>
@@ -129,10 +138,11 @@ function SkillPanelBody({
 
 /**
  * The details panel of one installed skill, shown in the inspector: its state, origin and category, its description,
- * its switch with Pause or Resume and the approval in place, how often it was used, its tags (each one searches the
- * tab), its instructions, where it came from, and the collapsed Technical details. It reads the skill from the list the
- * Skills tab keeps, so the switch and the state follow that list; only the instructions and the technical details are
- * read for the panel.
+ * its switch with Pause or Resume, Approve changed files for a skill whose files changed since you approved it, and
+ * the approval in place, how often it was used, its tags (each one searches the tab), its instructions, where it came
+ * from, and the collapsed Technical details. A skill whose files couldn't be read says so in the Gateway's own words,
+ * with nothing to approve. It reads the skill from the list the Skills tab keeps, so the switch and the state follow
+ * that list; only the instructions and the technical details are read for the panel.
  *
  * Beside the page the skill's row announces its switch, so the docked panel stays quiet; a modal inspector (the phone
  * sheet, the expanded panel) hides the page from screen readers, so there the panel announces itself. A panel opened

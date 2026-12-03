@@ -9,6 +9,7 @@ import type {
   CapabilitySkillsResponse,
   CapabilitySkillUsageResponse,
 } from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CockpitNavigationProvider } from "../../../app/CockpitNavigationProvider";
 import { InspectorPanel, InspectorProvider, useInspector } from "../../../app/inspector";
@@ -34,6 +35,7 @@ const api = vi.hoisted(() => ({
   fetchCapabilitySkillUsage: vi.fn(),
   fetchCapabilitySkillDetail: vi.fn(),
   setCapabilitySkillState: vi.fn(),
+  reactivateCapabilitySkill: vi.fn(),
   requestCapabilitySkillRemoval: vi.fn(),
   fetchCapabilitySkillRemoval: vi.fn(),
 }));
@@ -282,6 +284,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (_workspaceId: string, skillId: string) => detailOf(skillId));
   api.setCapabilitySkillState.mockReset();
+  api.reactivateCapabilitySkill.mockReset();
   api.requestCapabilitySkillRemoval.mockReset();
   api.fetchCapabilitySkillRemoval
     .mockReset()
@@ -749,6 +752,222 @@ describe("Skill panel switch", () => {
     // The switch reads the approval at once, without waiting for its next check.
     await vi.waitFor(() => expect(panelText()).toContain("Not changed. The change was declined."));
     expect(buttonIn(review(), "Deny")).toBeUndefined();
+  });
+});
+
+describe("Skill panel changed files", () => {
+  const CHANGED_LINE =
+    "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
+  const UNREADABLE =
+    "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+  /** A workspace skill whose files changed after it was approved, as the Gateway lists it. */
+  const FIELD_NOTES = skill({
+    skillId: "field-notes",
+    name: "Field notes",
+    origin: "workspace",
+    callable: false,
+    lifecycleState: "candidate",
+    reactivatable: true,
+  });
+  /** The same skill once its new files are approved. */
+  const APPROVED_NOTES = skill({ skillId: "field-notes", name: "Field notes", origin: "workspace" });
+
+  /** Approving Field notes' changed files, as the Gateway makes it: danger, in no workspace. */
+  function reactivationApproval(): ApprovalRequest {
+    const files = { treeSha256: TREE, fileCount: 2, totalBytes: 2048 };
+    return {
+      approvalId: APPROVAL_ID,
+      kind: "skill.lifecycle",
+      riskLevel: "danger",
+      status: "pending",
+      payload: {
+        skillLifecycle: {
+          schemaVersion: "goatcitadel.skill-lifecycle-approval.v1",
+          scopeKind: "global",
+          subjectKind: "skill",
+          subjectId: "field-notes",
+          action: "skill_integrity_reactivate",
+          requestSha256: "a".repeat(64),
+          expectedStateSha256: "b".repeat(64),
+        },
+        request: {
+          schemaVersion: "goatcitadel.skill-lifecycle-request-envelope.v1",
+          requesterId: "operator",
+          mutation: { skillId: "field-notes", manifestVersion: "goatcitadel.skill-tree.v1", ...files },
+        },
+      },
+      preview: {
+        title: "Approve this skill's changed files",
+        action: "skill_integrity_reactivate",
+        skillId: "field-notes",
+        skillName: "Field notes",
+        ...files,
+      },
+      createdAt: "2026-10-29T10:00:00.000Z",
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      explanationStatus: "not_requested",
+    };
+  }
+
+  /** A refusal from the reactivation route, with the route's own body. */
+  function refusedReactivation(error: string, code: string, reason: string) {
+    return new ApiRequestError(error, {
+      kind: "http",
+      method: "POST",
+      path: "/api/v1/capabilities/skills/reactivation",
+      status: 409,
+      body: { error, code, details: { reason } },
+    });
+  }
+
+  const badge = () => body()!.querySelector("[data-tone]")?.textContent;
+  const approveFiles = () => buttonIn(body(), "Approve changed files");
+
+  async function openChanged(item: CapabilitySkillItem = FIELD_NOTES) {
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, item]));
+    await renderTab();
+    await openPanel(item.name);
+  }
+
+  it.each([
+    ["one with a switch", FIELD_NOTES],
+    ["one it can't switch", { ...FIELD_NOTES, switchable: false }],
+  ])("says a changed skill's files wait for your approval and offers to approve them: %s", async (_what, item) => {
+    await openChanged(item);
+    expect(badge()).toBe("Changed since you approved it");
+    // Said on the panel itself, not only inside Technical details (which are off here).
+    expect(panelText()).toContain(CHANGED_LINE);
+    expect(body()!.querySelector("details")).toBeNull();
+    expect(panelText()).not.toContain("It hasn't been reviewed");
+    expect(approveFiles()).toBeDefined();
+    expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
+    // The row says it too; the files are approved in the panel.
+    expect(rowOf("Field notes").textContent).toContain("Changed since you approved it");
+    expect(buttonIn(rowOf("Field notes"), "Approve changed files")).toBeUndefined();
+  });
+
+  it("asks for the approval and decides it in place in one click, never in the Inbox", async () => {
+    stored = reactivationApproval();
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "waiting", approvalId: APPROVAL_ID });
+    await openChanged();
+
+    await press(approveFiles());
+    expect(api.reactivateCapabilitySkill).toHaveBeenCalledExactlyOnceWith("field-notes");
+    expect(api.setCapabilitySkillState).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(buttonIn(review(), "Approve once")).toBeDefined());
+    expect(dialog()).toBeUndefined();
+    expect(review()?.querySelector("h3")?.textContent).toBe("Approve this skill's changed files");
+    expect(review()?.textContent).toContain("Approve the changed files of Field notes so the AI can use it again.");
+    expect(review()?.textContent).toContain("Applies to every workspace.");
+    expect(badge()).toBe("Waiting for your approval");
+    expect(panelText()).toContain("The change applies once you approve it.");
+    expect(approveFiles()?.getAttribute("aria-busy")).toBe("true");
+    expect(body()?.querySelector('a[href*="inbox"]')).toBeNull();
+    expect(panelText()).not.toContain("Inbox");
+
+    // Approved: once the list shows the new files approved, the skill is usable and nothing is left to approve.
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, APPROVED_NOTES]));
+    await press(buttonIn(review(), "Approve once"));
+    expect(decisions.resolveApproval).toHaveBeenCalledExactlyOnceWith(APPROVAL_ID, "approve");
+    await vi.waitFor(() => expect(badge()).toBe("On"), { timeout: 4_000 });
+    expect(approveFiles()).toBeUndefined();
+    expect(panelText()).not.toContain(CHANGED_LINE);
+    expect(panelText()).not.toContain("Not changed");
+  });
+
+  it("applies at once when your setting approves it, reads the panel again, and keeps focus in the panel", async () => {
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "approved", approvalId: APPROVAL_ID });
+    await openChanged();
+    const detailReads = api.fetchCapabilitySkillDetail.mock.calls.length;
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, APPROVED_NOTES]));
+
+    await press(approveFiles());
+    expect(approveFiles()?.getAttribute("aria-busy")).toBe("true");
+    expect(buttonIn(body(), "Approve once")).toBeUndefined();
+    await vi.waitFor(() => expect(badge()).toBe("On"), { timeout: 4_000 });
+    expect(approveFiles()).toBeUndefined();
+    expect(panelText()).toContain("Takes effect in new chats.");
+    expect(api.fetchCapabilitySkillDetail.mock.calls.length).toBeGreaterThan(detailReads);
+    expect(approvals.fetchApproval).not.toHaveBeenCalled();
+    // The button went with the change it asked for, so focus moves to the skill's switch, not to the page.
+    await vi.waitFor(() => expect(document.activeElement).toBe(body()?.querySelector('[role="switch"]')));
+  });
+
+  it("says a declined approval was declined and offers to ask again", async () => {
+    stored = reactivationApproval();
+    api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "waiting", approvalId: APPROVAL_ID });
+    await openChanged();
+    await press(approveFiles());
+    await vi.waitFor(() => expect(buttonIn(review(), "Deny")).toBeDefined());
+
+    await press(buttonIn(review(), "Deny"));
+    await vi.waitFor(() => expect(panelText()).toContain("Not changed. The change was declined."));
+    expect(buttonIn(body(), "Deny")).toBeUndefined();
+    expect(badge()).toBe("Changed since you approved it");
+    expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("says the files changed again and reads the skill again, so you review the new ones", async () => {
+    const again = "This skill's files changed again. Refresh and review the new version.";
+    api.reactivateCapabilitySkill.mockRejectedValueOnce(
+      refusedReactivation(again, "WRITE_CONFLICT", "files_changed_again"),
+    );
+    await openChanged();
+    const listReads = api.fetchCapabilitySkills.mock.calls.length;
+    const detailReads = api.fetchCapabilitySkillDetail.mock.calls.length;
+
+    await press(approveFiles());
+    await vi.waitFor(() => expect(panelText()).toContain(again));
+    expect(api.fetchCapabilitySkills.mock.calls.length).toBeGreaterThan(listReads);
+    expect(api.fetchCapabilitySkillDetail.mock.calls.length).toBeGreaterThan(detailReads);
+    expect(buttonIn(body(), "Reload")).toBeDefined();
+    expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("shows the route's own refusal", async () => {
+    const refusal = "Only a workspace or managed skill whose files changed can be approved again.";
+    api.reactivateCapabilitySkill.mockRejectedValueOnce(
+      refusedReactivation(refusal, "STATE_CONFLICT", "not_reactivatable"),
+    );
+    await openChanged();
+    // The list read after the refusal no longer offers it: the line stays, under a panel with nothing to approve.
+    api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, APPROVED_NOTES]));
+
+    await press(approveFiles());
+    await vi.waitFor(() => expect(badge()).toBe("On"));
+    expect(panelText()).toContain(refusal);
+    expect(approveFiles()).toBeUndefined();
+  });
+
+  it("shows the warning of a skill whose files couldn't be read, and nothing to approve", async () => {
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      detailOf(
+        skillId,
+        skillId === "field-notes"
+          ? { trustLabel: "Files unreadable", reviewWarning: UNREADABLE, provenance: { source: "workspace" } }
+          : {},
+      ),
+    );
+    await openChanged(skill({ ...APPROVED_NOTES, callable: false, lifecycleState: "candidate" }));
+
+    await vi.waitFor(() => expect(panelText()).toContain(UNREADABLE));
+    expect(badge()).toBe("Not usable yet");
+    expect(panelText()).not.toContain("It hasn't been reviewed");
+    expect(approveFiles()).toBeUndefined();
+  });
+
+  it("offers nothing to approve for a built-in skill whose files changed", async () => {
+    await openChanged(
+      skill({
+        skillId: "research",
+        name: "Research",
+        origin: "built_in",
+        callable: false,
+        lifecycleState: "candidate",
+      }),
+    );
+    expect(badge()).toBe("Not usable yet");
+    expect(approveFiles()).toBeUndefined();
   });
 });
 
