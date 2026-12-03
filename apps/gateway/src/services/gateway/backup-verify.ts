@@ -482,12 +482,21 @@ async function collectPayloadFiles(payloadDir: string, issues: BackupVerifyIssue
       if (!entry.isFile()) {
         continue;
       }
-      const relativePath = path.relative(payloadDir, fullPath).replaceAll("\\", "/");
-      const normalizedPath = normalizeBackupRelativePath(relativePath);
+      const relativePath = path.relative(payloadDir, fullPath).split(path.sep).join("/");
+      // On POSIX a backslash is a literal filename character, not a separator.
+      const normalizedPath = relativePath.includes("\\") ? undefined : normalizeBackupRelativePath(relativePath);
       if (!normalizedPath) {
         issues.push({
           code: "payload_invalid_path",
           message: `Payload contains an invalid file path: ${relativePath}`,
+          path: relativePath,
+        });
+        continue;
+      }
+      if (files.has(normalizedPath)) {
+        issues.push({
+          code: "payload_invalid_path",
+          message: `Payload contains multiple files with the same normalized path: ${normalizedPath}.`,
           path: relativePath,
         });
         continue;

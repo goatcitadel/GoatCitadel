@@ -182,6 +182,20 @@ describe("verifyBackupAtPath", () => {
     ]);
   });
 
+  it.skipIf(process.platform === "win32")("rejects a literal backslash in a POSIX payload name", async () => {
+    const backupPath = await createBackupFixture("valid");
+    const payload = path.join(backupPath, "payload");
+    const bytes = await readFile(path.join(payload, "config", "llm-providers.json"));
+    await writeFile(path.join(payload, "config\\llm-providers.json"), bytes);
+
+    const result = await verifyBackupAtPath(backupPath);
+
+    expect(result.verified).toBe(false);
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ code: "payload_invalid_path", path: "config\\llm-providers.json" }),
+    );
+  });
+
   it("reports legacy manifests as integrity-verified but contract-incomplete", async () => {
     const backupPath = await createBackupFixture("legacy");
     const result = await verifyBackupAtPath(backupPath);
