@@ -66,6 +66,7 @@ it("discards an in-flight preview when operator access changes", async () => {
         title: "Example script",
         kind: "workspace",
         sourceId: "file",
+        path: "scripts/example.ts",
         retention: "temporary",
         retentionVersion: 0,
         expiresAt: null,
@@ -146,4 +147,64 @@ it("keeps the loaded list and shows an inline note if Refresh fails", async () =
   );
   expect(host.textContent).toContain("Example script");
   expect(host.textContent).not.toContain("Scripts unavailable");
+});
+
+it("offers preview for readable script references and keeps links to the original owners", async () => {
+  const common = { workspaceId: "one", retention: "permanent", retentionVersion: 0, expiresAt: null } as const;
+  vi.mocked(fetchScripts).mockResolvedValue({
+    items: [
+      {
+        ...common,
+        id: "unlinked",
+        kind: "managed",
+        sourceId: "unlinked",
+        title: "Managed file without a conversation",
+        path: "scripts/unlinked.ts",
+        projectId: "project",
+        revision: "current",
+      },
+      {
+        ...common,
+        id: "external",
+        kind: "workspace",
+        sourceId: "external",
+        title: "File outside the preview root",
+        sessionId: "source",
+      },
+      {
+        ...common,
+        id: "linked",
+        kind: "managed",
+        sourceId: "linked",
+        title: "Managed file with a conversation",
+        path: "scripts/linked.ts",
+        projectId: "project",
+        revision: "current",
+        sessionId: "source",
+      },
+      {
+        ...common,
+        id: "generated",
+        kind: "generated",
+        sourceId: "generated",
+        title: "Saved Chat script",
+        sessionId: "source",
+      },
+    ],
+    coverage: "",
+  });
+  render();
+  await vi.waitFor(() => expect(host.textContent).toContain("Saved Chat script"));
+
+  const row = (title: string) =>
+    [...host.querySelectorAll("h2")].find((heading) => heading.textContent === title)?.closest("li");
+  const preview = (title: string) =>
+    [...(row(title)?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Preview");
+
+  expect(row("Managed file without a conversation")?.querySelector("a")?.textContent).toBe("Open project");
+  expect(row("File outside the preview root")?.querySelector("a")?.textContent).toBe("Open source conversation");
+  expect(preview("Managed file without a conversation")).toBeUndefined();
+  expect(preview("File outside the preview root")).toBeUndefined();
+  expect(preview("Managed file with a conversation")).toBeDefined();
+  expect(preview("Saved Chat script")).toBeDefined();
 });

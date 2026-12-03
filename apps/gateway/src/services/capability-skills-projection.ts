@@ -13,6 +13,7 @@ import {
   type SkillRuntimeState,
 } from "@goatcitadel/contracts";
 import { parseSkillLifecycleApprovalBinding } from "./skill-governance-journey-producer.js";
+import { isSkillIntegrityReactivatable } from "./skill-source-lifecycle.js";
 
 const STATE_BY_RUNTIME_STATE: Readonly<Record<SkillRuntimeState, CapabilitySkillState>> = {
   enabled: "on",
@@ -174,6 +175,7 @@ export function buildCapabilitySkillItems(input: {
         ...(removedWith ? { removedWithPlugin: { name: removedWith.name } } : {}),
         // Revoked and listed by no installed plugin: the AI can't use it and GoatCitadel can remove it.
         ...(removedWith && skill.lifecycleState === "revoked" ? { removable: true } : {}),
+        ...(reactivatable(skill) ? { reactivatable: true as const } : {}),
       };
     })
     .sort((a, b) => compareCodeUnits(a.name, b.name) || compareCodeUnits(a.skillId, b.skillId));
@@ -223,7 +225,20 @@ export function buildCapabilitySkillDetail(
     ...(skill.note ? { note: skill.note } : {}),
     ...(skill.stateUpdatedAt ? { stateUpdatedAt: skill.stateUpdatedAt } : {}),
     ...(catalogEntry ? { catalogEntry } : {}),
+    ...(reactivatable(skill) ? { reactivatable: true as const } : {}),
   };
+}
+
+/** A workspace or managed skill whose changed files the operator can approve so the AI can use it again. */
+function reactivatable(
+  skill: Pick<SkillListItem, "source" | "capabilityCategory" | "lifecycleState" | "trustLabel">,
+): boolean {
+  return isSkillIntegrityReactivatable({
+    source: skill.source,
+    category: skill.capabilityCategory,
+    lifecycleState: skill.lifecycleState,
+    trustLabel: skill.trustLabel,
+  });
 }
 
 function compareCodeUnits(a: string, b: string): number {

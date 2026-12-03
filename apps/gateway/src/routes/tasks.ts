@@ -1129,11 +1129,8 @@ function buildAgenticHarnessProbeOptions(generatedAt: string): Parameters<typeof
     env: process.env,
     now: () => generatedAt,
     permissions: {
-      codex_cli: readBooleanEnv("GOATCITADEL_AGENTIC_HARNESS_CODEX_CLI_APPROVED"),
       claude_code: readBooleanEnv("GOATCITADEL_AGENTIC_HARNESS_CLAUDE_CODE_APPROVED"),
       opencode: readBooleanEnv("GOATCITADEL_AGENTIC_HARNESS_OPENCODE_APPROVED"),
-      gemini_cli: readBooleanEnv("GOATCITADEL_AGENTIC_HARNESS_GEMINI_CLI_APPROVED"),
-      acp: readBooleanEnv("GOATCITADEL_AGENTIC_HARNESS_ACP_APPROVED"),
       scripted_runner: readBooleanEnv("GOATCITADEL_SCRIPTED_RUNNER_APPROVED"),
     },
     sandbox: {

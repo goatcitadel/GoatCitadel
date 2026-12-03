@@ -4167,50 +4167,217 @@ describe("LlmService", () => {
     },
   );
 
-  it("retains the default event limit for non-Lite Codex Responses streams", async () => {
-    const secretStore = createTrackedSecretStore({
-      "provider:openai-codex:oauth": JSON.stringify({
-        accessToken: "codex-access-token",
-        refreshToken: "codex-refresh-token",
-        expiresAt: Date.now() + 10 * 60_000,
-        updatedAt: Date.now(),
-      }),
-    });
-    const service = new LlmService(createCodexConfig(), process.env, { secretStore });
+  it("still bounds provider streams at 65536 events", async () => {
+    const config: LlmConfigFile = {
+      activeProviderId: "local",
+      providers: [
+        {
+          providerId: "local",
+          label: "Local",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          apiStyle: "openai-chat-completions",
+          defaultModel: "local-model",
+        },
+      ],
+    };
+    const service = new LlmService(config, process.env, { secretStore: createNoopSecretStore() });
     const originalFetch = globalThis.fetch;
-    const reasoningEvents = Array.from(
-      { length: 2_049 },
-      (_entry, index) =>
-        `data: {"type":"response.reasoning_summary_text.delta","sequence_number":${index},"delta":"r"}`,
-    );
-
+    const deltas = Array.from({ length: 64 * 1024 + 1 }, () => 'data: {"choices":[{"delta":{"content":"a"}}]}');
     globalThis.fetch = vi.fn(async () => {
-      return new Response(
-        [
-          ...reasoningEvents,
-          'data: {"type":"response.completed","response":{"id":"resp_codex_guard","model":"gpt-5.5","output":[]}}',
-          "data: [DONE]",
-          "",
-        ].join("\n\n"),
-        { status: 200, headers: { "content-type": "text/event-stream" } },
-      );
+      return new Response([...deltas, "data: [DONE]", ""].join("\n\n"), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
     }) as unknown as typeof fetch;
 
     try {
       const consume = async (): Promise<void> => {
         for await (const _chunk of service.chatCompletionsStream({
-          providerId: "openai-codex",
-          model: "openai-codex/gpt-5.5",
+          providerId: "local",
+          model: "local-model",
           messages: [{ role: "user", content: "hello" }],
         })) {
           // Consume the provider stream to exercise its event guard.
         }
       };
 
-      await expect(consume()).rejects.toThrow("provider stream exceeded 2048 events.");
+      await expect(consume()).rejects.toThrow("provider stream exceeded 65536 events.");
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("completes an OpenAI-compatible stream of 3000 single-token deltas", async () => {
+    const config: LlmConfigFile = {
+      activeProviderId: "local",
+      providers: [
+        {
+          providerId: "local",
+          label: "Local",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          apiStyle: "openai-chat-completions",
+          defaultModel: "local-model",
+        },
+      ],
+    };
+    const service = new LlmService(config, process.env, { secretStore: createNoopSecretStore() });
+    const originalFetch = globalThis.fetch;
+    const deltas = Array.from(
+      { length: 3000 },
+      () => 'data: {"id":"c","choices":[{"index":0,"delta":{"content":"t"}}]}',
+    );
+    globalThis.fetch = vi.fn(async () => {
+      return new Response([...deltas, "data: [DONE]", ""].join("\n\n"), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      let text = "";
+      for await (const chunk of service.chatCompletionsStream({
+        providerId: "local",
+        model: "local-model",
+        messages: [{ role: "user", content: "hello" }],
+      })) {
+        const choices = (chunk as { choices?: Array<{ delta?: { content?: string } }> }).choices;
+        text += choices?.[0]?.delta?.content ?? "";
+      }
+      expect(text).toBe("t".repeat(3000));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  describe("OpenAI Responses response.incomplete", () => {
+    const incompleteEvent =
+      'data: {"type":"response.incomplete","response":{"id":"resp_inc","model":"gpt-5.4-mini","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":4,"output_tokens":900}}}';
+
+    function createOpenAiResponsesService(): LlmService {
+      return new LlmService(
+        {
+          activeProviderId: "openai",
+          providers: [
+            {
+              providerId: "openai",
+              label: "OpenAI",
+              baseUrl: "https://api.openai.com/v1",
+              apiStyle: "openai-responses",
+              defaultModel: "gpt-5.4-mini",
+            },
+          ],
+        },
+        process.env,
+        { secretStore: createNoopSecretStore() },
+      );
+    }
+
+    async function collectStream(service: LlmService): Promise<Array<Record<string, unknown>>> {
+      const chunks: Array<Record<string, unknown>> = [];
+      for await (const chunk of service.chatCompletionsStream({
+        providerId: "openai",
+        model: "gpt-5.4-mini",
+        messages: [{ role: "user", content: "hello" }],
+      })) {
+        chunks.push(chunk as Record<string, unknown>);
+      }
+      return chunks;
+    }
+
+    function finishReasonsOf(chunks: Array<Record<string, unknown>>): unknown[] {
+      return chunks
+        .map((chunk) => (chunk.choices as Array<{ finish_reason?: string }> | undefined)?.[0]?.finish_reason)
+        .filter(Boolean);
+    }
+
+    it("finishes a streamed turn with finish_reason length", async () => {
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          [
+            'data: {"type":"response.output_text.delta","delta":"partial answer","response_id":"resp_inc"}',
+            incompleteEvent,
+            "data: [DONE]",
+            "",
+          ].join("\n\n"),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch;
+
+      try {
+        const chunks = await collectStream(createOpenAiResponsesService());
+        const text = chunks
+          .map(
+            (chunk) =>
+              (chunk.choices as Array<{ delta?: { content?: string } }> | undefined)?.[0]?.delta?.content ?? "",
+          )
+          .join("");
+        expect(text).toBe("partial answer");
+        expect(finishReasonsOf(chunks)).toEqual(["length"]);
+        expect(chunks.at(-1)?.usage).toMatchObject({ input_tokens: 4, output_tokens: 900 });
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("keeps finish_reason tool_calls when a function call was streamed first", async () => {
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          [
+            'data: {"type":"response.output_item.done","item":{"id":"item_a","type":"function_call","call_id":"call_a","name":"lookup_a","arguments":"{}"}}',
+            incompleteEvent,
+            "data: [DONE]",
+            "",
+          ].join("\n\n"),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch;
+
+      try {
+        const chunks = await collectStream(createOpenAiResponsesService());
+        expect(finishReasonsOf(chunks)).toEqual(["tool_calls"]);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("returns a length completion from the Codex Responses collector", async () => {
+      const secretStore = createTrackedSecretStore({
+        "provider:openai-codex:oauth": JSON.stringify({
+          accessToken: "codex-access-token",
+          refreshToken: "codex-refresh-token",
+          expiresAt: Date.now() + 10 * 60_000,
+          updatedAt: Date.now(),
+        }),
+      });
+      const service = new LlmService(createCodexConfig(), process.env, { secretStore });
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          [
+            'data: {"type":"response.output_text.delta","delta":"cut off","response_id":"resp_inc"}',
+            incompleteEvent,
+            "data: [DONE]",
+            "",
+          ].join("\n\n"),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch;
+
+      try {
+        const completion = await service.chatCompletions({
+          providerId: "openai-codex",
+          model: "openai-codex/gpt-5.5",
+          messages: [{ role: "user", content: "hello" }],
+        });
+        expect(completion.choices?.[0]?.finish_reason).toBe("length");
+        expect(completion.usage).toMatchObject({ input_tokens: 4, output_tokens: 900 });
+        expect((completion.choices?.[0]?.message as Record<string, unknown> | undefined)?.content).toBe("cut off");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
   });
 
   it("adapts non-stream OpenAI Codex chat calls from the stream-only Responses bridge", async () => {

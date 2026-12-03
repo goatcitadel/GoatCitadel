@@ -85,7 +85,13 @@ export function createMemoryGovernedLifecycleRepository(
 export function deriveMemoryLifecycleApprovalId(
   binding: Pick<
     MemoryLifecycleApprovalBindingV1,
-    "workspaceId" | "subjectKind" | "subjectId" | "action" | "requestSha256" | "expectedStateSha256"
+    | "workspaceId"
+    | "subjectKind"
+    | "subjectId"
+    | "action"
+    | "requestSha256"
+    | "expectedStateSha256"
+    | "supersedesApprovalId"
   >,
 ): string {
   const digest = createHash("sha256")
@@ -98,6 +104,8 @@ export function deriveMemoryLifecycleApprovalId(
         action: binding.action,
         requestSha256: binding.requestSha256,
         expectedStateSha256: binding.expectedStateSha256,
+        // Only a successor carries this, so first-request ids keep today's digest.
+        ...(binding.supersedesApprovalId === undefined ? {} : { supersedesApprovalId: binding.supersedesApprovalId }),
       }),
       "utf8",
     )

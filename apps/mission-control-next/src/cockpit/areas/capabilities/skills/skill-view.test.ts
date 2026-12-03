@@ -12,6 +12,7 @@ import {
   presentSkillUses,
   skillCategoryOptions,
   skillOriginOptions,
+  skillReviewWarning,
   skillSearchSuggestion,
 } from "./skill-view";
 
@@ -35,12 +36,17 @@ function skill(overrides: Partial<CapabilitySkillItem> = {}): CapabilitySkillIte
 
 const IDLE = { waiting: false } as const;
 const USES = "Used 3 times in the last year";
+/** A workspace or managed skill whose files changed after it was approved, as the Gateway lists it. */
+const CHANGED: Partial<CapabilitySkillItem> = { callable: false, lifecycleState: "candidate", reactivatable: true };
+const CHANGED_REASON =
+  "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
+const APPLYING_REASON = "Approved. The AI can use it once the new version is applied.";
 
 describe("presentSkillState", () => {
   const CASES: ReadonlyArray<{
     name: string;
     item?: Partial<CapabilitySkillItem>;
-    wait?: { waiting: boolean; waitingApprovalId?: string };
+    wait?: { waiting: boolean; waitingApprovalId?: string; pending?: boolean; reactivation?: boolean };
     label: string;
     tone: string;
     reason: string;
@@ -72,6 +78,79 @@ describe("presentSkillState", () => {
       tone: "waiting",
       reason: "The change applies once you approve it.",
       kind: "waiting",
+    },
+    {
+      name: "waiting beats changed files",
+      item: CHANGED,
+      wait: { waiting: true, waitingApprovalId: "approval-1" },
+      label: "Waiting for your approval",
+      tone: "waiting",
+      reason: "The change applies once you approve it.",
+      kind: "waiting",
+    },
+    {
+      // The list still marks the skill until it reads it again; the files were just approved, so it says so.
+      name: "approved changed files being applied",
+      item: CHANGED,
+      wait: { waiting: false, pending: true, reactivation: true },
+      label: "Applying",
+      tone: "running",
+      reason: APPLYING_REASON,
+      kind: "applying",
+    },
+    {
+      name: "approved changed files being applied, though the skill is off",
+      item: { ...CHANGED, state: "off" },
+      wait: { waiting: false, pending: true, reactivation: true },
+      label: "Applying",
+      tone: "running",
+      reason: APPLYING_REASON,
+      kind: "applying",
+    },
+    {
+      // A switch change being applied keeps the list's own words until the list shows it.
+      name: "changed files while a switch change is applied",
+      item: CHANGED,
+      wait: { waiting: false, pending: true, reactivation: false },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
+    },
+    {
+      // The checks ran out or the approval was declined: the files still wait, and the panel offers them again.
+      name: "changed files after approving them failed",
+      item: CHANGED,
+      wait: { waiting: false, pending: false, reactivation: true },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
+    },
+    {
+      name: "a skill whose files changed since you approved it",
+      item: CHANGED,
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
+    },
+    {
+      // Approving the files is what the operator can do about it; the switch still shows the skill is off.
+      name: "changed files beat off",
+      item: { ...CHANGED, state: "off" },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
+    },
+    {
+      name: "changed files beat left out",
+      item: { ...CHANGED, leftOutOfWorkspace: true },
+      label: "Changed since you approved it",
+      tone: "waiting",
+      reason: CHANGED_REASON,
+      kind: "changed",
     },
     {
       name: "off",
@@ -231,6 +310,43 @@ describe("presentSkillChange", () => {
 
   it("names the skill alone when the change asked for isn't known (a wait found on load)", () => {
     expect(presentSkillChange("Planner", undefined, "off")).toBe("Change Planner");
+  });
+});
+
+describe("skillReviewWarning", () => {
+  const UNREADABLE =
+    "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+  const BUILT_IN_CHANGED =
+    "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
+  const EXACT_BYTE = "Exact-byte review required";
+
+  it("gives the Gateway's own warning for a skill whose files couldn't be read", () => {
+    for (const origin of ["built_in", "workspace", "imported"] as const) {
+      expect(skillReviewWarning(origin, { trustLabel: "Files unreadable", reviewWarning: UNREADABLE })).toBe(
+        UNREADABLE,
+      );
+    }
+  });
+
+  it("gives the Gateway's own warning for a built-in skill whose files no longer match this release", () => {
+    // Only reinstalling or updating GoatCitadel brings it back, so the panel says so rather than "not reviewed".
+    expect(skillReviewWarning("built_in", { trustLabel: EXACT_BYTE, reviewWarning: BUILT_IN_CHANGED })).toBe(
+      BUILT_IN_CHANGED,
+    );
+  });
+
+  it("gives nothing for any other skill, or before the details are read", () => {
+    expect(skillReviewWarning("built_in", undefined)).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: "Files unreadable" })).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: "Files unreadable", reviewWarning: "  " })).toBeUndefined();
+    expect(skillReviewWarning("built_in", { trustLabel: EXACT_BYTE })).toBeUndefined();
+    // A workspace or managed skill's changed files are offered for approval instead; their line says so.
+    expect(skillReviewWarning("workspace", { trustLabel: EXACT_BYTE, reviewWarning: "Its files changed." })).toBe(
+      undefined,
+    );
+    expect(
+      skillReviewWarning("imported", { trustLabel: "operator_reviewed", reviewWarning: "Reads the files you name." }),
+    ).toBe(undefined);
   });
 });
 

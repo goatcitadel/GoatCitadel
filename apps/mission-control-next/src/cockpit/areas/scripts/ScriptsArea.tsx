@@ -25,6 +25,21 @@ const labels: Record<ScriptInventoryItem["kind"], string> = {
   tool: "Tool output",
   code: "Code Mode source",
 };
+
+function canPreview(item: ScriptInventoryItem): boolean {
+  switch (item.kind) {
+    case "generated":
+    case "tool":
+      return true;
+    case "managed":
+      return Boolean(item.sessionId && item.path && item.revision);
+    case "workspace":
+      return Boolean(item.path);
+    case "code":
+      return Boolean(item.runId);
+  }
+}
+
 export function ScriptsArea() {
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
   const workspaceId = activeWorkspaceId ?? "default";
@@ -200,16 +215,18 @@ function ScriptsDirectory({
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setSelected(item);
-                        setRunOpen(false);
-                        setPreviewOpen(true);
-                      }}
-                    >
-                      Preview
-                    </Button>
+                    {canPreview(item) ? (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setSelected(item);
+                          setRunOpen(false);
+                          setPreviewOpen(true);
+                        }}
+                      >
+                        Preview
+                      </Button>
+                    ) : null}
                     {item.sessionId ? (
                       <NativeOwnerLink href={href("/chat", item)} scope={`script-source-${item.id}`}>
                         Open source conversation

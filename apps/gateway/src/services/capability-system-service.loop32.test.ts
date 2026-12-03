@@ -7,8 +7,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoadedSkill, SkillLifecycleRecord, SkillStateRecord, ToolInvokeResult } from "@goatcitadel/contracts";
 import type { BundledSkillLockEntry } from "@goatcitadel/skills";
 import { resolveBundledSkillLockEntry } from "@goatcitadel/skills";
+import { buildCapabilitySkillDetail } from "./capability-skills-projection.js";
 import { CapabilitySystemService } from "./capability-system-service.js";
 import { SKILL_CONTENT_INTEGRITY_LIMITS, captureSkillContentIntegrity } from "./skill-content-integrity.js";
+
+const FILES_CHANGED_WARNING =
+  "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.";
+const BUILT_IN_FILES_CHANGED_WARNING =
+  "This built-in skill's files no longer match this release of GoatCitadel, so the AI can't use it until GoatCitadel is reinstalled or updated.";
+const FILES_UNREADABLE_WARNING =
+  "GoatCitadel couldn't read this skill's files to check them, so the AI can't use it right now. It will check again on the next refresh.";
+const FILES_NOT_CHECKED_WARNING =
+  "GoatCitadel hasn't checked this skill's files yet, so the AI can't use it until you approve them.";
 
 const tempRoots: string[] = [];
 
@@ -283,11 +293,185 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
         lifecycleState: "candidate",
         callable: false,
         trustLabel: "Exact-byte review required",
-        reviewWarning: expect.stringContaining("changed after its trusted exact-byte lifecycle binding"),
+        // Only the release lock vouches for a built-in's files, so it never asks the operator to approve them.
+        reviewWarning: source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING,
       });
       expect(await restarted.service.listCatalog("callable")).toEqual([]);
     },
   );
+
+  describe("a workspace or managed skill's files on later reads", () => {
+    const callableStates = { workspace: "approved", managed: "trusted" } as const;
+
+    async function approvedSkill(source: "workspace" | "managed") {
+      const rootDir = await createRoot();
+      const skillDir = path.join(rootDir, `${source}-skill`);
+      await fs.mkdir(skillDir, { recursive: true });
+      await fs.writeFile(path.join(skillDir, "SKILL.md"), "Approved version.\n");
+      const skill: LoadedSkill = {
+        skillId: `${source}:checked-skill`,
+        name: `${source} checked skill`,
+        dir: skillDir,
+        instructionBody: "Approved version.",
+        source,
+        declaredTools: [],
+        requires: [],
+        keywords: [],
+        mtime: "2026-12-03T00:00:00.000Z",
+      };
+      const first = createService({ rootDir, skills: [skill] });
+      expect((await first.service.listSkills())[0]).toMatchObject({
+        lifecycleState: callableStates[source],
+        callable: true,
+      });
+      const stored = first.skillLifecycle.get(skill.skillId)!;
+      return { rootDir, skillDir, skill, stored };
+    }
+
+    // A file over the per-file limit makes the exact-byte capture throw, as a locked or oversized file does.
+    async function makeUnreadable(skillDir: string): Promise<string> {
+      const blocker = path.join(skillDir, "blocker.bin");
+      await fs.writeFile(blocker, Buffer.alloc(SKILL_CONTENT_INTEGRITY_LIMITS.maxFileBytes + 1));
+      return blocker;
+    }
+
+    it.each(["workspace", "managed"] as const)(
+      "keeps the %s skill's stored row when its files can't be read, and lets the AI use it again once they read the same",
+      async (source) => {
+        const { rootDir, skillDir, skill, stored } = await approvedSkill(source);
+        const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [stored] });
+        const blocker = await makeUnreadable(skillDir);
+        const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+        const unreadable = (await restarted.service.listSkills())[0]!;
+        // Why, for whoever reads the Gateway's log: the skill and the kind of error, never a path inside its folder.
+        const warnings = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(skill.skillId));
+        stderr.mockRestore();
+        expect(warnings.length).toBeGreaterThan(0);
+        expect(JSON.parse(warnings[0]!)).toMatchObject({
+          level: "warn",
+          component: "core:capability-system",
+          skillId: skill.skillId,
+          errorName: "SkillContentIntegrityLimitError",
+        });
+        expect(warnings.join("\n")).not.toContain("blocker.bin");
+        expect(warnings.join("\n")).not.toContain(path.basename(rootDir));
+        expect(unreadable).toMatchObject({
+          lifecycleState: "candidate",
+          callable: false,
+          trustLabel: "Files unreadable",
+          reviewWarning: FILES_UNREADABLE_WARNING,
+          lifecycle: { provenance: { source } },
+        });
+        // Neither the list nor the details show the last verified hash as the files' current one.
+        expect(unreadable.lifecycle?.provenance?.contentIntegrity).toBeUndefined();
+        const detail = buildCapabilitySkillDetail(unreadable, undefined);
+        expect(detail).toMatchObject({ trustLabel: "Files unreadable", reviewWarning: FILES_UNREADABLE_WARNING });
+        expect(detail.provenance).toEqual({ source });
+        expect(await restarted.service.listCatalog("callable")).toEqual([]);
+        // Nothing is written for a read that couldn't check the files.
+        expect(restarted.skillLifecycle.get(skill.skillId)).toEqual(stored);
+
+        await fs.rm(blocker);
+        expect((await restarted.service.listSkills())[0]).toMatchObject({
+          lifecycleState: callableStates[source],
+          callable: true,
+        });
+        expect(await restarted.service.listCatalog("callable")).toEqual([
+          expect.objectContaining({ capabilityId: `skill:${skill.skillId}`, callable: true }),
+        ]);
+        expect(restarted.skillLifecycle.get(skill.skillId)).toEqual(stored);
+      },
+    );
+
+    it("keeps today's first sight of a workspace skill whose files can't be read: a stored row the AI can't use", async () => {
+      const rootDir = await createRoot();
+      const skillDir = path.join(rootDir, "workspace-skill");
+      await fs.mkdir(skillDir, { recursive: true });
+      await fs.writeFile(path.join(skillDir, "SKILL.md"), "First sight.\n");
+      const blocker = await makeUnreadable(skillDir);
+      const skill: LoadedSkill = {
+        skillId: "workspace:first-sight",
+        name: "first sight",
+        dir: skillDir,
+        instructionBody: "First sight.",
+        source: "workspace",
+        declaredTools: [],
+        requires: [],
+        keywords: [],
+        mtime: "2026-12-03T00:00:00.000Z",
+      };
+      const harness = createService({ rootDir, skills: [skill] });
+
+      // The list's backfill stores today's first-sight row before the read resolves it, so the read then reports the
+      // files it couldn't read.
+      expect((await harness.service.listSkills())[0]).toMatchObject({
+        lifecycleState: "candidate",
+        callable: false,
+        trustLabel: "Files unreadable",
+      });
+      const firstSight = harness.skillLifecycle.get(skill.skillId);
+      expect(firstSight).toMatchObject({
+        lifecycleState: "candidate",
+        trustLabel: "Exact-byte review required",
+        provenance: { source: "workspace" },
+      });
+      expect(firstSight?.provenance?.contentIntegrity).toBeUndefined();
+      expect(await harness.service.listCatalog("callable")).toEqual([]);
+
+      // Once readable, it waits for the operator to approve its files, like any row with no exact-byte binding. Nobody
+      // approved it, so it never says its files changed since an approval.
+      await fs.rm(blocker);
+      const waiting = {
+        lifecycleState: "candidate",
+        callable: false,
+        trustLabel: "Exact-byte review required",
+        reviewWarning: FILES_NOT_CHECKED_WARNING,
+      };
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
+      // Files edited before anyone approved them still haven't been approved.
+      await fs.writeFile(path.join(skillDir, "SKILL.md"), "Edited before any approval.\n");
+      expect((await harness.service.listSkills())[0]).toMatchObject(waiting);
+    });
+
+    it.each(["workspace", "managed"] as const)(
+      "still demotes an edited %s skill, and keeps it demoted on later reads",
+      async (source) => {
+        const { rootDir, skillDir, skill, stored } = await approvedSkill(source);
+        const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [stored] });
+        await fs.writeFile(path.join(skillDir, "SKILL.md"), "Edited version.\n");
+
+        const demoted = {
+          lifecycleState: "candidate",
+          callable: false,
+          trustLabel: "Exact-byte review required",
+          reviewWarning: FILES_CHANGED_WARNING,
+        };
+        expect((await restarted.service.listSkills())[0]).toMatchObject(demoted);
+        expect((await restarted.service.listSkills())[0]).toMatchObject(demoted);
+        const again = createService({
+          rootDir,
+          skills: [skill],
+          skillLifecycleRecords: [...restarted.skillLifecycle.values()],
+        });
+        expect((await again.service.listSkills())[0]).toMatchObject(demoted);
+        expect(await again.service.listCatalog("callable")).toEqual([]);
+      },
+    );
+
+    it("tells a legacy row with no exact-byte binding that its files haven't been checked yet", async () => {
+      const { rootDir, skill, stored } = await approvedSkill("workspace");
+      const legacy: SkillLifecycleRecord = { ...stored, provenance: { source: "workspace" } };
+      const restarted = createService({ rootDir, skills: [skill], skillLifecycleRecords: [legacy] });
+
+      expect((await restarted.service.listSkills())[0]).toMatchObject({
+        lifecycleState: "candidate",
+        callable: false,
+        reviewWarning: FILES_NOT_CHECKED_WARNING,
+      });
+    });
+  });
 
   describe("release-bound re-trust of shipped skill trees", () => {
     function buildShippedSkill(source: "bundled" | "managed", skillDir: string): LoadedSkill {
@@ -465,6 +649,7 @@ describe("CapabilitySystemService loop32 defaults and diagnostics", () => {
           lifecycleState: "candidate",
           callable: false,
           trustLabel: "Exact-byte review required",
+          reviewWarning: source === "bundled" ? BUILT_IN_FILES_CHANGED_WARNING : FILES_CHANGED_WARNING,
         });
         expect(harness.audit.append).not.toHaveBeenCalled();
         expect(harness.publishRealtime).not.toHaveBeenCalled();

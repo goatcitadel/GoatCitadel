@@ -57,6 +57,8 @@ export interface LearningReviewJob {
   updatedAt: string;
   cursor: number;
   dispatchGeneration: number;
+  /** Consecutive model calls whose usage proved they produced nothing; a settled call resets it. */
+  dispatchFailures?: number;
   operation?: {
     operationId: string;
     stage: "memory" | "skill";

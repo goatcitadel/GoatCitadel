@@ -490,3 +490,135 @@ describe("capability skill state route", () => {
     expect(response.body).toContain("Skills can't be switched right now.");
   });
 });
+
+const REACTIVATION_URL = "/api/v1/capabilities/skills/reactivation";
+// The skill, and the tree of the files its details showed the operator.
+const REACTIVATION_BODY = { skillId: "workspace:meeting-notes", expectedTreeSha256: "a".repeat(64) };
+
+describe("capability skill reactivation route", () => {
+  let app: FastifyInstance | null = null;
+
+  afterEach(async () => {
+    await app?.close();
+    app = null;
+  });
+
+  async function build(actions: Record<string, unknown> | undefined, options: { operator?: boolean } = {}) {
+    const requireOperatorAuth = vi.fn(async (_request: FastifyRequest, reply: FastifyReply) => {
+      if (options.operator === false) return reply.code(403).send({ error: "Operator authentication is required." });
+    });
+    app = Fastify();
+    await app.register(rateLimit, { global: false });
+    app.decorateRequest("authActorId", "");
+    app.addHook("onRequest", async (request) => {
+      request.authActorId = "operator-1";
+    });
+    app.decorate("requireOperatorAuth", requireOperatorAuth as never);
+    app.decorate(
+      "services",
+      (actions ? { capabilitySkills: { usage: { read: vi.fn() }, skills: {}, actions } } : {}) as never,
+    );
+    await app.register(capabilitySkillsRoutes);
+    return { server: app, requireOperatorAuth };
+  }
+
+  it.each([
+    [{ status: "waiting", approvalId: "approval-r" }, 202],
+    // The operator's setting applied it without asking: the approval is approved, and its effect applies it.
+    [{ status: "approved", approvalId: "approval-r" }, 202],
+    [{ status: "declined", approvalId: "approval-r", expired: true }, 200],
+  ] as const)("answers %o with %i", async (outcome, statusCode) => {
+    const reactivate = vi.fn(async () => outcome);
+    const { server, requireOperatorAuth } = await build({ reactivate });
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
+
+    expect(response.statusCode).toBe(statusCode);
+    expect(response.json()).toEqual(outcome);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["x-ratelimit-limit"]).toBe("30");
+    expect(requireOperatorAuth).toHaveBeenCalledTimes(1);
+    expect(reactivate).toHaveBeenCalledExactlyOnceWith({ ...REACTIVATION_BODY, actorId: "operator-1" });
+  });
+
+  it.each([
+    [
+      "STATE_CONFLICT",
+      "Only a workspace or managed skill whose files changed can be approved again.",
+      "not_reactivatable",
+    ],
+    // The files changed again since the list read them: the operator refreshes and reviews the new ones.
+    ["WRITE_CONFLICT", "This skill's files changed again. Refresh and review the new version.", "files_changed_again"],
+  ] as const)("answers the owner's %s refusal with a plain 409", async (code, message, reason) => {
+    const refusal = new ConflictError({ code, message, details: { reason } });
+    const { server } = await build({
+      reactivate: vi.fn(async () => {
+        throw refusal;
+      }),
+    });
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: message, code, details: { reason } });
+  });
+
+  it("answers someone else's identical request as the switch does", async () => {
+    const { server } = await build({
+      reactivate: vi.fn(async () => {
+        throw new ConflictError({
+          code: "STATE_CONFLICT",
+          message:
+            "Approval 7f0c2a59-3a52-5d0e-9b8e-0c6c7b8d9e01 already exists with different immutable request bytes.",
+        });
+      }),
+    });
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: "ALREADY_EXISTS", details: { reason: "duplicate" } });
+    expect(response.body).not.toContain("7f0c2a59");
+  });
+
+  it("refuses a caller without operator access", async () => {
+    const reactivate = vi.fn();
+    const { server } = await build({ reactivate }, { operator: false });
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
+
+    expect(response.statusCode).toBe(403);
+    expect(reactivate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty skill id", { ...REACTIVATION_BODY, skillId: "" }],
+    ["a skill id over 300 characters", { ...REACTIVATION_BODY, skillId: "s".repeat(301) }],
+    ["no skill id", { expectedTreeSha256: REACTIVATION_BODY.expectedTreeSha256 }],
+    // Without the tree it was shown, a request could approve files another read bound since.
+    ["no tree the operator was shown", { skillId: REACTIVATION_BODY.skillId }],
+    ["a tree that isn't a SHA-256", { ...REACTIVATION_BODY, expectedTreeSha256: "a".repeat(63) }],
+    ["an upper-case tree", { ...REACTIVATION_BODY, expectedTreeSha256: "A".repeat(64) }],
+    ["a tree that isn't text", { ...REACTIVATION_BODY, expectedTreeSha256: 7 }],
+    ["a field that chooses the skip", { ...REACTIVATION_BODY, skip: true }],
+    ["a workspace", { ...REACTIVATION_BODY, workspaceId: "default" }],
+    ["a hash under another name", { ...REACTIVATION_BODY, treeSha256: "a".repeat(64) }],
+  ])("rejects %s", async (_label, payload) => {
+    const reactivate = vi.fn();
+    const { server } = await build({ reactivate });
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload });
+
+    expect(response.statusCode).toBe(400);
+    expect(reactivate).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 when the switch is not composed", async () => {
+    const { server } = await build(undefined);
+
+    const response = await server.inject({ method: "POST", url: REACTIVATION_URL, payload: REACTIVATION_BODY });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.body).toContain("Changed skills can't be approved right now.");
+  });
+});

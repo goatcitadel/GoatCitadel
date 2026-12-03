@@ -52,7 +52,14 @@ export function presentSkillSource(origin: SkillOrigin, provenance: Provenance):
   return provenance?.commitSha ? `Imported from a Git repository on ${host}` : `Imported from ${host}`;
 }
 
-/** How far a skill was reviewed, as one word; undefined when the list doesn't say. */
-export function presentSkillReview(state: SkillLifecycleState | undefined): string | undefined {
+/** Said of a skill whose files changed after it was reviewed: its review state is back to a candidate's. */
+const CHANGED_SINCE_REVIEW = "Changed since it was reviewed";
+
+/**
+ * How far a skill was reviewed, in a few words; undefined when the list doesn't say. A skill whose files changed after
+ * it was reviewed (`changed`, the list's `reactivatable`) waits as a candidate again, but it was reviewed once.
+ */
+export function presentSkillReview(state: SkillLifecycleState | undefined, changed = false): string | undefined {
+  if (changed) return CHANGED_SINCE_REVIEW;
   return state ? REVIEW_WORDS[state] : undefined;
 }

@@ -52,4 +52,10 @@ describe("how far a skill was reviewed", () => {
   it("says nothing when the list doesn't say", () => {
     expect(presentSkillReview(undefined)).toBeUndefined();
   });
+
+  it("says a skill whose files changed after it was reviewed changed since, not that it was never reviewed", () => {
+    expect(presentSkillReview("candidate", true)).toBe("Changed since it was reviewed");
+    expect(presentSkillReview(undefined, true)).toBe("Changed since it was reviewed");
+    expect(presentSkillReview("candidate", false)).toBe("Not reviewed yet");
+  });
 });

@@ -63,6 +63,11 @@ export interface CapabilitySkillsSources {
   listPluginSkills(): Promise<ReadonlyMap<string, PluginOfSkill>>;
   /** The skills uninstalls removed, by skill id, with the plugin each went with: what reads one as removed with it. */
   listRemovedPluginSkills(): Promise<ReadonlyMap<string, { name: string }>>;
+  /**
+   * Reads the loaded skills again from their folders. The loader keeps the instructions it last read, so the details
+   * of a skill whose changed files wait for approval refresh them before they show what an approval would bind.
+   */
+  reloadSkills(): Promise<void>;
 }
 
 export type CapabilitySkillsSource =
@@ -87,6 +92,12 @@ const ISSUE_MESSAGES = {
   turnSkills: "Which skills this workspace's chats can use couldn't be read right now.",
   plugins: "Which skills came with a plugin couldn't be read right now.",
 } as const;
+
+/** Details whose instructions can't be shown to be the files an approval would bind, so they offer none. */
+function withoutReactivation(detail: CapabilitySkillDetail): CapabilitySkillDetail {
+  const { reactivatable: _unverified, ...rest } = detail;
+  return rest;
+}
 
 /**
  * The Capabilities Skills tab: the installed list, one skill's details, and the installs still on their way in. For the
@@ -146,8 +157,45 @@ export class CapabilitySkillsService {
     };
   }
 
-  /** One skill the workspace loaded, whatever its choices. An id the workspace doesn't load is not found. */
+  /**
+   * One skill the workspace loaded, whatever its choices. An id the workspace doesn't load is not found. For a skill
+   * whose changed files wait for approval (`reactivatable`) the details show the files an approval would bind: see
+   * `readFilesToApprove`.
+   */
   public async detail(workspaceId: string, skillId: string): Promise<CapabilitySkillDetail> {
+    const listed = await this.readDetail(workspaceId, skillId);
+    const detail = listed.reactivatable ? await this.readFilesToApprove(workspaceId, skillId, listed) : listed;
+    // The catalog route's public projection for the parts that name a source, whose URL can carry a credential. The
+    // skill's own text is sent as written, as the skills route sends it: redaction would rewrite its examples.
+    return {
+      ...detail,
+      ...(detail.provenance ? { provenance: projectCapabilityPublicValue(detail.provenance) } : {}),
+      ...(detail.catalogEntry ? { catalogEntry: projectCapabilityPublicValue(detail.catalogEntry) } : {}),
+    };
+  }
+
+  /**
+   * The details of a skill whose changed files wait for approval. The list read hashed its files and bound the stored
+   * row to them, but its instructions come from the loader, which keeps the ones it last read. So the skills are read
+   * again from their folders and the skill read afresh: that read hashes the files after their instructions were read,
+   * and when it names the same tree as the first, the instructions shown are those of the files an approval would bind.
+   * When the trees differ the files changed during this read, and nothing is offered to approve: the next read binds
+   * and shows the new files. A refresh that fails offers nothing either, because the instructions may be the old ones.
+   */
+  private async readFilesToApprove(
+    workspaceId: string,
+    skillId: string,
+    listed: CapabilitySkillDetail,
+  ): Promise<CapabilitySkillDetail> {
+    const refreshed = await this.attempt("skills", () => this.sources.reloadSkills());
+    if (!refreshed.ok) return withoutReactivation(listed);
+    const fresh = await this.readDetail(workspaceId, skillId);
+    const tree = fresh.provenance?.treeSha256;
+    return tree !== undefined && tree === listed.provenance?.treeSha256 ? fresh : withoutReactivation(fresh);
+  }
+
+  /** One skill's details from one read of the list and the catalog. An id the workspace doesn't load is not found. */
+  private async readDetail(workspaceId: string, skillId: string): Promise<CapabilitySkillDetail> {
     const [skills, catalog] = await Promise.all([
       this.readSkills(workspaceId),
       this.attempt("catalog", () => this.sources.listInspectableCatalog(workspaceId)),
@@ -157,14 +205,7 @@ export class CapabilitySkillsService {
     const entry = catalog.ok
       ? catalog.value.find((item) => item.kind === "skill" && item.capabilityId === `skill:${skillId}`)
       : undefined;
-    const detail = buildCapabilitySkillDetail(skill, entry);
-    // The catalog route's public projection for the parts that name a source, whose URL can carry a credential. The
-    // skill's own text is sent as written, as the skills route sends it: redaction would rewrite its examples.
-    return {
-      ...detail,
-      ...(detail.provenance ? { provenance: projectCapabilityPublicValue(detail.provenance) } : {}),
-      ...(detail.catalogEntry ? { catalogEntry: projectCapabilityPublicValue(detail.catalogEntry) } : {}),
-    };
+    return buildCapabilitySkillDetail(skill, entry);
   }
 
   /**

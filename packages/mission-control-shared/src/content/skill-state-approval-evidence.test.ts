@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ApprovalRequest } from "@goatcitadel/contracts";
 import { buildApprovalRequestReviewEvidenceModel } from "./approval-helpers.js";
+import {
+  skillIntegrityReactivationApprovalEvidence,
+  skillStateApprovalEvidence,
+} from "./skill-state-approval-evidence.js";
 
 /**
  * A skill switch change as the Gateway really creates it (skill-state-service.ts): danger, linked to no workspace, the
@@ -133,5 +137,118 @@ describe("skill switch approval evidence", () => {
   it("leaves another kind's approval to its own model", () => {
     const model = buildApprovalRequestReviewEvidenceModel({ ...approval, kind: "file.write" });
     expect(model?.consequence).not.toBe(CONSEQUENCE);
+  });
+});
+
+/** A changed skill's approval as the Gateway really creates it (skill-state-service.ts). */
+const reactivation: ApprovalRequest = {
+  ...approval,
+  approvalId: "6a1c7e3f-7d2b-4e4f-8c8b-3f2e1d0c9b8a",
+  payload: {
+    skillLifecycle: {
+      schemaVersion: "goatcitadel.skill-lifecycle-approval.v1",
+      scopeKind: "global",
+      subjectKind: "skill",
+      subjectId: "workspace:notes",
+      action: "skill_integrity_reactivate",
+      requestSha256: "a".repeat(64),
+      expectedStateSha256: "b".repeat(64),
+    },
+    request: {
+      schemaVersion: "goatcitadel.skill-lifecycle-request-envelope.v1",
+      requesterId: "operator",
+      mutation: {
+        skillId: "workspace:notes",
+        manifestVersion: "goatcitadel.skill-tree.v1",
+        treeSha256: "c".repeat(64),
+        fileCount: 2,
+        totalBytes: 512,
+      },
+    },
+  },
+  preview: {
+    title: "Approve this skill's changed files",
+    action: "skill_integrity_reactivate",
+    skillId: "workspace:notes",
+    skillName: "Meeting notes",
+    treeSha256: "c".repeat(64),
+    fileCount: 2,
+    totalBytes: 512,
+  },
+};
+
+const REACTIVATION_CONSEQUENCE = "Approve the changed files of Meeting notes so the AI can use it again.";
+
+/** The changed skill's approval with a copy of its payload changed by `change`. */
+function reactivationWith(change: (payload: StoredPayload) => void): ApprovalRequest {
+  const payload = structuredClone(reactivation.payload) as unknown as StoredPayload;
+  change(payload);
+  return { ...reactivation, payload: payload as unknown as ApprovalRequest["payload"] };
+}
+
+describe("changed skill approval evidence", () => {
+  it("names the skill and the files the approval binds, for the whole install", () => {
+    const model = buildApprovalRequestReviewEvidenceModel(reactivation);
+    expect(model).toEqual({
+      targets: ["Skill: Meeting notes", "Files: 2 files, 512 bytes", `Content hash: ${"c".repeat(12)}`],
+      targetEntries: [
+        { label: "Skill", value: "Meeting notes" },
+        { label: "Files", value: "2 files, 512 bytes" },
+        { label: "Content hash", value: "c".repeat(12) },
+      ],
+      commands: [],
+      changes: [],
+      supporting: [],
+      scopeSummary: "Every workspace on this install.",
+      consequence: REACTIVATION_CONSEQUENCE,
+    });
+    expect(skillIntegrityReactivationApprovalEvidence(reactivation)).toEqual(model);
+    // The switch's own reader never reads it as a switch change.
+    expect(skillStateApprovalEvidence(reactivation)).toBeNull();
+    expect(skillIntegrityReactivationApprovalEvidence(approval)).toBeNull();
+  });
+
+  it("names the skill by its id when the preview has no name, and says one file", () => {
+    const { skillName: _ignored, ...preview } = reactivation.preview as Record<string, unknown>;
+    const oneFile = reactivationWith((payload) => (payload.request!.mutation.fileCount = 1));
+    const model = buildApprovalRequestReviewEvidenceModel({ ...oneFile, preview: { ...preview, fileCount: 1 } });
+    expect(model?.targetEntries).toEqual([
+      { label: "Skill", value: "workspace:notes" },
+      { label: "Files", value: "1 file, 512 bytes" },
+      { label: "Content hash", value: "c".repeat(12) },
+    ]);
+    expect(model?.consequence).toBe("Approve the changed files of workspace:notes so the AI can use it again.");
+  });
+
+  it.each<[string, ApprovalRequest]>([
+    ["a binding for another skill", reactivationWith((payload) => (payload.skillLifecycle.subjectId = "writer"))],
+    ["a binding for a batch", reactivationWith((payload) => (payload.skillLifecycle.subjectKind = "skill_batch"))],
+    ["another binding version", reactivationWith((payload) => (payload.skillLifecycle.schemaVersion = "v2"))],
+    [
+      "a mutation with a key the Gateway never sends",
+      reactivationWith((payload) => (payload.request!.mutation = { ...payload.request!.mutation, state: "enabled" })),
+    ],
+    ["a mutation without its hash", reactivationWith((payload) => delete payload.request!.mutation.treeSha256)],
+    ["a hash that isn't one", reactivationWith((payload) => (payload.request!.mutation.treeSha256 = "not-a-hash"))],
+    [
+      "another manifest version",
+      reactivationWith((payload) => (payload.request!.mutation.manifestVersion = "goatcitadel.skill-tree.v2")),
+    ],
+    ["a negative file count", reactivationWith((payload) => (payload.request!.mutation.fileCount = -1))],
+    ["a fractional size", reactivationWith((payload) => (payload.request!.mutation.totalBytes = 1.5))],
+    ["no stored request", reactivationWith((payload) => delete payload.request)],
+    [
+      "a preview for another skill",
+      { ...reactivation, preview: { ...(reactivation.preview as object), skillId: "writer" } },
+    ],
+    [
+      "a preview for other files",
+      { ...reactivation, preview: { ...(reactivation.preview as object), treeSha256: "d".repeat(64) } },
+    ],
+  ])("lists nothing exact for %s", (_what, record) => {
+    const model = buildApprovalRequestReviewEvidenceModel(record);
+    expect(model?.targets ?? []).toEqual([]);
+    expect(model?.consequence).not.toBe(REACTIVATION_CONSEQUENCE);
+    expect(skillIntegrityReactivationApprovalEvidence(record)).toBeNull();
   });
 });

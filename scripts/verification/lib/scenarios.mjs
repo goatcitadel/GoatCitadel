@@ -794,7 +794,7 @@ export async function runAgenticHarnessesLane(context) {
     profile: "harnesses",
     id: "agentic.harnesses.availability-gated",
     lane: "agentic-harnesses",
-    title: "External harness availability-gated parity anchors",
+    title: "Claude Code, OpenCode, and scripted runner availability",
     subsystem: "agentic",
   });
   await runAgenticProofScenario(context, {

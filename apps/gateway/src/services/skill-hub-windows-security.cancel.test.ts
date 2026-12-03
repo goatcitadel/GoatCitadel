@@ -75,4 +75,139 @@ describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
     expect(worker.kill).not.toHaveBeenCalled();
     protocol.dispose();
   });
+
+  describe("stalled worker retry", () => {
+    const target = path.resolve("skill-hub-retry-fixture");
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+    const settle = (promise: Promise<string>) =>
+      promise.then(
+        () => "resolved" as unknown,
+        (error: unknown) => error,
+      );
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("gives a fresh worker 30s, then retries once on a second worker", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const result = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(workers[0]!.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(workers[0]!.kill).toHaveBeenCalled();
+      expect(workers).toHaveLength(2);
+      await flush();
+      expect(workers[1]!.requestLines).toHaveLength(1);
+
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|32\n`);
+      await expect(result).resolves.toBe("32");
+      protocol.dispose();
+    });
+
+    it("uses the 10s timeout once the worker has answered, retries once, then fails", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol({ idleShutdownMs: Number.POSITIVE_INFINITY });
+      const warm = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      workers[0]!.stdout.write(`${workers[0]!.requestId(0)}|OK|0\n`);
+      await expect(warm).resolves.toBe("0");
+
+      const settled = settle(protocol.request("attributes", target, "file", new AbortController().signal));
+      await flush();
+      await vi.advanceTimersByTimeAsync(10_100);
+      expect(workers[0]!.kill).toHaveBeenCalled();
+      expect(workers).toHaveLength(2);
+      await flush();
+      expect(workers[1]!.requestLines).toHaveLength(1);
+      // The replacement worker is fresh, so it gets the 30s startup budget before the final failure.
+      await vi.advanceTimersByTimeAsync(30_100);
+      expect(workers).toHaveLength(2);
+      await expect(settled).resolves.toEqual(new SkillHubWindowsSecurityError("command_failed"));
+    });
+
+    it("retries two pending requests once on a single fresh worker when one times out", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const first = protocol.request("attributes", target, "file", new AbortController().signal);
+      const second = protocol.request("acl", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers[0]!.requestLines).toHaveLength(2);
+
+      await vi.advanceTimersByTimeAsync(30_100);
+      expect(workers[0]!.kill).toHaveBeenCalled();
+      expect(workers).toHaveLength(2);
+      await flush();
+      expect(workers[1]!.requestLines).toHaveLength(2);
+
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|7\n`);
+      workers[1]!.stdout.write(`${workers[1]!.requestId(1)}|OK|S-1-5-21-1\n`);
+      await expect(first).resolves.toBe("7");
+      await expect(second).resolves.toBe("S-1-5-21-1");
+      expect(workers).toHaveLength(2);
+      protocol.dispose();
+    });
+
+    it("retries on a fresh worker when the child exits with a request pending", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const result = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers[0]!.requestLines).toHaveLength(1);
+
+      workers[0]!.emit("exit", 1, null);
+      await flush();
+      expect(workers).toHaveLength(2);
+      expect(workers[1]!.requestLines).toHaveLength(1);
+
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|5\n`);
+      await expect(result).resolves.toBe("5");
+      protocol.dispose();
+    });
+
+    it("does not retry a script ERR reply", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const settled = settle(protocol.request("acl", target, "file", new AbortController().signal));
+      await flush();
+      workers[0]!.stdout.write(`${workers[0]!.requestId(0)}|ERR|\n`);
+      await expect(settled).resolves.toEqual(new SkillHubWindowsSecurityError("command_failed"));
+      expect(workers).toHaveLength(1);
+      protocol.dispose();
+    });
+
+    it("does not retry when the caller's signal is aborted", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const controller = new AbortController();
+      const settled = settle(protocol.request("attributes", target, "file", controller.signal));
+      await flush();
+      controller.abort();
+      await expect(settled).resolves.toEqual(new SkillHubWindowsSecurityError("cancelled"));
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(workers).toHaveLength(1);
+      protocol.dispose();
+    });
+
+    it("reuses one worker for requests 500ms apart and shuts it down after 2s idle", async () => {
+      const protocol = new PowerShellSkillHubWindowsSecurityProtocol();
+      const first = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      workers[0]!.stdout.write(`${workers[0]!.requestId(0)}|OK|1\n`);
+      await expect(first).resolves.toBe("1");
+
+      await vi.advanceTimersByTimeAsync(500);
+      const second = protocol.request("attributes", target, "file", new AbortController().signal);
+      await flush();
+      expect(workers).toHaveLength(1);
+      workers[0]!.stdout.write(`${workers[0]!.requestId(1)}|OK|2\n`);
+      await expect(second).resolves.toBe("2");
+
+      await vi.advanceTimersByTimeAsync(1_900);
+      expect(workers[0]!.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(workers[0]!.kill).toHaveBeenCalled();
+    });
+  });
 });

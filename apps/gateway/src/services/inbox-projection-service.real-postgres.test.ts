@@ -44,7 +44,6 @@ function projectionDependencies(storage: AsyncStorage): InboxProjectionDependenc
       getRunsByIds: vi.fn(async () => new Map()),
     },
     runtimeHealth: {
-      listBackups: vi.fn(async () => []),
       getDatabaseHealthSnapshot: vi.fn(async () => ({ configured: true, reachable: true, issues: [] })),
       getDaemonStatus: vi.fn(async () => ({ running: true, diagnostics: [] })),
       inspectLatestBackupTrust: vi.fn(async () => undefined),

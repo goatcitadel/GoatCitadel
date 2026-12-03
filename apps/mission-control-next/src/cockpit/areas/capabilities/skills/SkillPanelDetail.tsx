@@ -134,7 +134,7 @@ function ScanFindings({ findings }: { findings: readonly SkillScanFinding[] }) {
 export function SkillPanelDetail({ item, query }: { item: CapabilitySkillItem; query: DetailQuery }) {
   const detail = recordView(query).record;
   const source = presentSkillSource(item.origin, detail?.provenance);
-  const review = presentSkillReview(item.lifecycleState);
+  const review = presentSkillReview(item.lifecycleState, item.reactivatable === true);
   return (
     <>
       <Section title="Instructions" headingLevel={3}>
