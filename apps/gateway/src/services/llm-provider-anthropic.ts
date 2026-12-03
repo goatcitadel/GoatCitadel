@@ -27,7 +27,7 @@ import {
 const MAX_ANTHROPIC_ERROR_BODY_BYTES = 64 * 1024;
 const ANTHROPIC_ERROR_BODY_TIMEOUT_MS = 5000;
 const MAX_ANTHROPIC_SSE_BYTES = 16 * 1024 * 1024;
-const MAX_ANTHROPIC_SSE_EVENTS = 2048;
+const MAX_ANTHROPIC_SSE_EVENTS = 64 * 1024;
 
 export const anthropicProviderAdapter: LlmProviderAdapter = {
   apiStyle: "anthropic-messages",
