@@ -144,10 +144,8 @@ describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
       await flush();
       expect(workers[1]!.requestLines).toHaveLength(2);
 
-      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|7
-`);
-      workers[1]!.stdout.write(`${workers[1]!.requestId(1)}|OK|S-1-5-21-1
-`);
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|7\n`);
+      workers[1]!.stdout.write(`${workers[1]!.requestId(1)}|OK|S-1-5-21-1\n`);
       await expect(first).resolves.toBe("7");
       await expect(second).resolves.toBe("S-1-5-21-1");
       expect(workers).toHaveLength(2);
@@ -165,8 +163,7 @@ describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
       expect(workers).toHaveLength(2);
       expect(workers[1]!.requestLines).toHaveLength(1);
 
-      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|5
-`);
+      workers[1]!.stdout.write(`${workers[1]!.requestId(0)}|OK|5\n`);
       await expect(result).resolves.toBe("5");
       protocol.dispose();
     });
