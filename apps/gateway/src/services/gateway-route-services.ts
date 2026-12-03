@@ -313,7 +313,7 @@ export interface GatewayRouteServices {
     skills: Pick<CapabilitySkillsService, "list" | "detail" | "installs">;
     actions: Pick<
       CapabilitySkillActionsService,
-      "setState" | "checkSource" | "requestStep" | "requestRemoval" | "readRemoval"
+      "setState" | "reactivate" | "checkSource" | "requestStep" | "requestRemoval" | "readRemoval"
     >;
     discover: Pick<CapabilitySkillDiscoverService, "list">;
     /** Applied removals whose moved-aside folder is still in the skills folder, for System › Health. */

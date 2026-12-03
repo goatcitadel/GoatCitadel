@@ -575,6 +575,97 @@ describe("pendingSkillApprovalIds", () => {
   });
 });
 
+describe("reactivatable: a changed skill the operator can approve again", () => {
+  /** A workspace or managed skill an edit demoted, as the skill list reports it. */
+  function changed(overrides: Partial<SkillListItem> & Pick<SkillListItem, "skillId">): SkillListItem {
+    return skill({
+      source: "workspace",
+      capabilityCategory: "project_local",
+      lifecycleState: "candidate",
+      trustLabel: "Exact-byte review required",
+      reviewWarning:
+        "This skill's files changed after you approved it, so the AI can't use it until you approve the new version.",
+      callable: false,
+      ...overrides,
+    });
+  }
+
+  const eligible = [
+    changed({ skillId: "workspace:notes" }),
+    changed({ skillId: "managed:notes", source: "managed", capabilityCategory: "optional" }),
+  ];
+  const notEligible = [
+    changed({ skillId: "bundled:notes", source: "bundled", capabilityCategory: "built_in" }),
+    changed({ skillId: "extra:imported", source: "extra", capabilityCategory: "community_imported" }),
+    changed({ skillId: "extra:self", source: "extra", capabilityCategory: "self_generated" }),
+    changed({ skillId: "workspace:revoked", lifecycleState: "revoked" }),
+    changed({ skillId: "workspace:deprecated", lifecycleState: "deprecated" }),
+    changed({ skillId: "workspace:usable", lifecycleState: "approved", trustLabel: "Project-local", callable: true }),
+    changed({ skillId: "workspace:unreadable", trustLabel: "Files unreadable" }),
+    // The row's category must agree with where the skill is loaded from.
+    changed({ skillId: "workspace:mismatched", capabilityCategory: "optional" }),
+  ];
+
+  it("marks only a workspace or managed skill an edit demoted", () => {
+    const items = buildCapabilitySkillItems({
+      ...ITEMS_INPUT,
+      switchableSkillIds: new Set([...eligible, ...notEligible].map((item) => item.skillId)),
+      skills: [...eligible, ...notEligible],
+    });
+
+    expect(items.filter((item) => item.reactivatable).map((item) => item.skillId)).toEqual([
+      "managed:notes",
+      "workspace:notes",
+    ]);
+    for (const item of items.filter((row) => !row.reactivatable)) {
+      expect(item, item.skillId).not.toHaveProperty("reactivatable");
+    }
+  });
+
+  it("marks the same skills in their details", () => {
+    for (const item of eligible) {
+      expect(buildCapabilitySkillDetail(item, undefined).reactivatable, item.skillId).toBe(true);
+    }
+    for (const item of notEligible) {
+      expect(buildCapabilitySkillDetail(item, undefined), item.skillId).not.toHaveProperty("reactivatable");
+    }
+  });
+
+  it("names the waiting approval of a reactivation as the skill's", () => {
+    const mutation = {
+      skillId: "workspace:notes",
+      manifestVersion: "goatcitadel.skill-tree.v1",
+      treeSha256: "e".repeat(64),
+      fileCount: 1,
+      totalBytes: 20,
+    };
+    const reactivation: ApprovalRequest = {
+      ...skillApproval("approval-reactivate", "workspace:notes"),
+      payload: buildSkillLifecycleApprovalPayload({
+        binding: buildSkillLifecycleApprovalBinding({
+          subjectKind: "skill",
+          subjectId: "workspace:notes",
+          action: "skill_integrity_reactivate",
+          mutation,
+          expectedState: { lifecycleState: "candidate", treeSha256: "e".repeat(64) },
+        }),
+        requesterId: "operator",
+        mutation,
+      }),
+    };
+
+    const pending = pendingSkillApprovalIds([reactivation]);
+    expect([...pending]).toEqual([["workspace:notes", "approval-reactivate"]]);
+    const [item] = buildCapabilitySkillItems({
+      ...ITEMS_INPUT,
+      pendingApprovalIds: pending,
+      switchableSkillIds: new Set(["workspace:notes"]),
+      skills: [eligible[0]!],
+    });
+    expect(item).toMatchObject({ pendingApprovalId: "approval-reactivate", reactivatable: true });
+  });
+});
+
 describe("buildCapabilitySkillDetail", () => {
   it("returns the skill's text, lists and plain provenance with its catalog entry", () => {
     const catalogEntry: CapabilityCatalogEntry = {

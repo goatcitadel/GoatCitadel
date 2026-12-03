@@ -82,8 +82,24 @@ function sources(overrides: Partial<CapabilitySkillActionSources> = {}) {
     findSkillHubSettlement: vi.fn(async (): Promise<SkillHubSettlementRead | undefined> => undefined),
     findLeftoverCheck: vi.fn(async (): Promise<string | undefined> => undefined),
     listRemovedPlugins: vi.fn(async () => []),
+    requestSkillIntegrityReactivation: vi.fn(async () => reactivationPending()),
     ...overrides,
   } satisfies CapabilitySkillActionSources;
+}
+
+const SKILL_W = "workspace:meeting-notes";
+
+/** The owner's approval for a changed skill's files: one skill, and nothing for the switch to read. */
+function reactivationPending(status: SkillLifecyclePendingApproval["status"] = "pending") {
+  return {
+    pendingApproval: {
+      ...pending(status).pendingApproval!,
+      approvalId: "approval-r",
+      action: "skill_integrity_reactivate" as const,
+      subjectId: SKILL_W,
+      skillIds: [SKILL_W],
+    },
+  };
 }
 
 const request = (state: SkillRuntimeState) => ({
@@ -351,6 +367,121 @@ describe("CapabilitySkillActionsService", () => {
       expect(parts.readApproval).not.toHaveBeenCalled();
       expect(parts.readApprovalSkipSetting).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("CapabilitySkillActionsService.reactivate", () => {
+  const ask = { skillId: SKILL_W, actorId: ACTOR };
+
+  it.each([
+    ["trusted_local", "on", "approved"],
+    ["local_dev", "on", "approved"],
+    ["trusted_local", "off", "waiting"],
+    ["local_dev", "off", "waiting"],
+    ["remote_hardened", "on", "waiting"],
+    ["remote_hardened", "off", "waiting"],
+  ] as const)("%s with the setting %s is %s", async (profile, setting, status) => {
+    const parts = sources({
+      deploymentProfile: vi.fn((): DeploymentProfile => profile),
+      readApprovalSkipSetting: vi.fn(async () => setting === "on"),
+    });
+
+    const outcome = await new CapabilitySkillActionsService(parts).reactivate(ask);
+
+    expect(outcome).toEqual({ status, approvalId: "approval-r" });
+    // The owner is always asked first, with the operator as the requester.
+    expect(parts.requestSkillIntegrityReactivation).toHaveBeenCalledExactlyOnceWith(SKILL_W, { requesterId: ACTOR });
+    expect(parts.setSkillState).not.toHaveBeenCalled();
+    if (status === "approved") {
+      expect(parts.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-r", {
+        decision: "approve",
+        resolvedBy: ACTOR,
+        resolutionNote: OPERATOR_SKILL_SKIP_NOTES.setting,
+      });
+      expect(parts.appendApprovalAudit).toHaveBeenCalledExactlyOnceWith("operator_approval_skipped", {
+        approvalId: "approval-r",
+        kind: "skill.lifecycle",
+        reason: "setting",
+        actorId: ACTOR,
+      });
+    } else {
+      expect(parts.resolveApproval).not.toHaveBeenCalled();
+      expect(parts.appendApprovalAudit).not.toHaveBeenCalled();
+    }
+    // remote_hardened always asks, so its setting is never read.
+    expect(parts.readApprovalSkipSetting).toHaveBeenCalledTimes(profile === "remote_hardened" ? 0 : 1);
+  });
+
+  it("is never a tightening: giving the AI a skill back always asks without the setting", async () => {
+    const parts = sources({
+      readApproval: vi.fn(async (): Promise<ApprovalRead> => approvalRead({ preview: { currentState: "enabled" } })),
+    });
+
+    expect(await new CapabilitySkillActionsService(parts).reactivate(ask)).toEqual({
+      status: "waiting",
+      approvalId: "approval-r",
+    });
+    expect(parts.readApproval).not.toHaveBeenCalled();
+    expect(parts.resolveApproval).not.toHaveBeenCalled();
+  });
+
+  it("answers approved for an approval already approved, and resolves nothing again", async () => {
+    const parts = sources({
+      requestSkillIntegrityReactivation: vi.fn(async () => reactivationPending("approved")),
+      readApprovalSkipSetting: vi.fn(async () => true),
+    });
+
+    expect(await new CapabilitySkillActionsService(parts).reactivate(ask)).toEqual({
+      status: "approved",
+      approvalId: "approval-r",
+    });
+    expect(parts.resolveApproval).not.toHaveBeenCalled();
+    expect(parts.appendApprovalAudit).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting when resolving fails, and answers declined when the approval ran out of time", async () => {
+    const failure = new Error("Approval approval-r is already resolved");
+    const reportFailure = vi.fn();
+    const failing = sources({
+      readApprovalSkipSetting: vi.fn(async () => true),
+      resolveApproval: vi.fn(async () => {
+        throw failure;
+      }),
+    });
+    expect(await new CapabilitySkillActionsService(failing, reportFailure).reactivate(ask)).toEqual({
+      status: "waiting",
+      approvalId: "approval-r",
+    });
+    expect(reportFailure).toHaveBeenCalledExactlyOnceWith("resolve", failure);
+
+    const expiring = sources({
+      readApprovalSkipSetting: vi.fn(async () => true),
+      resolveApproval: vi.fn(async () => {
+        throw new ApprovalExpiredAfterCommitError("approval-r");
+      }),
+    });
+    expect(await new CapabilitySkillActionsService(expiring).reactivate(ask)).toEqual({
+      status: "declined",
+      approvalId: "approval-r",
+      expired: true,
+    });
+    expect(expiring.appendApprovalAudit).not.toHaveBeenCalled();
+  });
+
+  it("passes the owner's refusal through unchanged and resolves nothing", async () => {
+    const refusal = new ConflictError({
+      message: "Only a workspace or managed skill whose files changed can be approved again.",
+      details: { reason: "not_reactivatable" },
+    });
+    const parts = sources({
+      readApprovalSkipSetting: vi.fn(async () => true),
+      requestSkillIntegrityReactivation: vi.fn(async () => {
+        throw refusal;
+      }),
+    });
+
+    await expect(new CapabilitySkillActionsService(parts).reactivate(ask)).rejects.toBe(refusal);
+    expect(parts.resolveApproval).not.toHaveBeenCalled();
   });
 });
 

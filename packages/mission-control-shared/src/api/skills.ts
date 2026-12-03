@@ -55,7 +55,7 @@ export interface SkillLifecyclePendingApproval {
   approvalId: string;
   status: string;
   kind: "skill.lifecycle";
-  action: "skill_state_set" | "skill_state_bulk_set" | "activation_policy_updated";
+  action: "skill_state_set" | "skill_state_bulk_set" | "activation_policy_updated" | "skill_integrity_reactivate";
   subjectKind: "skill" | "skill_batch" | "skill_activation_policy";
   subjectId?: string;
   requestSha256: string;

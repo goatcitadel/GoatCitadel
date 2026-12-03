@@ -93,6 +93,11 @@ export interface CapabilitySkillItem {
    * it. Removing it lets its source be installed again. Absent otherwise.
    */
   removable?: boolean;
+  /**
+   * `true` when the operator can approve this skill's changed files so the AI can use it again: a workspace or managed
+   * skill whose files changed after it was approved, so it waits for an exact-byte review. Absent otherwise.
+   */
+  reactivatable?: true;
 }
 
 export interface CapabilitySkillsResponse {
@@ -139,6 +144,8 @@ export interface CapabilitySkillDetail {
   stateUpdatedAt?: string;
   /** The inspectable catalog's `skill:<id>` entry, for the policy and source inspectors. Absent when unreadable. */
   catalogEntry?: CapabilityCatalogEntry;
+  /** As on the list item: the operator can approve this skill's changed files. Absent otherwise. */
+  reactivatable?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +188,24 @@ export interface CapabilitySkillStateRequest {
   state: SkillRuntimeState;
   /** The skill's `revision` from the list. A skill that changed since is refused with a 409. */
   expectedRevision: number;
+}
+
+// ---------------------------------------------------------------------------
+// Approving a changed skill again: POST /api/v1/capabilities/skills/reactivation
+// ---------------------------------------------------------------------------
+
+/**
+ * Asks to approve the files a `reactivatable` skill has now. It answers a `CapabilitySkillActionOutcome` (never
+ * `unchanged`): the approval binds the exact files read when it was asked for, and applying it reads them again. Any
+ * skill that isn't `reactivatable` is refused with a `409` (`STATE_CONFLICT`, `details.reason` `not_reactivatable`).
+ */
+export interface CapabilitySkillReactivationRequest {
+  skillId: string;
+}
+
+/** What approving a changed skill's files does, in the approval's own words. */
+export function capabilitySkillReactivationSummary(skillName: string): string {
+  return `Approve the changed files of ${skillName} so the AI can use it again.`;
 }
 
 // ---------------------------------------------------------------------------

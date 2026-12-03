@@ -14,7 +14,7 @@ import {
   buildSkillLifecycleApprovalBinding,
   buildSkillLifecycleApprovalPayload,
 } from "./skill-governance-journey-producer.js";
-import type { SkillStateMutationOutcome } from "./skill-state-service.js";
+import type { SkillStateMutationOutcome, SkillStateMutationPendingOutcome } from "./skill-state-service.js";
 
 const RESEARCH: SkillListItem = {
   skillId: "bundled:research",
@@ -71,12 +71,25 @@ const WAITING: SkillStateMutationOutcome = {
   },
 };
 
+const REACTIVATION_WAITING: SkillStateMutationPendingOutcome = {
+  pendingApproval: {
+    ...WAITING.pendingApproval!,
+    approvalId: "approval-notes",
+    action: "skill_integrity_reactivate",
+    subjectId: "workspace:notes",
+    skillIds: ["workspace:notes"],
+  },
+};
+
 function owners(overrides: Partial<CapabilitySkillsOwners> = {}): CapabilitySkillsOwners {
   return {
     chatTurnCapabilityProfiles: { countSkillUsesSince: vi.fn(async (): Promise<SkillUseCount[]> => []) },
     skills: {
       listSkills: vi.fn(async () => [RESEARCH]),
       setSkillState: vi.fn(async (): Promise<SkillStateMutationOutcome> => WAITING),
+    },
+    skillReactivation: {
+      requestSkillIntegrityReactivation: vi.fn(async () => REACTIVATION_WAITING),
     },
     loadedSkills: vi.fn(() => [{ skillId: "bundled:research" }]),
     // A workspace that chose nothing: its turns may load every skill.
@@ -376,6 +389,23 @@ describe("composeCapabilitySkills", () => {
 
     expect(response.operatorApprovalSkip).toBe(false);
     expect(parts.features.isFeatureEnabled).not.toHaveBeenCalled();
+  });
+
+  it("asks to approve a changed skill's files through the skill state owner, and waits without the setting", async () => {
+    const parts = owners();
+
+    const outcome = await composeCapabilitySkills(parts).actions.reactivate({
+      skillId: "workspace:notes",
+      actorId: "operator-1",
+    });
+
+    expect(outcome).toEqual({ status: "waiting", approvalId: "approval-notes" });
+    expect(parts.skillReactivation.requestSkillIntegrityReactivation).toHaveBeenCalledExactlyOnceWith(
+      "workspace:notes",
+      { requesterId: "operator-1" },
+    );
+    expect(parts.skills.setSkillState).not.toHaveBeenCalled();
+    expect(parts.approvals.resolveApproval).not.toHaveBeenCalled();
   });
 
   it("switches a skill through its owners: the skill state owner asks, the Inbox's resolve approves", async () => {

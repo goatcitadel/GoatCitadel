@@ -10,6 +10,7 @@ import {
   requestCapabilitySkillOperation,
   requestCapabilitySkillRemoval,
   fetchCapabilitySkillRemoval,
+  reactivateCapabilitySkill,
   reviewCapabilitySkill,
   setCapabilitySkillState,
 } from "./capability-skills.js";
@@ -70,6 +71,16 @@ it("sends the switch as a JSON POST and returns the Gateway's outcome", async ()
     body: JSON.stringify(input),
   });
   expect(outcome).toEqual({ status: "waiting", approvalId: "ap-1" });
+});
+
+it("asks to approve a changed skill's files with only its id, and returns the Gateway's outcome", async () => {
+  request.mockResolvedValueOnce({ status: "waiting", approvalId: "ap-2" } as never);
+  const outcome = await reactivateCapabilitySkill("workspace:meeting notes");
+  expect(request).toHaveBeenCalledWith("/api/v1/capabilities/skills/reactivation", {
+    method: "POST",
+    body: JSON.stringify({ skillId: "workspace:meeting notes" }),
+  });
+  expect(outcome).toEqual({ status: "waiting", approvalId: "ap-2" });
 });
 
 it("asks Discover for the encoded workspace, and sends the search term and refresh only when asked", async () => {

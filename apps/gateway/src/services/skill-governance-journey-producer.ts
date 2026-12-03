@@ -84,7 +84,12 @@ export function createSkillGovernedLifecycleRepository(
 // ── skill-state approval binding ──────────────────────────────────────
 
 export type SkillLifecycleSubjectKind = "skill" | "skill_batch" | "skill_activation_policy";
-export type SkillLifecycleApprovalAction = "skill_state_set" | "skill_state_bulk_set" | "activation_policy_updated";
+/** `skill_integrity_reactivate` approves the files a demoted workspace or managed skill has now, for the AI to use. */
+export type SkillLifecycleApprovalAction =
+  | "skill_state_set"
+  | "skill_state_bulk_set"
+  | "activation_policy_updated"
+  | "skill_integrity_reactivate";
 
 export interface SkillLifecycleApprovalBindingV1 {
   schemaVersion: typeof SKILL_LIFECYCLE_APPROVAL_BINDING_VERSION;
@@ -176,7 +181,8 @@ export function parseSkillLifecycleApprovalBinding(value: unknown): SkillLifecyc
     (value.subjectId !== undefined && !isCanonicalId(value.subjectId)) ||
     (value.action !== "skill_state_set" &&
       value.action !== "skill_state_bulk_set" &&
-      value.action !== "activation_policy_updated") ||
+      value.action !== "activation_policy_updated" &&
+      value.action !== "skill_integrity_reactivate") ||
     !isSha256(value.requestSha256) ||
     !isSha256(value.expectedStateSha256) ||
     (value.supersedesApprovalId !== undefined && !isCanonicalId(value.supersedesApprovalId))
@@ -620,6 +626,102 @@ export async function persistApprovedSkillStateEvidence(
     recordedAt: input.authority.occurredAt,
   };
   assertJourney(journeyEvent, "Approved skill-state Journey event failed its canonical contract.");
+  return await writeCoupledEvidence(repository, record, journeyEvent);
+}
+
+export interface ApprovedSkillIntegrityReactivationEvidenceInput {
+  authority: ApprovedSkillLifecycleAuthority;
+  skillId: string;
+  /** The exact-byte hash the stored row named before the approval: `null` for a legacy row that had none. */
+  previousTreeSha256: string | null;
+  /** The exact-byte hash the operator approved, which the row now names. */
+  treeSha256: string;
+  activationEventId: string;
+}
+
+/**
+ * Evidence for an approved `skill_integrity_reactivate`: the operator approved the files a demoted workspace or managed
+ * skill has now. The governed event reuses the frozen registry's `enabled` operation (the skill may be used again); the
+ * Journey action and the activation event name it `integrity_reactivated`. The skill's switch is untouched.
+ */
+export async function persistApprovedSkillIntegrityReactivationEvidence(
+  repository: AsyncGovernedLifecycleEventRepository,
+  input: ApprovedSkillIntegrityReactivationEvidenceInput,
+): Promise<GovernedSkillLifecycleEvidence> {
+  const skillId = requireCanonicalId(input.skillId, "skill ID");
+  const eventId = `skill-lifecycle:${requireCanonicalId(input.authority.approvalId, "approval ID")}:${skillId}`;
+  if (!isSha256(input.treeSha256) || (input.previousTreeSha256 !== null && !isSha256(input.previousTreeSha256))) {
+    throw new TypeError("Approved skill files evidence needs exact-byte hashes.");
+  }
+  const record: GovernedLifecycleEventRecord = {
+    schemaVersion: GOVERNED_LIFECYCLE_EVENT_VERSION,
+    eventId,
+    idempotencyKey: eventId,
+    domain: "skill_state",
+    operation: "enabled",
+    targetKind: "skill",
+    targetId: skillId,
+    materialSha256: computeGovernedMutationMaterialSha256({
+      approvalId: input.authority.approvalId,
+      skillId,
+      action: "skill_integrity_reactivate",
+      previousTreeSha256: input.previousTreeSha256,
+      treeSha256: input.treeSha256,
+      requestSha256: input.authority.requestSha256,
+      expectedStateSha256: input.authority.expectedStateSha256,
+    }),
+    scopeKind: "global",
+    actorId: input.authority.actorId,
+    actorType: "operator",
+    sourceRequired: true,
+    approvalRequired: true,
+    sourceKind: SKILL_STATE_SOURCE_KIND,
+    sourceId: requireCanonicalId(input.activationEventId, "activation event ID"),
+    approvalId: input.authority.approvalId,
+    occurredAt: input.authority.occurredAt,
+    recordedAt: input.authority.occurredAt,
+  };
+  const journeyEvent: GovernanceJourneyEventRecord = {
+    schemaVersion: "goatcitadel.journey-event.v1",
+    eventId: `skill:journey:${eventId}`,
+    idempotencyKey: `skill:lifecycle:${input.authority.approvalId}:${skillId}:integrity_reactivated`,
+    scopeKind: "global",
+    eventType: "skill_state_lifecycle",
+    subjectKind: "skill",
+    subjectId: skillId,
+    action: "integrity_reactivated",
+    actorId: input.authority.actorId,
+    actorType: "operator",
+    approvalId: input.authority.approvalId,
+    fingerprint: record.materialSha256,
+    sourceKind: SKILL_STATE_SOURCE_KIND,
+    sourceId: input.activationEventId,
+    trustDisposition: "approved_skill_mutation",
+    poisoningStatus: "clean",
+    evidenceRefs: [
+      { owner: "approval", refId: input.authority.approvalId },
+      { owner: "governed_lifecycle", refId: eventId },
+    ],
+    provenance: {
+      sourceRequired: true,
+      approvalRequired: true,
+      approvalBindingVersion: SKILL_LIFECYCLE_APPROVAL_BINDING_VERSION,
+      requestSha256: input.authority.requestSha256,
+      requesterId: input.authority.requesterId,
+      historyOwner: SKILL_STATE_SOURCE_KIND,
+    },
+    summary: {
+      previousTreeSha256: input.previousTreeSha256,
+      treeSha256: input.treeSha256,
+      skillMutationObserved: true,
+      journeyMutationAuthority: false,
+      callable: false,
+      directPromotion: false,
+    },
+    occurredAt: input.authority.occurredAt,
+    recordedAt: input.authority.occurredAt,
+  };
+  assertJourney(journeyEvent, "Approved skill files Journey event failed its canonical contract.");
   return await writeCoupledEvidence(repository, record, journeyEvent);
 }
 

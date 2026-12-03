@@ -41,6 +41,9 @@ const stateBodySchema = z
   })
   .strict();
 
+// Only the skill: the Gateway hashes its files itself, and there is no field that chooses the skip.
+const reactivationBodySchema = z.object({ skillId: z.string().min(1).max(300) }).strict();
+
 // The same bounds the Skill Hub review applies, so a key it would refuse is refused here as a plain 400.
 const idempotencyKeySchema = z
   .string()
@@ -91,6 +94,7 @@ const PLAIN_REMOVAL_REASONS: ReadonlySet<string> = new Set([
 const UNREADABLE_MESSAGE = "Skill use counts can't be read right now.";
 const UNAVAILABLE_LIST_MESSAGE = "Skills can't be read right now.";
 const UNAVAILABLE_SWITCH_MESSAGE = "Skills can't be switched right now.";
+const UNAVAILABLE_REACTIVATION_MESSAGE = "Changed skills can't be approved right now.";
 const NOT_SWITCHABLE_MESSAGE = "This skill can't be switched from here.";
 const UNAVAILABLE_CHECK_MESSAGE = "Skills can't be checked right now.";
 const UNAVAILABLE_INSTALL_MESSAGE = "Skills can't be installed right now.";
@@ -206,6 +210,29 @@ export const capabilitySkillsRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       markNoStore(reply);
       const outcome = await requireActions(fastify).setState({
+        ...body.data,
+        actorId: actorIdFor(request),
+      });
+      return reply.code(outcome.status === "approved" || outcome.status === "waiting" ? 202 : 200).send(outcome);
+    } catch (error) {
+      return sendRouteError(reply, plainRefusal(error), request.log);
+    }
+  });
+
+  /**
+   * Asks to approve the files a changed workspace or managed skill (`reactivatable`) has now, so the AI can use it
+   * again, install-wide. It always asks the skill state owner, which hashes the files and creates the skill's usual
+   * approval; only the operator's own setting approves it at once, never on `remote_hardened`. It answers as the switch
+   * does: 202 with `approved` or `waiting`, 200 with `declined` for the expiry race. Any other skill is a 409
+   * (`STATE_CONFLICT`, `details.reason` `not_reactivatable`), and someone else's identical request is the switch's
+   * `duplicate`. None names the skill.
+   */
+  fastify.post("/api/v1/capabilities/skills/reactivation", operatorSwitch, async (request, reply) => {
+    const body = reactivationBodySchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
+    try {
+      markNoStore(reply);
+      const outcome = await requireActions(fastify, UNAVAILABLE_REACTIVATION_MESSAGE).reactivate({
         ...body.data,
         actorId: actorIdFor(request),
       });
