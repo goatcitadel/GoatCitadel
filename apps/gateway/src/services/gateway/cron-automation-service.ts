@@ -909,7 +909,8 @@ export class CronAutomationService {
         publishRealtime: this.deps.publishRealtime,
       });
     } catch (error) {
-      // Both refusals happen before any child is admitted; settle so the job keeps no active run.
+      // Both refusals happen before a durable child exists (the enqueue owner cancels any turn admission it made);
+      // settle so the job keeps no active run.
       if (!(error instanceof ScheduledChatProviderRouteError) && !isAgentTurnSessionBusyConflict(error)) throw error;
       await this.settleCanonicalAgentTurnCronRun(current, "failed", {
         failureMessage: error.message,
