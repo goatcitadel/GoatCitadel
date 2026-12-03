@@ -1,5 +1,6 @@
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +8,9 @@ import type { GatewayRuntimeConfig } from "../config.js";
 import { BackupRetentionService } from "./backup-retention-service.js";
 import { preparePostgresBackupConnection } from "./postgres-backup-connection.js";
 
-const { exec, userHome, verifyParent, applyAcl } = vi.hoisted(() => ({
+const { exec, spawn, userHome, verifyParent, applyAcl } = vi.hoisted(() => ({
   exec: vi.fn(),
+  spawn: vi.fn(),
   userHome: vi.fn(),
   verifyParent: vi.fn(),
   applyAcl: vi.fn(),
@@ -16,6 +18,7 @@ const { exec, userHome, verifyParent, applyAcl } = vi.hoisted(() => ({
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   execFileSync: exec,
+  spawn,
 }));
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
@@ -39,7 +42,7 @@ interface ChildOptions {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
-  for (const mock of [exec, userHome, verifyParent, applyAcl]) mock.mockReset();
+  for (const mock of [exec, spawn, userHome, verifyParent, applyAcl]) mock.mockReset();
   for (const root of roots.splice(0)) {
     const parent = await fs.realpath(os.tmpdir());
     const stat = await fs.lstat(root);
@@ -125,6 +128,27 @@ function recordCommands(options: {
 }
 
 describe("Postgres backup subprocess credential custody", () => {
+  it("rejects a checksum-valid dump when the runtime archive reader reports an error", async () => {
+    const { service } = await fixture("bundled");
+    recordCommands();
+    const result = await service.createBackup({ name: "unreadable-docker-dump" });
+    spawn.mockImplementation(() => {
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit("close", 1));
+      return child;
+    });
+
+    await expect(service.verifyBackup({ filePath: result.outputPath })).resolves.toMatchObject({
+      verified: false,
+      issues: [{ code: "postgres_archive_unreadable" }],
+    });
+    expect(spawn).toHaveBeenCalledWith(
+      "docker",
+      expect.arrayContaining(["pg_restore", "--exit-on-error"]),
+      expect.objectContaining({ stdio: [expect.any(Number), "ignore", "ignore"] }),
+    );
+  });
+
   it("publishes a Docker dump larger than the child process stdout buffer", async () => {
     const { service } = await fixture("bundled");
     const largeDump = Buffer.concat([dump, Buffer.alloc(2 * 1024 * 1024, 0x61)]);

@@ -13,10 +13,11 @@ import type {
 import { digestBackupFile } from "../backup-file-digest.js";
 
 export const POSTGRES_DUMP_PATH = "database/postgres.dump";
+type InspectPostgresDump = (filePath: string | undefined) => Promise<void>;
 
 export async function verifyBackupAtPath(
   backupPath: string,
-  inspectPostgresDump?: (filePath: string) => void,
+  inspectPostgresDump?: InspectPostgresDump,
 ): Promise<BackupVerifyResponse> {
   const resolvedBackupPath = path.resolve(backupPath);
   const materializationRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-verify-"));
@@ -60,7 +61,7 @@ export async function verifyBackupAtPath(
 export async function verifyMaterializedBackupAtPath(
   backupPath: string,
   reportedBackupPath: string,
-  inspectPostgresDump?: (filePath: string) => void,
+  inspectPostgresDump?: InspectPostgresDump,
 ): Promise<BackupVerifyResponse> {
   const resolvedBackupPath = path.resolve(backupPath);
   const issues: BackupVerifyIssue[] = [];
@@ -160,8 +161,8 @@ export async function verifyMaterializedBackupAtPath(
     verifySqlitePayloads(payloadDir, manifest, payloadVerifiedPaths, issues);
     if (inspectPostgresDump && issues.length === 0) {
       try {
-        if (!payloadVerifiedPaths.has(POSTGRES_DUMP_PATH)) throw new Error("The PostgreSQL dump is missing.");
-        inspectPostgresDump(path.join(payloadDir, POSTGRES_DUMP_PATH));
+        const dumpPath = payloadVerifiedPaths.has(POSTGRES_DUMP_PATH) ? path.join(payloadDir, POSTGRES_DUMP_PATH) : undefined;
+        await inspectPostgresDump(dumpPath);
       } catch (error) {
         payloadVerifiedPaths.delete(POSTGRES_DUMP_PATH);
         issues.push({

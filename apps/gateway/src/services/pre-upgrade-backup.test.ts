@@ -910,7 +910,7 @@ describe("backupBeforeUpgrade", () => {
       await fs.writeFile(outputPath, dumpBytes);
     });
     vi.spyOn(nativePostgres, "discoverNativePostgresTool").mockReturnValue("fixture-pg-restore");
-    const inspect = vi.spyOn(postgresBackup, "readPostgresDumpOffline").mockImplementation(() => undefined);
+    const inspect = vi.spyOn(postgresBackup, "readPostgresDumpOffline").mockResolvedValue(undefined);
 
     const outcome = await backupBeforeUpgrade(config, { appDir: install.appDir });
 

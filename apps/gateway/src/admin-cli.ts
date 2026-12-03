@@ -107,10 +107,10 @@ async function runRetentionCommand(
     const transcriptDays = readFlag(args, "--transcript-days");
     const auditDays = readFlag(args, "--audit-days");
     const updated = await gateway.updateRetentionPolicy({
-      realtimeEventsDays: realtimeDays ? Number.parseInt(realtimeDays, 10) : undefined,
-      backupsKeep: backupKeep ? Number.parseInt(backupKeep, 10) : undefined,
-      transcriptsDays: parseOptionalDays(transcriptDays),
-      auditDays: parseOptionalDays(auditDays),
+      ...(realtimeDays !== null ? { realtimeEventsDays: Number.parseInt(realtimeDays, 10) } : {}),
+      ...(backupKeep !== null ? { backupsKeep: Number.parseInt(backupKeep, 10) } : {}),
+      ...(transcriptDays !== null ? { transcriptsDays: parseOptionalDays(transcriptDays) } : {}),
+      ...(auditDays !== null ? { auditDays: parseOptionalDays(auditDays) } : {}),
     });
     console.log(JSON.stringify(updated, null, 2));
     return;

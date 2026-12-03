@@ -80,10 +80,9 @@ async function restrictCredentialFilePermsIfSensitive(
   if (process.platform === "win32") {
     return;
   }
-  try {
-    await fs.chmod(absoluteTargetPath, 0o600);
-  } catch {
-    // best-effort: restore succeeded; some filesystems silently ignore chmod
+  await fs.chmod(absoluteTargetPath, 0o600);
+  if (((await fs.stat(absoluteTargetPath)).mode & 0o777) !== 0o600) {
+    throw new Error("Restored credential file permissions could not be restricted.");
   }
 }
 

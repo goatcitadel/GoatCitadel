@@ -36,9 +36,9 @@ describe("BackupRetentionService", () => {
       expect.stringMatching(/[\\/]payload[\\/]data[\\/]index\.db$/),
     );
     expect(storage.gatewaySql.exec).not.toHaveBeenCalledWith(expect.stringContaining("wal_checkpoint"));
-    expect(created.manifest.files.map((file) => file.path)).not.toEqual(
-      expect.arrayContaining(["data/index.db-wal", "data/index.db-shm"]),
-    );
+    const manifestPaths = created.manifest.files.map((file) => file.path);
+    expect(manifestPaths).not.toContain("data/index.db-wal");
+    expect(manifestPaths).not.toContain("data/index.db-shm");
     expect(created.manifest.contractCoverage.minimumSet).toMatchObject({
       databasePaths: ["data/index.db"],
       transcriptPaths: ["data/transcripts/session.jsonl"],
@@ -176,6 +176,27 @@ describe("BackupRetentionService", () => {
     }
   });
 
+  it("keeps the online snapshot when the live SQLite database is under config", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-sqlite-config-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const relativePath = "config/runtime.sqlite3";
+    const dbPath = path.join(rootDir, relativePath);
+    const snapshotSource = path.join(rootDir, "data", "index.db");
+    await fs.writeFile(dbPath, "live database must not replace the snapshot");
+    const service = new BackupRetentionService({
+      storage: createStorageMock({ sqliteSourcePath: snapshotSource }),
+      config: { ...createConfig(rootDir), dbPath },
+    });
+
+    const created = await service.createBackup();
+
+    await expect(fs.readFile(path.join(created.outputPath, "payload", relativePath))).resolves.toEqual(
+      await fs.readFile(snapshotSource),
+    );
+    await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({ verified: true });
+  });
+
   it("skips config atomic-write staging paths before stat while preserving committed config", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-config-atomic-race-");
@@ -224,12 +245,10 @@ describe("BackupRetentionService", () => {
     expect(disappearingTempWasFiltered).toBe(true);
     expect(configPaths).toContain("config/assistant.config.json");
     expect(configPaths).toContain("config/.operator-metadata.json");
-    expect(configPaths).not.toEqual(
-      expect.arrayContaining([
-        "config/.goatcitadel-11111111-2222-4333-8444-555555555555.tmp",
-        "config/llm-providers.json.tmp-42-mabc123-abcdef",
-        "config/.generations/staging/66666666-7777-4888-8999-aaaaaaaaaaaa/assistant.config.json",
-      ]),
+    expect(configPaths).not.toContain("config/.goatcitadel-11111111-2222-4333-8444-555555555555.tmp");
+    expect(configPaths).not.toContain("config/llm-providers.json.tmp-42-mabc123-abcdef");
+    expect(configPaths).not.toContain(
+      "config/.generations/staging/66666666-7777-4888-8999-aaaaaaaaaaaa/assistant.config.json",
     );
     await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({
       verified: true,
@@ -340,9 +359,9 @@ describe("BackupRetentionService", () => {
 
       await expect(fs.readFile(databasePath)).resolves.toEqual(databaseBefore);
       await expect(fs.readFile(walPath)).resolves.toEqual(walBefore);
-      expect(created.manifest.files.map((file) => file.path)).not.toEqual(
-        expect.arrayContaining(["data/index.db-wal", "data/index.db-shm"]),
-      );
+      const manifestPaths = created.manifest.files.map((file) => file.path);
+      expect(manifestPaths).not.toContain("data/index.db-wal");
+      expect(manifestPaths).not.toContain("data/index.db-shm");
       await expect(service.verifyBackup({ filePath: created.outputPath })).resolves.toMatchObject({
         verified: true,
         contractVerified: true,
@@ -1156,8 +1175,7 @@ describe("BackupRetentionService", () => {
     await expect(findSqliteRestoreRecovery(restoreRoot)).resolves.toBeUndefined();
   });
 
-  it("puts the old database back when flushing its folder is refused, where folders can be flushed", async () => {
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  it.skipIf(process.platform === "win32")("puts the old database back when flushing its folder is refused", async () => {
     const backupDir = await makeTempDir("gc-backups-folder-sync-refused-");
     const backupPath = await createCommittedWalBackup(backupDir, "data/index.db");
     const restoreRoot = await makeTempDir("gc-restore-folder-sync-refused-");
@@ -1175,21 +1193,15 @@ describe("BackupRetentionService", () => {
       return await open(...args);
     });
     const afterDatabasesPublished = vi.fn(async () => undefined);
-    // As on Linux, where folders can be flushed; Windows skips the folder flush.
-    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
-    try {
-      await expect(
-        restoreBackupOffline({
-          rootDir: restoreRoot,
-          filePath: backupPath,
-          backupDir,
-          confirm: true,
-          afterDatabasesPublished,
-        }),
-      ).rejects.toThrow("EACCES: permission denied");
-    } finally {
-      Object.defineProperty(process, "platform", platform);
-    }
+    await expect(
+      restoreBackupOffline({
+        rootDir: restoreRoot,
+        filePath: backupPath,
+        backupDir,
+        confirm: true,
+        afterDatabasesPublished,
+      }),
+    ).rejects.toThrow("EACCES: permission denied");
 
     expect(afterDatabasesPublished).not.toHaveBeenCalled();
     await expect(Promise.all(suffixes.map((suffix) => fs.readFile(databasePath + suffix)))).resolves.toEqual(original);

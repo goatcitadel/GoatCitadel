@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, openSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -228,30 +228,34 @@ export async function runNativePostgresDump(
 }
 
 /** Decode every archive entry to discarded SQL without connecting to a database. */
-export function readPostgresDumpOffline(
+export async function readPostgresDumpOffline(
   input: { filePath: string; env: NodeJS.ProcessEnv } & ({ command: string } | { container: string }),
-): void {
-  let archiveFd: number | undefined;
+): Promise<void> {
   try {
-    if ("container" in input) {
-      archiveFd = openSync(input.filePath, "r");
-      execFileSync("docker", ["exec", "-i", input.container, "pg_restore", "--exit-on-error", "--file=-"], {
-        stdio: [archiveFd, "ignore", "pipe"],
-        windowsHide: true,
-        env: input.env,
+    const archive = "container" in input ? await fs.open(input.filePath, "r") : undefined;
+    try {
+      const command = "container" in input ? "docker" : input.command;
+      const args = "container" in input
+        ? ["exec", "-i", input.container, "pg_restore", "--exit-on-error", "--file=-"]
+        : ["--exit-on-error", "--file=-", input.filePath];
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(command, args, {
+          stdio: [archive?.fd ?? "ignore", "ignore", "ignore"],
+          windowsHide: true,
+          env: input.env,
+        });
+        child.once("error", reject);
+        child.once("close", (code) => {
+          if (code === 0) resolve();
+          else reject(new Error("pg_restore exited unsuccessfully."));
+        });
       });
-    } else {
-      execFileSync(input.command, ["--exit-on-error", "--file=-", input.filePath], {
-        stdio: ["ignore", "ignore", "pipe"],
-        windowsHide: true,
-        env: input.env,
-      });
+    } finally {
+      await archive?.close();
     }
   } catch {
     // pg_restore diagnostics can contain archived SQL and table or database names.
     throw new Error("pg_restore could not read the complete PostgreSQL backup archive.");
-  } finally {
-    if (archiveFd !== undefined) closeSync(archiveFd);
   }
 }
 

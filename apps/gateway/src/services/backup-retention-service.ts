@@ -312,25 +312,31 @@ function isLegacyDatabaseMember(relativePath: string): boolean {
 }
 
 export async function verifyBackupAtRuntime(
-  _config: GatewayRuntimeConfig,
+  config: GatewayRuntimeConfig,
   input: { filePath: string },
 ): Promise<BackupVerifyResponse> {
-  return verifyBackupOffline(input);
+  return verifyBackupOffline({ ...input, runtimeConfig: config });
 }
 
 export async function verifyBackupOffline(input: {
   filePath: string;
   backupDir?: string;
   upgradeConfig?: GatewayRuntimeConfig;
+  runtimeConfig?: GatewayRuntimeConfig;
 }): Promise<BackupVerifyResponse> {
   const resolvedBackup = resolveBackupPathWithinDirectory(input.filePath, input.backupDir);
   if (!resolvedBackup.ok) {
     throw new Error(resolvedBackup.error);
   }
-  const config = input.upgradeConfig;
+  const config = input.upgradeConfig ?? input.runtimeConfig;
   return verifyBackupAtPath(
     resolvedBackup.resolvedPath,
-    config?.assistant.database.driver === "postgres" ? (filePath) => inspectPostgresDump(config, filePath) : undefined,
+    config && (input.runtimeConfig || config.assistant.database.driver === "postgres")
+      ? async (filePath) => {
+          if (filePath) await inspectPostgresDump(config, filePath);
+          else if (input.upgradeConfig) throw new Error("The PostgreSQL dump is missing.");
+        }
+      : undefined,
   );
 }
 
@@ -449,7 +455,7 @@ export class BackupRetentionService {
         const source = path.resolve(this.config.rootDir, includePath);
         const target = path.join(payloadDir, includePath);
         const isLogDirectory = sqliteLogs && (includePath === sqliteLogs.transcripts || includePath === sqliteLogs.audit);
-        const filter = buildBackupCopyFilter(includePath, source, sqliteLogs ? this.config.dbPath : undefined);
+        const filter = buildBackupCopyFilter(includePath, source, driver === "sqlite" ? this.config.dbPath : undefined);
         await copyPathIfExists(source, target, filter, isLogDirectory);
       }
 
@@ -1033,17 +1039,17 @@ function isContractConfigPath(filePath: string): boolean {
   return filePath.startsWith("config/") && filePath.endsWith(".json");
 }
 
-function inspectPostgresDump(config: GatewayRuntimeConfig, filePath: string): void {
+async function inspectPostgresDump(config: GatewayRuntimeConfig, filePath: string): Promise<void> {
   const { postgres } = config.assistant.database;
   const env = postgresBackupAncillaryEnvironment([postgres.connectionStringEnv, postgres.passwordEnv]);
   if (postgres.mode === "bundled") {
     const container = buildBundledDockerContainerName(config.rootDir);
     if (isDockerContainerRunning(container, env)) {
-      readPostgresDumpOffline({ filePath, env, container });
+      await readPostgresDumpOffline({ filePath, env, container });
       return;
     }
   }
-  readPostgresDumpOffline({ filePath, env, command: resolvePostgresBackupTool("pg_restore", config, env) });
+  await readPostgresDumpOffline({ filePath, env, command: resolvePostgresBackupTool("pg_restore", config, env) });
 }
 
 function redactPgDumpFailure(error: unknown, connectionString: string): string {

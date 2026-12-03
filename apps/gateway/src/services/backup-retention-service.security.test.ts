@@ -9,6 +9,7 @@ import {
   restoreBackupOffline,
 } from "./backup-retention-service.js";
 import type { GatewayRuntimeConfig } from "../config.js";
+import { publishRestoredFile } from "./backup-restore-destination.js";
 
 // Regression coverage for SECURITY_AUDIT_2026-05-15 — S8 (restored credential
 // files locked to 0600 owner-only perms instead of inheriting the archive's
@@ -120,6 +121,26 @@ describe("pg_dump failure redaction", () => {
 });
 
 describe("restoreBackupOffline — credential perms (S8)", () => {
+  it("keeps the existing credential file when staging permissions cannot be restricted", async () => {
+    const runtime = await makeTempDir("gc-restore-permission-");
+    const source = path.join(runtime, "staged-auth.json");
+    const target = path.join(runtime, "config", "auth.json");
+    await fs.mkdir(path.dirname(target));
+    await fs.writeFile(source, "new fixture");
+    await fs.writeFile(target, "original fixture");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    const chmod = vi.spyOn(fs, "chmod").mockRejectedValueOnce(new Error("permission denied"));
+    try {
+      await expect(publishRestoredFile(runtime, target, source, "config/auth.json")).rejects.toThrow("permission denied");
+    } finally {
+      chmod.mockRestore();
+      Object.defineProperty(process, "platform", platform);
+    }
+    await expect(fs.readFile(target, "utf8")).resolves.toBe("original fixture");
+    await expect(fs.readdir(path.dirname(target))).resolves.toEqual(["auth.json"]);
+  });
+
   it("rejects a linked destination directory before calling the restore bookkeeping hook", async () => {
     const sourceRoot = await createSensitiveRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-sec-");
