@@ -174,12 +174,13 @@ function sanitizeJsonValueForJsonb(value: unknown): unknown {
     return value.map((item) => sanitizeJsonValueForJsonb(item));
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
-        sanitizeJsonbString(key),
-        sanitizeJsonValueForJsonb(entry),
-      ]),
-    );
+    const entries = new Map<string, unknown>();
+    for (const [key, entry] of Object.entries(value)) {
+      const sanitizedKey = sanitizeJsonbString(key);
+      if (entries.has(sanitizedKey)) throw new Error("Audit payload contains keys that would collide in PostgreSQL.");
+      entries.set(sanitizedKey, sanitizeJsonValueForJsonb(entry));
+    }
+    return Object.fromEntries(entries);
   }
   return value;
 }

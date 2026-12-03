@@ -62,6 +62,17 @@ test("PostgresAuditLog preserves literal Unicode escape text", async () => {
   assert.equal((await log.list("tool_invocations"))[0]?.detail, literal);
 });
 
+test("PostgresAuditLog rejects payload keys that would collide during sanitization", async () => {
+  const db = new InMemoryAuditDb();
+  const log = new PostgresAuditLog(db);
+
+  await assert.rejects(log.append("tool_invocations", {
+    nested: { "bad\u0000key": "first", badkey: "second" },
+  }), /keys that would collide/);
+
+  assert.deepEqual(db.rows, []);
+});
+
 test("PostgresAuditLog lists JSON strings, object payloads, and skips malformed payload rows", async () => {
   const db = new InMemoryAuditDb();
   const log = new PostgresAuditLog(db);

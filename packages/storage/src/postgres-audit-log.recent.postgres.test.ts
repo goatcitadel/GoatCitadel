@@ -88,6 +88,13 @@ test(
         `SELECT event_sequence::text AS sequence FROM ${schema}.audit_events WHERE event_id = 'next'`,
       );
       assert.equal(next.rows[0]?.sequence, "9007199254740993");
+      await admin.query(`INSERT INTO ${schema}.audit_events (stream_name, event_id, event_sequence, occurred_at, payload)
+        SELECT 'hooks', n::text, 9007199254740992::bigint + n, $1, jsonb_build_object('index', n)
+        FROM generate_series(1, 350) n`, [cutoff]);
+      const highSequencePage = await log.listRecent("hooks", 3, (row) =>
+        typeof row.index === "number" && row.index >= 93 && row.index <= 95,
+      );
+      assert.deepEqual(highSequencePage.map((row) => row.index), [93, 94, 95]);
     } finally {
       db?.close();
       await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
