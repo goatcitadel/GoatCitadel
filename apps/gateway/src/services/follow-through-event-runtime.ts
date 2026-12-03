@@ -36,6 +36,7 @@ type FollowThroughEventSweepRuntime = {
     | "hookRuns"
     | "sessionAutonomyPrefs"
     | "cronRuns"
+    | "sessionMutationAdmissions"
   >;
   cron: Pick<CronAutomationService, "runCronJobNow">;
   isEnabled: () => Promise<boolean>;
@@ -146,10 +147,15 @@ export async function runFollowThroughEventSweep(runtime: FollowThroughEventSwee
     },
     validateCanonicalSource: (job, event) => validateFollowThroughEventSource(storage, job, event),
     isEnabled: runtime.isEnabled,
-    isQuiet: async (job) => {
-      const prefs = await storage.sessionAutonomyPrefs.get(job.actionConfig!.agentTurn!.eventWake!.sourceSessionId),
+    readDeferral: async (job) => {
+      const config = job.actionConfig!.agentTurn!.eventWake!,
+        prefs = await storage.sessionAutonomyPrefs.get(config.sourceSessionId),
         window = prefs?.activeHours ?? DEFAULT_SESSION_AUTONOMY_PREFS.activeHours;
-      return !isWithinActiveHours(now, { startHour: window.start, endHour: window.end, tz: window.tz });
+      if (!isWithinActiveHours(now, { startHour: window.start, endHour: window.end, tz: window.tz }))
+        return "quiet_hours";
+      // The session admits one turn at a time; a wake now would be refused and spend the event.
+      const active = await storage.sessionMutationAdmissions.listActive(config.workspaceId, config.sourceSessionId);
+      return active.some((admission) => admission.admissionKind === "turn_write") ? "session_busy" : undefined;
     },
     readAdmission: (jobId, key) => storage.cronRuns.getByAdmission(jobId, key),
     runCronJobNow: (id, options) => runtime.cron.runCronJobNow(id, options),

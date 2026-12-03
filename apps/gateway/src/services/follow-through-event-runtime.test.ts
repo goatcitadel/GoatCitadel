@@ -108,6 +108,11 @@ it("persists scoped progress through quiet hours and restart, retaining one cano
         lifecycleIntentId: "incarnation",
       },
       message = { sessionId: "s", role: "user", actorType: "user", sourceAuthority: "operator" };
+    // The parent turn is still settling when its child's subagent.end event lands.
+    let activeAdmissions: Array<{ admissionKind: string; status: string }> = [
+      { admissionKind: "turn_write", status: "active" },
+    ];
+    const listActiveAdmissions = vi.fn(async (_workspaceId: string, _sessionId: string) => activeAdmissions);
     const runtimeStorage = {
       systemSettings: store.systemSettings,
       cronJobs: store.cronJobs,
@@ -130,6 +135,7 @@ it("persists scoped progress through quiet hours and restart, retaining one cano
       chatTurnTraces: { get: async () => ({ turnId: "parent-turn", sessionId: "s", userMessageId: "u" }) },
       chatMessages: { get: async () => message },
       sessionAutonomyPrefs: { get: async () => ({ activeHours: { start: 8, end: 22, tz: "UTC" } }) },
+      sessionMutationAdmissions: { listActive: listActiveAdmissions },
     } as never;
     const run = vi.fn(async (jobId: string, options: any) => {
       const result = await store.cronRuns.beginAdmission({
@@ -156,6 +162,20 @@ it("persists scoped progress through quiet hours and restart, retaining one cano
     expect(quiet).toMatchObject({ scanned: 1, queued: 0, blocked: 1 });
     expect(run).not.toHaveBeenCalled();
     expect(storage.systemSettings.get(followThroughEventCursorKey(job))).toBeUndefined();
+    const busy = await runFollowThroughEventSweep({
+      storage: runtimeStorage,
+      cron,
+      isEnabled: async () => true,
+      now: () => new Date("2026-11-19T09:00:00Z"),
+    });
+    expect(busy).toMatchObject({ scanned: 1, queued: 0, blocked: 1 });
+    expect(listActiveAdmissions).toHaveBeenCalledWith("default", "s");
+    expect(run).not.toHaveBeenCalled();
+    expect(storage.cronRuns.listByJob(job.jobId)).toHaveLength(0);
+    expect(storage.cronJobs.get(job.jobId)?.activeRunId).toBeUndefined();
+    expect(storage.systemSettings.get(followThroughEventCursorKey(job))).toBeUndefined();
+    // A non-turn admission (for example a post-commit child stage) does not hold the session.
+    activeAdmissions = [{ admissionKind: "synchronous", status: "active" }];
     const active = await runFollowThroughEventSweep({
       storage: runtimeStorage,
       cron,

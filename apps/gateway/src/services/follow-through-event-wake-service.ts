@@ -18,13 +18,15 @@ export interface FollowThroughEventWakeResult {
   reason?: string;
   retryable?: boolean;
 }
+export type FollowThroughEventDeferral = "quiet_hours" | "session_busy";
 export interface FollowThroughEventWakeDeps {
   readJob(jobId: string): Promise<CronJobRecord | undefined>;
   readEvent(eventId: string): Promise<HookRunRecord | undefined>;
   /** Checks the persisted hook registration, canonical delegation/step, root user turn and current private scope. */
   validateCanonicalSource(job: CronJobRecord, event: HookRunRecord): Promise<boolean>;
   isEnabled(): Promise<boolean>;
-  isQuiet(job: CronJobRecord): Promise<boolean>;
+  /** Why the job must wait and retry later: quiet hours, or a source Chat session still holding its one active turn. */
+  readDeferral(job: CronJobRecord): Promise<FollowThroughEventDeferral | undefined>;
   readAdmission(jobId: string, admissionKey: string): Promise<CronRunRecord | undefined>;
   runCronJobNow(jobId: string, options: CronRunOptions): Promise<CronRunResult>;
 }
@@ -90,7 +92,8 @@ export class FollowThroughEventWakeService {
         : blocked("event_identity_reused");
     if (!(await this.deps.validateCanonicalSource(job, event))) return blocked("source_authority_unavailable");
     if (!(await this.deps.isEnabled())) return blocked("autonomy_disabled", true);
-    if (await this.deps.isQuiet(job)) return blocked("quiet_hours", true);
+    const deferral = await this.deps.readDeferral(job);
+    if (deferral) return blocked(deferral, true);
     const result = await this.deps.runCronJobNow(job.jobId, {
       expectedRevision: input.expectedRevision,
       reason: "verified_event",

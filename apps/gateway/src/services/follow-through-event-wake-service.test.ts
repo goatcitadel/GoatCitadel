@@ -6,7 +6,7 @@ import {
   type CronJobRecord,
   type HookRunRecord,
 } from "@goatcitadel/contracts";
-import { FollowThroughEventWakeService } from "./follow-through-event-wake-service.js";
+import { FollowThroughEventWakeService, type FollowThroughEventDeferral } from "./follow-through-event-wake-service.js";
 function fixture() {
   const event = {
     runId: "event",
@@ -60,7 +60,7 @@ function fixture() {
     readJob: async () => job,
     readEvent: async () => event,
     validateCanonicalSource: vi.fn(async () => true),
-    isQuiet: vi.fn(async () => false),
+    readDeferral: vi.fn(async (_job: CronJobRecord): Promise<FollowThroughEventDeferral | undefined> => undefined),
     isEnabled: async () => true,
     readAdmission: async () => receipt,
     runCronJobNow: admit,
@@ -96,16 +96,30 @@ it("admits a verified event through the canonical cron owner once, without putti
 });
 it("defers through quiet hours and can be retried after restart without losing the event", async () => {
   const f = fixture();
-  f.deps.isQuiet.mockResolvedValue(true);
+  f.deps.readDeferral.mockResolvedValue("quiet_hours");
   expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
     disposition: "blocked",
     retryable: true,
     reason: "quiet_hours",
   });
   expect(f.admit).not.toHaveBeenCalled();
-  f.deps.isQuiet.mockResolvedValue(false);
+  f.deps.readDeferral.mockResolvedValue(undefined);
   const restarted = new FollowThroughEventWakeService(f.deps as never);
   expect((await restarted.wakeFollowThroughJob(f.input)).disposition).toBe("queued");
+});
+it("waits while the source session is still running a turn instead of spending the event on a refused admission", async () => {
+  const f = fixture();
+  f.deps.readDeferral.mockResolvedValue("session_busy");
+  expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+    disposition: "blocked",
+    retryable: true,
+    reason: "session_busy",
+  });
+  expect(f.deps.readDeferral).toHaveBeenCalledWith(f.job);
+  expect(f.admit).not.toHaveBeenCalled();
+  f.deps.readDeferral.mockResolvedValue(undefined);
+  expect((await f.service.wakeFollowThroughJob(f.input)).disposition).toBe("queued");
+  expect(f.admit).toHaveBeenCalledTimes(1);
 });
 it("rejects changed payload, foreign scope, stale job, unverified canonical source and autonomous recursion", async () => {
   for (const mutate of [
