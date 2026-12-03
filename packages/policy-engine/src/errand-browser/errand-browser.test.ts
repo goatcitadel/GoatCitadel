@@ -17,6 +17,27 @@ import { createErrandOverlay } from "./errand-overlay.js";
 
 const HEADLESS = process.env.ERRAND_BROWSER_HEADED !== "1";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const ERRAND_TEST_NAVIGATION_TIMEOUT_MS = 15_000;
+const ERRAND_TEST_LAUNCH_TIMEOUT_MS = 20_000;
+
+/** Bound one step so a stall fails with the step's name instead of a bare test timeout. */
+async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`errand-browser step "${name}" did not finish within ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([run(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function gotoStep(name: string, page: Page, url: string) {
+  return step(`goto ${name}`, ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
+    page.goto(url, { timeout: ERRAND_TEST_NAVIGATION_TIMEOUT_MS }),
+  );
+}
 
 describe("errand page following", () => {
   it("follows web pages and a blank page only, never extension or browser pages", () => {
@@ -226,30 +247,50 @@ describe("errand browser launcher", () => {
         ],
       );
     try {
-      const guarded = await launchErrandBrowser({
-        channel: "chrome",
-        profileDir: makeProfileDir(),
-        headless: HEADLESS,
-        networkAllowlist: ["127.0.0.1", "*"],
+      // Register the browser inside the step so a launch that finishes after its bound is still closed in afterEach.
+      const guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, async () => {
+        const launched = await launchErrandBrowser({
+          channel: "chrome",
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1", "*"],
+        });
+        openBrowsers.push(launched);
+        return launched;
       });
-      openBrowsers.push(guarded);
       expect(hasGatewayErrandEgress(guarded)).toBe(true);
       expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
       const guardedPage = guarded.page();
-      expect((await guardedPage.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+      expect((await gotoStep("managed login", guardedPage, `${accountOrigin}/login`))?.status()).toBe(200);
       expect(await guardedPage.textContent("body")).toBe("Signed-in fixture");
       expect(await loadImages(guardedPage)).toEqual(["loaded", "blocked", "blocked"]);
       expect(privateImages).toBe(0);
-      await expect(guardedPage.goto(`${accountOrigin}/continue`, { timeout: 8_000 })).rejects.toThrow();
+      await expect(
+        step("managed blocked continue", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
+          guardedPage.goto(`${accountOrigin}/continue`, { timeout: 8_000 }),
+        ),
+      ).rejects.toThrow();
       expect(privateRequests).toBe(0);
 
-      const ordinary = await chromium.launchPersistentContext(makeProfileDir(), {
+      const ordinaryLaunch = chromium.launchPersistentContext(makeProfileDir(), {
         channel: "chrome",
         headless: HEADLESS,
+        timeout: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
       });
+      let ordinary: Awaited<typeof ordinaryLaunch>;
+      try {
+        ordinary = await step("launch ordinary Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => ordinaryLaunch);
+      } catch (error) {
+        // A launch that finishes after its bound must not leak a Chrome process.
+        void ordinaryLaunch.then(
+          (late) => late.close(),
+          () => undefined,
+        );
+        throw error;
+      }
       try {
         const tab = ordinary.pages()[0] ?? (await ordinary.newPage());
-        expect((await tab.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+        expect((await gotoStep("ordinary login", tab, `${accountOrigin}/login`))?.status()).toBe(200);
         expect(await tab.textContent("body")).toBe("Signed-in fixture");
         expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
         expect(privateImages).toBe(2);
@@ -258,15 +299,17 @@ describe("errand browser launcher", () => {
         // leaves the already-signed-in tab's session and traffic alone.
         const proxy = await startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
         try {
-          const protectedContext = await ordinary.browser()!.newContext({
-            proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
-            serviceWorkers: "block",
-          });
+          const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
+            ordinary.browser()!.newContext({
+              proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
+              serviceWorkers: "block",
+            }),
+          );
           try {
             const protectedTab = await protectedContext.newPage();
-            expect((await protectedTab.goto(`${accountOrigin}/account`))?.status()).toBe(200);
+            expect((await gotoStep("protected account", protectedTab, `${accountOrigin}/account`))?.status()).toBe(200);
             expect(await protectedTab.textContent("body")).toBe("Sign-in required");
-            expect((await protectedTab.goto(`${accountOrigin}/login`))?.status()).toBe(200);
+            expect((await gotoStep("protected login", protectedTab, `${accountOrigin}/login`))?.status()).toBe(200);
             expect(await protectedTab.textContent("body")).toBe("Signed-in fixture");
             expect(await loadImages(protectedTab)).toEqual(["loaded", "blocked", "blocked"]);
             expect(privateImages).toBe(2);
@@ -280,7 +323,7 @@ describe("errand browser launcher", () => {
         } finally {
           await proxy.close();
         }
-        expect((await tab.goto(`${accountOrigin}/continue`))?.status()).toBe(200);
+        expect((await gotoStep("ordinary continue", tab, `${accountOrigin}/continue`))?.status()).toBe(200);
         expect(tab.url()).toBe(`${privateOrigin}/private`);
         expect(privateRequests).toBe(1);
       } finally {
@@ -289,7 +332,7 @@ describe("errand browser launcher", () => {
     } finally {
       await new Promise<void>((resolve) => fixture.close(() => resolve()));
     }
-  }, 60_000);
+  }, 90_000);
 
   it("reclaims a stale lock whose pid is alive but was not refreshed", async () => {
     const profileDir = makeProfileDir();
