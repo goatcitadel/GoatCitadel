@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { terminateProcessTree, type ProcessTreeKillLogger } from "../process-tree-killer.js";
+import { forceTerminateProcessTree, terminateProcessTree, type ProcessTreeKillLogger } from "../process-tree-killer.js";
 
 /**
  * Default diagnostic sink for hard-kill failures. The policy-engine package has
@@ -42,12 +42,33 @@ export function terminateShellProcessTree(
   });
 }
 
-export function registerBackgroundProcess(child: ChildProcess, command: string, cwd?: string, owner?: { sessionId: string; turnId?: string }): void {
+export function forceTerminateShellProcessTree(
+  child: ChildProcess,
+  label: string,
+  posixProcessGroup: boolean,
+  context?: Record<string, unknown>,
+): void {
+  forceTerminateProcessTree({ child, label, logger: processKillLogger, posixProcessGroup, context });
+}
+
+export function registerBackgroundProcess(
+  child: ChildProcess,
+  command: string,
+  cwd?: string,
+  owner?: { sessionId: string; turnId?: string },
+): void {
   const pid = child.pid;
   if (typeof pid !== "number") {
     return;
   }
-  backgroundProcesses.set(pid, { pid, command, cwd, child, startedAt: Date.now(), ...(owner ? { owner: Object.freeze({ ...owner }) } : {}) });
+  backgroundProcesses.set(pid, {
+    pid,
+    command,
+    cwd,
+    child,
+    startedAt: Date.now(),
+    ...(owner ? { owner: Object.freeze({ ...owner }) } : {}),
+  });
   // Drop the registry entry once the job exits on its own so the map does
   // not accumulate stale, already-dead pids.
   child.once("exit", () => {
@@ -95,7 +116,8 @@ export function killAllBackgroundProcesses(): number {
 
 /** Requests termination only for processes created by this exact admitted turn. */
 export function killTurnBackgroundProcesses(owner: { sessionId: string; turnId: string }): number {
-  if (!owner.sessionId.trim() || !owner.turnId.trim()) throw new Error("Background process cleanup requires an exact turn owner.");
+  if (!owner.sessionId.trim() || !owner.turnId.trim())
+    throw new Error("Background process cleanup requires an exact turn owner.");
   const pids = [...backgroundProcesses.values()]
     .filter((entry) => entry.owner?.sessionId === owner.sessionId && entry.owner.turnId === owner.turnId)
     .map((entry) => entry.pid);

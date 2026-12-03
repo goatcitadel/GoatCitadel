@@ -73,6 +73,23 @@ export function terminateProcessTree(options: TerminateProcessTreeOptions): void
   });
 }
 
+/**
+ * Immediately and forcefully ends a still-running leader and its tree, without the
+ * SIGTERM grace: SIGKILL to the process group when `posixProcessGroup` is set (else to
+ * the child), and `taskkill /T /F` again on Windows. A no-op once the leader exited.
+ */
+export function forceTerminateProcessTree(options: TerminateProcessTreeOptions): void {
+  const pid = options.child.pid;
+  if (typeof pid !== "number" || options.child.exitCode !== null || options.child.signalCode !== null) {
+    return;
+  }
+  if ((options.platform ?? process.platform) === "win32") {
+    terminateWindowsChildTree(options.child, options, pid);
+    return;
+  }
+  sendPosixSignal(options.child, options, pid, "SIGKILL");
+}
+
 function terminateExitedLeaderGroup(options: TerminateProcessTreeOptions, pid: number): void {
   // Returns false when the group is gone.
   const signalGroup = (signal: NodeJS.Signals): boolean => {

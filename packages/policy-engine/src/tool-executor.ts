@@ -64,6 +64,7 @@ import { ShellOutputCapture, type CapturedShellOutput } from "./tool-executor/sh
 import {
   killBackgroundProcess,
   registerBackgroundProcess,
+  forceTerminateShellProcessTree,
   terminateShellProcessTree,
 } from "./tool-executor/background-processes.js";
 import { executeArtifactTool, isArtifactToolName } from "./tool-executor/artifact-executor.js";
@@ -987,6 +988,7 @@ function runShellExecToCompletion(
     let overflow: string | undefined;
     let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
+    let forceKilled = false;
     // A background descendant can hold the output pipes after the command exited or
     // was killed, so `close` never fires. Give the streams a short grace to reach EOF,
     // then destroy them and settle with what `close` would have produced.
@@ -999,6 +1001,18 @@ function runShellExecToCompletion(
       }
       graceTimer = setTimeout(() => {
         graceTimer = undefined;
+        if (exited === undefined && child.exitCode === null && child.signalCode === null) {
+          // The command is still alive (it ignored SIGTERM): force-kill it before reporting the
+          // tree killed, so nothing keeps running after the call settles. Its exit settles us;
+          // one more grace bounds the wait should the exit never be reported.
+          forceKilled = true;
+          forceTerminateShellProcessTree(child, "shell.exec force kill", posixProcessGroup, {
+            command: executable.file,
+            cwd,
+          });
+          armStdioGrace(true);
+          return;
+        }
         child.stdout?.destroy();
         child.stderr?.destroy();
         settleFromExit(exited?.code ?? null, exited?.signal ?? null, exited !== undefined);
@@ -1088,6 +1102,12 @@ function runShellExecToCompletion(
     };
     child.once("exit", (code, exitSignal) => {
       exited = { code, signal: exitSignal };
+      if (forceKilled) {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settleFromExit(code, exitSignal, false);
+        return;
+      }
       armStdioGrace(false);
     });
     child.once("close", (code, closeSignal) => {

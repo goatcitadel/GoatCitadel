@@ -167,6 +167,34 @@ describe("shell.exec when a descendant holds the output pipes", () => {
     },
     15_000,
   );
+
+  it.skipIf(process.platform === "win32")(
+    "force-kills a live command that ignores SIGTERM before settling on timeout",
+    async () => {
+      const script = path.join(fixtureDir, "ignore-sigterm.cjs");
+      // Bounded lifetime so a broken run still releases the process; it holds the pipes while it runs.
+      await fs.writeFile(script, `process.on("SIGTERM", () => {}); console.log("ready"); setTimeout(() => {}, 30000);`);
+      setShellExecTimeoutMsForTesting(500);
+      setShellStdioCloseGraceMsForTesting(400);
+      const result = await executeTool(
+        { ...request(), args: { command: `"${process.execPath}" "${script}"` } },
+        policyConfig,
+        storageStub,
+      );
+      try {
+        expect(String(result.stderr)).toContain("shell.exec timed out after 500ms; process tree killed.");
+        const pid = result.pid as number;
+        // The call may only report the tree killed once the leader is really gone (allow the kernel to reap).
+        await waitUntilGone(pid, 500);
+      } finally {
+        const pid = result.pid;
+        if (typeof pid === "number" && isAlive(pid)) {
+          process.kill(pid, "SIGKILL");
+        }
+      }
+    },
+    15_000,
+  );
 });
 
 function isAlive(pid: number): boolean {
@@ -178,8 +206,8 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function waitUntilGone(pid: number): Promise<void> {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+async function waitUntilGone(pid: number, withinMs = 6_000): Promise<void> {
+  for (let attempt = 0; attempt < withinMs / 100; attempt += 1) {
     try {
       process.kill(pid, 0);
     } catch {
