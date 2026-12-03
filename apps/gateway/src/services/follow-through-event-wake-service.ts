@@ -31,6 +31,8 @@ export interface FollowThroughEventWakeDeps {
   runCronJobNow(jobId: string, options: CronRunOptions): Promise<CronRunResult>;
 }
 const payloadHash = (payload: unknown) => createHash("sha256").update(canonicalJsonString(payload)).digest("hex");
+/** Admitted, but the session refused its child turn; the cron owner retries it, so the event is not consumed yet. */
+const awaitingChild = (run: CronRunRecord) => run.status === "admitting" && !run.childDurableRunId;
 const blocked = (reason: string, retryable = false): FollowThroughEventWakeResult => ({
   disposition: "blocked",
   reason,
@@ -88,7 +90,9 @@ export class FollowThroughEventWakeService {
     if (previous)
       return previous.jobRevision === input.expectedRevision &&
         canonicalJsonString(previous.actionSnapshot.eventSource ?? null) === canonicalJsonString(eventSource)
-        ? { disposition: "duplicate", runId: previous.runId }
+        ? awaitingChild(previous)
+          ? blocked("occurrence_pending", true)
+          : { disposition: "duplicate", runId: previous.runId }
         : blocked("event_identity_reused");
     if (!(await this.deps.validateCanonicalSource(job, event))) return blocked("source_authority_unavailable");
     if (!(await this.deps.isEnabled())) return blocked("autonomy_disabled", true);
@@ -108,6 +112,7 @@ export class FollowThroughEventWakeService {
       canonicalJsonString(admitted.actionSnapshot.eventSource ?? null) !== canonicalJsonString(eventSource)
     )
       return blocked("event_identity_reused");
+    if (awaitingChild(admitted)) return blocked("occurrence_pending", true);
     return { disposition: "queued", runId: admitted.runId };
   }
 }

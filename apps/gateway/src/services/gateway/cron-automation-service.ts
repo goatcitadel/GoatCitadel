@@ -244,6 +244,8 @@ export interface CronAutomationServiceDeps {
 
 export class CronAutomationService {
   private readonly agentTurnAdmissionsInFlight = new Map<string, Promise<CronRunResult>>();
+  /** Event occurrences whose child turn admission found the session busy; the cadence sweep retries them. */
+  private readonly sessionBusyEventRuns = new Set<string>();
 
   public constructor(private readonly deps: CronAutomationServiceDeps) {}
 
@@ -896,6 +898,7 @@ export class CronAutomationService {
       throw new Error(`Cron run ${current.runId} lost execution ownership before child launch.`);
     }
     let admittedSummary;
+    this.sessionBusyEventRuns.delete(current.runId);
     try {
       admittedSummary = await runAgentTurnCronJob({
         job,
@@ -909,6 +912,12 @@ export class CronAutomationService {
         publishRealtime: this.deps.publishRealtime,
       });
     } catch (error) {
+      // An event occurrence owns its only admission key (event:<id>), so settling it would spend the event.
+      // Nothing was admitted: keep it admitting and let the next cadence sweep retry once the session is free.
+      if (isAgentTurnSessionBusyConflict(error) && current.actionSnapshot.eventSource) {
+        this.sessionBusyEventRuns.add(current.runId);
+        return await this.toCanonicalCronRunResult(current);
+      }
       // Both refusals happen before a durable child exists (the enqueue owner cancels any turn admission it made);
       // settle so the job keeps no active run.
       if (!(error instanceof ScheduledChatProviderRouteError) && !isAgentTurnSessionBusyConflict(error)) throw error;
@@ -1321,8 +1330,11 @@ export class CronAutomationService {
       if (job.activeRunId) {
         try {
           // Observe attached children even when paused, without new admission.
-          const current = await observeActiveCronAgentRun(this.deps, job.activeRunId, (active) =>
-            this.processCanonicalAgentTurnCronRun(active),
+          const current = await observeActiveCronAgentRun(
+            this.deps,
+            job.activeRunId,
+            (active) => this.processCanonicalAgentTurnCronRun(active),
+            (active) => this.sessionBusyEventRuns.has(active.runId),
           );
           if (current && isCronRunTerminalStatus(current.status)) {
             summary.settledCount += 1;
