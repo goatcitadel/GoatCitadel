@@ -991,7 +991,7 @@ function runShellExecToCompletion(
     // was killed, so `close` never fires. Give the streams a short grace to reach EOF,
     // then destroy them and settle with what `close` would have produced.
     const armStdioGrace = (replace: boolean) => {
-      if (graceTimer && !replace) {
+      if (settled || (graceTimer && !replace)) {
         return;
       }
       if (graceTimer) {

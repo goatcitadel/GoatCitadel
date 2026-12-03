@@ -26,7 +26,8 @@ describe("terminateProcessTree after the leader exited", () => {
     expect(child.kill).not.toHaveBeenCalled();
   });
 
-  it("does not warn when the group is already empty", () => {
+  it("does not warn or escalate to SIGKILL when the group is already empty", () => {
+    vi.useFakeTimers();
     const kill = vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("no such process"), { code: "ESRCH" });
     });
@@ -40,7 +41,9 @@ describe("terminateProcessTree after the leader exited", () => {
       logger: { warn },
     });
 
+    vi.advanceTimersByTime(10_000);
     expect(kill).toHaveBeenCalledTimes(1);
+    expect(kill).not.toHaveBeenCalledWith(-4242, "SIGKILL");
     expect(warn).not.toHaveBeenCalled();
   });
 

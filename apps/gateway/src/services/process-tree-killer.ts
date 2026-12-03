@@ -62,9 +62,11 @@ export function terminateProcessTree(options: TerminateProcessTreeOptions): void
 }
 
 function terminateExitedLeaderGroup(options: TerminateProcessTreeOptions, pid: number): void {
-  const signalGroup = (signal: NodeJS.Signals) => {
+  // Returns false when the group is gone.
+  const signalGroup = (signal: NodeJS.Signals): boolean => {
     try {
       process.kill(-pid, signal);
+      return true;
     } catch (error) {
       // ESRCH means no descendant is left in the group, which is the normal outcome.
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
@@ -75,9 +77,13 @@ function terminateExitedLeaderGroup(options: TerminateProcessTreeOptions, pid: n
           err: (error as Error).message,
         });
       }
+      return false;
     }
   };
-  signalGroup("SIGTERM");
+  if (!signalGroup("SIGTERM")) {
+    // An empty group may be reused by an unrelated process later, so never escalate against it.
+    return;
+  }
   const killTimer = setTimeout(() => signalGroup("SIGKILL"), Math.max(0, options.graceMs ?? DEFAULT_GRACE_MS));
   killTimer.unref?.();
 }

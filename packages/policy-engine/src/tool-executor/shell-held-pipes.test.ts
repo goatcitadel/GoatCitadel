@@ -111,13 +111,14 @@ describe("shell.exec when a descendant holds the output pipes", () => {
   }, 15_000);
 
   it("settles with the timeout message when the timeout fires after the leader exited", async () => {
-    setShellExecTimeoutMsForTesting(600);
+    // Generous headroom so the leader has exited before the timeout fires, even on a loaded machine.
+    setShellExecTimeoutMsForTesting(3_000);
     setShellStdioCloseGraceMsForTesting(3_000);
     const startedAt = Date.now();
     const result = await executeTool(request(), policyConfig, storageStub);
-    expect(Date.now() - startedAt).toBeLessThan(600 + 3_000 + SLACK_MS);
+    expect(Date.now() - startedAt).toBeLessThan(3_000 + 3_000 + SLACK_MS);
     expect(result).toMatchObject({ exitCode: -1 });
-    expect(String(result.stderr)).toContain("shell.exec timed out after 600ms; process tree killed.");
+    expect(String(result.stderr)).toContain("shell.exec timed out after 3000ms; process tree killed.");
     if (process.platform === "win32") {
       expect(emitWarning).toHaveBeenCalledWith(
         expect.stringContaining("descendants may still be running"),
@@ -146,17 +147,36 @@ describe("shell.exec when a descendant holds the output pipes", () => {
   }, 15_000);
 
   it.skipIf(process.platform === "win32")(
-    "kills the descendant when the timeout fires after the leader exited",
+    "kills the descendant when Stop arrives after the leader exited",
     async () => {
-      setShellExecTimeoutMsForTesting(600);
       setShellStdioCloseGraceMsForTesting(3_000);
-      await executeTool(request(), policyConfig, storageStub);
-      const grandchildPid = await waitForGrandchildPid();
-      await waitUntilGone(grandchildPid);
+      const controller = new AbortController();
+      const pending = executeTool(request(controller.signal), policyConfig, storageStub);
+      try {
+        const grandchildPid = await waitForGrandchildPid();
+        // The leader exits right after reporting the pid; the group is then signalled with no live leader.
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect(isAlive(grandchildPid)).toBe(true);
+        controller.abort();
+        await pending;
+        await waitUntilGone(grandchildPid);
+      } finally {
+        controller.abort();
+        await pending;
+      }
     },
     15_000,
   );
 });
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function waitUntilGone(pid: number): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt += 1) {
