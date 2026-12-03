@@ -143,7 +143,7 @@ export function projectInboxBackupTrust(
       observedAt,
     },
     detail: cached
-      ? "Backup verification is cached for up to five minutes to avoid copying the backup on every Inbox poll."
+      ? "Backup verification is reused until the backup changes, and re-checked at least hourly, to avoid copying the backup on every Inbox poll."
       : undefined,
   };
 }

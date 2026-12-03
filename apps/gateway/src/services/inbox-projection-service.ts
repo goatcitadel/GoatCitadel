@@ -32,7 +32,6 @@ import {
 const SOURCE_LIMIT = 200;
 const RECENT_UPDATE_DAYS = 14;
 const RECENT_UPDATE_LIMIT = 50;
-const BACKUP_TRUST_CACHE_MS = 5 * 60 * 1000;
 
 /** "memory.write" → "memory write", "demo.first_run" → "demo first run": readable words for a kind or tool name. */
 function approvalKindWords(value: string): string {
@@ -188,7 +187,6 @@ export interface InboxProjectionDependencies {
     getDatabaseHealthSnapshot: DatabaseCutoverService["getHealthSnapshot"];
     getDaemonStatus: DaemonRouteService["getDaemonStatus"];
     inspectLatestBackupTrust: BackupRetentionService["inspectLatestBackupTrust"];
-    listBackups: BackupRetentionService["listBackups"];
   };
 }
 
@@ -204,12 +202,6 @@ function deliverableUpdateSummary(type: string, taskTitle: string): string {
 }
 
 export class InboxProjectionService {
-  private backupTrustCache?: {
-    at: number;
-    manifestKey: string;
-    read: ReturnType<BackupRetentionService["inspectLatestBackupTrust"]>;
-  };
-
   public constructor(private readonly deps: InboxProjectionDependencies) {}
 
   public async getReadProjection(
@@ -237,29 +229,6 @@ export class InboxProjectionService {
     const settings = this.deps.storage.systemSettings;
     return settings ? new InboxReadStatusService(settings) : undefined;
   }
-  private async readBackupTrust() {
-    const now = Date.now();
-    const { runtimeHealth } = this.deps;
-    // A cheap canonical manifest read re-keys cached byte/contract inspection. Creation,
-    // removal or changed manifest contents cannot reuse a previous record's proof.
-    const manifestKey = JSON.stringify((await runtimeHealth.listBackups(1))[0] ?? null);
-    const cached = Boolean(
-      this.backupTrustCache &&
-      this.backupTrustCache.manifestKey === manifestKey &&
-      now - this.backupTrustCache.at < BACKUP_TRUST_CACHE_MS,
-    );
-    if (!cached) {
-      this.backupTrustCache = { at: now, manifestKey, read: runtimeHealth.inspectLatestBackupTrust() };
-    }
-    const read = this.backupTrustCache!.read;
-    try {
-      return { inspection: await read, cached };
-    } catch (error) {
-      if (this.backupTrustCache?.read === read) this.backupTrustCache = undefined;
-      throw error;
-    }
-  }
-
   public async getProjection(
     workspaceId: string,
     onSourceError?: (source: string, error: unknown) => void,
@@ -825,8 +794,9 @@ export class InboxProjectionService {
     });
 
     await collect("backup_trust", ["needs_attention"], async () => {
-      const { inspection, cached } = await this.readBackupTrust();
-      return projectInboxBackupTrust(workspaceId, inspection, cached, Date.now());
+      // BackupRetentionService owns the cache, so each read is cheap until the backup changes.
+      const inspection = await this.deps.runtimeHealth.inspectLatestBackupTrust();
+      return projectInboxBackupTrust(workspaceId, inspection, inspection?.cached === true, Date.now());
     });
 
     return versionInboxUpdates(buildInboxProjection(workspaceId, items, coverage, new Date().toISOString()));

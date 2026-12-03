@@ -35,7 +35,6 @@ function dependencies(): InboxProjectionDependencies {
       getRunsByIds: vi.fn(async () => new Map()),
     },
     runtimeHealth: {
-      listBackups: vi.fn(async () => []),
       getDatabaseHealthSnapshot: vi.fn(async () => ({ configured: true, reachable: true, issues: [] })),
       getDaemonStatus: vi.fn(async () => ({ running: true, diagnostics: [] })),
       inspectLatestBackupTrust: vi.fn(async () => ({
@@ -49,7 +48,7 @@ function dependencies(): InboxProjectionDependencies {
 }
 
 describe("Gateway inbox projection", () => {
-  it("rekeys cached absence and exact trust when a new manifest is published", async () => {
+  it("asks the backup owner for trust on every read and never lists backups", async () => {
     const deps = dependencies(),
       service = new InboxProjectionService(deps);
     const createdAt = new Date().toISOString();
@@ -58,7 +57,6 @@ describe("Gateway inbox projection", () => {
       (await service.getProjection("workspace-a")).coverage.find((e) => e.source === "backup_trust")?.backupTrust
         ?.state,
     ).toBe("none");
-    vi.mocked(deps.runtimeHealth.listBackups).mockResolvedValue([{ backupId: "A", createdAt, files: [] }] as never);
     vi.mocked(deps.runtimeHealth.inspectLatestBackupTrust).mockResolvedValue({
       backupId: "A",
       createdAt,
@@ -74,8 +72,7 @@ describe("Gateway inbox projection", () => {
       createdAt,
     });
     await service.getProjection("workspace-a");
-    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledTimes(2);
-    vi.mocked(deps.runtimeHealth.listBackups).mockResolvedValue([{ backupId: "B", createdAt, files: [] }] as never);
+    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledTimes(3);
     vi.mocked(deps.runtimeHealth.inspectLatestBackupTrust).mockResolvedValue({
       backupId: "B",
       createdAt,
@@ -87,11 +84,8 @@ describe("Gateway inbox projection", () => {
     expect(
       (await service.getProjection("workspace-a")).coverage.find((e) => e.source === "backup_trust")?.backupTrust,
     ).toMatchObject({ state: "failed", backupId: "B" });
-    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledTimes(3);
-    // Editing the same manifest also invalidates its previous inspection.
-    vi.mocked(deps.runtimeHealth.listBackups).mockResolvedValue([
-      { backupId: "B", createdAt, files: [{ path: "changed" }] },
-    ] as never);
+    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledTimes(4);
+    // A rejected inspection surfaces as an unavailable source.
     vi.mocked(deps.runtimeHealth.inspectLatestBackupTrust).mockRejectedValue(new Error("private path"));
     expect((await service.getProjection("workspace-a")).coverage.find((e) => e.source === "backup_trust")?.state).toBe(
       "unavailable",
@@ -165,8 +159,15 @@ describe("Gateway inbox projection", () => {
     expect(first.items.every((item) => item.source.workspaceId === "workspace-a")).toBe(true);
     expect(JSON.stringify(first)).not.toMatch(/private database path|private command|private-backup-path/);
 
+    vi.mocked(deps.runtimeHealth.inspectLatestBackupTrust).mockResolvedValue({
+      observedAt: new Date().toISOString(),
+      verified: false,
+      contractVerified: false,
+      issueCodes: ["private-backup-path"],
+      cached: true,
+    } as never);
     const second = await service.getProjection("workspace-b");
-    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledOnce();
+    expect(deps.runtimeHealth.inspectLatestBackupTrust).toHaveBeenCalledTimes(2);
     expect(second.coverage.find((entry) => entry.source === "backup_trust")?.state).toBe("limited");
     expect(second.items.every((item) => item.source.workspaceId === "workspace-b")).toBe(true);
   });

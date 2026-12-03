@@ -94,3 +94,21 @@ function samePublishedBackupIdentity(left: PublishedBackupIdentity, right: Publi
     left.birthtimeMs === right.birthtimeMs
   );
 }
+
+/**
+ * Read-free fingerprint of a published backup directory: relative path, size, mtime and ctime of every
+ * entry from `lstat`, sorted by path. It never opens, parses or hashes file contents and never follows links.
+ */
+export async function fingerprintPublishedBackup(backupPath: string): Promise<string> {
+  const rows: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const relative = `${prefix}${entry.name}`;
+      const stats = await fs.lstat(path.join(dir, entry.name));
+      rows.push(`${relative}|${stats.size}|${stats.mtimeMs}|${stats.ctimeMs}`);
+      if (stats.isDirectory()) await walk(path.join(dir, entry.name), `${relative}/`);
+    }
+  };
+  await walk(backupPath, "");
+  return rows.sort().join("\n");
+}
