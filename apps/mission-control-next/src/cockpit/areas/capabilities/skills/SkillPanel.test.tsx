@@ -1135,6 +1135,71 @@ describe("Skill panel changed files", () => {
     expect(panelText()).not.toContain("It hasn't been reviewed");
     expect(approveFiles()).toBeUndefined();
   });
+
+  it.each([
+    [
+      "a built-in skill that is off, whose files changed",
+      skill({ skillId: "research", name: "Research", state: "off", callable: false, lifecycleState: "candidate" }),
+      { trustLabel: "Exact-byte review required", reviewWarning: BUILT_IN_CHANGED, provenance: { source: "bundled" } },
+      "Off",
+      BUILT_IN_CHANGED,
+    ],
+    [
+      "a skill this workspace leaves out, whose files couldn't be read",
+      skill({
+        skillId: "research",
+        name: "Research",
+        origin: "workspace",
+        callable: false,
+        lifecycleState: "candidate",
+        leftOutOfWorkspace: true,
+      }),
+      { trustLabel: "Files unreadable", reviewWarning: UNREADABLE, provenance: { source: "workspace" } },
+      "Left out of this workspace",
+      UNREADABLE,
+    ],
+  ] as const)("keeps the Gateway's own warning for %s", async (_what, item, files, label, warning) => {
+    api.fetchCapabilitySkillDetail.mockImplementation(async (_workspaceId: string, skillId: string) =>
+      detailOf(skillId, skillId === item.skillId ? files : {}),
+    );
+    await openChanged(item);
+
+    // The badge keeps the state; the line under it says why the AI can't use the skill, in the Gateway's words.
+    expect(badge()).toBe(label);
+    await vi.waitFor(() => expect(panelText()).toContain(warning));
+    expect(approveFiles()).toBeUndefined();
+  });
+
+  it.each([
+    ["the switch", FIELD_NOTES, () => theSwitch()],
+    [
+      "the panel, for a skill it can't switch",
+      { ...FIELD_NOTES, switchable: false },
+      () => body()?.querySelector("[data-tone]")?.closest('[tabindex="-1"]'),
+    ],
+  ] as const)(
+    "hands focus to %s when Approve changed files went while its approval still showed",
+    async (_where, item, target) => {
+      stored = reactivationApproval();
+      api.reactivateCapabilitySkill.mockResolvedValueOnce({ status: "waiting", approvalId: APPROVAL_ID });
+      await openChanged(item);
+      await press(approveFiles());
+      await vi.waitFor(() => expect(buttonIn(review(), "Deny")).toBeDefined());
+
+      // Another read no longer offers the files while their approval still waits here, so the button goes.
+      const { reactivatable: _offered, ...unoffered } = item;
+      api.fetchCapabilitySkills.mockResolvedValue(listOf([...ITEMS, { ...unoffered, pendingApprovalId: APPROVAL_ID }]));
+      await act(async () => client.invalidateQueries({ queryKey: LIST_KEY }));
+      await settle();
+      expect(approveFiles()).toBeUndefined();
+      expect(buttonIn(review(), "Deny")).toBeDefined();
+
+      await press(buttonIn(review(), "Deny"));
+      await vi.waitFor(() => expect(buttonIn(body(), "Deny")).toBeUndefined());
+      await vi.waitFor(() => expect(document.activeElement).toBe(target()));
+      expect(target()).toBeTruthy();
+    },
+  );
 });
 
 describe("Opening the skill panel", () => {

@@ -34,19 +34,27 @@ function displayState(value: unknown): CapabilitySkillState | undefined {
 
 /**
  * Review the pending change next to the control that asked for it: the switch, or Approve changed files. A decline
- * publishes no skill event, so check it here without waiting for the next scheduled read.
+ * publishes no skill event, so check it here without waiting for the next scheduled read. When the control that asked
+ * has gone by the time the decision settles (Approve changed files, once another read stopped offering it), focus goes
+ * to `fallbacks`, the first that is on the page: the switch, then the panel itself.
  */
 function ApprovalInPlace({
   item,
   sw,
   approvalId,
   returnTo,
+  fallbacks,
 }: {
   item: CapabilitySkillItem;
   sw: SkillSwitch;
   approvalId: string;
   returnTo: RefObject<HTMLButtonElement | null>;
+  fallbacks: readonly RefObject<HTMLElement | null>[];
 }) {
+  const returnFocus = () => {
+    const target = [returnTo, ...fallbacks].map((ref) => ref.current).find((element) => element?.isConnected);
+    target?.focus({ preventScroll: true });
+  };
   return (
     <SettingsApprovalDialog
       approvalId={approvalId}
@@ -70,7 +78,7 @@ function ApprovalInPlace({
       }}
       presentation="inline"
       loadFailureHint="Reload to try again."
-      returnFocus={() => returnTo.current?.focus({ preventScroll: true })}
+      returnFocus={returnFocus}
       onResolved={() => sw.checkApproval()}
     />
   );
@@ -221,6 +229,7 @@ export function SkillPanelSwitch({
           sw={sw}
           approvalId={sw.waitingApprovalId}
           returnTo={sw.reactivation || !item.switchable ? approveFiles.button : switchButton}
+          fallbacks={[switchButton, panel]}
         />
       ) : null}
       {sw.failure ? (
