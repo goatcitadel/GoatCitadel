@@ -43,10 +43,15 @@ export class LatestBackupTrustReader {
   private cache?: { key: string; value: LatestBackupTrustInspection; verifiedAtMs: number };
   private readonly inflight = new Map<string, Promise<LatestBackupTrustInspection>>();
 
+  private readonly now: () => number;
+
+  /** `clock.now` is the injectable clock seam; it defaults to `Date.now`. */
   public constructor(
-    private readonly now: () => number,
+    clock: { readonly now?: () => number },
     private readonly inspectDump: (dumpPath: string) => Promise<void>,
-  ) {}
+  ) {
+    this.now = clock.now ?? Date.now;
+  }
 
   public async read(backupDir: string, latest: PublishedBackupEntry): Promise<LatestBackupTrustInspection> {
     const { name, size, dev, ino, mtimeMs, ctimeMs, birthtimeMs } = latest;

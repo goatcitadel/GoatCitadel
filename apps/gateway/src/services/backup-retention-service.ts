@@ -341,9 +341,7 @@ export class BackupRetentionService {
   public constructor(deps: BackupRetentionDeps) {
     this.storage = deps.storage;
     this.config = deps.config;
-    this.trustReader = new LatestBackupTrustReader(deps.now ?? Date.now, (dumpPath) =>
-      inspectPostgresDump(deps.config, dumpPath),
-    );
+    this.trustReader = new LatestBackupTrustReader(deps, (dumpPath) => inspectPostgresDump(this.config, dumpPath));
   }
 
   private get gatewaySql() {
