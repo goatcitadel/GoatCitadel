@@ -78,10 +78,14 @@ function createScriptedCompletion(script: Array<(request: ChatCompletionRequest)
   return { createChatCompletion, sentMessages };
 }
 
-function createRunner(createChatCompletion: ReturnType<typeof vi.fn>, invokeTool: ReturnType<typeof vi.fn>) {
+function createRunner(
+  createChatCompletion: ReturnType<typeof vi.fn>,
+  invokeTool: ReturnType<typeof vi.fn>,
+  toolNames: string[] = ["memory.search"],
+) {
   return new ChatTurnAgentRunner({
     storage: createMockStorage() as never,
-    listToolCatalog: () => createToolCatalog(["memory.search"]),
+    listToolCatalog: () => createToolCatalog(toolNames),
     createChatCompletion: createChatCompletion as never,
     invokeTool: invokeTool as never,
   });
@@ -181,6 +185,80 @@ describe("ChatTurnAgentRunner mid-turn steers", () => {
     expect(steers.recorded).toEqual(["use metric units"]);
     expect(result.assistantContent).toBe("The coast is about 5 miles away.");
     expect(result.turnTrace.status).toBe("completed");
+  });
+
+  it("keeps a steer the model already saw in the fallback synthesis pass", async () => {
+    const steers = createSteerQueue();
+    const { createChatCompletion, sentMessages } = createScriptedCompletion([
+      () => memorySearchCompletion(1, "distance to the coast"),
+      // An empty answer after tool evidence sends the turn to the fallback synthesis pass.
+      () => textCompletion(""),
+      () => textCompletion("The coast is about 8 km away."),
+    ]);
+    const invokeTool = vi.fn(async () => {
+      steers.enqueue("use metric units");
+      return MEMORY_SEARCH_RESULT;
+    });
+
+    const result = await createRunner(createChatCompletion, invokeTool).run(
+      turnInput("sess-steer-fallback-synthesis", steers.drainSteers),
+    );
+
+    expect(sentMessages[1]).toContainEqual(STEER_MESSAGE);
+    const synthesisCall = sentMessages.find((messages) =>
+      messages.some((message) => String(message.content ?? "").includes("final response synthesizer")),
+    );
+    expect(synthesisCall).toBeDefined();
+    // The fallback pass rebuilds its messages; the steer follows the original request, like a clarification reply.
+    expect(synthesisCall!.at(-1)).toEqual(STEER_MESSAGE);
+    expect(steers.recorded).toEqual(["use metric units"]);
+    expect(result.assistantContent).toContain("8 km");
+  });
+
+  it("keeps a final-answer steer in the Prompt Lab required-tool retry once the time reserve is spent", async () => {
+    const content = [
+      "## Prompt Lab Run Contract",
+      "- Mode: chat",
+      "- Tool tier: explicit-tools",
+      "- This is an explicit-tools evaluation. Use the tools requested in the prompt.",
+      "- Required named tools: `time.now`",
+      "",
+      "## User Task",
+      "How far is the coast from here?",
+    ].join("\n");
+    const steers = createSteerQueue();
+    const realNow = Date.now.bind(Date);
+    let clockSkewMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockSkewMs);
+    try {
+      const { createChatCompletion, sentMessages } = createScriptedCompletion([
+        () => {
+          steers.enqueue("use metric units");
+          // Web mode "off" gives a 120 s turn with a 7 s synthesis reserve: leave about 5 s.
+          clockSkewMs = 115_000;
+          return textCompletion("The coast is about 5 miles away.");
+        },
+        () => textCompletion("The coast is about 8 km away."),
+      ]);
+
+      const result = await createRunner(createChatCompletion, vi.fn(), ["time.now"]).run({
+        ...turnInput("sess-steer-required-tool-retry", steers.drainSteers),
+        content,
+        historyMessages: [{ role: "user", content }],
+      });
+
+      // Loop budget is left, so only the spent time reserve keeps the steer from its own extra call.
+      expect(result.turnTrace.routing.executionBudget?.maxToolLoops).toBeGreaterThan(2);
+      expect(createChatCompletion).toHaveBeenCalledTimes(2);
+      expect(sentMessages[0]).not.toContainEqual(STEER_MESSAGE);
+      expect(
+        sentMessages[1]!.some((message) => String(message.content ?? "").includes("Prompt Lab compliance check")),
+      ).toBe(true);
+      expect(sentMessages[1]).toContainEqual(STEER_MESSAGE);
+      expect(steers.recorded).toEqual(["use metric units"]);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("leaves model calls and the answer unchanged when no steer is queued", async () => {
