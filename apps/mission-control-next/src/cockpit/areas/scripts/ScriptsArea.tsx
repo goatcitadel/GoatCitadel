@@ -53,6 +53,8 @@ function ScriptsDirectory({
   const client = useQueryClient();
   const key = ["scripts", workspaceId, identity];
   const inventory = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchScripts(workspaceId, signal) });
+  const loadError = inventory.isLoadingError ? describeApiError(inventory.error) : null;
+  const needsOperatorAccess = loadError?.category === "permission";
   const [search, setSearch] = useState("");
   const [retention, setRetention] = useState("all");
   const [kind, setKind] = useState("all");
@@ -102,26 +104,43 @@ function ScriptsDirectory({
           title="Scripts"
           description="Files and artifacts created in this workspace, with their sources and retention."
           actions={
-            <Button size="sm" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
-              Refresh
-            </Button>
+            loadError ? null : (
+              <Button size="sm" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
+                Refresh
+              </Button>
+            )
           }
         />
-        <p className="text-sm text-fg-secondary">
-          Temporary items have no automatic expiration. Changing retention does not delete files or change execution
-          records.
-        </p>
+        {!loadError ? (
+          <p className="text-sm text-fg-secondary">
+            Temporary items have no automatic expiration. Changing retention does not delete files or change execution
+            records.
+          </p>
+        ) : null}
         <div role="status" className="text-sm text-fg-secondary">
           {inventory.isPending ? <p>Loading Scripts…</p> : null}
-          {inventory.isError ? (
-            <p>
-              {describeApiError(inventory.error).summary}{" "}
-              {inventory.data ? "Showing the last loaded list." : "Use Refresh to try again."}
-            </p>
+          {inventory.isRefetchError ? (
+            <p>{describeApiError(inventory.error).summary} Showing the last loaded list.</p>
           ) : null}
           {change.isPending ? <p>Saving retention…</p> : notice ? <p>{notice}</p> : null}
           {change.isError ? <p>{describeApiError(change.error).summary} Refresh Scripts before trying again.</p> : null}
         </div>
+        {loadError ? (
+          <EmptyState
+            tone="error"
+            title={needsOperatorAccess ? "Scripts needs operator access" : "Scripts unavailable"}
+            description={loadError.summary}
+            action={
+              needsOperatorAccess ? (
+                <NativeOwnerLink href="/settings/access" scope={key}>
+                  Open Settings › Access
+                </NativeOwnerLink>
+              ) : (
+                <Button onClick={() => void inventory.refetch()}>Try again</Button>
+              )
+            }
+          />
+        ) : null}
         {inventory.data?.items.length ? (
           <>
             <div className="flex flex-wrap items-end gap-3">
