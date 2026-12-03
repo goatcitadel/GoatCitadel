@@ -31,7 +31,7 @@ import type {
   ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
 import { CHAT_TURN_ACTIVE_STATUSES, isChatTurnTerminalStatus, NotFoundError } from "@goatcitadel/contracts";
-import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
+import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { TurnRuntime } from "@goatcitadel/orchestration";
 import type {
@@ -123,6 +123,7 @@ function buildPreparedRoutedContextUsageAttribution(
   });
 }
 
+const log = logger.child("chat-turn-stream-service");
 const LOCAL_BUSINESS_RESEARCH_TOOL_NAME = "local_business.research";
 const LOCAL_BUSINESS_CONTACT_TASK_PATTERN =
   /\b(?:board\s*game|boardgame|tabletop|game store|hobby store|local business|businesses|stores?|shops?|contact|email|address(?:es)?|who I should address)\b/i;
@@ -1827,6 +1828,8 @@ export async function* streamPreparedAgentChatTurn(
         }
       : {}),
   });
+  // Set once the turn takes the direct path; the `finally` block records late steers through it.
+  let drainLateSteers: (() => Promise<unknown[]>) | undefined;
 
   try {
     if (!options?.skipMessageStart) {
@@ -2239,6 +2242,10 @@ export async function* streamPreparedAgentChatTurn(
     const streamReasoning = new ChatTurnReasoningRecorder();
     const readTurnTrace = () => host.storage.chatTurnTraces.get(turnId);
     const readSavedReasoning = async () => (await readTurnTrace()).reasoning;
+    // The runner drains again before each later model call, so steers sent mid-turn reach the model.
+    const drainSteers = () =>
+      drainAndIngestSteers(host, { sessionId, turnId, route: prepared.route, canonicalWriteFence });
+    drainLateSteers = options?.remoteWorkerExecution ? undefined : drainSteers;
     if (!options?.remoteWorkerExecution)
       await recordRuntimeDecision(
         host,
@@ -2274,9 +2281,6 @@ export async function* streamPreparedAgentChatTurn(
         },
         canonicalWriteFence,
       );
-    // The runner drains again before each later model call, so steers sent mid-turn reach the model.
-    const drainSteers = () =>
-      drainAndIngestSteers(host, { sessionId, turnId, route: prepared.route, canonicalWriteFence });
     const steerHistoryMessages = options?.remoteWorkerExecution ? [] : await drainSteers();
     const historyWithSteers =
       steerHistoryMessages.length > 0 ? [...prepared.history, ...steerHistoryMessages] : prepared.history;
@@ -3019,6 +3023,23 @@ export async function* streamPreparedAgentChatTurn(
     throw error;
   } finally {
     externalAbortListener?.();
+    // Steers that arrived after the last model call (post-loop passes, approval waits, early
+    // exits, finalization) are recorded without another model call. Draining until empty
+    // leaves nothing queued at unregister. A failure here never changes the turn's outcome.
+    if (drainLateSteers) {
+      try {
+        let recorded: unknown[];
+        do {
+          recorded = await drainLateSteers();
+        } while (recorded.length > 0);
+      } catch (error) {
+        log.warn("could not record steers that arrived after the last model call", {
+          sessionId,
+          turnId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
+      }
+    }
     host.steerService?.unregisterActiveTurn?.({ sessionId, turnId });
     host.endActiveChatTurnExecution(turnId, controller);
   }

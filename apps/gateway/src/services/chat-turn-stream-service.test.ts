@@ -2615,6 +2615,142 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
       expect.objectContaining({ onCommit: expect.any(Function) }),
     );
   });
+
+  /** What was still queued when the turn unregistered its steer queue. */
+  const captureQueueAtUnregister = (host: ReturnType<typeof createHost>) => {
+    const steerService = host.steerService;
+    const unregister = steerService.unregisterActiveTurn.bind(steerService);
+    let queued: unknown[] | undefined;
+    vi.spyOn(steerService, "unregisterActiveTurn").mockImplementation((input) => {
+      queued = steerService.drainPending(input);
+      unregister(input);
+    });
+    return () => queued;
+  };
+  /** The operator sends a steer while the stream service writes the runner's answer. */
+  const enqueueSteerWhileAnswerIsWritten = (host: ReturnType<typeof createHost>, failSteerIngest = false) => {
+    const ingestEvent = host.ingestEvent;
+    host.ingestEvent = vi.fn(async (idempotencyKey, payload, options) => {
+      const message = payload.message as { role?: string; steered?: boolean } | undefined;
+      if (message?.steered && failSteerIngest) throw new Error("transcript write failed for: use metric units");
+      if (message?.role === "assistant") {
+        expect(host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" })).toMatchObject({
+          accepted: true,
+        });
+      }
+      return await ingestEvent(idempotencyKey, payload, options);
+    }) as never;
+  };
+  const runDirectTurn = async (host: ReturnType<typeof createHost>) => {
+    host.turnRuntime.runStream = vi.fn(async function* () {
+      yield answer("The coast is about 5 miles away.");
+    }) as never;
+    const chunks: ChatStreamChunkDraft[] = [];
+    for await (const chunk of streamPreparedAgentChatTurn(
+      host,
+      "session-1",
+      { content: "How far is the coast?" },
+      createPreparedTurn(),
+      "chat_thread_turn_appended",
+    )) {
+      chunks.push(chunk);
+    }
+    return chunks;
+  };
+
+  it("records a steer that arrives after the runner's last model call without calling the model again", async () => {
+    const baselineChunks = await runDirectTurn(createHost());
+    const host = createHost();
+    const queueAtUnregister = captureQueueAtUnregister(host);
+    enqueueSteerWhileAnswerIsWritten(host);
+
+    const chunks = await runDirectTurn(host);
+
+    expect(host.turnRuntime.runStream).toHaveBeenCalledTimes(1);
+    expect(host.createChatCompletion).not.toHaveBeenCalled();
+    expect(host.ingestEvent).toHaveBeenCalledWith(
+      expect.any(String),
+      steeredUserMessage("use metric units"),
+      expect.objectContaining({ onCommit: expect.any(Function) }),
+    );
+    const messages = ingestedMessages(host);
+    expect(messages.findIndex((message) => message?.steered === true)).toBeGreaterThan(
+      messages.findIndex((message) => message?.role === "assistant"),
+    );
+    expect(queueAtUnregister()).toEqual([]);
+    expect(chunks.map((chunk) => chunk.type)).toEqual(baselineChunks.map((chunk) => chunk.type));
+    expect(host.storage.chatTurnTraces.get("turn-1").status).toBe("completed");
+  });
+
+  it("records a steer sent while the turn stops for an approval wait", async () => {
+    const host = createHost();
+    const queueAtUnregister = captureQueueAtUnregister(host);
+    host.turnRuntime.runStream = vi.fn(async function* () {
+      yield { type: "approval_required", sessionId: "session-1", turnId: "turn-1", approvalId: "approval-1" };
+    }) as never;
+    host.storage.chatToolRuns.listByTurn = vi.fn(() => [
+      { toolRunId: "tool-1", turnId: "turn-1", toolName: "shell.exec", status: "approval_required" },
+    ]) as never;
+
+    const chunks: ChatStreamChunkDraft[] = [];
+    for await (const chunk of streamPreparedAgentChatTurn(
+      host,
+      "session-1",
+      { content: "run command", mode: "code" } as never,
+      createPreparedTurn({ mode: "code" }),
+      "chat_thread_turn_appended",
+    )) {
+      chunks.push(chunk);
+      if (chunk.type === "approval_required") {
+        expect(host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" })).toMatchObject({
+          accepted: true,
+        });
+      }
+    }
+
+    expect(host.turnRuntime.runStream).toHaveBeenCalledTimes(1);
+    expect(host.createChatCompletion).not.toHaveBeenCalled();
+    expect(ingestedMessages(host)).toEqual([{ role: "user", content: "use metric units", steered: true }]);
+    expect(queueAtUnregister()).toEqual([]);
+    expect(chunks.map((chunk) => chunk.type)).toEqual(["message_start", "approval_required", "trace_update"]);
+  });
+
+  it("keeps the turn's outcome and logs without the steer text when a late steer cannot be recorded", async () => {
+    const baselineHost = createHost();
+    const baselineChunks = await runDirectTurn(baselineHost);
+    const host = createHost();
+    enqueueSteerWhileAnswerIsWritten(host, true);
+    const unregister = vi.spyOn(host.steerService, "unregisterActiveTurn");
+    const stderrLines: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+      stderrLines.push(String(chunk));
+      return true;
+    });
+
+    let chunks: ChatStreamChunkDraft[];
+    try {
+      chunks = await runDirectTurn(host);
+    } finally {
+      stderr.mockRestore();
+    }
+
+    expect(chunks.map((chunk) => chunk.type)).toEqual(baselineChunks.map((chunk) => chunk.type));
+    expect(host.storage.chatTurnTraces.get("turn-1")).toMatchObject({
+      status: "completed",
+      assistantMessageId: "assistant-1",
+    });
+    expect(unregister).toHaveBeenCalledWith({ sessionId: "session-1", turnId: "turn-1" });
+    expect(host.endActiveChatTurnExecution).toHaveBeenCalledWith("turn-1", expect.any(AbortController));
+    const logged = stderrLines.filter((line) => line.includes("steers that arrived after the last model call"));
+    expect(logged).toHaveLength(1);
+    expect(JSON.parse(logged[0]!)).toMatchObject({
+      level: "warn",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      errorName: "Error",
+    });
+    expect(logged[0]).not.toContain("use metric units");
+  });
 });
 
 describe("isTerminalSynthesisStep", () => {
