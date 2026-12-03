@@ -419,6 +419,7 @@ export class BackupRetentionService {
       ? path.resolve(backupDir, input.outputPath)
       : path.join(backupDir, `${backupId}.backup`);
     ensurePathWithinRoot(outputPath, backupDir);
+    if (path.relative(backupDir, outputPath) === "") throw new Error("Backup output must name an archive within the backup directory.");
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
     const payloadDir = path.join(tempDir, "payload");

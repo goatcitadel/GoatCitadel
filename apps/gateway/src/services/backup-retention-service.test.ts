@@ -18,6 +18,21 @@ afterEach(async () => {
 });
 
 describe("BackupRetentionService", () => {
+  it("refuses to replace the backup directory itself", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-output-root-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const existing = path.join(backupDir, "previous.backup");
+    await fs.mkdir(existing);
+    const service = new BackupRetentionService({
+      storage: createStorageMock({ sqliteSourcePath: path.join(rootDir, "data", "index.db") }),
+      config: createConfig(rootDir),
+    });
+
+    await expect(service.createBackup({ outputPath: "." })).rejects.toThrow("Backup output must name an archive");
+    await expect(fs.readdir(backupDir)).resolves.toEqual(["previous.backup"]);
+  });
+
   it("creates, lists, verifies, and restores a SQLite backup with contract coverage", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-");

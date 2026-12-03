@@ -135,6 +135,53 @@ describe("verifyBackupAtPath", () => {
     expect(result.issues.map((issue) => issue.code)).toContain("manifest_invalid_path");
   });
 
+  it.each(["config/settings.json.", "config/settings.json ", "config/settings.json:extra", "config/AUX.json"])(
+    "rejects ambiguous Windows manifest path %s",
+    async (manifestMember) => {
+      const backupPath = await createBackupFixture("valid");
+      const manifestPath = path.join(backupPath, "manifest.json");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      manifest.files.push({ ...manifest.files[0], path: manifestMember });
+      await writeFile(manifestPath, JSON.stringify(manifest));
+
+      const result = await verifyBackupAtPath(backupPath);
+
+      expect(result.issues).toContainEqual(expect.objectContaining({
+        code: "manifest_invalid_path",
+        path: manifestMember,
+      }));
+    },
+  );
+
+  it("accepts a declared descendant whose directory begins with two dots", async () => {
+    const backupPath = await createBackupFixture("valid");
+    const manifestPath = path.join(backupPath, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    const bytes = Buffer.from("retained fixture");
+    await mkdir(path.join(backupPath, "payload", "..settings"));
+    await writeFile(path.join(backupPath, "payload", "..settings", "state.json"), bytes);
+    manifest.files.push({
+      path: "..settings/state.json",
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    await writeFile(manifestPath, JSON.stringify(manifest));
+
+    await expect(verifyBackupAtPath(backupPath)).resolves.toMatchObject({ verified: true, contractVerified: true });
+  });
+
+  it("reports a changed declared file as mismatched only", async () => {
+    const backupPath = await createBackupFixture("valid");
+    const member = "config/llm-providers.json";
+    await writeFile(path.join(backupPath, "payload", member), "short");
+
+    const result = await verifyBackupAtPath(backupPath);
+
+    expect(result.issues.filter((issue) => issue.path === member).map((issue) => issue.code)).toEqual([
+      "payload_size_mismatch",
+    ]);
+  });
+
   it("reports legacy manifests as integrity-verified but contract-incomplete", async () => {
     const backupPath = await createBackupFixture("legacy");
     const result = await verifyBackupAtPath(backupPath);

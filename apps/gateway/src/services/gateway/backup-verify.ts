@@ -11,7 +11,7 @@ import type {
   BackupVerifyResponse,
 } from "@goatcitadel/contracts";
 import { digestBackupFile } from "../backup-file-digest.js";
-import { materializeBackupArchive } from "../backup-published-identity.js";
+import { ensurePathWithinRoot, materializeBackupArchive } from "../backup-published-identity.js";
 
 export const POSTGRES_DUMP_PATH = "database/postgres.dump";
 type InspectPostgresDump = (filePath: string | undefined) => Promise<void>;
@@ -113,7 +113,7 @@ export async function verifyMaterializedBackupAtPath(
 
       const fullPath = path.join(payloadDir, normalizedPath);
       ensurePathWithinRoot(fullPath, payloadDir);
-      if (!payloadFiles.has(normalizedPath)) {
+      if (!payloadFiles.delete(normalizedPath)) {
         issues.push({
           code: "payload_missing_file",
           message: `Payload file is missing: ${normalizedPath}`,
@@ -141,7 +141,6 @@ export async function verifyMaterializedBackupAtPath(
       }
       filesVerified += 1;
       payloadVerifiedPaths.add(normalizedPath);
-      payloadFiles.delete(normalizedPath);
     }
 
     for (const extraPath of payloadFiles.keys()) {
@@ -628,7 +627,7 @@ function allContractSectionsVerified(contractCoverage: BackupVerifyContractCover
 }
 
 function normalizeBackupRelativePath(input: string): string | undefined {
-  const normalized = input.replaceAll("\\", "/").trim();
+  const normalized = input.replaceAll("\\", "/");
   if (!normalized || normalized.startsWith("/")) {
     return undefined;
   }
@@ -636,10 +635,17 @@ function normalizeBackupRelativePath(input: string): string | undefined {
     return undefined;
   }
   const segments = normalized.split("/");
-  if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+  if (segments.some((segment) => !segment || isAmbiguousWindowsComponent(segment))) {
     return undefined;
   }
   return segments.join("/");
+}
+
+function isAmbiguousWindowsComponent(segment: string): boolean {
+  if (/[. ]$/u.test(segment) || /[<>:"|?*]/u.test(segment)) return true;
+  if ([...segment].some((character) => character.charCodeAt(0) < 32)) return true;
+  const stem = segment.split(".", 1)[0]?.trimEnd() ?? "";
+  return /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$/iu.test(stem);
 }
 
 export function isWindowsEquivalentBackupPath(left: string, right: string): boolean {
@@ -657,12 +663,4 @@ function canonicalReservedBackupPath(input: string): string | undefined {
 
 function toWindowsBackupPathKey(input: string): string {
   return input.replaceAll("\\", "/").toLocaleLowerCase("en-US");
-}
-
-function ensurePathWithinRoot(targetPath: string, rootDir: string): void {
-  const relative = path.relative(rootDir, targetPath);
-  if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-    return;
-  }
-  throw new Error(`Path escapes allowed root: ${targetPath}`);
 }

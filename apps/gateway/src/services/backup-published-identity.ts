@@ -36,7 +36,7 @@ async function checkSnapshot(filePath: string): Promise<void> {
 
 export function ensurePathWithinRoot(targetPath: string, rootDir: string): void {
   const relative = path.relative(rootDir, targetPath);
-  if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+  if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
     return;
   }
   throw new Error("Path escapes allowed root");

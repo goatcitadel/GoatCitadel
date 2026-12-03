@@ -174,7 +174,8 @@ describe("Postgres backup subprocess credential custody", () => {
     const result = await service.createBackup({ name: "large-docker-dump" });
 
     expect(calls.map(({ command }) => command)).toEqual(["docker"]);
-    expect(await fs.readFile(path.join(result.outputPath, "payload", "database", "postgres.dump"))).toEqual(largeDump);
+    const archived = await fs.readFile(path.join(result.outputPath, "payload", "database", "postgres.dump"));
+    expect(archived.equals(largeDump)).toBe(true);
   });
 
   it.each(["external", "bundled"] as const)("keeps the %s pg_dump credential out of argv and child env", async (mode) => {
