@@ -3229,6 +3229,14 @@
       "evidence": "The operator approved a cap of 1 on 2026-11-29 for PR #841. The architecture collector measures one access (database.close() in openMigratedDatabase) and zero host callbacks. The 16 Gateway test files that use the helper pass locally with their expect( calls, tests and skips unchanged from main.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/gateway/evolution-control-plane-composition.ts",
+      "planStep": "C0",
+      "reason": "Line-budget consolidation of GatewayService with no behaviour change: the Change Plan adapter registry (model, runtime configuration, provider connection, channel connection, remediation, capability and improvement candidate, managed and product source adapters) and the EvolutionControlPlaneService wiring moved out of the GatewayService constructor unchanged. Each former this.X read is now a read of the narrow gateway or owners parameter, so the collector counts it here instead of inside the excluded gateway-service.ts.",
+      "evidence": "The architecture collector measures 68 dependency accesses and zero host callbacks; GatewayService drops from 13126 to 12821 lines (limit 13132). Gateway typecheck is green, and the Change Plan route, operator-approval-skip, connector-install, llama.cpp setup and durable execution tests pass unchanged.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 68
     }
   ]
 }
