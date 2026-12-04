@@ -46,6 +46,11 @@ import {
   type ErrandApprovalConversationTitle,
 } from "./runtime-errand-approval-conversation-change.js";
 import type { LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
+import {
+  assertMemoryEmbeddingsPlanOrigin,
+  describeMemoryEmbeddingsChange,
+  matchesMemoryEmbeddingsChange,
+} from "./memory-embeddings-runtime.js";
 import type {
   EvolutionControlPlaneAdapter,
   EvolutionControlPlaneAdapterContext,
@@ -101,7 +106,7 @@ export class RuntimeConfigurationChangePlanAdapter implements EvolutionControlPl
         "Feature preferences changed. Refresh Settings and review the remaining features.",
       );
     }
-    await this.validateOwnerSelection(request, settings, context.origin.workspaceId);
+    await this.validateOwnerSelection(request, settings, context.origin.workspaceId, context);
     if (isWebSearchCredentialChange(request)) {
       return prepareWebSearchCredential(context, request.change, settings, this.webSearchCredentials);
     }
@@ -379,7 +384,13 @@ export class RuntimeConfigurationChangePlanAdapter implements EvolutionControlPl
     request: ChangePlanRuntimeConfigurationRequest,
     settings: RuntimeSettings,
     workspaceId: string,
+    context: EvolutionControlPlaneAdapterContext,
   ): Promise<void> {
+    if (request.change.operation === "memory_embeddings_configuration") {
+      // Operator-only: a model change.request or a Chat readiness action never reaches the setting.
+      assertMemoryEmbeddingsPlanOrigin(context, request.change.config, settings.networkAllowlist);
+      return;
+    }
     if (request.change.operation === "llama_cpp_setup") {
       await validateLlamaSetup(this.deps, request.change, workspaceId);
       return;
@@ -460,6 +471,8 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
       throw new SemanticValidationError("Gateway auth configuration requires its dedicated credential owner path.");
     case "memory_configuration":
       return { memory: { ...request.change.config } };
+    case "memory_embeddings_configuration":
+      return { memory: { embeddings: { ...request.change.config } } };
     case "web_firecrawl_configuration":
       return { web: { firecrawl: { ...request.change.config } } };
     case "public_web_address_configuration":
@@ -535,6 +548,8 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
       );
     case "memory_configuration":
       return matchesMemory(settings, request.change.config);
+    case "memory_embeddings_configuration":
+      return matchesMemoryEmbeddingsChange(settings.memory.embeddings, request.change.config);
     case "web_firecrawl_configuration":
       return matchesPartial(settings.web.firecrawl, request.change.config);
     case "public_web_address_configuration":
@@ -693,6 +708,8 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
         "Future memory context and maintenance behavior use the reviewed values.",
         "caution",
       );
+    case "memory_embeddings_configuration":
+      return describeMemoryEmbeddingsChange(request.change.config);
     case "web_firecrawl_configuration":
       return typedConfigurationDescription(
         "Firecrawl configuration",

@@ -1,5 +1,6 @@
 import { MemoryContextQueryEmbedding } from "./memory-context-query-embedding.js";
 import { isExplicitMemoryRecallPrompt } from "./memory-context-utils.js";
+import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { createHash } from "node:crypto";
 import {
   type MemoryContextAssemblyReport,
@@ -17,6 +18,7 @@ import {
   collectMemoryCandidates,
   composeDistilledContext,
   composeFallbackContext,
+  isTrivialRecallPrompt,
   rankMemoryCandidates,
   selectMemoryCandidatesForDistillation,
   validateCitations,
@@ -55,6 +57,7 @@ import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
 import {
   resolveMemoryContextAccessReceipt,
+  resolveMemoryEmbeddingWorkspaceBinding,
   resolveTrustedMemoryUsageWorkspaceId,
 } from "./memory-context-access-policy.js";
 import {
@@ -159,7 +162,9 @@ export class MemoryContextService {
     const relationScope = accessReceipt.mode === "session_only" ? "self" : resolveMemoryRelationScope(input);
     const explicitRecall = input.intent === "explicit_recall" || isExplicitMemoryRecallPrompt(prompt);
     const shouldShortCircuit =
-      !memoryConfig.enabled || !qmd.enabled || (!explicitRecall && prompt.length < qmd.minPromptChars);
+      !memoryConfig.enabled ||
+      !qmd.enabled ||
+      (!explicitRecall && (isTrivialRecallPrompt(prompt) || prompt.length < qmd.minPromptChars));
     // Generate a query embedding for the prompt when the caller did not supply one,
     // so semantic-vector ranking can engage. Skipped on the short-circuit path
     // (disabled/short prompt never ranks, so the legacy behavior is preserved).
@@ -170,7 +175,14 @@ export class MemoryContextService {
           providerIsReal: currentEmbeddingProfile().provider !== "pseudo",
         }
       : await this.queryEmbedding
-          .resolve(input, prompt, accessReceipt.fingerprint, usageLineage, diagnostics)
+          .resolve(
+            input,
+            prompt,
+            accessReceipt.fingerprint,
+            usageLineage,
+            diagnostics,
+            await resolveMemoryEmbeddingWorkspaceBinding(this.storage, input.sessionId, input.workspaceId),
+          )
           .finally(() => {
             diagnostics.timings.embeddingMs = elapsedMs(embeddingStarted);
           });
@@ -647,6 +659,7 @@ export class MemoryContextService {
       recentContexts,
       recentRuns,
       stats,
+      embeddings: readMemoryEmbeddingsStatus({ config: this.config, env: process.env }),
     });
   }
 

@@ -1,3 +1,4 @@
+import type { MemoryEmbeddingsStatus } from "./memory-embeddings.js";
 export type MemoryContextScope = "chat" | "orchestration";
 export type MemoryContextAccessMode = "workspace_private" | "session_only";
 export const MEMORY_CONTEXT_ACCESS_POLICY_VERSION = "1";
@@ -21,7 +22,7 @@ export type MemoryFallbackModeStatus =
   | "no_candidates"
   | "distiller_fallback";
 export type MemoryEmbeddingProfileStatus = "active" | "fallback" | "unavailable";
-export type MemoryEmbeddingProfileSource = "default" | "environment" | "request";
+export type MemoryEmbeddingProfileSource = "default" | "environment" | "settings" | "request";
 
 export interface MemoryEmbeddingProfile {
   profileId: string;
@@ -297,6 +298,7 @@ export interface MemoryRetrievalStatusResponse {
     failedRuns: number;
     retrievalStrategies: MemoryRetrievalStrategy[];
   };
+  embeddings: MemoryEmbeddingsStatus;
 }
 
 export type ContextManifestScope = "chat_turn";

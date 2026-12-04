@@ -63,11 +63,13 @@ describe("rankMemoryCandidates", () => {
     );
 
     expect(ranked[0]?.candidateId).toBe("m:embedding-match");
+    // Weighted hybrid path: the vector score is the raw cosine and the embedding
+    // term is its 0.7 share.
     expect(ranked[0]?.rankSignals).toMatchObject({
-      embeddingScore: 0.35,
+      embeddingScore: 0.7,
       embeddingStatus: "used",
       embeddingDimensions: { query: 3, candidate: 3 },
-      semanticVectorScore: 0.35,
+      semanticVectorScore: 1,
     });
   });
 
@@ -333,6 +335,199 @@ describe("rankMemoryCandidates", () => {
     );
 
     expect(ranked[0]?.candidateId).toBe("current-clock");
+  });
+
+  describe("weighted hybrid ranking with a real embedding provider", () => {
+    const NOW = "2026-05-07T12:00:00.000Z";
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const daysAgo = (days: number) => new Date(Date.parse(NOW) - days * DAY_MS).toISOString();
+    // Fixture embedder: a fixed map from a label to a unit vector.
+    const VECTORS: Record<string, number[]> = {
+      "pet-name-query": [1, 0, 0],
+      "pet-name": [0.75, Math.sqrt(1 - 0.75 * 0.75), 0],
+      schedule: [0.1, 0, Math.sqrt(1 - 0.1 * 0.1)],
+      exact: [1, 0, 0],
+    };
+    const vec = (label: string): number[] => [...(VECTORS[label] ?? [])];
+    const memoryItem = (
+      id: string,
+      text: string,
+      extra: Partial<Pick<MemoryCandidate, "embedding" | "timestamp" | "pinned">> = {},
+    ): MemoryCandidate => ({
+      candidateId: `m:${id}`,
+      sourceType: "memory_item",
+      sourceRef: id,
+      text,
+      ...extra,
+    });
+
+    it("paraphrase query ranks the paraphrased memory first", () => {
+      const ranked = rankMemoryCandidates(
+        "what's my dog called",
+        [
+          memoryItem("m1", "Our puppy is named Biscuit", { embedding: vec("pet-name") }),
+          memoryItem("m2", "The dog park closes at 6pm, dog owners must leash", { embedding: vec("schedule") }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("pet-name-query"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked[0]?.candidateId).toContain("m1");
+      expect(ranked[0]?.rankSignals).toMatchObject({
+        embeddingStatus: "used",
+        semanticVectorScore: 0.75,
+        embeddingScore: 0.525,
+      });
+    });
+
+    it("decay orders equal matches by age", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("old", "Biscuit likes the beach", { embedding: vec("exact"), timestamp: daysAgo(20) }),
+          memoryItem("new", "Biscuit likes the beach", { embedding: vec("exact"), timestamp: daysAgo(1) }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:new", "m:old"]);
+      expect(ranked[1]?.rankScore).toBeCloseTo(0.7 * 2 ** (-20 / 30) + 0.08, 6);
+    });
+
+    it("pinned items are not decayed in ranking", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("plain", "Biscuit likes the beach", { embedding: vec("exact"), timestamp: daysAgo(400) }),
+          memoryItem("pinned", "Biscuit likes the beach", {
+            embedding: vec("exact"),
+            timestamp: daysAgo(400),
+            pinned: true,
+          }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      // The floor is checked before decay, so the old unpinned match stays, ranked below.
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:pinned", "m:plain"]);
+      expect(ranked[0]?.rankScore).toBeCloseTo(0.7 + 0.08, 6);
+    });
+
+    it("old strong matches survive the score floor", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("old-strong", "Our puppy is named Biscuit", {
+            embedding: [0.8, 0.6, 0],
+            timestamp: daysAgo(90),
+          }),
+          memoryItem("recent-weak", "Picked up salmon kibble yesterday", {
+            embedding: [0.6, 0, 0.8],
+            timestamp: daysAgo(1),
+          }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:recent-weak", "m:old-strong"]);
+      expect(ranked[1]?.rankScore).toBeCloseTo(0.7 * 0.8 * 2 ** (-90 / 30) + 0.08, 6);
+    });
+
+    it("drops a candidate whose pre-decay score is below the floor", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("strong", "Our puppy is named Biscuit", { embedding: vec("exact"), timestamp: daysAgo(1) }),
+          memoryItem("weak", "Picked up salmon kibble yesterday", {
+            embedding: [0.3, 0, Math.sqrt(1 - 0.3 * 0.3)],
+            timestamp: daysAgo(1),
+          }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:strong"]);
+    });
+
+    it("fills spare slots with keyword-only candidates after the strict set", () => {
+      const ranked = rankMemoryCandidates(
+        "biscuit kibble",
+        [
+          memoryItem("vector", "Our puppy is named Biscuit", { embedding: vec("exact") }),
+          memoryItem("keyword", "Kibble brand notes"),
+          memoryItem("nothing", "Meeting notes about design polish."),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:vector", "m:keyword"]);
+    });
+
+    it("falls back to the lexical order when nothing clears the minimum score", () => {
+      const candidates = [
+        memoryItem("release", "Release verification checklist requires docs check.", { embedding: vec("schedule") }),
+        memoryItem("meeting", "Meeting notes about design polish.", { embedding: vec("schedule") }),
+      ];
+      const options = { maxCandidates: 5, queryEmbedding: vec("exact"), nowIso: NOW };
+      const real = rankMemoryCandidates("release verification checklist", candidates, {
+        ...options,
+        embeddingProviderIsReal: true,
+      });
+      expect(real.map((candidate) => candidate.candidateId)).toEqual(["m:release", "m:meeting"]);
+    });
+
+    it("pseudo provider keeps the lexical order unchanged", () => {
+      const candidates = [
+        memoryItem("m1", "Our puppy is named Biscuit", { embedding: vec("pet-name"), timestamp: daysAgo(2) }),
+        memoryItem("m2", "The dog park closes at 6pm, dog owners must leash", {
+          embedding: vec("schedule"),
+          timestamp: daysAgo(90),
+        }),
+        memoryItem("m3", "Dog food order arrives Friday", { timestamp: "2026-05-07T11:30:00.000Z" }),
+      ];
+      const ranked = rankMemoryCandidates("what's my dog called", candidates, {
+        maxCandidates: 5,
+        queryEmbedding: vec("pet-name-query"),
+        nowIso: NOW,
+      });
+      expect(ranked.map((candidate) => [candidate.candidateId, candidate.rankScore, candidate.rankSignals]))
+        .toMatchInlineSnapshot(`
+        [
+          [
+            "m:m3",
+            0.44208758637838685,
+            {
+              "diversityScore": 0.08,
+              "embeddingStatus": "missing",
+              "lexicalBm25Score": 0.112,
+              "lexicalScore": 0.112,
+              "recencyScore": 0.25,
+              "semanticHintScore": 0,
+              "totalScore": 0.442,
+            },
+          ],
+          [
+            "m:m2",
+            0.20590660387709203,
+            {
+              "diversityScore": 0.08,
+              "embeddingStatus": "missing",
+              "lexicalBm25Score": 0.126,
+              "lexicalScore": 0.126,
+              "recencyScore": 0,
+              "semanticHintScore": 0,
+              "totalScore": 0.206,
+            },
+          ],
+          [
+            "m:m1",
+            0.13,
+            {
+              "diversityScore": 0.08,
+              "embeddingStatus": "missing",
+              "lexicalBm25Score": 0,
+              "lexicalScore": 0,
+              "recencyScore": 0.05,
+              "semanticHintScore": 0,
+              "totalScore": 0.13,
+            },
+          ],
+        ]
+      `);
+    });
   });
 
   describe("non-English text", () => {

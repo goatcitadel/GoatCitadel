@@ -409,6 +409,35 @@ describe("dashboard settings routes", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("refuses a memory embeddings save when Change Plans are off", async () => {
+    const updateSettings = vi.fn();
+    app = Fastify();
+    app.decorate("services", {
+      settings: { getSettings: vi.fn(() => ({ revision: 21 })), updateSettings },
+      evolution: { isEnabled: vi.fn(async () => false), create: vi.fn() },
+    } as never);
+    await app.register(dashboardRoutes);
+
+    for (const embeddings of [
+      {
+        provider: "remote",
+        url: "https://api.example.com/v1/embeddings",
+        dimensions: 8,
+        remoteOptIn: true,
+      },
+      { provider: "off" },
+    ]) {
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/v1/settings",
+        payload: { expectedRevision: 21, memory: { embeddings } },
+      });
+      expect(response.statusCode).toBe(422);
+      expect(response.json().error).toMatch(/memory search embeddings through an enabled Settings Change Plan/u);
+    }
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
   it("refuses a group switch combined with another change while the Control Plane is enabled", async () => {
     const updateSettings = vi.fn();
     const create = vi.fn();

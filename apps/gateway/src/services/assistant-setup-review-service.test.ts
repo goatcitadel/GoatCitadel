@@ -134,3 +134,20 @@ it("foreign scope, stale source, missing identity and caller-selected effects ca
   expect(f.owner.create).not.toHaveBeenCalled();
   expect(f.owner.cancel).not.toHaveBeenCalled();
 });
+it("chat readiness cannot carry an embeddings plan", async () => {
+  const f = fixture();
+  f.readiness.items[0]!.nextAction.request = {
+    kind: "runtime_configuration",
+    change: {
+      operation: "memory_embeddings_configuration",
+      config: {
+        provider: "remote",
+        url: "https://e.example/v1/embeddings",
+        dimensions: 8,
+        remoteOptIn: true,
+      },
+    },
+  } as never;
+  await expect(f.prepare()).rejects.toThrow(/current owner/);
+  expect(f.owner.create).not.toHaveBeenCalled();
+});

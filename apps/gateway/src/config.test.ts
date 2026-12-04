@@ -268,6 +268,52 @@ describe("loadGatewayConfig", () => {
     });
   });
 
+  describe("memory embeddings", () => {
+    async function loadWithMemory(memory: unknown) {
+      const { rootDir, configDir } = await createConfigFixture();
+      const assistantPath = path.join(configDir, "assistant.config.json");
+      const assistantConfig = JSON.parse(await readFile(assistantPath, "utf8")) as Record<string, unknown>;
+      await writeJson(assistantPath, { ...assistantConfig, memory });
+      return await loadGatewayConfig(rootDir);
+    }
+
+    it("memory.embeddings defaults to off", async () => {
+      const { rootDir } = await createConfigFixture();
+
+      const config = await loadGatewayConfig(rootDir);
+
+      expect(config.assistant.memory.embeddings).toEqual({ provider: "off" });
+    });
+
+    it("keeps a saved embeddings choice and its key variable name", async () => {
+      const config = await loadWithMemory({
+        embeddings: {
+          provider: "remote",
+          url: "https://api.example.com/v1/embeddings",
+          model: "text-embedding-3-small",
+          dimensions: 1536,
+          remoteOptIn: true,
+          apiKeyEnv: "MY_EMBEDDINGS_KEY",
+        },
+      });
+
+      expect(config.assistant.memory.embeddings).toEqual({
+        provider: "remote",
+        url: "https://api.example.com/v1/embeddings",
+        model: "text-embedding-3-small",
+        dimensions: 1536,
+        remoteOptIn: true,
+        apiKeyEnv: "MY_EMBEDDINGS_KEY",
+      });
+      // D-2: short questions such as "what's my dog called" reach recall.
+      expect(config.assistant.memory.qmd.minPromptChars).toBe(12);
+    });
+
+    it("rejects an unknown embeddings provider", async () => {
+      await expect(loadWithMemory({ embeddings: { provider: "gpt-typo" } })).rejects.toThrow();
+    });
+  });
+
   describe("runtime repair settings", () => {
     async function loadWithRuntimeRepair(runtimeRepair: unknown) {
       const { rootDir, configDir } = await createConfigFixture();

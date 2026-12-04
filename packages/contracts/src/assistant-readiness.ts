@@ -1,5 +1,6 @@
 import type { BackgroundLearningDestination, BackgroundLearningReadiness } from "./background-learning.js";
 import type { ChangePlanRequest } from "./change-plan.js";
+import type { MemoryMatchMode } from "./memory-embeddings.js";
 export interface AssistantReadinessAction {
   kind: "review_change_plan" | "open_owner" | "sign_in";
   href: string;
@@ -25,7 +26,8 @@ export interface AssistantReadinessResponse {
   sessionIncarnationId?: string;
   items: AssistantReadinessItem[];
   learning: BackgroundLearningReadiness;
-  indexedRecall: BackgroundLearningDestination;
+  /** matchMode is "word_match_only" whenever no real embedding provider is active. */
+  indexedRecall: BackgroundLearningDestination & { matchMode?: MemoryMatchMode };
   indexedRecallSetup?: AssistantReadinessAction;
   /** Drafting and approved instruction use have independent operator controls. */
   reviewedSkillUse?: BackgroundLearningDestination;

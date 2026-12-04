@@ -8,10 +8,14 @@ import { Document, Packer, Paragraph } from "docx";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ingestDocumentViaBackend, searchIngestedContext } from "./ingestion-backends.js";
 import { ToolPolicyEngine } from "./engine.js";
+import { setEmbeddingRemoteWorkspaceGuard } from "./embedding-runtime-source.js";
 
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  setEmbeddingRemoteWorkspaceGuard(undefined);
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -54,6 +58,32 @@ describe("ingestion backend coverage", () => {
     });
     expect(result.chunksSaved).toBe(3);
     expect(result.chunks).toHaveLength(3);
+  });
+
+  it("ingestion embeddings carry the request workspaceId to the route_local ward guard", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-ingest-ward-"));
+    tempDirs.push(root);
+    const filePath = path.join(root, "private.md");
+    await fs.writeFile(filePath, "private notes", "utf8");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "remote");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "https://env.example.com/v1/embeddings");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const guard = vi.fn(async (workspaceId: string | undefined) => workspaceId !== "ws-private");
+    setEmbeddingRemoteWorkspaceGuard(guard);
+
+    await ingestDocumentViaBackend({
+      request: {
+        ...createRequest({ sourceType: "file", source: filePath, namespace: "files" }),
+        workspaceId: "ws-private",
+      },
+      storage: createKnowledgeStorage(),
+      fetchUrl: vi.fn(),
+    });
+
+    expect(guard).toHaveBeenCalledWith("ws-private");
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("parses native PDF, DOCX, XLSX, and CSV file sources before chunking", async () => {
@@ -709,22 +739,26 @@ describe("ingestion backend coverage", () => {
     [200, { success: true }, /successful scrape payload/],
   ] as const)("rejects Firecrawl failure responses (%s) before persisting", async (status, payload, message) => {
     const storage = createKnowledgeStorage();
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } }),
+      );
     try {
-      await expect(ingestDocumentViaBackend({
-        request: createRequest({
-          sourceType: "url",
-          source: "https://example.com/firecrawl",
-          namespace: "web",
-          backend: "firecrawl",
-          firecrawlBaseUrl: "https://firecrawl.example",
+      await expect(
+        ingestDocumentViaBackend({
+          request: createRequest({
+            sourceType: "url",
+            source: "https://example.com/firecrawl",
+            namespace: "web",
+            backend: "firecrawl",
+            firecrawlBaseUrl: "https://firecrawl.example",
+          }),
+          storage,
+          networkAllowlist: ["firecrawl.example", "example.com"],
+          fetchUrl: vi.fn(),
         }),
-        storage,
-        networkAllowlist: ["firecrawl.example", "example.com"],
-        fetchUrl: vi.fn(),
-      })).rejects.toThrow(message);
+      ).rejects.toThrow(message);
       expect(storage.knowledge.listDocuments("web")).toEqual([]);
     } finally {
       fetchMock.mockRestore();
@@ -983,28 +1017,29 @@ describe("ingestion backend coverage", () => {
     { normalizedText: "Old document" },
     { cacheExpiresAt: "bad-date", normalizedText: "Old document" },
     { cacheExpiresAt: "2099-01-01T00:00:00.000Z" },
-  ])(
-    "refetches legacy records missing valid expiration or full text (%j)",
-    async (ingestion) => {
-      const storage = createKnowledgeStorage([{
+  ])("refetches legacy records missing valid expiration or full text (%j)", async (ingestion) => {
+    const storage = createKnowledgeStorage([
+      {
         docId: "old",
         namespace: "web",
         sourceType: "url",
         sourceRef: "https://example.com/cache",
         metadata: { ingestion },
-      }]);
-      const fetchUrl = vi.fn(async () => ({
-        body: "New document", statusCode: 200, finalUrl: "https://example.com/cache",
-      }));
-      const result = await ingestDocumentViaBackend({
-        request: createRequest({ sourceType: "url", source: "https://example.com/cache", namespace: "web" }),
-        storage,
-        fetchUrl,
-      });
-      expect(result.cached).toBe(false);
-      expect(result.document.text).toBe("New document");
-    },
-  );
+      },
+    ]);
+    const fetchUrl = vi.fn(async () => ({
+      body: "New document",
+      statusCode: 200,
+      finalUrl: "https://example.com/cache",
+    }));
+    const result = await ingestDocumentViaBackend({
+      request: createRequest({ sourceType: "url", source: "https://example.com/cache", namespace: "web" }),
+      storage,
+      fetchUrl,
+    });
+    expect(result.cached).toBe(false);
+    expect(result.document.text).toBe("New document");
+  });
 
   it("returns cached native documents when ingestion metadata omits backend", async () => {
     const storage = createKnowledgeStorage([

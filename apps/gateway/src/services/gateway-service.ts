@@ -481,6 +481,7 @@ import type {
 import { type ChannelSetupRecentTestCacheEntry } from "./channel-setup-test-cache.js";
 import { MemoryContextService } from "./memory-context-service.js";
 import { MemoryCorpusSemanticService } from "./memory-corpus-semantic-service.js";
+import { applyMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
 import { LlamaCppRuntimeService } from "./llama-cpp-runtime-service.js";
 import { LlamaCppSetupSelectionService } from "./llama-cpp-setup-selection-service.js";
 import { LlamaCppSetupService } from "./llama-cpp-setup-service.js";
@@ -1279,6 +1280,9 @@ export class GatewayService {
     this.sharedHostLifecycle = options.sharedHostLifecycle ?? new SharedHostLifecycleService({ enabled: false });
     this.config = applyDurableExecutionBaselineToConfig(inputConfig);
     const config = this.config;
+    // Install the memory-search embedding source before any memory service can embed text.
+    // Storage is read lazily: the route_local ward guard resolves each workspace's Citadel at embed time.
+    applyMemoryEmbeddingsRuntime({ config, env: process.env }, () => this.storage);
     // Storage waits can occur during migrations, so both buffers must exist
     // before storage construction begins.
     this.devDiagnostics = new GatewayDevDiagnosticsService(

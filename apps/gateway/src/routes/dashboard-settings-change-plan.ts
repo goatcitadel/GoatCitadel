@@ -1,6 +1,7 @@
 import {
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
   ERRAND_APPROVAL_CONVERSATION_NOT_OWN,
+  SemanticValidationError,
   ValidationError,
   checkPublicWebAddress,
   readErrandApprovalSessionId,
@@ -53,7 +54,10 @@ export interface SettingsChangePlanInput {
       readonly capabilities?: ProviderProfile["capabilities"];
     };
   };
-  readonly memory?: RuntimeChangeFor<"memory_configuration">["config"];
+  /** `embeddings` alone becomes the operator-only embeddings plan; it never rides with other memory fields. */
+  readonly memory?: RuntimeChangeFor<"memory_configuration">["config"] & {
+    readonly embeddings?: RuntimeChangeFor<"memory_embeddings_configuration">["config"];
+  };
   readonly web?: {
     readonly firecrawl?: RuntimeChangeFor<"web_firecrawl_configuration">["config"];
     readonly search?: RuntimeChangeFor<"web_search_configuration">["config"];
@@ -81,6 +85,30 @@ type RuntimeFeatureFlag = RuntimeChangeFor<"feature_flag">["flag"];
  * Throws a `ValidationError` (a 400 that carries its own sentence) for a public web address that fails its check,
  * so no plan is made for one.
  */
+/**
+ * Settings that change only through an enabled Change Plan, never a direct save.
+ * Remote memory embeddings are danger-rated, so their approval cannot be bypassed
+ * by turning the Evolution Control Plane off.
+ */
+export function assertGovernedOnlySettingsReachPlan(
+  input: SettingsChangePlanInput,
+  governedRequest: ChangePlanRequest | null,
+  evolutionEnabled: boolean,
+): void {
+  if (governedRequest && evolutionEnabled) return;
+  if (input.automaticBackgroundUsdCap !== undefined) {
+    throw new SemanticValidationError(
+      "Change the automatic background budget through an enabled Settings Change Plan.",
+    );
+  }
+  if (input.memory?.embeddings !== undefined) {
+    throw new SemanticValidationError("Change memory search embeddings through an enabled Settings Change Plan.");
+  }
+  if (input.featureReview) {
+    throw new SemanticValidationError("Review feature preferences through an enabled Settings Change Plan.");
+  }
+}
+
 export function settingsChangePlanRequest(input: SettingsChangePlanInput): ChangePlanRequest | null {
   const mutationKeys = Object.keys(input).filter((key) => key !== "expectedRevision");
   if (mutationKeys.length !== 1) return null;
@@ -212,10 +240,21 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
       }
       return null;
     }
-    case "memory":
-      return input.memory && Object.keys(input.memory).length > 0
-        ? { kind: "runtime_configuration", change: { operation: "memory_configuration", config: input.memory } }
+    case "memory": {
+      if (!input.memory) return null;
+      const { embeddings, ...memory } = input.memory;
+      if (embeddings) {
+        return Object.keys(memory).length === 0
+          ? {
+              kind: "runtime_configuration",
+              change: { operation: "memory_embeddings_configuration", config: embeddings },
+            }
+          : null;
+      }
+      return Object.keys(memory).length > 0
+        ? { kind: "runtime_configuration", change: { operation: "memory_configuration", config: memory } }
         : null;
+    }
     case "web": {
       // One governed owner per save: Firecrawl and the native engine order are separate plans.
       const firecrawl = input.web?.firecrawl;

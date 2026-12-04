@@ -1,21 +1,31 @@
 import { AssistantReadinessService } from "./assistant-readiness-service.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
+import { resolveWorkspaceEmbeddingMode } from "./memory-embeddings-runtime.js";
 export function createAssistantReadinessForGateway(
   gateway: Pick<
     GatewayRouteCompositionPort,
     "storage" | "config" | "readFeatureFlags" | "readSettingsRevision" | "chatAssistant"
   >,
 ) {
+  // GatewayService assigns its config once and updates it in place, so one read here stays current.
+  const config = gateway.config;
   return new AssistantReadinessService({
     setupReviewOwner: gateway.chatAssistant.setupPlans,
     readSession: async (sessionId) => {
+      const storage = gateway.storage;
       const [meta, session, prefs, flags] = await Promise.all([
-        gateway.storage.chatSessionMeta.get(sessionId),
-        gateway.storage.sessions.getBySessionId(sessionId),
-        gateway.storage.chatSessionPrefs.get(sessionId),
+        storage.chatSessionMeta.get(sessionId),
+        storage.sessions.getBySessionId(sessionId),
+        storage.chatSessionPrefs.get(sessionId),
         gateway.readFeatureFlags(),
       ]);
       if (!meta) return undefined;
+      // A route_local ward on this session's Citadel keeps its memory search on word match.
+      const embeddingMode = await resolveWorkspaceEmbeddingMode(
+        meta.workspaceId,
+        { config, env: process.env },
+        () => storage,
+      );
       return {
         sessionId,
         workspaceId: meta.workspaceId,
@@ -24,8 +34,9 @@ export function createAssistantReadinessForGateway(
         privateOperator: session.kind === "dm" && meta.origin === "operator",
         memoryMode: prefs?.memoryMode ?? "auto",
         configRevision: gateway.readSettingsRevision(),
-        memoryEnabled: gateway.config.assistant.memory.enabled,
+        memoryEnabled: config.assistant.memory.enabled,
         flags: { ...flags },
+        memoryMatchMode: embeddingMode.matchMode,
       };
     },
     readLearningReadiness: (input) => gateway.chatAssistant.readLearningReadiness(input),
