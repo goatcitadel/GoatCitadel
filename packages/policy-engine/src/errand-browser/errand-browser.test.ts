@@ -22,12 +22,13 @@ const ERRAND_TEST_LAUNCH_TIMEOUT_MS = 20_000;
 /** Image probes resolve on their own within 5 s each; this bound only catches a page that stops answering. */
 const ERRAND_TEST_PROBE_TIMEOUT_MS = 10_000;
 const ERRAND_TEST_CLOSE_TIMEOUT_MS = 10_000;
+const ERRAND_TEST_READ_TIMEOUT_MS = 10_000;
 /**
  * The managed-egress test's budget stays above the sum of its step bounds (3 launches, 6 navigations, 2 new tabs,
- * 4 image probes and 3 closes: 250 s). A slow runner then gets the time each step allows, and a stall fails with that step's name
- * rather than a bare test timeout.
+ * 4 image probes, 5 page reads, the egress proxy start and 4 closes: 320 s). A slow runner then gets the time each step
+ * allows, and a stall fails with that step's name rather than a bare test timeout.
  */
-const ERRAND_EGRESS_TEST_TIMEOUT_MS = 270_000;
+const ERRAND_EGRESS_TEST_TIMEOUT_MS = 340_000;
 
 /** Bound one step so a stall fails with the step's name instead of a bare test timeout. */
 async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise<T> {
@@ -40,6 +41,12 @@ async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise
   } finally {
     clearTimeout(timer);
   }
+}
+
+function readBodyStep(name: string, page: Page) {
+  return step(`read ${name}`, ERRAND_TEST_READ_TIMEOUT_MS, () =>
+    page.textContent("body", { timeout: ERRAND_TEST_READ_TIMEOUT_MS }),
+  );
 }
 
 function gotoStep(name: string, page: Page, url: string) {
@@ -282,7 +289,7 @@ describe("errand browser launcher", () => {
         expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
         const guardedPage = guarded.page();
         expect((await gotoStep("managed login", guardedPage, `${accountOrigin}/login`))?.status()).toBe(200);
-        expect(await guardedPage.textContent("body")).toBe("Signed-in fixture");
+        expect(await readBodyStep("managed login", guardedPage)).toBe("Signed-in fixture");
         expect(await loadImages(guardedPage)).toEqual(["loaded", "blocked", "blocked"]);
         expect(privateImages).toBe(0);
         await expect(
@@ -313,13 +320,15 @@ describe("errand browser launcher", () => {
             ordinary.pages()[0] ??
             (await step("open ordinary tab", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () => ordinary.newPage()));
           expect((await gotoStep("ordinary login", tab, `${accountOrigin}/login`))?.status()).toBe(200);
-          expect(await tab.textContent("body")).toBe("Signed-in fixture");
+          expect(await readBodyStep("ordinary login", tab)).toBe("Signed-in fixture");
           expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
           expect(privateImages).toBe(2);
 
           // Chrome can provision a new network context in the same browser. Confirm that administering that context
           // leaves the already-signed-in tab's session and traffic alone.
-          const proxy = await startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
+          const proxy = await step("start egress proxy", ERRAND_TEST_LAUNCH_TIMEOUT_MS / 2, () =>
+            startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] }),
+          );
           try {
             const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
               ordinary.browser()!.newContext({
@@ -334,13 +343,13 @@ describe("errand browser launcher", () => {
               expect((await gotoStep("protected account", protectedTab, `${accountOrigin}/account`))?.status()).toBe(
                 200,
               );
-              expect(await protectedTab.textContent("body")).toBe("Sign-in required");
+              expect(await readBodyStep("protected account", protectedTab)).toBe("Sign-in required");
               expect((await gotoStep("protected login", protectedTab, `${accountOrigin}/login`))?.status()).toBe(200);
-              expect(await protectedTab.textContent("body")).toBe("Signed-in fixture");
+              expect(await readBodyStep("protected login", protectedTab)).toBe("Signed-in fixture");
               expect(await loadImages(protectedTab)).toEqual(["loaded", "blocked", "blocked"]);
               expect(privateImages).toBe(2);
 
-              expect(await tab.textContent("body")).toBe("Signed-in fixture");
+              expect(await readBodyStep("ordinary tab after protected context", tab)).toBe("Signed-in fixture");
               expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
               expect(privateImages).toBe(4);
             } finally {
@@ -356,7 +365,16 @@ describe("errand browser launcher", () => {
           await step("close ordinary Chrome", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => ordinary.close());
         }
       } finally {
-        await new Promise<void>((resolve) => fixture.close(() => resolve()));
+        // The managed browser stays open until afterEach, so drop its keep-alive sockets rather than wait on them.
+        await step(
+          "close fixture server",
+          ERRAND_TEST_CLOSE_TIMEOUT_MS,
+          () =>
+            new Promise<void>((resolve) => {
+              fixture.close(() => resolve());
+              fixture.closeAllConnections();
+            }),
+        );
       }
     },
     ERRAND_EGRESS_TEST_TIMEOUT_MS,
