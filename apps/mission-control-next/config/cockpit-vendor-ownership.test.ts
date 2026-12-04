@@ -31,6 +31,7 @@ const optionalContractOwners = [
   "google-workspace",
   "google-workspace-actions",
   "mcp",
+  "memory-embeddings",
   "operator-write-access",
   "personal-ops",
   "provider-templates",
