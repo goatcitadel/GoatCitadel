@@ -61,6 +61,16 @@ export function nativePostgresInstallRoots(platform: NodeJS.Platform, env: NodeJ
   return ["/usr/lib/postgresql", "/usr", "/usr/local", "/opt/homebrew/opt"];
 }
 
+/**
+ * Oldest PostgreSQL major GoatCitadel supports. Durable run history and MCP
+ * task-run lists call `pg_input_is_valid`, which exists only in 16+.
+ */
+export const MIN_SUPPORTED_POSTGRES_MAJOR = 16;
+
+function isTooOldNativePostgresMajor(major: number): boolean {
+  return major > 0 && major < MIN_SUPPORTED_POSTGRES_MAJOR;
+}
+
 export function parseNativePostgresMajor(entryName: string): number {
   const match = /(\d+)(?:\.\d+)*$/.exec(entryName.trim());
   return match ? Number.parseInt(match[1] ?? "", 10) || 0 : 0;
@@ -82,7 +92,11 @@ export function highestVersionedNativePostgresCommands(
     for (const entry of entries) {
       const commands = nativePostgresCommandsInBinDir(path.join(root, entry, "bin"), platform);
       if (commands) {
-        candidates.push({ major: parseNativePostgresMajor(entry), commands });
+        const major = parseNativePostgresMajor(entry);
+        if (isTooOldNativePostgresMajor(major)) {
+          continue;
+        }
+        candidates.push({ major, commands });
       }
     }
   }
@@ -155,10 +169,59 @@ export function nativePostgresCommandsFromPathEnv(
     }
     const commands = nativePostgresCommandsInBinDir(dir, platform);
     if (commands) {
+      if (isTooOldNativePostgresMajor(pathBinDirMajor(dir))) {
+        continue;
+      }
       return commands;
     }
   }
   return undefined;
+}
+
+/**
+ * Major version named by a bin directory's parent (`.../PostgreSQL/15/bin`,
+ * `.../postgresql/15/bin`, `.../pgsql-15/bin`); 0 when the parent is not a
+ * version directory. Deliberately stricter than parseNativePostgresMajor so an
+ * arbitrary directory that merely ends in digits is never read as a version.
+ */
+function pathBinDirMajor(binDir: string): number {
+  const parent = path.basename(path.dirname(binDir));
+  return /^(?:postgres(?:ql)?|pgsql)?[-@]?\d+(?:\.\d+)*$/i.test(parent.trim()) ? parseNativePostgresMajor(parent) : 0;
+}
+
+/**
+ * Server installs that discovery skipped because they are older than
+ * MIN_SUPPORTED_POSTGRES_MAJOR. Used only so refusal messages can name them.
+ */
+export function listTooOldNativePostgresInstalls(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ major: number; binDir: string }> {
+  const found = new Map<string, { major: number; binDir: string }>();
+  const rawPath = env.PATH ?? env.Path;
+  for (const entry of rawPath?.trim() ? rawPath.split(platform === "win32" ? ";" : ":") : []) {
+    const dir = entry.trim().replace(/^"+|"+$/g, "");
+    const major = dir ? pathBinDirMajor(dir) : 0;
+    if (dir && isTooOldNativePostgresMajor(major) && nativePostgresCommandsInBinDir(dir, platform)) {
+      found.set(dir, { major, binDir: dir });
+    }
+  }
+  for (const root of nativePostgresInstallRoots(platform, env)) {
+    let entries: string[];
+    try {
+      entries = fsSync.readdirSync(root);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const binDir = path.join(root, entry, "bin");
+      const major = parseNativePostgresMajor(entry);
+      if (isTooOldNativePostgresMajor(major) && nativePostgresCommandsInBinDir(binDir, platform)) {
+        found.set(binDir, { major, binDir });
+      }
+    }
+  }
+  return [...found.values()];
 }
 
 /**
