@@ -198,7 +198,8 @@ function isBoundedPrintable(value: unknown, maxLength: number): value is string 
 }
 
 function isEmbeddingsUrl(value: unknown): value is string {
-  if (!isBoundedPrintable(value, 2_048)) return false;
+  // A query or fragment could carry a credential; keys travel only by environment variable name.
+  if (!isBoundedPrintable(value, 2_048) || /[?#]/u.test(value)) return false;
   try {
     const parsed = new URL(value);
     return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password;

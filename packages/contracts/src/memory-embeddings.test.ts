@@ -34,6 +34,21 @@ describe("isMemoryEmbeddingsRuntimeOperation", () => {
     expect(isMemoryEmbeddingsRuntimeOperation(operation({ ...REMOTE, url: "file:///etc/passwd" }))).toBe(false);
   });
 
+  it("guard rejects a url with a query or fragment, which could carry a credential", () => {
+    for (const url of [
+      "https://e.example/v1/embeddings?api_key=secret",
+      "https://e.example/v1/embeddings?",
+      "https://e.example/v1/embeddings#key=secret",
+    ]) {
+      expect(isMemoryEmbeddingsRuntimeOperation(operation({ ...REMOTE, url }))).toBe(false);
+    }
+    expect(
+      isMemoryEmbeddingsRuntimeOperation(
+        operation({ provider: "local", url: "http://127.0.0.1:8090/embedding?token=x", dimensions: 8 }),
+      ),
+    ).toBe(false);
+  });
+
   it("accepts local and off, and keeps the opt-in and key name for remote only", () => {
     expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "off" }))).toBe(true);
     expect(
