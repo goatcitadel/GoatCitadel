@@ -391,6 +391,7 @@ describe("chat-message-history-service", () => {
     const flush = new MemoryPrecompactionFlushService({
       readWindowOperatorMessages: async () => [{ messageId: "user-1", content: "Always answer in British English." }],
       resolveLearnedMemoryPolicy: async () => ({ allowWrite: true }),
+      readSkipTexts: async () => ({ known: [], recalled: [] }),
       scanContent: async () => ({ blocked: false }),
       propose: async () => Promise.reject(new Error("candidate store offline")),
       registerBackgroundTask: (task) => tasks.push(task),

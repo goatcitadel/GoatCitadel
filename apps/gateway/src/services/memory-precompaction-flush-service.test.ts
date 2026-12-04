@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { insertMemoryContextMessage } from "./llm-completion-helpers.js";
 import {
   MemoryPrecompactionFlushService,
   PRECOMPACTION_FLUSH_MAX_PROPOSALS,
   createMemoryPrecompactionFlush,
   readOperatorWindowMessages,
   type MemoryPrecompactionFlushDeps,
+  type MemoryPrecompactionFlushReads,
   type PrecompactionFlushWindow,
 } from "./memory-precompaction-flush-service.js";
 
@@ -27,6 +29,7 @@ function createFlush(overrides: Partial<MemoryPrecompactionFlushDeps> = {}) {
       { messageId: "user-1", content: "Always answer in British English." },
     ]),
     resolveLearnedMemoryPolicy: vi.fn(async () => ({ allowWrite: true })),
+    readSkipTexts: vi.fn(async () => ({ known: [], recalled: [] })),
     scanContent: vi.fn(async () => ({ blocked: false })),
     propose: vi.fn(async () => undefined),
     registerBackgroundTask: vi.fn((task: Promise<void>) => {
@@ -59,6 +62,73 @@ function createCandidateStore() {
     return undefined;
   });
   return { byKey, propose };
+}
+
+const BRITISH = "Always answer in British English.";
+
+interface ManifestEntry {
+  kind: "system_message" | "memory_context";
+  contentText?: string;
+  metadata?: Record<string, unknown>;
+}
+
+/** Builds the flush through its factory, over one operator turn and the lifecycle's own reads. */
+function createWiredFlush(
+  options: {
+    reads?: Partial<MemoryPrecompactionFlushReads>;
+    manifests?: Record<string, { sessionId: string; entries: ManifestEntry[] }>;
+  } = {},
+) {
+  const tasks: Promise<void>[] = [];
+  const propose = vi.fn(async () => ({}) as never);
+  const reads: MemoryPrecompactionFlushReads = {
+    listSessionLearnedMemory: vi.fn(async () => ({ items: [] })),
+    listMemoryLearnings: vi.fn(async () => []),
+    listTraceMemoryCandidates: vi.fn(async () => []),
+    listMemoryItems: vi.fn(async () => []),
+    ...options.reads,
+  };
+  const flush = createMemoryPrecompactionFlush(
+    {
+      recallStorage: {
+        chatTurnTraces: {
+          get: vi.fn(async (turnId: string) => ({ sessionId: "session-1", userMessageId: `user-${turnId}` }) as never),
+        },
+        contextManifests: {
+          maybeGetDetailByTurn: vi.fn(async (turnId: string) => {
+            const manifest = options.manifests?.[turnId];
+            return manifest
+              ? ({
+                  manifest: { manifestId: `manifest-${turnId}`, turnId, sessionId: manifest.sessionId },
+                  entries: manifest.entries.map((entry) => ({ metadata: {}, ...entry })),
+                } as never)
+              : undefined;
+          }),
+        },
+      },
+      learnings: { readOperatorSource: vi.fn(async () => ({ sourceHash: sha256(BRITISH) })) },
+      resolveLearnedMemoryPolicy: vi.fn(async () => ({ allowWrite: true })),
+      isLearningRecallEnabled: vi.fn(async () => true),
+      registerBackgroundTask: vi.fn((task: Promise<void>) => {
+        tasks.push(task);
+      }),
+    },
+    {
+      readStoredMessage: vi.fn(async () => ({ role: "user", source_authority: "operator", content: BRITISH })),
+      scanContent: vi.fn(async () => ({ blocked: false })),
+      propose,
+      reads,
+    },
+  )!;
+  return {
+    reads,
+    propose,
+    run: async () => {
+      flush.schedule({ ...WINDOW, turnIds: ["turn-1"] });
+      const results = await settle(tasks);
+      expect(results.every((result) => result.status === "fulfilled")).toBe(true);
+    },
+  };
 }
 
 describe("MemoryPrecompactionFlushService", () => {
@@ -210,6 +280,136 @@ describe("MemoryPrecompactionFlushService", () => {
     expect(second).toEqual(first);
     expect(store.byKey.size).toBe(1);
   });
+
+  it("flush skips a memory that is already saved", async () => {
+    const variant = "  always ANSWER in   British English. ";
+    const savedSources: Array<Partial<MemoryPrecompactionFlushReads>> = [
+      {
+        listSessionLearnedMemory: vi.fn(async () => ({
+          items: [{ content: variant, status: "active" as const, redacted: false }],
+        })),
+      },
+      {
+        listMemoryLearnings: vi.fn(async (input: { status: string }) =>
+          input.status === "trusted" ? [{ insight: variant }] : [],
+        ),
+      },
+      { listMemoryItems: vi.fn(async () => [{ content: variant }]) },
+    ];
+    for (const reads of savedSources) {
+      const saved = createWiredFlush({ reads });
+      await saved.run();
+      expect(saved.propose).not.toHaveBeenCalled();
+    }
+
+    const fresh = createWiredFlush({
+      reads: {
+        listSessionLearnedMemory: vi.fn(async () => ({
+          items: [
+            { content: variant, status: "superseded" as const, redacted: false },
+            { content: "Always answer in American English.", status: "active" as const, redacted: false },
+          ],
+        })),
+      },
+    });
+    await fresh.run();
+    expect(fresh.propose).toHaveBeenCalledTimes(1);
+    expect(fresh.reads.listSessionLearnedMemory).toHaveBeenCalledWith("session-1", 500);
+    expect(fresh.reads.listMemoryItems).toHaveBeenCalledWith({ workspaceId: "default", status: "active", limit: 500 });
+  });
+
+  it("flush skips a memory already pending review", async () => {
+    const pendingSources: Array<Partial<MemoryPrecompactionFlushReads>> = [
+      { listTraceMemoryCandidates: vi.fn(async () => [{ proposedInsight: "always answer in british english." }]) },
+      {
+        listMemoryLearnings: vi.fn(async (input: { status: string }) =>
+          input.status === "proposed" ? [{ insight: "ALWAYS answer in British\nEnglish." }] : [],
+        ),
+      },
+    ];
+    for (const reads of pendingSources) {
+      const pending = createWiredFlush({ reads });
+      await pending.run();
+      expect(pending.propose).not.toHaveBeenCalled();
+    }
+
+    const fresh = createWiredFlush();
+    await fresh.run();
+    expect(fresh.propose).toHaveBeenCalledTimes(1);
+    expect(fresh.reads.listTraceMemoryCandidates).toHaveBeenCalledWith({
+      workspaceId: "default",
+      status: "proposed",
+      limit: 500,
+    });
+  });
+
+  it("flush never re-proposes recalled memory text", async () => {
+    // Recall reaches the model only as a system message; the operator's message stays as typed, and
+    // the flush reads the stored operator message, never the provider request.
+    const operatorMessage = { role: "user" as const, content: "What language should replies use?" };
+    const { request } = insertMemoryContextMessage(
+      { messages: [operatorMessage] } as never,
+      { contextId: "context-1", contextText: `Facts:\n- ${BRITISH} [c1]`, citations: [] } as never,
+    );
+    expect(request.messages.filter((message) => message.role === "user")).toEqual([operatorMessage]);
+    expect(
+      request.messages.filter((message) => typeof message.content === "string" && message.content.includes(BRITISH)),
+    ).toEqual([expect.objectContaining({ role: "system" })]);
+
+    // An operator who types recalled text back is still not re-proposed.
+    const recalledEntries: ManifestEntry[][] = [
+      [
+        {
+          kind: "memory_context",
+          contentText: `Facts:\n- ${BRITISH.toUpperCase()} [c1, c2]\n\nCitations:\n- c1 (memory_learning:l-1)`,
+        },
+      ],
+      [
+        {
+          kind: "system_message",
+          contentText: `Operator profile (durable; persists across sessions):\n- ${BRITISH} [memory_learning:l-1 sha256:${"a".repeat(64)}]`,
+          metadata: { admittedMemories: [{ sourceType: "memory_learning", sourceRef: "l-1" }] },
+        },
+      ],
+    ];
+    for (const entries of recalledEntries) {
+      const recalled = createWiredFlush({ manifests: { "turn-1": { sessionId: "session-1", entries } } });
+      await recalled.run();
+      expect(recalled.propose).not.toHaveBeenCalled();
+    }
+
+    const otherSession = createWiredFlush({
+      manifests: {
+        "turn-1": { sessionId: "other-session", entries: [{ kind: "memory_context", contentText: `- ${BRITISH}` }] },
+      },
+    });
+    await otherSession.run();
+    expect(otherSession.propose).toHaveBeenCalledTimes(1);
+
+    const plainSystem = createWiredFlush({
+      manifests: { "turn-1": { sessionId: "session-1", entries: [{ kind: "system_message", contentText: BRITISH }] } },
+    });
+    await plainSystem.run();
+    expect(plainSystem.propose).toHaveBeenCalledTimes(1);
+  });
+
+  it("skipped candidates do not use up the per-window cap", async () => {
+    const rules = Array.from({ length: 8 }, (_, index) => `Always use style rule number ${index + 1}.`);
+    const { flush, deps, tasks } = createFlush({
+      readWindowOperatorMessages: vi.fn(async () => [{ messageId: "user-1", content: rules.join(" ") }]),
+      readSkipTexts: vi.fn(async () => ({
+        known: rules.slice(0, 2),
+        recalled: [`- ${rules[2]!.toLowerCase()} [c1]`],
+      })),
+    });
+    flush.schedule(WINDOW);
+    await settle(tasks);
+    const proposed = vi.mocked(deps.propose).mock.calls.map(([input]) => input.proposedInsight);
+    expect(proposed).toEqual(rules.slice(3));
+    expect(proposed).toHaveLength(PRECOMPACTION_FLUSH_MAX_PROPOSALS);
+    expect(deps.readSkipTexts).toHaveBeenCalledTimes(1);
+    expect(deps.readSkipTexts).toHaveBeenCalledWith(WINDOW);
+  });
 });
 
 describe("createMemoryPrecompactionFlush", () => {
@@ -221,7 +421,7 @@ describe("createMemoryPrecompactionFlush", () => {
       isLearningRecallEnabled: vi.fn(async () => true),
       registerBackgroundTask: vi.fn(),
     };
-    const host = { readStoredMessage: vi.fn(), scanContent: vi.fn(), propose: vi.fn() };
+    const host = { readStoredMessage: vi.fn(), scanContent: vi.fn(), propose: vi.fn(), reads: {} };
     expect(createMemoryPrecompactionFlush(sources as never, host as never)).toBeInstanceOf(
       MemoryPrecompactionFlushService,
     );

@@ -312,7 +312,7 @@ export interface MemoryLifecycleDependencies {
     "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource"
   >;
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects"> &
-    Partial<Pick<AsyncStorage, "chatTurnTraces">>;
+    Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
   isLearningRecallEnabled?: () => Promise<boolean>;
   readonly context: MemoryContextService;
   readonly learned: ChatLearnedMemoryService;
@@ -382,6 +382,7 @@ export class MemoryLifecycleService {
       readStoredMessage,
       scanContent,
       propose: (...args) => this.proposeTraceMemoryCandidate(...args),
+      reads: this,
     });
     this.itemPagination = new MemoryItemPaginationService({
       repository: deps.admin.memoryItemEnumeration,
