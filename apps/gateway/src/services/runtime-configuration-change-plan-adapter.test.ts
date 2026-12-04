@@ -1070,6 +1070,21 @@ describe("RuntimeConfigurationChangePlanAdapter - memory search embeddings", () 
     );
   });
 
+  it("local embeddings refuse a non-loopback url", async () => {
+    const { adapter } = embeddingsAdapter(["192.168.0.199"]);
+    await expect(
+      adapter.prepare(
+        context,
+        request({ provider: "local", url: "http://192.168.0.199:8080/embedding", dimensions: 8 }),
+      ),
+    ).rejects.toThrow(
+      "A local embeddings server must run on this computer. Use a remote embeddings service for another machine.",
+    );
+    await expect(
+      adapter.prepare(context, request({ provider: "local", url: "http://127.0.0.1:8080/embedding", dimensions: 8 })),
+    ).resolves.toMatchObject({ risk: "caution" });
+  });
+
   it("accepts the plan only from the operator's Settings surface", async () => {
     const { adapter } = embeddingsAdapter(["embeddings.example.com"]);
     await expect(

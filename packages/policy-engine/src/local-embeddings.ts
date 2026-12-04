@@ -9,7 +9,7 @@ import {
   type ModelUsagePool,
   type ModelUsagePricingSource,
 } from "@goatcitadel/contracts";
-import { getEmbeddingRuntimeSource, type EmbeddingRuntimeSource } from "./embedding-runtime-source.js";
+import { getEmbeddingRemoteWorkspaceGuard, getEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
 import { assertNotPrivateOrReservedHost, isHostAllowed, readBoundedResponseJson } from "./sandbox/network-guard.js";
 
 /**
@@ -440,7 +440,6 @@ interface EmbeddingInputs {
   queryPrefix?: string;
   documentPrefix?: string;
   egressAllowlist?: readonly string[];
-  allowsRemoteForWorkspace?: EmbeddingRuntimeSource["allowsRemoteForWorkspace"];
 }
 
 function hasEmbeddingEnvironment(): boolean {
@@ -482,7 +481,6 @@ function readEmbeddingInputs(): EmbeddingInputs {
     ...(settings.queryPrefix ? { queryPrefix: settings.queryPrefix } : {}),
     ...(settings.documentPrefix ? { documentPrefix: settings.documentPrefix } : {}),
     ...(settings.egressAllowlist ? { egressAllowlist: settings.egressAllowlist } : {}),
-    ...(settings.allowsRemoteForWorkspace ? { allowsRemoteForWorkspace: settings.allowsRemoteForWorkspace } : {}),
   };
 }
 
@@ -591,6 +589,8 @@ async function fetchEmbeddingJson(
       },
       body: JSON.stringify(options.body),
       signal: combineAbortSignal(runtimeOptions?.signal, config.timeoutMs, dispatchController.signal),
+      // The allowlist and loopback checks name this URL; a redirect would send the text elsewhere.
+      redirect: "error",
     });
   } catch (error) {
     try {
@@ -619,7 +619,12 @@ async function fetchEmbeddingJson(
   }
 
   try {
-    const response = await responsePromise;
+    const response = await responsePromise.catch((error: unknown) => {
+      throw isRedirectRefusal(error) ? new EmbeddingEgressRefusedError("embedding_redirect_refused") : error;
+    });
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      throw new EmbeddingEgressRefusedError("embedding_redirect_refused");
+    }
     if (!response.ok) {
       throw new Error(`embedding-http-${response.status}`);
     }
@@ -982,9 +987,9 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** A settings-sourced remote URL that the outbound allowlist refuses; nothing is sent. */
+/** A settings remote URL the allowlist refuses (nothing is sent), or a redirect the fetch refused. */
 class EmbeddingEgressRefusedError extends Error {
-  public constructor(reason: "remote_not_allowlisted") {
+  public constructor(reason: "remote_not_allowlisted" | "embedding_redirect_refused") {
     super(reason);
     this.name = "EmbeddingEgressRefusedError";
   }
@@ -1000,15 +1005,24 @@ function isRemoteUrlAllowed(url: string, allowlist: readonly string[]): boolean 
   }
 }
 
+/** Undici rejects `redirect: "error"` with a TypeError whose cause names the redirect. */
+function isRedirectRefusal(error: unknown): boolean {
+  if (!(error instanceof TypeError)) return false;
+  const cause = (error as { cause?: unknown }).cause;
+  const causeMessage = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return /redirect/iu.test(`${error.message} ${causeMessage}`);
+}
+
 /**
- * Settings-sourced remote embeddings ask the Gateway whether this workspace's
- * text may leave the machine. Unknown or failing answers keep it local.
+ * Every remote embedding (settings or environment) asks the Gateway whether
+ * this workspace's text may leave the machine; D-3 exempts env-var remote from
+ * the allowlist only. Unknown or failing answers keep the text local.
  */
 async function remoteAllowedForWorkspace(runtimeOptions: EmbeddingRuntimeOptions | undefined): Promise<boolean> {
-  const inputs = readEmbeddingInputs();
-  if (inputs.origin !== "settings" || !inputs.allowsRemoteForWorkspace) return true;
+  const guard = getEmbeddingRemoteWorkspaceGuard();
+  if (!guard) return true;
   try {
-    return (await inputs.allowsRemoteForWorkspace(runtimeOptions?.modelUsageAttribution?.workspaceId)) === true;
+    return (await guard(runtimeOptions?.modelUsageAttribution?.workspaceId)) === true;
   } catch {
     return false;
   }

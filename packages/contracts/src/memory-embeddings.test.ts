@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isChangePlanRequest } from "./change-plan.js";
-import { isMemoryEmbeddingsRuntimeOperation } from "./memory-embeddings.js";
+import { isLoopbackEmbeddingsUrl, isMemoryEmbeddingsRuntimeOperation } from "./memory-embeddings.js";
 
 const REMOTE = {
   provider: "remote",
@@ -43,6 +43,32 @@ describe("isMemoryEmbeddingsRuntimeOperation", () => {
     expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "off", apiKeyEnv: "KEY" }))).toBe(false);
     expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "cloud" }))).toBe(false);
     expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "local", dimensions: 0 }))).toBe(false);
+  });
+
+  it("local embeddings refuse a non-loopback url", () => {
+    for (const url of [
+      "http://192.168.0.199:8080/embedding",
+      "http://embeddings.example.com/embedding",
+      "http://10.0.0.5/e",
+    ]) {
+      expect(isLoopbackEmbeddingsUrl(url)).toBe(false);
+      expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "local", url, dimensions: 8 }))).toBe(false);
+    }
+    expect(isLoopbackEmbeddingsUrl("http://localhost.example.com/e")).toBe(false);
+    expect(isLoopbackEmbeddingsUrl("http://[::ffff:192.168.0.1]/e")).toBe(false);
+  });
+
+  it("local loopback url still works", () => {
+    for (const url of [
+      "http://127.0.0.1:8090/embedding",
+      "http://127.5.6.7/embedding",
+      "http://localhost:8090/embedding",
+      "http://LOCALHOST/embedding",
+      "http://[::1]:8090/embedding",
+    ]) {
+      expect(isLoopbackEmbeddingsUrl(url)).toBe(true);
+      expect(isMemoryEmbeddingsRuntimeOperation(operation({ provider: "local", url, dimensions: 8 }))).toBe(true);
+    }
   });
 
   it("is a registered runtime configuration Change Plan request", () => {

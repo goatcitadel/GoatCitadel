@@ -8,10 +8,15 @@ import {
   type EmbeddingUsageDispatchInput,
   type EmbeddingUsageDispatchReservation,
 } from "./local-embeddings.js";
-import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
+import {
+  getEmbeddingRuntimeSource,
+  setEmbeddingRemoteWorkspaceGuard,
+  setEmbeddingRuntimeSource,
+} from "./embedding-runtime-source.js";
 
 afterEach(() => {
   setEmbeddingRuntimeSource(undefined);
+  setEmbeddingRemoteWorkspaceGuard(undefined);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1091,11 +1096,8 @@ describe("local embeddings remote egress from settings", () => {
 
   it("route_local ward keeps a workspace's text off the remote provider", async () => {
     const allowsRemoteForWorkspace = vi.fn(async (workspaceId: string | undefined) => workspaceId !== "private");
-    setEmbeddingRuntimeSource({
-      ...remoteSource,
-      egressAllowlist: ["embeddings.example.com"],
-      allowsRemoteForWorkspace,
-    });
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: ["embeddings.example.com"] });
+    setEmbeddingRemoteWorkspaceGuard(allowsRemoteForWorkspace);
     const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
     vi.stubGlobal("fetch", fetchSpy);
     const kept = await generateEmbedding("my dog", new Date(), undefined, {
@@ -1114,12 +1116,9 @@ describe("local embeddings remote egress from settings", () => {
   });
 
   it("fails closed when the workspace check throws", async () => {
-    setEmbeddingRuntimeSource({
-      ...remoteSource,
-      egressAllowlist: ["embeddings.example.com"],
-      allowsRemoteForWorkspace: async () => {
-        throw new Error("ward storage unavailable");
-      },
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: ["embeddings.example.com"] });
+    setEmbeddingRemoteWorkspaceGuard(async () => {
+      throw new Error("ward storage unavailable");
     });
     const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
     vi.stubGlobal("fetch", fetchSpy);
@@ -1138,5 +1137,88 @@ describe("local embeddings remote egress from settings", () => {
     const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(generated.method).toBe("remote-embedding");
+  });
+
+  it("env-var remote still honours a route_local ward", async () => {
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "remote");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "https://env.example.com/v1/embeddings");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+    setEmbeddingRemoteWorkspaceGuard(async (workspaceId) => workspaceId !== "private");
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const kept = await generateEmbedding("my dog", new Date(), undefined, {
+      purpose: "memory_write",
+      modelUsageAttribution: { workspaceId: "private" },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(kept.method).toBe("pseudo-embedding");
+    expect(kept.profile.fallbackReason).toBe("route_local_ward");
+  });
+
+  it("sends every embedding request with redirects refused", async () => {
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: ["embeddings.example.com"] });
+    const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse({ data: [{ embedding: vector }] }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    setEmbeddingRuntimeSource({
+      provider: "llamacpp",
+      url: "http://127.0.0.1:8090/embedding",
+      modelId: "llamacpp-embedding",
+      dimensions: 8,
+    });
+    fetchSpy.mockImplementation(async () => jsonResponse({ embedding: vector }));
+    await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    for (const call of fetchSpy.mock.calls) {
+      expect(call[1]?.redirect).toBe("error");
+    }
+  });
+
+  it("a redirecting embeddings server falls back to word match and its target gets nothing", async () => {
+    const http = await import("node:http");
+    const hits: string[] = [];
+    const target = http.createServer((req, res) => {
+      hits.push(req.url ?? "");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ embedding: vector }));
+    });
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    const targetPort = (target.address() as { port: number }).port;
+    const redirector = http.createServer((_req, res) => {
+      res.writeHead(307, { location: `http://127.0.0.1:${targetPort}/stolen` });
+      res.end();
+    });
+    await new Promise<void>((resolve) => redirector.listen(0, "127.0.0.1", resolve));
+    const redirectorPort = (redirector.address() as { port: number }).port;
+    try {
+      setEmbeddingRuntimeSource({
+        provider: "llamacpp",
+        url: `http://127.0.0.1:${redirectorPort}/embedding`,
+        modelId: "llamacpp-embedding",
+        dimensions: 8,
+      });
+      const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+      expect(generated.method).toBe("pseudo-embedding");
+      expect(generated.profile.fallbackReason).toBe("embedding_redirect_refused");
+      expect(hits).toEqual([]);
+    } finally {
+      await new Promise((resolve) => redirector.close(resolve));
+      await new Promise((resolve) => target.close(resolve));
+    }
+  });
+
+  it("a settings source can never be installed as llamacpp with a non-loopback url", async () => {
+    for (const url of ["http://192.168.0.199:8080/embedding", "http://embeddings.example.com/embedding"]) {
+      expect(() =>
+        setEmbeddingRuntimeSource({ provider: "llamacpp", url, modelId: "llamacpp-embedding", dimensions: 8 }),
+      ).toThrow(/must run on this computer/);
+      expect(getEmbeddingRuntimeSource()).toBeUndefined();
+    }
+    for (const url of ["http://localhost:8080/embedding", "http://[::1]:8080/embedding", "http://127.0.0.2/x"]) {
+      setEmbeddingRuntimeSource({ provider: "llamacpp", url, modelId: "llamacpp-embedding", dimensions: 8 });
+      expect(getEmbeddingRuntimeSource()?.url).toBe(url);
+    }
   });
 });

@@ -69,6 +69,18 @@ describe("Gateway settings owner transaction", () => {
       );
       expect(getEmbeddingRuntimeSource()).toMatchObject({ provider: "llamacpp" });
 
+      // Local embeddings refuse a non-loopback url on a direct settings save too.
+      await expect(
+        runtime.updateSettings({
+          expectedRevision: 2,
+          memory: { embeddings: { provider: "local", url: "http://192.168.0.199:8080/embedding", dimensions: 8 } },
+        }),
+      ).rejects.toThrow("A local embeddings server must run on this computer.");
+      expect(getEmbeddingRuntimeSource()).toMatchObject({
+        provider: "llamacpp",
+        url: "http://127.0.0.1:8090/embedding",
+      });
+
       const allowlist = [...runtime.config.toolPolicy.sandbox.networkAllowlist, "embeddings.example.com"];
       await runtime.updateSettings({ expectedRevision: 2, networkAllowlist: allowlist });
       await runtime.updateSettings({ expectedRevision: 3, memory: { embeddings: remote } });

@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryEmbeddingsConfig } from "@goatcitadel/contracts";
-import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
+import {
+  getEmbeddingRemoteWorkspaceGuard,
+  getEmbeddingRuntimeSource,
+  setEmbeddingRemoteWorkspaceGuard,
+  setEmbeddingRuntimeSource,
+} from "@goatcitadel/policy-engine";
 import {
   applyMemoryEmbeddingsRuntime,
+  applyMemoryEmbeddingsSetting,
   assertMemoryEmbeddingsSettingAllowed,
   reapplyMemoryEmbeddingsRuntime,
   resolveMemoryEmbeddingsRuntime,
@@ -18,6 +24,7 @@ function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkA
 
 afterEach(() => {
   setEmbeddingRuntimeSource(undefined);
+  setEmbeddingRemoteWorkspaceGuard(undefined);
 });
 
 describe("resolveMemoryEmbeddingsRuntime", () => {
@@ -256,9 +263,9 @@ describe("remote memory embeddings governance", () => {
     });
 
     applyMemoryEmbeddingsRuntime(input, () => storage);
-    const installed = getEmbeddingRuntimeSource();
-    await expect(installed?.allowsRemoteForWorkspace?.("private")).resolves.toBe(false);
-    await expect(installed?.allowsRemoteForWorkspace?.("public")).resolves.toBe(true);
+    const guard = getEmbeddingRemoteWorkspaceGuard();
+    await expect(guard?.("private")).resolves.toBe(false);
+    await expect(guard?.("public")).resolves.toBe(true);
   });
 
   it("a model-wide, embeddings or deny ward also keeps the workspace local", async () => {
@@ -288,7 +295,7 @@ describe("remote memory embeddings governance", () => {
       matchMode: "meaning",
     });
     applyMemoryEmbeddingsRuntime(input, () => storage);
-    expect(getEmbeddingRuntimeSource()?.allowsRemoteForWorkspace).toBeUndefined();
+    expect(getEmbeddingRuntimeSource()).toMatchObject({ provider: "llamacpp" });
   });
 
   it("reapplying keeps the boot environment and ward storage", async () => {
@@ -297,7 +304,55 @@ describe("remote memory embeddings governance", () => {
     expect(getEmbeddingRuntimeSource()).toBeUndefined();
     const status = reapplyMemoryEmbeddingsRuntime(withEmbeddings(REMOTE, ["api.example.com"]));
     expect(status).toMatchObject({ effectiveProvider: "remote", matchMode: "meaning" });
-    await expect(getEmbeddingRuntimeSource()?.allowsRemoteForWorkspace?.("private")).resolves.toBe(false);
+    await expect(getEmbeddingRemoteWorkspaceGuard()?.("private")).resolves.toBe(false);
+  });
+
+  it("env-var remote embeddings still keep a route_local workspace local", async () => {
+    const storage = wardStorage({ "citadel-private": [{ effect: "route_local", actionPattern: "model.chat.*" }] });
+    const input = {
+      config: withEmbeddings({ provider: "off" }),
+      env: {
+        GOATCITADEL_EMBEDDINGS_PROVIDER: "remote",
+        GOATCITADEL_EMBEDDINGS_URL: "https://env.example.com/v1/embeddings",
+        GOATCITADEL_EMBEDDINGS_DIMENSIONS: "8",
+      },
+    };
+    applyMemoryEmbeddingsRuntime(input, () => storage);
+    await expect(getEmbeddingRemoteWorkspaceGuard()?.("private")).resolves.toBe(false);
+    await expect(getEmbeddingRemoteWorkspaceGuard()?.("public")).resolves.toBe(true);
+    await expect(resolveWorkspaceEmbeddingMode("private", input, () => storage)).resolves.toEqual({
+      matchMode: "word_match_only",
+      reason: "route_local_ward",
+    });
+    await expect(resolveWorkspaceEmbeddingMode("public", input, () => storage)).resolves.toEqual({
+      matchMode: "meaning",
+    });
+  });
+
+  it("local embeddings refuse a non-loopback url", () => {
+    const lan = { provider: "local" as const, url: "http://192.168.0.199:8080/embedding", dimensions: 8 };
+    const copy =
+      "A local embeddings server must run on this computer. Use a remote embeddings service for another machine.";
+    expect(() => assertMemoryEmbeddingsSettingAllowed(lan, ["192.168.0.199"])).toThrow(copy);
+    expect(() => applyMemoryEmbeddingsSetting(lan, ["192.168.0.199"])).toThrow(copy);
+    // A hand-edited config never installs it either.
+    const { source, status } = resolveMemoryEmbeddingsRuntime({ config: withEmbeddings(lan), env: {} });
+    expect(source).toBeUndefined();
+    expect(status).toMatchObject({ matchMode: "word_match_only", reason: "local_url_not_loopback" });
+    expect(() => applyMemoryEmbeddingsRuntime({ config: withEmbeddings(lan), env: {} })).not.toThrow();
+    expect(getEmbeddingRuntimeSource()).toBeUndefined();
+  });
+
+  it("local loopback url still works", () => {
+    for (const url of ["http://localhost:8090/embedding", "http://[::1]:8090/embedding", "http://127.0.0.1:8090/e"]) {
+      const local = { provider: "local" as const, url, dimensions: 8 };
+      expect(() => assertMemoryEmbeddingsSettingAllowed(local, [])).not.toThrow();
+      expect(applyMemoryEmbeddingsSetting(local, [])).toEqual(local);
+      expect(resolveMemoryEmbeddingsRuntime({ config: withEmbeddings(local), env: {} }).source).toMatchObject({
+        provider: "llamacpp",
+        url,
+      });
+    }
   });
 
   it("never puts the remote key value in status or the settings shape", () => {

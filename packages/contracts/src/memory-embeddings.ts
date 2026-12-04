@@ -14,7 +14,7 @@ export const DEFAULT_MEMORY_EMBEDDING_MODEL_ID = "nomic-embed-text-v1.5-q8_0";
 
 export interface MemoryEmbeddingsConfig {
   provider: MemoryEmbeddingsProvider;
-  /** remote: OpenAI-compatible /v1/embeddings; local: an external llama-server /embedding (managed when absent). */
+  /** remote: OpenAI-compatible /v1/embeddings; local: a llama-server /embedding on this computer (loopback only; managed when absent). */
   url?: string;
   /** local: catalog id; remote: provider model name. */
   model?: string;
@@ -46,6 +46,7 @@ export type MemoryEmbeddingsFallbackReason =
   | "off"
   | "remote_not_opted_in"
   | "remote_not_allowlisted"
+  | "local_url_not_loopback"
   | "route_local_ward"
   | "model_missing"
   | "server_unavailable"
@@ -101,6 +102,32 @@ export function memoryEmbeddingsAllowlistRequired(host: string): string {
   return `Add ${host} to the outbound allowlist before using remote memory embeddings.`;
 }
 
+/** Refusal sentence when a local embeddings URL names another machine. */
+export const MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY =
+  "A local embeddings server must run on this computer. Use a remote embeddings service for another machine.";
+
+/**
+ * Whether an embeddings URL names this computer: `localhost`, 127.0.0.0/8 or
+ * `::1`. The hostname is compared as written (after URL normalization); no DNS
+ * lookup happens. Another machine goes through `remote`, which needs the
+ * opt-in, an allowlist entry and the ward check.
+ */
+export function isLoopbackEmbeddingsUrl(value: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(value).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (hostname === "localhost" || hostname === "[::1]") return true;
+  const octets = hostname.split(".");
+  return (
+    octets.length === 4 &&
+    octets[0] === "127" &&
+    octets.every((octet) => /^\d{1,3}$/u.test(octet) && Number(octet) <= 255)
+  );
+}
+
 /**
  * Operator-only Settings Change Plan operation for memory search embeddings.
  * The `change.request` model tool and Chat readiness never carry it.
@@ -136,6 +163,7 @@ export function isMemoryEmbeddingsConfig(value: unknown): value is MemoryEmbeddi
     !(typeof value.apiKeyEnv === "string" && MEMORY_EMBEDDINGS_API_KEY_ENV.test(value.apiKeyEnv))
   )
     return false;
+  if (value.provider === "local" && value.url !== undefined && !isLoopbackEmbeddingsUrl(value.url)) return false;
   if (value.provider === "remote") {
     return value.remoteOptIn === true && value.url !== undefined && value.dimensions !== undefined;
   }

@@ -1,9 +1,11 @@
 import {
   DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
+  MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY,
   MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
   SemanticValidationError,
   ValidationError,
+  isLoopbackEmbeddingsUrl,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsAllowlistRequired,
   type MemoryEmbeddingsConfig,
@@ -16,6 +18,7 @@ import {
   assertNotPrivateOrReservedHost,
   isHostAllowed,
   normalizeEmbeddingProviderId,
+  setEmbeddingRemoteWorkspaceGuard,
   setEmbeddingRuntimeSource,
   type EmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
@@ -115,7 +118,11 @@ export function applyMemoryEmbeddingsRuntime(
   const { config: _config, ...context } = input;
   appliedContext = { input: context, ...(wardStorage ? { wardStorage } : {}) };
   const { source, status } = resolveMemoryEmbeddingsRuntime(input);
-  setEmbeddingRuntimeSource(source && withWorkspaceGuard(source, wardStorage));
+  setEmbeddingRuntimeSource(source);
+  // Every remote embedding, settings or environment, consults the ward guard.
+  setEmbeddingRemoteWorkspaceGuard(
+    wardStorage ? (workspaceId) => workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage) : undefined,
+  );
   return status;
 }
 
@@ -126,13 +133,20 @@ export function reapplyMemoryEmbeddingsRuntime(config: MemoryEmbeddingsRuntimeCo
 }
 
 /**
- * Throws the operator-facing refusal for a remote setting that lacks the opt-in
- * or an outbound allowlist entry. Env-var remote never reaches this (D-3).
+ * Throws the operator-facing refusal for a local setting that names another
+ * machine, or a remote setting that lacks the opt-in or an outbound allowlist
+ * entry. Env-var remote never reaches this (D-3).
  */
 export function assertMemoryEmbeddingsSettingAllowed(
-  config: MemoryEmbeddingsConfig,
+  config: Pick<MemoryEmbeddingsConfig, "provider" | "url" | "remoteOptIn">,
   networkAllowlist: readonly string[],
 ): void {
+  if (config.provider === "local") {
+    if (typeof config.url === "string" && !isLoopbackEmbeddingsUrl(config.url)) {
+      throw new SemanticValidationError(MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY);
+    }
+    return;
+  }
   if (config.provider !== "remote") return;
   if (config.remoteOptIn !== true) throw new SemanticValidationError(MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED);
   if (!config.url || !isRemoteEmbeddingsUrlAllowlisted(config.url, networkAllowlist)) {
@@ -162,11 +176,12 @@ export async function resolveWorkspaceEmbeddingMode(
   input: MemoryEmbeddingsRuntimeInput,
   wardStorage?: MemoryEmbeddingsWardStorage,
 ): Promise<WorkspaceEmbeddingMode> {
-  const { source, status } = resolveMemoryEmbeddingsRuntime(input);
+  const { status } = resolveMemoryEmbeddingsRuntime(input);
   if (status.matchMode === "word_match_only") {
     return { matchMode: "word_match_only", ...(status.reason ? { reason: status.reason } : {}) };
   }
-  if (source?.provider !== "remote") return { matchMode: "meaning" };
+  // Settings or environment: the ward applies to every remote provider.
+  if (status.effectiveProvider !== "remote") return { matchMode: "meaning" };
   return (await workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage))
     ? { matchMode: "meaning" }
     : { matchMode: "word_match_only", reason: "route_local_ward" };
@@ -183,6 +198,10 @@ function resolveLocal(
 ): MemoryEmbeddingsRuntimeResolution {
   const server = localServer ? { server: { ...localServer.state } } : {};
   const url = config.url ?? managedServerUrl(localServer);
+  // A hand-edited config can name any host; local embeddings stay on this computer.
+  if (url && !isLoopbackEmbeddingsUrl(url)) {
+    return { status: { ...wordMatchOnly(config, "settings", "local_url_not_loopback"), ...server } };
+  }
   if (!url) {
     const reason: MemoryEmbeddingsFallbackReason =
       localServer?.state.state === "failed" ? "server_unavailable" : "model_missing";
@@ -321,17 +340,6 @@ function nonEmpty(value: string | undefined): string | undefined {
  */
 const REMOTE_EMBEDDING_WARD_ACTIONS = ["model.embedding.remote", "model.chat.memory-embeddings"] as const;
 
-function withWorkspaceGuard(
-  source: EmbeddingRuntimeSource,
-  wardStorage: MemoryEmbeddingsWardStorage | undefined,
-): EmbeddingRuntimeSource {
-  if (source.provider !== "remote") return source;
-  return {
-    ...source,
-    allowsRemoteForWorkspace: (workspaceId) => workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage),
-  };
-}
-
 /**
  * Same ward semantics and workspace → Citadel chain as every other ward
  * boundary. Any effect but allow (`route_local`, `deny`, an approval it
@@ -366,6 +374,9 @@ export function applyMemoryEmbeddingsSetting(
   value: unknown,
   networkAllowlist: readonly string[],
 ): MemoryEmbeddingsConfig {
+  if (isLocalEmbeddingsSettingOffMachine(value)) {
+    throw new SemanticValidationError(MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY);
+  }
   if (!isMemoryEmbeddingsConfig(value)) {
     throw new ValidationError({
       message:
@@ -375,6 +386,13 @@ export function applyMemoryEmbeddingsSetting(
   // Remote needs the opt-in and an allowlisted host, here at apply as well as at prepare.
   assertMemoryEmbeddingsSettingAllowed(value, networkAllowlist);
   return projectMemoryEmbeddingsSetting(value);
+}
+
+/** Names the specific refusal before the shape check would give a generic one. */
+function isLocalEmbeddingsSettingOffMachine(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { provider, url } = value as { provider?: unknown; url?: unknown };
+  return provider === "local" && typeof url === "string" && !isLoopbackEmbeddingsUrl(url);
 }
 
 /** Copies only the known fields; absent means "off" (word match only). */
