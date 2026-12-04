@@ -19,6 +19,15 @@ const HEADLESS = process.env.ERRAND_BROWSER_HEADED !== "1";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const ERRAND_TEST_NAVIGATION_TIMEOUT_MS = 15_000;
 const ERRAND_TEST_LAUNCH_TIMEOUT_MS = 20_000;
+/** Image probes resolve on their own within 5 s each; this bound only catches a page that stops answering. */
+const ERRAND_TEST_PROBE_TIMEOUT_MS = 10_000;
+const ERRAND_TEST_CLOSE_TIMEOUT_MS = 10_000;
+/**
+ * The managed-egress test's budget stays above the sum of its step bounds (3 launches, 6 navigations, 2 new tabs,
+ * 4 image probes and 3 closes: 250 s). A slow runner then gets the time each step allows, and a stall fails with that step's name
+ * rather than a bare test timeout.
+ */
+const ERRAND_EGRESS_TEST_TIMEOUT_MS = 270_000;
 
 /** Bound one step so a stall fails with the step's name instead of a bare test timeout. */
 async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise<T> {
@@ -164,182 +173,194 @@ describe("errand browser launcher", () => {
     }
   }, 60_000);
 
-  it("enforces Gateway egress for signed-in managed Chrome but not for an ordinary Chrome tab", async () => {
-    let privateRequests = 0;
-    let privateImages = 0;
-    let probe = 0;
-    const pixel = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
-    const fixture = http.createServer((request, response) => {
-      const url = new URL(request.url ?? "/", "http://127.0.0.1");
-      switch (url.pathname) {
-        case "/login":
-          response
-            .writeHead(303, {
-              "Set-Cookie": "disposable-errand-session=signed-in; HttpOnly; SameSite=Lax; Path=/",
-              Location: "/account",
-            })
-            .end();
-          break;
-        case "/account":
-        case "/continue":
-          if (!request.headers.cookie?.includes("disposable-errand-session=signed-in")) {
-            if (request.url === "/continue") {
-              response.writeHead(401).end();
+  it(
+    "enforces Gateway egress for signed-in managed Chrome but not for an ordinary Chrome tab",
+    async () => {
+      let privateRequests = 0;
+      let privateImages = 0;
+      let probe = 0;
+      const pixel = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+      const fixture = http.createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1");
+        switch (url.pathname) {
+          case "/login":
+            response
+              .writeHead(303, {
+                "Set-Cookie": "disposable-errand-session=signed-in; HttpOnly; SameSite=Lax; Path=/",
+                Location: "/account",
+              })
+              .end();
+            break;
+          case "/account":
+          case "/continue":
+            if (!request.headers.cookie?.includes("disposable-errand-session=signed-in")) {
+              if (request.url === "/continue") {
+                response.writeHead(401).end();
+              } else {
+                response.writeHead(200, { "Content-Type": "text/plain" }).end("Sign-in required");
+              }
+            } else if (request.url === "/continue") {
+              response.writeHead(303, { Location: `${privateOrigin}/private` }).end();
             } else {
-              response.writeHead(200, { "Content-Type": "text/plain" }).end("Sign-in required");
+              response.writeHead(200, { "Content-Type": "text/plain" }).end("Signed-in fixture");
             }
-          } else if (request.url === "/continue") {
-            response.writeHead(303, { Location: `${privateOrigin}/private` }).end();
-          } else {
-            response.writeHead(200, { "Content-Type": "text/plain" }).end("Signed-in fixture");
-          }
-          break;
-        case "/private":
-          privateRequests += 1;
-          response.writeHead(200, { "Content-Type": "text/plain" }).end("Private fixture");
-          break;
-        case "/redirect-image":
-          response.writeHead(302, { Location: `${privateOrigin}/private-image${url.search}` }).end();
-          break;
-        case "/private-image":
-          privateImages += 1;
-          response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
-          break;
-        case "/allowed-image":
-          response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
-          break;
-        default:
-          response.writeHead(404).end();
-      }
-    });
-    await new Promise<void>((resolve, reject) => {
-      fixture.once("error", reject);
-      fixture.listen(0, "127.0.0.1", resolve);
-    });
-    const port = (fixture.address() as AddressInfo).port;
-    const accountOrigin = `http://127.0.0.1:${port}`;
-    // Use distinct origin names at the same disposable HTTP server, without external DNS.
-    const privateOrigin = `http://localhost:${port}`;
-    const loadImages = (page: Page) =>
-      page.evaluate(
-        async (sources) =>
-          Promise.all(
-            sources.map(
-              (source) =>
-                new Promise<string>((resolve) => {
-                  const image = new Image();
-                  const timeout = setTimeout(() => resolve("timeout"), 5_000);
-                  const finish = (result: string) => {
-                    clearTimeout(timeout);
-                    resolve(result);
-                  };
-                  image.onload = () => finish("loaded");
-                  image.onerror = () => finish("blocked");
-                  image.src = source;
-                  document.body.append(image);
-                }),
-            ),
-          ),
-        [
-          `/allowed-image?probe=${++probe}`,
-          `${privateOrigin}/private-image?probe=${probe}-direct`,
-          `/redirect-image?probe=${probe}-redirected`,
-        ],
-      );
-    try {
-      const managedLaunch = launchErrandBrowser({
-        channel: "chrome",
-        profileDir: makeProfileDir(),
-        headless: HEADLESS,
-        networkAllowlist: ["127.0.0.1", "*"],
-      });
-      let guarded: ErrandBrowser;
-      try {
-        guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => managedLaunch);
-      } catch (error) {
-        // A launch that finishes after its bound must not leak a Chrome process.
-        void managedLaunch.then(
-          (late) => late.close().catch(() => undefined),
-          () => undefined,
-        );
-        throw error;
-      }
-      openBrowsers.push(guarded);
-      expect(hasGatewayErrandEgress(guarded)).toBe(true);
-      expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
-      const guardedPage = guarded.page();
-      expect((await gotoStep("managed login", guardedPage, `${accountOrigin}/login`))?.status()).toBe(200);
-      expect(await guardedPage.textContent("body")).toBe("Signed-in fixture");
-      expect(await loadImages(guardedPage)).toEqual(["loaded", "blocked", "blocked"]);
-      expect(privateImages).toBe(0);
-      await expect(
-        step("managed blocked continue", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
-          guardedPage.goto(`${accountOrigin}/continue`, { timeout: 8_000 }),
-        ),
-      ).rejects.toThrow();
-      expect(privateRequests).toBe(0);
-
-      const ordinaryLaunch = chromium.launchPersistentContext(makeProfileDir(), {
-        channel: "chrome",
-        headless: HEADLESS,
-        timeout: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
-      });
-      let ordinary: Awaited<typeof ordinaryLaunch>;
-      try {
-        ordinary = await step("launch ordinary Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => ordinaryLaunch);
-      } catch (error) {
-        // A launch that finishes after its bound must not leak a Chrome process.
-        void ordinaryLaunch.then(
-          (late) => late.close().catch(() => undefined),
-          () => undefined,
-        );
-        throw error;
-      }
-      try {
-        const tab = ordinary.pages()[0] ?? (await ordinary.newPage());
-        expect((await gotoStep("ordinary login", tab, `${accountOrigin}/login`))?.status()).toBe(200);
-        expect(await tab.textContent("body")).toBe("Signed-in fixture");
-        expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
-        expect(privateImages).toBe(2);
-
-        // Chrome can provision a new network context in the same browser. Confirm that administering that context
-        // leaves the already-signed-in tab's session and traffic alone.
-        const proxy = await startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
-        try {
-          const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
-            ordinary.browser()!.newContext({
-              proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
-              serviceWorkers: "block",
-            }),
-          );
-          try {
-            const protectedTab = await protectedContext.newPage();
-            expect((await gotoStep("protected account", protectedTab, `${accountOrigin}/account`))?.status()).toBe(200);
-            expect(await protectedTab.textContent("body")).toBe("Sign-in required");
-            expect((await gotoStep("protected login", protectedTab, `${accountOrigin}/login`))?.status()).toBe(200);
-            expect(await protectedTab.textContent("body")).toBe("Signed-in fixture");
-            expect(await loadImages(protectedTab)).toEqual(["loaded", "blocked", "blocked"]);
-            expect(privateImages).toBe(2);
-
-            expect(await tab.textContent("body")).toBe("Signed-in fixture");
-            expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
-            expect(privateImages).toBe(4);
-          } finally {
-            await protectedContext.close();
-          }
-        } finally {
-          await proxy.close();
+            break;
+          case "/private":
+            privateRequests += 1;
+            response.writeHead(200, { "Content-Type": "text/plain" }).end("Private fixture");
+            break;
+          case "/redirect-image":
+            response.writeHead(302, { Location: `${privateOrigin}/private-image${url.search}` }).end();
+            break;
+          case "/private-image":
+            privateImages += 1;
+            response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
+            break;
+          case "/allowed-image":
+            response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" }).end(pixel);
+            break;
+          default:
+            response.writeHead(404).end();
         }
-        expect((await gotoStep("ordinary continue", tab, `${accountOrigin}/continue`))?.status()).toBe(200);
-        expect(tab.url()).toBe(`${privateOrigin}/private`);
-        expect(privateRequests).toBe(1);
+      });
+      await new Promise<void>((resolve, reject) => {
+        fixture.once("error", reject);
+        fixture.listen(0, "127.0.0.1", resolve);
+      });
+      const port = (fixture.address() as AddressInfo).port;
+      const accountOrigin = `http://127.0.0.1:${port}`;
+      // Use distinct origin names at the same disposable HTTP server, without external DNS.
+      const privateOrigin = `http://localhost:${port}`;
+      const loadImages = (page: Page) =>
+        step("image probes", ERRAND_TEST_PROBE_TIMEOUT_MS, () =>
+          page.evaluate(
+            async (sources) =>
+              Promise.all(
+                sources.map(
+                  (source) =>
+                    new Promise<string>((resolve) => {
+                      const image = new Image();
+                      const timeout = setTimeout(() => resolve("timeout"), 5_000);
+                      const finish = (result: string) => {
+                        clearTimeout(timeout);
+                        resolve(result);
+                      };
+                      image.onload = () => finish("loaded");
+                      image.onerror = () => finish("blocked");
+                      image.src = source;
+                      document.body.append(image);
+                    }),
+                ),
+              ),
+            [
+              `/allowed-image?probe=${++probe}`,
+              `${privateOrigin}/private-image?probe=${probe}-direct`,
+              `/redirect-image?probe=${probe}-redirected`,
+            ],
+          ),
+        );
+      try {
+        const managedLaunch = launchErrandBrowser({
+          channel: "chrome",
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1", "*"],
+        });
+        let guarded: ErrandBrowser;
+        try {
+          guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => managedLaunch);
+        } catch (error) {
+          // A launch that finishes after its bound must not leak a Chrome process.
+          void managedLaunch.then(
+            (late) => late.close().catch(() => undefined),
+            () => undefined,
+          );
+          throw error;
+        }
+        openBrowsers.push(guarded);
+        expect(hasGatewayErrandEgress(guarded)).toBe(true);
+        expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
+        const guardedPage = guarded.page();
+        expect((await gotoStep("managed login", guardedPage, `${accountOrigin}/login`))?.status()).toBe(200);
+        expect(await guardedPage.textContent("body")).toBe("Signed-in fixture");
+        expect(await loadImages(guardedPage)).toEqual(["loaded", "blocked", "blocked"]);
+        expect(privateImages).toBe(0);
+        await expect(
+          step("managed blocked continue", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
+            guardedPage.goto(`${accountOrigin}/continue`, { timeout: 8_000 }),
+          ),
+        ).rejects.toThrow();
+        expect(privateRequests).toBe(0);
+
+        const ordinaryLaunch = chromium.launchPersistentContext(makeProfileDir(), {
+          channel: "chrome",
+          headless: HEADLESS,
+          timeout: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+        });
+        let ordinary: Awaited<typeof ordinaryLaunch>;
+        try {
+          ordinary = await step("launch ordinary Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => ordinaryLaunch);
+        } catch (error) {
+          // A launch that finishes after its bound must not leak a Chrome process.
+          void ordinaryLaunch.then(
+            (late) => late.close().catch(() => undefined),
+            () => undefined,
+          );
+          throw error;
+        }
+        try {
+          const tab =
+            ordinary.pages()[0] ??
+            (await step("open ordinary tab", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () => ordinary.newPage()));
+          expect((await gotoStep("ordinary login", tab, `${accountOrigin}/login`))?.status()).toBe(200);
+          expect(await tab.textContent("body")).toBe("Signed-in fixture");
+          expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
+          expect(privateImages).toBe(2);
+
+          // Chrome can provision a new network context in the same browser. Confirm that administering that context
+          // leaves the already-signed-in tab's session and traffic alone.
+          const proxy = await startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
+          try {
+            const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
+              ordinary.browser()!.newContext({
+                proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
+                serviceWorkers: "block",
+              }),
+            );
+            try {
+              const protectedTab = await step("open protected tab", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
+                protectedContext.newPage(),
+              );
+              expect((await gotoStep("protected account", protectedTab, `${accountOrigin}/account`))?.status()).toBe(
+                200,
+              );
+              expect(await protectedTab.textContent("body")).toBe("Sign-in required");
+              expect((await gotoStep("protected login", protectedTab, `${accountOrigin}/login`))?.status()).toBe(200);
+              expect(await protectedTab.textContent("body")).toBe("Signed-in fixture");
+              expect(await loadImages(protectedTab)).toEqual(["loaded", "blocked", "blocked"]);
+              expect(privateImages).toBe(2);
+
+              expect(await tab.textContent("body")).toBe("Signed-in fixture");
+              expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
+              expect(privateImages).toBe(4);
+            } finally {
+              await step("close protected context", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => protectedContext.close());
+            }
+          } finally {
+            await step("close egress proxy", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => proxy.close());
+          }
+          expect((await gotoStep("ordinary continue", tab, `${accountOrigin}/continue`))?.status()).toBe(200);
+          expect(tab.url()).toBe(`${privateOrigin}/private`);
+          expect(privateRequests).toBe(1);
+        } finally {
+          await step("close ordinary Chrome", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => ordinary.close());
+        }
       } finally {
-        await ordinary.close();
+        await new Promise<void>((resolve) => fixture.close(() => resolve()));
       }
-    } finally {
-      await new Promise<void>((resolve) => fixture.close(() => resolve()));
-    }
-  }, 90_000);
+    },
+    ERRAND_EGRESS_TEST_TIMEOUT_MS,
+  );
 
   it("reclaims a stale lock whose pid is alive but was not refreshed", async () => {
     const profileDir = makeProfileDir();
