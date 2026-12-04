@@ -194,7 +194,7 @@ test("installer promotion keeps a same-volume backup until final validation and 
   assert.match(iss, /#define MyInstallBackupDir "\.goatcitadel-install-backup"/);
   assert.match(
     iss,
-    /procedure PromoteStagedGoatCitadelPayload[\s\S]*?BackupExistingGoatCitadelPayload\(\);[\s\S]*?RenameFile\(AddBackslash\(StageRoot\) \+ 'app', AppPayloadPath\)[\s\S]*?RenameFile\(AddBackslash\(StageRoot\) \+ 'bin', BinPayloadPath\)[\s\S]*?ValidateGoatCitadelPayload\(ExpandConstant\('\{app\}'\), True\)/,
+    /procedure PromoteStagedGoatCitadelPayload[\s\S]*?BackupExistingGoatCitadelPayload\(\);[\s\S]*?PromoteValidatedDirectory\(AddBackslash\(StageRoot\) \+ 'app', AppPayloadPath\)[\s\S]*?PromoteValidatedDirectory\(AddBackslash\(StageRoot\) \+ 'bin', BinPayloadPath\)[\s\S]*?ValidateGoatCitadelPayload\(ExpandConstant\('\{app\}'\), True\)/,
   );
   assert.match(
     iss,

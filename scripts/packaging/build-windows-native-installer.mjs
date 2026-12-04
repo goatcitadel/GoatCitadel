@@ -991,6 +991,25 @@ begin
   end;
 end;
 
+function PromoteValidatedDirectory(SourcePath, DestinationPath: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := False;
+  for Attempt := 1 to 6 do
+  begin
+    if DirExists(DestinationPath) or FileExists(DestinationPath) then
+      Exit;
+    if RenameFile(SourcePath, DestinationPath) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if Attempt < 6 then
+      Sleep(500);
+  end;
+end;
+
 procedure PromoteStagedGoatCitadelPayload();
 var
   FailureMessage: String;
@@ -1024,12 +1043,12 @@ begin
       RaiseException('The GoatCitadel installer backup directory unexpectedly already exists.');
     end;
     BackupExistingGoatCitadelPayload();
-    if not RenameFile(AddBackslash(StageRoot) + 'app', AppPayloadPath) then
+    if not PromoteValidatedDirectory(AddBackslash(StageRoot) + 'app', AppPayloadPath) then
     begin
       RaiseException('Failed to promote the validated GoatCitadel app payload.');
     end;
     PromotedAppPayload := True;
-    if not RenameFile(AddBackslash(StageRoot) + 'bin', BinPayloadPath) then
+    if not PromoteValidatedDirectory(AddBackslash(StageRoot) + 'bin', BinPayloadPath) then
     begin
       RaiseException('Failed to promote the validated GoatCitadel bin payload.');
     end;

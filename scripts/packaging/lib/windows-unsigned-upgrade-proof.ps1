@@ -163,12 +163,14 @@ function Test-UnsignedUpgradeBackupBeforeLaunch {
     throw "Setup did not record a verified backup for this build before its first launch."
   }
   $archive = Join-Path $BackupRoot ($entry[0].name + ".backup")
-  $output = & $Node $Launcher admin backup verify --file $archive
+  $verifyArgs = @('admin', 'backup', 'verify', '--file', $archive)
+  if ($StorageBackend -ceq 'bundled-postgres') { $verifyArgs += '--upgrade-profile' }
+  $output = & $Node $Launcher @verifyArgs
   if ($LASTEXITCODE -ne 0) { throw "The candidate's offline backup verification command failed." }
   $verification = $output | Out-String | ConvertFrom-Json
   if ($verification.verified -ne $true -or $verification.contractVerified -ne $true -or
       $verification.backupId -cne $entry[0].name) {
-    throw "The recorded pre-upgrade archive did not verify."
+    throw "The recorded pre-upgrade archive did not verify. Issues: $($verification.issues.code -join ', ')."
   }
   $member = if ($StorageBackend -ceq "sqlite") { "data/index.db" } else { "database/postgres.dump" }
   $database = Join-Path $archive ("payload/" + $member)

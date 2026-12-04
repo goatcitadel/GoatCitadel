@@ -113,9 +113,10 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
     if (!filePath) {
       throw new Error("Missing required --file <path>");
     }
-    const verified = await verifyBackupOffline({
-      filePath,
-    });
+    const upgradeConfig = args.includes("--upgrade-profile")
+      ? await (await import("./config.js")).loadGatewayConfig(rootDir, { readOnly: true })
+      : undefined;
+    const verified = await verifyBackupOffline({ filePath, upgradeConfig });
     process.stdout.write(`${JSON.stringify(verified, null, 2)}\n`);
     return;
   }

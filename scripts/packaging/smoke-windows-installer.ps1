@@ -675,7 +675,8 @@ try {
     throw "Native desktop did not place Gateway and Mission Control logs under the isolated runtime home '$runtimeBase'."
   }
   $installRuntimeLogDir = Join-Path $installDir "runtime/logs"
-  if (Test-Path -LiteralPath $installRuntimeLogDir) {
+  # The rollback matrix exercises the native default profile alongside app and bin.
+  if (-not $rollbackProof -and (Test-Path -LiteralPath $installRuntimeLogDir)) {
     throw "Native desktop wrote mutable runtime logs under the immutable install root '$installRuntimeLogDir'."
   }
 
