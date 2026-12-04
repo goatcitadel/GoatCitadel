@@ -444,6 +444,21 @@ export type BudgetConfigInput = z.input<typeof BudgetConfigSchema>;
 // Assistant (input -- partial, since withAssistantDefaults fills gaps)
 // ---------------------------------------------------------------------------
 
+/** Shape of `assistant.memory.embeddings`; remote rules live in `isMemoryEmbeddingsConfig`. */
+export const MemoryEmbeddingsConfigSchema = z
+  .object({
+    provider: z.enum(MEMORY_EMBEDDINGS_PROVIDERS),
+    url: z.string().url().optional(),
+    model: z.string().min(1).optional(),
+    dimensions: z.number().int().positive().optional(),
+    remoteOptIn: z.boolean().optional(),
+    apiKeyEnv: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
+      .optional(),
+  })
+  .strict();
+
 export const AssistantConfigInputSchema = z
   .object({
     environment: z.string().optional(),
@@ -532,20 +547,7 @@ export const AssistantConfigInputSchema = z
           })
           .passthrough()
           .optional(),
-        embeddings: z
-          .object({
-            provider: z.enum(MEMORY_EMBEDDINGS_PROVIDERS),
-            url: z.string().url().optional(),
-            model: z.string().min(1).optional(),
-            dimensions: z.number().int().positive().optional(),
-            remoteOptIn: z.boolean().optional(),
-            apiKeyEnv: z
-              .string()
-              .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
-              .optional(),
-          })
-          .strict()
-          .optional(),
+        embeddings: MemoryEmbeddingsConfigSchema.optional(),
       })
       .passthrough()
       .optional(),

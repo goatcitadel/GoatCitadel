@@ -1,16 +1,25 @@
 import {
   DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
+  MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
+  SemanticValidationError,
+  ValidationError,
+  isMemoryEmbeddingsConfig,
+  memoryEmbeddingsAllowlistRequired,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsFallbackReason,
   type MemoryEmbeddingsServerStatus,
   type MemoryEmbeddingsStatus,
+  type MemoryMatchMode,
 } from "@goatcitadel/contracts";
 import {
+  assertNotPrivateOrReservedHost,
+  isHostAllowed,
   normalizeEmbeddingProviderId,
   setEmbeddingRuntimeSource,
   type EmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
+import { resolveWardEffectForExternalAction, type CitadelWardGateStorage } from "./citadel-ward-gate.js";
 
 /**
  * Turns the operator's `assistant.memory.embeddings` setting into the single
@@ -21,6 +30,8 @@ import {
 
 export interface MemoryEmbeddingsRuntimeConfig {
   assistant: { memory: { embeddings?: MemoryEmbeddingsConfig } };
+  /** Settings-sourced remote embeddings need their host here. Absent means an empty allowlist. */
+  toolPolicy?: { sandbox: { networkAllowlist: readonly string[] } };
 }
 
 export interface MemoryEmbeddingsLocalServer {
@@ -33,6 +44,17 @@ export interface MemoryEmbeddingsRuntimeInput {
   env: NodeJS.ProcessEnv;
   /** The managed embedding server (Task 4). Absent until it exists. */
   localServer?: MemoryEmbeddingsLocalServer;
+}
+
+/**
+ * Workspace → Citadel → Ward lookup for the `route_local` privacy guard. A
+ * getter lets boot install the source before storage exists.
+ */
+export type MemoryEmbeddingsWardStorage = () => CitadelWardGateStorage | undefined;
+
+export interface WorkspaceEmbeddingMode {
+  matchMode: MemoryMatchMode;
+  reason?: MemoryEmbeddingsFallbackReason;
 }
 
 export type MemoryEmbeddingsRuntimeStatus = Omit<MemoryEmbeddingsStatus, "reindex">;
@@ -72,7 +94,7 @@ export function resolveMemoryEmbeddingsRuntime(input: MemoryEmbeddingsRuntimeInp
     case "local":
       return resolveLocal(config, input.localServer);
     case "remote":
-      return resolveRemote(config, input.env);
+      return resolveRemote(config, input.env, input.config.toolPolicy?.sandbox.networkAllowlist ?? []);
     case "off":
       return { status: wordMatchOnly(config, "default", "off") };
     default:
@@ -80,11 +102,74 @@ export function resolveMemoryEmbeddingsRuntime(input: MemoryEmbeddingsRuntimeInp
   }
 }
 
+/** The boot environment and ward storage, reused when an approved settings change re-installs the source. */
+let appliedContext:
+  | { readonly input: Omit<MemoryEmbeddingsRuntimeInput, "config">; readonly wardStorage?: MemoryEmbeddingsWardStorage }
+  | undefined;
+
 /** Resolves the setting and installs it as the process-wide embedding source. */
-export function applyMemoryEmbeddingsRuntime(input: MemoryEmbeddingsRuntimeInput): MemoryEmbeddingsRuntimeStatus {
+export function applyMemoryEmbeddingsRuntime(
+  input: MemoryEmbeddingsRuntimeInput,
+  wardStorage?: MemoryEmbeddingsWardStorage,
+): MemoryEmbeddingsRuntimeStatus {
+  const { config: _config, ...context } = input;
+  appliedContext = { input: context, ...(wardStorage ? { wardStorage } : {}) };
   const { source, status } = resolveMemoryEmbeddingsRuntime(input);
-  setEmbeddingRuntimeSource(source);
+  setEmbeddingRuntimeSource(source && withWorkspaceGuard(source, wardStorage));
   return status;
+}
+
+/** Re-installs the source for a new config (an approved Settings change), keeping the boot environment and wards. */
+export function reapplyMemoryEmbeddingsRuntime(config: MemoryEmbeddingsRuntimeConfig): MemoryEmbeddingsRuntimeStatus {
+  const context = appliedContext ?? { input: { env: process.env } };
+  return applyMemoryEmbeddingsRuntime({ ...context.input, config }, context.wardStorage);
+}
+
+/**
+ * Throws the operator-facing refusal for a remote setting that lacks the opt-in
+ * or an outbound allowlist entry. Env-var remote never reaches this (D-3).
+ */
+export function assertMemoryEmbeddingsSettingAllowed(
+  config: MemoryEmbeddingsConfig,
+  networkAllowlist: readonly string[],
+): void {
+  if (config.provider !== "remote") return;
+  if (config.remoteOptIn !== true) throw new SemanticValidationError(MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED);
+  if (!config.url || !isRemoteEmbeddingsUrlAllowlisted(config.url, networkAllowlist)) {
+    throw new SemanticValidationError(memoryEmbeddingsAllowlistRequired(remoteHostLabel(config.url)));
+  }
+}
+
+/** Mirrors the policy engine: the host must be allowlisted and public, or an exact allowlisted LAN host. */
+export function isRemoteEmbeddingsUrlAllowlisted(url: string, networkAllowlist: readonly string[]): boolean {
+  if (!isHostAllowed(url, [...networkAllowlist])) return false;
+  try {
+    assertNotPrivateOrReservedHost(url, networkAllowlist);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a workspace's memory search uses meaning or word match. A workspace
+ * whose Citadel has a `route_local` (or `deny`) ward on model actions never
+ * sends memory text to a remote embeddings provider: its queries and writes
+ * use word match, and the reason is `route_local_ward`.
+ */
+export async function resolveWorkspaceEmbeddingMode(
+  workspaceId: string | undefined,
+  input: MemoryEmbeddingsRuntimeInput,
+  wardStorage?: MemoryEmbeddingsWardStorage,
+): Promise<WorkspaceEmbeddingMode> {
+  const { source, status } = resolveMemoryEmbeddingsRuntime(input);
+  if (status.matchMode === "word_match_only") {
+    return { matchMode: "word_match_only", ...(status.reason ? { reason: status.reason } : {}) };
+  }
+  if (source?.provider !== "remote") return { matchMode: "meaning" };
+  return (await workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage))
+    ? { matchMode: "meaning" }
+    : { matchMode: "word_match_only", reason: "route_local_ward" };
 }
 
 /** Status for `retrievalStatus` until the re-index job (Task 5) reports progress. */
@@ -131,12 +216,20 @@ function resolveLocal(
   };
 }
 
-function resolveRemote(config: MemoryEmbeddingsConfig, env: NodeJS.ProcessEnv): MemoryEmbeddingsRuntimeResolution {
+function resolveRemote(
+  config: MemoryEmbeddingsConfig,
+  env: NodeJS.ProcessEnv,
+  networkAllowlist: readonly string[],
+): MemoryEmbeddingsRuntimeResolution {
   if (config.remoteOptIn !== true) {
     return { status: wordMatchOnly(config, "settings", "remote_not_opted_in") };
   }
   if (!config.url || !isPositiveInteger(config.dimensions)) {
     return { status: wordMatchOnly(config, "settings", "provider_error") };
+  }
+  // A hand-edited config can name any host; only an allowlisted one may receive memory text.
+  if (!isRemoteEmbeddingsUrlAllowlisted(config.url, networkAllowlist)) {
+    return { status: wordMatchOnly(config, "settings", "remote_not_allowlisted") };
   }
   const modelId = config.model ?? REMOTE_DEFAULT_MODEL_ID;
   const apiKey = config.apiKeyEnv ? nonEmpty(env[config.apiKeyEnv]) : undefined;
@@ -147,6 +240,7 @@ function resolveRemote(config: MemoryEmbeddingsConfig, env: NodeJS.ProcessEnv): 
       modelId,
       dimensions: config.dimensions,
       ...(apiKey ? { apiKey } : {}),
+      egressAllowlist: [...networkAllowlist],
     },
     status: {
       configuredProvider: "remote",
@@ -219,4 +313,137 @@ function isPositiveInteger(value: number | undefined): value is number {
 function nonEmpty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Ward actions a remote embedding call is evaluated as. A `model.chat.*`,
+ * `model.*` or `*` ward covers it, as does one written for embeddings.
+ */
+const REMOTE_EMBEDDING_WARD_ACTIONS = ["model.embedding.remote", "model.chat.memory-embeddings"] as const;
+
+function withWorkspaceGuard(
+  source: EmbeddingRuntimeSource,
+  wardStorage: MemoryEmbeddingsWardStorage | undefined,
+): EmbeddingRuntimeSource {
+  if (source.provider !== "remote") return source;
+  return {
+    ...source,
+    allowsRemoteForWorkspace: (workspaceId) => workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage),
+  };
+}
+
+/**
+ * Same ward semantics and workspace → Citadel chain as every other ward
+ * boundary. Any effect but allow (`route_local`, `deny`, an approval it
+ * cannot ask for) keeps memory text on this computer.
+ */
+async function workspaceAllowsRemoteEmbeddings(
+  workspaceId: string | undefined,
+  wardStorage: MemoryEmbeddingsWardStorage | undefined,
+): Promise<boolean> {
+  const storage = wardStorage?.();
+  if (!storage) return true;
+  const results = await Promise.all(
+    REMOTE_EMBEDDING_WARD_ACTIONS.map((action) => resolveWardEffectForExternalAction({ storage, workspaceId, action })),
+  );
+  return results.every((result) => result.effect === undefined);
+}
+
+function remoteHostLabel(url: string | undefined): string {
+  try {
+    return url ? new URL(url).host : "the embeddings host";
+  } catch {
+    return "the embeddings host";
+  }
+}
+
+/**
+ * The settings owner's half of `assistant.memory.embeddings`: the checked
+ * copy it stores and the projection Settings reads. Only the NAME of the
+ * remote key's environment variable is ever stored or shown.
+ */
+export function applyMemoryEmbeddingsSetting(
+  value: unknown,
+  networkAllowlist: readonly string[],
+): MemoryEmbeddingsConfig {
+  if (!isMemoryEmbeddingsConfig(value)) {
+    throw new ValidationError({
+      message:
+        "memory.embeddings must name a provider (local, remote or off); remote needs a url, dimensions and the remote opt-in, and a key only by its environment variable name.",
+    });
+  }
+  // Remote needs the opt-in and an allowlisted host, here at apply as well as at prepare.
+  assertMemoryEmbeddingsSettingAllowed(value, networkAllowlist);
+  return projectMemoryEmbeddingsSetting(value);
+}
+
+/** Copies only the known fields; absent means "off" (word match only). */
+export function projectMemoryEmbeddingsSetting(value: MemoryEmbeddingsConfig | undefined): MemoryEmbeddingsConfig {
+  if (!value) return { provider: "off" };
+  return {
+    provider: value.provider,
+    ...(value.url ? { url: value.url } : {}),
+    ...(value.model ? { model: value.model } : {}),
+    ...(typeof value.dimensions === "number" ? { dimensions: value.dimensions } : {}),
+    ...(typeof value.remoteOptIn === "boolean" ? { remoteOptIn: value.remoteOptIn } : {}),
+    ...(value.apiKeyEnv ? { apiKeyEnv: value.apiKeyEnv } : {}),
+  };
+}
+
+/**
+ * Prepare-time gate for the `memory_embeddings_configuration` Change Plan:
+ * only the operator's Settings surface may change it, and remote needs the
+ * opt-in and an allowlisted host.
+ */
+export function assertMemoryEmbeddingsPlanOrigin(
+  context: { readonly origin: { readonly surface: string } },
+  config: MemoryEmbeddingsConfig,
+  networkAllowlist: readonly string[],
+): void {
+  if (context.origin.surface !== "settings") {
+    throw new SemanticValidationError("Memory search embeddings change only from Settings.");
+  }
+  assertMemoryEmbeddingsSettingAllowed(config, networkAllowlist);
+}
+
+export function matchesMemoryEmbeddingsChange(
+  observed: MemoryEmbeddingsConfig | undefined,
+  expected: MemoryEmbeddingsConfig,
+): boolean {
+  const left = projectMemoryEmbeddingsSetting(observed);
+  const right = projectMemoryEmbeddingsSetting(expected);
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<keyof MemoryEmbeddingsConfig>;
+  return [...keys].every((key) => left[key] === right[key]);
+}
+
+/** Plan copy. Remote is danger: memory text leaves this computer. The key is named, never shown. */
+export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig) {
+  switch (config.provider) {
+    case "remote": {
+      const host = remoteHostLabel(config.url);
+      return {
+        title: "Use remote memory embeddings",
+        summary: `Send memory text to ${host} to search memory by meaning.`,
+        completedSummary: `Memory search now embeds text with ${host}.`,
+        impact: `Memory and query text leave this computer for ${host}${config.apiKeyEnv ? `, using the key in ${config.apiKeyEnv}` : ""}. Workspaces with a route_local ward keep word match only.`,
+        risk: "danger" as const,
+      };
+    }
+    case "local":
+      return {
+        title: "Use local memory embeddings",
+        summary: `Search memory by meaning with ${config.model ?? "a local embedding model"} on this computer.`,
+        completedSummary: "Memory search uses local embeddings.",
+        impact: "Memory text stays on this computer. Until the local model runs, memory search uses word match only.",
+        risk: "caution" as const,
+      };
+    case "off":
+      return {
+        title: "Turn off memory embeddings",
+        summary: "Search memory by word match only.",
+        completedSummary: "Memory search uses word match only.",
+        impact: "No memory text is embedded; memory search matches words.",
+        risk: "caution" as const,
+      };
+  }
 }

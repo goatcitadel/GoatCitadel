@@ -84,6 +84,8 @@ export interface RuntimeSettings {
       distillerProviderId?: string;
       distillerModel?: string;
     };
+    /** Memory search embeddings as configured; a remote key is only ever named (`apiKeyEnv`), never held. */
+    embeddings: import("@goatcitadel/contracts").MemoryEmbeddingsConfig;
   };
   web: {
     firecrawl: {

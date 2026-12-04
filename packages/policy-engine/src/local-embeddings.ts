@@ -9,8 +9,8 @@ import {
   type ModelUsagePool,
   type ModelUsagePricingSource,
 } from "@goatcitadel/contracts";
-import { getEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
-import { readBoundedResponseJson } from "./sandbox/network-guard.js";
+import { getEmbeddingRuntimeSource, type EmbeddingRuntimeSource } from "./embedding-runtime-source.js";
+import { assertNotPrivateOrReservedHost, isHostAllowed, readBoundedResponseJson } from "./sandbox/network-guard.js";
 
 /**
  * Embedding providers supported behind the single `generateEmbedding` seam.
@@ -220,6 +220,9 @@ export async function generateEmbedding(
     // returned a stamped pseudo-fallback profile.
     return createPseudoEmbedding(text, now, realProfile);
   }
+  if (providerId === "remote" && !(await remoteAllowedForWorkspace(runtimeOptions))) {
+    return createPseudoEmbedding(text, now, pseudoFallbackProfile(request, providerId, "route_local_ward"));
+  }
   try {
     const generated = await generateRealEmbedding(providerId, text, now, realProfile, runtimeOptions);
     if (generated) {
@@ -416,6 +419,8 @@ interface RealProviderConfig {
   timeoutMs: number;
   queryPrefix?: string;
   documentPrefix?: string;
+  /** Settings-sourced remote only; env-var remote stays exempt (D-3). */
+  egressAllowlist?: readonly string[];
 }
 
 /**
@@ -434,6 +439,8 @@ interface EmbeddingInputs {
   timeoutMs: number;
   queryPrefix?: string;
   documentPrefix?: string;
+  egressAllowlist?: readonly string[];
+  allowsRemoteForWorkspace?: EmbeddingRuntimeSource["allowsRemoteForWorkspace"];
 }
 
 function hasEmbeddingEnvironment(): boolean {
@@ -474,6 +481,8 @@ function readEmbeddingInputs(): EmbeddingInputs {
     timeoutMs: settings.timeoutMs === undefined ? envTimeoutMs : resolveTimeoutMs(String(settings.timeoutMs)),
     ...(settings.queryPrefix ? { queryPrefix: settings.queryPrefix } : {}),
     ...(settings.documentPrefix ? { documentPrefix: settings.documentPrefix } : {}),
+    ...(settings.egressAllowlist ? { egressAllowlist: settings.egressAllowlist } : {}),
+    ...(settings.allowsRemoteForWorkspace ? { allowsRemoteForWorkspace: settings.allowsRemoteForWorkspace } : {}),
   };
 }
 
@@ -511,6 +520,7 @@ function resolveRealProviderConfig(providerId: EmbeddingProviderId): RealProvide
     timeoutMs: inputs.timeoutMs,
     ...(inputs.queryPrefix ? { queryPrefix: inputs.queryPrefix } : {}),
     ...(inputs.documentPrefix ? { documentPrefix: inputs.documentPrefix } : {}),
+    ...(inputs.egressAllowlist ? { egressAllowlist: inputs.egressAllowlist } : {}),
   };
 }
 
@@ -559,6 +569,9 @@ async function fetchEmbeddingJson(
   options: { body: Record<string, unknown> },
 ): Promise<EmbeddingJsonFetch> {
   throwIfCallerAborted(runtimeOptions?.signal);
+  if (providerId === "remote" && config.egressAllowlist && !isRemoteUrlAllowed(config.url, config.egressAllowlist)) {
+    throw new EmbeddingEgressRefusedError("remote_not_allowlisted");
+  }
   let reservation: EmbeddingUsageDispatchReservation | undefined;
   try {
     reservation = await runtimeOptions?.prepareModelUsageDispatch?.(
@@ -923,6 +936,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function describeError(error: unknown): string {
+  if (error instanceof EmbeddingEgressRefusedError) {
+    return error.message;
+  }
   if (error instanceof Error) {
     if (error.name === "AbortError") {
       return "embedding-provider-timeout";
@@ -964,4 +980,36 @@ function embeddingFallbackReason(profile: MemoryEmbeddingProfile): string | unde
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** A settings-sourced remote URL that the outbound allowlist refuses; nothing is sent. */
+class EmbeddingEgressRefusedError extends Error {
+  public constructor(reason: "remote_not_allowlisted") {
+    super(reason);
+    this.name = "EmbeddingEgressRefusedError";
+  }
+}
+
+function isRemoteUrlAllowed(url: string, allowlist: readonly string[]): boolean {
+  if (!isHostAllowed(url, [...allowlist])) return false;
+  try {
+    assertNotPrivateOrReservedHost(url, allowlist);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Settings-sourced remote embeddings ask the Gateway whether this workspace's
+ * text may leave the machine. Unknown or failing answers keep it local.
+ */
+async function remoteAllowedForWorkspace(runtimeOptions: EmbeddingRuntimeOptions | undefined): Promise<boolean> {
+  const inputs = readEmbeddingInputs();
+  if (inputs.origin !== "settings" || !inputs.allowsRemoteForWorkspace) return true;
+  try {
+    return (await inputs.allowsRemoteForWorkspace(runtimeOptions?.modelUsageAttribution?.workspaceId)) === true;
+  } catch {
+    return false;
+  }
 }

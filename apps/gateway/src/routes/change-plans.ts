@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  isMemoryEmbeddingsConfig,
   LlmProviderAuthModeSchema,
+  MEMORY_EMBEDDINGS_PROVIDERS,
   ServiceUnavailableError,
   WEB_SEARCH_NATIVE_ENGINES,
 } from "@goatcitadel/contracts";
@@ -110,6 +112,21 @@ const memoryConfigurationSchema = nonEmptyStrict({
   qmdDistillerProviderId: identifier.optional(),
   qmdDistillerModel: identifier.optional(),
 });
+/** Remote needs url, dimensions and the opt-in; a key travels only as its environment variable name. */
+const memoryEmbeddingsConfigurationSchema = z
+  .object({
+    provider: z.enum(MEMORY_EMBEDDINGS_PROVIDERS),
+    url: safeRuntimeUrl.optional(),
+    model: z.string().trim().min(1).max(256).optional(),
+    dimensions: z.number().int().positive().max(16_384).optional(),
+    remoteOptIn: z.boolean().optional(),
+    apiKeyEnv: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u)
+      .optional(),
+  })
+  .strict()
+  .refine(isMemoryEmbeddingsConfig);
 const firecrawlConfigurationSchema = nonEmptyStrict({
   enabled: z.boolean().optional(),
   baseUrl: safeRuntimeUrl.optional(),
@@ -236,6 +253,12 @@ const requestSchema = z.discriminatedUnion("kind", [
           })
           .strict(),
         z.object({ operation: z.literal("memory_configuration"), config: memoryConfigurationSchema }).strict(),
+        z
+          .object({
+            operation: z.literal("memory_embeddings_configuration"),
+            config: memoryEmbeddingsConfigurationSchema,
+          })
+          .strict(),
         z
           .object({ operation: z.literal("web_firecrawl_configuration"), config: firecrawlConfigurationSchema })
           .strict(),

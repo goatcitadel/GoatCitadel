@@ -20,12 +20,27 @@ export interface EmbeddingRuntimeSource {
   queryPrefix?: string;
   /** Prepended to text embedded for storage (every other purpose). */
   documentPrefix?: string;
+  /**
+   * Outbound allowlist a settings-sourced remote URL must pass before any text
+   * is sent. Absent for local sources. Env-var remote never reads it (D-3).
+   */
+  egressAllowlist?: readonly string[];
+  /**
+   * Whether a workspace's text may reach this remote provider. A `route_local`
+   * Citadel Ward answers false. A rejection or throw keeps the text local.
+   */
+  allowsRemoteForWorkspace?: (workspaceId: string | undefined) => boolean | Promise<boolean>;
 }
 
 let installedSource: Readonly<EmbeddingRuntimeSource> | undefined;
 
 export function setEmbeddingRuntimeSource(source: EmbeddingRuntimeSource | undefined): void {
-  installedSource = source ? Object.freeze({ ...source }) : undefined;
+  installedSource = source
+    ? Object.freeze({
+        ...source,
+        ...(source.egressAllowlist ? { egressAllowlist: Object.freeze([...source.egressAllowlist]) } : {}),
+      })
+    : undefined;
 }
 
 export function getEmbeddingRuntimeSource(): Readonly<EmbeddingRuntimeSource> | undefined {

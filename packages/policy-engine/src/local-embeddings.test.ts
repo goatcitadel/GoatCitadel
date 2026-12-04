@@ -1045,3 +1045,98 @@ describe("local embeddings settings source", () => {
     expect(generated.profile.source).toBe("environment");
   });
 });
+
+describe("local embeddings remote egress from settings", () => {
+  const vector = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+  const remoteSource = {
+    provider: "remote" as const,
+    url: "https://embeddings.example.com/v1/embeddings",
+    modelId: "text-embedding-3-small",
+    dimensions: 8,
+    apiKey: "settings-secret-key",
+  };
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }
+
+  it("refuses a settings remote url outside the egress allowlist without any fetch", async () => {
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: ["other.example.com"] });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generated.method).toBe("pseudo-embedding");
+    expect(generated.profile.fallbackReason).toBe("remote_not_allowlisted");
+  });
+
+  it("refuses a private-address remote url even when its host is allowlisted", async () => {
+    setEmbeddingRuntimeSource({ ...remoteSource, url: "https://10.0.0.5/v1/embeddings", egressAllowlist: ["*"] });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generated.profile.fallbackReason).toBe("remote_not_allowlisted");
+  });
+
+  it("sends an allowlisted settings remote request", async () => {
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: ["embeddings.example.com"] });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(generated.method).toBe("remote-embedding");
+    expect(JSON.stringify(generated)).not.toContain("settings-secret-key");
+  });
+
+  it("route_local ward keeps a workspace's text off the remote provider", async () => {
+    const allowsRemoteForWorkspace = vi.fn(async (workspaceId: string | undefined) => workspaceId !== "private");
+    setEmbeddingRuntimeSource({
+      ...remoteSource,
+      egressAllowlist: ["embeddings.example.com"],
+      allowsRemoteForWorkspace,
+    });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const kept = await generateEmbedding("my dog", new Date(), undefined, {
+      purpose: "embedding_query",
+      modelUsageAttribution: { workspaceId: "private" },
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(kept.method).toBe("pseudo-embedding");
+    expect(kept.profile.fallbackReason).toBe("route_local_ward");
+    const sent = await generateEmbedding("my dog", new Date(), undefined, {
+      purpose: "embedding_query",
+      modelUsageAttribution: { workspaceId: "public" },
+    });
+    expect(sent.method).toBe("remote-embedding");
+    expect(allowsRemoteForWorkspace).toHaveBeenCalledWith("private");
+  });
+
+  it("fails closed when the workspace check throws", async () => {
+    setEmbeddingRuntimeSource({
+      ...remoteSource,
+      egressAllowlist: ["embeddings.example.com"],
+      allowsRemoteForWorkspace: async () => {
+        throw new Error("ward storage unavailable");
+      },
+    });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generated.profile.fallbackReason).toBe("route_local_ward");
+  });
+
+  it("env-var remote stays exempt from the settings allowlist (D-3)", async () => {
+    setEmbeddingRuntimeSource({ ...remoteSource, egressAllowlist: [] });
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "remote");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "https://env.example.com/v1/embeddings");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(generated.method).toBe("remote-embedding");
+  });
+});

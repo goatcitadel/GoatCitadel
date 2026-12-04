@@ -96,3 +96,22 @@ describe("settingsChangePlanRequest browser errand approval conversation", () =>
     ).toThrow("Pick one of your own private conversations.");
   });
 });
+
+describe("settingsChangePlanRequest memory search embeddings", () => {
+  it("maps embeddings alone to the operator-only embeddings operation", () => {
+    expect(settingsChangePlanRequest({ expectedRevision: 7, memory: { embeddings: { provider: "local" } } })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "memory_embeddings_configuration", config: { provider: "local" } },
+    });
+  });
+
+  it("never mixes embeddings with other memory fields, and keeps the memory group as before", () => {
+    expect(
+      settingsChangePlanRequest({ expectedRevision: 7, memory: { enabled: true, embeddings: { provider: "off" } } }),
+    ).toBeNull();
+    expect(settingsChangePlanRequest({ expectedRevision: 7, memory: { enabled: true } })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "memory_configuration", config: { enabled: true } },
+    });
+  });
+});

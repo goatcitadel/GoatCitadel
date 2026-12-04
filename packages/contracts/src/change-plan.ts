@@ -14,6 +14,7 @@ import {
   type BrowserErrandApprovalConversationRuntimeOperation,
 } from "./browser-errand-approval-conversation.js";
 import { isWebSearchRuntimeOperation, type WebSearchRuntimeOperation } from "./web-search.js";
+import { isMemoryEmbeddingsRuntimeOperation, type MemoryEmbeddingsRuntimeOperation } from "./memory-embeddings.js";
 
 /**
  * Public Change Plan contract for the Gateway-owned Evolution Control Plane.
@@ -283,6 +284,7 @@ export type ChangePlanRuntimeConfigurationOperation =
       readonly replaceCredential?: boolean;
     }
   | { readonly operation: "memory_configuration"; readonly config: ChangePlanMemoryConfiguration }
+  | MemoryEmbeddingsRuntimeOperation
   | { readonly operation: "web_firecrawl_configuration"; readonly config: ChangePlanFirecrawlConfiguration }
   | PublicWebAddressRuntimeOperation
   | BrowserErrandApprovalConversationRuntimeOperation
@@ -872,6 +874,8 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
       );
     case "memory_configuration":
       return hasOnlyKeys(value, ["operation", "config"]) && isMemoryConfiguration(value.config);
+    case "memory_embeddings_configuration":
+      return isMemoryEmbeddingsRuntimeOperation(value);
     case "web_firecrawl_configuration":
       return hasOnlyKeys(value, ["operation", "config"]) && isFirecrawlConfiguration(value.config);
     case "public_web_address_configuration":

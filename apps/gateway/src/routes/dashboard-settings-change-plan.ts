@@ -53,7 +53,10 @@ export interface SettingsChangePlanInput {
       readonly capabilities?: ProviderProfile["capabilities"];
     };
   };
-  readonly memory?: RuntimeChangeFor<"memory_configuration">["config"];
+  /** `embeddings` alone becomes the operator-only embeddings plan; it never rides with other memory fields. */
+  readonly memory?: RuntimeChangeFor<"memory_configuration">["config"] & {
+    readonly embeddings?: RuntimeChangeFor<"memory_embeddings_configuration">["config"];
+  };
   readonly web?: {
     readonly firecrawl?: RuntimeChangeFor<"web_firecrawl_configuration">["config"];
     readonly search?: RuntimeChangeFor<"web_search_configuration">["config"];
@@ -212,10 +215,21 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
       }
       return null;
     }
-    case "memory":
-      return input.memory && Object.keys(input.memory).length > 0
-        ? { kind: "runtime_configuration", change: { operation: "memory_configuration", config: input.memory } }
+    case "memory": {
+      if (!input.memory) return null;
+      const { embeddings, ...memory } = input.memory;
+      if (embeddings) {
+        return Object.keys(memory).length === 0
+          ? {
+              kind: "runtime_configuration",
+              change: { operation: "memory_embeddings_configuration", config: embeddings },
+            }
+          : null;
+      }
+      return Object.keys(memory).length > 0
+        ? { kind: "runtime_configuration", change: { operation: "memory_configuration", config: memory } }
         : null;
+    }
     case "web": {
       // One governed owner per save: Firecrawl and the native engine order are separate plans.
       const firecrawl = input.web?.firecrawl;

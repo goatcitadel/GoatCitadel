@@ -3,6 +3,7 @@ import { replaceMutableConfigValue } from "../../config-sync-lib.js";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { LlamaCppRuntimeService } from "../llama-cpp-runtime-service.js";
 import type { LlmService } from "../llm-service.js";
+import { reapplyMemoryEmbeddingsRuntime } from "../memory-embeddings-runtime.js";
 import type { NpuSidecarService } from "../npu-sidecar-service.js";
 import type { SettingsConfigCandidate } from "../settings-auth-service.js";
 import type { RuntimeSettings } from "./runtime-settings.js";
@@ -55,6 +56,7 @@ export async function applySettingsRuntimeCandidate(
   reason: "settings_update" | "rollback",
 ): Promise<{ rollback(): Promise<void> }> {
   const input = candidate.input;
+  const reinstallsMemoryEmbeddings = Boolean(input.memory?.embeddings || input.networkAllowlist);
   const compensations: Array<() => void | Promise<void>> = [];
   const previousConfig = structuredClone(deps.config);
   const previousFeatures = structuredClone(await deps.readFeatureFlags());
@@ -154,16 +156,18 @@ export async function applySettingsRuntimeCandidate(
     deps.llmService.updateNetworkAllowlist(candidate.config.toolPolicy.sandbox.networkAllowlist, { enforce: true });
   }
 
-  compensations.push(() => {
-    replaceMutableConfigValue(deps.config.assistant, previousConfig.assistant);
-    replaceMutableConfigValue(deps.config.toolPolicy, previousConfig.toolPolicy);
-    replaceMutableConfigValue(deps.config.budgets, previousConfig.budgets);
-    replaceMutableConfigValue(deps.config.llm, previousConfig.llm);
-  });
-  replaceMutableConfigValue(deps.config.assistant, candidate.config.assistant);
-  replaceMutableConfigValue(deps.config.toolPolicy, candidate.config.toolPolicy);
-  replaceMutableConfigValue(deps.config.budgets, candidate.config.budgets);
-  replaceMutableConfigValue(deps.config.llm, candidate.llm);
+  // One live config, replaced whole and restored whole. The process-wide embedding source follows the approved
+  // setting (and the allowlist it is checked against) at once, and follows a rollback the same way.
+  const liveConfig = deps.config;
+  const replaceLiveConfig = (next: Pick<GatewayRuntimeConfig, "assistant" | "toolPolicy" | "budgets" | "llm">) => {
+    replaceMutableConfigValue(liveConfig.assistant, next.assistant);
+    replaceMutableConfigValue(liveConfig.toolPolicy, next.toolPolicy);
+    replaceMutableConfigValue(liveConfig.budgets, next.budgets);
+    replaceMutableConfigValue(liveConfig.llm, next.llm);
+    if (reinstallsMemoryEmbeddings) reapplyMemoryEmbeddingsRuntime(liveConfig);
+  };
+  compensations.push(() => replaceLiveConfig(previousConfig));
+  replaceLiveConfig({ ...candidate.config, llm: candidate.llm });
 
   // Feature publication is last because it is durable and can wake parked
   // autonomous runs. No later owner step is allowed to fail after it.

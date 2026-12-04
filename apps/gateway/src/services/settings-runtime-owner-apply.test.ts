@@ -7,6 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_WEB_ADDRESS_NOT_HTTPS } from "@goatcitadel/contracts";
 import { readLocalEnvVar } from "../env-file.js";
 import { GatewayService } from "./gateway-service.js";
+import {
+  currentEmbeddingProfile,
+  getEmbeddingRuntimeSource,
+  setEmbeddingRuntimeSource,
+} from "@goatcitadel/policy-engine";
+import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { LlmService } from "./llm-service.js";
 import { buildSettingsCandidate, type SettingsConfigCandidate } from "./settings-auth-service.js";
 import { configurationFeatureFlags, type FeatureConfigSources } from "./gateway/feature-flags.js";
@@ -36,6 +42,60 @@ afterEach(async () => {
 });
 
 describe("Gateway settings owner transaction", () => {
+  it("an approved embeddings setting re-installs the embedding source and status without a restart", async () => {
+    const { runtime, generation, root } = await buildAutonomySettingsGatewayHarness();
+    vi.stubEnv("MY_EMBEDDINGS_KEY", "sk-test-never-persisted-4242");
+    setEmbeddingRuntimeSource(undefined);
+    try {
+      expect(currentEmbeddingProfile().provider).toBe("pseudo");
+      await runtime.updateSettings({
+        expectedRevision: 1,
+        memory: { embeddings: { provider: "local", url: "http://127.0.0.1:8090/embedding", dimensions: 8 } },
+      });
+      expect(getEmbeddingRuntimeSource()).toMatchObject({ provider: "llamacpp", dimensions: 8 });
+      expect(currentEmbeddingProfile()).toMatchObject({ provider: "llamacpp", source: "settings" });
+      expect(readMemoryEmbeddingsStatus({ config: runtime.config, env: {} })).toMatchObject({ matchMode: "meaning" });
+      expect((await runtime.getSettings()).memory.embeddings).toMatchObject({ provider: "local", dimensions: 8 });
+
+      const remote = {
+        provider: "remote",
+        url: "https://embeddings.example.com/v1/embeddings",
+        dimensions: 8,
+        remoteOptIn: true,
+        apiKeyEnv: "MY_EMBEDDINGS_KEY",
+      };
+      await expect(runtime.updateSettings({ expectedRevision: 2, memory: { embeddings: remote } })).rejects.toThrow(
+        /outbound allowlist/,
+      );
+      expect(getEmbeddingRuntimeSource()).toMatchObject({ provider: "llamacpp" });
+
+      const allowlist = [...runtime.config.toolPolicy.sandbox.networkAllowlist, "embeddings.example.com"];
+      await runtime.updateSettings({ expectedRevision: 2, networkAllowlist: allowlist });
+      await runtime.updateSettings({ expectedRevision: 3, memory: { embeddings: remote } });
+      expect(getEmbeddingRuntimeSource()).toMatchObject({ provider: "remote", apiKey: "sk-test-never-persisted-4242" });
+      expect(currentEmbeddingProfile()).toMatchObject({ provider: "remote", source: "settings" });
+
+      const persisted = await fsPromises.readFile(path.join(root, "config", "goatcitadel.json"), "utf8");
+      const visible = JSON.stringify({
+        persisted,
+        active: generation.getActivePayload(),
+        settings: await runtime.getSettings(),
+        status: readMemoryEmbeddingsStatus({ config: runtime.config, env: process.env }),
+      });
+      expect(JSON.parse(persisted).assistant.memory.embeddings).toEqual(remote);
+      expect(visible).toContain("MY_EMBEDDINGS_KEY");
+      expect(visible).not.toContain("sk-test-never-persisted-4242");
+
+      await runtime.updateSettings({ expectedRevision: 4, memory: { embeddings: { provider: "off" } } });
+      expect(getEmbeddingRuntimeSource()).toBeUndefined();
+      expect(readMemoryEmbeddingsStatus({ config: runtime.config, env: {} })).toMatchObject({
+        matchMode: "word_match_only",
+      });
+    } finally {
+      setEmbeddingRuntimeSource(undefined);
+    }
+  }, 30_000);
+
   // Three durable generation commits exercise private transport and CAS.
   // Windows file-sync contention under coverage can exceed the default 15s.
   it("persists exact transport privately, attests its command, and preserves it through unrelated settings", async () => {

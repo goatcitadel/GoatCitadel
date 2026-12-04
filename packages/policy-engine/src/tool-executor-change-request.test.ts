@@ -32,6 +32,23 @@ describe("tool executor - Change Plan request", () => {
       /allowlisted bounded/i,
     ],
     [{ intent: { kind: "runtime_configuration", key: "anything", value: true } }, /allowlisted bounded/i],
+    [
+      {
+        intent: {
+          kind: "runtime_configuration",
+          change: {
+            operation: "memory_embeddings_configuration",
+            config: {
+              provider: "remote",
+              url: "https://e.example/v1/embeddings",
+              dimensions: 8,
+              remoteOptIn: true,
+            },
+          },
+        },
+      },
+      /operator chooses them in Settings/i,
+    ],
   ] as const)("rejects unbounded or effect-bearing model arguments", async (args, message) => {
     const requestChangePlan: NonNullable<ToolExecutorRuntimeHooks["requestChangePlan"]> = vi.fn();
     await expect(

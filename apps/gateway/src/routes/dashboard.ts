@@ -13,6 +13,7 @@ import {
   LlmProviderCapabilitiesSchema,
   LlmProviderGoogleCloudConfigSchema,
   LlmProviderRequestConfigSchema,
+  MemoryEmbeddingsConfigSchema,
   SemanticValidationError,
   ServiceUnavailableError,
   WEB_SEARCH_NATIVE_ENGINES,
@@ -177,6 +178,7 @@ export const updateSettingsSchema = z.object({
       qmdCacheTtlSeconds: z.number().int().positive().optional(),
       qmdDistillerProviderId: z.string().optional(),
       qmdDistillerModel: z.string().optional(),
+      embeddings: MemoryEmbeddingsConfigSchema.optional(), // the plan guard and settings owner check remote rules
     })
     .optional(),
   web: z

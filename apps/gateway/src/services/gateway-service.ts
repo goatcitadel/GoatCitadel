@@ -1281,7 +1281,8 @@ export class GatewayService {
     this.config = applyDurableExecutionBaselineToConfig(inputConfig);
     const config = this.config;
     // Install the memory-search embedding source before any memory service can embed text.
-    applyMemoryEmbeddingsRuntime({ config, env: process.env });
+    // Storage is read lazily: the route_local ward guard resolves each workspace's Citadel at embed time.
+    applyMemoryEmbeddingsRuntime({ config, env: process.env }, () => this.storage);
     // Storage waits can occur during migrations, so both buffers must exist
     // before storage construction begins.
     this.devDiagnostics = new GatewayDevDiagnosticsService(

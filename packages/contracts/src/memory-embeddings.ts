@@ -92,3 +92,89 @@ export const IDLE_MEMORY_EMBEDDINGS_REINDEX: Readonly<MemoryEmbeddingsReindexPro
   stale: 0,
   total: 0,
 });
+
+/** Refusal sentence when a remote embeddings setting lacks the operator's opt-in. */
+export const MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED = "Remote memory embeddings need the remote opt-in.";
+
+/** Refusal sentence when the remote embeddings host is not in the outbound allowlist. */
+export function memoryEmbeddingsAllowlistRequired(host: string): string {
+  return `Add ${host} to the outbound allowlist before using remote memory embeddings.`;
+}
+
+/**
+ * Operator-only Settings Change Plan operation for memory search embeddings.
+ * The `change.request` model tool and Chat readiness never carry it.
+ */
+export interface MemoryEmbeddingsRuntimeOperation {
+  readonly operation: "memory_embeddings_configuration";
+  readonly config: MemoryEmbeddingsConfig;
+}
+
+const MEMORY_EMBEDDINGS_CONFIG_KEYS = ["provider", "url", "model", "dimensions", "remoteOptIn", "apiKeyEnv"] as const;
+const MEMORY_EMBEDDINGS_API_KEY_ENV = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+const MAX_MEMORY_EMBEDDINGS_DIMENSIONS = 16_384;
+
+/** Bounded shape check; an inline key, an unknown field or remote without the opt-in all fail. */
+export function isMemoryEmbeddingsConfig(value: unknown): value is MemoryEmbeddingsConfig {
+  if (!isPlainRecord(value) || !hasOnlyKnownKeys(value, MEMORY_EMBEDDINGS_CONFIG_KEYS)) return false;
+  if (!(MEMORY_EMBEDDINGS_PROVIDERS as readonly unknown[]).includes(value.provider)) return false;
+  if (value.url !== undefined && !isEmbeddingsUrl(value.url)) return false;
+  if (value.model !== undefined && !isBoundedPrintable(value.model, 256)) return false;
+  if (
+    value.dimensions !== undefined &&
+    !(
+      typeof value.dimensions === "number" &&
+      Number.isSafeInteger(value.dimensions) &&
+      value.dimensions > 0 &&
+      value.dimensions <= MAX_MEMORY_EMBEDDINGS_DIMENSIONS
+    )
+  )
+    return false;
+  if (value.remoteOptIn !== undefined && typeof value.remoteOptIn !== "boolean") return false;
+  if (
+    value.apiKeyEnv !== undefined &&
+    !(typeof value.apiKeyEnv === "string" && MEMORY_EMBEDDINGS_API_KEY_ENV.test(value.apiKeyEnv))
+  )
+    return false;
+  if (value.provider === "remote") {
+    return value.remoteOptIn === true && value.url !== undefined && value.dimensions !== undefined;
+  }
+  // The opt-in and the key name belong to remote embeddings only.
+  return value.remoteOptIn !== true && value.apiKeyEnv === undefined;
+}
+
+export function isMemoryEmbeddingsRuntimeOperation(value: unknown): value is MemoryEmbeddingsRuntimeOperation {
+  return (
+    isPlainRecord(value) &&
+    value.operation === "memory_embeddings_configuration" &&
+    hasOnlyKnownKeys(value, ["operation", "config"]) &&
+    isMemoryEmbeddingsConfig(value.config)
+  );
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKnownKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function isBoundedPrintable(value: unknown, maxLength: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= maxLength &&
+    [...value].every((character) => character.charCodeAt(0) >= 32)
+  );
+}
+
+function isEmbeddingsUrl(value: unknown): value is string {
+  if (!isBoundedPrintable(value, 2_048)) return false;
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}

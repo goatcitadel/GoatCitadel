@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryEmbeddingsConfig } from "@goatcitadel/contracts";
 import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
-import { applyMemoryEmbeddingsRuntime, resolveMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
+import {
+  applyMemoryEmbeddingsRuntime,
+  assertMemoryEmbeddingsSettingAllowed,
+  reapplyMemoryEmbeddingsRuntime,
+  resolveMemoryEmbeddingsRuntime,
+  resolveWorkspaceEmbeddingMode,
+} from "./memory-embeddings-runtime.js";
 
-function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined) {
-  return { assistant: { memory: { embeddings } } };
+function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkAllowlist?: string[]) {
+  return {
+    assistant: { memory: { embeddings } },
+    ...(networkAllowlist ? { toolPolicy: { sandbox: { networkAllowlist } } } : {}),
+  };
 }
 
 afterEach(() => {
@@ -120,17 +129,25 @@ describe("resolveMemoryEmbeddingsRuntime", () => {
 
   it("opted-in remote reads the key from the named env var and never stores the name's value in status", () => {
     const { source, status } = resolveMemoryEmbeddingsRuntime({
-      config: withEmbeddings({
-        provider: "remote",
-        url: "https://api.example.com/v1/embeddings",
-        model: "text-embedding-3-small",
-        dimensions: 8,
-        remoteOptIn: true,
-        apiKeyEnv: "MY_EMBEDDINGS_KEY",
-      }),
+      config: withEmbeddings(
+        {
+          provider: "remote",
+          url: "https://api.example.com/v1/embeddings",
+          model: "text-embedding-3-small",
+          dimensions: 8,
+          remoteOptIn: true,
+          apiKeyEnv: "MY_EMBEDDINGS_KEY",
+        },
+        ["api.example.com"],
+      ),
       env: { MY_EMBEDDINGS_KEY: "secret-token" },
     });
-    expect(source).toMatchObject({ provider: "remote", apiKey: "secret-token", modelId: "text-embedding-3-small" });
+    expect(source).toMatchObject({
+      provider: "remote",
+      apiKey: "secret-token",
+      modelId: "text-embedding-3-small",
+      egressAllowlist: ["api.example.com"],
+    });
     expect(status).toMatchObject({ effectiveProvider: "remote", matchMode: "meaning" });
     expect(JSON.stringify(status)).not.toContain("secret-token");
   });
@@ -183,5 +200,111 @@ describe("applyMemoryEmbeddingsRuntime", () => {
     const status = applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} });
     expect(getEmbeddingRuntimeSource()).toBeUndefined();
     expect(status.matchMode).toBe("word_match_only");
+  });
+});
+
+const REMOTE: MemoryEmbeddingsConfig = {
+  provider: "remote",
+  url: "https://api.example.com/v1/embeddings",
+  model: "text-embedding-3-small",
+  dimensions: 8,
+  remoteOptIn: true,
+  apiKeyEnv: "MY_EMBEDDINGS_KEY",
+};
+
+function wardStorage(wardsByCitadel: Record<string, { effect: string; actionPattern: string }[]>) {
+  const citadelByWorkspace: Record<string, string> = { private: "citadel-private", public: "citadel-public" };
+  return {
+    workspaces: { find: (workspaceId: string) => ({ citadelId: citadelByWorkspace[workspaceId] }) },
+    citadels: {
+      listWards: async (citadelId: string) =>
+        (wardsByCitadel[citadelId] ?? []).map((ward) => ({ name: "ward", ...ward })) as never,
+    },
+  };
+}
+
+describe("remote memory embeddings governance", () => {
+  it("remote outside the outbound allowlist falls back to word match", () => {
+    const { source, status } = resolveMemoryEmbeddingsRuntime({
+      config: withEmbeddings(REMOTE, ["other.example.com"]),
+      env: {},
+    });
+    expect(source).toBeUndefined();
+    expect(status).toMatchObject({ matchMode: "word_match_only", reason: "remote_not_allowlisted" });
+  });
+
+  it("refuses a remote setting without the opt-in or the allowlist entry", () => {
+    expect(() => assertMemoryEmbeddingsSettingAllowed({ ...REMOTE, remoteOptIn: false }, ["api.example.com"])).toThrow(
+      "Remote memory embeddings need the remote opt-in.",
+    );
+    expect(() => assertMemoryEmbeddingsSettingAllowed(REMOTE, [])).toThrow(
+      "Add api.example.com to the outbound allowlist before using remote memory embeddings.",
+    );
+    expect(() => assertMemoryEmbeddingsSettingAllowed(REMOTE, ["api.example.com"])).not.toThrow();
+    expect(() => assertMemoryEmbeddingsSettingAllowed({ provider: "local" }, [])).not.toThrow();
+  });
+
+  it("route_local ward keeps workspace embeddings local", async () => {
+    const storage = wardStorage({ "citadel-private": [{ effect: "route_local", actionPattern: "model.chat.*" }] });
+    const input = { config: withEmbeddings(REMOTE, ["api.example.com"]), env: {} };
+    await expect(resolveWorkspaceEmbeddingMode("private", input, () => storage)).resolves.toEqual({
+      matchMode: "word_match_only",
+      reason: "route_local_ward",
+    });
+    await expect(resolveWorkspaceEmbeddingMode("public", input, () => storage)).resolves.toEqual({
+      matchMode: "meaning",
+    });
+
+    applyMemoryEmbeddingsRuntime(input, () => storage);
+    const installed = getEmbeddingRuntimeSource();
+    await expect(installed?.allowsRemoteForWorkspace?.("private")).resolves.toBe(false);
+    await expect(installed?.allowsRemoteForWorkspace?.("public")).resolves.toBe(true);
+  });
+
+  it("a model-wide, embeddings or deny ward also keeps the workspace local", async () => {
+    for (const ward of [
+      { effect: "route_local", actionPattern: "model.embedding.*" },
+      { effect: "route_local", actionPattern: "*" },
+      { effect: "deny", actionPattern: "model.*" },
+    ]) {
+      const storage = wardStorage({ "citadel-private": [ward] });
+      await expect(
+        resolveWorkspaceEmbeddingMode(
+          "private",
+          { config: withEmbeddings(REMOTE, ["api.example.com"]), env: {} },
+          () => storage,
+        ),
+      ).resolves.toMatchObject({ matchMode: "word_match_only", reason: "route_local_ward" });
+    }
+  });
+
+  it("a local source needs no ward check", async () => {
+    const storage = wardStorage({ "citadel-private": [{ effect: "route_local", actionPattern: "model.chat.*" }] });
+    const input = {
+      config: withEmbeddings({ provider: "local", url: "http://127.0.0.1:8090/embedding", dimensions: 8 }),
+      env: {},
+    };
+    await expect(resolveWorkspaceEmbeddingMode("private", input, () => storage)).resolves.toEqual({
+      matchMode: "meaning",
+    });
+    applyMemoryEmbeddingsRuntime(input, () => storage);
+    expect(getEmbeddingRuntimeSource()?.allowsRemoteForWorkspace).toBeUndefined();
+  });
+
+  it("reapplying keeps the boot environment and ward storage", async () => {
+    const storage = wardStorage({ "citadel-private": [{ effect: "route_local", actionPattern: "model.chat.*" }] });
+    applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} }, () => storage);
+    expect(getEmbeddingRuntimeSource()).toBeUndefined();
+    const status = reapplyMemoryEmbeddingsRuntime(withEmbeddings(REMOTE, ["api.example.com"]));
+    expect(status).toMatchObject({ effectiveProvider: "remote", matchMode: "meaning" });
+    await expect(getEmbeddingRuntimeSource()?.allowsRemoteForWorkspace?.("private")).resolves.toBe(false);
+  });
+
+  it("never puts the remote key value in status or the settings shape", () => {
+    const env = { MY_EMBEDDINGS_KEY: "sk-never-stored-0123456789" };
+    const config = withEmbeddings(REMOTE, ["api.example.com"]);
+    const status = applyMemoryEmbeddingsRuntime({ config, env });
+    expect(getEmbeddingRuntimeSource()?.apiKey).toBe("sk-never-stored-0123456789");
+    expect(JSON.stringify({ status, config })).not.toContain("sk-never-stored-0123456789");
   });
 });

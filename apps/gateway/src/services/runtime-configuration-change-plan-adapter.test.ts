@@ -1020,3 +1020,88 @@ describe("RuntimeConfigurationChangePlanAdapter public web address", () => {
     expect(result).toMatchObject({ effectObserved: false, status: "manual_required" });
   });
 });
+
+describe("RuntimeConfigurationChangePlanAdapter - memory search embeddings", () => {
+  const remote = {
+    provider: "remote" as const,
+    url: "https://embeddings.example.com/v1/embeddings",
+    model: "text-embedding-3-small",
+    dimensions: 1536,
+    remoteOptIn: true,
+    apiKeyEnv: "MY_EMBEDDINGS_KEY",
+  };
+  const request = (config: Record<string, unknown>) =>
+    ({
+      kind: "runtime_configuration",
+      change: { operation: "memory_embeddings_configuration", config },
+    }) as any;
+
+  function embeddingsAdapter(networkAllowlist: string[], embeddings: Record<string, unknown> = { provider: "off" }) {
+    const current = settings({ networkAllowlist, memory: { embeddings } });
+    const updateSettings = vi.fn(async () => settings({ revision: 8 }));
+    const adapter = new RuntimeConfigurationChangePlanAdapter({
+      ...authCredentialDeps,
+      getSettings: vi.fn(async () => current),
+      updateSettings,
+    });
+    return { adapter, updateSettings, current };
+  }
+
+  it("remote embeddings plan is danger risk and refuses an unallowlisted host", async () => {
+    const allowed = embeddingsAdapter(["embeddings.example.com"]);
+    const prepared = await allowed.adapter.prepare(context, request(remote));
+    expect(prepared.risk).toBe("danger");
+    expect(prepared.target.resourceId).toBe("memory_embeddings_configuration");
+
+    const refused = embeddingsAdapter(["other.example.com"]);
+    await expect(refused.adapter.prepare(context, request(remote))).rejects.toMatchObject({
+      name: "SemanticValidationError",
+      message: expect.stringMatching(/outbound allowlist/),
+    });
+    await expect(refused.adapter.prepare(context, request(remote))).rejects.toThrow(
+      "Add embeddings.example.com to the outbound allowlist before using remote memory embeddings.",
+    );
+  });
+
+  it("refuses remote without the opt-in even if a guard is bypassed", async () => {
+    const { adapter } = embeddingsAdapter(["embeddings.example.com"]);
+    await expect(adapter.prepare(context, request({ ...remote, remoteOptIn: false }))).rejects.toThrow(
+      "Remote memory embeddings need the remote opt-in.",
+    );
+  });
+
+  it("accepts the plan only from the operator's Settings surface", async () => {
+    const { adapter } = embeddingsAdapter(["embeddings.example.com"]);
+    await expect(
+      adapter.prepare({ ...context, origin: { ...context.origin, surface: "chat" } }, request({ provider: "local" })),
+    ).rejects.toThrow(/only from Settings/);
+    await expect(adapter.prepare(context, request({ provider: "local" }))).resolves.toMatchObject({ risk: "caution" });
+  });
+
+  it("model change.request cannot select remote embeddings", async () => {
+    const { CHANGE_REQUEST_TOOL_NAME, createDefaultToolRegistry } = await import("@goatcitadel/policy-engine");
+    const entry = createDefaultToolRegistry().get(CHANGE_REQUEST_TOOL_NAME);
+    expect(entry).toBeDefined();
+    const schema = JSON.stringify(entry?.argSchema);
+    expect(schema).toContain("memory_configuration");
+    expect(schema).not.toContain("memory_embeddings_configuration");
+  });
+
+  it("applies the setting by its key name only and verifies it against the owner", async () => {
+    const { adapter, updateSettings } = embeddingsAdapter(["embeddings.example.com"]);
+    const plan = request(remote);
+    const prepared = await adapter.prepare(context, plan);
+    await adapter.apply(context, { request: plan, target: prepared.target } as ChangePlanRecord);
+    expect(updateSettings).toHaveBeenCalledWith({ expectedRevision: 7, memory: { embeddings: remote } });
+    expect(JSON.stringify({ plan, prepared })).not.toMatch(/sk-|apiKey"/u);
+
+    const applied = embeddingsAdapter(["embeddings.example.com"], remote);
+    await expect(
+      applied.adapter.verify(context, { request: plan, target: prepared.target } as ChangePlanRecord),
+    ).resolves.toMatchObject({ status: "completed" });
+    const other = embeddingsAdapter(["embeddings.example.com"], { provider: "off" });
+    await expect(
+      other.adapter.verify(context, { request: plan, target: prepared.target } as ChangePlanRecord),
+    ).resolves.toMatchObject({ status: "manual_required" });
+  });
+});
