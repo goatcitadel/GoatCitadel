@@ -14,6 +14,7 @@ import {
   EmbeddingUsageSettlementError,
   generateEmbedding,
   setEmbeddingRemoteWorkspaceGuard,
+  setEmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
 import { MemoryContextService } from "./memory-context-service.js";
 import { applyMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
@@ -1876,6 +1877,43 @@ describe("MemoryContextService", () => {
       name: "EmbeddingUsageSettlementError",
       cause: persistenceError,
     });
+  });
+
+  it("does not reuse a cached query embedding after the settings source moves to another endpoint", async () => {
+    embeddingMock.provider = "llamacpp";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ embedding: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    const service = new MemoryContextService(
+      createStorage() as never,
+      createLlmService() as never,
+      createConfig(await createWorkspaceRoot()) as never,
+      vi.fn(),
+    );
+    const input = {
+      scope: "chat" as const,
+      sessionId: "session-1",
+      prompt: "Recall Alpha gateway diagnostics and current release evidence.",
+    };
+    const source = { provider: "llamacpp" as const, modelId: "llamacpp-embedding", dimensions: 8 };
+    try {
+      setEmbeddingRuntimeSource({ ...source, url: "http://127.0.0.1:8090/embedding" });
+      await service.compose(input);
+      await service.compose(input);
+      expect(generateEmbedding).toHaveBeenCalledTimes(1);
+      setEmbeddingRuntimeSource({ ...source, url: "http://127.0.0.1:8091/embedding" });
+      await service.compose(input);
+      expect(generateEmbedding).toHaveBeenCalledTimes(2);
+    } finally {
+      setEmbeddingRuntimeSource(undefined);
+    }
   });
 
   describe("remote query embeddings bind the session's workspace for the route_local ward", () => {

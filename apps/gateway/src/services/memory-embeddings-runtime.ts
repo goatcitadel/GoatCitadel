@@ -18,6 +18,7 @@ import {
   assertNotPrivateOrReservedHost,
   isHostAllowed,
   normalizeEmbeddingProviderId,
+  parseEmbeddingDimensionsEnv,
   setEmbeddingRemoteWorkspaceGuard,
   setEmbeddingRuntimeSource,
   type EmbeddingRuntimeSource,
@@ -284,8 +285,9 @@ function resolveEnvironmentStatus(
     return wordMatchOnly(config, "environment", "unsupported_provider");
   }
   const url = nonEmpty(env.GOATCITADEL_EMBEDDINGS_URL);
-  const dimensions = Number(nonEmpty(env.GOATCITADEL_EMBEDDINGS_DIMENSIONS));
-  if (!url || !Number.isFinite(dimensions) || dimensions <= 0) {
+  // Parsed exactly as dispatch parses it, so status cannot claim meaning search that dispatch refuses.
+  const dimensions = parseEmbeddingDimensionsEnv(env.GOATCITADEL_EMBEDDINGS_DIMENSIONS);
+  if (!url || dimensions === undefined || dimensions <= 0) {
     return wordMatchOnly(config, "environment", "provider_error");
   }
   return {
@@ -441,15 +443,23 @@ export function matchesMemoryEmbeddingsChange(
   return [...keys].every((key) => left[key] === right[key]);
 }
 
-/** Plan copy. Remote is danger: memory text leaves this computer. The key is named, never shown. */
-export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig) {
+const ENVIRONMENT_OVERRIDE_NOTE =
+  " GOATCITADEL_EMBEDDINGS_* environment variables override this setting while they are set.";
+
+/**
+ * Plan copy. Remote is danger: memory text leaves this computer. The key is named, never shown.
+ * The completed summary names the saved setting; the effective mode and any environment override follow separately.
+ */
+export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig, env: NodeJS.ProcessEnv = process.env) {
+  const overridden = hasEmbeddingEnvironment(env);
+  const effective = (sentence: string) => (overridden ? ENVIRONMENT_OVERRIDE_NOTE : ` ${sentence}`);
   switch (config.provider) {
     case "remote": {
       const host = remoteHostLabel(config.url);
       return {
         title: "Use remote memory embeddings",
         summary: `Send memory text to ${host} to search memory by meaning.`,
-        completedSummary: `Memory search now embeds text with ${host}.`,
+        completedSummary: `Saved remote memory embeddings with ${host}.${overridden ? ENVIRONMENT_OVERRIDE_NOTE : ""}`,
         impact: `Memory and query text leave this computer for ${host}${config.apiKeyEnv ? `, using the key in ${config.apiKeyEnv}` : ""}. Workspaces with a route_local ward keep word match only.`,
         risk: "danger" as const,
       };
@@ -458,7 +468,7 @@ export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig) {
       return {
         title: "Use local memory embeddings",
         summary: `Search memory by meaning with ${config.model ?? "a local embedding model"} on this computer.`,
-        completedSummary: "Memory search uses local embeddings.",
+        completedSummary: `Saved local memory embeddings.${effective("Memory search uses word match until the local model runs, then meaning.")}`,
         impact: "Memory text stays on this computer. Until the local model runs, memory search uses word match only.",
         risk: "caution" as const,
       };
@@ -466,7 +476,7 @@ export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig) {
       return {
         title: "Turn off memory embeddings",
         summary: "Search memory by word match only.",
-        completedSummary: "Memory search uses word match only.",
+        completedSummary: `Saved memory embeddings off.${effective("Memory search uses word match.")}`,
         impact: "No memory text is embedded; memory search matches words.",
         risk: "caution" as const,
       };

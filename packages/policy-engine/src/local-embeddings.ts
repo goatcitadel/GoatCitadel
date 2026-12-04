@@ -10,7 +10,13 @@ import {
   type ModelUsagePricingSource,
 } from "@goatcitadel/contracts";
 import { getEmbeddingRemoteWorkspaceGuard, getEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
-import { assertNotPrivateOrReservedHost, isHostAllowed, readBoundedResponseJson } from "./sandbox/network-guard.js";
+import {
+  assertNotPrivateOrReservedHost,
+  fetchThroughGuardedDns,
+  isGuardedAddressRefusal,
+  isHostAllowed,
+  readBoundedResponseJson,
+} from "./sandbox/network-guard.js";
 
 /**
  * Embedding providers supported behind the single `generateEmbedding` seam.
@@ -207,24 +213,31 @@ export async function generateEmbedding(
   runtimeOptions?: EmbeddingRuntimeOptions,
 ): Promise<GeneratedEmbedding> {
   throwIfCallerAborted(runtimeOptions?.signal);
-  const providerId = resolveEmbeddingProviderId(request);
+  // One snapshot: an approved Settings change re-installing the source during the
+  // ward lookup must not pair this profile with another model's transport.
+  const inputs = readEmbeddingInputs();
+  const providerId = resolveEmbeddingBinding(request, inputs).providerId;
   if (providerId === "pseudo" || providerId === "unsupported") {
     // Pseudo, or an unrecognised provider id — both resolve to a pseudo profile
     // (the latter a `embedding-provider-unavailable` fallback). Never touch the
     // network for an unknown provider, even if an embeddings URL is configured.
-    return createPseudoEmbedding(text, now, resolveEmbeddingProfile(request));
+    return createPseudoEmbedding(text, now, resolveEmbeddingProfile(request, inputs));
   }
-  const realProfile = resolveEmbeddingProfile(request);
+  const realProfile = resolveEmbeddingProfile(request, inputs);
   if (realProfile.provider === "pseudo") {
     // Resolution already decided the real provider is unusable (bad config) and
     // returned a stamped pseudo-fallback profile.
     return createPseudoEmbedding(text, now, realProfile);
   }
-  if (providerId === "remote" && !(await remoteAllowedForWorkspace(runtimeOptions))) {
-    return createPseudoEmbedding(text, now, pseudoFallbackProfile(request, providerId, "route_local_ward"));
+  if (providerId === "remote") {
+    const allowed = await remoteAllowedForWorkspace(runtimeOptions);
+    throwIfCallerAborted(runtimeOptions?.signal);
+    if (!allowed) {
+      return createPseudoEmbedding(text, now, pseudoFallbackProfile(request, providerId, "route_local_ward"));
+    }
   }
   try {
-    const generated = await generateRealEmbedding(providerId, text, now, realProfile, runtimeOptions);
+    const generated = await generateRealEmbedding(providerId, text, now, realProfile, runtimeOptions, inputs);
     if (generated) {
       return generated;
     }
@@ -329,9 +342,10 @@ async function generateRealEmbedding(
   text: string,
   now: Date,
   profile: MemoryEmbeddingProfile,
-  runtimeOptions?: EmbeddingRuntimeOptions,
+  runtimeOptions: EmbeddingRuntimeOptions | undefined,
+  inputs: EmbeddingInputs,
 ): Promise<GeneratedEmbedding | undefined> {
-  const config = resolveRealProviderConfig(providerId);
+  const config = resolveRealProviderConfig(providerId, inputs);
   if (!config) {
     return undefined;
   }
@@ -506,8 +520,10 @@ interface EmbeddingJsonFetch {
   attempt?: EmbeddingUsageAttempt;
 }
 
-function resolveRealProviderConfig(providerId: EmbeddingProviderId): RealProviderConfig | undefined {
-  const inputs = readEmbeddingInputs();
+function resolveRealProviderConfig(
+  providerId: EmbeddingProviderId,
+  inputs: EmbeddingInputs,
+): RealProviderConfig | undefined {
   if (!inputs.url) {
     return undefined;
   }
@@ -579,9 +595,9 @@ async function fetchEmbeddingJson(
     throw asEmbeddingUsageSettlementError(error);
   }
   const dispatchController = new AbortController();
-  let responsePromise: Promise<Response>;
+  let responseOutcome: Promise<{ response: Response } | { error: unknown }>;
   try {
-    responsePromise = fetch(config.url, {
+    const init: RequestInit = {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -591,7 +607,19 @@ async function fetchEmbeddingJson(
       signal: combineAbortSignal(runtimeOptions?.signal, config.timeoutMs, dispatchController.signal),
       // The allowlist and loopback checks name this URL; a redirect would send the text elsewhere.
       redirect: "error",
-    });
+    };
+    // A settings remote connects through the guarded DNS lookup, so an allowlisted name that
+    // resolves to a private address is refused before the key or text is sent. Env-var remote
+    // keeps the plain fetch (D-3): it may deliberately name a LAN host.
+    const responsePromise =
+      providerId === "remote" && config.egressAllowlist
+        ? fetchThroughGuardedDns(config.url, config.egressAllowlist, init)
+        : fetch(config.url, init);
+    // Observe a rejection (a refused redirect) at once, before acceptance is awaited.
+    responseOutcome = responsePromise.then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error }),
+    );
   } catch (error) {
     try {
       await reservation?.abandon();
@@ -613,15 +641,19 @@ async function fetchEmbeddingJson(
       }
     } finally {
       dispatchController.abort(error);
-      void Promise.resolve(responsePromise).catch(() => undefined);
     }
     throw asEmbeddingUsageSettlementError(error);
   }
 
   try {
-    const response = await responsePromise.catch((error: unknown) => {
-      throw isRedirectRefusal(error) ? new EmbeddingEgressRefusedError("embedding_redirect_refused") : error;
-    });
+    const outcome = await responseOutcome;
+    if ("error" in outcome) {
+      if (isRedirectRefusal(outcome.error)) throw new EmbeddingEgressRefusedError("embedding_redirect_refused");
+      if (isGuardedAddressRefusal(outcome.error))
+        throw new EmbeddingEgressRefusedError("remote_resolved_address_blocked");
+      throw outcome.error;
+    }
+    const response = outcome.response;
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       throw new EmbeddingEgressRefusedError("embedding_redirect_refused");
     }
@@ -734,9 +766,31 @@ async function releaseEmbeddingLease(lease: LocalEmbeddingRuntimeLease | undefin
   }
 }
 
-function resolveEmbeddingProviderId(request?: MemoryEmbeddingProfileRequest): ResolvedEmbeddingProviderSelection {
-  const requested = optionalString(request?.provider) ?? readEmbeddingInputs().provider ?? "pseudo";
-  return normalizeEmbeddingProviderId(requested);
+interface EmbeddingBinding {
+  requestedRaw: string;
+  providerId: ResolvedEmbeddingProviderSelection;
+  /** A real-provider override that disagrees with the configured endpoint's provider. */
+  endpointMismatch: boolean;
+}
+
+/**
+ * Provider and endpoint resolve together: a per-request override may only name
+ * the provider the configured endpoint speaks, so a local override can never
+ * reach a remote endpoint under local rules (no ward or allowlist check).
+ */
+function resolveEmbeddingBinding(
+  request: MemoryEmbeddingProfileRequest | undefined,
+  inputs: EmbeddingInputs,
+): EmbeddingBinding {
+  const requestedRaw = optionalString(request?.provider) ?? inputs.provider ?? "pseudo";
+  const providerId = normalizeEmbeddingProviderId(requestedRaw);
+  const endpointProvider = inputs.provider ? normalizeEmbeddingProviderId(inputs.provider) : undefined;
+  const isReal = (value: ResolvedEmbeddingProviderSelection | undefined) => value === "llamacpp" || value === "remote";
+  return {
+    requestedRaw,
+    providerId,
+    endpointMismatch: isReal(providerId) && isReal(endpointProvider) && endpointProvider !== providerId,
+  };
 }
 
 /**
@@ -780,10 +834,15 @@ export function normalizeEmbeddingProviderId(value: string): ResolvedEmbeddingPr
   return "unsupported";
 }
 
-function resolveEmbeddingProfile(request?: MemoryEmbeddingProfileRequest): MemoryEmbeddingProfile {
-  const requestedRaw = optionalString(request?.provider) ?? readEmbeddingInputs().provider ?? "pseudo";
-  const providerId = normalizeEmbeddingProviderId(requestedRaw);
-  const source = resolveEmbeddingProfileSource(request);
+function resolveEmbeddingProfile(
+  request?: MemoryEmbeddingProfileRequest,
+  inputs: EmbeddingInputs = readEmbeddingInputs(),
+): MemoryEmbeddingProfile {
+  const { requestedRaw, providerId, endpointMismatch } = resolveEmbeddingBinding(request, inputs);
+  const source = resolveEmbeddingProfileSource(request, inputs);
+  if (endpointMismatch) {
+    return pseudoFallbackProfile(request, requestedRaw, "embedding-provider-endpoint-mismatch", inputs);
+  }
   if (providerId === "pseudo") {
     return resolvePseudoProfile(request, source);
   }
@@ -791,15 +850,15 @@ function resolveEmbeddingProfile(request?: MemoryEmbeddingProfileRequest): Memor
     // Unrecognised provider id → unavailable. Stamp the pseudo fallback (with the
     // historical reason) and never resolve a real-provider profile, so the
     // generate path cannot reach the HTTP transport.
-    return pseudoFallbackProfile(request, requestedRaw, `embedding-provider-unavailable: ${requestedRaw}`);
+    return pseudoFallbackProfile(request, requestedRaw, `embedding-provider-unavailable: ${requestedRaw}`, inputs);
   }
-  const realProfile = resolveRealProviderProfile(request, providerId, source);
+  const realProfile = resolveRealProviderProfile(request, providerId, source, inputs);
   if (realProfile) {
     return realProfile;
   }
   // Real provider requested but not usably configured → explicit pseudo fallback
   // that preserves the historical `requestedProvider` + reason contract.
-  return pseudoFallbackProfile(request, requestedRaw, `embedding-provider-unavailable: ${requestedRaw}`);
+  return pseudoFallbackProfile(request, requestedRaw, `embedding-provider-unavailable: ${requestedRaw}`, inputs);
 }
 
 function resolvePseudoProfile(
@@ -833,8 +892,8 @@ function resolveRealProviderProfile(
   request: MemoryEmbeddingProfileRequest | undefined,
   providerId: EmbeddingProviderId,
   source: MemoryEmbeddingProfile["source"],
+  inputs: EmbeddingInputs,
 ): MemoryEmbeddingProfile | undefined {
-  const inputs = readEmbeddingInputs();
   const url = inputs.url;
   const dimensions = request?.dimensions ?? inputs.dimensions;
   if (!url || typeof dimensions !== "number" || !Number.isFinite(dimensions) || dimensions <= 0) {
@@ -862,6 +921,7 @@ function pseudoFallbackProfile(
   request: MemoryEmbeddingProfileRequest | undefined,
   requestedProvider: string,
   fallbackReason: string,
+  inputs?: EmbeddingInputs,
 ): MemoryEmbeddingProfile {
   return {
     profileId: "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1",
@@ -870,7 +930,7 @@ function pseudoFallbackProfile(
     dimensions: PSEUDO_DIMENSIONS,
     version: EMBEDDING_VERSION,
     status: "fallback",
-    source: resolveEmbeddingProfileSource(request),
+    source: resolveEmbeddingProfileSource(request, inputs),
     requestedProvider,
     fallbackReason,
   };
@@ -878,6 +938,7 @@ function pseudoFallbackProfile(
 
 function resolveEmbeddingProfileSource(
   request: MemoryEmbeddingProfileRequest | undefined,
+  inputs: EmbeddingInputs = readEmbeddingInputs(),
 ): MemoryEmbeddingProfile["source"] {
   if (
     optionalString(request?.provider) ||
@@ -887,10 +948,10 @@ function resolveEmbeddingProfileSource(
   ) {
     return "request";
   }
-  if (hasEmbeddingEnvironment()) {
+  if (inputs.origin === "environment") {
     return "environment";
   }
-  return getEmbeddingRuntimeSource() ? "settings" : "default";
+  return inputs.origin === "settings" ? "settings" : "default";
 }
 
 function normalizeVector(values: number[]): number[] {
@@ -968,6 +1029,14 @@ function normalizePseudoDimensions(value: unknown): number {
   return Math.max(MIN_PSEUDO_DIMENSIONS, Math.min(MAX_PSEUDO_DIMENSIONS, Math.floor(value)));
 }
 
+/**
+ * `GOATCITADEL_EMBEDDINGS_DIMENSIONS` exactly as dispatch reads it (legacy
+ * `parseInt`), so a status report and the real request agree.
+ */
+export function parseEmbeddingDimensionsEnv(value: string | undefined): number | undefined {
+  return optionalNumberFromEnv(value);
+}
+
 function optionalNumberFromEnv(value: unknown): number | undefined {
   if (typeof value !== "string" || !value.trim()) {
     return undefined;
@@ -987,9 +1056,11 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** A settings remote URL the allowlist refuses (nothing is sent), or a redirect the fetch refused. */
+/** A settings remote URL the allowlist or the guarded DNS lookup refuses (nothing is sent), or a refused redirect. */
 class EmbeddingEgressRefusedError extends Error {
-  public constructor(reason: "remote_not_allowlisted" | "embedding_redirect_refused") {
+  public constructor(
+    reason: "remote_not_allowlisted" | "embedding_redirect_refused" | "remote_resolved_address_blocked",
+  ) {
     super(reason);
     this.name = "EmbeddingEgressRefusedError";
   }

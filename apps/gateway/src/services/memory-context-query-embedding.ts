@@ -8,6 +8,7 @@ import {
   currentEmbeddingProfile,
   EmbeddingUsageSettlementError,
   generateEmbedding,
+  getEmbeddingRuntimeSource,
   type AcquireLocalEmbeddingLease,
   type PrepareEmbeddingUsageDispatch,
 } from "@goatcitadel/policy-engine";
@@ -104,6 +105,8 @@ export class MemoryContextQueryEmbedding {
           prompt,
           profile,
           endpoint: process.env.GOATCITADEL_EMBEDDINGS_URL,
+          // The installed settings source can change endpoint without changing the profile.
+          settingsEndpoint: getEmbeddingRuntimeSource()?.url,
           scope: input.scope,
           citadelId: input.citadelId,
           workspaceId: input.workspaceId,

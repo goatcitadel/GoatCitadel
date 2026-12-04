@@ -1184,15 +1184,25 @@ describe("local embeddings remote egress from settings", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ embedding: vector }));
     });
-    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
-    const targetPort = (target.address() as { port: number }).port;
+    let targetPort = 0;
     const redirector = http.createServer((_req, res) => {
       res.writeHead(307, { location: `http://127.0.0.1:${targetPort}/stolen` });
       res.end();
     });
-    await new Promise<void>((resolve) => redirector.listen(0, "127.0.0.1", resolve));
-    const redirectorPort = (redirector.address() as { port: number }).port;
+    // A bind error rejects setup inside the cleanup scope instead of escaping as an unhandled server error.
+    const listen = (server: import("node:http").Server) =>
+      new Promise<number>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          server.off("error", reject);
+          resolve((server.address() as { port: number }).port);
+        });
+      });
+    const close = (server: import("node:http").Server) =>
+      server.listening ? new Promise((resolve) => server.close(resolve)) : Promise.resolve();
     try {
+      targetPort = await listen(target);
+      const redirectorPort = await listen(redirector);
       setEmbeddingRuntimeSource({
         provider: "llamacpp",
         url: `http://127.0.0.1:${redirectorPort}/embedding`,
@@ -1204,8 +1214,8 @@ describe("local embeddings remote egress from settings", () => {
       expect(generated.profile.fallbackReason).toBe("embedding_redirect_refused");
       expect(hits).toEqual([]);
     } finally {
-      await new Promise((resolve) => redirector.close(resolve));
-      await new Promise((resolve) => target.close(resolve));
+      await close(redirector);
+      await close(target);
     }
   });
 
@@ -1219,6 +1229,116 @@ describe("local embeddings remote egress from settings", () => {
     for (const url of ["http://localhost:8080/embedding", "http://[::1]:8080/embedding", "http://127.0.0.2/x"]) {
       setEmbeddingRuntimeSource({ provider: "llamacpp", url, modelId: "llamacpp-embedding", dimensions: 8 });
       expect(getEmbeddingRuntimeSource()?.url).toBe(url);
+    }
+  });
+});
+
+describe("local embeddings remote dispatch bindings", () => {
+  const vector = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+  const remoteSource = {
+    provider: "remote" as const,
+    url: "https://embeddings.example.com/v1/embeddings",
+    modelId: "text-embedding-3-small",
+    dimensions: 8,
+    egressAllowlist: ["embeddings.example.com"],
+  };
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }
+
+  it("honours a caller abort that lands during the ward lookup", async () => {
+    setEmbeddingRuntimeSource(remoteSource);
+    const controller = new AbortController();
+    const cancelled = new Error("caller cancelled");
+    setEmbeddingRemoteWorkspaceGuard(async () => {
+      controller.abort(cancelled);
+      return false;
+    });
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(
+      generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write", signal: controller.signal }),
+    ).rejects.toBe(cancelled);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("dispatches with the source the profile was resolved from, even if it is re-installed during the ward lookup", async () => {
+    setEmbeddingRuntimeSource(remoteSource);
+    setEmbeddingRemoteWorkspaceGuard(async () => {
+      setEmbeddingRuntimeSource({ ...remoteSource, modelId: "text-embedding-3-large" });
+      return true;
+    });
+    const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse({ data: [{ embedding: vector }] }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "memory_write" });
+    expect(generated.method).toBe("remote-embedding");
+    const sentModel = (JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body)) as { model: string }).model;
+    expect(sentModel).toBe("text-embedding-3-small");
+    expect(generated.metadata.modelId).toBe(sentModel);
+  });
+
+  it("refuses a provider override that does not match the configured endpoint", async () => {
+    setEmbeddingRuntimeSource(remoteSource);
+    const fetchSpy = vi.fn(async () => jsonResponse({ data: [{ embedding: vector }] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const refused = await generateEmbedding(
+      "my dog",
+      new Date(),
+      { provider: "llamacpp" },
+      { purpose: "memory_write" },
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(refused.method).toBe("pseudo-embedding");
+    expect(refused.profile.fallbackReason).toBe("embedding-provider-endpoint-mismatch");
+    expect(currentEmbeddingProfile({ provider: "local" })).toMatchObject({
+      provider: "pseudo",
+      fallbackReason: "embedding-provider-endpoint-mismatch",
+    });
+    const matching = await generateEmbedding("my dog", new Date(), { provider: "openai" }, { purpose: "memory_write" });
+    expect(matching.method).toBe("remote-embedding");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("observes a redirect refusal while usage acceptance is still pending", async () => {
+    setEmbeddingRuntimeSource(remoteSource);
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const redirect = Object.assign(new TypeError("fetch failed"), { cause: new Error("unexpected redirect") });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(redirect)),
+    );
+    const attempt: EmbeddingUsageAttempt = {
+      eventId: "usage-redirect",
+      observe: vi.fn(),
+      observeNormalized: vi.fn(),
+      succeed: vi.fn(async () => ({ eventId: "usage-redirect" })),
+      fail: vi.fn(async () => ({ eventId: "usage-redirect" })),
+      cancel: vi.fn(async () => ({ eventId: "usage-redirect" })),
+    };
+    const reservation: EmbeddingUsageDispatchReservation = {
+      eventId: "usage-redirect",
+      accept: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return attempt;
+      }),
+      abandon: vi.fn(async () => undefined),
+      markDispatchUnknown: vi.fn(async () => undefined),
+    };
+    try {
+      const generated = await generateEmbedding("my dog", new Date(), undefined, {
+        purpose: "memory_write",
+        prepareModelUsageDispatch: async () => reservation,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(generated.profile.fallbackReason).toBe("embedding_redirect_refused");
+      expect(attempt.fail).toHaveBeenCalledTimes(1);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
     }
   });
 });

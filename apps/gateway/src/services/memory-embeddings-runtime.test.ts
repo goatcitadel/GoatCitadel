@@ -10,6 +10,7 @@ import {
   applyMemoryEmbeddingsRuntime,
   applyMemoryEmbeddingsSetting,
   assertMemoryEmbeddingsSettingAllowed,
+  describeMemoryEmbeddingsChange,
   reapplyMemoryEmbeddingsRuntime,
   resolveMemoryEmbeddingsRuntime,
   resolveWorkspaceEmbeddingMode,
@@ -186,6 +187,28 @@ describe("resolveMemoryEmbeddingsRuntime", () => {
       modelId: "nomic-embed-text",
       dimensions: 8,
     });
+  });
+
+  it("parses environment dimensions exactly as the policy engine does", () => {
+    const env = (dimensions: string) => ({
+      GOATCITADEL_EMBEDDINGS_PROVIDER: "remote",
+      GOATCITADEL_EMBEDDINGS_URL: "https://api.example.com/v1/embeddings",
+      GOATCITADEL_EMBEDDINGS_DIMENSIONS: dimensions,
+    });
+    // "0.5" parses to 0, which dispatch treats as unconfigured.
+    expect(resolveMemoryEmbeddingsRuntime({ config: withEmbeddings(undefined), env: env("0.5") }).status).toMatchObject(
+      {
+        matchMode: "word_match_only",
+        reason: "provider_error",
+      },
+    );
+    // "1e3" parses to 1 in dispatch, so status reports 1 too.
+    expect(resolveMemoryEmbeddingsRuntime({ config: withEmbeddings(undefined), env: env("1e3") }).status).toMatchObject(
+      {
+        matchMode: "meaning",
+        dimensions: 1,
+      },
+    );
   });
 
   it("an environment pseudo provider reports word match only", () => {
@@ -379,5 +402,31 @@ describe("remote memory embeddings governance", () => {
     const status = applyMemoryEmbeddingsRuntime({ config, env });
     expect(getEmbeddingRuntimeSource()?.apiKey).toBe("sk-never-stored-0123456789");
     expect(JSON.stringify({ status, config })).not.toContain("sk-never-stored-0123456789");
+  });
+});
+
+describe("memory embeddings plan copy", () => {
+  const ENV_REMOTE = {
+    GOATCITADEL_EMBEDDINGS_PROVIDER: "remote",
+    GOATCITADEL_EMBEDDINGS_URL: "https://api.example.com/v1/embeddings",
+  };
+
+  it("reports the saved setting and the effective mode separately", () => {
+    const local = describeMemoryEmbeddingsChange({ provider: "local" }, {});
+    expect(local.completedSummary).toMatch(/^Saved local memory embeddings\./u);
+    expect(local.completedSummary).toMatch(/word match until the local model runs/u);
+    expect(describeMemoryEmbeddingsChange(REMOTE, {}).completedSummary).toBe(
+      "Saved remote memory embeddings with api.example.com.",
+    );
+    expect(describeMemoryEmbeddingsChange({ provider: "off" }, {}).completedSummary).toBe(
+      "Saved memory embeddings off. Memory search uses word match.",
+    );
+  });
+
+  it("names an environment override instead of claiming the saved setting took effect", () => {
+    const off = describeMemoryEmbeddingsChange({ provider: "off" }, ENV_REMOTE);
+    expect(off.completedSummary).toMatch(/^Saved memory embeddings off\./u);
+    expect(off.completedSummary).toMatch(/GOATCITADEL_EMBEDDINGS_\* environment variables override this setting/u);
+    expect(off.completedSummary).not.toMatch(/Memory search uses word match/u);
   });
 });
