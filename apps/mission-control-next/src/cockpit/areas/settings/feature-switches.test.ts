@@ -7,7 +7,7 @@ describe("feature switches", () => {
     expect(FEATURE_SWITCHES.map((entry) => entry.flag)).toEqual(
       SHIPPED_FEATURE_FLAGS.filter((flag) => SHIPPED_FEATURE_CONTROLS[flag].switchable),
     );
-    expect(FEATURE_SWITCHES).toHaveLength(50);
+    expect(FEATURE_SWITCHES).toHaveLength(52);
     const establishedLabels = [
       "Memory administration",
       "Memory maintenance",
@@ -28,6 +28,10 @@ describe("feature switches", () => {
     );
     expect(featureSwitchHref("chatStaticMcpV1Enabled")).toBe("/settings/advanced#feature-switch-connectors-in-chat");
     expect(featureSwitchHref("codeModeV1Enabled")).toBe("/settings/advanced#feature-switch-code-mode");
+    expect(featureSwitchHref("canvasWidgetsV1Enabled")).toBe("/settings/advanced#feature-switch-canvas-widgets");
+    expect(featureSwitchHref("canvasHtmlWidgetsV1Enabled")).toBe(
+      "/settings/advanced#feature-switch-canvas-html-widgets",
+    );
     expect(new Set(FEATURE_SWITCHES.map((entry) => entry.anchor)).size).toBe(FEATURE_SWITCHES.length);
     for (const entry of FEATURE_SWITCHES) {
       expect(entry.label).not.toMatch(/V1Enabled|Enabled$/);
