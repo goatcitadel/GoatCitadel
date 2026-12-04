@@ -24,7 +24,15 @@ export async function main(): Promise<void> {
     return;
   }
 
-  if (group === "backup" && (action === "restore" || action === "verify" || action === "prepare-upgrade")) {
+  if (
+    group === "backup" &&
+    (action === "restore" ||
+      action === "verify" ||
+      action === "prepare-upgrade" ||
+      action === "rollback-pairs" ||
+      action === "rollback-verify" ||
+      action === "rollback-restore")
+  ) {
     await runOfflineBackupCommand(action, rest);
     return;
   }
