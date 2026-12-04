@@ -4,7 +4,7 @@ import type {
   ChatGeneratedArtifactRecord,
   ChatGeneratedArtifactSourceSurface,
 } from "@goatcitadel/contracts";
-import { NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import { CANVAS_SESSION_WIDGET_LIMIT, NotFoundError, ValidationError } from "@goatcitadel/contracts";
 
 interface ChatGeneratedArtifactRow {
   artifact_id: string;
@@ -110,6 +110,56 @@ export class ChatGeneratedArtifactRepository {
   }
 
   public create(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
+    return input.kind === "canvas" ? this.createCanvasWidget(input) : this.insert(input);
+  }
+
+  public createCanvasWidget(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
+    const artifactId = sanitizeRequired(input.artifactId, "artifactId");
+    const sessionId = sanitizeRequired(input.sessionId, "sessionId");
+    const workspaceId = sanitizeRequired(input.workspaceId ?? "", "workspaceId");
+    if (input.kind !== "canvas" || !input.contentHash) {
+      throw new ValidationError({ message: "A Canvas widget requires immutable content evidence." });
+    }
+    return this.db.transaction("immediate", () => {
+      if (this.db.dialect === "postgres") {
+        // Share the lifecycle owner's lock namespace so close and admission cannot race.
+        this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@sessionId, 411))").get({ sessionId });
+      }
+      const active = this.db
+        .prepare(
+          `SELECT 1 FROM chat_session_meta
+        WHERE session_id = @sessionId AND workspace_id = @workspaceId AND lifecycle_status = 'active'`,
+        )
+        .get({ sessionId, workspaceId });
+      if (!active) throw new NotFoundError({ entity: "Canvas session", id: sessionId });
+      const previous = toChatGeneratedArtifactRow(this.getStmt.get(artifactId));
+      if (previous) {
+        if (
+          previous.kind !== "canvas" ||
+          previous.session_id !== sessionId ||
+          previous.workspace_id !== workspaceId ||
+          previous.turn_id !== input.turnId ||
+          previous.content_hash !== input.contentHash ||
+          previous.content !== input.content
+        ) {
+          throw new ValidationError({ message: "Canvas tool replay changed the widget identity or content." });
+        }
+        return mapRow(previous);
+      }
+      const count = this.db
+        .prepare(
+          `SELECT COUNT(*) AS total FROM chat_generated_artifacts
+        WHERE session_id = @sessionId AND kind = 'canvas'`,
+        )
+        .get<{ total: number | string | bigint }>({ sessionId });
+      if (Number(count?.total) >= CANVAS_SESSION_WIDGET_LIMIT) {
+        throw new ValidationError({ message: "Canvas is limited to 32 widgets per session." });
+      }
+      return this.insert({ ...input, artifactId, sessionId, workspaceId });
+    });
+  }
+
+  private insert(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
     this.insertStmt.run({
       artifactId: sanitizeRequired(input.artifactId, "artifactId"),
       sessionId: sanitizeRequired(input.sessionId, "sessionId"),

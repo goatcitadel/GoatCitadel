@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { ChatGeneratedArtifactRecord } from "@goatcitadel/contracts";
 import type { DatabaseClient, DbStatement } from "./db.js";
 import { ChatGeneratedArtifactRepository } from "./chat-generated-artifact-repo.js";
+import { ChatSessionLifecycleRepository } from "./chat-session-lifecycle-repo.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 
 const tempDbs = new TempSqliteFiles();
@@ -43,6 +44,27 @@ function artifact(overrides: Partial<ChatGeneratedArtifactRecord> = {}): ChatGen
 }
 
 describe("ChatGeneratedArtifactRepository", () => {
+  it("admits at most 32 Canvas widgets and returns the original on replay", () => {
+    const db = tempDbs.open({ dbPath: tempDbs.path("canvas-artifact-cap") });
+    new ChatSessionLifecycleRepository(db).initialize({
+      sessionId: "session-1",
+      workspaceId: "workspace-1",
+      actorId: "operator",
+      idempotencyKey: "canvas-test-init",
+      correlationId: "canvas-test",
+      metadataTimestamp: "2026-07-15T00:00:00.000Z",
+    });
+    const repo = new ChatGeneratedArtifactRepository(db);
+    const first = artifact({ kind: "canvas", artifactId: "widget-1" });
+    for (let i = 1; i <= 32; i++) {
+      assert.equal(repo.createCanvasWidget({ ...first, artifactId: `widget-${i}` }).artifactId, `widget-${i}`);
+    }
+    assert.equal(repo.createCanvasWidget(first).artifactId, first.artifactId);
+    assert.throws(() => repo.createCanvasWidget({ ...first, contentHash: "different" }), /replay/i);
+    assert.throws(() => repo.createCanvasWidget({ ...first, artifactId: "widget-33" }), /32 widgets/i);
+    assert.throws(() => repo.createCanvasWidget({ ...first, workspaceId: "another" }), /not found/i);
+  });
+
   it("creates, trims, clamps, lists, batches, and filters generated artifacts", () => {
     const repo = createRepo();
     const first = repo.create(

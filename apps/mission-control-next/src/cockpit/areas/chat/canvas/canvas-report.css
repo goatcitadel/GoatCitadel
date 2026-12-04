@@ -1,0 +1,57 @@
+.canvas-report {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.canvas-report p,
+.canvas-report dl,
+.canvas-report ul {
+  margin: 0;
+}
+
+.canvas-report-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  gap: var(--space-2, 8px);
+}
+
+.canvas-report-metrics dd {
+  margin: 0;
+  font-size: var(--text-lg, 1.25rem);
+  font-weight: 600;
+}
+
+.canvas-report-table {
+  overflow-x: auto;
+}
+
+.canvas-report-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.canvas-report-table :is(th, td) {
+  padding: var(--space-2, 8px);
+  text-align: start;
+}
+
+.canvas-report-chart,
+.canvas-report-links {
+  padding: 0;
+  list-style: none;
+}
+
+.canvas-report-chart li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.canvas-report-chart meter {
+  width: 100%;
+  accent-color: var(--accent);
+}
