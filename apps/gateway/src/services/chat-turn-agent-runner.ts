@@ -725,6 +725,17 @@ export interface ChatTurnAgentRunnerInput {
   policyTaskId?: string;
   fullWebAccess?: boolean;
   historyMessages: ChatCompletionRequest["messages"];
+  /**
+   * Stream-owned drain for operator steers queued while this turn runs. The owner records
+   * each steer as a steered user message and returns its `[Steer]` message for the next
+   * model call. Absent for remote-worker execution.
+   */
+  drainSteers?: () => Promise<Array<{ role: "user"; content: string }>>;
+  /**
+   * `[Steer]` messages the owner drained before this runner started. They are already in
+   * `historyMessages`; passes that rebuild their messages (the fallback answer) re-add them.
+   */
+  startupSteerMessages?: Array<{ role: "user"; content: string }>;
   /** Server-owned signal for recall evidence already included in the prepared prompt. */
   hasPreparedRecallEvidence?: boolean;
   outputMessageId?: string;
@@ -4572,6 +4583,16 @@ export class ChatTurnAgentRunner {
       } as ChatCompletionMessage);
     }
 
+    // Steers delivered to the model this turn, starting with those already in the history.
+    // The fallback synthesis pass rebuilds its messages from scratch, so it is handed these
+    // to keep the steers in view.
+    const deliveredSteerMessages: ChatCompletionMessage[] = [...(input.startupSteerMessages ?? [])];
+    const drainDeliveredSteers = async (): Promise<ChatCompletionMessage[]> => {
+      const drained = (await input.drainSteers?.()) ?? [];
+      deliveredSteerMessages.push(...drained);
+      return drained;
+    };
+
     const researchSaturationTurn = isResearchSaturationTurn({
       webMode: input.webMode,
       budgetProfile: executionBudget.profile,
@@ -4601,6 +4622,8 @@ export class ChatTurnAgentRunner {
             }
           }
           throwIfChatTurnCancelled(input);
+          // Steers the operator sent since the previous model call, including while tools ran.
+          conversationMessages.push(...(await drainDeliveredSteers()));
           const optionalInput = await collectOptionalInput();
           if (optionalInput.prompt?.promptId !== visibleOptionalPromptId) {
             visibleOptionalPromptId = optionalInput.prompt?.promptId;
@@ -5181,6 +5204,26 @@ export class ChatTurnAgentRunner {
             ) {
               continue;
             }
+            // A steer sent during the final provider request gets the same bounded
+            // boundary; without budget it is still recorded and the turn ends. It
+            // joins the conversation either way, so a later retry call sees it.
+            const finalAnswerSteers = await drainDeliveredSteers();
+            if (
+              finalAnswerSteers.length > 0 &&
+              loop + 1 < executionBudget.maxToolLoops &&
+              turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs
+            ) {
+              // The steer may refer to the answer it interrupted ("expand the second
+              // option"), so the next call sees that answer first. Only this path adds
+              // it: the retries below add their own draft or drop an unverified one.
+              const interruptedAnswer = extractMessageContent(message);
+              if (interruptedAnswer.trim().length > 0) {
+                conversationMessages.push({ role: "assistant", content: interruptedAnswer });
+              }
+              conversationMessages.push(...finalAnswerSteers);
+              continue;
+            }
+            conversationMessages.push(...finalAnswerSteers);
             const requestedArtifactTool = intents.presentationArtifact
               ? "presentations.create"
               : intents.documentArtifact
@@ -6473,6 +6516,7 @@ export class ChatTurnAgentRunner {
         toolRuns: projectToolRunsForModel(toolRuns),
         circuitBreakerReason: finalFailure?.message ?? circuitBreakerReason,
         turnBudgetDeadline,
+        steerMessages: deliveredSteerMessages,
       });
       providerCallCount += repairedFallback.providerCalls;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, repairedFallback.modelUsageEventIds);
@@ -6592,6 +6636,7 @@ export class ChatTurnAgentRunner {
         toolRuns,
         circuitBreakerReason,
         turnBudgetDeadline,
+        steerMessages: deliveredSteerMessages,
       });
       providerCallCount += synthesizedFallback.providerCalls;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, synthesizedFallback.modelUsageEventIds);
@@ -10098,6 +10143,8 @@ export class ChatTurnAgentRunner {
     toolRuns: ChatToolRunRecord[];
     circuitBreakerReason?: string;
     turnBudgetDeadline?: number;
+    /** `[Steer]` messages already delivered to the model this turn. */
+    steerMessages?: ChatCompletionRequest["messages"];
   }): Promise<{
     content: string;
     deterministic: boolean;
@@ -10192,6 +10239,7 @@ export class ChatTurnAgentRunner {
               ].join("\n"),
             },
             ...optionalReplyMessages,
+            ...(input.steerMessages ?? []),
           ],
         }),
       );

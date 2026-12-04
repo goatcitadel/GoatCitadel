@@ -59,4 +59,28 @@ export class ChatSteerService {
     state.queue = [];
     return drained;
   }
+
+  /**
+   * Put drained steers that were not recorded back at the front of the turn's queue, ahead
+   * of steers sent since the drain. A no-op once the turn is no longer the active one.
+   */
+  public requeuePending(input: { sessionId: string; turnId: string; items: ChatSteerQueuedInstruction[] }): void {
+    const state = this.perSession.get(input.sessionId);
+    if (!state || state.turnId !== input.turnId || input.items.length === 0) {
+      return;
+    }
+    this.perSession.set(input.sessionId, { ...state, queue: [...input.items, ...state.queue] });
+  }
+
+  /**
+   * Refuse new steers for a finishing turn with `reason`; steers already queued can still
+   * be drained. A no-op once the turn is no longer the active one.
+   */
+  public closeActiveTurn(input: { sessionId: string; turnId: string; reason: string }): void {
+    const state = this.perSession.get(input.sessionId);
+    if (!state || state.turnId !== input.turnId) {
+      return;
+    }
+    this.perSession.set(input.sessionId, { ...state, unavailableReason: input.reason });
+  }
 }
