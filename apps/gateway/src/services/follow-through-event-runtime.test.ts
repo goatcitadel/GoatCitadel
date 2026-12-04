@@ -258,23 +258,38 @@ async function seedSessionRace(prefix: string) {
   const seeded = seedEventWake(storage, store);
   // The busy check passes, then an operator turn takes the session before the follow-up admits.
   seeded.setActiveAdmissions([]);
-  const control: { refusal?: () => Error } = { refusal: sessionBusy };
+  // refusal: thrown before anything is admitted. afterCommit: thrown once the durable child is committed.
+  const control: { refusal?: () => Error; afterCommit?: () => Error } = { refusal: sessionBusy };
   const agentTurn = vi.fn(async ({ cronRun }: { cronRun: CronRunExecutionToken }) => {
     if (control.refusal) throw control.refusal();
     const identity = buildCronChatAdmissionIdentity(cronRun);
-    storage.durableRuns.createRun({
-      runId: identity.durableRunId,
-      workflowKey: "chat.turn.execute",
-      status: "queued",
-      payload: { cronAdmission: identity },
-      metadata: {
-        cronRunId: cronRun.runId,
-        cronJobId: cronRun.jobId,
-        cronExecutionGeneration: cronRun.executionGeneration,
-        cronAdmission: identity,
-        autonomous: { profilePosture: "scheduled_restricted" },
-      },
-    });
+    const committed = (() => {
+      try {
+        return storage.durableRuns.getRun(identity.durableRunId);
+      } catch {
+        return undefined;
+      }
+    })();
+    // A replay of the same deterministic admission returns the committed child.
+    if (!committed)
+      storage.durableRuns.createRun({
+        runId: identity.durableRunId,
+        workflowKey: "chat.turn.execute",
+        status: "queued",
+        payload: { cronAdmission: identity },
+        metadata: {
+          cronRunId: cronRun.runId,
+          cronJobId: cronRun.jobId,
+          cronExecutionGeneration: cronRun.executionGeneration,
+          cronAdmission: identity,
+          autonomous: { profilePosture: "scheduled_restricted" },
+        },
+      });
+    if (control.afterCommit) {
+      const error = control.afterCommit();
+      control.afterCommit = undefined;
+      throw error;
+    }
     return {
       mode: "agent_turn" as const,
       durableRunId: identity.durableRunId,
@@ -310,14 +325,17 @@ async function seedSessionRace(prefix: string) {
       return Reflect.get(target, key, receiver);
     },
   });
-  const cron = new CronAutomationService({
-    storage: ownerStorage,
-    specOwner: createTestCronSpecOwner(storage.cronJobs),
-    publishRealtime: vi.fn(),
-    requireFeatureEnabled: vi.fn(),
-    isFeatureEnabled: async () => false,
-    runHandlers: { agentTurn } as never,
-  });
+  // A fresh owner stands in for a restarted Gateway: same storage, no in-process retry schedule.
+  const newOwner = () =>
+    new CronAutomationService({
+      storage: ownerStorage,
+      specOwner: createTestCronSpecOwner(storage.cronJobs),
+      publishRealtime: vi.fn(),
+      requireFeatureEnabled: vi.fn(),
+      isFeatureEnabled: async () => false,
+      runHandlers: { agentTurn } as never,
+    });
+  const cron = newOwner();
   // One Gateway cron tick: the cadence sweep, then the follow-through event sweep.
   const tick = async () => {
     await cron.runDueTaskCronJobs(new Date("2026-11-19T09:00:00Z"));
@@ -340,7 +358,20 @@ async function seedSessionRace(prefix: string) {
     storage.close();
     await fs.rm(root, { recursive: true, force: true });
   };
-  return { ...seeded, storage, store, control, agentTurn, cron, tick, eventRuns, cursorRunId, advance, cleanup };
+  return {
+    ...seeded,
+    storage,
+    store,
+    control,
+    agentTurn,
+    cron,
+    newOwner,
+    tick,
+    eventRuns,
+    cursorRunId,
+    advance,
+    cleanup,
+  };
 }
 it("retries an event occurrence whose turn admission lost the session race once the session is free", async () => {
   const race = await seedSessionRace("gc-event-wake-race-");
@@ -436,24 +467,91 @@ it("settles a retried event occurrence whose source became unavailable and moves
     await race.cleanup();
   }
 });
-it("never holds the cursor on an admitting occurrence the owner is not retrying", async () => {
-  const race = await seedSessionRace("gc-event-wake-unmarked-");
+const leaseStale = () =>
+  new ConflictError({
+    code: "STATE_CONFLICT",
+    message: "Session mutation request lease is stale.",
+    details: { sessionMutationAdmissionCode: "SESSION_MUTATION_REQUEST_LEASE_STALE" },
+  });
+it("backs off a retry refused by a transient lease conflict and later admits it", async () => {
+  const race = await seedSessionRace("gc-event-wake-lease-");
   try {
-    // A retry that failed for an unexpected reason leaves the run admitting and unmarked.
+    await race.tick();
+    race.control.refusal = leaseStale;
+    race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    expect(await race.tick()).toMatchObject({ queued: 0, blocked: 1 });
+    expect(race.agentTurn).toHaveBeenCalledTimes(2);
+    expect(race.eventRuns()[0]).toMatchObject({ status: "admitting" });
+    expect(race.cursorRunId()).toBeUndefined();
+    race.control.refusal = undefined;
+    race.advance(2 * EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    await race.tick();
+    expect(race.agentTurn).toHaveBeenCalledTimes(3);
+    expect(race.eventRuns()[0]?.childDurableRunId).toBeDefined();
+    expect(race.cursorRunId()).toBe(race.event.runId);
+  } finally {
+    await race.cleanup();
+  }
+});
+it("backs off a retry that failed for an unknown reason instead of stranding it", async () => {
+  const race = await seedSessionRace("gc-event-wake-unknown-");
+  try {
     await race.tick();
     race.control.refusal = () => new Error("transient storage failure");
     race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
-    await race.cron.runDueTaskCronJobs(new Date("2026-11-19T09:00:00Z"));
+    await race.tick();
     expect(race.agentTurn).toHaveBeenCalledTimes(2);
     expect(race.eventRuns()[0]).toMatchObject({ status: "admitting" });
-    // The cadence sweep does not re-drive an unmarked admitting run.
+    expect(race.cursorRunId()).toBeUndefined();
+    // The cadence re-drives it after its backoff, without waiting for a restart.
+    race.control.refusal = undefined;
+    race.advance(2 * EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    await race.cron.runDueTaskCronJobs(new Date("2026-11-19T09:00:00Z"));
+    expect(race.agentTurn).toHaveBeenCalledTimes(3);
+    expect(race.eventRuns()[0]?.childDurableRunId).toBeDefined();
+  } finally {
+    await race.cleanup();
+  }
+});
+it("never settles failed a retry whose child turn was committed before a conflict", async () => {
+  const race = await seedSessionRace("gc-event-wake-committed-");
+  try {
+    await race.tick();
+    race.control.refusal = undefined;
+    race.control.afterCommit = () =>
+      new ConflictError({ code: "STATE_CONFLICT", message: "Cron run child linkage changed." });
+    race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    // The cadence retry commits the child, then hits a conflict.
     await race.cron.runDueTaskCronJobs(new Date("2026-11-19T09:00:00Z"));
     expect(race.agentTurn).toHaveBeenCalledTimes(2);
-    // The wake re-enters it once through the owner; on another failure it moves on and leaves it to recovery.
-    expect(await race.tick()).toMatchObject({ blocked: 1, queued: 0 });
+    const run = race.eventRuns()[0]!;
+    expect(run.status).toBe("admitting");
+    expect(race.storage.durableRuns.getRun(buildCronChatAdmissionIdentity(run as never).durableRunId)).toBeDefined();
+    // Even past the deadline, recovery attaches the committed child rather than failing the occurrence.
+    race.advance(EVENT_SESSION_RETRY_DEADLINE_MS + 60_000);
+    await race.newOwner().recoverPendingAgentTurnCronRuns();
     expect(race.agentTurn).toHaveBeenCalledTimes(3);
-    expect(race.cursorRunId()).toBe(race.event.runId);
     expect(race.eventRuns()).toHaveLength(1);
+    expect(race.eventRuns()[0]?.status).not.toBe("failed");
+    expect(race.eventRuns()[0]?.childDurableRunId).toBe(buildCronChatAdmissionIdentity(run as never).durableRunId);
+  } finally {
+    await race.cleanup();
+  }
+});
+it("leaves an occurrence whose retry schedule was lost to boot recovery, which re-drives it", async () => {
+  const race = await seedSessionRace("gc-event-wake-restart-");
+  try {
+    await race.tick();
+    race.control.refusal = undefined;
+    race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    const restarted = race.newOwner();
+    // A restarted owner holds no marker, so its cadence does not re-drive the admitting run.
+    await restarted.runDueTaskCronJobs(new Date("2026-11-19T09:00:00Z"));
+    expect(race.agentTurn).toHaveBeenCalledTimes(1);
+    await restarted.recoverPendingAgentTurnCronRuns();
+    expect(race.agentTurn).toHaveBeenCalledTimes(2);
+    expect(race.eventRuns()).toHaveLength(1);
+    expect(race.eventRuns()[0]?.childDurableRunId).toBeDefined();
   } finally {
     await race.cleanup();
   }

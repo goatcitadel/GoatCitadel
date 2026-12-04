@@ -14,6 +14,17 @@ export const EVENT_SESSION_RETRY_MAX_DELAY_MS = 5 * 60_000;
 /** Measured from the occurrence's durable admission time, so it holds across restarts. */
 export const EVENT_SESSION_RETRY_DEADLINE_MS = 24 * 60 * 60_000;
 export const EVENT_SESSION_BUSY_DEADLINE_MESSAGE = "The Chat session stayed busy, so this follow-up didn't run.";
+export const EVENT_RETRY_DEADLINE_MESSAGE = "This follow-up kept failing to start, so it didn't run.";
+/**
+ * The only refusals that settle an event occurrence at once: the session or a record it needs is gone.
+ * A closed, archived or deleted source session fails the source re-check that precedes every retry.
+ * Every other error (lease, stale, denied, busy or unknown) backs off until the deadline.
+ */
+export const EVENT_RETRY_LASTING_REFUSALS = [NotFoundError] as const;
+
+export function isLastingEventRefusal(error: unknown): boolean {
+  return EVENT_RETRY_LASTING_REFUSALS.some((refusal) => error instanceof refusal);
+}
 export const EVENT_SOURCE_UNAVAILABLE_MESSAGE =
   "The event that woke this follow-up is no longer available, so this follow-up didn't run.";
 
