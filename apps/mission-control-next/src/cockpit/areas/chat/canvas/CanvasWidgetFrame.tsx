@@ -84,7 +84,7 @@ function ActiveFrame({
           </Button>
         </div>
       )}
-      {!failed && !ready && <p role="status">Loading widget…</p>}
+      {!failed && !ready && <p>Loading widget…</p>}
       <iframe
         ref={frame}
         title={title}

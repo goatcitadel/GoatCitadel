@@ -124,7 +124,7 @@ function CanvasCard({
             </Button>
           </p>
         ) : document.data === undefined ? (
-          <p role="status">Loading widget…</p>
+          <p>Loading widget…</p>
         ) : (
           <CanvasWidgetFrame
             title={widget.title}
