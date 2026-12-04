@@ -236,7 +236,7 @@ export interface ChatSideChatContext {
   recentTurnLimit?: number;
 }
 
-export type ChatGeneratedArtifactKind = "markdown" | "html" | "mermaid" | "code" | "text";
+export type ChatGeneratedArtifactKind = "markdown" | "html" | "mermaid" | "code" | "text" | "canvas";
 
 export type ChatGeneratedArtifactSourceSurface = "chat" | "cowork" | "code";
 

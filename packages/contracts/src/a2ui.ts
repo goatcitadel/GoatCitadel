@@ -15,6 +15,7 @@ export type A2UICapability =
   | "screen_input"
   | "voice_input";
 
+/** @deprecated Historical Office Lab contract. New Canvas widgets use CanvasWidgetRecord. */
 export interface A2UIContract {
   contractId: A2UIContractId;
   label: string;
