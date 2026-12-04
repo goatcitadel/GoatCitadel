@@ -61,6 +61,8 @@ export interface LlamaCppRuntimeServiceHooks {
   probeHealth?: () => Promise<LlamaCppHealthObservation>;
   terminateOwnedProcess?: (process: ChildProcess) => Promise<void> | void;
   persistState?: (path: string, status: LlamaCppRuntimeStatus) => Promise<void>;
+  /** Runs before every owned spawn, crash restarts included; a rejection refuses the start. */
+  beforeOwnedStart?: (reason: string) => Promise<void>;
 }
 
 export interface LlamaCppInstallDetection {
@@ -614,6 +616,10 @@ export class LlamaCppRuntimeService {
     }
     if (!fsSync.existsSync(modelPath)) {
       throw new Error(`llama.cpp model path does not exist: ${modelPath}`);
+    }
+    if (this.options.runtimeHooks?.beforeOwnedStart) {
+      await waitForPromiseWithSignal(this.options.runtimeHooks.beforeOwnedStart(reason), signal);
+      this.assertLifecycleGeneration(generation);
     }
 
     const commandResolution = await waitForPromiseWithSignal(
@@ -1749,6 +1755,7 @@ export class LlamaCppRuntimeService {
           this.healthy = false;
           this.updatedAt = new Date().toISOString();
           this.persistStateBestEffort("restart_failure");
+          this.emit("llamacpp_restart_failed", { exhausted, message: this.lastError });
           if (!exhausted) {
             this.scheduleRestart();
           }

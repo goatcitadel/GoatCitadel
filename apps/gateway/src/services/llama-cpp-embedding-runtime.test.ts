@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlamaCppEmbeddingConfig, MemoryEmbeddingsConfig } from "@goatcitadel/contracts";
 import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
 import type { LlamaCppConfig } from "../config.js";
-import { buildLlamaCppLaunchArgs } from "./llama-cpp-runtime-service.js";
+import { buildLlamaCppLaunchArgs, type LlamaCppRuntimeServiceOptions } from "./llama-cpp-runtime-service.js";
 import {
   LlamaCppEmbeddingRuntime,
   buildEmbeddingRuntimeConfig,
@@ -22,6 +22,7 @@ import {
   applyMemoryEmbeddingsRuntime,
   resolveMemoryEmbeddingsRuntime,
   setMemoryEmbeddingsLocalServerSource,
+  type MemoryEmbeddingsLocalServer,
 } from "./memory-embeddings-runtime.js";
 
 const nomic = MEMORY_EMBEDDING_MODEL_CATALOG.get("nomic-embed-text-v1.5-q8_0")!;
@@ -120,6 +121,9 @@ function createRuntime(input: {
   inner: LlamaCppEmbeddingRuntimePort;
   installed?: boolean;
   verifyModelFile?: typeof verifyEmbeddingModelFile;
+  onEvent?: LlamaCppRuntimeServiceOptions["onEvent"];
+  onServerStateChange?: (server: MemoryEmbeddingsLocalServer) => void;
+  capture?: (options: LlamaCppRuntimeServiceOptions) => void;
 }) {
   return new LlamaCppEmbeddingRuntime({
     rootDir: input.rootDir,
@@ -127,9 +131,14 @@ function createRuntime(input: {
       llamaCpp: { ...baseLlama, launch: { ...baseLlama.launch, modelsRootPath: path.join(input.rootDir, "models") } },
       memoryEmbeddings: input.memoryEmbeddings ?? { provider: "local", model: nomic.id },
     }),
-    createRuntime: () => input.inner,
+    createRuntime: (options) => {
+      input.capture?.(options);
+      return input.inner;
+    },
     detectInstall: async () => input.installed ?? true,
     ...(input.verifyModelFile ? { verifyModelFile: input.verifyModelFile } : {}),
+    ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+    ...(input.onServerStateChange ? { onServerStateChange: input.onServerStateChange } : {}),
   });
 }
 
@@ -321,6 +330,144 @@ describe("LlamaCppEmbeddingRuntime", () => {
       dimensions: 768,
       queryPrefix: "search_query: ",
     });
+  });
+});
+
+describe("LlamaCppEmbeddingRuntime failures", () => {
+  type ProcessState = "stopped" | "starting" | "running" | "error";
+
+  function statefulInner() {
+    let processState: ProcessState = "stopped";
+    const { port } = fakeInnerRuntime({
+      getStatus: vi.fn(() => ({
+        enabled: true,
+        desiredState: "stopped" as const,
+        processState,
+        baseUrl: "http://127.0.0.1:18081/v1",
+        healthy: processState === "running",
+        updatedAt: "2026-12-04T00:00:00.000Z",
+      })) as unknown as LlamaCppEmbeddingRuntimePort["getStatus"],
+    });
+    return {
+      port,
+      setProcessState: (next: ProcessState) => {
+        processState = next;
+      },
+    };
+  }
+
+  const acceptPinnedBytes = async (filePath: string) =>
+    (await fs.readFile(filePath, "utf8")) === "pinned bytes"
+      ? ({ ok: true } as const)
+      : ({ ok: false, reason: "sha_mismatch" } as const);
+
+  function resolvedSource(localServer: MemoryEmbeddingsLocalServer) {
+    return resolveMemoryEmbeddingsRuntime({
+      config: { assistant: { memory: { embeddings: { provider: "local", model: nomic.id } } } },
+      env: {},
+      localServer,
+    });
+  }
+
+  it("a transient start failure is retried on the next embed", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const inner = statefulInner();
+    const firstLease = inner.port.acquireLease.getMockImplementation()!;
+    inner.port.acquireLease.mockImplementationOnce(async () => {
+      inner.setProcessState("error");
+      throw new Error("llama.cpp server did not become healthy within 20000ms");
+    });
+    const runtime = createRuntime({ rootDir, inner: inner.port, verifyModelFile: acceptPinnedBytes });
+
+    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/healthy/);
+    const afterFailure = runtime.localServer();
+    expect(afterFailure.state.state).toBe("stopped");
+    expect(resolvedSource(afterFailure).source).toMatchObject({ provider: "llamacpp" });
+
+    inner.port.acquireLease.mockImplementationOnce(async (input) => {
+      inner.setProcessState("running");
+      return firstLease(input);
+    });
+    const lease = await runtime.acquireLease({ purpose: "embedding_query" });
+    expect(inner.port.acquireLease).toHaveBeenCalledTimes(2);
+    expect(runtime.localServer().state.state).toBe("running");
+    await lease.release();
+  });
+
+  it("sha refusal stays failed", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "other bytes");
+    const inner = statefulInner();
+    const runtime = createRuntime({ rootDir, inner: inner.port });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/sha256/i);
+      expect(runtime.localServer()).toMatchObject({ state: { state: "failed" }, failure: "model_missing" });
+    }
+    expect(await runtime.refresh()).toMatchObject({ state: "failed" });
+    expect(inner.port.acquireLease).not.toHaveBeenCalled();
+    expect(resolvedSource(runtime.localServer()).source).toBeUndefined();
+  });
+
+  it("unexpected exit updates status", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const inner = statefulInner();
+    const forwarded = vi.fn();
+    const onServerStateChange = vi.fn<(server: MemoryEmbeddingsLocalServer) => void>();
+    let innerOptions: LlamaCppRuntimeServiceOptions | undefined;
+    const runtime = createRuntime({
+      rootDir,
+      inner: inner.port,
+      verifyModelFile: acceptPinnedBytes,
+      onEvent: forwarded,
+      onServerStateChange,
+      capture: (options) => {
+        innerOptions = options;
+      },
+    });
+    await runtime.refresh();
+    expect(onServerStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ state: { state: "stopped" } }));
+    const emit = innerOptions!.onEvent!;
+
+    inner.setProcessState("running");
+    await emit("llamacpp_started", {});
+    expect(onServerStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ state: { state: "running" } }));
+
+    inner.setProcessState("error");
+    await emit("llamacpp_exited", { unexpected: true, code: 17 });
+    expect(forwarded).toHaveBeenCalledWith("llamacpp_exited", { unexpected: true, code: 17 });
+    expect(onServerStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ state: { state: "stopped" } }));
+
+    await emit("llamacpp_restart_failed", { exhausted: true, message: "llama.cpp restart budget exhausted" });
+    expect(onServerStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ state: { state: "failed" }, failure: "server_unavailable" }),
+    );
+    expect(resolvedSource(runtime.localServer()).source).toBeUndefined();
+  });
+
+  it("restart refuses a swapped model file", async () => {
+    const rootDir = await makeTempDir();
+    const modelPath = await writeModel(rootDir, "pinned bytes");
+    const inner = statefulInner();
+    let innerOptions: LlamaCppRuntimeServiceOptions | undefined;
+    const runtime = createRuntime({
+      rootDir,
+      inner: inner.port,
+      verifyModelFile: acceptPinnedBytes,
+      capture: (options) => {
+        innerOptions = options;
+      },
+    });
+    const beforeOwnedStart = innerOptions!.runtimeHooks!.beforeOwnedStart!;
+    const lease = await runtime.acquireLease({ purpose: "embedding_query" });
+    await expect(beforeOwnedStart("lease")).resolves.toBeUndefined();
+
+    await fs.writeFile(modelPath, "swapped model bytes");
+    await expect(beforeOwnedStart("restart")).rejects.toThrow(/sha256/i);
+    expect(runtime.localServer()).toMatchObject({ state: { state: "failed" }, failure: "model_missing" });
+    await lease.release();
   });
 });
 

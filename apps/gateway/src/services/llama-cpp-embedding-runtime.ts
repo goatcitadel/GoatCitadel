@@ -166,6 +166,8 @@ export class LlamaCppEmbeddingRuntime {
   private download: { jobId: string; modelId: string; last: LlamaCppHuggingFaceDownloadJobStatus } | undefined;
   private downloadTimer: NodeJS.Timeout | undefined;
   private lastReported: string | undefined;
+  /** Set once the restart budget is spent; the only process failure reported as `failed`. */
+  private restartExhausted = false;
   private closed = false;
 
   public constructor(private readonly options: LlamaCppEmbeddingRuntimeOptions) {
@@ -177,7 +179,9 @@ export class LlamaCppEmbeddingRuntime {
       rootDir: options.rootDir,
       config: this.appliedConfig,
       stateFileName: EMBEDDING_RUNTIME_STATE_FILE,
-      ...(options.onEvent ? { onEvent: options.onEvent } : {}),
+      onEvent: (eventType, payload) => this.handleRuntimeEvent(eventType, payload),
+      // Crash restarts bypass acquireLease, so the pinned sha256 is re-checked before every spawn.
+      runtimeHooks: { beforeOwnedStart: () => this.assertStartable(this.resolve()) },
     });
   }
 
@@ -225,6 +229,11 @@ export class LlamaCppEmbeddingRuntime {
     try {
       await this.assertStartable(resolved);
       return await this.runtime.acquireLease(input, options);
+    } catch (error) {
+      if (error instanceof Error && error.name === "LlamaCppRestartBudgetExhaustedError") {
+        this.restartExhausted = true;
+      }
+      throw error;
     } finally {
       this.notify();
     }
@@ -272,6 +281,18 @@ export class LlamaCppEmbeddingRuntime {
     this.stopWatchingDownload();
     this.options.onClose?.();
     await this.runtime.close();
+  }
+
+  /** Forwards lifecycle events, then re-reports state so an exit or restart reaches the installed source. */
+  private handleRuntimeEvent(eventType: string, payload: Record<string, unknown>): void | Promise<unknown> {
+    if (eventType === "llamacpp_started") {
+      this.restartExhausted = false;
+    } else if (eventType === "llamacpp_restart_failed" && payload.exhausted === true) {
+      this.restartExhausted = true;
+    }
+    const forwarded = this.options.onEvent?.(eventType, payload);
+    this.notify();
+    return forwarded;
   }
 
   private resolve(): ResolvedEmbeddingRuntime {
@@ -387,7 +408,10 @@ export class LlamaCppEmbeddingRuntime {
       case "starting":
         return { state: withDownload("starting") };
       case "error":
-        return { state: withDownload("failed"), failure: "server_unavailable" };
+        // A failed start or crash is transient: report stopped so the next embed retries the lease.
+        return this.restartExhausted
+          ? { state: withDownload("failed"), failure: "server_unavailable" }
+          : { state: withDownload("stopped") };
       default:
         return { state: withDownload("stopped") };
     }

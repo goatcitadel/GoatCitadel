@@ -595,6 +595,42 @@ describe("LlamaCppRuntimeService leases", () => {
     await harness.service.close();
   });
 
+  it("refuses a crash restart when the pre-start check rejects, and reports the failed restart", async () => {
+    useLeaseFakeTimers();
+    let probeCount = 0;
+    const beforeOwnedStart = vi
+      .fn<NonNullable<LlamaCppRuntimeServiceHooks["beforeOwnedStart"]>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error("The model file does not match its pinned sha256, so it was refused."));
+    const onEvent = vi.fn();
+    const harness = await createHarness({
+      restartBackoffMs: 200,
+      beforeOwnedStart,
+      onEvent,
+      probeHealth: vi.fn(async () => {
+        probeCount += 1;
+        return probeCount === 1 || probeCount === 3 ? { healthy: false } : { healthy: true };
+      }),
+    });
+    const lease = await harness.service.acquireLease({ purpose: "chat_completion" });
+    expect(beforeOwnedStart).toHaveBeenCalledWith("lease");
+
+    harness.children[0]!.emit("exit", 17, null);
+    await vi.advanceTimersByTimeAsync(200);
+    // A failed restart is rescheduled at once, so wait on the reported event rather than lastRestart.
+    await waitForCondition(() => onEvent.mock.calls.some(([eventType]) => eventType === "llamacpp_restart_failed"));
+
+    expect(beforeOwnedStart).toHaveBeenLastCalledWith("restart");
+    expect(harness.spawnProcess).toHaveBeenCalledTimes(1);
+    expect(harness.service.getStatus()).toMatchObject({ processState: "error", healthy: false });
+    expect(onEvent).toHaveBeenCalledWith(
+      "llamacpp_restart_failed",
+      expect.objectContaining({ exhausted: false, message: expect.stringMatching(/sha256/) }),
+    );
+    await lease.release();
+    await harness.service.close();
+  });
+
   it("controlled-restarts an alive but unhealthy owned process", async () => {
     let probeCount = 0;
     const harness = await createHarness({
@@ -1032,6 +1068,7 @@ async function createHarness(
     probeHealth?: NonNullable<LlamaCppRuntimeServiceHooks["probeHealth"]>;
     terminateOwnedProcess?: NonNullable<LlamaCppRuntimeServiceHooks["terminateOwnedProcess"]>;
     persistState?: NonNullable<LlamaCppRuntimeServiceHooks["persistState"]>;
+    beforeOwnedStart?: NonNullable<LlamaCppRuntimeServiceHooks["beforeOwnedStart"]>;
     onEvent?: (eventType: string, payload: Record<string, unknown>) => void;
   } = {},
 ): Promise<Harness> {
@@ -1075,6 +1112,7 @@ async function createHarness(
       spawnProcess,
       terminateOwnedProcess,
       ...(input.persistState ? { persistState: input.persistState } : {}),
+      ...(input.beforeOwnedStart ? { beforeOwnedStart: input.beforeOwnedStart } : {}),
     },
   });
   return { service, config, rootDir, spawnProcess, terminateOwnedProcess, children };
