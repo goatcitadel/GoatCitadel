@@ -50,9 +50,8 @@ export {
   type McpRequesterScopedCompositionHost,
   type McpRequesterScopedComposedRuntime,
 } from "./mcp-requester-runtime-composition.js";
-import { verifyProviderConnection, verifyTemporaryProviderCredential } from "./provider-readiness-service.js";
+import { verifyTemporaryProviderCredential } from "./provider-readiness-service.js";
 import { resolveSustainedLocalCodingProfile } from "./chat-turn-execution-profile.js";
-import { readChangePlanApprovalDisposition } from "./evolution-control-plane-approval-disposition.js";
 import { composeChatTurnControl, type ChatTurnControlComposition } from "./gateway/chat-turn-control-composition.js";
 import { BackgroundSkillDraftService } from "./background-skill-draft-service.js";
 import { cleanupDelegatedChildResources } from "./delegated-child-process-cleanup.js";
@@ -503,7 +502,6 @@ import { composeCapabilityTools, composeCapabilityToolUsage } from "./capability
 import { composeCapabilitySkillsAndPlugins } from "./capability-skills-plugins-composition.js";
 import { pluginSnapshotResolver } from "./capability-plugins-composition.js";
 import { readPluginPieceOwner } from "./capability-plugin-store.js";
-import { allowsOperatorApprovalSkip } from "./operator-approval-skip.js";
 import { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
 import { GoogleWorkspaceReviewService } from "./google-workspace-review-service.js";
 import { applyRuntimeBrowserBackendDefaults } from "./runtime-browser-backend-defaults.js";
@@ -614,7 +612,6 @@ import {
   createGatewayRouteCompositionPort,
   createIntegrationChannelServiceForGateway,
   createIntegrationDiagnosticsServiceForGateway,
-  createRuntimeConfigurationOwnerChecks,
   createSettingsAuthRuntimeDependenciesForGateway,
   createSettingsRuntimeDependenciesForGateway,
   type GatewayRouteCompositionPort,
@@ -664,30 +661,14 @@ import { composeMcpAdministration } from "./gateway-route-composition-tools.js";
 import { ChatChangePlanCompatibilityService } from "./chat-change-plan-compatibility-service.js";
 import { EvolutionControlPlaneAdapterRegistry } from "./evolution-control-plane-adapter.js";
 import { EvolutionControlPlaneService, type EvolutionControlPlaneActor } from "./evolution-control-plane-service.js";
-import { ModelChangePlanAdapter } from "./model-change-plan-adapter.js";
+import { composeEvolutionControlPlane } from "./gateway/evolution-control-plane-composition.js";
+import { runtimeTemporaryAuthAccount } from "./runtime-configuration-change-plan-adapter.js";
 import {
-  RuntimeConfigurationChangePlanAdapter,
-  runtimeTemporaryAuthAccount,
-} from "./runtime-configuration-change-plan-adapter.js";
-import {
-  ProviderConnectionChangePlanAdapter,
   providerTemporaryOAuthAccount,
   providerTemporarySecretAccount,
 } from "./provider-connection-change-plan-adapter.js";
-import { CapabilityCandidateChangePlanAdapter } from "./capability-candidate-change-plan-adapter.js";
-import { RetiredCapabilityPackChangePlanAdapter } from "./retired-capability-pack-change-plan-adapter.js";
-import { createConnectorInstallChangePlanAdapter } from "./connector-install-change-plan-adapter.js";
-import { ImprovementCandidateChangePlanAdapter } from "./improvement-candidate-change-plan-adapter.js";
-import { ChannelConnectionChangePlanAdapter } from "./channel-connection-change-plan-adapter.js";
-import { RuntimeRemediationChangePlanAdapter } from "./runtime-remediation-change-plan-adapter.js";
 import { ManagedSourceInstallService } from "./managed-source-install-service.js";
-import { ManagedSourceRegistrationChangePlanAdapter } from "./managed-source-registration-change-plan-adapter.js";
 import { ProductSourceUpdateService } from "./product-source-update-service.js";
-import { ProductSourceUpdateChangePlanAdapter } from "./product-source-update-change-plan-adapter.js";
-import {
-  ProductSourceApplySupervisor,
-  readProductSourceApplySupervisorConfiguration,
-} from "./product-source-apply-supervisor.js";
 import type * as chatMessageRouteRuntime from "./chat-message-route-runtime.js";
 import { registerChatOptionalInput, readChatOptionalInput } from "./chat-optional-user-input.js";
 import * as chatSessionService from "./chat-session-service.js";
@@ -908,16 +889,7 @@ import {
   createChannelSetupHostForGateway,
   createNotificationRoutingServiceForGateway,
 } from "./gateway-route-composition-integrations.js";
-import {
-  discardChannelSetupDraft,
-  finalizeChannelSetupDraft,
-  getChannelSetupDefinition,
-  reconcileChannelSetupDraftSecretCustody,
-  setChannelSetupDraftSecrets,
-  updateChannelSetupDraft,
-  validateChannelSetupDraft,
-  createChannelSetupDraft,
-} from "./channel-setup-service.js";
+import { reconcileChannelSetupDraftSecretCustody, setChannelSetupDraftSecrets } from "./channel-setup-service.js";
 import { EngineeringLearningService } from "./engineering-learning-service.js";
 import { readVerifiedCodeModeSource, resolveEngineeringLearningSourceRoot } from "./engineering-learning-sources.js";
 import { resolvePackagedRuntimeAppDir, RuntimeReleaseTrustService } from "./runtime-release-trust-service.js";
@@ -3334,33 +3306,27 @@ export class GatewayService {
       publishRealtime: (eventType, source, payload) => this.publishRealtime(eventType, source, payload),
       appendApprovalsAudit: (event) => this.storage.audit.append("approvals", event),
     });
+    // Every durable workflow host completes runs through the same storage, realtime and timeline owners.
+    const durableCompletion: Pick<
+      durableExecutionService.DurableExecutionHost,
+      "storage" | "publishRealtime" | "recordDurableTimelineEvent" | "recordImprovementDurableRunCompletion"
+    > = {
+      storage: this.storage,
+      publishRealtime: async (eventType, source, payload, options) => {
+        await this.publishRealtime(eventType, source, payload, options);
+      },
+      recordDurableTimelineEvent: async (runId, eventType, payload) => {
+        await this.recordDurableTimelineEvent(runId, eventType, payload);
+      },
+      recordImprovementDurableRunCompletion: (run, checkpointState) =>
+        this.recordImprovementDurableRunCompletion(run, checkpointState),
+    };
     this.durableWorkflowRegistry = durableExecutionService.createDurableWorkflowExecutorRegistry(
       durableExecutionService.buildDurableWorkflowExecutors({
-        memoryMaintenance: {
-          storage: this.storage,
-          memoryLifecycleService: this.memoryLifecycleService,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
-        },
+        memoryMaintenance: { ...durableCompletion, memoryLifecycleService: this.memoryLifecycleService },
         chatTurn: this.buildDurableChatTurnWorkflowHost(),
         chatPostCommitEffect: chatPostCommitRuntime.effectExecutor,
-        learningReview: {
-          storage: this.storage,
-          backgroundLearningQueue: this.backgroundLearningQueueService,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, state) => this.recordImprovementDurableRunCompletion(run, state),
-        },
+        learningReview: { ...durableCompletion, backgroundLearningQueue: this.backgroundLearningQueueService },
         proactiveTick: {
           chatProactiveService: this.chatProactiveService,
           gatewaySql: this.gatewaySql,
@@ -3368,23 +3334,11 @@ export class GatewayService {
             await this.isFeatureEnabled(feature as keyof RuntimeSettings["features"]),
           listChatSessionProactiveRuns: (sessionId, limit) =>
             this.chatProactiveService.listChatSessionProactiveRuns(sessionId, limit),
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
+          publishRealtime: durableCompletion.publishRealtime,
         },
-        approvalWait: {
-          storage: this.storage,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
-        },
+        approvalWait: { ...durableCompletion },
         connectorDelivery: {
-          storage: this.storage,
+          ...durableCompletion,
           onConnectorDeliveryCompleted: (run, payload, state) =>
             this.browserErrandService.onConnectorDeliveryCompleted(run.runId, payload, state),
           requireConnectorRecord: async (connectorId) => await this.requireConnectorRecord(connectorId),
@@ -3399,39 +3353,15 @@ export class GatewayService {
           invokeMcpTool: async (input) => await this.invokeMcpTool(input),
           approvalRemoteTokenSecrets: this.approvalRemoteTokenSecrets,
           resolveDurableRunHookWorkspaceId: async (run) => await this.resolveDurableRunHookWorkspaceId(run),
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
         },
         hookDelivery: {
-          storage: this.storage,
+          ...durableCompletion,
           hooksService: this.hooksService,
           durableRunService: this.durableRunService,
           computeDurableRetryDelayMs: (current, attemptNo) => this.computeDurableRetryDelayMs(current, attemptNo),
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
         },
         externalSideEffectReplay: {
-          storage: this.storage,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
+          ...durableCompletion,
           // Kill switch: externalSideEffectReplayJobsV1Disabled (`*Disabled` ⇒
           // feature ON by default). Disabled ⇒ the hook returns undefined,
           // byte-identical to before this hook existed (job_unavailable).
@@ -3445,31 +3375,12 @@ export class GatewayService {
                 ),
         },
         orchestration: {
-          storage: this.storage,
+          ...durableCompletion,
           durableRunService: this.durableRunService,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
           executeDurableOrchestrationRun: async (run, context) =>
             await this.executeDurableOrchestrationRun(run, context),
         },
-        curatorTick: {
-          storage: this.storage,
-          curatorService: this.curatorService,
-          publishRealtime: async (eventType, source, payload, options) => {
-            await this.publishRealtime(eventType, source, payload, options);
-          },
-          recordDurableTimelineEvent: async (runId, eventType, payload) => {
-            await this.recordDurableTimelineEvent(runId, eventType, payload);
-          },
-          recordImprovementDurableRunCompletion: (run, checkpointState) =>
-            this.recordImprovementDurableRunCompletion(run, checkpointState),
-        },
+        curatorTick: { ...durableCompletion, curatorService: this.curatorService },
       }),
     );
     this.routeCompositionPort = this.buildRouteCompositionPort();
@@ -3513,230 +3424,24 @@ export class GatewayService {
       runWorkbenchCommand: (sessionId, input) =>
         this.routeServices.chatSessions.runChatSessionWorkbenchCommand(sessionId, input),
     });
-    const productSourceApplySupervisor = new ProductSourceApplySupervisor({
-      rootDir: this.config.rootDir,
-      sourceOwner: this.managedSourceInstallService,
-      ...readProductSourceApplySupervisorConfiguration(),
+    const evolution = composeEvolutionControlPlane(this, {
+      mcpAdministration: this.mcpAdministration,
+      capabilitySystem: this.capabilitySystemService,
+      improvements: this.improvementService,
+      managedSources: this.managedSourceInstallService,
+      productSourceUpdates: this.productSourceUpdateService,
+      routeCompositionPort: () => this.getRouteCompositionPort(),
+      channelSetupHost: evolutionChannelSetupHost,
+      hasTemporaryProviderSecret: (planId, providerId) => this.hasTemporaryProviderSecret(planId, providerId),
+      hasTemporaryProviderOAuthCredential: (...args) => this.hasTemporaryProviderOAuthCredential(...args),
+      promoteTemporaryProviderSecret: (...args) => this.promoteTemporaryProviderSecret(...args),
+      promoteTemporaryProviderOAuthCredential: (...args) => this.promoteTemporaryProviderOAuthCredential(...args),
+      discardTemporaryProviderSecret: (planId, providerId) => this.discardTemporaryProviderSecret(planId, providerId),
+      discardTemporaryProviderOAuthCredential: (planId, providerId) =>
+        this.discardTemporaryProviderOAuthCredential(planId, providerId),
     });
-    const evolutionAdapters = new EvolutionControlPlaneAdapterRegistry([
-      new RetiredCapabilityPackChangePlanAdapter(),
-      createConnectorInstallChangePlanAdapter(this, this.mcpAdministration),
-      new ModelChangePlanAdapter({
-        getChatSessionPrefs: (sessionId) => this.getChatSessionPrefs(sessionId),
-        updateChatSessionPrefs: (sessionId, input) => this.updateChatSessionPrefs(sessionId, input),
-        getSettings: () => this.getSettings(),
-        updateSettings: (input) => this.updateSettings(input),
-        listModels: (providerId) => this.llmService.listModels(providerId),
-        getDispatchReasoningEfforts: (providerId, model) =>
-          this.llmService.getDispatchReasoningEfforts(providerId, model),
-      }),
-      new RuntimeConfigurationChangePlanAdapter({
-        ...settingsAuthService.bindRuntimeConfigurationSettings(this, () => this.config),
-        listModels: (providerId) => this.llmService.listModels(providerId),
-        previewLlamaModels: (baseUrl) => this.llmService.previewModels({ providerId: "llamacpp", baseUrl }),
-        resolveManagedSelection: (selectionId, workspaceId) =>
-          this.llamaCppSetupSelection.resolve(selectionId, workspaceId),
-        discardManagedSelection: (selectionId) => this.llamaCppSetupSelection.discard(selectionId),
-        refreshLlamaRuntime: () => this.llamaCppRuntime.refresh(),
-        ...createRuntimeConfigurationOwnerChecks(() => this.getRouteCompositionPort()),
-        hasTemporaryAuthCredential: (planId) =>
-          Boolean(this.secretStore.getSecret(runtimeTemporaryAuthAccount(planId))?.trim()),
-        consumeTemporaryAuthCredential: (planId) => {
-          const account = runtimeTemporaryAuthAccount(planId);
-          const secret = this.secretStore.getSecret(account);
-          if (!secret?.trim()) throw new ValidationError({ message: "Temporary Gateway credential is unavailable." });
-          this.secretStore.deleteSecret(account);
-          return secret;
-        },
-        discardTemporaryAuthCredential: (planId) => this.secretStore.deleteSecret(runtimeTemporaryAuthAccount(planId)),
-        webSearchCredentials: this.webSearchCredentials,
-      }),
-      new ProviderConnectionChangePlanAdapter({
-        getSettings: () => this.getSettings(),
-        getProviderConfig: (providerId) =>
-          this.llmService.exportConfigFile().providers.find((provider) => provider.providerId === providerId),
-        updateSettings: (input) => this.updateSettings(input),
-        hasTemporarySecret: (planId, providerId) => this.hasTemporaryProviderSecret(planId, providerId),
-        hasTemporaryOAuthCredential: (...args) => this.hasTemporaryProviderOAuthCredential(...args),
-        promoteTemporarySecret: (planId, providerId, expectedRevision, storage, envVar) =>
-          this.promoteTemporaryProviderSecret(planId, providerId, expectedRevision, storage, envVar),
-        promoteTemporaryOAuthCredential: (...args) => this.promoteTemporaryProviderOAuthCredential(...args),
-        removeProviderApiKey: async (providerId, expectedRevision, storage) => {
-          const result = await this.deleteProviderSecret({ providerId, expectedRevision, storage });
-          return {
-            revision: result.revision,
-            evidenceRefs: [
-              `provider:${providerId}:secret_owner_revision:${result.revision}:removed:${storage ?? "all"}`,
-            ],
-          };
-        },
-        removeProviderOAuthCredential: async (providerId, expectedRevision) => {
-          const settings = await this.getSettings();
-          if (settings.revision !== expectedRevision) {
-            throw new ConflictError({
-              code: "WRITE_CONFLICT",
-              message: "Provider settings changed before OAuth removal.",
-              details: { expectedRevision, currentRevision: settings.revision },
-            });
-          }
-          if (providerId !== "openai-codex") {
-            throw new ValidationError({ message: "This OAuth provider does not expose a governed credential owner." });
-          }
-          this.llmService.deleteOpenAICodexOAuthCredential();
-          return {
-            revision: settings.revision,
-            evidenceRefs: [`provider:${providerId}:oauth_owner_removed:settings_revision:${settings.revision}`],
-          };
-        },
-        getProviderApiKeyStatus: (providerId) => this.getProviderSecretStatus(providerId),
-        getProviderOAuthCredentialStatus: (providerId) => {
-          if (providerId !== "openai-codex") {
-            return { connected: false };
-          }
-          return this.llmService.getOpenAICodexOAuthStatus();
-        },
-        discardTemporarySecret: (planId, providerId) => this.discardTemporaryProviderSecret(planId, providerId),
-        discardTemporaryOAuthCredential: (planId, providerId) =>
-          this.discardTemporaryProviderOAuthCredential(planId, providerId),
-        refreshLocalLoginReadiness: () => this.llmService.refreshClaudeCodeCliReadiness(),
-        verifyProvider: (providerId) =>
-          verifyProviderConnection(
-            {
-              getSettings: () => this.getSettings(),
-              listModelsWithSource: (id) => this.llmService.listModelsWithSource(id),
-            },
-            providerId,
-          ),
-      }),
-      new ChannelConnectionChangePlanAdapter({
-        getDefinition: (catalogId) => getChannelSetupDefinition(evolutionChannelSetupHost, catalogId),
-        createDraft: (input) => createChannelSetupDraft(evolutionChannelSetupHost, input),
-        getDraft: async (draftId) => await this.storage.channelSetupDrafts.get(draftId),
-        updateDraft: (draftId, input) => updateChannelSetupDraft(evolutionChannelSetupHost, draftId, input),
-        validateDraft: (draftId, expectedRevision) =>
-          validateChannelSetupDraft(evolutionChannelSetupHost, draftId, expectedRevision),
-        finalizeDraft: (draftId, expectedRevision) =>
-          finalizeChannelSetupDraft(evolutionChannelSetupHost, draftId, expectedRevision),
-        discardDraft: (draftId, expectedRevision) =>
-          discardChannelSetupDraft(evolutionChannelSetupHost, draftId, expectedRevision),
-        getConnection: async (connectionId) => await this.storage.integrationConnections.get(connectionId),
-      }),
-      new RuntimeRemediationChangePlanAdapter({
-        getState: (remediationId) => this.storage.governedRemediations.getState(remediationId),
-      }),
-      new CapabilityCandidateChangePlanAdapter({
-        getProposalDetail: (proposalId) => this.capabilitySystemService.getProposalDetail(proposalId),
-        getCandidateDetail: (candidateId) => this.capabilitySystemService.getCandidateDetail(candidateId),
-        promoteCandidate: (candidateId, expectedRevision, versionId, requesterId) =>
-          this.capabilitySystemService.promoteCandidate(candidateId, expectedRevision, versionId, requesterId),
-        revokeCandidate: (candidateId, expectedRevision, versionId, requesterId) =>
-          this.capabilitySystemService.revokeCandidate(candidateId, expectedRevision, versionId, requesterId),
-        rollbackCandidate: (candidateId, targetVersionId, expectedRevision, requesterId) =>
-          this.capabilitySystemService.rollbackCandidate(candidateId, targetVersionId, expectedRevision, requesterId),
-      }),
-      new ImprovementCandidateChangePlanAdapter({
-        getReview: (candidateId) => this.improvementService.getCuratorReviewItem(candidateId),
-        activateCandidate: (candidateId, input) =>
-          this.improvementService.activateImprovementCandidate(candidateId, input),
-        requestRollbackApproval: (activationId, input) =>
-          this.improvementService.requestImprovementRollbackApproval(activationId, input),
-      }),
-      new ManagedSourceRegistrationChangePlanAdapter(this.managedSourceInstallService),
-      new ProductSourceUpdateChangePlanAdapter({
-        sourceUpdates: this.productSourceUpdateService,
-        supervisor: productSourceApplySupervisor,
-        isEnabled: async () => await this.isFeatureEnabled("productSourceEvolutionV1Enabled"),
-        acceptAppliedBaseline: (input) => this.managedSourceInstallService.acceptAppliedBaseline(input),
-        createProtectedApproval: async (plan, manifest) => {
-          const approval = await this.createApproval({
-            kind: "change_plan_protected_source_update",
-            riskLevel: "danger",
-            payload: {
-              planId: plan.planId,
-              manifestId: manifest.manifestId,
-              manifestSha256: manifest.manifestSha256,
-              patchSha256: manifest.patchSha256,
-              rollbackSha256: manifest.rollbackSha256,
-              protectedAreas: manifest.protectedAreas,
-              priorApprovalRefs: plan.approvalRefs,
-            },
-            preview: {
-              title: "Protected-core GoatCitadel source update",
-              summary: plan.summary,
-              changedFiles: manifest.changedFiles.map((item) => item.path),
-              protectedAreas: manifest.protectedAreas,
-            },
-            rollbackNote: "Automatic compensation is limited to the exact rollback patch bound to this manifest.",
-            linkage: changePlanApprovalLinkage(plan.origin, "change_plan_protected_source_update"),
-            ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}),
-          });
-          return approval.approvalId;
-        },
-      }),
-    ]);
-    this.evolutionControlPlaneService = new EvolutionControlPlaneService({
-      repository: this.storage.changePlans,
-      adapters: evolutionAdapters,
-      isEnabled: async () => await this.isFeatureEnabled("evolutionControlPlaneV1Enabled"),
-      // The operator's opt-in never applies to a remote_hardened install, which never reads it.
-      allowsOperatorApprovalSkip: () =>
-        allowsOperatorApprovalSkip(this.config.assistant.deploymentProfile, () =>
-          this.isFeatureEnabled("settingsApprovalSkipEnabled"),
-        ),
-      appendAudit: async (event, payload) => {
-        await this.storage.audit.append("approvals", { event, ...payload });
-      },
-      publishRealtime: async (event, payload) => {
-        await this.publishRealtime(event, "evolution_control_plane", payload, {
-          eventClass: "operational_signal",
-          eventAuthority: "retained_stream",
-          links: {
-            workspaceId: typeof payload.workspaceId === "string" ? payload.workspaceId : undefined,
-            sessionId: typeof payload.sessionId === "string" ? payload.sessionId : undefined,
-          },
-        });
-      },
-      getApprovalDisposition: async (approvalId) => {
-        try {
-          return await readChangePlanApprovalDisposition(this.storage.approvals, approvalId);
-        } catch (error) {
-          if (error instanceof NotFoundError) return undefined;
-          throw error;
-        }
-      },
-      createApproval: async (plan) => {
-        const approval = await this.createApproval({
-          kind: "change_plan_effect",
-          riskLevel: plan.risk === "danger" ? "danger" : "caution",
-          payload: {
-            planId: plan.planId,
-            kind: plan.kind,
-            scope: plan.scope,
-            intentHash: plan.intentHash,
-            targetOwnerId: plan.target.ownerId,
-            targetResourceId: plan.target.resourceId,
-            targetRevision: plan.target.expectedRevision,
-            targetHash: plan.target.expectedHash,
-            adapterId: plan.adapter.adapterId,
-            adapterVersion: plan.adapter.version,
-            actionSnapshotHash: plan.actionSnapshotHash,
-            evidenceRefs: plan.evidenceRefs,
-            rollbackRefs: plan.rollbackRefs,
-          },
-          preview: {
-            title: plan.title,
-            summary: plan.summary,
-            impact: plan.impact,
-            risk: plan.risk,
-          },
-          rollbackNote:
-            "If this plan saved a way to undo the change, you can roll it back once the change has run. Rolling back uses only what this plan saved, and asks you to confirm first.",
-          linkage: changePlanApprovalLinkage(plan.origin, "change_plan_effect"),
-          ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}),
-        });
-        return approval.approvalId;
-      },
-    });
+    const evolutionAdapters = evolution.adapters;
+    this.evolutionControlPlaneService = evolution.service;
     this.llamaCppSetupService = new LlamaCppSetupService({
       getSettings: () => this.getSettings(),
       runtime: this.llamaCppRuntime,
@@ -13116,14 +12821,4 @@ function dedupeStrings(values: readonly string[]): string[] {
     out.push(trimmed);
   }
   return out;
-}
-
-function changePlanApprovalLinkage(origin: ChangePlanRecord["origin"], actionType: string) {
-  return {
-    workspaceId: origin.workspaceId,
-    ...(origin.sessionId ? { sessionId: origin.sessionId } : {}),
-    ...(origin.turnId ? { turnId: origin.turnId } : {}),
-    ...(origin.actorId ? { operatorId: origin.actorId } : {}),
-    actionType,
-  };
 }
