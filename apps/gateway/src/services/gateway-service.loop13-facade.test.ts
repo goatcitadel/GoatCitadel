@@ -1530,6 +1530,7 @@ describe("GatewayService Loop 13 channel, lifecycle, and runtime facade behavior
       improvementService: { initialize: vi.fn(async () => undefined), stopScheduler: vi.fn() },
       initCritical: vi.fn(async () => undefined),
       llamaCppRuntime: { close: vi.fn(async () => undefined) },
+      memoryEmbeddingRuntime: { close: vi.fn(async () => undefined) },
       // close() reaps parked warm Claude Code CLI processes through LlmService.close().
       llmService: { close: vi.fn(async () => undefined) },
       mcpStdioSessions: { close: vi.fn() },

@@ -24,6 +24,7 @@ import {
   type EmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
 import { resolveWardEffectForExternalAction, type CitadelWardGateStorage } from "./citadel-ward-gate.js";
+import { MEMORY_EMBEDDING_MODEL_CATALOG } from "./memory-embedding-model-catalog.js";
 
 /**
  * Turns the operator's `assistant.memory.embeddings` setting into the single
@@ -41,13 +42,30 @@ export interface MemoryEmbeddingsRuntimeConfig {
 export interface MemoryEmbeddingsLocalServer {
   baseUrl: string;
   state: MemoryEmbeddingsServerStatus;
+  /** Why a `failed` server cannot embed, when the cause is known (a refused model is `model_missing`). */
+  failure?: MemoryEmbeddingsFallbackReason;
 }
 
 export interface MemoryEmbeddingsRuntimeInput {
   config: MemoryEmbeddingsRuntimeConfig;
   env: NodeJS.ProcessEnv;
-  /** The managed embedding server (Task 4). Absent until it exists. */
+  /** The managed embedding server. Absent: the registered source (see `setMemoryEmbeddingsLocalServerSource`) is read. */
   localServer?: MemoryEmbeddingsLocalServer;
+}
+
+/** Reads the managed embedding server's live state; the Gateway registers its embedding runtime here. */
+export type MemoryEmbeddingsLocalServerSource = () => MemoryEmbeddingsLocalServer | undefined;
+
+let localServerSource: MemoryEmbeddingsLocalServerSource | undefined;
+
+export function setMemoryEmbeddingsLocalServerSource(source: MemoryEmbeddingsLocalServerSource | undefined): void {
+  localServerSource = source;
+}
+
+function withLocalServer<T extends Omit<MemoryEmbeddingsRuntimeInput, "config">>(input: T): T {
+  if (input.localServer || !localServerSource) return input;
+  const localServer = localServerSource();
+  return localServer ? { ...input, localServer } : input;
 }
 
 /**
@@ -78,14 +96,8 @@ const EMBEDDING_ENV_KEYS = [
 const REMOTE_DEFAULT_MODEL_ID = "text-embedding-3-small";
 const LLAMACPP_DEFAULT_MODEL_ID = "llamacpp-embedding";
 
-/** Known local models; Task 4's pinned catalog replaces this. */
-const KNOWN_LOCAL_MODELS: ReadonlyMap<string, { dimensions: number; queryPrefix?: string; documentPrefix?: string }> =
-  new Map([
-    [
-      DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
-      { dimensions: 768, queryPrefix: "search_query: ", documentPrefix: "search_document: " },
-    ],
-  ]);
+/** Known local models: the pinned catalog (O2). */
+const KNOWN_LOCAL_MODELS = MEMORY_EMBEDDING_MODEL_CATALOG;
 
 const USABLE_SERVER_STATES = new Set<MemoryEmbeddingsServerStatus["state"]>(["running", "stopped", "starting"]);
 
@@ -118,7 +130,7 @@ export function applyMemoryEmbeddingsRuntime(
 ): MemoryEmbeddingsRuntimeStatus {
   const { config: _config, ...context } = input;
   appliedContext = { input: context, ...(wardStorage ? { wardStorage } : {}) };
-  const { source, status } = resolveMemoryEmbeddingsRuntime(input);
+  const { source, status } = resolveMemoryEmbeddingsRuntime(withLocalServer(input));
   setEmbeddingRuntimeSource(source);
   // Every remote embedding, settings or environment, consults the ward guard.
   setEmbeddingRemoteWorkspaceGuard(
@@ -177,7 +189,7 @@ export async function resolveWorkspaceEmbeddingMode(
   input: MemoryEmbeddingsRuntimeInput,
   wardStorage?: MemoryEmbeddingsWardStorage,
 ): Promise<WorkspaceEmbeddingMode> {
-  const { status } = resolveMemoryEmbeddingsRuntime(input);
+  const { status } = resolveMemoryEmbeddingsRuntime(withLocalServer(input));
   if (status.matchMode === "word_match_only") {
     return { matchMode: "word_match_only", ...(status.reason ? { reason: status.reason } : {}) };
   }
@@ -190,7 +202,10 @@ export async function resolveWorkspaceEmbeddingMode(
 
 /** Status for `retrievalStatus` until the re-index job (Task 5) reports progress. */
 export function readMemoryEmbeddingsStatus(input: MemoryEmbeddingsRuntimeInput): MemoryEmbeddingsStatus {
-  return { ...resolveMemoryEmbeddingsRuntime(input).status, reindex: { ...IDLE_MEMORY_EMBEDDINGS_REINDEX } };
+  return {
+    ...resolveMemoryEmbeddingsRuntime(withLocalServer(input)).status,
+    reindex: { ...IDLE_MEMORY_EMBEDDINGS_REINDEX },
+  };
 }
 
 function resolveLocal(
@@ -204,9 +219,7 @@ function resolveLocal(
     return { status: { ...wordMatchOnly(config, "settings", "local_url_not_loopback"), ...server } };
   }
   if (!url) {
-    const reason: MemoryEmbeddingsFallbackReason =
-      localServer?.state.state === "failed" ? "server_unavailable" : "model_missing";
-    return { status: { ...wordMatchOnly(config, "settings", reason), ...server } };
+    return { status: { ...wordMatchOnly(config, "settings", managedServerFallbackReason(localServer)), ...server } };
   }
   const modelId = config.model ?? (config.url ? LLAMACPP_DEFAULT_MODEL_ID : DEFAULT_MEMORY_EMBEDDING_MODEL_ID);
   const known = KNOWN_LOCAL_MODELS.get(modelId);
@@ -314,6 +327,20 @@ function wordMatchOnly(
     source,
     ...(reason ? { reason } : {}),
   };
+}
+
+/** Why the managed server cannot embed: no model yet, a refused model, or a server that cannot run. */
+function managedServerFallbackReason(
+  localServer: MemoryEmbeddingsLocalServer | undefined,
+): MemoryEmbeddingsFallbackReason {
+  switch (localServer?.state.state) {
+    case "failed":
+      return localServer.failure ?? "server_unavailable";
+    case "not_installed":
+      return "server_unavailable";
+    default:
+      return "model_missing";
+  }
 }
 
 function managedServerUrl(localServer: MemoryEmbeddingsLocalServer | undefined): string | undefined {

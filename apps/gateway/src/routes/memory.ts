@@ -7,6 +7,7 @@ import { commitMutationIdempotencyAlongsideCanonicalWrite, markMutationCommitted
 import { sendRouteError } from "./_error-handler.js";
 import { withRouteAccess } from "./route-access.js";
 import { normalizeMemoryForgetCriteria } from "../services/security-utils.js";
+import { MEMORY_EMBEDDING_MODEL_CATALOG } from "../services/memory-embedding-model-catalog.js";
 import {
   maintenancePolicyPatchSchema,
   maintenanceRecommendationAcceptSchema,
@@ -30,6 +31,8 @@ const structuredHistoryParamsSchema = z.object({
   kind: z.enum(["entity", "relation", "decision"]),
   id: z.string().trim().min(1),
 });
+
+const embeddingModelDownloadSchema = z.object({ modelId: z.string().trim().min(1).max(128) }).strict();
 
 const contextParamsSchema = z.object({
   contextId: z.string().trim().min(1),
@@ -518,6 +521,28 @@ export const memoryRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/api/v1/memory/retrieval/status", operatorOnly, async (_request, reply) => {
     return reply.send(await memory.getRetrievalStatus());
+  });
+
+  fastify.get("/api/v1/memory/embeddings/status", operatorOnly, async (_request, reply) => {
+    return reply.send(await memory.getEmbeddingsStatus());
+  });
+
+  // One download at a time is the owner's dedupe boundary: asking again for the model already downloading returns its progress.
+  fastify.post("/api/v1/memory/embeddings/model/download", operatorOnly, async (request, reply) => {
+    const parsed = embeddingModelDownloadSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Name an embedding model from the catalog." });
+    }
+    if (!MEMORY_EMBEDDING_MODEL_CATALOG.has(parsed.data.modelId)) {
+      return reply.code(400).send({ error: "That embedding model is not in the pinned catalog." });
+    }
+    try {
+      return reply.code(202).send(await memory.downloadEmbeddingModel(parsed.data.modelId));
+    } catch (error) {
+      return reply
+        .code(409)
+        .send({ error: error instanceof Error ? error.message : "The embedding model download could not start." });
+    }
   });
 
   fastify.post("/api/v1/memory/retrieval-benchmark", operatorOnly, async (request, reply) => {

@@ -1058,6 +1058,57 @@ describe("llama.cpp runtime helpers", () => {
     });
   });
 
+  it("download pins the catalog revision", async () => {
+    const tempRoot = await makeTempDir();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: string | URL | Request, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
+              once: true,
+            });
+          }),
+      ) as typeof fetch,
+    );
+    const service = new LlamaCppRuntimeService({
+      rootDir: tempRoot,
+      config: createConfig({ launch: { modelsRootPath: "models" } }),
+    });
+
+    const queued = await service.startHuggingFaceDownload({
+      repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
+      filename: "nomic-embed-text-v1.5.Q8_0.gguf",
+      revision: "0188c9bf409793f810680a5a431e7b899c46104c",
+      sha256: "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+    });
+    await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    service.cancelHuggingFaceDownload(queued.jobId);
+
+    expect(queued.sourceUrl).toBe(
+      "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/0188c9bf409793f810680a5a431e7b899c46104c/nomic-embed-text-v1.5.Q8_0.gguf",
+    );
+    expect(queued).toMatchObject({ revision: "0188c9bf409793f810680a5a431e7b899c46104c" });
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(queued.sourceUrl);
+  });
+
+  it("keeps a separate state file per runtime instance", async () => {
+    const tempRoot = await makeTempDir();
+    const persistState = vi.fn(async () => undefined);
+    const service = new LlamaCppRuntimeService({
+      rootDir: tempRoot,
+      config: createConfig({ server: { baseUrl: "http://127.0.0.1:18081/v1" } }),
+      stateFileName: "llamacpp-embedding-runtime-state.json",
+      runtimeHooks: { persistState, probeHealth: async () => ({ healthy: false }) },
+    });
+    await service.refresh();
+    expect(persistState).toHaveBeenCalledWith(
+      path.resolve(tempRoot, "data", "llamacpp-embedding-runtime-state.json"),
+      expect.anything(),
+    );
+    await service.close();
+  });
+
   it("rejects malformed Hugging Face download inputs and unknown download job lookups", async () => {
     const tempRoot = await makeTempDir();
     const service = new LlamaCppRuntimeService({
@@ -1077,6 +1128,9 @@ describe("llama.cpp runtime helpers", () => {
     await expect(
       service.startHuggingFaceDownload({ repo: "owner/model", filename: "model.gguf", sha256: "abc" }),
     ).rejects.toThrow("SHA256");
+    await expect(
+      service.startHuggingFaceDownload({ repo: "owner/model", filename: "model.gguf", revision: "../main" }),
+    ).rejects.toThrow("revision");
     expect(() => service.getHuggingFaceDownloadStatus("missing")).toThrow("Unknown llama.cpp download job");
     expect(() => service.cancelHuggingFaceDownload("missing")).toThrow("Unknown llama.cpp download job");
   });

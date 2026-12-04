@@ -164,6 +164,7 @@ function createDeferredInitHarness(overrides: Record<string, unknown> = {}) {
     },
     inboundChannelEventService: { start: vi.fn(async () => undefined) },
     llamaCppRuntime: { close: vi.fn(async () => undefined), init: vi.fn(async () => undefined) },
+    memoryEmbeddingRuntime: { close: vi.fn(async () => undefined), init: vi.fn(async () => undefined) },
     // close() reaps parked warm Claude Code CLI processes through LlmService.close().
     llmService: { close: vi.fn(async () => undefined) },
     isFeatureEnabled: vi.fn((flag: string) => flag === "chatTurnInterruptionRecoveryV1Disabled"),
@@ -470,6 +471,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       improvementService: { stopScheduler: vi.fn() },
       inboundChannelEventService: { close: vi.fn() },
       llamaCppRuntime: { close: vi.fn(async () => undefined) },
+      memoryEmbeddingRuntime: { close: vi.fn(async () => undefined) },
       llmService: { close: vi.fn(async () => undefined) },
       maintenanceScheduler: { stop: maintenanceStop },
       npuSidecar: { close: vi.fn(async () => undefined) },

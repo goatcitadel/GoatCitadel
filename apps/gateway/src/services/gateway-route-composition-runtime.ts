@@ -11,6 +11,7 @@ import { createHooksRoutePort } from "./hooks-route-service.js";
 import { createLocalAiRouteService as createLocalAiRoutePort } from "./local-ai-route-service.js";
 import { createLlamaCppRoutePort } from "./llama-cpp-route-service.js";
 import { acquireBoundLlamaCppEmbeddingLease } from "./llama-cpp-provider-lease.js";
+import { managedEmbeddingLeaseRuntimes } from "./llama-cpp-embedding-runtime.js";
 import { createMeshRoutePort } from "./mesh-route-service.js";
 import { COMPANION_SIGNED_APPROVALS_ENABLED } from "./companion-signed-approval.js";
 import { MobileApprovalKeyService } from "./mobile-approval-key-service.js";
@@ -306,8 +307,10 @@ export function composeRuntimeAdminRouteDependencies(
         gateway.readSettingsRevision();
         return acquireBoundLlamaCppEmbeddingLease({
           request,
-          configuredBaseUrl: gateway.config.assistant.llamaCpp.server.baseUrl,
-          runtime: gateway.llamaCppRuntime,
+          runtimes: managedEmbeddingLeaseRuntimes({
+            baseUrl: gateway.config.assistant.llamaCpp.server.baseUrl,
+            runtime: gateway.llamaCppRuntime,
+          }),
         });
       },
       createApproval: (input) => gateway.createApproval(input),
