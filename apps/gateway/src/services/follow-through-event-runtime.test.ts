@@ -8,9 +8,11 @@ import {
   canonicalJsonString,
   computeEffectiveChatTurnRequestMaterialSha256,
   ConflictError,
+  NotFoundError,
   type CronRunExecutionToken,
 } from "@goatcitadel/contracts";
 import { buildCronChatAdmissionIdentity } from "./chat-autonomous-turn-service.js";
+import { ScheduledChatProviderRouteError } from "./chat-feature-admission-service.js";
 import { CronAutomationService } from "./gateway/cron-automation-service.js";
 import { createTestCronSpecOwner } from "./gateway/cron-spec-owner.test-utils.js";
 import {
@@ -18,6 +20,7 @@ import {
   EVENT_SESSION_RETRY_DEADLINE_MS,
   EVENT_SESSION_RETRY_INITIAL_DELAY_MS,
   EVENT_SOURCE_UNAVAILABLE_MESSAGE,
+  eventRetryDeadlineMessage,
 } from "./gateway/cron-event-session-retry.js";
 import {
   followThroughEventCursorKey,
@@ -527,8 +530,7 @@ it("never settles failed a retry whose child turn was committed before a conflic
     const run = race.eventRuns()[0]!;
     expect(run.status).toBe("admitting");
     expect(race.storage.durableRuns.getRun(buildCronChatAdmissionIdentity(run as never).durableRunId)).toBeDefined();
-    // Even past the deadline, recovery attaches the committed child rather than failing the occurrence.
-    race.advance(EVENT_SESSION_RETRY_DEADLINE_MS + 60_000);
+    // The committed child, not a deadline or a failure, decides the outcome: recovery replays and attaches it.
     await race.newOwner().recoverPendingAgentTurnCronRuns();
     expect(race.agentTurn).toHaveBeenCalledTimes(3);
     expect(race.eventRuns()).toHaveLength(1);
@@ -552,6 +554,100 @@ it("leaves an occurrence whose retry schedule was lost to boot recovery, which r
     expect(race.agentTurn).toHaveBeenCalledTimes(2);
     expect(race.eventRuns()).toHaveLength(1);
     expect(race.eventRuns()[0]?.childDurableRunId).toBeDefined();
+  } finally {
+    await race.cleanup();
+  }
+});
+it("settles at once, with its own reason, a retry refused because a record it needs is gone", async () => {
+  for (const [prefix, refusal, reason] of [
+    ["gc-event-wake-notfound-", () => new NotFoundError({ entity: "Chat session", id: "s" }), "Chat session"],
+    ["gc-event-wake-route-", () => new ScheduledChatProviderRouteError(), "could not verify its provider and model"],
+  ] as const) {
+    const race = await seedSessionRace(prefix);
+    try {
+      await race.tick();
+      race.control.refusal = refusal;
+      race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+      await race.tick();
+      expect(race.agentTurn).toHaveBeenCalledTimes(2);
+      expect(race.eventRuns()[0]).toMatchObject({ status: "failed" });
+      expect(String(race.eventRuns()[0]?.failure?.message)).toContain(reason);
+      expect(race.storage.cronJobs.get(race.job.jobId)).toMatchObject({
+        activeRunId: undefined,
+        lastRunStatus: "failed",
+      });
+      expect(race.cursorRunId()).toBe(race.event.runId);
+    } finally {
+      await race.cleanup();
+    }
+  }
+});
+it("settles a provider-route refusal on an event occurrence's first attempt with its message", async () => {
+  const race = await seedSessionRace("gc-event-wake-route-first-");
+  try {
+    race.control.refusal = () => new ScheduledChatProviderRouteError();
+    await race.tick();
+    expect(race.agentTurn).toHaveBeenCalledTimes(1);
+    expect(race.eventRuns()[0]).toMatchObject({
+      status: "failed",
+      failure: { message: new ScheduledChatProviderRouteError().message },
+    });
+    expect(race.storage.cronJobs.get(race.job.jobId)?.activeRunId).toBeUndefined();
+  } finally {
+    await race.cleanup();
+  }
+});
+it("records why each deferred attempt waits, warns on a new cause, and names it at the deadline", async () => {
+  const race = await seedSessionRace("gc-event-wake-reason-");
+  const warnings: string[] = [];
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+    const line = String(chunk);
+    if (line.includes("event follow-up deferred")) warnings.push(line);
+    return true;
+  });
+  try {
+    race.control.refusal = () => new Error("storage write timed out");
+    await race.tick();
+    race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    await race.tick();
+    expect(race.agentTurn).toHaveBeenCalledTimes(2);
+    // Same cause twice: one warning. A new cause warns again.
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("storage write timed out");
+    const output = JSON.parse(race.storage.cronJobs.get(race.job.jobId)?.lastRunOutput ?? "{}");
+    expect(output).toMatchObject({ status: "admitting", deferredReason: "storage write timed out" });
+    race.control.refusal = leaseStale;
+    race.advance(2 * EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    await race.tick();
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]).toContain("SESSION_MUTATION_REQUEST_LEASE_STALE");
+    // At the deadline the failure names the last cause.
+    race.advance(EVENT_SESSION_RETRY_DEADLINE_MS + 60_000);
+    await race.tick();
+    expect(race.eventRuns()[0]).toMatchObject({
+      status: "failed",
+      failure: { message: eventRetryDeadlineMessage("Session mutation request lease is stale.") },
+    });
+  } finally {
+    stderr.mockRestore();
+    await race.cleanup();
+  }
+});
+it("attaches a committed child in the same process after a conflict, through the wake's re-entry", async () => {
+  const race = await seedSessionRace("gc-event-wake-reenter-");
+  try {
+    await race.tick();
+    race.control.refusal = undefined;
+    race.control.afterCommit = () =>
+      new ConflictError({ code: "STATE_CONFLICT", message: "Cron run child linkage changed." });
+    race.advance(EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+    // The cadence retry commits the child and then conflicts; the wake in the same tick re-enters and attaches it.
+    await race.tick();
+    expect(race.agentTurn).toHaveBeenCalledTimes(3);
+    const run = race.eventRuns()[0]!;
+    expect(run.status).not.toBe("failed");
+    expect(run.childDurableRunId).toBe(buildCronChatAdmissionIdentity(run as never).durableRunId);
+    expect(race.cursorRunId()).toBe(race.event.runId);
   } finally {
     await race.cleanup();
   }

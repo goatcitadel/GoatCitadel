@@ -183,6 +183,14 @@ function normalizeAgentTurnCreatedBy(value: unknown): NonNullable<CronAgentTurnC
   };
 }
 
+/** A deterministic refusal before the handler runs: the same occurrence fails the same way on every attempt. */
+export class AgentTurnCronConfigurationError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "AgentTurnCronConfigurationError";
+  }
+}
+
 /**
  * Admit a scheduled `agent_turn` child under the canonical cron execution
  * token. Enqueue/attachment is deliberately non-terminal: the automation
@@ -209,11 +217,13 @@ export async function runAgentTurnCronJob(input: {
     !Number.isSafeInteger(input.cronRun.executionGeneration) ||
     input.cronRun.executionGeneration < 1
   ) {
-    throw new Error(`Canonical cron execution token does not own ${input.job.jobId}/${input.runId}.`);
+    throw new AgentTurnCronConfigurationError(
+      `Canonical cron execution token does not own ${input.job.jobId}/${input.runId}.`,
+    );
   }
   const agentTurnConfig = input.job.actionConfig?.agentTurn;
   if (!agentTurnConfig?.prompt?.trim()) {
-    throw new Error(`agent_turn cron job missing prompt: ${input.normalizedJobId}`);
+    throw new AgentTurnCronConfigurationError(`agent_turn cron job missing prompt: ${input.normalizedJobId}`);
   }
   const outcome = await input.runHandler({
     job: input.job,
