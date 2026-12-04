@@ -22,6 +22,7 @@ import type {
   IntegrationOperatorAction,
   LlmProviderAuthReadiness,
   LlmProviderConfig,
+  MemoryEmbeddingsConfig,
   NpuRuntimeStatus,
   OnboardingState,
   OrchestrationRun,
@@ -497,6 +498,8 @@ export interface RuntimeSettingsResponse {
       distillerProviderId?: string;
       distillerModel?: string;
     };
+    /** Memory search embeddings as saved. A remote key is only ever named (`apiKeyEnv`), never sent. */
+    embeddings?: MemoryEmbeddingsConfig;
   };
   web?: {
     firecrawl: {

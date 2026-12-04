@@ -34,6 +34,8 @@ const CONTROL_TERMS: Record<string, string> = {
     "provider api key credential secret endpoint base url oauth login model catalog routing default llm guided expert diagnostics connection ollama openai compatible claude code cli let it use goatcitadel tools tool bridge model reasoning thinking thought process",
   "local-ai":
     "hardware memory model fit download serve endpoint jobs local inference llama.cpp llamacpp gguf gpu cpu npu",
+  memory:
+    "memory search embeddings meaning word match re-index reindex recall semantic local model download remote embeddings service opt-in allowlist nomic bge",
   channels:
     "channel setup draft connect discord telegram slack oauth validate test finalize delivery disconnect disable remove delete",
   integrations:

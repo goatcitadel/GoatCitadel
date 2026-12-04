@@ -1,5 +1,6 @@
 import {
   ConflictError,
+  MEMORY_EMBEDDING_PROFILE_VERSION,
   type MemoryEmbeddingProfile,
   type MemoryEmbeddingProfileRequest,
   type ModelUsageAttributionContext,
@@ -173,7 +174,7 @@ const PSEUDO_MODEL_ID = "pseudo-hash-v1";
 const PSEUDO_DIMENSIONS = 64;
 const MIN_PSEUDO_DIMENSIONS = 8;
 const MAX_PSEUDO_DIMENSIONS = 512;
-const EMBEDDING_VERSION = "goatcitadel-embedding-v1";
+const EMBEDDING_VERSION = MEMORY_EMBEDDING_PROFILE_VERSION;
 
 const LLAMACPP_DEFAULT_MODEL_ID = "llamacpp-embedding";
 const REMOTE_DEFAULT_MODEL_ID = "text-embedding-3-small";

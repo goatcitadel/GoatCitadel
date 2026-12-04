@@ -133,7 +133,11 @@ export function ChatAssistantReadiness({
             ) : null}
             <p>
               {readiness.indexedRecall.state === "ready"
-                ? "Indexed memory search is available within current scope."
+                ? readiness.indexedRecall.matchMode === "meaning"
+                  ? "Indexed memory search is available within current scope: finds memories by meaning."
+                  : readiness.indexedRecall.matchMode === "word_match_only"
+                    ? "Indexed memory search is available within current scope: word match only."
+                    : "Indexed memory search is available within current scope."
                 : "Indexed memory search is optional and currently unavailable. Other eligible saved-memory readers keep their current behavior."}
             </p>
             {readiness.indexedRecallSetup ? (

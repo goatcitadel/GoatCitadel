@@ -154,7 +154,7 @@ describe("cold Settings destination projection", () => {
       "Advanced",
     ]);
     // Four sections moved out with Connections, and Capability packs were retired.
-    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 19 : 21);
+    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 20 : 22);
     expect(
       fullPages.map((page) => ({
         ...page,

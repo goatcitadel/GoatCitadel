@@ -7,6 +7,7 @@ import type {
   GlobalToolAccessChange,
   LlmProviderConfig,
   LlmProviderRequestConfig,
+  MemoryEmbeddingsConfig,
   OnboardingBootstrapInput,
   OnboardingBootstrapResult,
   OperatorWriteRootChange,
@@ -112,6 +113,8 @@ export async function patchSettings(input: {
     qmdCacheTtlSeconds?: number;
     qmdDistillerProviderId?: string;
     qmdDistillerModel?: string;
+    /** Memory search embeddings; saved on its own through the operator-only Settings Change Plan. */
+    embeddings?: MemoryEmbeddingsConfig;
   };
   web?: {
     firecrawl?: {

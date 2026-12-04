@@ -122,6 +122,7 @@ The Classic route model and release registry own the compatibility table. [Class
 | `/settings/onboarding` | `ship` | Complete Start Here: provider/local path, first Chat task, retained evidence, and Run Detail inspection. |
 | `/settings/runtime` | `ship` | Configure runtime posture while experimental sidecars stay labeled. |
 | `/settings/local-ai` | `ship` | Inspect local hardware readiness, model-fit recommendations, and approval-gated local model jobs without claiming autonomous installs or mature local inference. |
+| `/settings/memory` | `ship` | Points Classic to Cockpit's Memory search, which says Word match only whenever no real embedding provider is active, downloads the pinned local embedding model, shows re-index progress, and saves remote embeddings only after an operator opt-in and an outbound allowlist entry. |
 | `/settings/workspaces` | `ship` | Configure workspace context, guidance, and extension posture. |
 | `/settings/integrations` | `ship` | Each visible connector has a setup/action path or explicit blocked/incomplete copy. |
 | `/settings/channels` | `ship` | Each visible channel has guided setup with live-auth/send diagnostics or blocked copy. |

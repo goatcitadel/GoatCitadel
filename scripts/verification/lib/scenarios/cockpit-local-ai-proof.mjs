@@ -9,7 +9,7 @@ export function projectLocalAiAuditDiagnostic(input) {
   let gap = Boolean(input?.diagnosticGap), dropped = 0;
   const rows = Array.isArray(input?.violations) ? input.violations : [];
   if (!Array.isArray(input?.violations)) gap = true;
-  const stage = ["readiness", "hardware", "review", "retained-intent", "unknown-locked"].includes(input?.stage) ? input.stage : "other";
+  const stage = ["readiness", "hardware", "review", "retained-intent", "unknown-locked", "memory-search"].includes(input?.stage) ? input.stage : "other";
   if (stage === "other") gap = true;
   const number = value => { if (!Number.isFinite(value) || Math.abs(value) > 100_000) { gap = true;return null; }return value; };
   const rect = value => Object.fromEntries(["x", "y", "width", "height"].map(key => { const result = number(value?.[key]);if (["width", "height"].includes(key) && result !== null && result < 0) { gap = true;return [key, null]; }return [key, result]; }));
@@ -61,6 +61,16 @@ export async function captureLocalAiAuditDiagnostic(page, audit, stage) {
     return { id: rule.id, impact: rule.impact, nodeCount: nodes.length, nodes: nodes.slice(0, 8).map(() => classified[index++] ?? { role: "other", rect: null }) };
   });
   return { stage, diagnosticGap, violationCount: rules.length, violations };
+}
+
+/** Settings › Models › Memory must say what the Gateway's embeddings status says: the match mode and its words. */
+export function assertMemorySearchStatusLine({ status, text }) {
+  assert.ok(["meaning", "word_match_only"].includes(status?.matchMode), "embeddings status names a match mode");
+  const expected = status.matchMode === "meaning" ? "Finds memories by meaning" : "Word match only";
+  const other = status.matchMode === "meaning" ? "Word match only" : "Finds memories by meaning";
+  assert.ok(text.includes(expected), `Memory search shows "${expected}"`);
+  assert.ok(!text.includes(other), `Memory search does not also show "${other}"`);
+  if (status.matchMode === "word_match_only" && status.reason === "off") assert.ok(text.includes("Search by meaning is turned off."));
 }
 
 export function assertLocalAiIntentAgreement({ kind, selected, request, receipt, owner, replay }) {
@@ -231,8 +241,17 @@ export async function runCockpitLocalAiProof({ context, browser, stack, citadelI
         assert.equal(await panel.getByRole("button", { name: "Request serve approval", exact: true }).isDisabled(), true);
         assert.equal(writes.length, 2); assert.deepEqual(unrelatedWrites, []);
         await capture("unknown-locked");
+        stage = "memory search shows the match mode with no write";
+        const embeddings = await api("/api/v1/memory/embeddings/status");
+        await page.getByRole("tab", { name: "Memory", exact: true }).click();
+        const memory = page.getByRole("region", { name: "Memory search", exact: true });
+        await memory.getByText(embeddings.matchMode === "meaning" ? "Finds memories by meaning" : "Word match only", { exact: true }).waitFor();
+        assertMemorySearchStatusLine({ status: embeddings, text: await memory.innerText() });
+        assert.equal(await memory.getByRole("button", { name: "Review change", exact: true }).isDisabled(), true);
+        assert.equal(writes.length, 2); assert.deepEqual(unrelatedWrites, []);
+        await capture("memory-search");
         return { status: "passed", metrics: { modelId: selected.modelId, backend: selected.backend, cancelWrites: 0, approvalIntentWrites: 2,
-          exactOwnerAgreement: true, lostResponseInjected: true, appSessionRemountLock: true, blockingAxe: 0,
+          exactOwnerAgreement: true, lostResponseInjected: true, memorySearchMatchMode: "checked", appSessionRemountLock: true, blockingAxe: 0,
           diagnosticWriteFailure, limitation: "Actual host scan and actual approval intent in an isolated runtime. No approval resolution, model download, server start, provider configuration or inference." }, artifacts: emptyArtifacts({ screenshots, diagnostics }) };
       } catch (error) {
         if (page && !page.isClosed()) { try { await mkdir(screenshotDir, { recursive: true }); const screenshot = path.join(screenshotDir, `ux-budgets-cockpit-local-ai-${variant}-failure.png`);

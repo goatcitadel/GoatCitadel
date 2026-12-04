@@ -60,6 +60,7 @@ export const ROUTE_SECTION_LABELS = {
     "trust-policy": "Trust & policy",
     runtime: "Runtime configuration",
     "local-ai": "Local AI",
+    memory: "Memory",
     workspaces: "Workspaces",
     integrations: "Integrations",
     channels: "Channels",
@@ -84,7 +85,7 @@ export const ROUTE_SECTION_LABELS = {
 export const RAIL_GROUPS: Partial<Record<PrimaryArea, RailGroup[]>> = {
   settings: [
     { id: "settings-general", label: "General", sections: ["general", "personalities"] },
-    { id: "settings-models", label: "Models", sections: ["onboarding", "providers", "local-ai"] },
+    { id: "settings-models", label: "Models", sections: ["onboarding", "providers", "local-ai", "memory"] },
     {
       id: "settings-connections",
       label: "Connections",

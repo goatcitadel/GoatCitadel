@@ -18,6 +18,7 @@ export function cockpitSettingsGroups(): RailGroup[] {
 type SettingsSection = NonNullable<AppRoute["section"]>;
 
 export function settingsSectionHref(section: SettingsSection, item: Pick<RailItem, "area">): string {
+  if (section === "memory") return "/settings/models#memory";
   return section === "general"
     ? "/settings/general#appearance"
     : section === "providers"

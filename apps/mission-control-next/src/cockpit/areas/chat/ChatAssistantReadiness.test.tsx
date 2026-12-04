@@ -134,3 +134,34 @@ it("offers reviewed-skill use setup separately and groups identical unchecked pr
   await act(async () => tree.root.findByProps({ "data-readiness-action": "skill_use" }).props.onClick());
   expect(action).toHaveBeenCalledWith(setup);
 });
+it.each([
+  ["word_match_only", "Indexed memory search is available within current scope: word match only."],
+  ["meaning", "Indexed memory search is available within current scope: finds memories by meaning."],
+  [undefined, "Indexed memory search is available within current scope."],
+] as const)("learning and recall details state the %s match mode", async (matchMode, sentence) => {
+  const readiness = {
+    version: 1,
+    workspaceId: "A",
+    sessionId: "s",
+    configRevision: 1,
+    sourceHash: "a".repeat(64),
+    items: [],
+    learning: {
+      canExtractMemory: true,
+      canDraftSkill: false,
+      canEvaluateMaintenance: false,
+      source: { state: "ready" },
+      memory: { state: "ready" },
+      skill: { state: "disabled" },
+      maintenance: { state: "disabled" },
+      provider: { state: "ready" },
+      budget: { state: "ready" },
+    },
+    indexedRecall: { state: "ready", ...(matchMode ? { matchMode } : {}) },
+  } as AssistantReadinessResponse;
+  await act(async () => {
+    tree = create(<ChatAssistantReadiness readiness={readiness} onAction={vi.fn()} onRefresh={vi.fn()} />);
+  });
+  const lines = tree.root.findAllByType("p").map((p) => p.children.join(""));
+  expect(lines).toContain(sentence);
+});
