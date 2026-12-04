@@ -193,6 +193,8 @@ export class ConfigGenerationService {
   private activePayload: CompleteUnifiedConfigPayload;
   private mirrorRepairPending = false;
   private transactionState: ConfigGenerationHealthSnapshot["transactionState"] = "idle";
+  /** Set once startup's runtime-owner reconciliation finished; background runtime readers wait for it. */
+  private runtimeOwnersReconciled = false;
   private readonly lastRecovery: ConfigGenerationHealthSnapshot["lastRecovery"];
   private runtimeOwnerRecoveryIntent?: ConfigGenerationRuntimeOwnerRecoveryIntent;
   private rollbackRuntimeOwnerRecoveryIntent?: ConfigGenerationRuntimeOwnerRecoveryIntent;
@@ -290,8 +292,23 @@ export class ConfigGenerationService {
     });
   }
 
+  /**
+   * Non-throwing gate for background runtime readers (a ConflictError would
+   * fail their run): startup reconciled the runtime owners, and no Settings
+   * candidate or config transaction is in flight. False means wait and retry.
+   */
+  public runtimeReadsReady(): boolean {
+    try {
+      this.assertRuntimeReadsReady();
+    } catch {
+      return false;
+    }
+    return this.runtimeOwnersReconciled;
+  }
+
   public async completeRuntimeOwnerReconciliation(): Promise<void> {
     if (this.transactionState !== "committed") {
+      this.runtimeOwnersReconciled = true;
       return;
     }
     const marker = await readTransactionMarkerIfExists(this.transactionPath);
@@ -304,6 +321,7 @@ export class ConfigGenerationService {
     }
     await removePathBestEffort(path.join(this.stagingDir, marker.generationId));
     await this.removeTransactionMarker();
+    this.runtimeOwnersReconciled = true;
   }
 
   public getHealthSnapshot(): ConfigGenerationHealthSnapshot {
@@ -827,7 +845,9 @@ export async function recoverLastGoodConfigGeneration(rootDir: string): Promise<
 export async function assertConfigGenerationSettled(rootDir: string): Promise<void> {
   const configDir = path.join(rootDir, "config");
   if (await readTransactionMarkerIfExists(path.join(configDir, GENERATIONS_DIRNAME, TRANSACTION_FILENAME))) {
-    throw new Error("GoatCitadel has unfinished settings changes. Start the current build to recover them, then retry setup.");
+    throw new Error(
+      "GoatCitadel has unfinished settings changes. Start the current build to recover them, then retry setup.",
+    );
   }
   const activePath = path.join(configDir, ACTIVE_CONFIG_FILENAME);
   try {

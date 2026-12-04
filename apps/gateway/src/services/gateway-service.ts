@@ -1887,7 +1887,7 @@ export class GatewayService {
       },
     });
     this.memoryEmbeddingRuntime = installManagedEmbeddingRuntime(this);
-    this.memoryEmbeddings = installMemoryEmbeddingReindex(this);
+    this.memoryEmbeddings = installMemoryEmbeddingReindex(this, () => this.configGenerationService.runtimeReadsReady());
     this.llamaCppSetupSelection = new LlamaCppSetupSelectionService({
       listModels: () => this.llamaCppRuntime.listModels(),
       detectInstall: () => this.llamaCppRuntime.detectLocalInstall(),

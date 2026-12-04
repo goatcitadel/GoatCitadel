@@ -1,4 +1,4 @@
-import { setImmediate as yieldToForeground } from "node:timers/promises";
+import { setImmediate as yieldToForeground, setTimeout as sleep } from "node:timers/promises";
 import {
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
   type MemoryEmbeddingProfile,
@@ -21,8 +21,12 @@ import type { LlmService } from "./llm-service.js";
  * whose recall trigger bumps the generation, so the semantic index rebuilds.
  *
  * - Only vectors stamped with the target profile are written. A fallback
- *   (server died, provider error) stops the run as `failed`; it never
- *   replaces a vector with a pseudo hash.
+ *   (server died, 429, timeout) is retried on the same chunk with backoff,
+ *   then stops the run as `failed`; it never replaces a vector with a
+ *   pseudo hash.
+ * - It runs only while runtime reads are ready: startup reconciled and no
+ *   Settings candidate is being applied. Otherwise it pauses, never fails,
+ *   so a candidate that is rolled back never receives chunk text.
  * - Each chunk is embedded under its own workspace through the shared seam,
  *   so the route_local ward guard and the local/remote URL rules apply. A
  *   ward-protected chunk is skipped, never sent.
@@ -53,12 +57,20 @@ export interface MemoryEmbeddingReindexDeps {
   target: () => MemoryEmbeddingProfile | undefined;
   /** Optional tracking; the owner's `close()` awaits the run either way. */
   registerBackgroundTask?: (task: Promise<void>) => void;
+  /** Whether runtime reads may run: runtime owners reconciled and no config generation in flight. */
+  ready: () => boolean;
+  /** Abortable delay for the readiness poll and the retry backoff. */
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   yieldBetweenBatches?: () => Promise<void>;
   onFailure?: (error: unknown) => void;
   onClose?: () => void;
 }
 
 const WARD_FALLBACK_REASON = "route_local_ward";
+/** Pause between readiness checks while a config generation is in flight. */
+export const MEMORY_EMBEDDING_REINDEX_READY_POLL_MS = 1_000;
+/** Backoff before each retry of a chunk whose embedding fell back; the run fails after the last. */
+export const MEMORY_EMBEDDING_REINDEX_RETRY_BACKOFF_MS: readonly number[] = [1_000, 4_000, 15_000];
 
 type PassOutcome = "done" | "superseded" | "stopped";
 
@@ -76,7 +88,7 @@ export class MemoryEmbeddingReindexService {
   public start(): void {
     if (this.closed) return;
     if (this.loop) {
-      if (this.activeTargetId !== undefined && this.activeTargetId === reindexTargetId(this.deps.target())) return;
+      if (this.activeTargetId !== undefined && this.activeTargetId === this.currentTargetId()) return;
       this.requested = true;
       this.controller?.abort(new Error("memory embedding target changed"));
       return;
@@ -124,13 +136,16 @@ export class MemoryEmbeddingReindexService {
     this.activeTargetId = target.profileId;
     const targetProfileId = target.profileId;
     try {
+      // Not before startup reconciliation, nor while a Settings candidate is applied.
+      const notReady = await this.checkpoint(target, controller);
+      if (notReady) return notReady;
       this.state = { state: "running", targetProfileId, current: 0, stale: 0, total: 0 };
-      const counts = await this.deps.storage.memoryRecall.countEmbeddingProfiles({ targetProfileId });
+      const counts = await this.count(targetProfileId);
       this.state = { state: counts.stale ? "running" : "idle", targetProfileId, ...counts };
       if (!counts.stale) return "done";
       let after: string | undefined;
       for (;;) {
-        const halted = this.halted(target, controller);
+        const halted = await this.checkpoint(target, controller);
         if (halted) return halted;
         const page = await this.deps.storage.memoryRecall.listEmbeddingRepairPage({
           targetProfileId,
@@ -143,7 +158,7 @@ export class MemoryEmbeddingReindexService {
         after = page.after;
         await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
       }
-      const final = await this.deps.storage.memoryRecall.countEmbeddingProfiles({ targetProfileId });
+      const final = await this.count(targetProfileId);
       this.state = { state: "idle", targetProfileId, ...final };
       return "done";
     } catch (error) {
@@ -165,21 +180,9 @@ export class MemoryEmbeddingReindexService {
     chunks: ReadonlyArray<{ chunkId: string; workspaceId: string; content: string }>,
   ): Promise<PassOutcome> {
     for (const chunk of chunks) {
-      const before = this.halted(target, controller);
-      if (before) return before;
-      const generated = await this.deps.embed({
-        text: chunk.content,
-        workspaceId: chunk.workspaceId,
-        signal: controller.signal,
-      });
-      // Re-check after the call: a switch or shutdown mid-call must not write.
-      const after = this.halted(target, controller);
-      if (after) return after;
-      if (generated.profile.fallbackReason === WARD_FALLBACK_REASON) continue;
-      if (!isTargetVector(generated, target)) {
-        this.fail();
-        return "stopped";
-      }
+      const generated = await this.embedChunk(target, controller, chunk);
+      if (generated === "skip") continue;
+      if (typeof generated === "string") return generated;
       await this.deps.storage.knowledge.updateChunkEmbedding(chunk.chunkId, generated.embedding, {
         ...generated.metadata,
       });
@@ -188,15 +191,72 @@ export class MemoryEmbeddingReindexService {
     return "done";
   }
 
+  /** One chunk's target vector, retrying a fallback with backoff; `skip` for a ward-protected chunk. */
+  private async embedChunk(
+    target: MemoryEmbeddingProfile,
+    controller: AbortController,
+    chunk: { workspaceId: string; content: string },
+  ): Promise<GeneratedEmbedding | PassOutcome | "skip"> {
+    for (let attempt = 0; ; attempt += 1) {
+      const before = await this.checkpoint(target, controller);
+      if (before) return before;
+      const generated = await this.deps.embed({
+        text: chunk.content,
+        workspaceId: chunk.workspaceId,
+        signal: controller.signal,
+      });
+      // Re-check after the call: a switch, shutdown or config change mid-call must not write.
+      const after = await this.checkpoint(target, controller);
+      if (after) return after;
+      if (generated.profile.fallbackReason === WARD_FALLBACK_REASON) return "skip";
+      if (isTargetVector(generated, target)) return generated;
+      const backoff = MEMORY_EMBEDDING_REINDEX_RETRY_BACKOFF_MS[attempt];
+      if (backoff === undefined) {
+        this.fail();
+        return "stopped";
+      }
+      await this.pause(backoff, controller);
+    }
+  }
+
+  /** `halted()`, after pausing for as long as runtime reads are not ready; a pause never fails the run. */
+  private async checkpoint(
+    target: MemoryEmbeddingProfile,
+    controller: AbortController,
+  ): Promise<PassOutcome | undefined> {
+    for (;;) {
+      const halted = this.halted(target, controller);
+      if (halted || this.deps.ready()) return halted;
+      await this.pause(MEMORY_EMBEDDING_REINDEX_READY_POLL_MS, controller);
+    }
+  }
+
+  private async pause(ms: number, controller: AbortController): Promise<void> {
+    await yieldToForeground();
+    await (this.deps.wait ?? defaultWait)(ms, controller.signal);
+  }
+
   private halted(target: MemoryEmbeddingProfile, controller: AbortController): PassOutcome | undefined {
     if (this.closed) return "stopped";
     if (controller.signal.aborted) return "superseded";
-    return reindexTargetId(this.deps.target()) === target.profileId ? undefined : "superseded";
+    return this.currentTargetId() === target.profileId ? undefined : "superseded";
+  }
+
+  private currentTargetId(): string | undefined {
+    return reindexTargetId(this.deps.target());
+  }
+
+  private count(targetProfileId: string) {
+    return this.deps.storage.memoryRecall.countEmbeddingProfiles({ targetProfileId });
   }
 
   private fail(): void {
     this.state = { ...this.state, state: "failed", lastError: "provider_error" };
   }
+}
+
+function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
+  return sleep(ms, undefined, { signal });
 }
 
 function isReindexTarget(profile: MemoryEmbeddingProfile | undefined): profile is MemoryEmbeddingProfile {
@@ -241,9 +301,14 @@ export interface MemoryEmbeddingsLifecycle {
  * it: its progress feeds `retrievalStatus`, and every change of the effective
  * embedding profile (re)starts it. Boot resumes it once the managed runtime
  * is checked; shutdown stops it before the runtime closes, so no write lands
- * after close. Each embedding takes one lease, never a lease per run.
+ * after close. Each embedding takes one lease, never a lease per run. `ready`
+ * gates every embedding: never before startup reconciliation or while a
+ * Settings candidate is applied (the lease's own gate would fail the run).
  */
-export function installMemoryEmbeddingReindex(host: MemoryEmbeddingReindexHost): MemoryEmbeddingsLifecycle {
+export function installMemoryEmbeddingReindex(
+  host: MemoryEmbeddingReindexHost,
+  ready: MemoryEmbeddingReindexDeps["ready"],
+): MemoryEmbeddingsLifecycle {
   const runtime = host.memoryEmbeddingRuntime;
   const service: MemoryEmbeddingReindexService = new MemoryEmbeddingReindexService({
     storage: host.storage,
@@ -256,6 +321,7 @@ export function installMemoryEmbeddingReindex(host: MemoryEmbeddingReindexHost):
         modelUsageAttribution: { workspaceId, utilityKind: "memory_embedding_reindex" },
       }),
     target: () => currentEmbeddingProfile(),
+    ready,
     onFailure: (error) =>
       log.warn("Memory re-index stopped; it resumes on the next boot or model change.", {
         errorClass: error instanceof Error ? error.name : typeof error,

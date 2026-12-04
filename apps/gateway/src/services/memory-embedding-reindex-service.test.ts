@@ -127,12 +127,17 @@ function createService(input: {
   embed: MemoryEmbeddingReindexDeps["embed"];
   target: () => MemoryEmbeddingProfile | undefined;
   yieldBetweenBatches?: () => Promise<void>;
+  ready?: () => boolean;
+  wait?: MemoryEmbeddingReindexDeps["wait"];
 }) {
   const tasks: Promise<void>[] = [];
+  const wait = vi.fn(input.wait ?? (async () => {}));
   const service = new MemoryEmbeddingReindexService({
     storage: input.storage,
     embed: input.embed,
     target: input.target,
+    ready: input.ready ?? (() => true),
+    wait,
     registerBackgroundTask: (task) => {
       tasks.push(task);
     },
@@ -141,7 +146,7 @@ function createService(input: {
   const settle = async () => {
     while (tasks.length) await tasks.shift();
   };
-  return { service, settle };
+  return { service, settle, wait };
 }
 
 afterEach(() => {
@@ -190,13 +195,15 @@ describe("MemoryEmbeddingReindexService", () => {
     let calls = 0;
     const embed = vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => {
       calls += 1;
-      // The embedding server died: the seam degrades to a pseudo fallback.
-      return calls === 5 ? generated(NOMIC, "fetch failed") : generated(NOMIC);
+      // The embedding server died: the seam degrades to a pseudo fallback on every retry of chunk 4.
+      return calls >= 5 && calls <= 8 ? generated(NOMIC, "fetch failed") : generated(NOMIC);
     });
-    const { service, settle } = createService({ storage: fake.storage, embed, target: () => NOMIC });
+    const { service, settle, wait } = createService({ storage: fake.storage, embed, target: () => NOMIC });
     service.start();
     await settle();
 
+    expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1_000, 4_000, 15_000]);
+    expect(embed.mock.calls.slice(4, 8).map(([call]) => call.text)).toEqual(Array(4).fill("memory 4"));
     expect(fake.writes).toHaveLength(4);
     expect(fake.writes.every((write) => write.profileId === NOMIC.profileId)).toBe(true);
     expect(fake.rows.get("chunk-0004")?.profileId).toBe(PSEUDO_PROFILE_ID);
@@ -212,7 +219,133 @@ describe("MemoryEmbeddingReindexService", () => {
     service.start();
     await settle();
     expect(service.progress()).toMatchObject({ state: "idle", current: 10, stale: 0 });
-    expect(embed.mock.calls.slice(5).map(([call]) => call.text)[0]).toBe("memory 4");
+    expect(embed.mock.calls.slice(8).map(([call]) => call.text)[0]).toBe("memory 4");
+  });
+
+  it("transient provider failure is retried before failing", async () => {
+    const fake = createFakeStorage(pseudoChunks(10));
+    let calls = 0;
+    const embed = vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => {
+      calls += 1;
+      // A 429 and a timeout on chunk 4, then the provider answers again.
+      return calls === 5 || calls === 6 ? generated(NOMIC, "provider_error") : generated(NOMIC);
+    });
+    const { service, settle, wait } = createService({ storage: fake.storage, embed, target: () => NOMIC });
+    service.start();
+    await settle();
+
+    expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1_000, 4_000]);
+    expect(embed.mock.calls.slice(4, 7).map(([call]) => call.text)).toEqual(Array(3).fill("memory 4"));
+    expect(fake.writes).toHaveLength(10);
+    expect(fake.writes.every((write) => write.profileId === NOMIC.profileId)).toBe(true);
+    expect(service.progress()).toMatchObject({ state: "idle", current: 10, stale: 0 });
+    expect(service.progress().lastError).toBeUndefined();
+  });
+
+  it("a retry backoff is abortable: close during it stops the run without failing", async () => {
+    const fake = createFakeStorage(pseudoChunks(4));
+    const embed = vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => generated(NOMIC, "timeout"));
+    const { service, settle, wait } = createService({
+      storage: fake.storage,
+      embed,
+      target: () => NOMIC,
+      wait: (_ms, signal) =>
+        new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    });
+    service.start();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(1));
+    await service.close();
+    await settle();
+
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect(fake.writes).toHaveLength(0);
+    expect(service.progress().state).not.toBe("failed");
+  });
+
+  it("re-index waits while a settings candidate is uncommitted", async () => {
+    const fake = createFakeStorage(pseudoChunks(6));
+    let ready = true;
+    const embed = vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => {
+      // A Settings save starts applying its candidate while chunk 2 is being embedded.
+      if (embed.mock.calls.length === 3) ready = false;
+      return generated(NOMIC);
+    });
+    const seen: Array<{ embeds: number; writes: number }> = [];
+    const { service, settle, wait } = createService({
+      storage: fake.storage,
+      embed,
+      target: () => NOMIC,
+      ready: () => ready,
+      wait: async () => {
+        seen.push({ embeds: embed.mock.calls.length, writes: fake.writes.length });
+        if (seen.length === 3) ready = true; // The candidate committed and the owners reconciled.
+      },
+    });
+    service.start();
+    await settle();
+
+    // Paused for three polls: no embedding sent and no vector written, not even the one in flight.
+    expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1_000, 1_000, 1_000]);
+    expect(seen).toEqual(Array(3).fill({ embeds: 3, writes: 2 }));
+    expect(fake.writes).toHaveLength(6);
+    expect(service.progress()).toMatchObject({ state: "idle", current: 6, stale: 0 });
+  });
+
+  it("re-index does not start before reconciliation completes", async () => {
+    const fake = createFakeStorage(pseudoChunks(3));
+    const embed = vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => generated(NOMIC));
+    let ready = false;
+    let release: (() => void) | undefined;
+    const { service, settle, wait } = createService({
+      storage: fake.storage,
+      embed,
+      target: () => NOMIC,
+      ready: () => ready,
+      wait: () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    });
+    service.start();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(1));
+
+    expect(fake.storage.memoryRecall.countEmbeddingProfiles).not.toHaveBeenCalled();
+    expect(fake.storage.memoryRecall.listEmbeddingRepairPage).not.toHaveBeenCalled();
+    expect(embed).not.toHaveBeenCalled();
+    expect(service.progress().state).toBe("idle");
+    expect(service.isReindexing(NOMIC.profileId)).toBe(false);
+
+    ready = true;
+    release?.();
+    await settle();
+    expect(service.progress()).toMatchObject({ state: "idle", current: 3, stale: 0 });
+  });
+
+  it("re-index resumes once ready", async () => {
+    const fake = createFakeStorage(pseudoChunks(40));
+    let ready = true;
+    let polls = 0;
+    const { service, settle } = createService({
+      storage: fake.storage,
+      embed: vi.fn(async (_input: MemoryEmbeddingReindexEmbedInput) => generated(NOMIC)),
+      target: () => NOMIC,
+      ready: () => ready,
+      // A config transaction opens between the two pages and stays open for five polls.
+      yieldBetweenBatches: async () => {
+        ready = false;
+      },
+      wait: async () => {
+        polls += 1;
+        if (polls === 5) ready = true;
+      },
+    });
+    service.start();
+    await settle();
+
+    expect(polls).toBe(5);
+    expect(fake.writes).toHaveLength(40);
+    expect(service.progress()).toMatchObject({ state: "idle", current: 40, stale: 0 });
+    expect(service.progress().lastError).toBeUndefined();
   });
 
   it("skips route_local-warded chunks without sending or failing the run", async () => {
@@ -398,22 +531,25 @@ describe("installMemoryEmbeddingReindex", () => {
       order.push("count");
       return { current: 3, stale: 0, total: 3 };
     });
-    const lifecycle = installMemoryEmbeddingReindex({
-      storage: {
-        memoryRecall: { countEmbeddingProfiles, listEmbeddingRepairPage: vi.fn() },
-        knowledge: { updateChunkEmbedding: vi.fn() },
-      } as never,
-      llmService: { prepareScopedModelUsageDispatch: vi.fn() } as never,
-      memoryEmbeddingRuntime: {
-        acquireBoundLease: vi.fn(),
-        init: vi.fn(async () => {
-          order.push("runtime.init");
-        }),
-        close: vi.fn(async () => {
-          order.push("runtime.close");
-        }),
+    const lifecycle = installMemoryEmbeddingReindex(
+      {
+        storage: {
+          memoryRecall: { countEmbeddingProfiles, listEmbeddingRepairPage: vi.fn() },
+          knowledge: { updateChunkEmbedding: vi.fn() },
+        } as never,
+        llmService: { prepareScopedModelUsageDispatch: vi.fn() } as never,
+        memoryEmbeddingRuntime: {
+          acquireBoundLease: vi.fn(),
+          init: vi.fn(async () => {
+            order.push("runtime.init");
+          }),
+          close: vi.fn(async () => {
+            order.push("runtime.close");
+          }),
+        },
       },
-    });
+      () => true,
+    );
     await lifecycle.init();
     const targetProfileId = "llamacpp:fixture:8:goatcitadel-embedding-v1";
     await vi.waitFor(() =>
