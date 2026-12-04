@@ -28,14 +28,21 @@ function Invoke-UnsignedWindowsRollbackProof {
     if ($LASTEXITCODE -ne 0) { throw "Rollback preflight refused the reviewed SQLite backup." }
     $prepared = ($preparedText -join [Environment]::NewLine) | ConvertFrom-Json
     if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback preflight omitted its startup interlock." }
-    & $node $launcher stop --json | Out-Host
+    $stoppedText = & $node $launcher stop --json
     if ($LASTEXITCODE -ne 0) { throw "Could not stop the disposable runtime." }
+    $stopped = ($stoppedText -join [Environment]::NewLine) | ConvertFrom-Json
+    $refused = @($stopped.notStopped | Where-Object { $_.reason -cne 'metadata_stale' -or $_.endpointResponded })
+    if ($refused.Count -gt 0) { throw "A disposable runtime endpoint did not stop." }
 
     $common = @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS','/NORESTARTAPPLICATIONS',('/DIR="' + $InstallDir + '"'))
     $ordinary = Start-Process -FilePath $prepared.installer -ArgumentList $common -WindowStyle Hidden -Wait -PassThru
     if ($ordinary.ExitCode -eq 0) { throw "The older retained installer accepted a regular downgrade." }
-    $setup = Start-Process -FilePath $prepared.installer -ArgumentList ($common + '/ROLLBACK') -WindowStyle Hidden -Wait -PassThru
-    if ($setup.ExitCode -ne 0) { throw "Reviewed rollback Setup exited $($setup.ExitCode)." }
+    $setupLog = Join-Path $InstallDir 'runtime/updates/rollback-proof-setup.log'
+    $setup = Start-Process -FilePath $prepared.installer -ArgumentList ($common + '/ROLLBACK' + ('/LOG="' + $setupLog + '"')) -WindowStyle Hidden -Wait -PassThru
+    if ($setup.ExitCode -ne 0) {
+      Write-RedactedContent -Path $setupLog -Tail 80
+      throw "Reviewed rollback Setup exited $($setup.ExitCode)."
+    }
     if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback Setup removed the interlock before restoration." }
     & $node $launcher desktop-rollback restore | Out-Host
     if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $pending)) { throw "The offline rollback restore did not settle." }

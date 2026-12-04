@@ -366,8 +366,11 @@ try {
       $upgradeEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
       [Environment]::SetEnvironmentVariable($name, $upgradeSettings[$name], "Process")
     }
-    $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $installerArgs -Wait -PassThru
+    $betaInstallLog = Join-Path $smokeRoot "predecessor-setup.log"
+    $betaInstallerArgs = $installerArgs + "/LOG=`"$betaInstallLog`""
+    $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $betaInstallerArgs -Wait -PassThru
     if ($betaInstall.ExitCode -ne 0) {
+      Write-RedactedContent -Path $betaInstallLog -Tail 60
       throw "Beta installer exited with $($betaInstall.ExitCode)"
     }
     $betaManifest = Get-Content -LiteralPath (Join-Path $appHome "release-manifest.json") -Raw | ConvertFrom-Json
@@ -702,8 +705,10 @@ try {
   if (-not $windowTitle) {
     throw "Desktop host did not present a top-level window within 40s; it started but never reached its UI."
   }
-  if ($windowTitle -ne "GoatCitadel Mission Control") {
-    throw "Desktop host window title was '$windowTitle'; expected 'GoatCitadel Mission Control'."
+  $initialWindowTitle = "GoatCitadel Mission Control"
+  $versionedWindowTitle = "$initialWindowTitle · $($releaseManifest.version)"
+  if ($windowTitle -cnotin @($initialWindowTitle, $versionedWindowTitle)) {
+    throw "Desktop host window title was '$windowTitle'; expected '$initialWindowTitle' or '$versionedWindowTitle'."
   }
   Write-Host "Launch smoke passed: host presented window '$windowTitle'."
   Write-Host "Embedded Mission Control smoke passed: WebView navigated to $($webViewTarget.url)."
