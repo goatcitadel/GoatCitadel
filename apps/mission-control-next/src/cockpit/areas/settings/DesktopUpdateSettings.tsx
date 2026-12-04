@@ -8,6 +8,8 @@ import { Button } from "../../ui/Button";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 
+import { DesktopRollbackSettings } from "./DesktopRollbackSettings";
+
 export function DesktopUpdateSettings() {
   const status = useDesktopUpdates();
   const [review, setReview] = useState<string>();
@@ -55,7 +57,7 @@ export function DesktopUpdateSettings() {
                   ? setReview(binding)
                   : void act("channel", event.target.value as DesktopUpdateChannel)
               }
-              className="mt-1 block min-h-10 w-full rounded-md border border-line-control bg-canvas px-2 text-fg"
+              className="mt-1 block min-h-10 w-fit max-w-full rounded-md border border-line-control bg-canvas px-2 text-fg"
             >
               <option value="stable">Stable releases</option>
               <option value="preview">Preview — unsigned builds from main</option>
@@ -125,6 +127,11 @@ export function DesktopUpdateSettings() {
               </Button>
             ) : null}
           </div>
+          <DesktopRollbackSettings
+            status={status}
+            disabled={actionBusy}
+            onRollback={(request) => void act("rollback", undefined, request)}
+          />
         </>
       )}
       <Dialog

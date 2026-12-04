@@ -605,6 +605,12 @@ goatcitadel admin backup restore --file <backup-file> --confirm
 
 Restore is an offline-only operation: stop any GoatCitadel gateway process serving the same runtime root before running the restore command, then restart the gateway after the command completes.
 
+### Windows rollback
+
+An installed Windows build can offer up to two earlier versions under **Settings › App updates › Previous versions**. The Start menu also has **Roll back GoatCitadel**. Rollback requires a locally retained installer and a verified backup recorded for that exact build. The review shows the restore point and the recovery backup that keeps subsequent changes. Setup creates and verifies that recovery backup before replacing the app.
+
+The integrated rollback path supports SQLite. PostgreSQL profiles require an offline database recovery procedure and the app refuses to roll back those profiles. The Windows unsigned upgrade workflow exercises SQLite rollback and PostgreSQL refusal on x64 and ARM64. A terminal failure can leave a startup hold. Keep the installer log, rollback journal, and pre-rollback backup while recovering the profile.
+
 ## Browser Automation Prerequisite
 
 Installer-based installs provision Playwright Chromium automatically.

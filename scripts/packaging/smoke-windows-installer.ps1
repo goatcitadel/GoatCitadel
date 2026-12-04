@@ -54,6 +54,8 @@ $installer = (Resolve-Path -LiteralPath $InstallerPath -ErrorAction Stop).Path
 $signedMode = $TrustMode -eq "signed"
 $upgradeMode = -not [string]::IsNullOrWhiteSpace($BetaInstallerPath)
 $matrixUpgrade = $null -ne $UnsignedUpgradeProof
+$rollbackProof = $matrixUpgrade -and $UnsignedUpgradeProof["Rollback"] -eq $true
+$rollbackResult = $null
 $upgradeStorageBackend = "sqlite"
 $expectedBetaCommit = "627c83d8afa870f5278816a30b1677e29d7fda83"
 if ($matrixUpgrade) {
@@ -116,7 +118,7 @@ $identityPackage = Join-Path $installDir "app/identity/GoatCitadel-Mission-Contr
 $bundledNode = Join-Path $installDir "app/runtime/node/node.exe"
 $launcher = Join-Path $installDir "app/bin/goatcitadel.mjs"
 $appHome = Join-Path $installDir "app"
-$runtimeBase = Join-Path $smokeRoot "runtime"
+$runtimeBase = if ($rollbackProof) { $installDir } else { Join-Path $smokeRoot "runtime" }
 $upgradeRuntimeRoot = Join-Path $runtimeBase "runtime-root"
 $upgradeBackupRoot = Join-Path $smokeRoot "automatic-upgrade-backups"
 $postgresBin = if ($upgradeStorageBackend -ceq "bundled-postgres") { $UnsignedUpgradeProof["PostgresBin"] } else { $null }
@@ -364,8 +366,11 @@ try {
       $upgradeEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
       [Environment]::SetEnvironmentVariable($name, $upgradeSettings[$name], "Process")
     }
-    $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $installerArgs -Wait -PassThru
+    $betaInstallLog = Join-Path $smokeRoot "predecessor-setup.log"
+    $betaInstallerArgs = $installerArgs + "/LOG=`"$betaInstallLog`""
+    $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $betaInstallerArgs -Wait -PassThru
     if ($betaInstall.ExitCode -ne 0) {
+      Write-RedactedContent -Path $betaInstallLog -Tail 60
       throw "Beta installer exited with $($betaInstall.ExitCode)"
     }
     $betaManifest = Get-Content -LiteralPath (Join-Path $appHome "release-manifest.json") -Raw | ConvertFrom-Json
@@ -673,7 +678,8 @@ try {
     throw "Native desktop did not place Gateway and Mission Control logs under the isolated runtime home '$runtimeBase'."
   }
   $installRuntimeLogDir = Join-Path $installDir "runtime/logs"
-  if (Test-Path -LiteralPath $installRuntimeLogDir) {
+  # The rollback matrix exercises the native default profile alongside app and bin.
+  if (-not $rollbackProof -and (Test-Path -LiteralPath $installRuntimeLogDir)) {
     throw "Native desktop wrote mutable runtime logs under the immutable install root '$installRuntimeLogDir'."
   }
 
@@ -699,8 +705,10 @@ try {
   if (-not $windowTitle) {
     throw "Desktop host did not present a top-level window within 40s; it started but never reached its UI."
   }
-  if ($windowTitle -ne "GoatCitadel Mission Control") {
-    throw "Desktop host window title was '$windowTitle'; expected 'GoatCitadel Mission Control'."
+  $initialWindowTitle = "GoatCitadel Mission Control"
+  $versionedWindowTitle = "$initialWindowTitle · $($releaseManifest.version)"
+  if ($windowTitle -cnotin @($initialWindowTitle, $versionedWindowTitle)) {
+    throw "Desktop host window title was '$windowTitle'; expected '$initialWindowTitle' or '$versionedWindowTitle'."
   }
   Write-Host "Launch smoke passed: host presented window '$windowTitle'."
   Write-Host "Embedded Mission Control smoke passed: WebView navigated to $($webViewTarget.url)."
@@ -832,6 +840,15 @@ try {
       throw "The upgraded profile did not reopen its original PostgreSQL cluster."
     }
     Write-Host "Beta upgrade preserved the workspace, transcript, guidance file, and setting in $upgradeStorageBackend."
+    if ($rollbackProof) {
+      $rollbackResult = Invoke-UnsignedWindowsRollbackProof -InstallDir $installDir -StorageBackend $upgradeStorageBackend -ExpectedInstallerSha256 $BetaInstallerSha256
+      if ($rollbackResult.status -eq "restored") {
+        $rolledBack = Get-UpgradeProfileSnapshot $runtimeStatus.gatewayUrl $betaSnapshot.WorkspaceId $betaSnapshot.SessionId $betaSnapshot.Marker
+        if ($rolledBack.Transcript -cne $betaSnapshot.Transcript -or $rolledBack.WorkspaceName -cne $betaSnapshot.WorkspaceName) {
+          throw "The restored release did not reopen the reviewed backup data."
+        }
+      }
+    }
   }
 
   if (-not $upgradeMode -and -not (Test-Path -LiteralPath (Join-Path $runtimeBase "runtime-root/data/index.db") -PathType Leaf)) {
@@ -917,6 +934,7 @@ try {
       $upgradeProof["backupCreateRefusal"] = $creationRefusal
       $upgradeProof["backupVerifyRefusal"] = $verificationRefusal
       $upgradeProof["outgoingBuildReadback"] = $true
+      if ($rollbackProof) { $upgradeProof["rollback"] = $rollbackResult }
     }
     $upgradeProof | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $upgradeProofPath -Encoding UTF8
   }

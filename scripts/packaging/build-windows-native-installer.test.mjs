@@ -194,7 +194,7 @@ test("installer promotion keeps a same-volume backup until final validation and 
   assert.match(iss, /#define MyInstallBackupDir "\.goatcitadel-install-backup"/);
   assert.match(
     iss,
-    /procedure PromoteStagedGoatCitadelPayload[\s\S]*?BackupExistingGoatCitadelPayload\(\);[\s\S]*?RenameFile\(AddBackslash\(StageRoot\) \+ 'app', AppPayloadPath\)[\s\S]*?RenameFile\(AddBackslash\(StageRoot\) \+ 'bin', BinPayloadPath\)[\s\S]*?ValidateGoatCitadelPayload\(ExpandConstant\('\{app\}'\), True\)/,
+    /procedure PromoteStagedGoatCitadelPayload[\s\S]*?BackupExistingGoatCitadelPayload\(\);[\s\S]*?PromoteValidatedDirectory\(AddBackslash\(StageRoot\) \+ 'app', AppPayloadPath\)[\s\S]*?PromoteValidatedDirectory\(AddBackslash\(StageRoot\) \+ 'bin', BinPayloadPath\)[\s\S]*?ValidateGoatCitadelPayload\(ExpandConstant\('\{app\}'\), True\)/,
   );
   assert.match(
     iss,
@@ -494,4 +494,13 @@ test("setup installs the default voice model into the install folder without rep
     renderSample(),
     /voice-runtime-cli\.js" install --model base\.en --keep-selection --home "\{app\}"'/u,
   );
+});
+
+test("installer retains the running setup only after the payload commits", () => {
+  const iss = renderSample();
+  const helper = iss.match(/procedure RetainInstalledGoatCitadelSetup\(\);[\s\S]*?\nend;/u)?.[0] ?? "";
+  const postInstall = iss.split("if CurStep = ssPostInstall then")[1]?.split("procedure CurUninstallStepChanged")[0] ?? "";
+  assert.match(iss, /Source: "\{#MyRetentionHelper\}".*DestName: "windows-retain-installer.mjs"; Flags: dontcopy/u);
+  assert.match(helper, /AddQuotes\(ExpandConstant\('\{srcexe\}'\)\)/u);
+  assert.match(postInstall, /InstallCommitted := True;[\s\S]*?CleanupCommittedInstallTransaction\(\);[\s\S]*?RetainInstalledGoatCitadelSetup\(\);/u);
 });

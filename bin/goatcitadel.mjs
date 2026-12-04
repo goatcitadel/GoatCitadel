@@ -50,6 +50,15 @@ import {
   stopProfilePostgres,
 } from "../scripts/lib/installed-profile-windows.mjs";
 
+import {
+  completeWindowsRollback,
+  listWindowsRollback,
+  prepareWindowsRollback,
+  readRollbackBuild,
+  readRollbackJournal,
+  validateWindowsSetup,
+} from "../scripts/lib/windows-rollback.mjs";
+
 const defaultRepoUrl = process.env.GOATCITADEL_REPO_URL || "https://github.com/goatcitadel/GoatCitadel.git";
 const preferredBaseDir = resolvePreferredBaseDir();
 const legacyBaseDirs =
@@ -147,6 +156,14 @@ async function main() {
     return;
   }
 
+  if (command === "desktop-rollback") {
+    await runDesktopRollback(rest);
+    return;
+  }
+  if (command === "installer-rollback-check") {
+    await runInstallerRollbackCheck(rest);
+    return;
+  }
   if (command === "installer-backup-preflight") {
     await runInstallerBackupPreflight(rest);
     return;
@@ -648,8 +665,13 @@ async function launchGoatCitadelUnlocked(extraArgs) {
   const result = await withJsonCleanStdout(launchOptions.json, async () => {
     ensureLaunchRuntimeDirectories();
     const packaged = isPackagedInstall();
+    if (ownsWindowsInstalledProfile() && (await readRollbackJournal(baseDir))) {
+      throw new Error("A Windows rollback is pending. Finish the rollback restore before starting GoatCitadel.");
+    }
     if (packaged && fs.existsSync(path.join(packagedRuntimeRoot, ".daily-profile-pending-review"))) {
-      throw new Error("Daily profile migration is awaiting review. Verify the backup, schema, credentials and copied unfinished runs in daily-migration-review.json before removing .daily-profile-pending-review. Your development instance is unchanged.");
+      throw new Error(
+        "Daily profile migration is awaiting review. Verify the backup, schema, credentials and copied unfinished runs in daily-migration-review.json before removing .daily-profile-pending-review. Your development instance is unchanged.",
+      );
     }
     if (
       packaged &&
@@ -1865,7 +1887,7 @@ function copyMissingEntries(sourceDir, destinationDir) {
 // A packaged install has no workspace tooling; its Gateway ships the compiled admin CLI. Run it
 // against the same runtime root and address as the installed Gateway, so commands such as
 // `admin backup restore` act on the installed data and can tell when that Gateway is running.
-function runPackagedAdmin(adminArgs, installer) {
+function runPackagedAdmin(adminArgs, installer, capture = false) {
   const profileHome = installer?.profileHome ?? baseDir;
   const runtimeRoot = path.join(profileHome, "runtime-root");
   const adminAppDir = installer?.stagedAppDir ?? appDir;
@@ -1875,7 +1897,7 @@ function runPackagedAdmin(adminArgs, installer) {
     : new URL(resolveLauncherRuntimeEndpoints().gateway.url);
   const profileId = installer || ownsWindowsInstalledProfile() ? readDesktopProfileId(runtimeRoot) : undefined;
   const selectedEnvFile = process.env.GOATCITADEL_LOCAL_ENV_FILE?.trim();
-  run(installer ? process.execPath : resolvePackagedNodeExecutable(), [path.join(gatewayDir, "dist", "admin-cli.js"), ...adminArgs], {
+  const options = {
     cwd: gatewayDir,
     env: {
       ...runtimeProcessEnv,
@@ -1888,12 +1910,102 @@ function runPackagedAdmin(adminArgs, installer) {
       GATEWAY_HOST: gatewayUrl.hostname.replace(/^\[(.*)\]$/u, "$1"),
       GATEWAY_PORT: gatewayUrl.port || "8787",
     },
+  };
+  const program = installer ? process.execPath : resolvePackagedNodeExecutable();
+  const commandArgs = [path.join(gatewayDir, "dist", "admin-cli.js"), ...adminArgs];
+  if (!capture) return run(program, commandArgs, options);
+  const output = spawnSync(program, commandArgs, {
+    ...options,
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 180_000,
+    maxBuffer: 2 * 1024 ** 2,
   });
+  if (output.error) throw output.error;
+  if (output.status !== 0) throw new Error(output.stderr.trim() || "The packaged backup command failed.");
+  return output.stdout;
+}
+
+async function runDesktopRollback(args) {
+  if (
+    !ownsWindowsInstalledProfile() ||
+    process.env.GOATCITADEL_DESKTOP_HOST !== "1" ||
+    process.env.GOATCITADEL_GATEWAY_URL?.trim() ||
+    process.env.GOATCITADEL_MISSION_CONTROL_URL?.trim()
+  ) {
+    throw new Error("Rollback is available from the installed Windows app.");
+  }
+  const [action, targetBuild, installerSha256, backupName] = args;
+  const active = await readRollbackBuild(appDir);
+  const runBackupAction = (name, ...values) => runPackagedAdmin(["backup", name, ...values], undefined, true);
+  if (action === "journal" && args.length === 1) {
+    const journal = await readRollbackJournal(baseDir);
+    process.stdout.write(JSON.stringify({ canResume: Boolean(journal && active.build === journal.request.targetBuild) }) + "\n");
+    return;
+  }
+  if (action === "list" && args.length === 1) {
+    const pairs = JSON.parse(runBackupAction("rollback-pairs"));
+    process.stdout.write(JSON.stringify(await listWindowsRollback(baseDir, active, pairs)) + "\n");
+    return;
+  }
+  if (action === "prepare" && args.length === 4) {
+    await withInstalledProfileLock(async () => {
+      const pairs = JSON.parse(runBackupAction("rollback-pairs"));
+      const prepared = await prepareWindowsRollback(
+        baseDir,
+        active,
+        pairs,
+        { targetBuild, installerSha256, backupName },
+        (request) => JSON.parse(runBackupAction("rollback-verify", request.targetBuild, request.backupName)),
+      );
+      process.stdout.write(JSON.stringify(prepared) + "\n");
+    });
+    return;
+  }
+  if (action === "restore" && args.length === 1) {
+    await withInstalledProfileLock(() =>
+      completeWindowsRollback(baseDir, active, (request, digest) =>
+        runBackupAction("rollback-restore", request.targetBuild, request.backupName, digest),
+      ),
+    );
+    return;
+  }
+  throw new Error("Unsupported desktop rollback operation.");
+}
+
+async function runInstallerRollbackCheck(args) {
+  const [installRoot, setup, flag] = args;
+  if (
+    process.platform !== "win32" ||
+    !path.isAbsolute(installRoot ?? "") ||
+    !path.isAbsolute(setup ?? "") ||
+    (args.length !== 2 && (args.length !== 3 || flag !== "--rollback"))
+  ) {
+    throw new Error("Invalid Windows setup validation arguments.");
+  }
+  const stagedApp = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const pending = await validateWindowsSetup(installRoot, stagedApp, setup, flag === "--rollback");
+  if (pending) {
+    const outgoingAppDir = path.join(installRoot, "app");
+    const checked = JSON.parse(
+      runPackagedAdmin(
+        ["backup", "rollback-verify", pending.request.targetBuild, pending.request.backupName],
+        { profileHome: installRoot, stagedAppDir: stagedApp, outgoingAppDir },
+        true,
+      ),
+    );
+    if (checked.manifestSha256 !== pending.backupManifestSha256)
+      throw new Error("The reviewed backup changed before Setup.");
+  }
 }
 
 async function runInstallerBackupPreflight(input) {
-  const [installDir] = input;
-  if (process.platform !== "win32" || input.length !== 1 || !path.isAbsolute(installDir)) {
+  const [installDir, flag] = input;
+  if (
+    process.platform !== "win32" ||
+    (input.length !== 1 && (input.length !== 2 || flag !== "--rollback")) ||
+    !path.isAbsolute(installDir ?? "")
+  ) {
     throw new Error("The Windows installer backup preflight requires an absolute install directory.");
   }
   const installRoot = path.resolve(installDir);
@@ -1902,11 +2014,24 @@ async function runInstallerBackupPreflight(input) {
   const stagedAppDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const existingInstallRoot = fs.lstatSync(path.join(installRoot, "runtime-root"), { throwIfNoEntry: false });
   const profileHome = existingInstallRoot || !process.env.GOATCITADEL_HOME?.trim() ? installRoot : baseDir;
-  const runBackup = () => runPackagedAdmin(["backup", "prepare-upgrade", "--outgoing-app-dir", outgoingAppDir], {
-    profileHome,
-    stagedAppDir,
-    outgoingAppDir,
-  });
+  const pending = flag === "--rollback" ? await readRollbackJournal(installRoot) : null;
+  if (flag === "--rollback" && (!pending || profileHome !== installRoot))
+    throw new Error("The rollback profile could not be verified.");
+  const runBackup = () =>
+    runPackagedAdmin(
+      [
+        "backup",
+        "prepare-upgrade",
+        "--outgoing-app-dir",
+        outgoingAppDir,
+        ...(pending ? ["--rollback-backup-name", pending.recoveryBackupName] : []),
+      ],
+      {
+        profileHome,
+        stagedAppDir,
+        outgoingAppDir,
+      },
+    );
   if (!fs.lstatSync(path.join(profileHome, "runtime-root"), { throwIfNoEntry: false })) {
     runBackup();
     return;

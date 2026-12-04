@@ -2,7 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { exec } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -100,6 +101,63 @@ describe("admin CLI database cutover revision handoff", () => {
 });
 
 describe("admin CLI offline backup commands", () => {
+  it("routes rollback inventory, verification and restore without starting the Gateway", async () => {
+    const { runtimeRoot, backupDir, expected } = await createOfflineBackupFixture();
+    const config = path.join(runtimeRoot, "config");
+    for (const name of ["tool-policy", "budgets", "llm-providers", "cron-jobs"]) {
+      await writeFile(
+        path.join(config, name + ".json"),
+        await readFile(path.join(repoRoot, "config", name + ".example.json")),
+      );
+    }
+    await writeFile(path.join(config, "assistant.config.json"), JSON.stringify({ database: { driver: "sqlite" } }));
+    const targetBuild = "1.0.0-0-" + "a".repeat(40);
+    const backupName = "pre-upgrade-f11-test";
+    const folder = path.join(backupDir, backupName + ".backup");
+    await rename(path.join(backupDir, "fixture.backup"), folder);
+    const manifestPath = path.join(folder, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, backupId: backupName }));
+    await writeFile(
+      path.join(runtimeRoot, "data", "pre-upgrade-backups.json"),
+      JSON.stringify({
+        backups: [
+          {
+            build: "1.0.0-rc.1-" + "b".repeat(40),
+            fromBuild: targetBuild,
+            name: backupName,
+            createdAt: manifest.createdAt,
+          },
+        ],
+      }),
+    );
+
+    const listener = createServer();
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    const address = listener.address();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    if (!address || typeof address === "string") throw new Error("Expected a disposable port");
+    const env = {
+      GOATCITADEL_ROOT_DIR: runtimeRoot,
+      GOATCITADEL_BACKUP_DIR: backupDir,
+      GATEWAY_HOST: "127.0.0.1",
+      GATEWAY_PORT: String(address.port),
+    };
+    const pairs = JSON.parse((await runCli(["backup", "rollback-pairs"], env)).stdout);
+    expect(pairs).toMatchObject({ databaseDriver: "sqlite", backups: [{ targetBuild, backupName }] });
+    const { manifestSha256 } = JSON.parse(
+      (await runCli(["backup", "rollback-verify", targetBuild, backupName], env)).stdout,
+    );
+    await expect(runCli(["backup", "rollback-restore", targetBuild, backupName, "0".repeat(64)], env)).rejects.toThrow(
+      /reviewed backup changed/i,
+    );
+    const restore = JSON.parse(
+      (await runCli(["backup", "rollback-restore", targetBuild, backupName, manifestSha256], env)).stdout,
+    );
+    expect(restore).toMatchObject({ restored: true, backupId: backupName });
+    expect(await readFile(path.join(runtimeRoot, "data", "index.db"))).toEqual(expected.database);
+  }, 45_000);
+
   it("verifies a backup without requiring the current runtime config to parse", async () => {
     const { runtimeRoot, backupDir } = await createOfflineBackupFixture();
     const result = await runCli(["backup", "verify", "--file", "fixture.backup"], {

@@ -111,6 +111,23 @@ jobs:
           Copy-Item -LiteralPath $installer -Destination $out
           Copy-Item -LiteralPath $manifestPath -Destination $out
           Set-Content -LiteralPath (Join-Path $out "$asset.sha256") -Value "$digest *$asset"
+      - name: Build a rollback-aware predecessor from the pinned source
+        shell: pwsh
+        run: |
+          $base = ($env:CANDIDATE_VERSION -split '-', 2)[0]
+          $predecessor = "$base-0"
+          if ($env:CANDIDATE_VERSION -match '^[^-]+-0(?:\.|$)') { throw "Choose a candidate later than $predecessor." }
+          pnpm package:bundle --target $env:TARGET --version $predecessor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $previousDir = Join-Path $env:RUNNER_TEMP 'rollback-predecessor'
+          pnpm package:windows --target $env:TARGET --version $predecessor --out-dir $previousDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $asset = "GoatCitadel-Setup-$env:TARGET.exe"
+          $out = Join-Path $env:RUNNER_TEMP 'windows-upgrade-candidate'
+          $setup = Join-Path $previousDir $asset
+          $digest = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Copy-Item -LiteralPath $setup -Destination (Join-Path $out "rollback-predecessor.exe")
+          Set-Content -LiteralPath (Join-Path $out "rollback-predecessor.sha256") -Value $digest
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}-unsigned-upgrade-candidate
@@ -127,7 +144,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [windows-x64, windows-arm64]
-        preview: [preview-0.9.10-r2, preview-0.9.11]
+        preview: [preview-0.9.10-r2, preview-0.9.11, f11-retained]
         storage: [sqlite, bundled-postgres]
         include:
           - target: windows-x64

@@ -1,5 +1,10 @@
 import { useSyncExternalStore } from "react";
-import type { DesktopUpdateChannel, DesktopUpdateRequest, DesktopUpdateStatus } from "@goatcitadel/contracts";
+import type {
+  DesktopRollbackRequest,
+  DesktopUpdateChannel,
+  DesktopUpdateRequest,
+  DesktopUpdateStatus,
+} from "@goatcitadel/contracts";
 import { requestDesktopUpdate } from "./desktop-update-bridge";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 
@@ -24,11 +29,18 @@ export function useDesktopUpdateActions(status: DesktopUpdateStatus | null) {
     () => state,
   );
   const busy = snapshot.pending || status?.phase === "checking" || status?.phase === "downloading";
-  async function act(action: DesktopUpdateRequest["action"], channel?: DesktopUpdateChannel) {
+  async function act(
+    action: DesktopUpdateRequest["action"],
+    channel?: DesktopUpdateChannel,
+    rollback?: DesktopRollbackRequest,
+  ) {
     if (state.pending || busy || !status || (state.uncertain && action !== "check")) return;
     update({ ...state, pending: true, error: null });
     try {
-      await requestDesktopUpdate(action, { channel, releaseTag: status.availableRelease?.tag });
+      await requestDesktopUpdate(
+        action,
+        rollback ? { rollback } : { channel, releaseTag: status.availableRelease?.tag },
+      );
       update({ pending: false, uncertain: false, error: null });
     } catch (caught) {
       const detail = describeApiError(caught, "The update action failed.").summary;

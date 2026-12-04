@@ -6,6 +6,10 @@ vi.mock("./desktop-update-bridge", () => ({
   useDesktopUpdates: () => bridge.status,
   requestDesktopUpdate: bridge.requestDesktopUpdate,
 }));
+import type { DialogProps } from "../../cockpit/ui/Dialog";
+vi.mock("../../cockpit/ui/Dialog", () => ({
+  Dialog: ({ open, title, children }: DialogProps) => (open ? <section aria-label={title}>{children}</section> : null),
+}));
 import { DesktopUpdatesPanel } from "./DesktopUpdatesPanel";
 import { DesktopUpdateSettings } from "../../cockpit/areas/settings/DesktopUpdateSettings";
 import { __resetDesktopUpdateActionsForTests } from "./use-desktop-update-actions";
@@ -181,5 +185,95 @@ describe.each([
     await act(async () => {
       renderer.unmount();
     });
+  });
+});
+
+describe("Cockpit rollback controls", () => {
+  const rollback = {
+    targetBuild: "0.9.10-build",
+    installerSha256: "a".repeat(64),
+    backupName: "pre-upgrade-to-0.9.11",
+  };
+  const ready = {
+    state: "ready",
+    targetBuild: rollback.targetBuild,
+    version: "0.9.10",
+    installedAt: "2026-11-28T12:00:00Z",
+    restorePointAt: "2026-11-30T12:00:00Z",
+    recoveryBackupName: "pre-rollback-2026-12-03",
+    request: rollback,
+  } as const;
+
+  beforeEach(() => {
+    __resetDesktopUpdateActionsForTests();
+    bridge.requestDesktopUpdate.mockReset().mockResolvedValue(undefined);
+    bridge.status = {
+      ...available,
+      rollbackOptions: [
+        ready,
+        {
+          state: "blocked",
+          targetBuild: "0.9.9-build",
+          version: "0.9.9",
+          installedAt: "2026-11-24T12:00:00Z",
+          reason: "A verified backup is missing.",
+        },
+      ],
+    };
+  });
+
+  it("shows a blocked reason and sends the reviewed binding only after confirmation", async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<DesktopUpdateSettings />);
+    });
+    try {
+      expect(JSON.stringify(renderer.toJSON())).toContain("A verified backup is missing.");
+      const review = renderer.root.findByProps({ "aria-label": "Review rollback to 0.9.10" });
+      await act(async () => {
+        review.props.onClick();
+      });
+      expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
+      const confirm = () =>
+        renderer.root.findAllByType("button").find(({ children }) => children.includes("Back up and roll back"));
+      expect(confirm()).toBeTruthy();
+      expect(JSON.stringify(renderer.toJSON())).toContain("pre-rollback-2026-12-03");
+      await act(async () => {
+        confirm()?.props.onClick();
+      });
+      expect(bridge.requestDesktopUpdate).toHaveBeenCalledWith("rollback", { rollback });
+    } finally {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  });
+
+  it("refuses confirmation after the restore point changes", async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<DesktopUpdateSettings />);
+    });
+    try {
+      const review = renderer.root.findByProps({ "aria-label": "Review rollback to 0.9.10" });
+      await act(async () => {
+        review.props.onClick();
+      });
+      bridge.status = { ...available, rollbackOptions: [{ ...ready, restorePointAt: "2026-12-01T12:00:00Z" }] };
+      await act(async () => {
+        renderer.update(<DesktopUpdateSettings />);
+      });
+      const confirm = () =>
+        renderer.root.findAllByType("button").find(({ children }) => children.includes("Back up and roll back"));
+      expect(confirm()?.props.disabled).toBe(true);
+      await act(async () => {
+        confirm()?.props.onClick();
+      });
+      expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
   });
 });

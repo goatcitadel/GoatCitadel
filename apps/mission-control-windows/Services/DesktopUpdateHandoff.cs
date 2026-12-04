@@ -19,16 +19,16 @@ internal static class DesktopUpdateHandoff
         return root;
     }
 
-    public static void Begin(string installRoot, string file, DesktopUpdateRelease release, DesktopUpdateEvidence? evidence)
+    public static void Begin(string installRoot, string file, DesktopUpdateRelease release, DesktopUpdateEvidence? evidence, bool rollback = false)
     {
         using var host = Process.GetCurrentProcess();
-        var start = CreateStartInfo(installRoot, file, release, host, evidence);
+        var start = CreateStartInfo(installRoot, file, release, host, evidence, rollback);
         using var helper = Process.Start(start)
             ?? throw new InvalidOperationException("The Windows update helper could not start.");
     }
 
     internal static ProcessStartInfo CreateStartInfo(
-        string installRoot, string file, DesktopUpdateRelease release, Process host, DesktopUpdateEvidence? evidence)
+        string installRoot, string file, DesktopUpdateRelease release, Process host, DesktopUpdateEvidence? evidence, bool rollback = false)
     {
         if (release.PublisherSigned != (evidence is not null))
             throw new InvalidOperationException("The signed update evidence could not be confirmed. Check for updates and try again.");
@@ -48,6 +48,7 @@ internal static class DesktopUpdateHandoff
         start.Environment["GOAT_UPDATE_SHA256"] = release.Installer.Sha256;
         start.Environment["GOAT_UPDATE_CERTIFICATE_SHA256"] = evidence?.CertificateSha256 ?? "";
         start.Environment["GOAT_UPDATE_PROOF_SHA256"] = evidence?.ProofSha256 ?? "";
+        start.Environment["GOAT_UPDATE_ROLLBACK"] = rollback ? "1" : "0";
         start.Environment["GOAT_UPDATE_VERSION"] = release.Version;
         start.Environment["GOAT_UPDATE_COMMIT"] = release.SourceCommit;
         start.Environment["GOAT_UPDATE_PARENT"] = host.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -65,6 +66,8 @@ internal static class DesktopUpdateHandoff
         var message = File.ReadAllText(path).Trim() switch
         {
             "updated" => "GoatCitadel was updated and reopened.",
+            "rolled-back" => "GoatCitadel restored the reviewed version and backup.",
+            "rollback-failed" => "Rollback stopped. Review the installer log before reopening GoatCitadel.",
             "failed" => "GoatCitadel could not finish the update. Check the installer log in runtime\\updates.",
             _ => "GoatCitadel could not confirm the update result.",
         };
@@ -98,7 +101,8 @@ internal static class DesktopUpdateHandoff
         $desktop = Join-Path $root 'app\desktop\GoatCitadel-Mission-Control-Windows.exe'
         $receipt = Join-Path $updates 'last-install-result.txt'
         $log = Join-Path $updates ('install-' + [Guid]::NewGuid().ToString('N') + '.log')
-        $result = 'failed'
+        $rollback = $env:GOAT_UPDATE_ROLLBACK -eq '1'
+        $result = if ($rollback) { 'rollback-failed' } else { 'failed' }
         $restart = $false
         try {
             $parent = Get-Process -Id ([int]$env:GOAT_UPDATE_PARENT) -ErrorAction SilentlyContinue
@@ -113,7 +117,7 @@ internal static class DesktopUpdateHandoff
                     if (!$parent.HasExited) { throw }
                 } finally { $parent.Dispose() }
             }
-            $restart = $true
+            $restart = !$rollback
             $installer = $env:GOAT_UPDATE_INSTALLER
             $evidence = @()
             if ($env:GOAT_UPDATE_CERTIFICATE_SHA256) {
@@ -134,6 +138,7 @@ internal static class DesktopUpdateHandoff
                 $start.WorkingDirectory = $updates
                 $start.UseShellExecute = $false
                 $start.Arguments = '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR="' + $root + '" /LOG="' + $log + '"'
+                if ($rollback) { $start.Arguments += ' /ROLLBACK' }
                 $setup = [Diagnostics.Process]::Start($start)
                 if ($null -eq $setup) { throw 'Windows did not start the installer.' }
                 try {
@@ -150,7 +155,27 @@ internal static class DesktopUpdateHandoff
                 $verified = Open-VerifiedUpdateFile (Join-Path $installedEvidence $sidecar.Name) $sidecar.Hash 2MB
                 $verified.Dispose()
             }
-            $result = 'updated'
+            if ($rollback) {
+                $node = Join-Path $root 'app\runtime\node\node.exe'
+                $launcher = Join-Path $root 'app\bin\goatcitadel.mjs'
+                $restore = New-Object Diagnostics.ProcessStartInfo
+                $restore.FileName = $node
+                $restore.Arguments = '"' + $launcher + '" desktop-rollback restore'
+                $restore.WorkingDirectory = $root
+                $restore.UseShellExecute = $false
+                $restore.CreateNoWindow = $true
+                $restore.EnvironmentVariables['GOATCITADEL_DESKTOP_HOST'] = '1'
+                $restore.EnvironmentVariables['GOATCITADEL_HOME'] = $root
+                $restore.EnvironmentVariables['GOATCITADEL_APP_DIR'] = Join-Path $root 'app'
+                $process = [Diagnostics.Process]::Start($restore)
+                if ($null -eq $process) { throw 'Could not start offline rollback restore.' }
+                try {
+                    $process.WaitForExit()
+                    if ($process.ExitCode -ne 0) { throw ('Rollback restore exited with code ' + $process.ExitCode + '.') }
+                } finally { $process.Dispose() }
+                $restart = $true
+                $result = 'rolled-back'
+            } else { $result = 'updated' }
         } catch {
             try { Add-Content -LiteralPath $log -Value $_.Exception.Message -ErrorAction Stop } catch {}
         } finally {

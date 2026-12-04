@@ -92,7 +92,10 @@ test("unsigned trust mode permits omitted or unsigned identity without weakening
     /Unsigned installer carried an unregistered identity package with Authenticode status[\s\S]*?registration is optional in unsigned smoke mode/,
   );
   assert.match(smokeScript, /Desktop host did not present a top-level window within 40s/);
-  assert.match(smokeScript, /expected 'GoatCitadel Mission Control'/);
+  assert.match(smokeScript, /\$initialWindowTitle = "GoatCitadel Mission Control"/);
+  assert.match(smokeScript, /\$versionedWindowTitle = "\$initialWindowTitle · \$\(\$releaseManifest\.version\)"/);
+  assert.match(smokeScript, /\$windowTitle -cnotin @\(\$initialWindowTitle, \$versionedWindowTitle\)/);
+  assert.match(smokeScript, /expected '\$initialWindowTitle' or '\$versionedWindowTitle'/);
   assert.match(smokeScript, /embedded Mission Control target remained blank/);
   assert.match(smokeScript, /WebView navigated to/);
   assert.match(smokeScript, /\$expectedWebViewPath = "\/settings\/onboarding"/);

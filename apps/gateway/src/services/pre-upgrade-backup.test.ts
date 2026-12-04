@@ -59,6 +59,14 @@ async function createInstall(options: { withDatabase?: boolean; version?: string
   return { appDir, rootDir, backupDir, config: createConfig(rootDir) };
 }
 
+async function createStagedApp(version: string): Promise<string> {
+  const stagingRoot = await makeTempDir("gc-pre-upgrade-stage-");
+  const appDir = path.join(stagingRoot, "app");
+  await fs.mkdir(appDir);
+  await fs.writeFile(path.join(appDir, "release-manifest.json"), JSON.stringify({ version, sourceCommit: SHA }));
+  return appDir;
+}
+
 function createConfig(rootDir: string, driver: "sqlite" | "postgres" = "sqlite"): GatewayRuntimeConfig {
   return {
     rootDir,
@@ -113,7 +121,10 @@ describe("backupBeforeUpgrade", () => {
     const stage = await makeTempDir("gc-pre-upgrade-stage-");
     const appDir = path.join(stage, "app");
     await fs.mkdir(appDir);
-    await fs.writeFile(path.join(appDir, "release-manifest.json"), JSON.stringify({ version: "1.0.1", sourceCommit: SHA }));
+    await fs.writeFile(
+      path.join(appDir, "release-manifest.json"),
+      JSON.stringify({ version: "1.0.1", sourceCommit: SHA }),
+    );
     const options = { appDir, outgoingAppDir: install.appDir };
     const first = await backupBeforeUpgrade(install.config, options);
     const database = new DatabaseSync(install.config.dbPath);
@@ -142,6 +153,62 @@ describe("backupBeforeUpgrade", () => {
     });
   });
 
+  it("records the confirmed outgoing build with its verified pre-upgrade backup", async () => {
+    const install = await createInstall();
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    const appDir = await createStagedApp("1.0.1");
+
+    await backupBeforeUpgrade(install.config, { appDir, outgoingAppDir: install.appDir });
+
+    const record = JSON.parse(
+      await fs.readFile(path.join(install.rootDir, "data", "pre-upgrade-backups.json"), "utf8"),
+    );
+    expect(record.backups[0]).toMatchObject({ build: `1.0.1-${SHA}`, fromBuild: `1.0.0-${SHA}` });
+    expect(record.backups[1]).not.toHaveProperty("fromBuild");
+  });
+
+  it("does not pair a backup with an outgoing installer that never started cleanly", async () => {
+    const install = await createInstall();
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: install.appDir }));
+    const outgoingAppDir = await createStagedApp("1.0.1");
+    const appDir = await createStagedApp("1.0.2");
+
+    await backupBeforeUpgrade(install.config, { appDir, outgoingAppDir });
+
+    const record = JSON.parse(
+      await fs.readFile(path.join(install.rootDir, "data", "pre-upgrade-backups.json"), "utf8"),
+    );
+    expect(record.backups[0]).toMatchObject({ build: `1.0.2-${SHA}` });
+    expect(record.backups[0]).not.toHaveProperty("fromBuild");
+  });
+
+  it("keeps a verified backup associated with a retained Windows build past ordinary pruning", async () => {
+    const install = await createInstall({ version: "1.0.0" });
+    const outgoingAppDir = await createStagedApp("1.0.0");
+    await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir: outgoingAppDir }));
+    const sourceBuild = `1.0.0-${SHA}`;
+    const retained = path.join(path.dirname(outgoingAppDir), "runtime", "updates", "installed", sourceBuild);
+    await fs.mkdir(retained, { recursive: true });
+    await fs.writeFile(path.join(retained, "evidence.json"), JSON.stringify({ schemaVersion: 1, build: sourceBuild }));
+
+    const firstUpgrade = await backupBeforeUpgrade(install.config, {
+      appDir: await createStagedApp("1.0.1"),
+      outgoingAppDir,
+    });
+    if (firstUpgrade.status !== "backed_up") throw new Error("Expected the paired backup");
+    await recordStartedBuild(install.config, firstUpgrade);
+    for (const version of ["1.0.2", "1.0.3", "1.0.4"]) {
+      const appDir = await createStagedApp(version);
+      await recordStartedBuild(install.config, await backupBeforeUpgrade(install.config, { appDir, outgoingAppDir }));
+    }
+
+    await expect(verifyBackupOffline({ filePath: firstUpgrade.backupPath })).resolves.toMatchObject({
+      verified: true,
+      contractVerified: true,
+    });
+    expect(await listBackups(install.backupDir)).toHaveLength(PRE_UPGRADE_BACKUP_KEEP + 1);
+  });
+
   it("requires integrity and contract verification before recording a backup as reusable", async () => {
     const install = await createInstall();
     const originalCreate = BackupRetentionService.prototype.createBackup;
@@ -160,7 +227,10 @@ describe("backupBeforeUpgrade", () => {
     );
     expect(damaged).toHaveBeenCalledOnce();
     const recordFile = path.join(install.rootDir, "data", "pre-upgrade-backups.json");
-    expect(JSON.parse(await fs.readFile(recordFile, "utf8"))).toMatchObject({ backups: [], pending: expect.any(String) });
+    expect(JSON.parse(await fs.readFile(recordFile, "utf8"))).toMatchObject({
+      backups: [],
+      pending: expect.any(String),
+    });
     await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).resolves.toMatchObject({
       status: "backed_up",
     });
@@ -816,7 +886,9 @@ describe("backupBeforeUpgrade", () => {
     await fs.writeFile(path.join(install.appDir, "release-manifest.json"), "not json\n");
     vi.stubEnv("GOATCITADEL_PRE_UPGRADE_BACKUP", "off");
 
-    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).rejects.toBeInstanceOf(ReleaseManifestError);
+    await expect(backupBeforeUpgrade(install.config, { appDir: install.appDir })).rejects.toBeInstanceOf(
+      ReleaseManifestError,
+    );
     expect(await listBackups(install.backupDir)).toEqual([]);
   });
 
@@ -921,10 +993,12 @@ describe("backupBeforeUpgrade", () => {
       expect.objectContaining({ uri: expect.stringContaining("/upgrade_fixture") }),
       expect.any(Object),
     );
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      filePath: expect.stringMatching(/[\\/]database[\\/]postgres\.dump$/u),
-      command: expect.stringMatching(/pg_restore|fixture-pg-restore/u),
-    }));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        filePath: expect.stringMatching(/[\\/]database[\\/]postgres\.dump$/u),
+        command: expect.stringMatching(/pg_restore|fixture-pg-restore/u),
+      }),
+    );
     inspect.mockRejectedValueOnce(new Error("truncated fixture"));
     await expect(backupBeforeUpgrade(config, { appDir: install.appDir })).rejects.toThrow("could not be verified");
     const dumpPath = path.join(outcome.backupPath, "payload", "database", "postgres.dump");

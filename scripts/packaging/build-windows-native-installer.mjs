@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
 const payloadValidatorPath = path.join(scriptDir, "validate-windows-bundle.ps1");
+const retentionHelperPath = path.join(scriptDir, "lib", "windows-retain-installer.mjs");
 
 const supportedTargets = {
   "windows-x64": "x64compatible",
@@ -179,6 +180,7 @@ export function renderIss({
 #define MyAppURL "https://github.com/goatcitadel/GoatCitadel"
 #define MyBundleZip "${normalizeForInno(currentBundleZipPath)}"
 #define MyPayloadValidator "${normalizeForInno(currentPayloadValidatorPath)}"
+#define MyRetentionHelper "${normalizeForInno(retentionHelperPath)}"
 #define MyOutputDir "${normalizeForInno(currentOutDir)}"
 #define MyBundleTarget "${bundleTarget}"
 #define MyDesktopExe "app\\desktop\\GoatCitadel-Mission-Control-Windows.exe"
@@ -236,6 +238,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "S
 ; pass before validated extraction can start.
 Source: "{#MyBundleZip}"; DestDir: "{tmp}"; DestName: "bundle.zip"; Flags: dontcopy nocompression
 Source: "{#MyPayloadValidator}"; DestDir: "{tmp}"; DestName: "validate-windows-bundle.ps1"; Flags: dontcopy
+Source: "{#MyRetentionHelper}"; DestDir: "{tmp}"; DestName: "windows-retain-installer.mjs"; Flags: dontcopy
 ; Final release identity cannot be embedded in the signed installer without a
 ; digest cycle. Verified distribution ZIPs place this fixed, data-only
 ; pair beside the installer. PrepareToInstall copies only those exact files
@@ -243,6 +246,7 @@ Source: "{#MyPayloadValidator}"; DestDir: "{tmp}"; DestName: "validate-windows-b
 ; installer remains usable but truthfully reports proof unverified.
 
 [Icons]
+Name: "{autoprograms}\\Roll back GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; Parameters: "--rollback-dialog"
 Name: "{autoprograms}\\GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; AppUserModelID: "{#MyToastAppId}"; AppUserModelToastActivatorCLSID: "{#MyToastActivator}"
 Name: "{autodesktop}\\GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
@@ -754,6 +758,36 @@ begin
   StagedPayloadPrepared := True;
 end;
 
+function IsReviewedRollback(): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 1 to ParamCount do
+    if CompareText(ParamStr(Index), '/ROLLBACK') = 0 then
+      Result := True;
+end;
+
+function RollbackArgument(): String;
+begin
+  Result := '';
+  if IsReviewedRollback() then Result := ' --rollback';
+end;
+
+procedure ValidateSetupDirection();
+var
+  StagedAppRoot: String;
+begin
+  StagedAppRoot := AddBackslash(GoatCitadelInstallStageRoot()) + 'app';
+  RunPayloadOperation(
+    AddBackslash(StagedAppRoot) + 'runtime\\node\\node.exe',
+    AddQuotes(AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs') + ' installer-rollback-check ' +
+      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')) + RollbackArgument(),
+    StagedAppRoot,
+    'Checking the installed version and rollback evidence'
+  );
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   FailureMessage: String;
@@ -761,6 +795,7 @@ begin
   Result := '';
   try
     PrepareStagedGoatCitadelPayload();
+    ValidateSetupDirection();
   except
     FailureMessage := GetExceptionMessage();
     // AssertInstallDestinationSafe can fail because a prior killed setup left a
@@ -956,6 +991,25 @@ begin
   end;
 end;
 
+function PromoteValidatedDirectory(SourcePath, DestinationPath: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := False;
+  for Attempt := 1 to 6 do
+  begin
+    if DirExists(DestinationPath) or FileExists(DestinationPath) then
+      Exit;
+    if RenameFile(SourcePath, DestinationPath) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if Attempt < 6 then
+      Sleep(500);
+  end;
+end;
+
 procedure PromoteStagedGoatCitadelPayload();
 var
   FailureMessage: String;
@@ -989,12 +1043,12 @@ begin
       RaiseException('The GoatCitadel installer backup directory unexpectedly already exists.');
     end;
     BackupExistingGoatCitadelPayload();
-    if not RenameFile(AddBackslash(StageRoot) + 'app', AppPayloadPath) then
+    if not PromoteValidatedDirectory(AddBackslash(StageRoot) + 'app', AppPayloadPath) then
     begin
       RaiseException('Failed to promote the validated GoatCitadel app payload.');
     end;
     PromotedAppPayload := True;
-    if not RenameFile(AddBackslash(StageRoot) + 'bin', BinPayloadPath) then
+    if not PromoteValidatedDirectory(AddBackslash(StageRoot) + 'bin', BinPayloadPath) then
     begin
       RaiseException('Failed to promote the validated GoatCitadel bin payload.');
     end;
@@ -1061,7 +1115,7 @@ begin
   try
     RunPayloadOperation(
       AddBackslash(StagedAppRoot) + 'runtime\\node\\node.exe',
-      '"' + AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs" installer-backup-preflight "' + ExpandConstant('{app}') + '"',
+      '"' + AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs" installer-backup-preflight "' + ExpandConstant('{app}') + '"' + RollbackArgument(),
       StagedAppRoot,
       'Backing up and verifying existing GoatCitadel data'
     );
@@ -1073,6 +1127,18 @@ begin
   end;
 end;
 
+procedure RetainInstalledGoatCitadelSetup();
+begin
+  ExtractTemporaryFile('windows-retain-installer.mjs');
+  RunPayloadOperation(
+    ExpandConstant('{app}\\app\\runtime\\node\\node.exe'),
+    AddQuotes(ExpandConstant('{tmp}\\windows-retain-installer.mjs')) + ' ' +
+      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')),
+    ExpandConstant('{app}'),
+    'Saving the committed installer for rollback'
+  );
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
@@ -1080,6 +1146,7 @@ begin
     // The bundle was already extracted and hash-validated under the same-volume transaction
     // stage. Promote before Inno begins its managed install transaction so any later Inno
     // failure reaches DeinitializeSetup with the old payload backup still available.
+    ValidateSetupDirection();
     StopExistingGoatCitadelRuntime(False);
     StopExistingGoatCitadelPayloadProcesses(False);
     PrepareVerifiedUpgradeBackup();
@@ -1103,6 +1170,11 @@ begin
     InstallCommitted := True;
     StagedPayloadPrepared := False;
     CleanupCommittedInstallTransaction();
+    try
+      RetainInstalledGoatCitadelSetup();
+    except
+      Log('GoatCitadel: could not retain this installer for rollback: ' + GetExceptionMessage());
+    end;
     try
       RegisterGoatCitadelIdentity();
     except

@@ -4,6 +4,7 @@ import path from "node:path";
 import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { attachOperatorSummary } from "../startup-errors.js";
+import { digestBackupFile } from "./backup-file-digest.js";
 import { BackupRetentionService, verifyBackupOffline } from "./backup-retention-service.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
@@ -27,6 +28,8 @@ const MARKER_FILE = STARTED_BUILD_MARKER_FILE;
 const RECORD_FILE = UPGRADE_BACKUP_RECORD_FILE;
 const BACKUP_NAME_PATTERN = /^pre-upgrade-[a-z0-9._-]+$/u;
 const BACKUP_FOLDER_SUFFIX = ".backup";
+const RETAINED_WINDOWS_BUILD_PATTERN = /^\d+\.\d+\.\d+(?:[-.][0-9a-z.-]+)?-[a-f0-9]{40}$/iu;
+const RETAINED_WINDOWS_BUILD_LIMIT = 3;
 const BUILD_NAME_PART_MAX = 32;
 
 /** A packaged build: its full identity, and a short form of it for backup folder names. */
@@ -47,7 +50,14 @@ interface UpgradeBackupRecord {
    * Newest first. A superseded backup was taken before an offline restore replaced the data, so it
    * is never reused; it is still kept and pruned like the others.
    */
-  backups: { build: string; name: string; createdAtMs: number; dataGeneration?: string; superseded?: boolean }[];
+  backups: {
+    build: string;
+    fromBuild?: string;
+    name: string;
+    createdAtMs: number;
+    dataGeneration?: string;
+    superseded?: boolean;
+  }[];
   /** The backup being written; a start cut off partway leaves its staging folder behind. */
   pending?: string;
 }
@@ -70,6 +80,7 @@ export interface PreUpgradeBackupOptions {
   appDir?: string;
   /** Installer preflight runs while the outgoing payload is still installed here. */
   outgoingAppDir?: string;
+  rollbackBackupName?: string;
   now?: () => Date;
   /** Writes one backup under the given name. Defaults to the backup service with an offline SQLite snapshot. */
   createBackup?: (name: string) => Promise<{ outputPath: string }>;
@@ -125,11 +136,13 @@ export async function backupBeforeUpgrade(
   const outgoingStillInstalled = Boolean(options.outgoingAppDir && outgoingBuild?.id !== build);
   const started = await readStartedBuild(config);
   const previousBuild = started?.build;
+  // The outgoing installer can be newer than the database after a failed start.
+  const fromBuild = options.outgoingAppDir && outgoingBuild?.id === previousBuild ? previousBuild : undefined;
   if (!outgoingStillInstalled && previousBuild === build) return { status: "same_build", build };
   // A SQLite install with no database yet has nothing to lose. A Postgres database has no file to
   // look for, and dumping a new, empty one is cheap.
   if (config.assistant.database.driver !== "postgres" && !(await exists(config.dbPath))) {
-    if (started || await exists(config.dbPath + "-wal") || await exists(config.dbPath + "-journal")) {
+    if (started || (await exists(config.dbPath + "-wal")) || (await exists(config.dbPath + "-journal"))) {
       throw new Error("The existing SQLite database is missing. Recover the database before retrying the upgrade.");
     }
     return { status: "fresh_install", build };
@@ -144,7 +157,10 @@ export async function backupBeforeUpgrade(
     ];
     for (const payloadDir of installerPayloadDirs) {
       const relative = path.relative(payloadDir, backupDir);
-      if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))) {
+      if (
+        relative === "" ||
+        (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
+      ) {
         throw new Error("The backup directory must be outside the installer staging and payload directories.");
       }
     }
@@ -153,10 +169,20 @@ export async function backupBeforeUpgrade(
   // A start that failed after its backup must not replace that backup with a half-migrated copy.
   // Only this runtime's backup taken since its last clean start or offline restore counts: an older
   // one for the same build (from before a downgrade and reinstall) predates data a later build wrote.
-  const reusable = outgoingStillInstalled ? undefined : await findReusableBackup(config, record, backupDir, build, started);
+  const reusable = outgoingStillInstalled
+    ? undefined
+    : await findReusableBackup(config, record, backupDir, build, started);
   if (reusable) return { status: "already_backed_up", build, backupPath: reusable };
   try {
-    const backupPath = await writeUpgradeBackup(config, record, backupDir, packaged, options, started);
+    const backupPath = await writeUpgradeBackup(
+      config,
+      record,
+      backupDir,
+      packaged,
+      { ...options, appDir },
+      started,
+      fromBuild,
+    );
     return { status: "backed_up", build, ...(previousBuild ? { previousBuild } : {}), backupPath };
   } catch (error) {
     throw new PreUpgradeBackupError(build, error);
@@ -170,14 +196,20 @@ async function writeUpgradeBackup(
   packaged: PackagedBuild,
   options: PreUpgradeBackupOptions,
   started?: StartedBuild,
+  fromBuild?: string,
 ): Promise<string> {
   if (record.pending) await removeStagingFolders(backupDir, record.pending);
   const now = (options.now ?? (() => new Date()))();
   const build = packaged.id;
   // Installs share the backup folder, and the backup service replaces a backup of the same name, so
   // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
-  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
+  const name =
+    options.rollbackBackupName ??
+    `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
   if (!isUpgradeBackupName(name)) throw new Error("The generated upgrade backup name is invalid.");
+  if (options.rollbackBackupName && (await exists(backupFolderPath(backupDir, name)))) {
+    throw new Error("The rollback safety backup already exists. Keep it for offline recovery before retrying.");
+  }
   await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
@@ -186,7 +218,7 @@ async function writeUpgradeBackup(
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
   await requireVerifiedUpgradeBackup(config, backupPath, backupDir, recordedName);
   const backups = [
-    { build, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
+    { build, fromBuild, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
   // Later attempts may already include writes from a failed migration. Keep the first recovery
@@ -194,13 +226,92 @@ async function writeUpgradeBackup(
   const firstRecoveryCopy = [...backups].reverse().find((entry) => backupMatchesDataGeneration(entry, started));
   const kept = backups.slice(0, PRE_UPGRADE_BACKUP_KEEP);
   if (firstRecoveryCopy && !kept.includes(firstRecoveryCopy)) kept[kept.length - 1] = firstRecoveryCopy;
-  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: kept });
+  for (const entry of await selectRetainedBuildBackups(backups, options.outgoingAppDir ?? options.appDir)) {
+    if (!kept.includes(entry)) kept.push(entry);
+  }
+  await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), {
+    backups: backups.filter((entry) => kept.includes(entry)),
+  });
   for (const entry of backups.filter((entry) => !kept.includes(entry))) {
     // The new backup is safely written, so an old one that can't be removed (a file held open) must
     // not stop the start. It stays on disk and no longer counts toward this install's kept backups.
     await fs.rm(backupFolderPath(backupDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
   }
   return backupPath;
+}
+
+async function selectRetainedBuildBackups(
+  backups: UpgradeBackupRecord["backups"],
+  installedAppDir: string | undefined,
+): Promise<UpgradeBackupRecord["backups"]> {
+  if (!installedAppDir || path.basename(installedAppDir) !== "app") return [];
+  const store = path.join(path.dirname(installedAppDir), "runtime", "updates", "installed");
+  const matching = new Map<string, UpgradeBackupRecord["backups"][number]>();
+  for (const entry of backups) {
+    const fromBuild = entry.fromBuild;
+    if (!fromBuild || entry.superseded || !RETAINED_WINDOWS_BUILD_PATTERN.test(fromBuild) || matching.has(fromBuild)) {
+      continue;
+    }
+    const evidence = path.join(store, fromBuild, "evidence.json");
+    try {
+      // This can pin a backup against pruning. It does not make the archive
+      // eligible for rollback, which requires a fresh owner verification.
+      const stat = await fs.lstat(evidence);
+      if (!stat.isFile() || stat.size > MAX_RELEASE_MANIFEST_BYTES) continue;
+      const retained = JSON.parse(await fs.readFile(evidence, "utf8"));
+      if (retained?.schemaVersion !== 1 || retained.build !== fromBuild) continue;
+      matching.set(fromBuild, entry);
+      if (matching.size === RETAINED_WINDOWS_BUILD_LIMIT) break;
+    } catch {
+      // Older installs and interrupted saves can have no usable retained evidence.
+      continue;
+    }
+  }
+  return [...matching.values()];
+}
+
+export async function listRollbackBackupPairs(config: GatewayRuntimeConfig) {
+  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
+  const backups = record.backups
+    .filter((entry) => entry.fromBuild && !entry.superseded)
+    .map((entry) => ({
+      targetBuild: entry.fromBuild,
+      backupName: entry.name,
+      restorePointAt: new Date(entry.createdAtMs).toISOString(),
+    }));
+  return { databaseDriver: config.assistant.database.driver, backups };
+}
+
+export async function verifyRollbackBackupPair(config: GatewayRuntimeConfig, targetBuild: string, name: string) {
+  if (config.assistant.database.driver !== "sqlite") {
+    throw new Error(
+      "This rollback requires a SQLite profile. PostgreSQL rollback needs an offline pg_restore transaction.",
+    );
+  }
+  if (!RETAINED_WINDOWS_BUILD_PATTERN.test(targetBuild) || !isUpgradeBackupName(name)) {
+    throw new Error("The reviewed backup identity is invalid.");
+  }
+  const { backups } = await listRollbackBackupPairs(config);
+  if (!backups.some((item) => item.targetBuild === targetBuild && item.backupName === name)) {
+    throw new Error("No verified backup matches the reviewed build.");
+  }
+  const backupDir = resolveBackupDirectory();
+  const folder = backupFolderPath(backupDir, name);
+  const manifestPath = path.join(folder, "manifest.json");
+  const stat = await fs.lstat(manifestPath);
+  if (!stat.isFile() || stat.size > MAX_RELEASE_MANIFEST_BYTES) throw new Error("Invalid rollback backup manifest.");
+  const initialDigest = (await digestBackupFile(manifestPath)).sha256;
+  const verified = await verifyBackupOffline({ filePath: folder, backupDir, upgradeConfig: config });
+  if (
+    !verified.verified ||
+    !verified.contractVerified ||
+    verified.backupId !== name ||
+    verified.manifest?.files.some((file) => file.path.replaceAll("\\", "/").toLowerCase().endsWith(".dump")) ||
+    initialDigest !== (await digestBackupFile(manifestPath)).sha256
+  ) {
+    throw new Error("The reviewed SQLite backup could not be verified.");
+  }
+  return { filePath: folder, manifestSha256: initialDigest };
 }
 
 /**
@@ -410,6 +521,7 @@ async function readUpgradeBackupRecord(
     if (
       typeof entry?.build !== "string" ||
       !entry.build.trim() ||
+      (entry.fromBuild !== undefined && (typeof entry.fromBuild !== "string" || !entry.fromBuild.trim())) ||
       !isUpgradeBackupName(entry.name) ||
       !Number.isFinite(createdAtMs) ||
       (entry.dataGeneration !== undefined && (typeof entry.dataGeneration !== "string" || !entry.dataGeneration)) ||
@@ -422,6 +534,7 @@ async function readUpgradeBackupRecord(
     return [
       {
         build: entry.build,
+        ...(typeof entry.fromBuild === "string" ? { fromBuild: entry.fromBuild } : {}),
         name: entry.name,
         createdAtMs,
         ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
@@ -444,6 +557,7 @@ async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBacku
   const tempPath = `${recordPath}.tmp-${process.pid}`;
   const backups = record.backups.map((entry) => ({
     build: entry.build,
+    ...(entry.fromBuild ? { fromBuild: entry.fromBuild } : {}),
     name: entry.name,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.dataGeneration ? { dataGeneration: entry.dataGeneration } : {}),

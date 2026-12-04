@@ -156,7 +156,7 @@ async function main() {
     path.join(repoRoot, "scripts", "lib", "installed-runtime-settings.mjs"),
     path.join(appRoot, "scripts", "lib", "installed-runtime-settings.mjs"),
   );
-  for (const module of ["installed-profile-recovery.mjs", "installed-profile-windows.mjs"]) {
+  for (const module of ["installed-profile-recovery.mjs", "installed-profile-windows.mjs", "windows-rollback.mjs"]) {
     copyFile(path.join(repoRoot, "scripts", "lib", module), path.join(appRoot, "scripts", "lib", module));
   }
   copyDirectory(uiTarget.distDir, missionControlDistDir);

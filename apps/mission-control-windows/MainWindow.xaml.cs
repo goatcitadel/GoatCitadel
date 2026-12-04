@@ -869,6 +869,12 @@ public sealed partial class MainWindow : Window
 
         _lastRuntime = status;
         RenderRecovery(DesktopStartupCopy.LaunchFailureMessage(status, error.Message));
+        if (_updates is not null)
+        {
+            await RefreshRollbackOptionsAsync(_updateCts?.Token ?? CancellationToken.None);
+            RollbackRecoveryButton.Visibility = _rollbackCanResume || _rollbackOptions?.Any(entry => entry.State == "ready") == true
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
         StartRuntimeStatusPolling();
     }
 
@@ -905,6 +911,8 @@ public sealed partial class MainWindow : Window
             RenderRecovery(WithWatchdogNote($"Runtime status check failed: {error.Message}"));
         }
     }
+
+    private void RollbackRecoveryButton_Click(object sender, RoutedEventArgs e) => _ = ShowRollbackAsync();
 
     private void RetryButton_Click(object sender, RoutedEventArgs e) => _ = LaunchRuntimeAsync();
     private void OpenBrowserButton_Click(object sender, RoutedEventArgs e) => OpenBrowserFallback();
