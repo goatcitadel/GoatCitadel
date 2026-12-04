@@ -3280,8 +3280,8 @@
     },
     {
       "path": "apps/gateway/src/services/canvas-widget-service.ts",
-      "planStep": "F7",
-      "reason": "Binds generated Canvas widgets to Chat's current turn, feature flags, repository and read scope.",
+      "planStep": "C0",
+      "reason": "F7 binds generated Canvas widgets to Chat's current turn, feature flags, repository and read scope.",
       "evidence": "canvas-widget-service.test.ts covers flags, mismatched scope, syntax and stored content integrity. The collector measures nine dependency accesses and no host callbacks.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 9

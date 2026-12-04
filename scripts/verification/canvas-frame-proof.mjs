@@ -56,12 +56,14 @@ try {
   assert.equal(await widget.locator("body").getAttribute("data-isolated"), "true", "parent document unreadable");
   assert.ok(!visits.includes("/fetch-check"), "fetch blocked");
   assert.deepEqual(
-    await page.evaluate(() => window.canvasMessages.filter((message) => message.prompt)),
+    await page.evaluate(() => globalThis.canvasMessages.filter((message) => message.prompt)),
     [],
     "prompt without a click ignored",
   );
   await widget.getByRole("button", { name: "Suggest a follow-up" }).click();
-  await page.waitForFunction(() => window.canvasMessages.some(({ prompt }) => prompt === "Compare with last month"));
+  await page.waitForFunction(() =>
+    globalThis.canvasMessages.some(({ prompt }) => prompt === "Compare with last month"),
+  );
   await widget.getByRole("link", { name: "Open local fixture" }).click();
   assert.ok(!visits.includes("/navigation-check"), "navigation blocked");
   process.stdout.write(

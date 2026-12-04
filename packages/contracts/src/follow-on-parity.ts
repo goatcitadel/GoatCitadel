@@ -82,7 +82,7 @@ export const FOLLOW_ON_PROOF_LANE_SPECS: Record<FollowOnProofLaneDraftId, Follow
   a2ui: {
     laneId: "a2ui",
     checklistPath: "docs/testing/CANVAS_VALIDATION_CHECKLIST.md",
-    templatePath: "templates/verification/a2ui-proof-bundle.md",
+    templatePath: "templates/verification/canvas-proof-bundle.md",
   },
   voice: {
     laneId: "voice",

@@ -78,6 +78,7 @@ const ROUTE_ACCESS_POLICIES: Array<{ prefix: string; accessClass: RouteAccessCla
   { prefix: "/api/v1/secrets", accessClass: "operator" },
   { prefix: "/api/v1/sessions", accessClass: "operator" },
   { prefix: "/api/v1/chat", accessClass: "operator" },
+  { prefix: "/api/v1/canvas/widgets", accessClass: "operator" },
   { prefix: "/api/v1/change-plans", accessClass: "operator" },
   { prefix: "/api/v1/llm", accessClass: "operator" },
   { prefix: "/api/v1/local-ai", accessClass: "operator" },
