@@ -10,12 +10,14 @@ import {
   memoryEmbeddingsAllowlistRequired,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsFallbackReason,
+  type MemoryEmbeddingsReindexProgress,
   type MemoryEmbeddingsServerStatus,
   type MemoryEmbeddingsStatus,
   type MemoryMatchMode,
 } from "@goatcitadel/contracts";
 import {
   assertNotPrivateOrReservedHost,
+  currentEmbeddingProfile,
   isHostAllowed,
   normalizeEmbeddingProviderId,
   parseEmbeddingDimensionsEnv,
@@ -66,6 +68,34 @@ function withLocalServer<T extends Omit<MemoryEmbeddingsRuntimeInput, "config">>
   if (input.localServer || !localServerSource) return input;
   const localServer = localServerSource();
   return localServer ? { ...input, localServer } : input;
+}
+
+/** Reads the re-index job's live progress; the Gateway registers its re-index service here. */
+export type MemoryEmbeddingsReindexSource = () => MemoryEmbeddingsReindexProgress;
+
+let reindexSource: MemoryEmbeddingsReindexSource | undefined;
+
+export function setMemoryEmbeddingsReindexSource(source: MemoryEmbeddingsReindexSource | undefined): void {
+  reindexSource = source;
+}
+
+/** Whether stored vectors are being re-embedded for this profile; semantic search reports `building` meanwhile. */
+export function isMemoryEmbeddingsReindexing(profileId: string): boolean {
+  const progress = reindexSource?.();
+  return progress?.state === "running" && progress.targetProfileId === profileId;
+}
+
+/** Called after an apply whose effective embedding profile changed (a provider or model switch, a server that stopped or came back). */
+export type MemoryEmbeddingsProfileChangeListener = (profileId: string) => void;
+
+let profileChangeListener: MemoryEmbeddingsProfileChangeListener | undefined;
+let lastAppliedProfileId: string | undefined;
+
+export function setMemoryEmbeddingsProfileChangeListener(
+  listener: MemoryEmbeddingsProfileChangeListener | undefined,
+): void {
+  profileChangeListener = listener;
+  lastAppliedProfileId = listener ? currentEmbeddingProfile().profileId : undefined;
 }
 
 /**
@@ -136,7 +166,16 @@ export function applyMemoryEmbeddingsRuntime(
   setEmbeddingRemoteWorkspaceGuard(
     wardStorage ? (workspaceId) => workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage) : undefined,
   );
+  notifyProfileChange();
   return status;
+}
+
+function notifyProfileChange(): void {
+  if (!profileChangeListener) return;
+  const profileId = currentEmbeddingProfile().profileId;
+  if (profileId === lastAppliedProfileId) return;
+  lastAppliedProfileId = profileId;
+  profileChangeListener(profileId);
 }
 
 /** Re-installs the source for a new config (an approved Settings change), keeping the boot environment and wards. */
@@ -200,11 +239,11 @@ export async function resolveWorkspaceEmbeddingMode(
     : { matchMode: "word_match_only", reason: "route_local_ward" };
 }
 
-/** Status for `retrievalStatus` until the re-index job (Task 5) reports progress. */
+/** Status for `retrievalStatus` and the embeddings route, with the re-index job's live progress. */
 export function readMemoryEmbeddingsStatus(input: MemoryEmbeddingsRuntimeInput): MemoryEmbeddingsStatus {
   return {
     ...resolveMemoryEmbeddingsRuntime(withLocalServer(input)).status,
-    reindex: { ...IDLE_MEMORY_EMBEDDINGS_REINDEX },
+    reindex: { ...(reindexSource?.() ?? IDLE_MEMORY_EMBEDDINGS_REINDEX) },
   };
 }
 

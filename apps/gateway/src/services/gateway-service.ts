@@ -487,6 +487,7 @@ import { LlamaCppSetupSelectionService } from "./llama-cpp-setup-selection-servi
 import { LlamaCppSetupService } from "./llama-cpp-setup-service.js";
 import { acquireBoundLlamaCppLease } from "./llama-cpp-provider-lease.js";
 import { installManagedEmbeddingRuntime, type ManagedEmbeddingRuntime } from "./llama-cpp-embedding-runtime.js";
+import { installMemoryEmbeddingReindex, type MemoryEmbeddingsLifecycle } from "./memory-embedding-reindex-service.js";
 import { NpuSidecarService } from "./npu-sidecar-service.js";
 import { SecretStoreService } from "./secret-store-service.js";
 import { ProviderSecretStaging } from "./provider-secret-staging.js";
@@ -1088,6 +1089,7 @@ export class GatewayService {
   public readonly npuSidecar: NpuSidecarService;
   public readonly llamaCppRuntime: LlamaCppRuntimeService;
   public readonly memoryEmbeddingRuntime: ManagedEmbeddingRuntime;
+  private readonly memoryEmbeddings: MemoryEmbeddingsLifecycle;
   public readonly llamaCppSetupSelection: LlamaCppSetupSelectionService;
   public readonly llamaCppSetupService: LlamaCppSetupService;
   private readonly approvalExplainer: ApprovalExplainerService;
@@ -1885,6 +1887,7 @@ export class GatewayService {
       },
     });
     this.memoryEmbeddingRuntime = installManagedEmbeddingRuntime(this);
+    this.memoryEmbeddings = installMemoryEmbeddingReindex(this);
     this.llamaCppSetupSelection = new LlamaCppSetupSelectionService({
       listModels: () => this.llamaCppRuntime.listModels(),
       detectInstall: () => this.llamaCppRuntime.detectLocalInstall(),
@@ -4530,7 +4533,7 @@ export class GatewayService {
       await this.cronConfigGenerationOwner.reconcileCommittedGeneration();
     }
     await this.meshService.init();
-    await Promise.all([this.npuSidecar.init(), this.llamaCppRuntime.init(), this.memoryEmbeddingRuntime.init()]);
+    await Promise.all([this.npuSidecar.init(), this.llamaCppRuntime.init(), this.memoryEmbeddings.init()]);
     await this.configGenerationService.completeRuntimeOwnerReconciliation();
     // HX-407 C4: import recovery is part of the production composition (the
     // proof-only environment gate is removed; durable intents replay on boot).
@@ -12250,7 +12253,7 @@ export class GatewayService {
     await this.discordRuntimeService.close();
     await this.assemblyService.close();
     await this.npuSidecar.close();
-    await Promise.all([this.llamaCppRuntime.close(), this.memoryEmbeddingRuntime.close()]);
+    await Promise.all([this.llamaCppRuntime.close(), this.memoryEmbeddings.close()]);
     await this.llmService.close();
     await this.memoryCorpusSemanticService.close();
     await this.storage.close();

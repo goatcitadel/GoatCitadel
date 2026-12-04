@@ -3253,6 +3253,14 @@
       "evidence": "llama-cpp-embedding-runtime.test.ts covers the embedding launch args, loopback binding, sha mismatch refusal, verify-once caching, lease hold and release, inactive (not local) refusal, not_installed and model_missing states, pinned downloads, non-catalog refusal, managed source installation and the process-wide registration it removes on close, all with a fake runtime and no llama-server process. The collector measures 9 host callbacks (the readConfig, createRuntime, detectInstall, verifyModelFile, onServerStateChange and onClose options, and Gateway publishRealtime) and 15 dependency accesses (the inner LlamaCppRuntimeService lease, status, config, download and close calls, and the Gateway config and chat runtime read for lease binding).",
       "maxHostCallbacks": 9,
       "maxDependencyMemberAccesses": 15
+    },
+    {
+      "path": "apps/gateway/src/services/memory-embedding-reindex-service.ts",
+      "planStep": "C0",
+      "reason": "Background re-index of stored memory vectors whose embedding profile is not the active one (pseudo vectors once a real provider runs, every vector after a model switch), in batches of 32 through the shared generateEmbedding seam with each chunk's own workspace, so the route_local ward guard and the loopback and redirect rules apply. Writes go through KnowledgeRepository.updateChunkEmbedding, whose recall trigger bumps the generation; only vectors stamped with the target profile are written, and a fallback stops the run as failed. Progress feeds retrievalStatus through the process-wide source in memory-embeddings-runtime.ts. The install helper wraps the managed embedding runtime's init and close, so GatewayService gains only the import, the field and the construction call.",
+      "evidence": "memory-embedding-reindex-service.test.ts covers re-embedding pseudo vectors in three batches, never overwriting with a pseudo fallback and resuming from the first stale chunk, skipping route_local-warded chunks, the no-op and stop on off, close mid-run with no later write, a model switch that restarts the run while semantic search reports building, progress in retrievalStatus, and the boot and shutdown order of the install helper; memory-recall-repo tests cover the repair page and counts on SQLite and on PostgreSQL fresh and upgraded lineages. The collector measures 3 host callbacks (the embed, target and background-task options) and 19 dependency accesses (the repair page, profile count and chunk write, the embed and target reads, the yield, failure and close callbacks, and the install helper's storage, LLM usage-dispatch port and managed runtime lease, init and close).",
+      "maxHostCallbacks": 3,
+      "maxDependencyMemberAccesses": 19
     }
   ]
 }

@@ -290,6 +290,69 @@ export class MemoryRecallRepository {
     };
   }
 
+  /**
+   * One page of memory chunks whose stored vector is not the target embedding
+   * profile: missing, unparsable, or stamped with another `profileId` (pseudo
+   * vectors included). Only workspace-owned memory documents are listed, so the
+   * re-index can embed each chunk under its own workspace's ward. The profile is
+   * compared here in TypeScript, as `listVectorPage` does; at most 1,000 rows
+   * are scanned per call, so a page may be empty while `hasMore` is true.
+   */
+  public listEmbeddingRepairPage(input: { targetProfileId: string; after?: string; limit?: number }): {
+    chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }>;
+    hasMore: boolean;
+    after?: string;
+  } {
+    const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 200)));
+    const chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }> = [];
+    let cursor = input.after ?? "";
+    let hasMore = false;
+    for (let scan = 0; scan < EMBEDDING_REPAIR_MAX_SCANS && chunks.length < limit; scan++) {
+      const rows = this.db
+        .prepare(
+          `SELECT c.chunk_id, c.content, kd.workspace_id, ${EMBEDDING_REPAIR_COLUMNS}
+          FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+          WHERE ${EMBEDDING_REPAIR_SCOPE} AND c.chunk_id > @after ORDER BY c.chunk_id LIMIT @limit`,
+        )
+        .all<EmbeddingRepairRow & { chunk_id: string; content: string; workspace_id: string }>({
+          after: cursor,
+          limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+        });
+      const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
+      hasMore = rows.length > EMBEDDING_REPAIR_SCAN_ROWS;
+      for (const [index, row] of page.entries()) {
+        cursor = row.chunk_id;
+        const profileId = storedEmbeddingProfileId(row);
+        if (profileId !== input.targetProfileId) {
+          chunks.push({
+            chunkId: row.chunk_id,
+            workspaceId: row.workspace_id,
+            content: String(row.content),
+            ...(profileId ? { profileId } : {}),
+          });
+        }
+        if (chunks.length >= limit) {
+          hasMore ||= index < page.length - 1;
+          break;
+        }
+      }
+      if (!hasMore) break;
+    }
+    return { chunks, hasMore, ...(cursor ? { after: cursor } : {}) };
+  }
+
+  /** How many re-index candidates already carry the target profile; the same scope and rules as the repair page. */
+  public countEmbeddingProfiles(input: { targetProfileId: string }): { current: number; stale: number; total: number } {
+    const rows = this.db
+      .prepare(
+        `SELECT ${EMBEDDING_REPAIR_COLUMNS} FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+        WHERE ${EMBEDDING_REPAIR_SCOPE}`,
+      )
+      .all<EmbeddingRepairRow>();
+    const current = rows.filter((row) => storedEmbeddingProfileId(row) === input.targetProfileId).length;
+    return { current, stale: rows.length - current, total: rows.length };
+  }
+
   private privateScope(input: { workspaceId: string; sessionId: string }): boolean {
     if (!input.workspaceId?.trim() || !input.sessionId?.trim()) return false;
     return Boolean(
@@ -390,6 +453,29 @@ export class MemoryRecallRepository {
       lexicalScore: Number(row.recall_score ?? 0),
     };
   }
+}
+
+/** Memory documents the semantic recall index reads: workspace-owned `memory` sources (notes and memory-item artifacts). */
+const EMBEDDING_REPAIR_SCOPE = "kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL";
+const EMBEDDING_REPAIR_COLUMNS =
+  "CASE WHEN c.embedding_json IS NULL THEN 1 ELSE 0 END AS embedding_missing, c.embedding_metadata_json";
+const EMBEDDING_REPAIR_SCAN_ROWS = 200;
+const EMBEDDING_REPAIR_MAX_SCANS = 5;
+
+interface EmbeddingRepairRow {
+  embedding_missing: number | string | boolean;
+  embedding_metadata_json: string | null;
+}
+
+/** The stored vector's profile id, or `undefined` when the vector or its metadata is missing or unreadable. */
+function storedEmbeddingProfileId(row: EmbeddingRepairRow): string | undefined {
+  if (Number(row.embedding_missing) === 1 || row.embedding_missing === true) return undefined;
+  const raw = row.embedding_metadata_json;
+  if (!raw || raw.length > 8000) return undefined;
+  const metadata = safeJsonParse<unknown>(raw, undefined);
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
+  const profileId = (metadata as { profileId?: unknown }).profileId;
+  return typeof profileId === "string" && profileId ? profileId : undefined;
 }
 
 function unavailableCoverage(reason: string): RecallCoverage {

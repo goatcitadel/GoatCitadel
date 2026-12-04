@@ -1,6 +1,7 @@
 import { setImmediate as yieldToForeground } from "node:timers/promises";
 import type { MemoryCorpusSearchRequest, MemoryCorpusSearchResult, RecallHit } from "@goatcitadel/contracts";
 import { MemoryRecallVectorIndex, type AsyncStorage } from "@goatcitadel/storage";
+import { isMemoryEmbeddingsReindexing } from "./memory-embeddings-runtime.js";
 
 export class MemoryCorpusSemanticService {
   private readonly index = new MemoryRecallVectorIndex();
@@ -68,6 +69,17 @@ export class MemoryCorpusSemanticService {
     }
     if (input.sourceTypes && !input.sourceTypes.some((kind) => kind === "knowledge_chunk" || kind === "memory_item"))
       return result;
+    // While the installed re-index rewrites vectors for this profile, old and new vectors are never searched together.
+    if (isMemoryEmbeddingsReindexing(query.profile.profileId))
+      return {
+        ...result,
+        coverage: {
+          ...result.coverage,
+          semanticStatus: "building",
+          embeddingProfileId: query.profile.profileId,
+          reason: "Lexical retrieval while memory is re-embedded for the current model.",
+        },
+      };
     const generation = await this.deps.repository.readGeneration();
     if (generation !== result.coverage.generation)
       return {

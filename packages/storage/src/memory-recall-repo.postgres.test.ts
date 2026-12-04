@@ -3,10 +3,145 @@ import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
 import { createRemoteWorkerPostgresTestScope } from "./remote-worker-test-fixtures.js";
 import { createPostgresRemoteStorage } from "./postgres/remote-storage.js";
+import { PostgresDatabaseClient } from "./postgres/client.js";
+import { runPostgresMigrations } from "./postgres/migrator.js";
+import { POSTGRES_MIGRATIONS } from "./postgres/migrations.js";
 
 const connectionString = process.env.GOATCITADEL_TEST_POSTGRES_URL?.trim();
+const TARGET_PROFILE = "llamacpp:nomic-embed-text-v1.5-q8_0:768:goatcitadel-embedding-v1";
+const PSEUDO_PROFILE = "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1";
+/** The newest PostgreSQL migration when the re-index landed; it needs no schema change. */
+const REINDEX_BASELINE_VERSION = 241;
+
+for (const lineage of ["fresh", "upgraded"] as const) {
+  test(
+    `real PostgreSQL ${lineage} re-index pages stale vectors and bumps generation`,
+    { skip: !connectionString, timeout: 240_000 },
+    async () => {
+      assert.ok(connectionString);
+      const schema = `memory_reindex_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+      const admin = new Pool({ connectionString, max: 2, connectionTimeoutMillis: 10_000 });
+      const scoped = new URL(connectionString);
+      scoped.searchParams.set("options", `-csearch_path=${schema}`);
+      // Seeds go through the schema's search_path: the recall triggers name their tables unqualified.
+      const seed = new Pool({ connectionString: scoped.toString(), max: 1, connectionTimeoutMillis: 10_000 });
+      const root = await mkdtemp(path.join(os.tmpdir(), "gc-memory-reindex-pg-"));
+      const db = new PostgresDatabaseClient({
+        connectionString: scoped.toString(),
+        database: scoped.pathname.slice(1),
+      });
+      let worker: ReturnType<typeof createPostgresRemoteStorage> | undefined;
+      try {
+        await admin.query(`CREATE SCHEMA ${schema}`);
+        const pseudoMetadata = JSON.stringify({ provider: "pseudo", profileId: PSEUDO_PROFILE, dimensions: 2 });
+        let seededIds: string[] = [];
+        if (lineage === "upgraded") {
+          // An install at the newest migration, with vectors written before the re-index existed.
+          await runPostgresMigrations(
+            db,
+            POSTGRES_MIGRATIONS.filter((migration) => migration.version <= REINDEX_BASELINE_VERSION),
+          );
+          await seed.query(`INSERT INTO knowledge_documents
+            (doc_id, namespace, source_type, source_ref, title, metadata_json, created_at, workspace_id)
+            VALUES ('legacy-doc', 'notes', 'memory', 'legacy-note', 'Legacy', '{}', '2026-11-01', 'default')`);
+          seededIds = ["legacy-a", "legacy-b"];
+          for (const [seq, chunkId] of seededIds.entries()) {
+            await seed.query(
+              `INSERT INTO knowledge_chunks
+              (chunk_id, doc_id, seq, content, embedding_json, embedding_metadata_json, token_estimate, created_at)
+              VALUES ($1, 'legacy-doc', $2, $3, '[0,1]', $4, 4, '2026-11-01')`,
+              [chunkId, seq, `legacy pseudo memory ${seq}`, pseudoMetadata],
+            );
+          }
+        }
+        const applied = await runPostgresMigrations(db, POSTGRES_MIGRATIONS);
+        if (lineage === "upgraded") assert.deepEqual(applied.appliedVersions, []);
+        assert.deepEqual((await runPostgresMigrations(db, POSTGRES_MIGRATIONS)).appliedVersions, []);
+        worker = createPostgresRemoteStorage({
+          connection: { connectionString: scoped.toString(), database: scoped.pathname.slice(1) },
+          migrationsTable: "schema_migrations",
+          transcriptsDir: path.join(root, "transcripts"),
+          auditDir: path.join(root, "audit"),
+          startupWaitTimeoutMs: 120_000,
+        });
+        await worker.waitUntilReady();
+        if (lineage === "fresh") {
+          const created = await worker.knowledge.createDocumentWithChunks(
+            {
+              namespace: "notes",
+              sourceType: "memory",
+              sourceRef: "fresh-note",
+              title: "Fresh",
+              workspaceId: "default",
+            },
+            [
+              { content: "fresh pseudo memory", embedding: [0, 1], embeddingMetadata: JSON.parse(pseudoMetadata) },
+              { content: "fresh memory without a vector" },
+            ],
+          );
+          seededIds = created.chunks.map((chunk) => chunk.chunkId);
+        }
+        await worker.knowledge.createDocumentWithChunks(
+          {
+            namespace: "notes",
+            sourceType: "memory",
+            sourceRef: "current-note",
+            title: "Current",
+            workspaceId: "default",
+          },
+          [{ content: "already current", embedding: [1, 0], embeddingMetadata: { profileId: TARGET_PROFILE } }],
+        );
+        await worker.knowledge.createDocumentWithChunks(
+          { namespace: "notes", sourceType: "memory", sourceRef: "unowned", title: "Unowned" },
+          [{ content: "unowned legacy stays out" }],
+        );
+        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
+          current: 1,
+          stale: 2,
+          total: 3,
+        });
+        const page = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 32 });
+        assert.deepEqual(page.chunks.map((chunk) => chunk.chunkId).sort(), [...seededIds].sort());
+        assert.ok(page.chunks.every((chunk) => chunk.workspaceId === "default"));
+        assert.equal(page.hasMore, false);
+        const first = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 1 });
+        assert.equal(first.chunks.length, 1);
+        assert.equal(first.hasMore, true);
+        const second = await worker.memoryRecall.listEmbeddingRepairPage({
+          targetProfileId: TARGET_PROFILE,
+          after: first.after,
+          limit: 1,
+        });
+        assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
+        for (const chunk of page.chunks) {
+          const generation = await worker.memoryRecall.readGeneration();
+          await worker.knowledge.updateChunkEmbedding(chunk.chunkId, [1, 0], { profileId: TARGET_PROFILE });
+          assert.ok((await worker.memoryRecall.readGeneration()) > generation);
+        }
+        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
+          current: 3,
+          stale: 0,
+          total: 3,
+        });
+        assert.deepEqual(
+          (await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE })).chunks,
+          [],
+        );
+      } finally {
+        await worker?.close();
+        await db.close();
+        await seed.end();
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        await admin.end();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+}
 test(
   "real PostgreSQL worker graph indexes scoped history and rejects stale recall after forgetting",
   { skip: !connectionString, timeout: 240_000 },

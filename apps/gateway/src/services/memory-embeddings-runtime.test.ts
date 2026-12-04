@@ -14,6 +14,7 @@ import {
   reapplyMemoryEmbeddingsRuntime,
   resolveMemoryEmbeddingsRuntime,
   resolveWorkspaceEmbeddingMode,
+  setMemoryEmbeddingsProfileChangeListener,
 } from "./memory-embeddings-runtime.js";
 
 function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkAllowlist?: string[]) {
@@ -24,6 +25,7 @@ function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkA
 }
 
 afterEach(() => {
+  setMemoryEmbeddingsProfileChangeListener(undefined);
   setEmbeddingRuntimeSource(undefined);
   setEmbeddingRemoteWorkspaceGuard(undefined);
 });
@@ -402,6 +404,27 @@ describe("remote memory embeddings governance", () => {
     const status = applyMemoryEmbeddingsRuntime({ config, env });
     expect(getEmbeddingRuntimeSource()?.apiKey).toBe("sk-never-stored-0123456789");
     expect(JSON.stringify({ status, config })).not.toContain("sk-never-stored-0123456789");
+  });
+});
+
+describe("memory embeddings profile changes", () => {
+  it("notify the re-index only when the effective profile changes", () => {
+    applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} });
+    const changes: string[] = [];
+    setMemoryEmbeddingsProfileChangeListener((profileId) => changes.push(profileId));
+    const local = withEmbeddings({
+      provider: "local",
+      url: "http://127.0.0.1:18081/embedding",
+      model: "m",
+      dimensions: 8,
+    });
+    applyMemoryEmbeddingsRuntime({ config: local, env: {} });
+    applyMemoryEmbeddingsRuntime({ config: local, env: {} });
+    applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} });
+    expect(changes).toEqual([
+      "llamacpp:m:8:goatcitadel-embedding-v1",
+      "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1",
+    ]);
   });
 });
 

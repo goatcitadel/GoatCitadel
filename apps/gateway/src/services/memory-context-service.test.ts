@@ -17,7 +17,7 @@ import {
   setEmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
 import { MemoryContextService } from "./memory-context-service.js";
-import { applyMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
+import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
 import { MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON } from "./memory-distiller-route.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 
@@ -2432,6 +2432,29 @@ describe("MemoryContextService", () => {
         retrievalStrategies: [],
       },
     });
+  });
+
+  it("re-index progress appears in retrievalStatus", async () => {
+    const service = new MemoryContextService(
+      createStorage() as never,
+      createLlmService() as never,
+      createConfig(await createWorkspaceRoot()) as never,
+      vi.fn(),
+    );
+    const progress = {
+      state: "running" as const,
+      targetProfileId: "llamacpp:nomic-embed-text-v1.5-q8_0:768:goatcitadel-embedding-v1",
+      current: 12,
+      stale: 58,
+      total: 70,
+    };
+    setMemoryEmbeddingsReindexSource(() => progress);
+    try {
+      const status = await service.retrievalStatus(new Date("2026-05-15T00:10:00.000Z"));
+      expect(status.embeddings?.reindex).toEqual(progress);
+    } finally {
+      setMemoryEmbeddingsReindexSource(undefined);
+    }
   });
 
   it("reports disabled retrieval status without pretending fallback is active", async () => {
