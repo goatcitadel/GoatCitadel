@@ -1,5 +1,4 @@
 import {
-  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
   MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY,
   MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
@@ -8,6 +7,7 @@ import {
   isLoopbackEmbeddingsUrl,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsAllowlistRequired,
+  type LlamaCppEmbeddingConfig,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsFallbackReason,
   type MemoryEmbeddingsReindexProgress,
@@ -26,7 +26,10 @@ import {
   type EmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
 import { resolveWardEffectForExternalAction, type CitadelWardGateStorage } from "./citadel-ward-gate.js";
-import { MEMORY_EMBEDDING_MODEL_CATALOG } from "./memory-embedding-model-catalog.js";
+import {
+  EXTERNAL_LOCAL_EMBEDDING_MODEL_ID,
+  resolveEffectiveLocalEmbeddingProfile,
+} from "./memory-embedding-model-catalog.js";
 
 /**
  * Turns the operator's `assistant.memory.embeddings` setting into the single
@@ -36,7 +39,11 @@ import { MEMORY_EMBEDDING_MODEL_CATALOG } from "./memory-embedding-model-catalog
  */
 
 export interface MemoryEmbeddingsRuntimeConfig {
-  assistant: { memory: { embeddings?: MemoryEmbeddingsConfig } };
+  assistant: {
+    memory: { embeddings?: MemoryEmbeddingsConfig };
+    /** The managed embedding server's settings; its model decides the local profile when memory names none. */
+    llamaCpp?: { embedding?: Partial<LlamaCppEmbeddingConfig> };
+  };
   /** Settings-sourced remote embeddings need their host here. Absent means an empty allowlist. */
   toolPolicy?: { sandbox: { networkAllowlist: readonly string[] } };
 }
@@ -124,10 +131,7 @@ const EMBEDDING_ENV_KEYS = [
 ] as const;
 
 const REMOTE_DEFAULT_MODEL_ID = "text-embedding-3-small";
-const LLAMACPP_DEFAULT_MODEL_ID = "llamacpp-embedding";
-
-/** Known local models: the pinned catalog (O2). */
-const KNOWN_LOCAL_MODELS = MEMORY_EMBEDDING_MODEL_CATALOG;
+const LLAMACPP_DEFAULT_MODEL_ID = EXTERNAL_LOCAL_EMBEDDING_MODEL_ID;
 
 const USABLE_SERVER_STATES = new Set<MemoryEmbeddingsServerStatus["state"]>(["running", "stopped", "starting"]);
 
@@ -138,7 +142,7 @@ export function resolveMemoryEmbeddingsRuntime(input: MemoryEmbeddingsRuntimeInp
   }
   switch (config.provider) {
     case "local":
-      return resolveLocal(config, input.localServer);
+      return resolveLocal(config, input.localServer, input.config.assistant.llamaCpp?.embedding);
     case "remote":
       return resolveRemote(config, input.env, input.config.toolPolicy?.sandbox.networkAllowlist ?? []);
     case "off":
@@ -250,6 +254,7 @@ export function readMemoryEmbeddingsStatus(input: MemoryEmbeddingsRuntimeInput):
 function resolveLocal(
   config: MemoryEmbeddingsConfig,
   localServer: MemoryEmbeddingsLocalServer | undefined,
+  llamaCppEmbedding: Partial<LlamaCppEmbeddingConfig> | undefined,
 ): MemoryEmbeddingsRuntimeResolution {
   const server = localServer ? { server: { ...localServer.state } } : {};
   const url = config.url ?? managedServerUrl(localServer);
@@ -260,9 +265,11 @@ function resolveLocal(
   if (!url) {
     return { status: { ...wordMatchOnly(config, "settings", managedServerFallbackReason(localServer)), ...server } };
   }
-  const modelId = config.model ?? (config.url ? LLAMACPP_DEFAULT_MODEL_ID : DEFAULT_MEMORY_EMBEDDING_MODEL_ID);
-  const known = KNOWN_LOCAL_MODELS.get(modelId);
-  const dimensions = config.dimensions ?? known?.dimensions;
+  // The same resolver the managed server launches from, so the profile matches the model it serves.
+  const { modelId, dimensions, queryPrefix, documentPrefix } = resolveEffectiveLocalEmbeddingProfile(
+    config,
+    llamaCppEmbedding,
+  );
   if (!isPositiveInteger(dimensions)) {
     return { status: { ...wordMatchOnly(config, "settings", "provider_error"), ...server } };
   }
@@ -271,8 +278,8 @@ function resolveLocal(
     url,
     modelId,
     dimensions,
-    ...(known?.queryPrefix ? { queryPrefix: known.queryPrefix } : {}),
-    ...(known?.documentPrefix ? { documentPrefix: known.documentPrefix } : {}),
+    ...(queryPrefix ? { queryPrefix } : {}),
+    ...(documentPrefix ? { documentPrefix } : {}),
   };
   return {
     source,

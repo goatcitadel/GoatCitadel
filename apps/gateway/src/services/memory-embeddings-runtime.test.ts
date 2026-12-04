@@ -127,6 +127,61 @@ describe("resolveMemoryEmbeddingsRuntime", () => {
     expect(status).toMatchObject({ matchMode: "meaning", server: { state: "running" } });
   });
 
+  it("local profile follows the launched embedding model", () => {
+    const localServer = { baseUrl: "http://127.0.0.1:18081", state: { state: "running" as const } };
+    const bgeProfile = {
+      provider: "llamacpp",
+      url: "http://127.0.0.1:18081/embedding",
+      modelId: "bge-small-en-v1.5-q8_0",
+      dimensions: 384,
+    };
+    // No memory model: the managed server launches assistant.llamaCpp.embedding.modelId, so the profile is bge.
+    const viaLlamaCpp = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local" } },
+          llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(viaLlamaCpp.source).toEqual(bgeProfile);
+    expect(viaLlamaCpp.status).toMatchObject({ modelId: "bge-small-en-v1.5-q8_0", dimensions: 384 });
+
+    // An explicit memory model wins for the managed server, with its own dimensions and prefixes.
+    const explicit = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local", model: "nomic-embed-text-v1.5-q8_0" } },
+          llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(explicit.source).toEqual({
+      provider: "llamacpp",
+      url: "http://127.0.0.1:18081/embedding",
+      modelId: "nomic-embed-text-v1.5-q8_0",
+      dimensions: 768,
+      queryPrefix: "search_query: ",
+      documentPrefix: "search_document: ",
+    });
+
+    // A stale saved dimension never overrides the catalog dimension of the model the server launched.
+    const staleDimensions = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local", model: "bge-small-en-v1.5-q8_0", dimensions: 768 } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(staleDimensions.source).toEqual(bgeProfile);
+  });
+
   it("reports a failed managed local server as word match only", () => {
     const { source, status } = resolveMemoryEmbeddingsRuntime({
       config: withEmbeddings({ provider: "local", model: "nomic-embed-text-v1.5-q8_0", dimensions: 768 }),

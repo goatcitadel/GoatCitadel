@@ -1,5 +1,9 @@
 // Adapted from OpenClaw extensions/llama-cpp/src/defaults.ts at 0b53e1442b4 (MIT, Copyright (c) 2026 OpenClaw Foundation). See THIRD_PARTY_NOTICES.md.
-import { DEFAULT_MEMORY_EMBEDDING_MODEL_ID, type LlamaCppEmbeddingConfig } from "@goatcitadel/contracts";
+import {
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
+  type LlamaCppEmbeddingConfig,
+  type MemoryEmbeddingsConfig,
+} from "@goatcitadel/contracts";
 
 export { DEFAULT_MEMORY_EMBEDDING_MODEL_ID };
 
@@ -86,6 +90,63 @@ export function normalizeLlamaCppEmbeddingConfig(
     modelId,
     modelSha256,
     contextSize: boundedInteger(input?.contextSize, DEFAULT_LLAMACPP_EMBEDDING_CONTEXT_SIZE, 256, 8_192),
+  };
+}
+
+/** The local embedding profile both the managed server and the embedding source use. */
+export interface EffectiveLocalEmbeddingProfile {
+  /** Whether the managed llama.cpp embedding server serves it (no operator URL). */
+  managed: boolean;
+  modelId: string;
+  /** The catalog entry for `modelId`; the managed server launches only catalog models. */
+  entry?: MemoryEmbeddingModelCatalogEntry;
+  dimensions?: number;
+  queryPrefix?: string;
+  documentPrefix?: string;
+}
+
+/** Model id an operator-run local server reports when the setting names none. */
+export const EXTERNAL_LOCAL_EMBEDDING_MODEL_ID = "llamacpp-embedding";
+
+type LocalEmbeddingSetting = Pick<MemoryEmbeddingsConfig, "provider" | "url" | "model" | "dimensions">;
+
+/**
+ * The model the managed embedding server launches: the memory setting's model
+ * when that setting is `local` without a URL and names one, else
+ * `assistant.llamaCpp.embedding.modelId` (or the default).
+ */
+export function resolveManagedEmbeddingModelId(
+  memory: LocalEmbeddingSetting | undefined,
+  embedding: Partial<LlamaCppEmbeddingConfig> | undefined,
+): string {
+  const managedLocal = memory?.provider === "local" && !memory.url;
+  return managedLocal && memory.model ? memory.model : normalizeLlamaCppEmbeddingConfig(embedding).modelId;
+}
+
+/**
+ * The one resolver for a local embedding profile. Without a URL the managed
+ * server serves it, so the model comes from `resolveManagedEmbeddingModelId`,
+ * the same answer the server launches, and the model's catalog dimensions and
+ * prefixes win over a saved dimension. An operator-run server (a URL) keeps
+ * the saved model and dimensions.
+ */
+export function resolveEffectiveLocalEmbeddingProfile(
+  memory: LocalEmbeddingSetting | undefined,
+  embedding: Partial<LlamaCppEmbeddingConfig> | undefined,
+): EffectiveLocalEmbeddingProfile {
+  const managed = !memory?.url;
+  const modelId = managed
+    ? resolveManagedEmbeddingModelId(memory, embedding)
+    : (memory?.model ?? EXTERNAL_LOCAL_EMBEDDING_MODEL_ID);
+  const entry = findMemoryEmbeddingModel(modelId);
+  const dimensions = managed ? (entry?.dimensions ?? memory?.dimensions) : (memory?.dimensions ?? entry?.dimensions);
+  return {
+    managed,
+    modelId,
+    ...(entry ? { entry } : {}),
+    ...(dimensions !== undefined ? { dimensions } : {}),
+    ...(entry?.queryPrefix ? { queryPrefix: entry.queryPrefix } : {}),
+    ...(entry?.documentPrefix ? { documentPrefix: entry.documentPrefix } : {}),
   };
 }
 

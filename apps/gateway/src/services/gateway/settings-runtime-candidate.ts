@@ -56,7 +56,8 @@ export async function applySettingsRuntimeCandidate(
   reason: "settings_update" | "rollback",
 ): Promise<{ rollback(): Promise<void> }> {
   const input = candidate.input;
-  const reinstallsMemoryEmbeddings = Boolean(input.memory?.embeddings || input.networkAllowlist);
+  // A llama.cpp change can switch the managed embedding server's model, and with it the local embedding profile.
+  const reinstallsMemoryEmbeddings = Boolean(input.memory?.embeddings || input.networkAllowlist || input.llamaCpp);
   const compensations: Array<() => void | Promise<void>> = [];
   const previousConfig = structuredClone(deps.config);
   const previousFeatures = structuredClone(await deps.readFeatureFlags());

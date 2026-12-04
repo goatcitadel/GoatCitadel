@@ -331,6 +331,80 @@ describe("LlamaCppEmbeddingRuntime", () => {
       queryPrefix: "search_query: ",
     });
   });
+
+  it("switching the local embedding model restarts the owned server", async () => {
+    const rootDir = await makeTempDir();
+    const modelsRoot = path.join(rootDir, "models", "embeddings");
+    for (const entry of [nomic, bge]) {
+      const filePath = embeddingModelFilePath(modelsRoot, entry);
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, entry.id);
+    }
+    let view = {
+      llamaCpp: { ...baseLlama, launch: { ...baseLlama.launch, modelsRootPath: path.join(rootDir, "models") } },
+      memoryEmbeddings: { provider: "local", model: nomic.id } as MemoryEmbeddingsConfig,
+    };
+    // Identity mirrors the real runtime: the launch and server origin, never timeouts.
+    let applied: LlamaCppConfig | undefined;
+    const identity = (config: LlamaCppConfig) => JSON.stringify([config.server.baseUrl, config.launch]);
+    const { port } = fakeInnerRuntime({
+      assessConfigTransition: vi.fn((next: LlamaCppConfig) => ({
+        allowed: true,
+        identityChanged: identity(next) !== identity(applied!),
+        activeLeaseCount: 0,
+      })),
+      updateConfig: vi.fn((next: LlamaCppConfig) => {
+        applied = next;
+      }),
+    });
+    const stop = vi.fn(async () => port.getStatus());
+    Object.assign(port, { stop });
+    const runtime = new LlamaCppEmbeddingRuntime({
+      rootDir,
+      readConfig: () => view,
+      createRuntime: (options) => {
+        applied = options.config;
+        return port;
+      },
+      detectInstall: async () => true,
+      verifyModelFile: async () => ({ ok: true }),
+    });
+
+    await (await runtime.acquireLease({ purpose: "embedding_query" })).release();
+    expect(applied?.launch.alias).toBe(nomic.id);
+    expect(stop).not.toHaveBeenCalled();
+
+    // The operator switches nomic -> bge while the owned server is running.
+    view = { ...view, memoryEmbeddings: { provider: "local", model: bge.id } };
+    await (await runtime.acquireLease({ purpose: "embedding_query" })).release();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(port.updateConfig).toHaveBeenCalledTimes(1);
+    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(port.updateConfig.mock.invocationCallOrder[0]!);
+    expect(port.updateConfig.mock.invocationCallOrder[0]).toBeLessThan(port.acquireLease.mock.invocationCallOrder[1]!);
+    expect(applied?.launch).toMatchObject({ alias: bge.id, pooling: "cls" });
+    expect(runtime.localServer().baseUrl).toBe("http://127.0.0.1:18081");
+
+    // The same switch through assistant.llamaCpp.embedding.modelId also restarts it.
+    view = {
+      llamaCpp: { ...view.llamaCpp, embedding: { ...defaults, modelId: nomic.id } },
+      memoryEmbeddings: { provider: "local" },
+    };
+    await runtime.refresh();
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(applied?.launch.alias).toBe(nomic.id);
+
+    // A change outside the launched identity applies without a restart.
+    view = { ...view, llamaCpp: { ...view.llamaCpp, server: { ...view.llamaCpp.server, requestTimeoutMs: 30_000 } } };
+    await (await runtime.acquireLease({ purpose: "embedding_query" })).release();
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(port.updateConfig).toHaveBeenCalledTimes(3);
+    expect(applied?.server.requestTimeoutMs).toBe(30_000);
+    // localServer() is synchronous and never applies an identity change it cannot stop for.
+    view = { ...view, memoryEmbeddings: { provider: "local", model: bge.id } };
+    runtime.localServer();
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(applied?.launch.alias).toBe(nomic.id);
+  });
 });
 
 describe("LlamaCppEmbeddingRuntime failures", () => {

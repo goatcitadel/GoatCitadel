@@ -23,6 +23,7 @@ import {
   DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   findMemoryEmbeddingModel,
   normalizeLlamaCppEmbeddingConfig,
+  resolveManagedEmbeddingModelId,
   type MemoryEmbeddingModelCatalogEntry,
 } from "./memory-embedding-model-catalog.js";
 import type { AcquireLocalEmbeddingLease, LocalEmbeddingLeaseRequest } from "@goatcitadel/policy-engine";
@@ -63,6 +64,7 @@ export type LlamaCppEmbeddingRuntimePort = Pick<
   | "getHuggingFaceDownloadStatus"
   | "getStatus"
   | "startHuggingFaceDownload"
+  | "stop"
   | "updateConfig"
 >;
 
@@ -198,7 +200,7 @@ export class LlamaCppEmbeddingRuntime {
   }
 
   public async refresh(): Promise<MemoryEmbeddingsServerStatus> {
-    this.syncConfig();
+    await this.syncConfig();
     // Once llama-server is found it stays found; a missing one is re-checked so an install is picked up.
     if (this.resolve().active && this.installed !== true) {
       this.installed = await this.detectInstall();
@@ -209,7 +211,7 @@ export class LlamaCppEmbeddingRuntime {
 
   /** The live state for `resolveMemoryEmbeddingsRuntime`. Synchronous; never notifies. */
   public localServer(): MemoryEmbeddingsLocalServer {
-    this.syncConfig();
+    this.syncConfigWithoutRestart();
     const snapshot = this.snapshot();
     return { baseUrl: this.baseUrl, state: snapshot.state, ...(snapshot.failure ? { failure: snapshot.failure } : {}) };
   }
@@ -221,7 +223,7 @@ export class LlamaCppEmbeddingRuntime {
     if (this.closed) {
       throw new Error("The managed embedding server is closed.");
     }
-    this.syncConfig();
+    await this.syncConfig();
     const resolved = this.resolve();
     if (!resolved.active) {
       throw new Error("The managed embedding server is not in use: memory embeddings are not set to local.");
@@ -252,7 +254,7 @@ export class LlamaCppEmbeddingRuntime {
     if (this.closed) {
       throw new Error("The managed embedding server is closed.");
     }
-    this.syncConfig();
+    await this.syncConfig();
     const current = this.downloadProgress();
     if (current && (current.status === "queued" || current.status === "running")) {
       if (this.download?.modelId === entry.id) return this.snapshot().state;
@@ -299,9 +301,9 @@ export class LlamaCppEmbeddingRuntime {
     const view = this.options.readConfig();
     const embedding = view.llamaCpp.embedding ?? normalizeLlamaCppEmbeddingConfig(undefined);
     const memory = view.memoryEmbeddings;
-    const managedLocal = memory?.provider === "local" && !memory.url;
-    const active = managedLocal || embedding.enabled;
-    const modelId = managedLocal && memory?.model ? memory.model : embedding.modelId;
+    const active = (memory?.provider === "local" && !memory.url) || embedding.enabled;
+    // The memory source resolves its profile from the same answer (resolveEffectiveLocalEmbeddingProfile).
+    const modelId = resolveManagedEmbeddingModelId(memory, embedding);
     const entry = findMemoryEmbeddingModel(modelId);
     if (!entry) {
       return { active, refusal: `"${modelId}" is not in the pinned embedding model catalog.` };
@@ -329,15 +331,43 @@ export class LlamaCppEmbeddingRuntime {
     return path.join(resolveLlamaCppModelsRoot(this.options.rootDir, view.llamaCpp), "embeddings");
   }
 
-  /** Applies a changed derived config while no lease holds the server. */
-  private syncConfig(): void {
-    const next = this.resolve().config;
-    if (!next) return;
-    const fingerprint = JSON.stringify(next);
-    if (fingerprint === this.appliedFingerprint || !this.runtime.assessConfigTransition(next).allowed) return;
-    this.runtime.updateConfig(next);
-    this.appliedConfig = next;
-    this.appliedFingerprint = fingerprint;
+  /**
+   * Applies a changed derived config while no lease holds the server. A change
+   * to the launched identity (model file, alias, port, pooling) first stops the
+   * owned process, as `transitionLlamaCppRuntimeConfig` does for the chat
+   * runtime, so the next lease launches the new model instead of reusing a
+   * healthy server that still serves the old one.
+   */
+  private async syncConfig(): Promise<void> {
+    const pending = this.pendingConfig();
+    if (!pending) return;
+    if (pending.identityChanged) {
+      await this.runtime.stop("embedding_model_changed");
+    }
+    // Re-read: Settings may have changed again while the old process stopped.
+    const latest = this.pendingConfig();
+    if (latest) this.applyConfig(latest);
+  }
+
+  /** `localServer()` is synchronous, so it applies only a change that needs no restart. */
+  private syncConfigWithoutRestart(): void {
+    const pending = this.pendingConfig();
+    if (pending && !pending.identityChanged) this.applyConfig(pending);
+  }
+
+  private pendingConfig(): { config: LlamaCppConfig; fingerprint: string; identityChanged: boolean } | undefined {
+    const config = this.resolve().config;
+    if (!config) return undefined;
+    const fingerprint = JSON.stringify(config);
+    if (fingerprint === this.appliedFingerprint) return undefined;
+    const assessment = this.runtime.assessConfigTransition(config);
+    return assessment.allowed ? { config, fingerprint, identityChanged: assessment.identityChanged } : undefined;
+  }
+
+  private applyConfig(pending: { config: LlamaCppConfig; fingerprint: string }): void {
+    this.runtime.updateConfig(pending.config);
+    this.appliedConfig = pending.config;
+    this.appliedFingerprint = pending.fingerprint;
   }
 
   private async assertStartable(resolved: ResolvedEmbeddingRuntime): Promise<void> {

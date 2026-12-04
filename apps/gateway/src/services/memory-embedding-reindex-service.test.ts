@@ -12,6 +12,7 @@ import { MemoryCorpusSemanticService } from "./memory-corpus-semantic-service.js
 import {
   applyMemoryEmbeddingsRuntime,
   readMemoryEmbeddingsStatus,
+  setMemoryEmbeddingsLocalServerSource,
   setMemoryEmbeddingsReindexSource,
 } from "./memory-embeddings-runtime.js";
 import { setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
@@ -570,5 +571,40 @@ describe("installMemoryEmbeddingReindex", () => {
       stale: 0,
       total: 0,
     });
+  });
+
+  it("re-index target follows the launched embedding model", async () => {
+    // No memory model: the managed server launches assistant.llamaCpp.embedding.modelId (bge).
+    const config = {
+      assistant: {
+        memory: { embeddings: { provider: "local" as const } },
+        llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+      },
+    };
+    setMemoryEmbeddingsLocalServerSource(() => ({ baseUrl: "http://127.0.0.1:18081", state: { state: "running" } }));
+    try {
+      applyMemoryEmbeddingsRuntime({ config, env: {} });
+      const countEmbeddingProfiles = vi.fn(async () => ({ current: 0, stale: 0, total: 0 }));
+      const lifecycle = installMemoryEmbeddingReindex(
+        {
+          storage: {
+            memoryRecall: { countEmbeddingProfiles, listEmbeddingRepairPage: vi.fn() },
+            knowledge: { updateChunkEmbedding: vi.fn() },
+          } as never,
+          llmService: { prepareScopedModelUsageDispatch: vi.fn() } as never,
+          memoryEmbeddingRuntime: {
+            acquireBoundLease: vi.fn(),
+            init: vi.fn(async () => {}),
+            close: vi.fn(async () => {}),
+          },
+        },
+        () => true,
+      );
+      await lifecycle.init();
+      await vi.waitFor(() => expect(countEmbeddingProfiles).toHaveBeenCalledWith({ targetProfileId: BGE.profileId }));
+      await lifecycle.close();
+    } finally {
+      setMemoryEmbeddingsLocalServerSource(undefined);
+    }
   });
 });
