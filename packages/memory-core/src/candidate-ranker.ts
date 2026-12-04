@@ -1,3 +1,7 @@
+import { MEMORY_HYBRID_DEFAULTS, scaleKeywordScores } from "./hybrid-score.js";
+import { selectByMmr } from "./mmr.js";
+import { applyTemporalDecay } from "./temporal-decay.js";
+import { tokenizeMemoryText } from "./tokenize.js";
 import type { MemoryCandidate, RankedMemoryCandidate } from "./types.js";
 
 export interface CandidateRankerOptions {
@@ -11,16 +15,146 @@ export interface CandidateRankerOptions {
    * so counting it injects relevance-uncorrelated noise that degrades the BM25
    * ordering. When this is not `true`, the embedding term contributes nothing
    * (ranking stays lexical + recency). Defaults to off (safe) when omitted.
+   * When it is `true`, ranking uses the weighted hybrid score (vector 0.7, text
+   * 0.3), a 30-day half-life (pinned items exempt), a 0.35 minimum and MMR.
    */
   embeddingProviderIsReal?: boolean;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function rankMemoryCandidates(
   prompt: string,
   candidates: MemoryCandidate[],
   options: CandidateRankerOptions,
 ): RankedMemoryCandidate[] {
-  const terms = tokenize(prompt);
+  if (options.embeddingProviderIsReal === true) {
+    const hybrid = rankHybridCandidates(prompt, candidates, options);
+    if (hybrid) {
+      return hybrid;
+    }
+  }
+  return rankLexicalCandidates(prompt, candidates, options);
+}
+
+/**
+ * Weighted hybrid ranking for a real embedding provider. Returns `undefined`
+ * when no candidate clears the minimum score, so the caller keeps the lexical
+ * order instead of returning nothing.
+ */
+function rankHybridCandidates(
+  prompt: string,
+  candidates: MemoryCandidate[],
+  options: CandidateRankerOptions,
+): RankedMemoryCandidate[] | undefined {
+  const maxCandidates = Math.max(0, Math.floor(options.maxCandidates));
+  if (maxCandidates === 0) {
+    return [];
+  }
+  const { vectorWeight, textWeight, minScore, candidateMultiplier, mmrLambda, halfLifeDays } = MEMORY_HYBRID_DEFAULTS;
+  const terms = tokenizeMemoryText(prompt);
+  const now = Date.parse(options.nowIso ?? new Date().toISOString());
+  const bm25 = calculateBm25Scores(terms, candidates);
+  const sourceCounts = countSourceRefs(candidates);
+  const vectors = candidates.map((candidate) => hybridVectorSignal(options.queryEmbedding, candidate));
+  const texts = candidates.map((candidate, index) =>
+    Math.min(1, (bm25[index] ?? 0) + semanticHintScore(terms, candidate.retrievalHints)),
+  );
+  const scaledTexts = scaleKeywordScores(texts, Math.max(0, ...vectors.map((vector) => vector.score)));
+
+  const scored = candidates.map((candidate, index) => {
+    const lexical = bm25[index] ?? 0;
+    const vector = vectors[index]!;
+    const content = applyTemporalDecay(
+      vectorWeight * vector.score + textWeight * (scaledTexts[index] ?? 0),
+      ageInDays(now, candidate.timestamp),
+      { halfLifeDays, exempt: candidate.pinned === true },
+    );
+    const diversity = sourceDiversityScore(candidate, sourceCounts);
+    const rankScore = content + diversity;
+    const ranked = {
+      ...candidate,
+      rankScore,
+      rankSignals: {
+        lexicalScore: roundScore(lexical),
+        lexicalBm25Score: roundScore(lexical),
+        semanticHintScore: roundScore(semanticHintScore(terms, candidate.retrievalHints)),
+        embeddingStatus: vector.status,
+        ...(vector.dimensions ? { embeddingDimensions: vector.dimensions } : {}),
+        ...(vector.score > 0
+          ? {
+              semanticVectorScore: roundScore(vector.score),
+              embeddingScore: roundScore(vectorWeight * vector.score),
+            }
+          : {}),
+        // The stepped recency bonus is replaced by temporal decay on this path.
+        recencyScore: 0,
+        diversityScore: roundScore(diversity),
+        totalScore: roundScore(rankScore),
+      },
+    } satisfies RankedMemoryCandidate;
+    return { ranked, content, vector: vector.score, lexical };
+  });
+
+  const strict = scored.filter((entry) => entry.content >= minScore);
+  if (strict.length === 0) {
+    return undefined;
+  }
+  const pool = strict
+    .map((entry) => entry.ranked)
+    .sort(compareRanked)
+    .slice(0, maxCandidates * candidateMultiplier);
+  const picked = selectByMmr(
+    pool.map((ranked) => ({ id: ranked.candidateId, score: ranked.rankScore, text: ranked.text, ranked })),
+    { lambda: mmrLambda, limit: maxCandidates },
+  ).map((entry) => entry.ranked);
+  const keywordOnly = scored
+    .filter((entry) => entry.content < minScore && entry.vector === 0 && entry.lexical > 0)
+    .map((entry) => entry.ranked)
+    .sort(compareRanked);
+  return [...picked, ...keywordOnly].slice(0, maxCandidates);
+}
+
+function hybridVectorSignal(
+  queryEmbedding: number[] | undefined,
+  candidate: MemoryCandidate,
+): ReturnType<typeof embeddingSignal> {
+  const indexedScore = candidate.indexedSemanticScore;
+  if (typeof indexedScore === "number" && Number.isFinite(indexedScore) && indexedScore >= 0 && indexedScore <= 1) {
+    return { score: indexedScore, status: "used" };
+  }
+  return embeddingSignal(queryEmbedding, candidate.embedding, true, { gated: false });
+}
+
+function ageInDays(nowMs: number, timestamp?: string): number {
+  if (!timestamp) {
+    return Number.NaN;
+  }
+  const ts = Date.parse(timestamp);
+  return Number.isNaN(ts) ? Number.NaN : (nowMs - ts) / DAY_MS;
+}
+
+function compareRanked(left: RankedMemoryCandidate, right: RankedMemoryCandidate): number {
+  const scoreDelta = right.rankScore - left.rankScore;
+  if (scoreDelta !== 0) {
+    return scoreDelta;
+  }
+  if (left.candidateId < right.candidateId) {
+    return -1;
+  }
+  if (left.candidateId > right.candidateId) {
+    return 1;
+  }
+  return 0;
+}
+
+/** Today's lexical + recency ranking; unchanged for word-match-only recall. */
+function rankLexicalCandidates(
+  prompt: string,
+  candidates: MemoryCandidate[],
+  options: CandidateRankerOptions,
+): RankedMemoryCandidate[] {
+  const terms = tokenizeMemoryText(prompt);
   const now = Date.parse(options.nowIso ?? new Date().toISOString());
   const bm25 = calculateBm25Scores(terms, candidates);
   const sourceCounts = countSourceRefs(candidates);
@@ -59,19 +193,7 @@ export function rankMemoryCandidates(
     } satisfies RankedMemoryCandidate;
   });
 
-  scored.sort((left, right) => {
-    const scoreDelta = right.rankScore - left.rankScore;
-    if (scoreDelta !== 0) {
-      return scoreDelta;
-    }
-    if (left.candidateId < right.candidateId) {
-      return -1;
-    }
-    if (left.candidateId > right.candidateId) {
-      return 1;
-    }
-    return 0;
-  });
+  scored.sort(compareRanked);
   const maxCandidates = Math.max(0, Math.floor(options.maxCandidates));
   return maxCandidates === 0 ? [] : scored.slice(0, maxCandidates);
 }
@@ -80,42 +202,11 @@ function roundScore(value: number): number {
   return Number(value.toFixed(3));
 }
 
-const CJK_RUN =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+|[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
-const CJK_CHAR = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const LATIN_OR_DIGITS = /^[\p{Script=Latin}\p{M}\p{N}]+$/u;
-
-/**
- * Unicode-aware tokens. Latin words and numbers keep the 3-character minimum;
- * other alphabets (Cyrillic, Greek, ...) allow 2; CJK text has no spaces, so it
- * becomes character bigrams (a lone character stays as one token).
- */
-function tokenize(input: string): string[] {
-  const tokens: string[] = [];
-  for (const chunk of input.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u)) {
-    for (const segment of chunk.match(CJK_RUN) ?? []) {
-      if (CJK_CHAR.test(segment)) {
-        const chars = [...segment];
-        if (chars.length === 1) {
-          tokens.push(segment);
-        } else {
-          for (let index = 0; index < chars.length - 1; index += 1) {
-            tokens.push(`${chars[index] ?? ""}${chars[index + 1] ?? ""}`);
-          }
-        }
-      } else if (segment.length >= (LATIN_OR_DIGITS.test(segment) ? 3 : 2)) {
-        tokens.push(segment);
-      }
-    }
-  }
-  return tokens;
-}
-
 function semanticHintScore(terms: string[], hints?: string[]): number {
   if (terms.length === 0 || !hints?.length) {
     return 0;
   }
-  const hintTerms = hints.flatMap((hint) => tokenize(hint));
+  const hintTerms = hints.flatMap((hint) => tokenizeMemoryText(hint));
   if (hintTerms.length === 0) {
     return 0;
   }
@@ -133,7 +224,7 @@ function calculateBm25Scores(queryTerms: string[], candidates: MemoryCandidate[]
     return candidates.map(() => 0);
   }
   const uniqueQueryTerms = Array.from(new Set(queryTerms));
-  const documents = candidates.map((candidate) => tokenize(candidate.text));
+  const documents = candidates.map((candidate) => tokenizeMemoryText(candidate.text));
   const averageLength = documents.reduce((sum, doc) => sum + doc.length, 0) / documents.length || 1;
 
   const N = candidates.length;
@@ -207,6 +298,7 @@ function embeddingSignal(
   queryEmbedding: number[] | undefined,
   candidateEmbedding: number[] | undefined,
   providerIsReal: boolean,
+  options: { gated: boolean } = { gated: true },
 ): {
   score: number;
   status: "used" | "missing" | "invalid" | "dimension_mismatch";
@@ -252,6 +344,14 @@ function embeddingSignal(
     };
   }
   const similarity = cosine(queryEmbedding, candidateEmbedding);
+  if (!options.gated) {
+    // Weighted hybrid path: the raw cosine, clamped to [0, 1], is the vector score.
+    return {
+      score: Math.min(1, Math.max(0, similarity)),
+      status: "used",
+      dimensions: { query: queryEmbedding.length, candidate: candidateEmbedding.length },
+    };
+  }
   if (similarity < 0.65) {
     return {
       score: 0,

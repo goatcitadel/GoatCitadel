@@ -1355,7 +1355,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
         enabled: qmdInput.enabled ?? true,
         applyToChat: qmdInput.applyToChat ?? true,
         applyToOrchestration: qmdInput.applyToOrchestration ?? true,
-        minPromptChars: qmdInput.minPromptChars ?? 48,
+        minPromptChars: qmdInput.minPromptChars ?? 12,
         maxContextTokens: qmdInput.maxContextTokens ?? 1400,
         headroomTokens: qmdInput.headroomTokens ?? 600,
         maxTranscriptEvents: qmdInput.maxTranscriptEvents ?? 80,

@@ -305,7 +305,8 @@ describe("loadGatewayConfig", () => {
         remoteOptIn: true,
         apiKeyEnv: "MY_EMBEDDINGS_KEY",
       });
-      expect(config.assistant.memory.qmd.minPromptChars).toBe(48);
+      // D-2: short questions such as "what's my dog called" reach recall.
+      expect(config.assistant.memory.qmd.minPromptChars).toBe(12);
     });
 
     it("rejects an unknown embeddings provider", async () => {

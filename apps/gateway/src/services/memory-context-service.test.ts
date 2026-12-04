@@ -699,6 +699,35 @@ describe("MemoryContextService", () => {
     );
   });
 
+  it("trivial prompts skip recall", async () => {
+    const storage = createStorage();
+    const config = createConfig(await createWorkspaceRoot());
+    // No length gate, so only the trivial-prompt check can short-circuit.
+    config.assistant.memory.qmd.minPromptChars = 0;
+    const service = new MemoryContextService(storage as never, createLlmService() as never, config as never, vi.fn());
+
+    for (const prompt of ["thanks!", "Thank you!!!", "/help"]) {
+      const pack = await service.compose({ scope: "chat", prompt, sessionId: "session-1", maxContextTokens: 80 });
+      expect(pack.quality.reason).toBe("qmd_disabled_or_prompt_too_short");
+    }
+  });
+
+  it("short non-trivial question reaches recall", async () => {
+    const storage = createStorage();
+    const config = createConfig(await createWorkspaceRoot());
+    // The shipped default after D-2.
+    config.assistant.memory.qmd.minPromptChars = 12;
+    const service = new MemoryContextService(storage as never, createLlmService() as never, config as never, vi.fn());
+
+    const pack = await service.compose({
+      scope: "chat",
+      prompt: "what's my dog called",
+      sessionId: "session-1",
+      maxContextTokens: 80,
+    });
+    expect(pack.quality.reason).not.toBe("qmd_disabled_or_prompt_too_short");
+  });
+
   it("does not start a Claude Code CLI process to distill memory before the first token (#493)", async () => {
     // Live: with memory on, every plain turn first ran this distiller on the CLI, which delayed the
     // first text by 7-12 s and spent the operator's subscription on an invisible call.

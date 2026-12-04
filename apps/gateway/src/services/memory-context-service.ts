@@ -18,6 +18,7 @@ import {
   collectMemoryCandidates,
   composeDistilledContext,
   composeFallbackContext,
+  isTrivialRecallPrompt,
   rankMemoryCandidates,
   selectMemoryCandidatesForDistillation,
   validateCitations,
@@ -160,7 +161,9 @@ export class MemoryContextService {
     const relationScope = accessReceipt.mode === "session_only" ? "self" : resolveMemoryRelationScope(input);
     const explicitRecall = input.intent === "explicit_recall" || isExplicitMemoryRecallPrompt(prompt);
     const shouldShortCircuit =
-      !memoryConfig.enabled || !qmd.enabled || (!explicitRecall && prompt.length < qmd.minPromptChars);
+      !memoryConfig.enabled ||
+      !qmd.enabled ||
+      (!explicitRecall && (isTrivialRecallPrompt(prompt) || prompt.length < qmd.minPromptChars));
     // Generate a query embedding for the prompt when the caller did not supply one,
     // so semantic-vector ranking can engage. Skipped on the short-circuit path
     // (disabled/short prompt never ranks, so the legacy behavior is preserved).
