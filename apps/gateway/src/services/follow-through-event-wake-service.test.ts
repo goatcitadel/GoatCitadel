@@ -74,8 +74,57 @@ function fixture() {
     sourceConnectionId: "hook",
     payloadHash: createHash("sha256").update(canonicalJsonString(event.requestPayload)).digest("hex"),
   };
-  return { job, event, input, deps, admit, service: new FollowThroughEventWakeService(deps as never) };
+  const setReceipt = (value: Record<string, unknown>) => {
+    receipt = value;
+  };
+  return { job, event, input, deps, admit, setReceipt, service: new FollowThroughEventWakeService(deps as never) };
 }
+function pendingFixture() {
+  const f = fixture();
+  const eventSource = {
+    eventId: "event",
+    eventType: "subagent.end",
+    workspaceId: "w",
+    sourceConnectionId: "hook",
+    payloadHash: f.input.payloadHash,
+  };
+  // Admitted under revision 2, but the busy session refused its child turn.
+  f.setReceipt({
+    runId: "run",
+    jobRevision: 2,
+    status: "admitting",
+    scheduledFor: "x",
+    actionSnapshot: { eventSource },
+  });
+  return f;
+}
+it("holds the cursor on an admitted occurrence the owner is retrying, judged by its own revision after an edit", async () => {
+  const f = pendingFixture();
+  f.job.revision = 3;
+  f.input.expectedRevision = 3;
+  f.admit.mockResolvedValue({ jobId: "j", runId: "run", status: "pending", awaitingSessionRetry: true });
+  expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+    disposition: "blocked",
+    reason: "occurrence_pending",
+    retryable: true,
+  });
+  expect(f.admit).toHaveBeenCalledWith(
+    "j",
+    expect.objectContaining({ admissionKey: "event:event", expectedRevision: 2 }),
+  );
+});
+it("does not hold the cursor on an admitting occurrence the owner is not retrying", async () => {
+  for (const outcome of ["unmarked", "throws"] as const) {
+    const f = pendingFixture();
+    if (outcome === "throws") f.admit.mockRejectedValue(new Error("transient storage failure"));
+    else f.admit.mockResolvedValue({ jobId: "j", runId: "run", status: "pending" });
+    expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+      disposition: "blocked",
+      reason: "occurrence_needs_recovery",
+      retryable: false,
+    });
+  }
+});
 it("admits a verified event through the canonical cron owner once, without putting payload instructions in the prompt", async () => {
   const f = fixture(),
     result = await f.service.wakeFollowThroughJob(f.input);

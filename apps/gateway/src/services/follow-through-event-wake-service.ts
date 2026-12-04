@@ -87,32 +87,40 @@ export class FollowThroughEventWakeService {
       },
       admissionKey = `event:${input.eventId}`;
     const previous = await this.deps.readAdmission(job.jobId, admissionKey);
-    if (previous)
-      return previous.jobRevision === input.expectedRevision &&
-        canonicalJsonString(previous.actionSnapshot.eventSource ?? null) === canonicalJsonString(eventSource)
-        ? awaitingChild(previous)
-          ? blocked("occurrence_pending", true)
-          : { disposition: "duplicate", runId: previous.runId }
+    const sameEvent = (run: CronRunRecord) =>
+      canonicalJsonString(run.actionSnapshot.eventSource ?? null) === canonicalJsonString(eventSource);
+    // An occurrence still waiting for its child turn is judged by its own admitted revision, so a later
+    // edit does not read as a reused event; the owner runs it from its admitted snapshot.
+    const pending = previous && awaitingChild(previous) && sameEvent(previous) ? previous : undefined;
+    if (previous && !pending)
+      return previous.jobRevision === input.expectedRevision && sameEvent(previous)
+        ? { disposition: "duplicate", runId: previous.runId }
         : blocked("event_identity_reused");
     if (!(await this.deps.validateCanonicalSource(job, event))) return blocked("source_authority_unavailable");
     if (!(await this.deps.isEnabled())) return blocked("autonomy_disabled", true);
     const deferral = await this.deps.readDeferral(job);
     if (deferral) return blocked(deferral, true);
-    const result = await this.deps.runCronJobNow(job.jobId, {
-      expectedRevision: input.expectedRevision,
-      reason: "verified_event",
-      admissionKey,
-      scheduledFor: event.completedAt,
-      eventSource,
-    });
+    const expectedRevision = pending?.jobRevision ?? input.expectedRevision;
+    let result: CronRunResult;
+    try {
+      // For a pending occurrence the same key re-enters it through its owner, which honours its retry backoff.
+      result = await this.deps.runCronJobNow(job.jobId, {
+        expectedRevision,
+        reason: "verified_event",
+        admissionKey,
+        scheduledFor: event.completedAt,
+        eventSource,
+      });
+    } catch (error) {
+      if (!pending) throw error;
+      return blocked("occurrence_needs_recovery");
+    }
     const admitted = await this.deps.readAdmission(job.jobId, admissionKey);
     if (!admitted || admitted.runId !== result.runId) return blocked("another_occurrence_active", true);
-    if (
-      admitted.jobRevision !== input.expectedRevision ||
-      canonicalJsonString(admitted.actionSnapshot.eventSource ?? null) !== canonicalJsonString(eventSource)
-    )
-      return blocked("event_identity_reused");
-    if (awaitingChild(admitted)) return blocked("occurrence_pending", true);
+    if (admitted.jobRevision !== expectedRevision || !sameEvent(admitted)) return blocked("event_identity_reused");
+    // Hold the cursor only while the owner is retrying; anything else is left to boot recovery.
+    if (awaitingChild(admitted))
+      return result.awaitingSessionRetry ? blocked("occurrence_pending", true) : blocked("occurrence_needs_recovery");
     return { disposition: "queued", runId: admitted.runId };
   }
 }

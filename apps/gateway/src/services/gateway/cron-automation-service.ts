@@ -30,6 +30,12 @@ import {
   type SharedHostLifecycleAdmissionPort,
 } from "../shared-host-lifecycle-service.js";
 import {
+  CronEventSessionRetries,
+  EVENT_SESSION_BUSY_DEADLINE_MESSAGE,
+  EVENT_SOURCE_UNAVAILABLE_MESSAGE,
+  isEventOccurrenceSourceAvailable,
+} from "./cron-event-session-retry.js";
+import {
   type AgentTurnCronRunHandler,
   isAgentTurnSessionBusyConflict,
   normalizeAgentTurnCronActionConfig,
@@ -152,6 +158,8 @@ export interface CronRunResult {
   profilePosture?: string;
   /** Present when the handler ran but reported it did no work (e.g. a flag-gated system job). */
   skipReason?: string;
+  /** An event occurrence admitted but waiting, with backoff, for its busy Chat session. */
+  awaitingSessionRetry?: boolean;
 }
 
 /**
@@ -244,8 +252,8 @@ export interface CronAutomationServiceDeps {
 
 export class CronAutomationService {
   private readonly agentTurnAdmissionsInFlight = new Map<string, Promise<CronRunResult>>();
-  /** Event occurrences whose child turn admission found the session busy; the cadence sweep retries them. */
-  private readonly sessionBusyEventRuns = new Set<string>();
+  /** Event occurrences whose child turn admission found the session busy; retried with backoff. */
+  private readonly eventSessionRetries = new CronEventSessionRetries();
 
   public constructor(private readonly deps: CronAutomationServiceDeps) {}
 
@@ -859,6 +867,8 @@ export class CronAutomationService {
     if (!current) {
       throw new Error(`Canonical cron run disappeared before processing: ${observed.runId}`);
     }
+    // A terminal or already-admitted run needs no session retry.
+    if (current.status !== "admitting") this.eventSessionRetries.take(current.runId);
     if (isCronRunTerminalStatus(current.status)) {
       return await this.toCanonicalCronRunResult(current);
     }
@@ -868,17 +878,17 @@ export class CronAutomationService {
     if (current.status !== "admitting") {
       return await this.reconcileCanonicalAgentTurnChild(current);
     }
+    if (this.eventSessionRetries.isWaiting(current.runId)) {
+      return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
+    }
 
+    const storage = this.deps.storage;
     let job: CronJobRecord;
     let workspaceId: string | undefined;
     try {
       job = await this.buildCanonicalAgentTurnSnapshotJob(current);
       workspaceId = (
-        await resolveCronAgentWorkspaceScope(
-          this.deps.storage,
-          job,
-          await resolveCronJobCitadelScope(this.citadelReader(), job),
-        )
+        await resolveCronAgentWorkspaceScope(storage, job, await resolveCronJobCitadelScope(this.citadelReader(), job))
       ).workspaceId;
     } catch (error) {
       return await this.settleCanonicalAgentTurnCronRun(current, "manual_reconciliation_required", {
@@ -897,8 +907,16 @@ export class CronAutomationService {
     ) {
       throw new Error(`Cron run ${current.runId} lost execution ownership before child launch.`);
     }
+    const retrying = current.actionSnapshot.eventSource ? this.eventSessionRetries.take(current.runId) : undefined;
+    if (
+      retrying &&
+      !(await isEventOccurrenceSourceAvailable(storage, current, job, (eventId) => storage.hookRuns.get(eventId)))
+    ) {
+      return await this.settleCanonicalAgentTurnCronRun(current, "failed", {
+        failureMessage: EVENT_SOURCE_UNAVAILABLE_MESSAGE,
+      });
+    }
     let admittedSummary;
-    this.sessionBusyEventRuns.delete(current.runId);
     try {
       admittedSummary = await runAgentTurnCronJob({
         job,
@@ -913,11 +931,19 @@ export class CronAutomationService {
       });
     } catch (error) {
       // An event occurrence owns its only admission key (event:<id>), so settling it would spend the event.
-      // Nothing was admitted: keep it admitting and let the next cadence sweep retry once the session is free.
+      // Nothing was admitted: keep it admitting and retry with backoff until the session is free or the deadline.
       if (isAgentTurnSessionBusyConflict(error) && current.actionSnapshot.eventSource) {
-        this.sessionBusyEventRuns.add(current.runId);
-        return await this.toCanonicalCronRunResult(current);
+        if (this.eventSessionRetries.refuse(current, retrying) === "retry")
+          return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
+        return await this.settleCanonicalAgentTurnCronRun(current, "failed", {
+          failureMessage: EVENT_SESSION_BUSY_DEADLINE_MESSAGE,
+        });
       }
+      // A retry the session owner refused before admission (session archived, rescoped or gone).
+      if (retrying && (error instanceof ConflictError || error instanceof NotFoundError))
+        return await this.settleCanonicalAgentTurnCronRun(current, "failed", {
+          failureMessage: normalizeCronFailureMessage(error),
+        });
       // Both refusals happen before a durable child exists (the enqueue owner cancels any turn admission it made);
       // settle so the job keeps no active run.
       if (!(error instanceof ScheduledChatProviderRouteError) && !isAgentTurnSessionBusyConflict(error)) throw error;
@@ -1334,7 +1360,7 @@ export class CronAutomationService {
             this.deps,
             job.activeRunId,
             (active) => this.processCanonicalAgentTurnCronRun(active),
-            (active) => this.sessionBusyEventRuns.has(active.runId),
+            (active) => this.eventSessionRetries.isMarked(active.runId),
           );
           if (current && isCronRunTerminalStatus(current.status)) {
             summary.settledCount += 1;
