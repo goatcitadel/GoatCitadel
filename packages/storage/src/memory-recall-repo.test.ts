@@ -93,6 +93,59 @@ it("backfills a bounded page without changing canonical data, and does not infer
   );
 });
 
+it("repair page lists pseudo and missing vectors as stale", () => {
+  const db = files.open({ dbPath: files.path("recall-embedding-repair") });
+  const knowledge = new KnowledgeRepository(db);
+  const target = "remote:fixture:2:goatcitadel-embedding-v1";
+  const pseudo = "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1";
+  const owned = knowledge.createDocumentWithChunks(
+    { namespace: "notes", title: "Owned", sourceType: "memory", sourceRef: "owned-note", workspaceId: "default" },
+    [
+      {
+        content: "real target vector",
+        embedding: [1, 0],
+        embeddingMetadata: { provider: "remote", profileId: target },
+      },
+      { content: "pseudo vector", embedding: [0, 1], embeddingMetadata: { provider: "pseudo", profileId: pseudo } },
+      { content: "no vector yet" },
+    ],
+  );
+  knowledge.createDocumentWithChunks(
+    { namespace: "notes", title: "Unowned legacy", sourceType: "memory", sourceRef: "legacy" },
+    [{ content: "unowned legacy stays out of the re-index" }],
+  );
+  knowledge.createDocumentWithChunks(
+    { namespace: "docs", title: "Ingested", sourceType: "file", sourceRef: "file.md", workspaceId: "default" },
+    [{ content: "non-memory document stays out of the re-index" }],
+  );
+  const [, stalePseudo, missing] = owned.chunks;
+  const repo = new MemoryRecallRepository(db);
+  const page = repo.listEmbeddingRepairPage({ targetProfileId: target });
+  assert.deepEqual(
+    page.chunks.map((chunk) => chunk.chunkId),
+    [stalePseudo!.chunkId, missing!.chunkId].sort(),
+  );
+  assert.ok(page.chunks.every((chunk) => chunk.workspaceId === "default"));
+  assert.equal(page.chunks.find((chunk) => chunk.chunkId === stalePseudo!.chunkId)?.profileId, pseudo);
+  assert.equal(page.chunks.find((chunk) => chunk.chunkId === missing!.chunkId)?.profileId, undefined);
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 1, stale: 2, total: 3 });
+
+  const first = repo.listEmbeddingRepairPage({ targetProfileId: target, limit: 1 });
+  assert.equal(first.chunks.length, 1);
+  assert.equal(first.hasMore, true);
+  const second = repo.listEmbeddingRepairPage({ targetProfileId: target, after: first.after, limit: 1 });
+  assert.equal(second.chunks.length, 1);
+  assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
+
+  const generation = repo.readGeneration();
+  knowledge.updateChunkEmbedding(stalePseudo!.chunkId, [1, 0], { provider: "remote", profileId: target });
+  knowledge.updateChunkEmbedding(missing!.chunkId, [0, 1], { provider: "remote", profileId: target });
+  assert.ok(repo.readGeneration() > generation);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 3, stale: 0, total: 3 });
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+});
+
 it("preserves carried source trust, scopes vector pages, and invalidates generations on document ownership changes", () => {
   const db = files.open({ dbPath: files.path("recall-knowledge-scope") });
   new SessionRepository(db).upsert({

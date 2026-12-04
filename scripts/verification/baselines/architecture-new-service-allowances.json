@@ -3245,6 +3245,38 @@
       "evidence": "memory-embeddings-runtime.test.ts covers off, local, external local, managed server states, remote opt-in, the outbound allowlist, the route_local ward guard, re-install after apply, key env names and environment precedence. The architecture collector measures zero accesses and zero host callbacks.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/memory-embedding-model-catalog.ts",
+      "planStep": "C0",
+      "reason": "The pinned local embedding model catalog (nomic-embed-text v1.5 Q8_0 default, bge-small-en v1.5 Q8_0 as the smaller download): repo, pinned revision, file, size, sha256, dimensions, pooling, context and prefixes, plus the assistant.llamaCpp.embedding defaults (loopback port 18081). Constants and pure functions only.",
+      "evidence": "llama-cpp-embedding-runtime.test.ts reads both catalog entries for launch args, pinned downloads and the sha check. The architecture collector measures zero accesses and zero host callbacks.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/llama-cpp-embedding-runtime.ts",
+      "planStep": "C0",
+      "reason": "Owns the managed memory-search embedding server: a second LlamaCppRuntimeService bound to 127.0.0.1 that is lease-started only (no autostart), loads one pinned catalog model after a sha256 check per file mtime and size, downloads that model only at its pinned revision on an explicit operator request, and reports the server state that resolveMemoryEmbeddingsRuntime turns into meaning or Word match only. Like the embedding source it feeds, the installed runtime is process-wide, so the operator memory routes and the dev-verification lease reach it without a new composition port member; GatewayService gains only the construction call and the lease wiring.",
+      "evidence": "llama-cpp-embedding-runtime.test.ts covers the embedding launch args, loopback binding, sha mismatch refusal, verify-once caching, lease hold and release, inactive (not local) refusal, not_installed and model_missing states, pinned downloads, non-catalog refusal, managed source installation and the process-wide registration it removes on close, all with a fake runtime and no llama-server process. The collector measures 9 host callbacks (the readConfig, createRuntime, detectInstall, verifyModelFile, onServerStateChange and onClose options, and Gateway publishRealtime) and 15 dependency accesses (the inner LlamaCppRuntimeService lease, status, config, download and close calls, and the Gateway config and chat runtime read for lease binding).",
+      "maxHostCallbacks": 9,
+      "maxDependencyMemberAccesses": 15
+    },
+    {
+      "path": "apps/gateway/src/services/memory-embedding-reindex-service.ts",
+      "planStep": "C0",
+      "reason": "Background re-index of stored memory vectors whose embedding profile is not the active one (pseudo vectors once a real provider runs, every vector after a model switch), in batches of 32 through the shared generateEmbedding seam with each chunk's own workspace, so the route_local ward guard and the loopback and redirect rules apply. Writes go through KnowledgeRepository.updateChunkEmbedding, whose recall trigger bumps the generation; only vectors stamped with the target profile are written, and a fallback stops the run as failed. Progress feeds retrievalStatus through the process-wide source in memory-embeddings-runtime.ts. The install helper wraps the managed embedding runtime's init and close, so GatewayService gains only the import, the field and the construction call.",
+      "evidence": "memory-embedding-reindex-service.test.ts covers re-embedding pseudo vectors in three batches, never overwriting with a pseudo fallback and resuming from the first stale chunk, skipping route_local-warded chunks, the no-op and stop on off, close mid-run with no later write, a model switch that restarts the run while semantic search reports building, progress in retrievalStatus, and the boot and shutdown order of the install helper; memory-recall-repo tests cover the repair page and counts on SQLite and on PostgreSQL fresh and upgraded lineages. The collector measures 3 host callbacks (the embed, target and background-task options) and 19 dependency accesses (the repair page, profile count and chunk write, the embed and target reads, the yield, failure and close callbacks, and the install helper's storage, LLM usage-dispatch port and managed runtime lease, init and close).",
+      "maxHostCallbacks": 3,
+      "maxDependencyMemberAccesses": 19
+    },
+    {
+      "path": "apps/gateway/src/services/memory-precompaction-flush-service.ts",
+      "planStep": "C0",
+      "reason": "Proposal-only memory flush on a compaction window's before phase. It reads only the window's operator-authored user messages (each confirmed by the canonical memoryLearnings.readOperatorSource hash, the rule captureNaturalChatMemoryIntent applies), extracts learned-memory candidates, scans each message and candidate and applies the write gate, and proposes at most 5 per window through MemoryLifecycleService.proposeTraceMemoryCandidate as agent_proposed with deferred embedding and metadata { origin: precompaction_flush, sourceHash }. It never writes a memory item, respects the session's learned-memory write policy and the learning switch, and runs fire-and-forget through the Gateway's background-task registrar so a failure never reaches compaction. MemoryLifecycleService builds it from its own dependencies, so GatewayService gains only the registrar option and the schedule call. Before proposing it skips a candidate whose normalizeMemoryLifecycleText form matches memory already saved or pending review (read once per flush through the lifecycle's existing listSessionLearnedMemory, listMemoryLearnings, listTraceMemoryCandidates and listMemoryItems) or recalled into the window's turns (their context-manifest memory_context and admitted operator-profile entries); skipped candidates do not count toward the cap.",
+      "evidence": "memory-precompaction-flush-service.test.ts covers proposals only under an allowed write policy and an enabled switch, the scanner, write-gate and 5-per-window caps, reading only operator-authored text (assistant, external-channel, refused-operator, other-session and missing turns are skipped), a failing proposal, read or registrar never throwing into the caller, identical proposals for a repeated window, and the factory being absent without its governed sources; chat-message-history-service.test.ts covers the before hook naming the window's turns and a failing flush leaving the summary persisted. It also covers skipping saved and pending text (case and whitespace variants included), recalled text (recall reaches the model only as a system message, and recalled lines typed back are not re-proposed), and skipped candidates leaving the cap unused. The collector measures 4 host callbacks (the stored-message read, scanner, propose and lifecycle-read options) and 22 dependency accesses (the window read, policy, skip-text read, scanner, write gate, propose, registrar and switch reads, and the factory's trace, context-manifest, operator-source, policy, write-gate, registrar and switch sources).",
+      "maxHostCallbacks": 4,
+      "maxDependencyMemberAccesses": 22
     }
   ]
 }

@@ -58,8 +58,7 @@ describe("acquireBoundLlamaCppEmbeddingLease", () => {
           purpose: "embedding_query",
           signal: controller.signal,
         },
-        configuredBaseUrl: "http://127.0.0.1:8080/v1",
-        runtime: { acquireLease } as never,
+        runtimes: [{ baseUrl: "http://127.0.0.1:8080/v1", runtime: { acquireLease } as never }],
       }),
     ).resolves.toBe(handle);
 
@@ -78,11 +77,44 @@ describe("acquireBoundLlamaCppEmbeddingLease", () => {
     await expect(
       acquireBoundLlamaCppEmbeddingLease({
         request: { providerId, url, purpose: "memory_write" },
-        configuredBaseUrl: "http://127.0.0.1:8080/v1",
-        runtime: { acquireLease } as never,
+        runtimes: [{ baseUrl: "http://127.0.0.1:8080/v1", runtime: { acquireLease } as never }],
       }),
     ).resolves.toBeUndefined();
 
+    expect(acquireLease).not.toHaveBeenCalled();
+  });
+
+  it("lease keeps the embedding server alive while recall runs", async () => {
+    const chatAcquire = vi.fn();
+    const release = vi.fn(async () => undefined);
+    const embeddingAcquire = vi.fn(async () => ({ release }));
+
+    const lease = await acquireBoundLlamaCppEmbeddingLease({
+      request: { providerId: "llamacpp", url: "http://127.0.0.1:18081/embedding", purpose: "embedding_query" },
+      runtimes: [
+        { baseUrl: "http://127.0.0.1:8080/v1", runtime: { acquireLease: chatAcquire } as never },
+        { baseUrl: "http://127.0.0.1:18081", runtime: { acquireLease: embeddingAcquire } as never },
+      ],
+    });
+
+    expect(chatAcquire).not.toHaveBeenCalled();
+    expect(embeddingAcquire).toHaveBeenCalledExactlyOnceWith({ purpose: "embedding_query" }, undefined);
+    expect(release).not.toHaveBeenCalled();
+    await lease?.release();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds nothing when no runtime owns the requested origin", async () => {
+    const acquireLease = vi.fn();
+    await expect(
+      acquireBoundLlamaCppEmbeddingLease({
+        request: { providerId: "llamacpp", url: "http://127.0.0.1:18082/embedding", purpose: "memory_write" },
+        runtimes: [
+          { baseUrl: "http://127.0.0.1:8080/v1", runtime: { acquireLease } as never },
+          { baseUrl: "http://127.0.0.1:18081", runtime: { acquireLease } as never },
+        ],
+      }),
+    ).resolves.toBeUndefined();
     expect(acquireLease).not.toHaveBeenCalled();
   });
 });

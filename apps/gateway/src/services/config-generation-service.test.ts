@@ -231,6 +231,36 @@ describe("ConfigGenerationService", () => {
     expect(() => service.assertRuntimeReadsReady()).not.toThrow();
   });
 
+  it("reports runtime reads ready only after reconciliation and never while a candidate is applied", async () => {
+    const { root, payload } = await createConfigRoot();
+    const service = new ConfigGenerationService(root);
+    // Idle, but startup has not reconciled the runtime owners yet.
+    expect(service.runtimeReadsReady()).toBe(false);
+    await service.completeRuntimeOwnerReconciliation();
+    expect(service.runtimeReadsReady()).toBe(true);
+
+    let releaseOwnerApply!: () => void;
+    const ownerGate = new Promise<void>((resolve) => {
+      releaseOwnerApply = resolve;
+    });
+    const readyDuringApply: boolean[] = [];
+    const commit = service.commit({
+      expectedRevision: 1,
+      previousRuntime: "balanced",
+      buildCandidate: () => ({ payload: withBudgetMode(payload, "saver"), runtime: "saver" }),
+      apply: async () => {
+        readyDuringApply.push(service.runtimeReadsReady());
+        await ownerGate;
+      },
+      restore: async () => undefined,
+    });
+    await vi.waitFor(() => expect(readyDuringApply).toEqual([false]));
+    expect(service.runtimeReadsReady()).toBe(false);
+    releaseOwnerApply();
+    await commit;
+    expect(service.runtimeReadsReady()).toBe(true);
+  });
+
   it("validates the complete candidate before publishing or invoking runtime owners", async () => {
     const { root, payload, activeRaw } = await createConfigRoot();
     const service = new ConfigGenerationService(root);

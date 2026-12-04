@@ -356,7 +356,7 @@ export function normalizeChatMessageSourceAuthority(value: string | undefined): 
     : "unknown";
 }
 
-function mapLearnedItemTypeToTraceCandidateType(value: LearnedMemoryItemType): TraceMemoryCandidateType {
+export function mapLearnedItemTypeToTraceCandidateType(value: LearnedMemoryItemType): TraceMemoryCandidateType {
   if (value === "preference") return "operator_preference";
   if (value === "goal" || value === "constraint") return "decision";
   if (value === "project_context") return "repo_fact";

@@ -257,4 +257,34 @@ describe("llama.cpp runtime routes", () => {
     expect(rawStatus.launchCommandPreview).toContain("llama-preview-short");
     expect(rawWarning).toContain("discovery-path");
   });
+
+  it("forwards a pinned 40-hex revision and refuses any other revision", async () => {
+    const startLlamaCppHuggingFaceDownload = vi.fn(async () => ({ jobId: "job-1", status: "queued" }));
+    app = Fastify();
+    app.decorate("services", { llamaCpp: { startLlamaCppHuggingFaceDownload } } as never);
+    await app.register(llamaCppRoutes);
+
+    const revision = "0188c9bf409793f810680a5a431e7b899c46104c";
+    const pinned = await app.inject({
+      method: "POST",
+      url: "/api/v1/llamacpp/huggingface/download",
+      payload: { repo: "foo/bar", filename: "model.gguf", revision },
+    });
+    expect(pinned.statusCode).toBe(202);
+    expect(startLlamaCppHuggingFaceDownload).toHaveBeenCalledWith({
+      repo: "foo/bar",
+      filename: "model.gguf",
+      revision,
+    });
+
+    for (const bad of ["main", "0188C9BF409793F810680A5A431E7B899C46104C", "0188c9bf", "../../etc"]) {
+      const refused = await app.inject({
+        method: "POST",
+        url: "/api/v1/llamacpp/huggingface/download",
+        payload: { repo: "foo/bar", filename: "model.gguf", revision: bad },
+      });
+      expect(refused.statusCode).toBe(400);
+    }
+    expect(startLlamaCppHuggingFaceDownload).toHaveBeenCalledTimes(1);
+  });
 });

@@ -8,10 +8,15 @@ export interface BoundLlamaCppLeaseInput {
   runtime: Pick<LlamaCppRuntimeService, "acquireLease">;
 }
 
+export interface BoundLlamaCppEmbeddingLeaseRuntime {
+  baseUrl: string;
+  runtime: Pick<LlamaCppRuntimeService, "acquireLease">;
+}
+
 export interface BoundLlamaCppEmbeddingLeaseInput {
   request: LocalEmbeddingLeaseRequest;
-  configuredBaseUrl: string;
-  runtime: Pick<LlamaCppRuntimeService, "acquireLease">;
+  /** The chat runtime and the managed embedding runtime; the request binds to the one whose origin it names. */
+  runtimes: ReadonlyArray<BoundLlamaCppEmbeddingLeaseRuntime>;
 }
 
 /**
@@ -38,7 +43,11 @@ export async function acquireBoundLlamaCppLease(
 
 const LLAMACPP_EMBEDDING_PATHS = new Set(["/embedding", "/v1/embeddings"]);
 
-/** Bind the explicit llama embedding transport to the configured runtime origin. */
+/**
+ * Bind the explicit llama embedding transport to the runtime whose origin it
+ * names exactly. Only that runtime gains process demand; a request for any
+ * other origin acquires nothing.
+ */
 export const acquireBoundLlamaCppEmbeddingLease: (
   input: BoundLlamaCppEmbeddingLeaseInput,
 ) => ReturnType<AcquireLocalEmbeddingLease> = async (input) => {
@@ -46,11 +55,17 @@ export const acquireBoundLlamaCppEmbeddingLease: (
     return undefined;
   }
   const requested = canonicalEmbeddingEndpoint(input.request.url);
-  const configured = canonicalProviderEndpoint(input.configuredBaseUrl);
-  if (!requested || !configured || requested.origin !== new URL(configured).origin.toLowerCase()) {
+  if (!requested) {
     return undefined;
   }
-  return input.runtime.acquireLease(
+  const bound = input.runtimes.find((candidate) => {
+    const configured = canonicalProviderEndpoint(candidate.baseUrl);
+    return configured !== undefined && requested.origin === new URL(configured).origin.toLowerCase();
+  });
+  if (!bound) {
+    return undefined;
+  }
+  return bound.runtime.acquireLease(
     { purpose: input.request.purpose },
     input.request.signal ? { signal: input.request.signal } : undefined,
   );

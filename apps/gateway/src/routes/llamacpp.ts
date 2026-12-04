@@ -14,6 +14,11 @@ const huggingFaceDownloadSchema = z.object({
   mmprojFilename: z.string().min(1).optional(),
   sha256: z.string().min(64).max(64).optional(),
   mmprojSha256: z.string().min(64).max(64).optional(),
+  // A pinned download names a full commit id; absent keeps `main`.
+  revision: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
 });
 
 const downloadJobParamsSchema = z.object({

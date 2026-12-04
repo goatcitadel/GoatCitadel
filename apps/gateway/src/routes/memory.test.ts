@@ -759,4 +759,51 @@ describe("memory routes", () => {
     });
     expect(built.requireOperatorAuth).toHaveBeenCalledTimes(2);
   });
+
+  it("download route refuses a non-catalog model id", async () => {
+    const downloadEmbeddingModel = vi.fn(async () => ({ configuredProvider: "local" }));
+    const built = buildApp({ downloadEmbeddingModel });
+    app = built.app;
+    await app.register(memoryRoutes);
+
+    for (const payload of [
+      { modelId: "some/other-model" },
+      { modelId: "" },
+      {},
+      { modelId: "nomic-embed-text-v1.5-q8_0", url: "x" },
+    ]) {
+      const refused = await app.inject({ method: "POST", url: "/api/v1/memory/embeddings/model/download", payload });
+      expect(refused.statusCode).toBe(400);
+    }
+    expect(downloadEmbeddingModel).not.toHaveBeenCalled();
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: "/api/v1/memory/embeddings/model/download",
+      payload: { modelId: "bge-small-en-v1.5-q8_0" },
+    });
+    expect(accepted.statusCode).toBe(202);
+    expect(downloadEmbeddingModel).toHaveBeenCalledExactlyOnceWith("bge-small-en-v1.5-q8_0");
+    expect(built.requireOperatorAuth).toHaveBeenCalledTimes(5);
+  });
+
+  it("returns memory embeddings status, operator-only", async () => {
+    const getEmbeddingsStatus = vi.fn(async () => ({
+      configuredProvider: "local",
+      effectiveProvider: "pseudo",
+      matchMode: "word_match_only",
+      source: "settings",
+      reason: "model_missing",
+      server: { state: "model_missing" },
+      reindex: { state: "idle", current: 0, stale: 0, total: 0 },
+    }));
+    const built = buildApp({ getEmbeddingsStatus });
+    app = built.app;
+    await app.register(memoryRoutes);
+
+    const response = await app.inject({ method: "GET", url: "/api/v1/memory/embeddings/status" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ matchMode: "word_match_only", server: { state: "model_missing" } });
+    expect(built.requireOperatorAuth).toHaveBeenCalledTimes(1);
+  });
 });

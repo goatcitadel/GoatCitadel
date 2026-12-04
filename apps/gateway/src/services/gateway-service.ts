@@ -484,7 +484,9 @@ import { applyMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
 import { LlamaCppRuntimeService } from "./llama-cpp-runtime-service.js";
 import { LlamaCppSetupSelectionService } from "./llama-cpp-setup-selection-service.js";
 import { LlamaCppSetupService } from "./llama-cpp-setup-service.js";
-import { acquireBoundLlamaCppEmbeddingLease, acquireBoundLlamaCppLease } from "./llama-cpp-provider-lease.js";
+import { acquireBoundLlamaCppLease } from "./llama-cpp-provider-lease.js";
+import { installManagedEmbeddingRuntime, type ManagedEmbeddingRuntime } from "./llama-cpp-embedding-runtime.js";
+import { installMemoryEmbeddingReindex, type MemoryEmbeddingsLifecycle } from "./memory-embedding-reindex-service.js";
 import { NpuSidecarService } from "./npu-sidecar-service.js";
 import { SecretStoreService } from "./secret-store-service.js";
 import { ProviderSecretStaging } from "./provider-secret-staging.js";
@@ -1058,6 +1060,8 @@ export class GatewayService {
   public readonly meshService: MeshService;
   public readonly npuSidecar: NpuSidecarService;
   public readonly llamaCppRuntime: LlamaCppRuntimeService;
+  public readonly memoryEmbeddingRuntime: ManagedEmbeddingRuntime;
+  private readonly memoryEmbeddings: MemoryEmbeddingsLifecycle;
   public readonly llamaCppSetupSelection: LlamaCppSetupSelectionService;
   public readonly llamaCppSetupService: LlamaCppSetupService;
   private readonly approvalExplainer: ApprovalExplainerService;
@@ -1226,11 +1230,7 @@ export class GatewayService {
 
   private acquireLocalEmbeddingLease(request: LocalEmbeddingLeaseRequest) {
     this.configGenerationService.assertRuntimeReadsReady();
-    return acquireBoundLlamaCppEmbeddingLease({
-      request,
-      configuredBaseUrl: this.config.assistant.llamaCpp.server.baseUrl,
-      runtime: this.llamaCppRuntime,
-    });
+    return this.memoryEmbeddingRuntime.acquireBoundLease(request);
   }
 
   constructor(
@@ -1858,6 +1858,8 @@ export class GatewayService {
         await this.publishRealtime(eventType, "llamacpp", payload);
       },
     });
+    this.memoryEmbeddingRuntime = installManagedEmbeddingRuntime(this);
+    this.memoryEmbeddings = installMemoryEmbeddingReindex(this, () => this.configGenerationService.runtimeReadsReady());
     this.llamaCppSetupSelection = new LlamaCppSetupSelectionService({
       listModels: () => this.llamaCppRuntime.listModels(),
       detectInstall: () => this.llamaCppRuntime.detectLocalInstall(),
@@ -3184,6 +3186,7 @@ export class GatewayService {
         };
       },
       readTranscriptOrEmpty: async (sessionId) => await this.readTranscriptOrEmpty(sessionId),
+      registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
     this.memoryConsolidationService = new MemoryConsolidationService({
       isFeatureEnabled: async (flag) => await this.isFeatureEnabled(flag),
@@ -4236,7 +4239,7 @@ export class GatewayService {
       await this.cronConfigGenerationOwner.reconcileCommittedGeneration();
     }
     await this.meshService.init();
-    await Promise.all([this.npuSidecar.init(), this.llamaCppRuntime.init()]);
+    await Promise.all([this.npuSidecar.init(), this.llamaCppRuntime.init(), this.memoryEmbeddings.init()]);
     await this.configGenerationService.completeRuntimeOwnerReconciliation();
     // HX-407 C4: import recovery is part of the production composition (the
     // proof-only environment gate is removed; durable intents replay on boot).
@@ -11956,7 +11959,7 @@ export class GatewayService {
     await this.discordRuntimeService.close();
     await this.assemblyService.close();
     await this.npuSidecar.close();
-    await this.llamaCppRuntime.close();
+    await Promise.all([this.llamaCppRuntime.close(), this.memoryEmbeddings.close()]);
     await this.llmService.close();
     await this.memoryCorpusSemanticService.close();
     await this.storage.close();
@@ -12670,11 +12673,9 @@ export class GatewayService {
         this.buildUserMessageContent(message, supportsVision, codeModeRequestEligible),
       getModelTokenMultiplier: (providerId, model) => this.llmService.getModelTokenMultiplier(providerId, model),
       onCompaction: async (input) => {
-        // Both compaction triggers are record_only observers. Failures were
-        // previously swallowed by the caller's storage catch, which silently
-        // reclassified a hook outage as a storage fault and degraded
-        // compaction to the verbatim prompt; isolate them here instead so a
-        // failed observer is recorded without disturbing compaction at all.
+        // Both triggers and the background memory flush are record_only observers: a failure is
+        // recorded without disturbing compaction (the caller's storage catch once reclassified a
+        // hook outage as a storage fault and degraded compaction to the verbatim prompt).
         try {
           const sessionMeta = await this.storage.chatSessionMeta.get(input.sessionId);
           if (!sessionMeta) return;
@@ -12690,6 +12691,7 @@ export class GatewayService {
             ...(input.summaryHash ? { summaryHash: input.summaryHash } : {}),
           };
           if (input.phase === "before") {
+            this.memoryLifecycleService.schedulePrecompactionFlush({ ...payload, turnIds: input.turnIds });
             await this.hooksService.runInlineHooks({
               workspaceId,
               trigger: "context.compaction.before",

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
+  LlamaCppEmbeddingConfig,
   MemoryEmbeddingsConfig,
   A2ABridgeRuntimeConfig,
   AuthMode,
@@ -41,6 +42,7 @@ import {
   recoverLastGoodConfigGeneration,
 } from "./services/config-generation-service.js";
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
+import { normalizeLlamaCppEmbeddingConfig } from "./services/memory-embedding-model-catalog.js";
 
 const configLog = logger.child("config");
 
@@ -420,7 +422,11 @@ export interface LlamaCppConfig {
     batchSize?: number;
     ubatchSize?: number;
     flashAttention?: boolean;
+    embeddingMode?: boolean;
+    pooling?: "mean" | "cls" | "last";
   };
+  /** The managed memory-search embedding server (loopback only). */
+  embedding?: LlamaCppEmbeddingConfig;
 }
 
 export interface DurableConfig {
@@ -1488,6 +1494,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
         ubatchSize: clampOptionalInt(llamaCppLaunch.ubatchSize, 512, 1, 262_144),
         flashAttention: llamaCppLaunch.flashAttention ?? true,
       },
+      embedding: normalizeLlamaCppEmbeddingConfig(llamaCppInput.embedding),
     },
     database: {
       driver: databaseInput.driver ?? "postgres",

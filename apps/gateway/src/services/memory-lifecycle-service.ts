@@ -146,6 +146,11 @@ import type { TrustedUtilityModelUsageLineage } from "./utility-model-usage-attr
 import { mapMemoryItemRow, recordMemoryChange, requireMemoryItem, type MemoryItemHost } from "./memory-item-helpers.js";
 import { withMemoryEmbeddingMetadata, type MemoryEmbeddingRuntimeOptions } from "./memory-embedding-metadata.js";
 import { MemoryMaintenanceService } from "./memory-maintenance-service.js";
+import {
+  createMemoryPrecompactionFlush,
+  type MemoryPrecompactionFlushService,
+  type PrecompactionFlushWindow,
+} from "./memory-precompaction-flush-service.js";
 import { MemoryItemPaginationService } from "./memory-item-pagination-service.js";
 import { normalizeMemoryForgetCriteria } from "./security-utils.js";
 import type { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
@@ -307,7 +312,7 @@ export interface MemoryLifecycleDependencies {
     "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource"
   >;
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects"> &
-    Partial<Pick<AsyncStorage, "chatTurnTraces">>;
+    Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
   isLearningRecallEnabled?: () => Promise<boolean>;
   readonly context: MemoryContextService;
   readonly learned: ChatLearnedMemoryService;
@@ -331,6 +336,8 @@ export interface MemoryLifecycleDependencies {
   readonly prepareEmbeddingUsageDispatch?: PrepareEmbeddingUsageDispatch;
   resolveSessionWorkspaceId?: (sessionId: string) => Promise<string | undefined>;
   readTranscriptOrEmpty(sessionId: string): Promise<TranscriptEvent[]>;
+  /** Tracks the pre-compaction flush so shutdown drains it; without it the flush never runs. */
+  registerBackgroundTask?(task: Promise<void>): void;
 }
 
 /**
@@ -345,6 +352,7 @@ export class MemoryLifecycleService {
   private readonly itemPagination: MemoryItemPaginationService;
   private readonly corpus: MemoryCorpusService;
   private readonly chatCapture: ChatMemoryCaptureService;
+  private readonly precompactionFlush?: MemoryPrecompactionFlushService;
 
   /** Realtime is an operator signal; a delivery outage never turns a committed mutation into a retryable failure. */
   private async publishMemorySignal(channel: string, topic: string, payload: Record<string, unknown>): Promise<void> {
@@ -359,13 +367,22 @@ export class MemoryLifecycleService {
 
   public constructor(private readonly deps: MemoryLifecycleDependencies) {
     this.corpus = new MemoryCorpusService(deps);
+    const readStoredMessage = async (messageId: string, sessionId: string) =>
+      await this.deps.admin.gatewaySql
+        .prepare("SELECT source_authority, role, content FROM chat_messages WHERE message_id = ? AND session_id = ?")
+        .get<StoredChatMemorySource>(messageId, sessionId);
+    const scanContent = (content: string, context: Record<string, unknown>) =>
+      this.scanBrowserContentGuardForMemory(content, context);
     this.chatCapture = new ChatMemoryCaptureService(deps, {
-      readStoredMessage: async (messageId, sessionId) =>
-        await this.deps.admin.gatewaySql
-          .prepare("SELECT source_authority, role, content FROM chat_messages WHERE message_id = ? AND session_id = ?")
-          .get<StoredChatMemorySource>(messageId, sessionId),
-      scanContent: (content, context) => this.scanBrowserContentGuardForMemory(content, context),
+      readStoredMessage,
+      scanContent,
       proposeTraceMemoryCandidate: (...args) => this.proposeTraceMemoryCandidate(...args),
+    });
+    this.precompactionFlush = createMemoryPrecompactionFlush(deps, {
+      readStoredMessage,
+      scanContent,
+      propose: (...args) => this.proposeTraceMemoryCandidate(...args),
+      reads: this,
     });
     this.itemPagination = new MemoryItemPaginationService({
       repository: deps.admin.memoryItemEnumeration,
@@ -4143,6 +4160,11 @@ export class MemoryLifecycleService {
       items,
       warnings,
     };
+  }
+
+  /** Proposal-only flush of a compaction window before it is summarized; fire and forget, never throws. */
+  public schedulePrecompactionFlush(window: PrecompactionFlushWindow): void {
+    this.precompactionFlush?.schedule(window);
   }
 
   public captureNaturalChatMemoryIntent(

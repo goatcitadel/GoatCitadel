@@ -61,6 +61,8 @@ export interface LlamaCppRuntimeServiceHooks {
   probeHealth?: () => Promise<LlamaCppHealthObservation>;
   terminateOwnedProcess?: (process: ChildProcess) => Promise<void> | void;
   persistState?: (path: string, status: LlamaCppRuntimeStatus) => Promise<void>;
+  /** Runs before every owned spawn, crash restarts included; a rejection refuses the start. */
+  beforeOwnedStart?: (reason: string) => Promise<void>;
 }
 
 export interface LlamaCppInstallDetection {
@@ -78,6 +80,8 @@ export interface LlamaCppHuggingFaceDownloadRequest {
   mmprojFilename?: string;
   sha256?: string;
   mmprojSha256?: string;
+  /** A 40-hex commit to pin the download to; absent means `main`. */
+  revision?: string;
 }
 
 export interface LlamaCppHuggingFaceDownloadJobStatus {
@@ -85,6 +89,7 @@ export interface LlamaCppHuggingFaceDownloadJobStatus {
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   stage: "model" | "mmproj" | "done";
   repo: string;
+  revision?: string;
   alias: string;
   filename: string;
   mmprojFilename?: string;
@@ -114,6 +119,8 @@ export interface LlamaCppRuntimeServiceOptions {
   onEvent?: (eventType: string, payload: Record<string, unknown>) => void | Promise<unknown>;
   leaseIdleTimeoutMs?: number;
   runtimeHooks?: LlamaCppRuntimeServiceHooks;
+  /** State cache file under `<rootDir>/data`; a second runtime instance needs its own. */
+  stateFileName?: string;
 }
 
 export interface LlamaCppRuntimeLeaseHandle extends LlamaCppRuntimeLease {
@@ -181,7 +188,11 @@ export class LlamaCppRuntimeService {
   private readonly stateCachePath: string;
 
   public constructor(private options: LlamaCppRuntimeServiceOptions) {
-    this.stateCachePath = path.resolve(options.rootDir, "data", "llamacpp-runtime-state.json");
+    this.stateCachePath = path.resolve(
+      options.rootDir,
+      "data",
+      path.basename(options.stateFileName ?? "llamacpp-runtime-state.json"),
+    );
   }
 
   public init(): Promise<void> {
@@ -606,6 +617,10 @@ export class LlamaCppRuntimeService {
     if (!fsSync.existsSync(modelPath)) {
       throw new Error(`llama.cpp model path does not exist: ${modelPath}`);
     }
+    if (this.options.runtimeHooks?.beforeOwnedStart) {
+      await waitForPromiseWithSignal(this.options.runtimeHooks.beforeOwnedStart(reason), signal);
+      this.assertLifecycleGeneration(generation);
+    }
 
     const commandResolution = await waitForPromiseWithSignal(
       resolveLlamaCppCommand(this.options.config.server.command),
@@ -1018,9 +1033,10 @@ export class LlamaCppRuntimeService {
       DEFAULT_LLAMACPP_ALIAS;
     const expectedSha256 = normalizeSha256(input.sha256);
     const expectedMmprojSha256 = normalizeSha256(input.mmprojSha256);
+    const revision = normalizeHuggingFaceRevision(input.revision);
 
-    const sourceUrl = buildHuggingFaceResolveUrl(repo, filename);
-    const mmprojSourceUrl = mmprojFilename ? buildHuggingFaceResolveUrl(repo, mmprojFilename) : undefined;
+    const sourceUrl = buildHuggingFaceResolveUrl(repo, filename, revision);
+    const mmprojSourceUrl = mmprojFilename ? buildHuggingFaceResolveUrl(repo, mmprojFilename, revision) : undefined;
     const startedAt = new Date().toISOString();
     const jobId = randomUUID();
     const job: LlamaCppHuggingFaceDownloadJobStatus = {
@@ -1028,6 +1044,7 @@ export class LlamaCppRuntimeService {
       status: "queued",
       stage: "model",
       repo,
+      ...(input.revision ? { revision } : {}),
       alias,
       filename,
       mmprojFilename,
@@ -1097,12 +1114,10 @@ export class LlamaCppRuntimeService {
       const mmprojFilename = mmprojFilenameInput ? normalizeHuggingFacePath(mmprojFilenameInput) : undefined;
       const expectedSha256 = normalizeSha256(input.sha256);
       const expectedMmprojSha256 = normalizeSha256(input.mmprojSha256);
-      const targetDir = path.join(
-        resolveLlamaCppModelsRoot(this.options.rootDir, this.options.config),
-        sanitizeHuggingFaceRepo(repo),
-      );
-      const modelPath = path.join(targetDir, ...filename.split("/"));
-      const sourceUrl = buildHuggingFaceResolveUrl(repo, filename);
+      const revision = normalizeHuggingFaceRevision(input.revision);
+      const modelsRoot = resolveLlamaCppModelsRoot(this.options.rootDir, this.options.config);
+      const modelPath = huggingFaceDownloadPath(modelsRoot, repo, filename);
+      const sourceUrl = buildHuggingFaceResolveUrl(repo, filename, revision);
       const controller = this.hfDownloadControllers.get(jobId);
 
       this.updateHuggingFaceDownloadJob(jobId, {
@@ -1135,8 +1150,8 @@ export class LlamaCppRuntimeService {
       });
 
       if (mmprojFilename) {
-        const mmprojPath = path.join(targetDir, ...mmprojFilename.split("/"));
-        const mmprojSourceUrl = buildHuggingFaceResolveUrl(repo, mmprojFilename);
+        const mmprojPath = huggingFaceDownloadPath(modelsRoot, repo, mmprojFilename);
+        const mmprojSourceUrl = buildHuggingFaceResolveUrl(repo, mmprojFilename, revision);
         this.updateHuggingFaceDownloadJob(jobId, {
           stage: "mmproj",
           mmprojPath,
@@ -1740,6 +1755,7 @@ export class LlamaCppRuntimeService {
           this.healthy = false;
           this.updatedAt = new Date().toISOString();
           this.persistStateBestEffort("restart_failure");
+          this.emit("llamacpp_restart_failed", { exhausted, message: this.lastError });
           if (!exhausted) {
             this.scheduleRestart();
           }
@@ -2304,12 +2320,29 @@ function sanitizeHuggingFaceRepo(repo: string): string {
   return repo.replace(/[^\w.-]+/g, "_");
 }
 
-function buildHuggingFaceResolveUrl(repo: string, filename: string): string {
+/** Where a Hugging Face download lands: `<modelsRoot>/<sanitized repo>/<filename>`. */
+export function huggingFaceDownloadPath(modelsRoot: string, repo: string, filename: string): string {
+  return path.join(modelsRoot, sanitizeHuggingFaceRepo(repo), ...filename.split("/"));
+}
+
+function buildHuggingFaceResolveUrl(repo: string, filename: string, revision = "main"): string {
   const encodedPath = filename
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  return `https://huggingface.co/${repo}/resolve/main/${encodedPath}`;
+  return `https://huggingface.co/${repo}/resolve/${revision}/${encodedPath}`;
+}
+
+/** `main`, or a full 40-hex commit id; anything else is refused before a URL is built. */
+function normalizeHuggingFaceRevision(value: string | undefined): string {
+  if (value === undefined) {
+    return "main";
+  }
+  const trimmed = value.trim();
+  if (!/^[0-9a-f]{40}$/.test(trimmed)) {
+    throw new Error("Hugging Face revision must be a 40-character lowercase commit id.");
+  }
+  return trimmed;
 }
 
 function normalizeSha256(value: string | undefined): string | undefined {
@@ -2461,6 +2494,12 @@ export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig)
   if (config.launch.flashAttention !== undefined) {
     args.push("--flash-attn", config.launch.flashAttention ? "on" : "off");
   }
+  if (config.launch.embeddingMode) {
+    // Pooling is explicit so a wrong GGUF default can never change the vectors.
+    args.push("--embedding", "--pooling", config.launch.pooling ?? "mean");
+    args.push(...config.server.extraArgs);
+    return args;
+  }
 
   if (!hasReasoningOverride(config.server.extraArgs)) {
     args.push(...DEFAULT_LLAMACPP_REASONING_ARGS);
@@ -2502,7 +2541,7 @@ function resolveConfiguredPath(rootDir: string, configuredPath: string | undefin
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(rootDir, trimmed);
 }
 
-function resolveLlamaCppModelsRoot(rootDir: string, config: LlamaCppConfig | ContractLlamaCppConfig): string {
+export function resolveLlamaCppModelsRoot(rootDir: string, config: LlamaCppConfig | ContractLlamaCppConfig): string {
   return resolveConfiguredPath(rootDir, config.launch.modelsRootPath) ?? path.resolve(rootDir, "models", "llamacpp");
 }
 

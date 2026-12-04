@@ -14,6 +14,7 @@ import {
   reapplyMemoryEmbeddingsRuntime,
   resolveMemoryEmbeddingsRuntime,
   resolveWorkspaceEmbeddingMode,
+  setMemoryEmbeddingsProfileChangeListener,
 } from "./memory-embeddings-runtime.js";
 
 function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkAllowlist?: string[]) {
@@ -24,6 +25,7 @@ function withEmbeddings(embeddings: MemoryEmbeddingsConfig | undefined, networkA
 }
 
 afterEach(() => {
+  setMemoryEmbeddingsProfileChangeListener(undefined);
   setEmbeddingRuntimeSource(undefined);
   setEmbeddingRemoteWorkspaceGuard(undefined);
 });
@@ -123,6 +125,61 @@ describe("resolveMemoryEmbeddingsRuntime", () => {
     });
     expect(source).toMatchObject({ provider: "llamacpp", url: "http://127.0.0.1:18081/embedding", dimensions: 768 });
     expect(status).toMatchObject({ matchMode: "meaning", server: { state: "running" } });
+  });
+
+  it("local profile follows the launched embedding model", () => {
+    const localServer = { baseUrl: "http://127.0.0.1:18081", state: { state: "running" as const } };
+    const bgeProfile = {
+      provider: "llamacpp",
+      url: "http://127.0.0.1:18081/embedding",
+      modelId: "bge-small-en-v1.5-q8_0",
+      dimensions: 384,
+    };
+    // No memory model: the managed server launches assistant.llamaCpp.embedding.modelId, so the profile is bge.
+    const viaLlamaCpp = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local" } },
+          llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(viaLlamaCpp.source).toEqual(bgeProfile);
+    expect(viaLlamaCpp.status).toMatchObject({ modelId: "bge-small-en-v1.5-q8_0", dimensions: 384 });
+
+    // An explicit memory model wins for the managed server, with its own dimensions and prefixes.
+    const explicit = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local", model: "nomic-embed-text-v1.5-q8_0" } },
+          llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(explicit.source).toEqual({
+      provider: "llamacpp",
+      url: "http://127.0.0.1:18081/embedding",
+      modelId: "nomic-embed-text-v1.5-q8_0",
+      dimensions: 768,
+      queryPrefix: "search_query: ",
+      documentPrefix: "search_document: ",
+    });
+
+    // A stale saved dimension never overrides the catalog dimension of the model the server launched.
+    const staleDimensions = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local", model: "bge-small-en-v1.5-q8_0", dimensions: 768 } },
+        },
+      },
+      env: {},
+      localServer,
+    });
+    expect(staleDimensions.source).toEqual(bgeProfile);
   });
 
   it("reports a failed managed local server as word match only", () => {
@@ -402,6 +459,27 @@ describe("remote memory embeddings governance", () => {
     const status = applyMemoryEmbeddingsRuntime({ config, env });
     expect(getEmbeddingRuntimeSource()?.apiKey).toBe("sk-never-stored-0123456789");
     expect(JSON.stringify({ status, config })).not.toContain("sk-never-stored-0123456789");
+  });
+});
+
+describe("memory embeddings profile changes", () => {
+  it("notify the re-index only when the effective profile changes", () => {
+    applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} });
+    const changes: string[] = [];
+    setMemoryEmbeddingsProfileChangeListener((profileId) => changes.push(profileId));
+    const local = withEmbeddings({
+      provider: "local",
+      url: "http://127.0.0.1:18081/embedding",
+      model: "m",
+      dimensions: 8,
+    });
+    applyMemoryEmbeddingsRuntime({ config: local, env: {} });
+    applyMemoryEmbeddingsRuntime({ config: local, env: {} });
+    applyMemoryEmbeddingsRuntime({ config: withEmbeddings({ provider: "off" }), env: {} });
+    expect(changes).toEqual([
+      "llamacpp:m:8:goatcitadel-embedding-v1",
+      "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1",
+    ]);
   });
 });
 

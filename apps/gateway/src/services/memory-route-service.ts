@@ -1,3 +1,4 @@
+import { getManagedEmbeddingsRoutePort, type MemoryEmbeddingsRoutePort } from "./llama-cpp-embedding-runtime.js";
 import type { MemoryLifecycleService } from "./memory-lifecycle-service.js";
 
 type MemoryRoutePort = Pick<
@@ -54,7 +55,27 @@ type MemoryRoutePort = Pick<
 >;
 
 export class MemoryRouteService {
-  public constructor(private readonly memory: MemoryRoutePort) {}
+  public constructor(
+    private readonly memory: MemoryRoutePort,
+    /** Defaults to the managed embedding runtime the Gateway installed. */
+    private readonly embeddings?: MemoryEmbeddingsRoutePort,
+  ) {}
+
+  public getEmbeddingsStatus() {
+    return this.requireEmbeddings().getEmbeddingsStatus();
+  }
+
+  public downloadEmbeddingModel(modelId: string) {
+    return this.requireEmbeddings().downloadEmbeddingModel(modelId);
+  }
+
+  private requireEmbeddings(): MemoryEmbeddingsRoutePort {
+    const embeddings = this.embeddings ?? getManagedEmbeddingsRoutePort();
+    if (!embeddings) {
+      throw new Error("Memory search embeddings are unavailable.");
+    }
+    return embeddings;
+  }
 
   public composeContext(input: Parameters<MemoryRoutePort["composeContext"]>[0]) {
     return this.memory.composeContext(input);

@@ -26,6 +26,24 @@ export interface LlamaCppLaunchConfig {
   batchSize?: number;
   ubatchSize?: number;
   flashAttention?: boolean;
+  /** Embedding mode: launch with `--embedding --pooling <pooling>` and no chat reasoning args. */
+  embeddingMode?: boolean;
+  pooling?: "mean" | "cls" | "last";
+}
+
+/**
+ * The managed memory-search embedding server: a second llama-server bound to
+ * 127.0.0.1 that loads one pinned catalog model. It runs only while the
+ * memory embeddings setting is `local` (managed) or `enabled` is true, and
+ * only while a lease holds it.
+ */
+export interface LlamaCppEmbeddingConfig {
+  enabled: boolean;
+  port: number;
+  modelId: string;
+  /** Must equal the catalog entry's pinned sha256 for `modelId`. */
+  modelSha256: string;
+  contextSize: number;
 }
 
 export interface LlamaCppConfig {
@@ -35,6 +53,7 @@ export interface LlamaCppConfig {
   managementMode?: "external" | "managed";
   server: LlamaCppServerConfig;
   launch: LlamaCppLaunchConfig;
+  embedding?: LlamaCppEmbeddingConfig;
 }
 
 export interface LlamaCppModelManifest {

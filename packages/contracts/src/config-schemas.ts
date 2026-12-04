@@ -743,6 +743,16 @@ export const AssistantConfigInputSchema = z
           })
           .passthrough()
           .optional(),
+        embedding: z
+          .object({
+            enabled: z.boolean().optional(),
+            port: z.number().optional(),
+            modelId: z.string().optional(),
+            modelSha256: z.string().optional(),
+            contextSize: z.number().optional(),
+          })
+          .passthrough()
+          .optional(),
       })
       .passthrough()
       .optional(),
