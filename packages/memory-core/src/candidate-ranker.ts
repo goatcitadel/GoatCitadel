@@ -65,13 +65,15 @@ function rankHybridCandidates(
   const scored = candidates.map((candidate, index) => {
     const lexical = bm25[index] ?? 0;
     const vector = vectors[index]!;
-    const content = applyTemporalDecay(
-      vectorWeight * vector.score + textWeight * (scaledTexts[index] ?? 0),
-      ageInDays(now, candidate.timestamp),
-      { halfLifeDays, exempt: candidate.pinned === true },
-    );
+    // The score floor is checked on the pre-decay content, so a durable old fact
+    // that matches strongly is never dropped for its age; decay only orders.
+    const content = vectorWeight * vector.score + textWeight * (scaledTexts[index] ?? 0);
+    const decayed = applyTemporalDecay(content, ageInDays(now, candidate.timestamp), {
+      halfLifeDays,
+      exempt: candidate.pinned === true,
+    });
     const diversity = sourceDiversityScore(candidate, sourceCounts);
-    const rankScore = content + diversity;
+    const rankScore = decayed + diversity;
     const ranked = {
       ...candidate,
       rankScore,

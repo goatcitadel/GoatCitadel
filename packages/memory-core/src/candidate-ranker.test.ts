@@ -404,8 +404,43 @@ describe("rankMemoryCandidates", () => {
         ],
         { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
       );
-      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:pinned"]);
+      // The floor is checked before decay, so the old unpinned match stays, ranked below.
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:pinned", "m:plain"]);
       expect(ranked[0]?.rankScore).toBeCloseTo(0.7 + 0.08, 6);
+    });
+
+    it("old strong matches survive the score floor", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("old-strong", "Our puppy is named Biscuit", {
+            embedding: [0.8, 0.6, 0],
+            timestamp: daysAgo(90),
+          }),
+          memoryItem("recent-weak", "Picked up salmon kibble yesterday", {
+            embedding: [0.6, 0, 0.8],
+            timestamp: daysAgo(1),
+          }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:recent-weak", "m:old-strong"]);
+      expect(ranked[1]?.rankScore).toBeCloseTo(0.7 * 0.8 * 2 ** (-90 / 30) + 0.08, 6);
+    });
+
+    it("drops a candidate whose pre-decay score is below the floor", () => {
+      const ranked = rankMemoryCandidates(
+        "unrelated words",
+        [
+          memoryItem("strong", "Our puppy is named Biscuit", { embedding: vec("exact"), timestamp: daysAgo(1) }),
+          memoryItem("weak", "Picked up salmon kibble yesterday", {
+            embedding: [0.3, 0, Math.sqrt(1 - 0.3 * 0.3)],
+            timestamp: daysAgo(1),
+          }),
+        ],
+        { maxCandidates: 5, queryEmbedding: vec("exact"), embeddingProviderIsReal: true, nowIso: NOW },
+      );
+      expect(ranked.map((candidate) => candidate.candidateId)).toEqual(["m:strong"]);
     });
 
     it("fills spare slots with keyword-only candidates after the strict set", () => {
