@@ -3099,7 +3099,7 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
     expect(result.output).toBe("Final answer.");
   });
 
-  it("falls back to the buffered send when the stream throws before any delta", async () => {
+  it("fails without repeating an already dispatched child when the stream throws before any delta", async () => {
     const host = createHost();
     const childStream = vi.fn(() => ({
       [Symbol.asyncIterator]() {
@@ -3111,21 +3111,7 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
       },
     }));
     host.agentSendChatMessageStream = childStream as never;
-    host.agentSendChatMessage = vi.fn(async () => ({
-      sessionId: "delegate-session",
-      userMessage: { messageId: "delegate-user" },
-      assistantMessage: { messageId: "delegate-assistant", content: "Buffered fallback answer." },
-      turnId: "delegate-turn",
-      trace: {
-        turnId: "delegate-turn",
-        sessionId: "delegate-session",
-        status: "completed",
-        model: "delegate-model",
-        routing: { effectiveProviderId: "delegate-provider" },
-      },
-      citations: [],
-      routing: { effectiveProviderId: "delegate-provider" },
-    })) as never;
+    host.agentSendChatMessage = vi.fn() as never;
     const pushed: string[] = [];
 
     const result = await executeDelegatedPlanStep(host, createPreparedTurn({ mode: "cowork" }), {
@@ -3135,11 +3121,10 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
     } as never);
 
     expect(childStream).toHaveBeenCalledTimes(1);
-    // Pre-token failure: the buffered send IS used and the result is identical.
-    expect(host.agentSendChatMessage).toHaveBeenCalledTimes(1);
+    expect(host.agentSendChatMessage).not.toHaveBeenCalled();
     expect(pushed).toEqual([]);
-    expect(result.status).toBe("completed");
-    expect(result.output).toBe("Buffered fallback answer.");
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("stream exploded before first token");
   });
 
   it("does NOT re-send after a delta when the stream throws mid-flight", async () => {
@@ -3191,7 +3176,7 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
     expect(result.output).toBe("partial recovered");
   });
 
-  it("fails the delegated step when a post-delta stream error has no terminal child result", async () => {
+  it.each([true, false])("fails an incomplete delegated stream (throws = %s)", async (throws) => {
     const host = createHost();
     const childStream = vi.fn(async function* () {
       yield {
@@ -3213,7 +3198,7 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
         messageId: "child-msg-1",
         delta: "partial ",
       };
-      throw new Error("stream exploded before terminal result");
+      if (throws) throw new Error("stream exploded before terminal result");
     });
     host.agentSendChatMessageStream = childStream as never;
     host.agentSendChatMessage = vi.fn() as never;
@@ -3229,7 +3214,11 @@ describe("executeDelegatedPlanStep S1 streaming fallback", () => {
     expect(pushed).toEqual(["partial "]);
     expect(result.status).toBe("failed");
     expect(result.output).toBeUndefined();
-    expect(result.error).toBe("stream exploded before terminal result");
+    expect(result.error).toBe(
+      throws
+        ? "stream exploded before terminal result"
+        : "The delegated stream ended before reporting a terminal result.",
+    );
   });
 
   it("fails the delegated step when a post-delta stream error leaves a transient waiting_for_tool trace", async () => {

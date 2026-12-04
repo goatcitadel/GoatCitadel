@@ -828,6 +828,13 @@ export async function executePreparedModeOrchestration(
           localOperatorOverrideId: input.localOperatorOverrideId,
           fullWebAccess: input.fullWebAccess,
           streamTerminalStep,
+          drainSteers: () =>
+            drainAndIngestSteers(host, {
+              sessionId: prepared.session.sessionId,
+              turnId: prepared.turnId,
+              route: prepared.route,
+              canonicalWriteFence,
+            }),
           finalDeltaSink: streamTerminalStep ? finalDeltaSink : undefined,
           canonicalWriteFence,
         });
@@ -1091,6 +1098,7 @@ export async function executeDelegatedPlanStep(
     policyContext?: ToolPolicyActorContext;
     fullWebAccess?: boolean;
     streamTerminalStep?: boolean;
+    drainSteers?: () => Promise<Array<{ role: "user"; content: string }>>;
     finalDeltaSink?: FinalDeltaSink;
     canonicalWriteFence?: ChatTurnCanonicalWriteFence;
   },
@@ -1234,8 +1242,9 @@ export async function executeDelegatedPlanStep(
           model: input.step.model ?? prepared.prefs.model,
         }),
     );
+    const steers = (await input.drainSteers?.()) ?? [];
     const delegatedSendRequest = buildDelegatedChatSendRequest({
-      content,
+      content: [content, ...steers.map((steer) => steer.content)].join("\n\n"),
       providerId: input.step.providerId ?? prepared.prefs.providerId,
       model: input.step.model ?? prepared.prefs.model,
       mode: input.task.mode,
@@ -1261,9 +1270,7 @@ export async function executeDelegatedPlanStep(
     const sendOptions = input.signal ? { abortSignal: input.signal } : undefined;
     await assertDelegationAllowed();
     // S1: stream the terminal synthesizer child's live token deltas straight to
-    // the parent SSE (default-on, gated by the caller). Falls back to a buffered
-    // send only when the stream throws before the first delta, so the persisted
-    // result is byte-identical to today's behavior on any pre-token failure.
+    // the parent SSE (default-on, gated by the caller).
     const response =
       input.streamTerminalStep && typeof host.agentSendChatMessageStream === "function"
         ? await driveTerminalDelegatedStream(host, {
@@ -1457,13 +1464,8 @@ async function* runDirectTurnStreamWithSubagentFanout(
  * we forward deltas live (never gating first-token on recovery) and reconcile the
  * persisted/rendered string through the parent's authoritative message_done.
  *
- * Fallback contract for errors other than durable control and usage accounting:
- *  - throws BEFORE any delta was pushed → fall back to the buffered
- *    `agentSendChatMessage` send so the result is byte-identical to today.
- *  - throws AFTER ≥1 delta was pushed → do NOT re-send (that would duplicate
- *    tokens); reconstruct from whatever terminal `message_done`/`trace_update`
- *    was already seen so the engine can shape the step exactly as the buffered
- *    branch (a failed/degraded child still yields the same downstream result).
+ * A stream can start executing tools before emitting its first token. Once
+ * dispatched, reconstruct only from an authoritative terminal signal.
  */
 async function driveTerminalDelegatedStream(
   host: ChatTurnStreamHost,
@@ -1520,18 +1522,12 @@ async function driveTerminalDelegatedStream(
     if (isAuthoritativeModelUsageAccountingError(error) || isDurableControlError(error)) {
       throw error;
     }
-    if (deltaCount === 0) {
-      // No token reached the parent yet: re-run buffered so behavior is
-      // byte-identical to the non-streaming path on any pre-token failure.
-      return host.agentSendChatMessage(input.childSessionId, input.request, input.options);
-    }
-    // Tokens already streamed: never re-send. Reconstruct only when a real
-    // terminal signal was seen; a stale/running trace plus partial deltas is not
-    // an authoritative child result and must flow through the delegated failure
-    // path instead of being promoted to a successful final answer.
     if (terminalContent === undefined && !isTerminalDelegatedStreamTrace(terminalTrace)) {
       throw error;
     }
+  }
+  if (terminalContent === undefined && !isTerminalDelegatedStreamTrace(terminalTrace)) {
+    throw new Error("The delegated stream ended before reporting a terminal result.");
   }
 
   const assistantContent = terminalContent ?? accumulatedText;
@@ -1853,10 +1849,15 @@ export async function* streamPreparedAgentChatTurn(
           unavailableReason:
             "This worker task uses its saved instructions. Stop it and send a new message to change the task.",
         }
-      : {}),
+      : input.modelCouncil?.enabled
+        ? {
+            unavailableReason:
+              "Model council cannot receive new instructions during a turn. Send a new message to steer it.",
+          }
+        : {}),
   });
-  // Set once the turn takes the direct path; the `finally` block records late steers through it.
-  let drainLateSteers: (() => Promise<unknown[]>) | undefined;
+  const drainSteers = () =>
+    drainAndIngestSteers(host, { sessionId, turnId, route: prepared.route, canonicalWriteFence });
 
   try {
     if (!options?.skipMessageStart) {
@@ -2270,9 +2271,6 @@ export async function* streamPreparedAgentChatTurn(
     const readTurnTrace = () => host.storage.chatTurnTraces.get(turnId);
     const readSavedReasoning = async () => (await readTurnTrace()).reasoning;
     // The runner drains again before each later model call, so steers sent mid-turn reach the model.
-    const drainSteers = () =>
-      drainAndIngestSteers(host, { sessionId, turnId, route: prepared.route, canonicalWriteFence });
-    drainLateSteers = options?.remoteWorkerExecution ? undefined : drainSteers;
     if (!options?.remoteWorkerExecution)
       await recordRuntimeDecision(
         host,
@@ -3059,10 +3057,10 @@ export async function* streamPreparedAgentChatTurn(
     // leaves nothing queued at unregister. A steer that cannot be recorded is logged and
     // skipped, and the ones after it are still drained. A failure here never changes the
     // turn's outcome.
-    if (drainLateSteers) {
+    if (!options?.remoteWorkerExecution && !input.modelCouncil?.enabled) {
       for (let pass = 0; pass < MAX_LATE_STEER_DRAIN_PASSES; pass += 1) {
         try {
-          if ((await drainLateSteers()).length === 0) break;
+          if ((await drainSteers()).length === 0) break;
         } catch (error) {
           log.warn("could not record steers that arrived after the last model call", {
             sessionId,

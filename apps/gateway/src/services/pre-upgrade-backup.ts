@@ -56,6 +56,7 @@ interface UpgradeBackupRecord {
     name: string;
     createdAtMs: number;
     dataGeneration?: string;
+    manifestSha256?: string;
     superseded?: boolean;
   }[];
   /** The backup being written; a start cut off partway leaves its staging folder behind. */
@@ -208,7 +209,19 @@ async function writeUpgradeBackup(
     `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
   if (!isUpgradeBackupName(name)) throw new Error("The generated upgrade backup name is invalid.");
   if (options.rollbackBackupName && (await exists(backupFolderPath(backupDir, name)))) {
-    throw new Error("The rollback safety backup already exists. Keep it for offline recovery before retrying.");
+    const existing = record.backups.find(
+      (entry) =>
+        entry.name === name &&
+        entry.build === build &&
+        entry.fromBuild === fromBuild &&
+        entry.manifestSha256 &&
+        backupMatchesDataGeneration(entry, started),
+    );
+    const folder = backupFolderPath(backupDir, name);
+    if (existing && (await requireVerifiedUpgradeBackup(config, folder, backupDir, name)) === existing.manifestSha256) {
+      return folder;
+    }
+    throw new Error("The rollback safety backup does not match this attempt. Keep it for offline recovery.");
   }
   await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
@@ -216,9 +229,16 @@ async function writeUpgradeBackup(
   // Record the folder the backup service actually wrote, so a retry finds it by the same name.
   const publishedName = path.basename(backupPath).replace(/\.backup$/u, "");
   const recordedName = isUpgradeBackupName(publishedName) ? publishedName : name;
-  await requireVerifiedUpgradeBackup(config, backupPath, backupDir, recordedName);
+  const manifestSha256 = await requireVerifiedUpgradeBackup(config, backupPath, backupDir, recordedName);
   const backups = [
-    { build, fromBuild, name: recordedName, createdAtMs: now.getTime(), dataGeneration: started?.dataGeneration },
+    {
+      build,
+      fromBuild,
+      name: recordedName,
+      createdAtMs: now.getTime(),
+      dataGeneration: started?.dataGeneration,
+      manifestSha256,
+    },
     ...record.backups.filter((entry) => entry.name !== recordedName),
   ];
   // Later attempts may already include writes from a failed migration. Keep the first recovery
@@ -272,17 +292,32 @@ async function selectRetainedBuildBackups(
 
 export async function listRollbackBackupPairs(config: GatewayRuntimeConfig) {
   const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
-  const backups = record.backups
-    .filter((entry) => entry.fromBuild && !entry.superseded)
-    .map((entry) => ({
+  const backupDir = resolveBackupDirectory();
+  const backups = [];
+  for (const entry of record.backups) {
+    if (!entry.fromBuild || entry.superseded || !entry.manifestSha256) continue;
+    const folder = backupFolderPath(backupDir, entry.name);
+    const available = await readUpgradeManifestDigest(folder).then(
+      (digest) => digest === entry.manifestSha256,
+      () => false,
+    );
+    if (!available) continue;
+    backups.push({
       targetBuild: entry.fromBuild,
+      successorBuild: entry.build,
       backupName: entry.name,
       restorePointAt: new Date(entry.createdAtMs).toISOString(),
-    }));
+    });
+  }
   return { databaseDriver: config.assistant.database.driver, backups };
 }
 
-export async function verifyRollbackBackupPair(config: GatewayRuntimeConfig, targetBuild: string, name: string) {
+export async function verifyRollbackBackupPair(
+  config: GatewayRuntimeConfig,
+  targetBuild: string,
+  name: string,
+  resumeManifestSha256?: string,
+) {
   if (config.assistant.database.driver !== "sqlite") {
     throw new Error(
       "This rollback requires a SQLite profile. PostgreSQL rollback needs an offline pg_restore transaction.",
@@ -291,23 +326,28 @@ export async function verifyRollbackBackupPair(config: GatewayRuntimeConfig, tar
   if (!RETAINED_WINDOWS_BUILD_PATTERN.test(targetBuild) || !isUpgradeBackupName(name)) {
     throw new Error("The reviewed backup identity is invalid.");
   }
-  const { backups } = await listRollbackBackupPairs(config);
-  if (!backups.some((item) => item.targetBuild === targetBuild && item.backupName === name)) {
+  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
+  const pair = record.backups.find((entry) => entry.fromBuild === targetBuild && entry.name === name);
+  const expectedDigest = pair?.manifestSha256 ?? resumeManifestSha256;
+  if (
+    !pair ||
+    !expectedDigest ||
+    (resumeManifestSha256 !== undefined && expectedDigest !== resumeManifestSha256) ||
+    (pair.superseded && !resumeManifestSha256)
+  ) {
     throw new Error("No verified backup matches the reviewed build.");
   }
   const backupDir = resolveBackupDirectory();
   const folder = backupFolderPath(backupDir, name);
-  const manifestPath = path.join(folder, "manifest.json");
-  const stat = await fs.lstat(manifestPath);
-  if (!stat.isFile() || stat.size > MAX_RELEASE_MANIFEST_BYTES) throw new Error("Invalid rollback backup manifest.");
-  const initialDigest = (await digestBackupFile(manifestPath)).sha256;
+  const initialDigest = await readUpgradeManifestDigest(folder);
+  if (initialDigest !== expectedDigest) throw new Error("The recorded rollback backup manifest changed.");
   const verified = await verifyBackupOffline({ filePath: folder, backupDir, upgradeConfig: config });
   if (
     !verified.verified ||
     !verified.contractVerified ||
     verified.backupId !== name ||
     verified.manifest?.files.some((file) => file.path.replaceAll("\\", "/").toLowerCase().endsWith(".dump")) ||
-    initialDigest !== (await digestBackupFile(manifestPath)).sha256
+    initialDigest !== (await readUpgradeManifestDigest(folder))
   ) {
     throw new Error("The reviewed SQLite backup could not be verified.");
   }
@@ -525,7 +565,9 @@ async function readUpgradeBackupRecord(
       !isUpgradeBackupName(entry.name) ||
       !Number.isFinite(createdAtMs) ||
       (entry.dataGeneration !== undefined && (typeof entry.dataGeneration !== "string" || !entry.dataGeneration)) ||
-      (entry.superseded !== undefined && typeof entry.superseded !== "boolean")
+      (entry.superseded !== undefined && typeof entry.superseded !== "boolean") ||
+      (entry.manifestSha256 !== undefined &&
+        (typeof entry.manifestSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(entry.manifestSha256)))
     ) {
       if (options.strict)
         throw unreadableUpgradeStateError("upgrade backup record", recordPath, new Error("A backup entry is invalid."));
@@ -538,6 +580,7 @@ async function readUpgradeBackupRecord(
         name: entry.name,
         createdAtMs,
         ...(typeof entry.dataGeneration === "string" ? { dataGeneration: entry.dataGeneration } : {}),
+        ...(typeof entry.manifestSha256 === "string" ? { manifestSha256: entry.manifestSha256 } : {}),
         ...(entry.superseded === true ? { superseded: true } : {}),
       },
     ];
@@ -561,6 +604,7 @@ async function writeUpgradeBackupRecord(recordPath: string, record: UpgradeBacku
     name: entry.name,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.dataGeneration ? { dataGeneration: entry.dataGeneration } : {}),
+    ...(entry.manifestSha256 ? { manifestSha256: entry.manifestSha256 } : {}),
     ...(entry.superseded ? { superseded: true } : {}),
   }));
   await fs.mkdir(path.dirname(recordPath), { recursive: true });
@@ -604,12 +648,27 @@ async function requireVerifiedUpgradeBackup(
   filePath: string,
   backupDir: string,
   backupId: string,
-): Promise<void> {
+): Promise<string> {
+  const manifestSha256 = await readUpgradeManifestDigest(filePath);
   const verification = await verifyBackupOffline({ filePath, backupDir, upgradeConfig: config });
   if (!verification.verified || !verification.contractVerified || verification.backupId !== backupId) {
     const detail = verification.issues[0]?.message ?? verification.contractCoverage.reasons.join(", ");
     throw new Error(`The backup did not verify against the GoatCitadel backup contract.${detail ? " " + detail : ""}`);
   }
+  if (manifestSha256 !== (await readUpgradeManifestDigest(filePath))) {
+    throw new Error("The backup manifest changed during verification.");
+  }
+  return manifestSha256;
+}
+
+async function readUpgradeManifestDigest(folder: string): Promise<string> {
+  const manifestPath = path.join(folder, "manifest.json");
+  const folderStat = await fs.lstat(folder);
+  const manifestStat = await fs.lstat(manifestPath);
+  if (!folderStat.isDirectory() || !manifestStat.isFile() || manifestStat.size > MAX_RELEASE_MANIFEST_BYTES) {
+    throw new Error("Invalid upgrade backup manifest.");
+  }
+  return (await digestBackupFile(manifestPath)).sha256;
 }
 
 function backupMatchesDataGeneration(entry: UpgradeBackupRecord["backups"][number], started?: StartedBuild): boolean {

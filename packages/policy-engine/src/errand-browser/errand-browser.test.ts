@@ -326,9 +326,17 @@ describe("errand browser launcher", () => {
 
           // Chrome can provision a new network context in the same browser. Confirm that administering that context
           // leaves the already-signed-in tab's session and traffic alone.
-          const proxy = await step("start egress proxy", ERRAND_TEST_LAUNCH_TIMEOUT_MS / 2, () =>
-            startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] }),
-          );
+          const proxyStartup = startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
+          let proxy: Awaited<typeof proxyStartup>;
+          try {
+            proxy = await step("start egress proxy", ERRAND_TEST_LAUNCH_TIMEOUT_MS / 2, () => proxyStartup);
+          } catch (error) {
+            void proxyStartup.then(
+              (late) => late.close().catch(() => undefined),
+              () => undefined,
+            );
+            throw error;
+          }
           try {
             const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
               ordinary.browser()!.newContext({

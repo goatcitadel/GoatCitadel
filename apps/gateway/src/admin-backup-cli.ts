@@ -45,7 +45,7 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
       }
       await withRestoreLock(rootDir, async (lock) => {
         await assertGatewayStopped();
-        const verified = await verifyRollbackBackupPair(config, targetBuild, backupName);
+        const verified = await verifyRollbackBackupPair(config, targetBuild, backupName, expectedManifestSha256);
         if (verified.manifestSha256 !== expectedManifestSha256) throw new Error("The reviewed backup changed.");
         const restored = await restoreRecorded(rootDir, verified.filePath, lock, expectedManifestSha256);
         if (!restored.restored || restored.backupId !== backupName)

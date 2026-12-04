@@ -18,6 +18,8 @@ import {
   checkRestoreCanBeRecorded,
   recordDataRestored,
   recordStartedBuild,
+  listRollbackBackupPairs,
+  verifyRollbackBackupPair,
 } from "./pre-upgrade-backup.js";
 
 const tempRoots: string[] = [];
@@ -85,6 +87,40 @@ async function listBackups(backupDir: string): Promise<string[]> {
 }
 
 describe("backupBeforeUpgrade", () => {
+  it("reuses a verified safety snapshot on retry and permits only the reviewed digest after restore", async () => {
+    const install = await createInstall();
+    const stagedApp = await createStagedApp("1.0.1");
+    const previous = await backupBeforeUpgrade(install.config, { appDir: install.appDir });
+    await recordStartedBuild(install.config, previous);
+    const name = "pre-upgrade-rollback-" + "a".repeat(24);
+    const options = { appDir: stagedApp, outgoingAppDir: install.appDir, rollbackBackupName: name };
+    const first = await backupBeforeUpgrade(install.config, options);
+    await expect(backupBeforeUpgrade(install.config, options)).resolves.toMatchObject({
+      backupPath: path.join(install.backupDir, name + ".backup"),
+    });
+
+    const targetBuild = `1.0.0-${SHA}`;
+    const verified = await verifyRollbackBackupPair(install.config, targetBuild, name);
+    expect(first).toHaveProperty("backupPath", verified.filePath);
+    expect((await listRollbackBackupPairs(install.config)).backups).toEqual([
+      expect.objectContaining({ targetBuild, successorBuild: `1.0.1-${SHA}`, backupName: name }),
+    ]);
+    await recordDataRestored(install.config.dbPath);
+    expect((await listRollbackBackupPairs(install.config)).backups).toEqual([]);
+    await expect(verifyRollbackBackupPair(install.config, targetBuild, name)).rejects.toThrow("No verified backup");
+    await expect(verifyRollbackBackupPair(install.config, targetBuild, name, "f".repeat(64))).rejects.toThrow(
+      "No verified backup",
+    );
+    await expect(verifyRollbackBackupPair(install.config, targetBuild, name, verified.manifestSha256)).resolves.toEqual(
+      verified,
+    );
+
+    await fs.appendFile(path.join(verified.filePath, "manifest.json"), "\n");
+    await expect(verifyRollbackBackupPair(install.config, targetBuild, name, verified.manifestSha256)).rejects.toThrow(
+      "recorded rollback backup manifest changed",
+    );
+  });
+
   it("backs up the database before the first start of a new packaged build", async () => {
     const install = await createInstall();
 
@@ -582,15 +618,27 @@ describe("backupBeforeUpgrade", () => {
       await fs.readFile(path.join(install.rootDir, "data", "pre-upgrade-backups.json"), "utf8"),
     ) as { backups: unknown[] };
     expect(record.backups).toEqual([
-      { build: `1.0.1-${SHA}`, name: expect.any(String), createdAt: at(3).toISOString() },
+      {
+        build: `1.0.1-${SHA}`,
+        name: expect.any(String),
+        createdAt: at(3).toISOString(),
+        manifestSha256: expect.any(String),
+      },
       {
         build: `1.0.1-${SHA}`,
         name: expect.any(String),
         createdAt: at(5).toISOString(),
         dataGeneration: expect.any(String),
+        manifestSha256: expect.any(String),
         superseded: true,
       },
-      { build: `1.0.0-${SHA}`, name: expect.any(String), createdAt: at(0).toISOString(), superseded: true },
+      {
+        build: `1.0.0-${SHA}`,
+        name: expect.any(String),
+        createdAt: at(0).toISOString(),
+        superseded: true,
+        manifestSha256: expect.any(String),
+      },
     ]);
   });
 

@@ -872,6 +872,7 @@ public sealed partial class MainWindow : Window
         if (_updates is not null)
         {
             await RefreshRollbackOptionsAsync(_updateCts?.Token ?? CancellationToken.None);
+            if (!_runtimeLifecycle.IsCurrent(observation)) return;
             RollbackRecoveryButton.Visibility = _rollbackCanResume || _rollbackOptions?.Any(entry => entry.State == "ready") == true
                 ? Visibility.Visible : Visibility.Collapsed;
         }

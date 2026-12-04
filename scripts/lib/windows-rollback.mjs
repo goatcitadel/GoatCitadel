@@ -9,6 +9,7 @@ const VERSION = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/iu;
 const BACKUP = /^pre-upgrade-[a-z0-9._-]{1,180}$/u;
 const MAX_SETUP_BYTES = 2 * 1024 ** 3;
 const SIDECARS = ["release-certificate.json", "release-certificate.sigstore.json"];
+const ROLLBACK_PROTOCOL = 2;
 
 function locations(root) {
   const updates = path.join(root, "runtime", "updates");
@@ -128,7 +129,7 @@ export async function listWindowsRollback(root, active, pairs) {
     const { version, sourceCommit, build, target, installedAt, installerSha256, installerSizeBytes } = evidence;
     if (
       evidence.schemaVersion !== 1 ||
-      evidence.rollbackProtocol !== 1 ||
+      ![1, ROLLBACK_PROTOCOL].includes(evidence.rollbackProtocol) ||
       !VERSION.test(version) ||
       !COMMIT.test(sourceCommit) ||
       build !== dir.name ||
@@ -139,11 +140,18 @@ export async function listWindowsRollback(root, active, pairs) {
       !Number.isSafeInteger(installerSizeBytes) ||
       installerSizeBytes <= 0 ||
       installerSizeBytes > MAX_SETUP_BYTES ||
-      compareRollbackVersions(version, active.version) >= 0
+      compareRollbackVersions(version, active.version) > 0
     )
       continue;
     const option = { targetBuild: build, version, installedAt };
-    const pair = pairs.backups.find((entry) => entry.targetBuild === build && BACKUP.test(entry.backupName));
+    const sameVersion = compareRollbackVersions(version, active.version) === 0;
+    const pair = pairs.backups.find(
+      (entry) =>
+        entry.targetBuild === build &&
+        BACKUP.test(entry.backupName) &&
+        (!sameVersion || entry.successorBuild === active.build),
+    );
+    if (sameVersion && (!pair || evidence.rollbackProtocol !== ROLLBACK_PROTOCOL)) continue;
     if (pairs.databaseDriver !== "sqlite" || !pair) {
       options.push({
         ...option,
@@ -156,6 +164,11 @@ export async function listWindowsRollback(root, active, pairs) {
       continue;
     }
     const request = { targetBuild: build, installerSha256, backupName: pair.backupName };
+    const installer = await lstat(path.join(folder, "installer.exe")).catch(() => null);
+    if (!installer?.isFile() || installer.size === 0 || installer.size > MAX_SETUP_BYTES) {
+      options.push({ ...option, state: "blocked", reason: "The retained installer is unavailable." });
+      continue;
+    }
     const suffix = createHash("sha256")
       .update(active.build + bindingKey(request))
       .digest("hex")
@@ -220,7 +233,7 @@ async function validateRetainedSetup(root, request) {
   const evidence = await readRecord(path.join(folder, "evidence.json"));
   const installer = path.join(folder, "installer.exe");
   if (
-    evidence.rollbackProtocol !== 1 ||
+    ![1, ROLLBACK_PROTOCOL].includes(evidence.rollbackProtocol) ||
     evidence.build !== request.targetBuild ||
     evidence.installerSha256 !== request.installerSha256 ||
     (await digest(installer, MAX_SETUP_BYTES)) !== request.installerSha256
@@ -268,7 +281,7 @@ export async function validateWindowsSetup(root, stagedApp, sourceInstaller, rol
     current.build !== pending.sourceBuild ||
     staged.build !== pending.request.targetBuild ||
     staged.target !== current.target ||
-    compareRollbackVersions(staged.version, current.version) >= 0
+    compareRollbackVersions(staged.version, current.version) > 0
   ) {
     throw new Error("Setup does not match a pending reviewed rollback.");
   }

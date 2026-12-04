@@ -57,7 +57,7 @@ export function DesktopRollbackSettings({
                 </p>
                 {option.state === "ready" ? (
                   <p className="text-xs text-fg-secondary">
-                    Installer and backup verified · <TimeText value={option.restorePointAt} />
+                    Installer and backup available · <TimeText value={option.restorePointAt} />
                   </p>
                 ) : (
                   <p className="text-xs text-fg-secondary">{option.reason}</p>

@@ -14,7 +14,7 @@ import {
   compareRollbackVersions,
 } from "./windows-rollback.mjs";
 
-async function fixture(t) {
+async function fixture(t, { version = "0.9.11", rollbackProtocol = 1 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "gc-rollback-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const currentApp = path.join(root, "app");
@@ -29,7 +29,7 @@ async function fixture(t) {
     return readRollbackBuild(dir);
   };
   const active = await writeBuild(currentApp, "1.0.0", "c".repeat(40));
-  const target = await writeBuild(staged, "0.9.11", "a".repeat(40));
+  const target = await writeBuild(staged, version, "a".repeat(40));
   const folder = path.join(root, "runtime", "updates", "installed", target.build);
   await mkdir(folder, { recursive: true });
   const installer = path.join(folder, "installer.exe");
@@ -41,14 +41,14 @@ async function fixture(t) {
   const request = { targetBuild: target.build, installerSha256, backupName };
   const pairs = {
     databaseDriver: "sqlite",
-    backups: [{ targetBuild: target.build, backupName, restorePointAt: installedAt }],
+    backups: [{ targetBuild: target.build, successorBuild: active.build, backupName, restorePointAt: installedAt }],
   };
   await writeFile(
     path.join(folder, "evidence.json"),
     JSON.stringify({
       ...target,
       schemaVersion: 1,
-      rollbackProtocol: 1,
+      rollbackProtocol,
       installedAt,
       installerSha256,
       installerSizeBytes: bytes.length,
@@ -74,6 +74,25 @@ test("refuses when no backup matches the target build", async (t) => {
     /No verified backup/,
   );
   assert.equal(await readRollbackJournal(f.root), null);
+});
+
+test("reports a missing retained installer as unavailable", async (t) => {
+  const f = await fixture(t);
+  await rm(f.installer);
+  const [option] = await listWindowsRollback(f.root, f.active, f.pairs);
+  assert.equal(option.state, "blocked");
+  assert.match(option.reason, /installer is unavailable/);
+});
+
+test("allows a same-version rollback only for a recorded predecessor with compatible Setup", async (t) => {
+  const legacy = await fixture(t, { version: "1.0.0" });
+  assert.deepEqual(await listWindowsRollback(legacy.root, legacy.active, legacy.pairs), []);
+  const f = await fixture(t, { version: "1.0.0", rollbackProtocol: 2 });
+  const unrelated = { ...f.pairs.backups[0], successorBuild: f.target.build };
+  assert.deepEqual(await listWindowsRollback(f.root, f.active, { ...f.pairs, backups: [unrelated] }), []);
+  assert.equal((await listWindowsRollback(f.root, f.active, f.pairs))[0].state, "ready");
+  await prepareWindowsRollback(f.root, f.active, f.pairs, f.request, verify);
+  assert.deepEqual((await validateWindowsSetup(f.root, f.staged, f.installer, true)).request, f.request);
 });
 
 test("refuses a PostgreSQL rollback before arming the journal", async (t) => {
