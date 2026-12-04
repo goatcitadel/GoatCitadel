@@ -108,6 +108,7 @@ export * from "./remote-worker-settlement.js";
 export type * from "./onboarding.js";
 export * from "./workflow-skill-capture.js";
 export * from "./memory.js";
+export * from "./memory-embeddings.js";
 export type * from "./llama-cpp.js";
 export type * from "./npu.js";
 export type * from "./ui-change-risk.js";

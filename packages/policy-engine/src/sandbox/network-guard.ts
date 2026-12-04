@@ -785,6 +785,33 @@ export function createIsolatedGuardedDispatcher(
   return createGuardedDispatcher(url, allowlist, dnsLookup);
 }
 
+/**
+ * One request through the shared guarded dispatcher, exactly as `init` asks
+ * (redirect mode, signal, body). The guarded DNS lookup refuses at connect time
+ * a host that resolves to a private, metadata or reserved address unless the
+ * allowlist names it exactly. The caller checks the allowlist and bounds the body.
+ */
+export function fetchThroughGuardedDns(
+  url: string,
+  allowlist: readonly string[],
+  init: RequestInit,
+  dnsLookup?: DnsLookupFunction,
+): Promise<Response> {
+  const dispatcher = getGuardedDispatcher(url, [...allowlist], dnsLookup);
+  const fetchImpl = (globalThis.fetch === DEFAULT_GLOBAL_FETCH
+    ? undiciFetch
+    : globalThis.fetch) as unknown as FetchWithDispatcher;
+  return fetchImpl(url, { ...init, dispatcher });
+}
+
+/** Whether an error came from the guarded lookup refusing a resolved address. */
+export function isGuardedAddressRefusal(error: unknown): boolean {
+  const cause = (error as { cause?: unknown } | undefined)?.cause;
+  return [error, cause].some(
+    (candidate) => candidate instanceof Error && candidate.message.includes("resolved address is blocked"),
+  );
+}
+
 export function createGuardedDnsLookup(
   hostOrUrl: string,
   allowlist: string[],

@@ -10,8 +10,14 @@ import {
   type MemoryItemRecord,
   type TranscriptEvent,
 } from "@goatcitadel/contracts";
-import { EmbeddingUsageSettlementError, generateEmbedding } from "@goatcitadel/policy-engine";
+import {
+  EmbeddingUsageSettlementError,
+  generateEmbedding,
+  setEmbeddingRemoteWorkspaceGuard,
+  setEmbeddingRuntimeSource,
+} from "@goatcitadel/policy-engine";
 import { MemoryContextService } from "./memory-context-service.js";
+import { applyMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
 import { MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON } from "./memory-distiller-route.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 
@@ -697,6 +703,35 @@ describe("MemoryContextService", () => {
         reason: "qmd_disabled_or_prompt_too_short",
       }),
     );
+  });
+
+  it("trivial prompts skip recall", async () => {
+    const storage = createStorage();
+    const config = createConfig(await createWorkspaceRoot());
+    // No length gate, so only the trivial-prompt check can short-circuit.
+    config.assistant.memory.qmd.minPromptChars = 0;
+    const service = new MemoryContextService(storage as never, createLlmService() as never, config as never, vi.fn());
+
+    for (const prompt of ["thanks!", "Thank you!!!", "/help"]) {
+      const pack = await service.compose({ scope: "chat", prompt, sessionId: "session-1", maxContextTokens: 80 });
+      expect(pack.quality.reason).toBe("qmd_disabled_or_prompt_too_short");
+    }
+  });
+
+  it("short non-trivial question reaches recall", async () => {
+    const storage = createStorage();
+    const config = createConfig(await createWorkspaceRoot());
+    // The shipped default after D-2.
+    config.assistant.memory.qmd.minPromptChars = 12;
+    const service = new MemoryContextService(storage as never, createLlmService() as never, config as never, vi.fn());
+
+    const pack = await service.compose({
+      scope: "chat",
+      prompt: "what's my dog called",
+      sessionId: "session-1",
+      maxContextTokens: 80,
+    });
+    expect(pack.quality.reason).not.toBe("qmd_disabled_or_prompt_too_short");
   });
 
   it("does not start a Claude Code CLI process to distill memory before the first token (#493)", async () => {
@@ -1493,6 +1528,7 @@ describe("MemoryContextService", () => {
     embeddingMock.provider = "remote";
     const rootDir = await createWorkspaceRoot();
     const storage = createStorage({
+      sessionWorkspaces: { "session-1": "workspace-a" },
       memoryItems: [
         {
           itemId: "mem-browser",
@@ -1840,6 +1876,127 @@ describe("MemoryContextService", () => {
     ).rejects.toMatchObject<Partial<EmbeddingUsageSettlementError>>({
       name: "EmbeddingUsageSettlementError",
       cause: persistenceError,
+    });
+  });
+
+  it("does not reuse a cached query embedding after the settings source moves to another endpoint", async () => {
+    embeddingMock.provider = "llamacpp";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ embedding: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    const service = new MemoryContextService(
+      createStorage() as never,
+      createLlmService() as never,
+      createConfig(await createWorkspaceRoot()) as never,
+      vi.fn(),
+    );
+    const input = {
+      scope: "chat" as const,
+      sessionId: "session-1",
+      prompt: "Recall Alpha gateway diagnostics and current release evidence.",
+    };
+    const source = { provider: "llamacpp" as const, modelId: "llamacpp-embedding", dimensions: 8 };
+    try {
+      setEmbeddingRuntimeSource({ ...source, url: "http://127.0.0.1:8090/embedding" });
+      await service.compose(input);
+      await service.compose(input);
+      expect(generateEmbedding).toHaveBeenCalledTimes(1);
+      setEmbeddingRuntimeSource({ ...source, url: "http://127.0.0.1:8091/embedding" });
+      await service.compose(input);
+      expect(generateEmbedding).toHaveBeenCalledTimes(2);
+    } finally {
+      setEmbeddingRuntimeSource(undefined);
+    }
+  });
+
+  describe("remote query embeddings bind the session's workspace for the route_local ward", () => {
+    const remoteConfig = { assistant: { memory: {} } };
+    const wardStorage = {
+      workspaces: {
+        find: (workspaceId: string) =>
+          ({ private: { citadelId: "citadel-private" }, public: { citadelId: "citadel-public" } })[workspaceId],
+      },
+      citadels: {
+        listWards: async (citadelId: string) =>
+          citadelId === "citadel-private"
+            ? ([{ name: "ward", effect: "route_local", actionPattern: "model.chat.*" }] as never)
+            : [],
+      },
+    };
+
+    async function composeRemote(
+      sessionWorkspaces: Record<string, string | undefined>,
+      request: { sessionId: string; workspaceId?: string },
+    ) {
+      embeddingMock.provider = "remote";
+      vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "remote");
+      vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+      vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "https://api.example.com/v1/embeddings");
+      const fetchSpy = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8] }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetchSpy);
+      applyMemoryEmbeddingsRuntime({ config: remoteConfig, env: process.env }, () => wardStorage);
+      const storage = {
+        ...createStorage(),
+        chatSessionMeta: {
+          get: async (sessionId: string) => {
+            const workspaceId = sessionWorkspaces[sessionId];
+            return workspaceId ? { sessionId, workspaceId } : undefined;
+          },
+        },
+      };
+      const service = new MemoryContextService(
+        storage as never,
+        createLlmService() as never,
+        createConfig(await createWorkspaceRoot()) as never,
+        vi.fn(),
+      );
+      try {
+        await service.compose({
+          scope: "chat",
+          ...request,
+          prompt: "Which deployment checklist did we agree on for the private project?",
+          forceRefresh: true,
+        });
+      } finally {
+        setEmbeddingRemoteWorkspaceGuard(undefined);
+      }
+      return fetchSpy;
+    }
+
+    it("sends a public session's query to the remote provider", async () => {
+      const fetchSpy = await composeRemote({ "session-public": "public" }, { sessionId: "session-public" });
+      expect(fetchSpy).toHaveBeenCalled();
+    });
+
+    it("keeps a route_local session's query local when compose has no workspaceId", async () => {
+      const fetchSpy = await composeRemote({ "session-private": "private" }, { sessionId: "session-private" });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps a route_local session's query local when compose names another workspace", async () => {
+      const fetchSpy = await composeRemote(
+        { "session-private": "private" },
+        { sessionId: "session-private", workspaceId: "public" },
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps the query local when the session's workspace cannot be read", async () => {
+      const fetchSpy = await composeRemote({}, { sessionId: "session-unknown", workspaceId: "public" });
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -2247,6 +2404,12 @@ describe("MemoryContextService", () => {
         fallbackRuns: 1,
         retrievalStrategies: ["hybrid_rank"],
       },
+      embeddings: {
+        configuredProvider: "off",
+        effectiveProvider: "pseudo",
+        matchMode: "word_match_only",
+        reindex: { state: "idle", current: 0, stale: 0, total: 0 },
+      },
     });
   });
 
@@ -2382,6 +2545,7 @@ function createStorage(
     delegationSteps?: Array<{ runId: string; childSessionId?: string }>;
     memoryItems?: MemoryItemRecord[];
     sessionKinds?: Record<string, "dm" | "group" | "thread">;
+    sessionWorkspaces?: Record<string, string>;
   } = {},
 ) {
   const contexts = new Map<string, MemoryContextPack & { cacheKey: string }>();
@@ -2426,6 +2590,12 @@ function createStorage(
           sessionId,
           kind: options.sessionKinds?.[sessionId] ?? "dm",
         };
+      },
+    },
+    // Every fixture session has canonical chat metadata, in the default workspace unless named.
+    chatSessionMeta: {
+      async get(sessionId: string) {
+        return { sessionId, workspaceId: options.sessionWorkspaces?.[sessionId] ?? "default" };
       },
     },
     memoryContexts: {

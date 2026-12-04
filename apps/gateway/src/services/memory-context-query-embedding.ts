@@ -8,17 +8,34 @@ import {
   currentEmbeddingProfile,
   EmbeddingUsageSettlementError,
   generateEmbedding,
+  getEmbeddingRuntimeSource,
   type AcquireLocalEmbeddingLease,
   type PrepareEmbeddingUsageDispatch,
 } from "@goatcitadel/policy-engine";
 import type { GatewayRuntimeConfig } from "../config.js";
 import type { TrustedUtilityModelUsageLineage } from "./utility-model-usage-attribution.js";
 import { throwIfMemoryContextAborted } from "./memory-context-utils.js";
+import type { MemoryEmbeddingWorkspaceBinding } from "./memory-context-access-policy.js";
 
 interface QueryEmbeddingResult {
   embedding?: number[];
   providerIsReal: boolean;
 }
+interface QueryEmbeddingObservers {
+  usageLineage?: TrustedUtilityModelUsageLineage;
+  diagnostics?: MemoryContextCompositionDiagnostics;
+}
+
+/** An established binding replaces the caller's workspaceId; the session's workspace wins. */
+function bindEmbeddingWorkspace(
+  input: MemoryContextComposeRequest,
+  binding: MemoryEmbeddingWorkspaceBinding | undefined,
+): MemoryContextComposeRequest {
+  if (!binding?.established) return input;
+  const { workspaceId: _supplied, ...rest } = input;
+  return binding.workspaceId ? { ...rest, workspaceId: binding.workspaceId } : rest;
+}
+
 interface PendingQueryEmbedding {
   controller: AbortController;
   promise: Promise<QueryEmbeddingResult>;
@@ -48,6 +65,7 @@ export class MemoryContextQueryEmbedding {
     accessFingerprint: string,
     usageLineage?: TrustedUtilityModelUsageLineage,
     diagnostics?: MemoryContextCompositionDiagnostics,
+    workspaceBinding?: MemoryEmbeddingWorkspaceBinding,
   ): Promise<{ embedding?: number[]; providerIsReal: boolean }> {
     if (input.queryEmbedding && input.queryEmbedding.length > 0) {
       if (diagnostics) diagnostics.embeddingCacheStatus = "supplied";
@@ -59,16 +77,36 @@ export class MemoryContextQueryEmbedding {
     if (!prompt) {
       return { providerIsReal: false };
     }
+    const profile = currentEmbeddingProfile();
+    // The route_local ward is checked against the bound workspace. Without a
+    // binding, remote embeddings keep the query on this computer (word match).
+    if (workspaceBinding && !workspaceBinding.established && profile.provider === "remote") {
+      return { providerIsReal: false };
+    }
+    return this.resolveBound(bindEmbeddingWorkspace(input, workspaceBinding), prompt, profile, accessFingerprint, {
+      usageLineage,
+      diagnostics,
+    });
+  }
+
+  private async resolveBound(
+    input: MemoryContextComposeRequest,
+    prompt: string,
+    profile: ReturnType<typeof currentEmbeddingProfile>,
+    accessFingerprint: string,
+    { usageLineage, diagnostics }: QueryEmbeddingObservers,
+  ): Promise<QueryEmbeddingResult> {
     // Cache only the query computation. Sources and canonical access are still
     // read on every composition so edits, deletions and access changes take effect.
     // Hash exact prompt bytes: embedding providers need not be case-insensitive.
-    const profile = currentEmbeddingProfile();
     const cacheKey = createHash("sha256")
       .update(
         JSON.stringify({
           prompt,
           profile,
           endpoint: process.env.GOATCITADEL_EMBEDDINGS_URL,
+          // The installed settings source can change endpoint without changing the profile.
+          settingsEndpoint: getEmbeddingRuntimeSource()?.url,
           scope: input.scope,
           citadelId: input.citadelId,
           workspaceId: input.workspaceId,

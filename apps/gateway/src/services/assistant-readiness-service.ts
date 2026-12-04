@@ -8,6 +8,7 @@ import {
   type AssistantReadinessResponse,
   type BackgroundLearningDestination,
   type BackgroundLearningReadiness,
+  type MemoryMatchMode,
 } from "@goatcitadel/contracts";
 import { prepareAssistantSetupReview, type AssistantSetupReviewDeps } from "./assistant-setup-review-service.js";
 export interface AssistantReadinessDeps {
@@ -22,6 +23,8 @@ export interface AssistantReadinessDeps {
         configRevision: number;
         memoryEnabled: boolean;
         flags: Record<string, boolean | undefined>;
+        /** "word_match_only" whenever no real embedding provider is active. */
+        memoryMatchMode?: MemoryMatchMode;
       }
     | undefined
   >;
@@ -170,12 +173,14 @@ export class AssistantReadinessService {
         item.reasons = ["autonomy_disabled"];
         item.nextAction = { kind: "open_owner", href: "/settings/advanced", label: "Review installation autonomy" };
       }
-    const indexedRecall: BackgroundLearningDestination =
+    const matchMode = state.memoryMatchMode;
+    const indexedRecallState: BackgroundLearningDestination =
       memory.state !== "ready"
         ? { state: memory.state, reasonCode: memory.reasons[0] }
         : state.flags.memoryCorpusRecallV1Enabled
           ? { state: "ready" }
           : { state: "disabled", reasonCode: "indexed_recall_disabled" };
+    const indexedRecall = matchMode ? { ...indexedRecallState, matchMode } : indexedRecallState;
     return {
       version: 1,
       ...scope,

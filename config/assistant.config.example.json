@@ -44,7 +44,7 @@
       "enabled": true,
       "applyToChat": true,
       "applyToOrchestration": true,
-      "minPromptChars": 48,
+      "minPromptChars": 12,
       "maxContextTokens": 1400,
       "headroomTokens": 600,
       "maxTranscriptEvents": 80,

@@ -13,12 +13,17 @@ import {
   LlmProviderCapabilitiesSchema,
   LlmProviderGoogleCloudConfigSchema,
   LlmProviderRequestConfigSchema,
+  MemoryEmbeddingsConfigSchema,
   SemanticValidationError,
   ServiceUnavailableError,
   WEB_SEARCH_NATIVE_ENGINES,
 } from "@goatcitadel/contracts";
 import { sendRouteError } from "./_error-handler.js";
-import { settingsChangePlanRequest, type SettingsChangePlanInput } from "./dashboard-settings-change-plan.js";
+import {
+  assertGovernedOnlySettingsReachPlan,
+  settingsChangePlanRequest,
+  type SettingsChangePlanInput,
+} from "./dashboard-settings-change-plan.js";
 import {
   TOOL_GROUP_REFUSAL,
   globalToolAccessChangeSchema,
@@ -177,6 +182,7 @@ export const updateSettingsSchema = z.object({
       qmdCacheTtlSeconds: z.number().int().positive().optional(),
       qmdDistillerProviderId: z.string().optional(),
       qmdDistillerModel: z.string().optional(),
+      embeddings: MemoryEmbeddingsConfigSchema.optional(), // the plan guard and settings owner check remote rules
     })
     .optional(),
   web: z
@@ -814,14 +820,7 @@ export const dashboardRoutes: FastifyPluginAsync = async (fastify) => {
       const governedRequest = settingsChangePlanRequest(parsed.data as SettingsChangePlanInput);
       const evolution = fastify.services.evolution;
       const evolutionEnabled = Boolean(evolution && (await evolution.isEnabled()));
-      if (parsed.data.automaticBackgroundUsdCap !== undefined && (!governedRequest || !evolutionEnabled)) {
-        throw new SemanticValidationError(
-          "Change the automatic background budget through an enabled Settings Change Plan.",
-        );
-      }
-      if (parsed.data.featureReview && (!governedRequest || !evolutionEnabled)) {
-        throw new SemanticValidationError("Review feature preferences through an enabled Settings Change Plan.");
-      }
+      assertGovernedOnlySettingsReachPlan(parsed.data as SettingsChangePlanInput, governedRequest, evolutionEnabled);
       if (governedRequest && evolution && evolutionEnabled) {
         const actor = {
           workspaceId: "default",

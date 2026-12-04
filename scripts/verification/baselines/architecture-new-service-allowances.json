@@ -3237,6 +3237,14 @@
       "evidence": "The architecture collector measures 68 dependency accesses and zero host callbacks; GatewayService drops from 13126 to 12821 lines (limit 13132). Gateway typecheck is green, and the Change Plan route, operator-approval-skip, connector-install, llama.cpp setup and durable execution tests pass unchanged.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 68
+    },
+    {
+      "path": "apps/gateway/src/services/memory-embeddings-runtime.ts",
+      "planStep": "C0",
+      "reason": "Resolves the operator memory-search embeddings setting into the single policy-engine embedding source and an honest status (Word match only whenever no real provider is active), with GOATCITADEL_EMBEDDINGS_* environment variables still winning. Pure functions; GatewayService calls apply once at boot, and an approved memory_embeddings_configuration Change Plan re-installs the source. It also owns the remote opt-in and outbound allowlist checks, the plan copy, and the route_local ward guard, which reads wards only through resolveWardEffectForExternalAction.",
+      "evidence": "memory-embeddings-runtime.test.ts covers off, local, external local, managed server states, remote opt-in, the outbound allowlist, the route_local ward guard, re-install after apply, key env names and environment precedence. The architecture collector measures zero accesses and zero host callbacks.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

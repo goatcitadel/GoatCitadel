@@ -82,18 +82,19 @@ export async function ingestDocumentViaBackend(input: {
   const cacheTtlSeconds =
     positiveInt(args.cacheTtlSeconds) ?? (sourceType === "url" ? DEFAULT_URL_CACHE_TTL_SECONDS : 0);
   const now = new Date();
-  const cachedDocument = cacheTtlSeconds > 0 && args.forceRefresh !== true
-    ? await readCachedDocument({
-        storage: input.storage,
-        namespace,
-        sourceType,
-        source,
-        backend: backendName,
-        networkAllowlist: input.networkAllowlist ?? [],
-        sourceAllowlist: input.sourceAllowlist ?? [],
-        now,
-      })
-    : undefined;
+  const cachedDocument =
+    cacheTtlSeconds > 0 && args.forceRefresh !== true
+      ? await readCachedDocument({
+          storage: input.storage,
+          namespace,
+          sourceType,
+          source,
+          backend: backendName,
+          networkAllowlist: input.networkAllowlist ?? [],
+          sourceAllowlist: input.sourceAllowlist ?? [],
+          now,
+        })
+      : undefined;
   if (cachedDocument) {
     return {
       backend: buildBackendDescriptor(backendName, cacheTtlSeconds),
@@ -185,9 +186,10 @@ export async function ingestDocumentViaBackend(input: {
       ...(embeddingSignal ? { signal: embeddingSignal } : {}),
       modelUsageAttribution: {
         ...input.embeddingRuntime?.modelUsageAttribution,
+        // The route_local ward guard keys on this; never leave it to the default Citadel.
+        workspaceId: input.embeddingRuntime?.modelUsageAttribution?.workspaceId ?? input.request.workspaceId,
         operationId: input.embeddingRuntime?.modelUsageAttribution?.operationId ?? ingestOperationId,
-        dispatchGeneration:
-          input.embeddingRuntime?.modelUsageAttribution?.dispatchGeneration ?? ingestOperationId,
+        dispatchGeneration: input.embeddingRuntime?.modelUsageAttribution?.dispatchGeneration ?? ingestOperationId,
         attemptIndex: (input.embeddingRuntime?.modelUsageAttribution?.attemptIndex ?? 0) + chunkIndex,
         workerId: input.embeddingRuntime?.modelUsageAttribution?.workerId ?? `chunk:${chunkIndex}`,
       },
@@ -203,9 +205,10 @@ export async function ingestDocumentViaBackend(input: {
     };
   });
   embeddingSignal?.throwIfAborted();
-  const storedMetadata = cacheTtlSeconds > 0
-    ? { ...metadata, ingestion: { ...metadata.ingestion, normalizedText: fetched.normalizedText } }
-    : metadata;
+  const storedMetadata =
+    cacheTtlSeconds > 0
+      ? { ...metadata, ingestion: { ...metadata.ingestion, normalizedText: fetched.normalizedText } }
+      : metadata;
   const { chunks: savedChunks } = await input.storage.knowledge.createDocumentWithChunks(
     { namespace, sourceType, sourceRef: source, title, metadata: storedMetadata },
     embeddedChunks,

@@ -1,0 +1,484 @@
+import {
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
+  IDLE_MEMORY_EMBEDDINGS_REINDEX,
+  MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY,
+  MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
+  SemanticValidationError,
+  ValidationError,
+  isLoopbackEmbeddingsUrl,
+  isMemoryEmbeddingsConfig,
+  memoryEmbeddingsAllowlistRequired,
+  type MemoryEmbeddingsConfig,
+  type MemoryEmbeddingsFallbackReason,
+  type MemoryEmbeddingsServerStatus,
+  type MemoryEmbeddingsStatus,
+  type MemoryMatchMode,
+} from "@goatcitadel/contracts";
+import {
+  assertNotPrivateOrReservedHost,
+  isHostAllowed,
+  normalizeEmbeddingProviderId,
+  parseEmbeddingDimensionsEnv,
+  setEmbeddingRemoteWorkspaceGuard,
+  setEmbeddingRuntimeSource,
+  type EmbeddingRuntimeSource,
+} from "@goatcitadel/policy-engine";
+import { resolveWardEffectForExternalAction, type CitadelWardGateStorage } from "./citadel-ward-gate.js";
+
+/**
+ * Turns the operator's `assistant.memory.embeddings` setting into the single
+ * embedding source `@goatcitadel/policy-engine` reads, plus an honest status.
+ * `GOATCITADEL_EMBEDDINGS_*` environment variables still win; env-var remote
+ * embeddings stay exempt from the remote opt-in (owner decision D-3).
+ */
+
+export interface MemoryEmbeddingsRuntimeConfig {
+  assistant: { memory: { embeddings?: MemoryEmbeddingsConfig } };
+  /** Settings-sourced remote embeddings need their host here. Absent means an empty allowlist. */
+  toolPolicy?: { sandbox: { networkAllowlist: readonly string[] } };
+}
+
+export interface MemoryEmbeddingsLocalServer {
+  baseUrl: string;
+  state: MemoryEmbeddingsServerStatus;
+}
+
+export interface MemoryEmbeddingsRuntimeInput {
+  config: MemoryEmbeddingsRuntimeConfig;
+  env: NodeJS.ProcessEnv;
+  /** The managed embedding server (Task 4). Absent until it exists. */
+  localServer?: MemoryEmbeddingsLocalServer;
+}
+
+/**
+ * Workspace → Citadel → Ward lookup for the `route_local` privacy guard. A
+ * getter lets boot install the source before storage exists.
+ */
+export type MemoryEmbeddingsWardStorage = () => CitadelWardGateStorage | undefined;
+
+export interface WorkspaceEmbeddingMode {
+  matchMode: MemoryMatchMode;
+  reason?: MemoryEmbeddingsFallbackReason;
+}
+
+export type MemoryEmbeddingsRuntimeStatus = Omit<MemoryEmbeddingsStatus, "reindex">;
+
+export interface MemoryEmbeddingsRuntimeResolution {
+  source?: EmbeddingRuntimeSource;
+  status: MemoryEmbeddingsRuntimeStatus;
+}
+
+const EMBEDDING_ENV_KEYS = [
+  "GOATCITADEL_EMBEDDINGS_PROVIDER",
+  "GOATCITADEL_EMBEDDINGS_URL",
+  "GOATCITADEL_EMBEDDINGS_MODEL",
+  "GOATCITADEL_EMBEDDINGS_DIMENSIONS",
+] as const;
+
+const REMOTE_DEFAULT_MODEL_ID = "text-embedding-3-small";
+const LLAMACPP_DEFAULT_MODEL_ID = "llamacpp-embedding";
+
+/** Known local models; Task 4's pinned catalog replaces this. */
+const KNOWN_LOCAL_MODELS: ReadonlyMap<string, { dimensions: number; queryPrefix?: string; documentPrefix?: string }> =
+  new Map([
+    [
+      DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
+      { dimensions: 768, queryPrefix: "search_query: ", documentPrefix: "search_document: " },
+    ],
+  ]);
+
+const USABLE_SERVER_STATES = new Set<MemoryEmbeddingsServerStatus["state"]>(["running", "stopped", "starting"]);
+
+export function resolveMemoryEmbeddingsRuntime(input: MemoryEmbeddingsRuntimeInput): MemoryEmbeddingsRuntimeResolution {
+  const config = input.config.assistant.memory.embeddings ?? { provider: "off" };
+  if (hasEmbeddingEnvironment(input.env)) {
+    return { status: resolveEnvironmentStatus(config, input.env) };
+  }
+  switch (config.provider) {
+    case "local":
+      return resolveLocal(config, input.localServer);
+    case "remote":
+      return resolveRemote(config, input.env, input.config.toolPolicy?.sandbox.networkAllowlist ?? []);
+    case "off":
+      return { status: wordMatchOnly(config, "default", "off") };
+    default:
+      return { status: wordMatchOnly(config, "settings", "unsupported_provider") };
+  }
+}
+
+/** The boot environment and ward storage, reused when an approved settings change re-installs the source. */
+let appliedContext:
+  | { readonly input: Omit<MemoryEmbeddingsRuntimeInput, "config">; readonly wardStorage?: MemoryEmbeddingsWardStorage }
+  | undefined;
+
+/** Resolves the setting and installs it as the process-wide embedding source. */
+export function applyMemoryEmbeddingsRuntime(
+  input: MemoryEmbeddingsRuntimeInput,
+  wardStorage?: MemoryEmbeddingsWardStorage,
+): MemoryEmbeddingsRuntimeStatus {
+  const { config: _config, ...context } = input;
+  appliedContext = { input: context, ...(wardStorage ? { wardStorage } : {}) };
+  const { source, status } = resolveMemoryEmbeddingsRuntime(input);
+  setEmbeddingRuntimeSource(source);
+  // Every remote embedding, settings or environment, consults the ward guard.
+  setEmbeddingRemoteWorkspaceGuard(
+    wardStorage ? (workspaceId) => workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage) : undefined,
+  );
+  return status;
+}
+
+/** Re-installs the source for a new config (an approved Settings change), keeping the boot environment and wards. */
+export function reapplyMemoryEmbeddingsRuntime(config: MemoryEmbeddingsRuntimeConfig): MemoryEmbeddingsRuntimeStatus {
+  const context = appliedContext ?? { input: { env: process.env } };
+  return applyMemoryEmbeddingsRuntime({ ...context.input, config }, context.wardStorage);
+}
+
+/**
+ * Throws the operator-facing refusal for a local setting that names another
+ * machine, or a remote setting that lacks the opt-in or an outbound allowlist
+ * entry. Env-var remote never reaches this (D-3).
+ */
+export function assertMemoryEmbeddingsSettingAllowed(
+  config: Pick<MemoryEmbeddingsConfig, "provider" | "url" | "remoteOptIn">,
+  networkAllowlist: readonly string[],
+): void {
+  if (config.provider === "local") {
+    if (typeof config.url === "string" && !isLoopbackEmbeddingsUrl(config.url)) {
+      throw new SemanticValidationError(MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY);
+    }
+    return;
+  }
+  if (config.provider !== "remote") return;
+  if (config.remoteOptIn !== true) throw new SemanticValidationError(MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED);
+  if (!config.url || !isRemoteEmbeddingsUrlAllowlisted(config.url, networkAllowlist)) {
+    throw new SemanticValidationError(memoryEmbeddingsAllowlistRequired(remoteHostLabel(config.url)));
+  }
+}
+
+/** Mirrors the policy engine: the host must be allowlisted and public, or an exact allowlisted LAN host. */
+export function isRemoteEmbeddingsUrlAllowlisted(url: string, networkAllowlist: readonly string[]): boolean {
+  if (!isHostAllowed(url, [...networkAllowlist])) return false;
+  try {
+    assertNotPrivateOrReservedHost(url, networkAllowlist);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a workspace's memory search uses meaning or word match. A workspace
+ * whose Citadel has a `route_local` (or `deny`) ward on model actions never
+ * sends memory text to a remote embeddings provider: its queries and writes
+ * use word match, and the reason is `route_local_ward`.
+ */
+export async function resolveWorkspaceEmbeddingMode(
+  workspaceId: string | undefined,
+  input: MemoryEmbeddingsRuntimeInput,
+  wardStorage?: MemoryEmbeddingsWardStorage,
+): Promise<WorkspaceEmbeddingMode> {
+  const { status } = resolveMemoryEmbeddingsRuntime(input);
+  if (status.matchMode === "word_match_only") {
+    return { matchMode: "word_match_only", ...(status.reason ? { reason: status.reason } : {}) };
+  }
+  // Settings or environment: the ward applies to every remote provider.
+  if (status.effectiveProvider !== "remote") return { matchMode: "meaning" };
+  return (await workspaceAllowsRemoteEmbeddings(workspaceId, wardStorage))
+    ? { matchMode: "meaning" }
+    : { matchMode: "word_match_only", reason: "route_local_ward" };
+}
+
+/** Status for `retrievalStatus` until the re-index job (Task 5) reports progress. */
+export function readMemoryEmbeddingsStatus(input: MemoryEmbeddingsRuntimeInput): MemoryEmbeddingsStatus {
+  return { ...resolveMemoryEmbeddingsRuntime(input).status, reindex: { ...IDLE_MEMORY_EMBEDDINGS_REINDEX } };
+}
+
+function resolveLocal(
+  config: MemoryEmbeddingsConfig,
+  localServer: MemoryEmbeddingsLocalServer | undefined,
+): MemoryEmbeddingsRuntimeResolution {
+  const server = localServer ? { server: { ...localServer.state } } : {};
+  const url = config.url ?? managedServerUrl(localServer);
+  // A hand-edited config can name any host; local embeddings stay on this computer.
+  if (url && !isLoopbackEmbeddingsUrl(url)) {
+    return { status: { ...wordMatchOnly(config, "settings", "local_url_not_loopback"), ...server } };
+  }
+  if (!url) {
+    const reason: MemoryEmbeddingsFallbackReason =
+      localServer?.state.state === "failed" ? "server_unavailable" : "model_missing";
+    return { status: { ...wordMatchOnly(config, "settings", reason), ...server } };
+  }
+  const modelId = config.model ?? (config.url ? LLAMACPP_DEFAULT_MODEL_ID : DEFAULT_MEMORY_EMBEDDING_MODEL_ID);
+  const known = KNOWN_LOCAL_MODELS.get(modelId);
+  const dimensions = config.dimensions ?? known?.dimensions;
+  if (!isPositiveInteger(dimensions)) {
+    return { status: { ...wordMatchOnly(config, "settings", "provider_error"), ...server } };
+  }
+  const source: EmbeddingRuntimeSource = {
+    provider: "llamacpp",
+    url,
+    modelId,
+    dimensions,
+    ...(known?.queryPrefix ? { queryPrefix: known.queryPrefix } : {}),
+    ...(known?.documentPrefix ? { documentPrefix: known.documentPrefix } : {}),
+  };
+  return {
+    source,
+    status: {
+      configuredProvider: "local",
+      effectiveProvider: "llamacpp",
+      matchMode: "meaning",
+      source: "settings",
+      modelId,
+      dimensions,
+      ...server,
+    },
+  };
+}
+
+function resolveRemote(
+  config: MemoryEmbeddingsConfig,
+  env: NodeJS.ProcessEnv,
+  networkAllowlist: readonly string[],
+): MemoryEmbeddingsRuntimeResolution {
+  if (config.remoteOptIn !== true) {
+    return { status: wordMatchOnly(config, "settings", "remote_not_opted_in") };
+  }
+  if (!config.url || !isPositiveInteger(config.dimensions)) {
+    return { status: wordMatchOnly(config, "settings", "provider_error") };
+  }
+  // A hand-edited config can name any host; only an allowlisted one may receive memory text.
+  if (!isRemoteEmbeddingsUrlAllowlisted(config.url, networkAllowlist)) {
+    return { status: wordMatchOnly(config, "settings", "remote_not_allowlisted") };
+  }
+  const modelId = config.model ?? REMOTE_DEFAULT_MODEL_ID;
+  const apiKey = config.apiKeyEnv ? nonEmpty(env[config.apiKeyEnv]) : undefined;
+  return {
+    source: {
+      provider: "remote",
+      url: config.url,
+      modelId,
+      dimensions: config.dimensions,
+      ...(apiKey ? { apiKey } : {}),
+      egressAllowlist: [...networkAllowlist],
+    },
+    status: {
+      configuredProvider: "remote",
+      effectiveProvider: "remote",
+      matchMode: "meaning",
+      source: "settings",
+      modelId,
+      dimensions: config.dimensions,
+    },
+  };
+}
+
+function resolveEnvironmentStatus(
+  config: MemoryEmbeddingsConfig,
+  env: NodeJS.ProcessEnv,
+): MemoryEmbeddingsRuntimeStatus {
+  const provider = normalizeEmbeddingProviderId(nonEmpty(env.GOATCITADEL_EMBEDDINGS_PROVIDER) ?? "pseudo");
+  if (provider === "pseudo") {
+    return wordMatchOnly(config, "environment");
+  }
+  if (provider === "unsupported") {
+    return wordMatchOnly(config, "environment", "unsupported_provider");
+  }
+  const url = nonEmpty(env.GOATCITADEL_EMBEDDINGS_URL);
+  // Parsed exactly as dispatch parses it, so status cannot claim meaning search that dispatch refuses.
+  const dimensions = parseEmbeddingDimensionsEnv(env.GOATCITADEL_EMBEDDINGS_DIMENSIONS);
+  if (!url || dimensions === undefined || dimensions <= 0) {
+    return wordMatchOnly(config, "environment", "provider_error");
+  }
+  return {
+    configuredProvider: config.provider,
+    effectiveProvider: provider,
+    matchMode: "meaning",
+    source: "environment",
+    modelId:
+      nonEmpty(env.GOATCITADEL_EMBEDDINGS_MODEL) ??
+      (provider === "llamacpp" ? LLAMACPP_DEFAULT_MODEL_ID : REMOTE_DEFAULT_MODEL_ID),
+    dimensions: Math.floor(dimensions),
+  };
+}
+
+function wordMatchOnly(
+  config: MemoryEmbeddingsConfig,
+  source: MemoryEmbeddingsRuntimeStatus["source"],
+  reason?: MemoryEmbeddingsFallbackReason,
+): MemoryEmbeddingsRuntimeStatus {
+  return {
+    configuredProvider: config.provider,
+    effectiveProvider: "pseudo",
+    matchMode: "word_match_only",
+    source,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+function managedServerUrl(localServer: MemoryEmbeddingsLocalServer | undefined): string | undefined {
+  if (!localServer || !USABLE_SERVER_STATES.has(localServer.state.state)) {
+    return undefined;
+  }
+  return `${localServer.baseUrl.replace(/\/+$/u, "")}/embedding`;
+}
+
+function hasEmbeddingEnvironment(env: NodeJS.ProcessEnv): boolean {
+  return EMBEDDING_ENV_KEYS.some((key) => nonEmpty(env[key]) !== undefined);
+}
+
+function isPositiveInteger(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Ward actions a remote embedding call is evaluated as. A `model.chat.*`,
+ * `model.*` or `*` ward covers it, as does one written for embeddings.
+ */
+const REMOTE_EMBEDDING_WARD_ACTIONS = ["model.embedding.remote", "model.chat.memory-embeddings"] as const;
+
+/**
+ * Same ward semantics and workspace → Citadel chain as every other ward
+ * boundary. Any effect but allow (`route_local`, `deny`, an approval it
+ * cannot ask for) keeps memory text on this computer.
+ */
+async function workspaceAllowsRemoteEmbeddings(
+  workspaceId: string | undefined,
+  wardStorage: MemoryEmbeddingsWardStorage | undefined,
+): Promise<boolean> {
+  const storage = wardStorage?.();
+  if (!storage) return true;
+  try {
+    const results = await Promise.all(
+      REMOTE_EMBEDDING_WARD_ACTIONS.map((action) =>
+        resolveWardEffectForExternalAction({ storage, workspaceId, action }),
+      ),
+    );
+    return results.every((result) => result.effect === undefined);
+  } catch {
+    // A ward that cannot be read fails closed: the text stays on this computer.
+    return false;
+  }
+}
+
+function remoteHostLabel(url: string | undefined): string {
+  try {
+    return url ? new URL(url).host : "the embeddings host";
+  } catch {
+    return "the embeddings host";
+  }
+}
+
+/**
+ * The settings owner's half of `assistant.memory.embeddings`: the checked
+ * copy it stores and the projection Settings reads. Only the NAME of the
+ * remote key's environment variable is ever stored or shown.
+ */
+export function applyMemoryEmbeddingsSetting(
+  value: unknown,
+  networkAllowlist: readonly string[],
+): MemoryEmbeddingsConfig {
+  if (isLocalEmbeddingsSettingOffMachine(value)) {
+    throw new SemanticValidationError(MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY);
+  }
+  if (!isMemoryEmbeddingsConfig(value)) {
+    throw new ValidationError({
+      message:
+        "memory.embeddings must name a provider (local, remote or off); remote needs a url, dimensions and the remote opt-in, and a key only by its environment variable name.",
+    });
+  }
+  // Remote needs the opt-in and an allowlisted host, here at apply as well as at prepare.
+  assertMemoryEmbeddingsSettingAllowed(value, networkAllowlist);
+  return projectMemoryEmbeddingsSetting(value);
+}
+
+/** Names the specific refusal before the shape check would give a generic one. */
+function isLocalEmbeddingsSettingOffMachine(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { provider, url } = value as { provider?: unknown; url?: unknown };
+  return provider === "local" && typeof url === "string" && !isLoopbackEmbeddingsUrl(url);
+}
+
+/** Copies only the known fields; absent means "off" (word match only). */
+export function projectMemoryEmbeddingsSetting(value: MemoryEmbeddingsConfig | undefined): MemoryEmbeddingsConfig {
+  if (!value) return { provider: "off" };
+  return {
+    provider: value.provider,
+    ...(value.url ? { url: value.url } : {}),
+    ...(value.model ? { model: value.model } : {}),
+    ...(typeof value.dimensions === "number" ? { dimensions: value.dimensions } : {}),
+    ...(typeof value.remoteOptIn === "boolean" ? { remoteOptIn: value.remoteOptIn } : {}),
+    ...(value.apiKeyEnv ? { apiKeyEnv: value.apiKeyEnv } : {}),
+  };
+}
+
+/**
+ * Prepare-time gate for the `memory_embeddings_configuration` Change Plan:
+ * only the operator's Settings surface may change it, and remote needs the
+ * opt-in and an allowlisted host.
+ */
+export function assertMemoryEmbeddingsPlanOrigin(
+  context: { readonly origin: { readonly surface: string } },
+  config: MemoryEmbeddingsConfig,
+  networkAllowlist: readonly string[],
+): void {
+  if (context.origin.surface !== "settings") {
+    throw new SemanticValidationError("Memory search embeddings change only from Settings.");
+  }
+  assertMemoryEmbeddingsSettingAllowed(config, networkAllowlist);
+}
+
+export function matchesMemoryEmbeddingsChange(
+  observed: MemoryEmbeddingsConfig | undefined,
+  expected: MemoryEmbeddingsConfig,
+): boolean {
+  const left = projectMemoryEmbeddingsSetting(observed);
+  const right = projectMemoryEmbeddingsSetting(expected);
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<keyof MemoryEmbeddingsConfig>;
+  return [...keys].every((key) => left[key] === right[key]);
+}
+
+const ENVIRONMENT_OVERRIDE_NOTE =
+  " GOATCITADEL_EMBEDDINGS_* environment variables override this setting while they are set.";
+
+/**
+ * Plan copy. Remote is danger: memory text leaves this computer. The key is named, never shown.
+ * The completed summary names the saved setting; the effective mode and any environment override follow separately.
+ */
+export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig, env: NodeJS.ProcessEnv = process.env) {
+  const overridden = hasEmbeddingEnvironment(env);
+  const effective = (sentence: string) => (overridden ? ENVIRONMENT_OVERRIDE_NOTE : ` ${sentence}`);
+  switch (config.provider) {
+    case "remote": {
+      const host = remoteHostLabel(config.url);
+      return {
+        title: "Use remote memory embeddings",
+        summary: `Send memory text to ${host} to search memory by meaning.`,
+        completedSummary: `Saved remote memory embeddings with ${host}.${overridden ? ENVIRONMENT_OVERRIDE_NOTE : ""}`,
+        impact: `Memory and query text leave this computer for ${host}${config.apiKeyEnv ? `, using the key in ${config.apiKeyEnv}` : ""}. Workspaces with a route_local ward keep word match only.`,
+        risk: "danger" as const,
+      };
+    }
+    case "local":
+      return {
+        title: "Use local memory embeddings",
+        summary: `Search memory by meaning with ${config.model ?? "a local embedding model"} on this computer.`,
+        completedSummary: `Saved local memory embeddings.${effective("Memory search uses word match until the local model runs, then meaning.")}`,
+        impact: "Memory text stays on this computer. Until the local model runs, memory search uses word match only.",
+        risk: "caution" as const,
+      };
+    case "off":
+      return {
+        title: "Turn off memory embeddings",
+        summary: "Search memory by word match only.",
+        completedSummary: `Saved memory embeddings off.${effective("Memory search uses word match.")}`,
+        impact: "No memory text is embedded; memory search matches words.",
+        risk: "caution" as const,
+      };
+  }
+}

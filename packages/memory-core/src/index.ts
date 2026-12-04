@@ -8,3 +8,7 @@ export * from "./context-composer.js";
 export * from "./cache.js";
 export * from "./distiller.js";
 export * from "./memory-claim-policy.js";
+export * from "./mmr.js";
+export * from "./temporal-decay.js";
+export * from "./hybrid-score.js";
+export * from "./trivial-prompt.js";

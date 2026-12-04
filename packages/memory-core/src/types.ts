@@ -60,6 +60,8 @@ export interface MemoryCandidate {
   sourceHash?: string;
   text: string;
   timestamp?: string;
+  /** Pinned memory items are exempt from temporal decay in hybrid ranking. */
+  pinned?: boolean;
   retrievalHints?: string[];
   embedding?: number[];
   indexedSemanticScore?: number;

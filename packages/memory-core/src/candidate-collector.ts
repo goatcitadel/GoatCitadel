@@ -76,6 +76,7 @@ export function collectMemoryCandidates(
         indexedSemanticScore: source.indexedSemanticScore,
         text,
         timestamp: source.updatedAt,
+        ...(source.pinned === true ? { pinned: true } : {}),
         retrievalHints: source.retrievalHints,
         embedding: source.embedding,
       });

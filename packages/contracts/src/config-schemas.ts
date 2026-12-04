@@ -3,6 +3,7 @@ import { SHIPPED_FEATURE_FLAGS } from "./shipped-feature-flags.js";
 import { z } from "zod";
 import { OUTSIDE_ROOT_WRITE_MODES } from "./outside-root-write.js";
 import { WEB_SEARCH_NATIVE_ENGINES } from "./web-search.js";
+import { MEMORY_EMBEDDINGS_PROVIDERS } from "./memory-embeddings.js";
 
 // ---------------------------------------------------------------------------
 // Tool Policy
@@ -443,6 +444,21 @@ export type BudgetConfigInput = z.input<typeof BudgetConfigSchema>;
 // Assistant (input -- partial, since withAssistantDefaults fills gaps)
 // ---------------------------------------------------------------------------
 
+/** Shape of `assistant.memory.embeddings`; remote rules live in `isMemoryEmbeddingsConfig`. */
+export const MemoryEmbeddingsConfigSchema = z
+  .object({
+    provider: z.enum(MEMORY_EMBEDDINGS_PROVIDERS),
+    url: z.string().url().optional(),
+    model: z.string().min(1).optional(),
+    dimensions: z.number().int().positive().optional(),
+    remoteOptIn: z.boolean().optional(),
+    apiKeyEnv: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
+      .optional(),
+  })
+  .strict();
+
 export const AssistantConfigInputSchema = z
   .object({
     environment: z.string().optional(),
@@ -531,6 +547,7 @@ export const AssistantConfigInputSchema = z
           })
           .passthrough()
           .optional(),
+        embeddings: MemoryEmbeddingsConfigSchema.optional(),
       })
       .passthrough()
       .optional(),

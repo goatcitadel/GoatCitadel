@@ -76,5 +76,35 @@ it("counts worker cosine only under a real-provider ranking receipt", () => {
   expect(
     rankMemoryCandidates("deployment choice", [candidate], { maxCandidates: 1, embeddingProviderIsReal: true })[0]
       ?.rankSignals.embeddingScore,
-  ).toBe(0.35);
+    // Weighted hybrid path: the embedding term is the 0.7 vector share.
+  ).toBe(0.7);
+});
+
+it("carries the pinned flag from memory items for the decay exemption", () => {
+  const candidates = collectMemoryCandidates(
+    [
+      {
+        type: "memory_item",
+        itemId: "p",
+        namespace: "notes",
+        title: "Pet",
+        content: "Biscuit",
+        updatedAt: "2025-01-01",
+        pinned: true,
+      },
+      {
+        type: "memory_item",
+        itemId: "u",
+        namespace: "notes",
+        title: "Pet",
+        content: "Biscuit",
+        updatedAt: "2025-01-01",
+      },
+    ],
+    { maxTranscriptEvents: 0, maxFileCandidates: 0, maxCharsPerCandidate: 200 },
+  );
+  expect(candidates.map((candidate) => [candidate.sourceRef, candidate.pinned])).toEqual([
+    ["p", true],
+    ["u", undefined],
+  ]);
 });

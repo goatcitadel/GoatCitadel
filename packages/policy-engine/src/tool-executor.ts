@@ -735,6 +735,13 @@ function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest 
   if (!isChangePlanRequest(args.intent)) {
     throw new Error("change.request intent must be an allowlisted bounded Change Plan request.");
   }
+  // Memory search embeddings can send memory text off the machine, so only the operator's Settings save may change them.
+  if (
+    args.intent.kind === "runtime_configuration" &&
+    args.intent.change.operation === "memory_embeddings_configuration"
+  ) {
+    throw new Error("change.request cannot change memory search embeddings; the operator chooses them in Settings.");
+  }
   return args.intent;
 }
 

@@ -29,6 +29,7 @@ import {
   projectBrowserErrandSettings,
 } from "./runtime-errand-approval-conversation-change.js";
 import { normalizeFirecrawlApiKeyEnvName } from "@goatcitadel/policy-engine";
+import { applyMemoryEmbeddingsSetting, projectMemoryEmbeddingsSetting } from "./memory-embeddings-runtime.js";
 import {
   APPROVAL_EXPIRY_ACTOR_ID,
   checkPublicWebAddress,
@@ -271,6 +272,7 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
         distillerProviderId: assistant.memory.qmd.distiller.providerId,
         distillerModel: assistant.memory.qmd.distiller.model,
       },
+      embeddings: projectMemoryEmbeddingsSetting(assistant.memory.embeddings),
     },
     web: {
       firecrawl: {
@@ -391,6 +393,8 @@ export interface UpdateSettingsInput {
     qmdCacheTtlSeconds?: number;
     qmdDistillerProviderId?: string;
     qmdDistillerModel?: string;
+    /** Only through the operator-only `memory_embeddings_configuration` Change Plan. */
+    embeddings?: import("@goatcitadel/contracts").MemoryEmbeddingsConfig;
   };
   web?: {
     firecrawl?: {
@@ -676,6 +680,12 @@ export async function updateSettings(
     }
     if (input.memory.qmdDistillerModel !== undefined) {
       memory.qmd.distiller.model = input.memory.qmdDistillerModel.trim() || undefined;
+    }
+    if (input.memory.embeddings !== undefined) {
+      memory.embeddings = applyMemoryEmbeddingsSetting(
+        input.memory.embeddings,
+        deps.config.toolPolicy.sandbox.networkAllowlist,
+      );
     }
   }
 
