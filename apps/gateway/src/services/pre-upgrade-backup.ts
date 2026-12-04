@@ -329,13 +329,11 @@ export async function verifyRollbackBackupPair(
   const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
   const pair = record.backups.find((entry) => entry.fromBuild === targetBuild && entry.name === name);
   const expectedDigest = pair?.manifestSha256 ?? resumeManifestSha256;
-  if (
-    !pair ||
-    !expectedDigest ||
-    (resumeManifestSha256 !== undefined && expectedDigest !== resumeManifestSha256) ||
-    (pair.superseded && !resumeManifestSha256)
-  ) {
+  if (!pair || !expectedDigest || (pair.superseded && !resumeManifestSha256)) {
     throw new Error("No verified backup matches the reviewed build.");
+  }
+  if (resumeManifestSha256 !== undefined && expectedDigest !== resumeManifestSha256) {
+    throw new Error("The reviewed backup changed.");
   }
   const backupDir = resolveBackupDirectory();
   const folder = backupFolderPath(backupDir, name);

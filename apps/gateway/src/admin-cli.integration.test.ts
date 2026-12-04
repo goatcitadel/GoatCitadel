@@ -102,7 +102,8 @@ describe("admin CLI database cutover revision handoff", () => {
 
 describe("admin CLI offline backup commands", () => {
   it("routes rollback inventory, verification and restore without starting the Gateway", async () => {
-    const { runtimeRoot, backupDir, expected } = await createOfflineBackupFixture();
+    const providerConfig = await readFile(path.join(repoRoot, "config", "llm-providers.example.json"), "utf8");
+    const { runtimeRoot, backupDir, expected } = await createOfflineBackupFixture(providerConfig);
     const config = path.join(runtimeRoot, "config");
     for (const name of ["tool-policy", "budgets", "llm-providers", "cron-jobs"]) {
       await writeFile(
@@ -117,7 +118,9 @@ describe("admin CLI offline backup commands", () => {
     await rename(path.join(backupDir, "fixture.backup"), folder);
     const manifestPath = path.join(folder, "manifest.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, backupId: backupName }));
+    const manifestBytes = JSON.stringify({ ...manifest, backupId: backupName });
+    const recordedDigest = createHash("sha256").update(manifestBytes).digest("hex");
+    await writeFile(manifestPath, manifestBytes);
     await writeFile(
       path.join(runtimeRoot, "data", "pre-upgrade-backups.json"),
       JSON.stringify({
@@ -127,6 +130,7 @@ describe("admin CLI offline backup commands", () => {
             fromBuild: targetBuild,
             name: backupName,
             createdAt: manifest.createdAt,
+            manifestSha256: recordedDigest,
           },
         ],
       }),
@@ -148,6 +152,7 @@ describe("admin CLI offline backup commands", () => {
     const { manifestSha256 } = JSON.parse(
       (await runCli(["backup", "rollback-verify", targetBuild, backupName], env)).stdout,
     );
+    expect(manifestSha256).toBe(recordedDigest);
     await expect(runCli(["backup", "rollback-restore", targetBuild, backupName, "0".repeat(64)], env)).rejects.toThrow(
       /reviewed backup changed/i,
     );
@@ -155,6 +160,14 @@ describe("admin CLI offline backup commands", () => {
       (await runCli(["backup", "rollback-restore", targetBuild, backupName, manifestSha256], env)).stdout,
     );
     expect(restore).toMatchObject({ restored: true, backupId: backupName });
+    await expect(runCli(["backup", "rollback-verify", targetBuild, backupName], env)).rejects.toThrow(
+      /no verified backup/i,
+    );
+    // Simulate Setup resuming before its desktop completion receipt was persisted.
+    const resumed = JSON.parse(
+      (await runCli(["backup", "rollback-restore", targetBuild, backupName, manifestSha256], env)).stdout,
+    );
+    expect(resumed).toMatchObject({ restored: true, backupId: backupName });
     expect(await readFile(path.join(runtimeRoot, "data", "index.db"))).toEqual(expected.database);
   }, 45_000);
 
@@ -185,7 +198,7 @@ describe("admin CLI offline backup commands", () => {
   }, 45_000);
 });
 
-async function createOfflineBackupFixture(): Promise<{
+async function createOfflineBackupFixture(providerConfig = '{"providers":[{"providerId":"openai"}]}\n'): Promise<{
   runtimeRoot: string;
   backupDir: string;
   expected: {
@@ -210,7 +223,7 @@ async function createOfflineBackupFixture(): Promise<{
     database: await createSqliteDatabaseBytes(runtimeRoot),
     transcript: '{"event":"transcript"}\n',
     audit: '{"event":"audit"}\n',
-    config: '{"providers":[{"providerId":"openai"}]}\n',
+    config: providerConfig,
   };
   const payloadEntries = [
     { path: "data/index.db", raw: expected.database },

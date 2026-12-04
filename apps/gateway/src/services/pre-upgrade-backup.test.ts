@@ -109,7 +109,7 @@ describe("backupBeforeUpgrade", () => {
     expect((await listRollbackBackupPairs(install.config)).backups).toEqual([]);
     await expect(verifyRollbackBackupPair(install.config, targetBuild, name)).rejects.toThrow("No verified backup");
     await expect(verifyRollbackBackupPair(install.config, targetBuild, name, "f".repeat(64))).rejects.toThrow(
-      "No verified backup",
+      "The reviewed backup changed.",
     );
     await expect(verifyRollbackBackupPair(install.config, targetBuild, name, verified.manifestSha256)).resolves.toEqual(
       verified,
