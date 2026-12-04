@@ -3214,6 +3214,7 @@ export class GatewayService {
         };
       },
       readTranscriptOrEmpty: async (sessionId) => await this.readTranscriptOrEmpty(sessionId),
+      registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
     this.memoryConsolidationService = new MemoryConsolidationService({
       isFeatureEnabled: async (flag) => await this.isFeatureEnabled(flag),
@@ -12967,11 +12968,9 @@ export class GatewayService {
         this.buildUserMessageContent(message, supportsVision, codeModeRequestEligible),
       getModelTokenMultiplier: (providerId, model) => this.llmService.getModelTokenMultiplier(providerId, model),
       onCompaction: async (input) => {
-        // Both compaction triggers are record_only observers. Failures were
-        // previously swallowed by the caller's storage catch, which silently
-        // reclassified a hook outage as a storage fault and degraded
-        // compaction to the verbatim prompt; isolate them here instead so a
-        // failed observer is recorded without disturbing compaction at all.
+        // Both triggers and the background memory flush are record_only observers: a failure is
+        // recorded without disturbing compaction (the caller's storage catch once reclassified a
+        // hook outage as a storage fault and degraded compaction to the verbatim prompt).
         try {
           const sessionMeta = await this.storage.chatSessionMeta.get(input.sessionId);
           if (!sessionMeta) return;
@@ -12987,6 +12986,7 @@ export class GatewayService {
             ...(input.summaryHash ? { summaryHash: input.summaryHash } : {}),
           };
           if (input.phase === "before") {
+            this.memoryLifecycleService.schedulePrecompactionFlush({ ...payload, turnIds: input.turnIds });
             await this.hooksService.runInlineHooks({
               workspaceId,
               trigger: "context.compaction.before",

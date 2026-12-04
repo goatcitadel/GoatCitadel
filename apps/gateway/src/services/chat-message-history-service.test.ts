@@ -9,6 +9,7 @@ import {
   parseMessageParts,
   type ChatMessageHistoryDependencies,
 } from "./chat-message-history-service.js";
+import { MemoryPrecompactionFlushService } from "./memory-precompaction-flush-service.js";
 
 describe("chat-message-history-service", () => {
   it("preserves late constraints across durable windows and restart without multiplying the continuity budget", async () => {
@@ -380,6 +381,33 @@ describe("chat-message-history-service", () => {
     expect(firstHash).toBeDefined();
     expect(upsert.mock.calls[1]?.[0].sourceHash).toBeDefined();
     expect(upsert.mock.calls[1]?.[0].sourceHash).not.toBe(firstHash);
+  });
+
+  it("flush failure never blocks compaction and the before hook names the window's turns", async () => {
+    const sessionState = createBranchSessionState(14, "flush");
+    const upsert = vi.fn((input) => input);
+    const deps = createDeps({ sessionState, upsertSummary: upsert });
+    const tasks: Promise<void>[] = [];
+    const flush = new MemoryPrecompactionFlushService({
+      readWindowOperatorMessages: async () => [{ messageId: "user-1", content: "Always answer in British English." }],
+      resolveLearnedMemoryPolicy: async () => ({ allowWrite: true }),
+      scanContent: async () => ({ blocked: false }),
+      propose: async () => Promise.reject(new Error("candidate store offline")),
+      registerBackgroundTask: (task) => tasks.push(task),
+      isEnabled: async () => true,
+    });
+    const phases: Array<{ phase: string; turnIds: readonly string[] }> = [];
+    deps.onCompaction = async (input) => {
+      phases.push({ phase: input.phase, turnIds: input.turnIds });
+      if (input.phase === "before") flush.schedule({ workspaceId: "default", ...input });
+    };
+    const path = Array.from({ length: 14 }, (_, index) => `turn-${index + 1}`);
+    await buildLlmMessagesFromBranchPath(deps, "session-1", path);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(phases.map((entry) => entry.phase)).toEqual(["before", "after"]);
+    expect(phases[0]!.turnIds).toEqual(upsert.mock.calls[0]![0].turnIds);
+    expect(tasks).toHaveLength(1);
+    await expect(tasks[0]).rejects.toThrow("candidate store offline");
   });
 
   it("reuses matching persisted branch compaction summaries before writing new ones", async () => {

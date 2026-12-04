@@ -82,6 +82,7 @@ export interface ChatMessageHistoryDependencies {
     branchHeadTurnId: string;
     startTurnId: string;
     endTurnId: string;
+    turnIds: readonly string[];
     turnCount: number;
     sourceHash: string;
     summaryHash?: string;
@@ -854,6 +855,7 @@ async function getOrCreateConversationSummary(
       branchHeadTurnId: input.branchHeadTurnId,
       startTurnId: input.turnIds[0]!,
       endTurnId: input.turnIds.at(-1)!,
+      turnIds: input.turnIds,
       turnCount: input.turnIds.length,
       sourceHash,
     });
@@ -874,6 +876,7 @@ async function getOrCreateConversationSummary(
       branchHeadTurnId: input.branchHeadTurnId,
       startTurnId: input.turnIds[0]!,
       endTurnId: input.turnIds.at(-1)!,
+      turnIds: input.turnIds,
       turnCount: input.turnIds.length,
       sourceHash,
       summaryHash: createHash("sha256").update(persisted.summary).digest("hex"),
