@@ -7,15 +7,26 @@ import { assertWritePathInJail } from "./sandbox/path-jail.js";
 /**
  * Offline, script-free snapshot rendering for HTML artifacts. The page never reaches the network:
  * JavaScript is disabled, the context is offline, every non-`data:`/`about:` request is aborted,
- * and the gateway's baseline Content Security Policy is injected as a meta tag. Output lands only
+ * and the artifact Content Security Policy is injected as a meta tag. Output lands only
  * inside the caller's write jail.
  */
 
 export const HTML_RENDER_MAX_BYTES = 512 * 1024;
 export const HTML_RENDER_DEFAULT_TIMEOUT_MS = 15_000;
 
-/** The gateway's baseline CSP (see apps/gateway/src/app.ts), with `data:` fonts allowed for rendered artifacts (D4). */
-export const MISSION_CONTROL_BASELINE_CSP =
+/**
+ * The CSP the gateway serves for the Mission Control shell (see apps/gateway/src/app.ts). `srcdoc` artifact
+ * previews inside the shell inherit it, so `data:` fonts stay allowed (D4). The desktop host keeps its own copy in
+ * apps/mission-control-desktop/src-tauri/tauri.conf.json; change both together.
+ */
+export const MISSION_CONTROL_SHELL_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+/**
+ * The CSP injected into offline artifact snapshots. It matches the shell policy today, but it is kept separate so
+ * shell-only allowances (such as `'wasm-unsafe-eval'` for the voice wake worker) never reach rendered artifacts.
+ */
+export const MISSION_CONTROL_ARTIFACT_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export interface HtmlRenderViewport {
@@ -90,7 +101,7 @@ type RenderPlaywrightModule = {
 };
 
 // `frame-ancestors` is ignored (with a console warning) when delivered through a meta tag.
-const META_CSP = MISSION_CONTROL_BASELINE_CSP.replace(/;\s*frame-ancestors[^;]*/, "");
+const META_CSP = MISSION_CONTROL_ARTIFACT_CSP.replace(/;\s*frame-ancestors[^;]*/, "");
 const CSP_META_TAG = `<meta http-equiv="Content-Security-Policy" content="${META_CSP}">`;
 const ALLOWED_REQUEST_SCHEMES = new Set(["data:", "about:"]);
 
@@ -114,7 +125,7 @@ export async function renderHtmlSnapshot(options: RenderHtmlSnapshotOptions): Pr
       throwIfRenderAborted(signal);
       renders.push(await renderViewport({ browser, document, outputDir, viewport, timeoutMs }));
     }
-    return { renders, contentSecurityPolicy: MISSION_CONTROL_BASELINE_CSP };
+    return { renders, contentSecurityPolicy: MISSION_CONTROL_ARTIFACT_CSP };
   } finally {
     await browser.close().catch(() => undefined);
   }

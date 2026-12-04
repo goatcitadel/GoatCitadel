@@ -13,7 +13,8 @@ import {
   HTML_RENDER_DEFAULT_VIEWPORTS,
   HTML_RENDER_MAX_BYTES,
   injectContentSecurityPolicy,
-  MISSION_CONTROL_BASELINE_CSP,
+  MISSION_CONTROL_ARTIFACT_CSP,
+  MISSION_CONTROL_SHELL_CSP,
   renderHtmlSnapshot,
 } from "./html-render.js";
 
@@ -140,7 +141,7 @@ describe("renderHtmlSnapshot", () => {
 
     const result = await renderHtmlSnapshot({ html, outputDir, writeJailRoots: [jailRoot] });
 
-    expect(result.contentSecurityPolicy).toBe(MISSION_CONTROL_BASELINE_CSP);
+    expect(result.contentSecurityPolicy).toBe(MISSION_CONTROL_ARTIFACT_CSP);
     expect(result.renders.map((render) => render.viewport)).toEqual(HTML_RENDER_DEFAULT_VIEWPORTS.map((v) => v.name));
     const desktop = result.renders.find((render) => render.viewport === "desktop");
     expect(desktop).toBeDefined();
@@ -176,5 +177,19 @@ describe("injectContentSecurityPolicy", () => {
     const out = injectContentSecurityPolicy("<!-- <html> --><html><body></body></html>");
 
     expect(out.indexOf("<html><head><meta http-equiv=")).toBe(out.indexOf("-->") + 3);
+  });
+});
+
+// Pinned literally: the split into shell and artifact policies must not change either one.
+const PRE_SPLIT_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+describe("Mission Control CSP split", () => {
+  it("artifact CSP unchanged after split", () => {
+    expect(MISSION_CONTROL_ARTIFACT_CSP).toBe(PRE_SPLIT_CSP);
+  });
+
+  it("shell CSP unchanged after split", () => {
+    expect(MISSION_CONTROL_SHELL_CSP).toBe(PRE_SPLIT_CSP);
   });
 });
