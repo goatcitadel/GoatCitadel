@@ -99,8 +99,9 @@ export function projectMemoryRetrievalStatus(input: {
   recentContexts: MemoryContextPack[];
   recentRuns: Array<{ createdAt: string; errorText?: string }>;
   stats: MemoryQmdStatsResponse;
+  embeddings: MemoryRetrievalStatusResponse["embeddings"];
 }): MemoryRetrievalStatusResponse {
-  const { checkedAt, enabled, qmd, recentContexts, recentRuns, stats } = input;
+  const { checkedAt, enabled, qmd, recentContexts, recentRuns, stats, embeddings } = input;
   const retrievalStrategies = collectRecentRetrievalStrategies(recentContexts);
   const retrievalMode = resolveMemoryRetrievalMode(enabled, retrievalStrategies);
   const rerankMode = resolveMemoryRerankMode(enabled, retrievalStrategies);
@@ -125,6 +126,7 @@ export function projectMemoryRetrievalStatus(input: {
       failedRuns: stats.failedRuns,
       retrievalStrategies,
     },
+    embeddings,
   };
 }
 

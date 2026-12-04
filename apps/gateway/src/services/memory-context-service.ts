@@ -1,5 +1,6 @@
 import { MemoryContextQueryEmbedding } from "./memory-context-query-embedding.js";
 import { isExplicitMemoryRecallPrompt } from "./memory-context-utils.js";
+import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { createHash } from "node:crypto";
 import {
   type MemoryContextAssemblyReport,
@@ -647,6 +648,7 @@ export class MemoryContextService {
       recentContexts,
       recentRuns,
       stats,
+      embeddings: readMemoryEmbeddingsStatus({ config: this.config, env: process.env }),
     });
   }
 

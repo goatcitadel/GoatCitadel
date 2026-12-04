@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
+  MemoryEmbeddingsConfig,
   A2ABridgeRuntimeConfig,
   AuthMode,
   DeploymentProfile,
@@ -35,7 +36,10 @@ import {
 } from "./services/gateway/feature-flags.js";
 import { AUTO_NATIVE_BIN_DIR } from "./postgres-runtime-config.js";
 import { isVerboseLoggingEnabled } from "./runtime-ux.js";
-import { assertConfigGenerationSettled, recoverLastGoodConfigGeneration } from "./services/config-generation-service.js";
+import {
+  assertConfigGenerationSettled,
+  recoverLastGoodConfigGeneration,
+} from "./services/config-generation-service.js";
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 
 const configLog = logger.child("config");
@@ -281,6 +285,8 @@ export interface MemoryConfig {
       fallbackCheapModel: string;
     };
   };
+  /** Memory search embeddings. Absent means "off" (word match only); loadGatewayConfig always sets it. */
+  embeddings?: MemoryEmbeddingsConfig;
 }
 
 export interface FirecrawlRuntimeConfig {
@@ -562,7 +568,11 @@ export async function loadGatewayConfig(
   } else {
     await recoverLastGoodConfigGeneration(rootDir);
     const syncResult = await syncUnifiedConfig(rootDir, { createUnifiedIfMissing: true });
-    if (syncResult.createdUnified || syncResult.materializedExamples.length > 0 || syncResult.syncedSections.length > 0) {
+    if (
+      syncResult.createdUnified ||
+      syncResult.materializedExamples.length > 0 ||
+      syncResult.syncedSections.length > 0
+    ) {
       const changes = [
         ...syncResult.materializedExamples.map((name) => `materialized ${name} from example`),
         syncResult.createdUnified ? "created config/goatcitadel.json" : undefined,
@@ -593,7 +603,8 @@ export async function loadGatewayConfig(
     mirrors?.get("assistant.config.json") ?? fs.readFile(path.join(configDir, "assistant.config.json"), "utf8"),
     mirrors?.get("tool-policy.json") ?? fs.readFile(path.join(configDir, "tool-policy.json"), "utf8"),
     mirrors?.get("budgets.json") ?? fs.readFile(path.join(configDir, "budgets.json"), "utf8"),
-    mirrors?.get("llm-providers.json") ?? readFileWithDefault(path.join(configDir, "llm-providers.json"), defaultLlmConfig()),
+    mirrors?.get("llm-providers.json") ??
+      readFileWithDefault(path.join(configDir, "llm-providers.json"), defaultLlmConfig()),
   ]);
 
   const assistantPath = path.join(configDir, "assistant.config.json");
@@ -1204,6 +1215,19 @@ function isPlainConfigRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The schema has already validated the shape; this copies only the known fields and defaults to "off". */
+function resolveMemoryEmbeddingsConfig(value: MemoryEmbeddingsConfig | undefined): MemoryEmbeddingsConfig {
+  if (!value) return { provider: "off" };
+  return {
+    provider: value.provider,
+    ...(value.url ? { url: value.url } : {}),
+    ...(value.model ? { model: value.model } : {}),
+    ...(typeof value.dimensions === "number" ? { dimensions: value.dimensions } : {}),
+    ...(typeof value.remoteOptIn === "boolean" ? { remoteOptIn: value.remoteOptIn } : {}),
+    ...(value.apiKeyEnv ? { apiKeyEnv: value.apiKeyEnv } : {}),
+  };
+}
+
 function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig {
   const approvalExplainerDefaults: ApprovalExplainerConfig = {
     enabled: true,
@@ -1357,6 +1381,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
           fallbackCheapModel: distillerInput.fallbackCheapModel ?? "gpt-4.1-nano",
         },
       },
+      embeddings: resolveMemoryEmbeddingsConfig(memoryInput.embeddings),
     },
     web: {
       firecrawl: {

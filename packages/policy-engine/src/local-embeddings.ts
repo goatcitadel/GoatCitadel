@@ -9,6 +9,7 @@ import {
   type ModelUsagePool,
   type ModelUsagePricingSource,
 } from "@goatcitadel/contracts";
+import { getEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
 import { readBoundedResponseJson } from "./sandbox/network-guard.js";
 
 /**
@@ -21,8 +22,10 @@ import { readBoundedResponseJson } from "./sandbox/network-guard.js";
  * - `remote`  — an OpenAI-compatible `POST /v1/embeddings` endpoint (OpenAI,
  *   Ollama's compat shim, vLLM, TEI, etc.).
  *
- * Provider selection is resolved from `GOATCITADEL_EMBEDDINGS_PROVIDER`
- * (default `pseudo`). Any real provider degrades to `pseudo` on missing config
+ * Provider selection is resolved from `GOATCITADEL_EMBEDDINGS_PROVIDER`, then
+ * from the Gateway-installed settings source (`setEmbeddingRuntimeSource`),
+ * otherwise `pseudo`. Any `GOATCITADEL_EMBEDDINGS_*` provider/url/model/
+ * dimensions variable makes the environment win over the settings source. Any real provider degrades to `pseudo` on missing config
  * or any ordinary runtime/transport error — embeddings are best-effort. An
  * explicit caller abort or canonical usage-settlement failure is propagated
  * instead of being hidden behind a pseudo fallback.
@@ -140,7 +143,7 @@ export interface EmbeddingRuntimeOptions {
  * URL is configured. It is deliberately NOT part of {@link EmbeddingProviderId}
  * (the type stamped onto vectors), which only ever holds real provider ids.
  */
-type ResolvedProviderSelection = EmbeddingProviderId | "unsupported";
+export type ResolvedEmbeddingProviderSelection = EmbeddingProviderId | "unsupported";
 
 export interface EmbeddingMetadata extends Record<string, unknown> {
   provider: EmbeddingProviderId;
@@ -411,6 +414,77 @@ interface RealProviderConfig {
   modelId: string;
   apiKey?: string;
   timeoutMs: number;
+  queryPrefix?: string;
+  documentPrefix?: string;
+}
+
+/**
+ * Raw embedding inputs before provider normalization. Exactly one origin wins:
+ * any configured `GOATCITADEL_EMBEDDINGS_*` provider/url/model/dimensions
+ * variable selects the environment (today's behavior, unchanged); otherwise the
+ * Gateway-installed settings source; otherwise nothing (pseudo default).
+ */
+interface EmbeddingInputs {
+  origin: "environment" | "settings" | "none";
+  provider?: string;
+  url?: string;
+  modelId?: string;
+  dimensions?: number;
+  apiKey?: string;
+  timeoutMs: number;
+  queryPrefix?: string;
+  documentPrefix?: string;
+}
+
+function hasEmbeddingEnvironment(): boolean {
+  return Boolean(
+    optionalString(process.env.GOATCITADEL_EMBEDDINGS_PROVIDER) ||
+    optionalString(process.env.GOATCITADEL_EMBEDDINGS_MODEL) ||
+    optionalString(process.env.GOATCITADEL_EMBEDDINGS_DIMENSIONS) ||
+    optionalString(process.env.GOATCITADEL_EMBEDDINGS_URL),
+  );
+}
+
+function readEmbeddingInputs(): EmbeddingInputs {
+  const envTimeoutMs = resolveTimeoutMs(process.env.GOATCITADEL_EMBEDDINGS_TIMEOUT_MS);
+  const settings = getEmbeddingRuntimeSource();
+  if (hasEmbeddingEnvironment() || !settings) {
+    const provider = optionalString(process.env.GOATCITADEL_EMBEDDINGS_PROVIDER);
+    const url = optionalString(process.env.GOATCITADEL_EMBEDDINGS_URL);
+    const modelId = optionalString(process.env.GOATCITADEL_EMBEDDINGS_MODEL);
+    const dimensions = optionalNumberFromEnv(process.env.GOATCITADEL_EMBEDDINGS_DIMENSIONS);
+    const apiKey = optionalString(process.env.GOATCITADEL_EMBEDDINGS_API_KEY);
+    return {
+      origin: hasEmbeddingEnvironment() ? "environment" : "none",
+      ...(provider ? { provider } : {}),
+      ...(url ? { url } : {}),
+      ...(modelId ? { modelId } : {}),
+      ...(dimensions !== undefined ? { dimensions } : {}),
+      ...(apiKey ? { apiKey } : {}),
+      timeoutMs: envTimeoutMs,
+    };
+  }
+  return {
+    origin: "settings",
+    provider: settings.provider,
+    url: settings.url,
+    modelId: settings.modelId,
+    dimensions: settings.dimensions,
+    ...(settings.apiKey ? { apiKey: settings.apiKey } : {}),
+    timeoutMs: settings.timeoutMs === undefined ? envTimeoutMs : resolveTimeoutMs(String(settings.timeoutMs)),
+    ...(settings.queryPrefix ? { queryPrefix: settings.queryPrefix } : {}),
+    ...(settings.documentPrefix ? { documentPrefix: settings.documentPrefix } : {}),
+  };
+}
+
+/** Query text gets the query prefix; every stored-text purpose gets the document prefix. */
+function applyEmbeddingPrefix(
+  config: RealProviderConfig,
+  text: string,
+  runtimeOptions: EmbeddingRuntimeOptions | undefined,
+): string {
+  const prefix = runtimeOptions?.purpose === "embedding_query" ? config.queryPrefix : config.documentPrefix;
+  return prefix ? `${prefix}${text}` : text;
 }
 
 interface EmbeddingProviderFetch {
@@ -426,17 +500,17 @@ interface EmbeddingJsonFetch {
 }
 
 function resolveRealProviderConfig(providerId: EmbeddingProviderId): RealProviderConfig | undefined {
-  const url = optionalString(process.env.GOATCITADEL_EMBEDDINGS_URL);
-  if (!url) {
+  const inputs = readEmbeddingInputs();
+  if (!inputs.url) {
     return undefined;
   }
   return {
-    url,
-    modelId:
-      optionalString(process.env.GOATCITADEL_EMBEDDINGS_MODEL) ??
-      (providerId === "llamacpp" ? LLAMACPP_DEFAULT_MODEL_ID : REMOTE_DEFAULT_MODEL_ID),
-    apiKey: optionalString(process.env.GOATCITADEL_EMBEDDINGS_API_KEY),
-    timeoutMs: resolveTimeoutMs(process.env.GOATCITADEL_EMBEDDINGS_TIMEOUT_MS),
+    url: inputs.url,
+    modelId: inputs.modelId ?? (providerId === "llamacpp" ? LLAMACPP_DEFAULT_MODEL_ID : REMOTE_DEFAULT_MODEL_ID),
+    apiKey: inputs.apiKey,
+    timeoutMs: inputs.timeoutMs,
+    ...(inputs.queryPrefix ? { queryPrefix: inputs.queryPrefix } : {}),
+    ...(inputs.documentPrefix ? { documentPrefix: inputs.documentPrefix } : {}),
   };
 }
 
@@ -446,7 +520,7 @@ async function fetchLlamaCppEmbedding(
   runtimeOptions?: EmbeddingRuntimeOptions,
 ): Promise<EmbeddingProviderFetch> {
   const fetched = await fetchEmbeddingJson("llamacpp", config, runtimeOptions, {
-    body: { content: text },
+    body: { content: applyEmbeddingPrefix(config, text, runtimeOptions) },
   });
   const payload = fetched.payload;
   // llama.cpp returns `{ embedding: number[] }` or, with newer builds,
@@ -467,7 +541,7 @@ async function fetchRemoteEmbedding(
   runtimeOptions?: EmbeddingRuntimeOptions,
 ): Promise<EmbeddingProviderFetch> {
   const fetched = await fetchEmbeddingJson("remote", config, runtimeOptions, {
-    body: { model: config.modelId, input: text },
+    body: { model: config.modelId, input: applyEmbeddingPrefix(config, text, runtimeOptions) },
   });
   const payload = fetched.payload;
   // OpenAI-compatible shape: `{ data: [{ embedding: number[] }] }`.
@@ -642,10 +716,9 @@ async function releaseEmbeddingLease(lease: LocalEmbeddingRuntimeLease | undefin
   }
 }
 
-function resolveEmbeddingProviderId(request?: MemoryEmbeddingProfileRequest): ResolvedProviderSelection {
-  const requested =
-    optionalString(request?.provider) ?? optionalString(process.env.GOATCITADEL_EMBEDDINGS_PROVIDER) ?? "pseudo";
-  return normalizeProviderId(requested);
+function resolveEmbeddingProviderId(request?: MemoryEmbeddingProfileRequest): ResolvedEmbeddingProviderSelection {
+  const requested = optionalString(request?.provider) ?? readEmbeddingInputs().provider ?? "pseudo";
+  return normalizeEmbeddingProviderId(requested);
 }
 
 /**
@@ -656,7 +729,7 @@ function resolveEmbeddingProviderId(request?: MemoryEmbeddingProfileRequest): Re
  * fallback — a typo'd/misconfigured provider must NEVER make live HTTP calls to
  * the configured embeddings URL under the guise of `remote`.
  */
-function normalizeProviderId(value: string): ResolvedProviderSelection {
+export function normalizeEmbeddingProviderId(value: string): ResolvedEmbeddingProviderSelection {
   const normalized = value
     .trim()
     .toLowerCase()
@@ -690,9 +763,8 @@ function normalizeProviderId(value: string): ResolvedProviderSelection {
 }
 
 function resolveEmbeddingProfile(request?: MemoryEmbeddingProfileRequest): MemoryEmbeddingProfile {
-  const requestedRaw =
-    optionalString(request?.provider) ?? optionalString(process.env.GOATCITADEL_EMBEDDINGS_PROVIDER) ?? "pseudo";
-  const providerId = normalizeProviderId(requestedRaw);
+  const requestedRaw = optionalString(request?.provider) ?? readEmbeddingInputs().provider ?? "pseudo";
+  const providerId = normalizeEmbeddingProviderId(requestedRaw);
   const source = resolveEmbeddingProfileSource(request);
   if (providerId === "pseudo") {
     return resolvePseudoProfile(request, source);
@@ -744,15 +816,16 @@ function resolveRealProviderProfile(
   providerId: EmbeddingProviderId,
   source: MemoryEmbeddingProfile["source"],
 ): MemoryEmbeddingProfile | undefined {
-  const url = optionalString(process.env.GOATCITADEL_EMBEDDINGS_URL);
-  const dimensions = request?.dimensions ?? optionalNumberFromEnv(process.env.GOATCITADEL_EMBEDDINGS_DIMENSIONS);
+  const inputs = readEmbeddingInputs();
+  const url = inputs.url;
+  const dimensions = request?.dimensions ?? inputs.dimensions;
   if (!url || typeof dimensions !== "number" || !Number.isFinite(dimensions) || dimensions <= 0) {
     return undefined;
   }
   const resolvedDimensions = Math.floor(dimensions);
   const modelId =
     optionalString(request?.modelId) ??
-    optionalString(process.env.GOATCITADEL_EMBEDDINGS_MODEL) ??
+    inputs.modelId ??
     (providerId === "llamacpp" ? LLAMACPP_DEFAULT_MODEL_ID : REMOTE_DEFAULT_MODEL_ID);
   const profileId =
     optionalString(request?.profileId) ?? `${providerId}:${modelId}:${resolvedDimensions}:${EMBEDDING_VERSION}`;
@@ -796,15 +869,10 @@ function resolveEmbeddingProfileSource(
   ) {
     return "request";
   }
-  if (
-    optionalString(process.env.GOATCITADEL_EMBEDDINGS_PROVIDER) ||
-    optionalString(process.env.GOATCITADEL_EMBEDDINGS_MODEL) ||
-    optionalString(process.env.GOATCITADEL_EMBEDDINGS_DIMENSIONS) ||
-    optionalString(process.env.GOATCITADEL_EMBEDDINGS_URL)
-  ) {
+  if (hasEmbeddingEnvironment()) {
     return "environment";
   }
-  return "default";
+  return getEmbeddingRuntimeSource() ? "settings" : "default";
 }
 
 function normalizeVector(values: number[]): number[] {

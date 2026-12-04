@@ -55,6 +55,15 @@ it("memory_disabled_has_exact_scoped_setup_action and installation flags require
   });
   expect(f.read).toHaveBeenCalledTimes(1);
 });
+it("indexed recall reports word match only on pseudo", async () => {
+  const f = fixture();
+  const base = await f.read();
+  f.deps.readSession = async () => ({ ...base, memoryMatchMode: "word_match_only" });
+  const readiness = await f.service.getAssistantReadiness("s", "A");
+  expect(readiness.indexedRecall.matchMode).toBe("word_match_only");
+  f.deps.readSession = async () => ({ ...base, memoryMatchMode: "meaning" });
+  expect((await f.service.getAssistantReadiness("s", "A")).indexedRecall.matchMode).toBe("meaning");
+});
 it("missing_owner_is_unavailable_not_zero and foreign_session_readiness_is_not_found", async () => {
   const f = fixture();
   f.deps.readFollowThroughReadiness = async () => {

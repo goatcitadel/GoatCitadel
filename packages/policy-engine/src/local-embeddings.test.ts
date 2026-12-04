@@ -8,8 +8,10 @@ import {
   type EmbeddingUsageDispatchInput,
   type EmbeddingUsageDispatchReservation,
 } from "./local-embeddings.js";
+import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "./embedding-runtime-source.js";
 
 afterEach(() => {
+  setEmbeddingRuntimeSource(undefined);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -954,5 +956,92 @@ describe("local embeddings runtime leases", () => {
 
     expect(remote.method).toBe("remote-embedding");
     expect(acquireLocalServiceLease).not.toHaveBeenCalled();
+  });
+});
+
+describe("local embeddings settings source", () => {
+  const vector = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+  const nomicSource = {
+    provider: "llamacpp" as const,
+    url: "http://127.0.0.1:18081/embedding",
+    modelId: "nomic-embed-text-v1.5-q8_0",
+    dimensions: 8,
+    queryPrefix: "search_query: ",
+    documentPrefix: "search_document: ",
+  };
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }
+
+  it("config resolves embeddings from settings then env", () => {
+    setEmbeddingRuntimeSource({ ...nomicSource, dimensions: 768 });
+    expect(currentEmbeddingProfile()).toMatchObject({
+      provider: "llamacpp",
+      modelId: "nomic-embed-text-v1.5-q8_0",
+      dimensions: 768,
+      source: "settings",
+      status: "active",
+      profileId: "llamacpp:nomic-embed-text-v1.5-q8_0:768:goatcitadel-embedding-v1",
+    });
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "pseudo");
+    expect(currentEmbeddingProfile()).toMatchObject({ provider: "pseudo", source: "environment" });
+  });
+
+  it("stores the settings source frozen and clears it", () => {
+    const input = { ...nomicSource };
+    setEmbeddingRuntimeSource(input);
+    input.url = "http://elsewhere/embedding";
+    const stored = getEmbeddingRuntimeSource();
+    expect(stored?.url).toBe("http://127.0.0.1:18081/embedding");
+    expect(Object.isFrozen(stored)).toBe(true);
+    setEmbeddingRuntimeSource(undefined);
+    expect(getEmbeddingRuntimeSource()).toBeUndefined();
+    expect(currentEmbeddingProfile()).toMatchObject({ provider: "pseudo", source: "default" });
+  });
+
+  it("nomic prefixes follow embedding purpose", async () => {
+    setEmbeddingRuntimeSource(nomicSource);
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return jsonResponse({ embedding: vector });
+      }),
+    );
+    const purposes = [
+      "embedding_query",
+      "memory_write",
+      "document_ingest",
+      "embedding_index",
+      "embedding_repair",
+    ] as const;
+    for (const purpose of purposes) {
+      const generated = await generateEmbedding("my dog", new Date("2026-12-04T00:00:00.000Z"), undefined, { purpose });
+      expect(generated.method).toBe("llamacpp-embedding");
+      expect(generated.profile.source).toBe("settings");
+    }
+    expect(bodies).toEqual([
+      { content: "search_query: my dog" },
+      { content: "search_document: my dog" },
+      { content: "search_document: my dog" },
+      { content: "search_document: my dog" },
+      { content: "search_document: my dog" },
+    ]);
+  });
+
+  it("environment wins over settings for the url and drops the settings prefixes", async () => {
+    setEmbeddingRuntimeSource(nomicSource);
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "llamacpp");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "http://127.0.0.1:8080/embedding");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+    const fetchSpy = vi.fn(async () => jsonResponse({ embedding: vector }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const generated = await generateEmbedding("my dog", new Date(), undefined, { purpose: "embedding_query" });
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:8080/embedding");
+    expect(JSON.parse(String(init.body))).toEqual({ content: "my dog" });
+    expect(generated.profile.source).toBe("environment");
   });
 });

@@ -1,11 +1,14 @@
 import { AssistantReadinessService } from "./assistant-readiness-service.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
+import { resolveMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
 export function createAssistantReadinessForGateway(
   gateway: Pick<
     GatewayRouteCompositionPort,
     "storage" | "config" | "readFeatureFlags" | "readSettingsRevision" | "chatAssistant"
   >,
 ) {
+  // GatewayService assigns its config once and updates it in place, so one read here stays current.
+  const config = gateway.config;
   return new AssistantReadinessService({
     setupReviewOwner: gateway.chatAssistant.setupPlans,
     readSession: async (sessionId) => {
@@ -24,8 +27,9 @@ export function createAssistantReadinessForGateway(
         privateOperator: session.kind === "dm" && meta.origin === "operator",
         memoryMode: prefs?.memoryMode ?? "auto",
         configRevision: gateway.readSettingsRevision(),
-        memoryEnabled: gateway.config.assistant.memory.enabled,
+        memoryEnabled: config.assistant.memory.enabled,
         flags: { ...flags },
+        memoryMatchMode: resolveMemoryEmbeddingsRuntime({ config, env: process.env }).status.matchMode,
       };
     },
     readLearningReadiness: (input) => gateway.chatAssistant.readLearningReadiness(input),

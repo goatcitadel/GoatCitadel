@@ -3,6 +3,7 @@ import { SHIPPED_FEATURE_FLAGS } from "./shipped-feature-flags.js";
 import { z } from "zod";
 import { OUTSIDE_ROOT_WRITE_MODES } from "./outside-root-write.js";
 import { WEB_SEARCH_NATIVE_ENGINES } from "./web-search.js";
+import { MEMORY_EMBEDDINGS_PROVIDERS } from "./memory-embeddings.js";
 
 // ---------------------------------------------------------------------------
 // Tool Policy
@@ -530,6 +531,20 @@ export const AssistantConfigInputSchema = z
               .optional(),
           })
           .passthrough()
+          .optional(),
+        embeddings: z
+          .object({
+            provider: z.enum(MEMORY_EMBEDDINGS_PROVIDERS),
+            url: z.string().url().optional(),
+            model: z.string().min(1).optional(),
+            dimensions: z.number().int().positive().optional(),
+            remoteOptIn: z.boolean().optional(),
+            apiKeyEnv: z
+              .string()
+              .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
+              .optional(),
+          })
+          .strict()
           .optional(),
       })
       .passthrough()

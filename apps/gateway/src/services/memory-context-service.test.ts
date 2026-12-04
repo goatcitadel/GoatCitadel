@@ -2247,6 +2247,12 @@ describe("MemoryContextService", () => {
         fallbackRuns: 1,
         retrievalStrategies: ["hybrid_rank"],
       },
+      embeddings: {
+        configuredProvider: "off",
+        effectiveProvider: "pseudo",
+        matchMode: "word_match_only",
+        reindex: { state: "idle", current: 0, stale: 0, total: 0 },
+      },
     });
   });
 
