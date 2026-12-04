@@ -55,11 +55,21 @@ describe("ChatGeneratedArtifactRepository", () => {
       metadataTimestamp: "2026-07-15T00:00:00.000Z",
     });
     const repo = new ChatGeneratedArtifactRepository(db);
-    const first = artifact({ kind: "canvas", artifactId: "widget-1" });
+    const first = artifact({
+      kind: "canvas",
+      artifactId: "widget-1",
+      content: JSON.stringify({ source: "immutable widget", pinned: false }),
+    });
     for (let i = 1; i <= 32; i++) {
       assert.equal(repo.createCanvasWidget({ ...first, artifactId: `widget-${i}` }).artifactId, `widget-${i}`);
     }
-    assert.equal(repo.createCanvasWidget(first).artifactId, first.artifactId);
+    const scope = { sessionId: first.sessionId, workspaceId: "workspace-1" };
+    repo.setCanvasWidgetPin(first.artifactId, scope, true);
+    const replay = repo.createCanvasWidget(first);
+    assert.equal(replay.artifactId, first.artifactId);
+    assert.equal(replay.contentHash, first.contentHash);
+    assert.deepEqual(JSON.parse(replay.content), { source: "immutable widget", pinned: true });
+    assert.equal(repo.listCanvasWidgets(scope).length, 32);
     assert.throws(() => repo.createCanvasWidget({ ...first, contentHash: "different" }), /replay/i);
     assert.throws(() => repo.createCanvasWidget({ ...first, artifactId: "widget-33" }), /32 widgets/i);
     assert.throws(() => repo.createCanvasWidget({ ...first, workspaceId: "another" }), /not found/i);

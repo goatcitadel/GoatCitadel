@@ -29,6 +29,7 @@ import { useOptionalStableHandler, useStableHandler } from "./useStableHandler";
 import { FocusedActiveWorkSummary, deriveFocusedActiveWorkState } from "./FocusedActiveWorkSummary";
 import { ThreadBlockingPrompt } from "./ThreadBlockingPrompt";
 import { ChatFirstMessageCanvas } from "./ChatFirstMessageCanvas";
+import { CanvasPinnedPanel, CanvasTurnWidgets, useSessionCanvas } from "../../cockpit/areas/chat/canvas/CanvasSession";
 import { ThreadCitationList } from "./ThreadCitationList";
 import "./styles/focused-active-work.css";
 import "./styles/tool-result-preview.css";
@@ -294,6 +295,20 @@ export function ThreadedTimeline({
       ? "completed"
       : (lastTurn?.trace.status ?? null);
   const sessionId = props.thread?.sessionId ?? visibleOptimisticUserMessage?.sessionId ?? null;
+  const canvas = useSessionCanvas(
+    sessionId,
+    props.workspaceId,
+    props.mode === "chat" &&
+      Boolean(
+        props.thread?.turns.some((turn) => turn.generatedArtifacts?.some((artifact) => artifact.kind === "canvas")),
+      ),
+  );
+  const addCanvasDraft = (text: string) => {
+    if (props.draft?.trim() || props.historicalReadOnly || props.sending) return false;
+    props.onDraftChange(text);
+    props.composerRef.current?.focus();
+    return true;
+  };
   const pendingBlockerTurnId = useMemo(
     () => resolvePendingBlockerTurnId(props.thread, props.pendingApproval, props.pendingUserInput),
     [props.pendingApproval, props.pendingUserInput, props.thread],
@@ -629,6 +644,7 @@ export function ThreadedTimeline({
       </div>
       <div ref={scrollRef} className="mc-next-thread-scroll" onScroll={handleThreadScroll}>
         <div className="mc-next-thread-status-lane">
+          <CanvasPinnedPanel key={sessionId} canvas={canvas} onDraft={addCanvasDraft} />
           <SurfaceReconnectBanner
             mode={props.mode}
             status={props.eventStreamStatus}
@@ -698,37 +714,39 @@ export function ThreadedTimeline({
                 const previousTurn = previousItem && previousItem.kind === "turn" ? previousItem.turn : null;
                 const groupedWithPrevious = previousTurn ? isTurnGroupedWith(previousTurn, item.turn) : false;
                 return (
-                  <ChatThreadTurnCard
-                    key={item.turn.turnId}
-                    mode={props.mode}
-                    turn={item.turn}
-                    selected={props.selectedTurnId === item.turn.turnId}
-                    contextSelected={selectedContextTurnIdSet.has(item.turn.turnId)}
-                    groupedWithPrevious={groupedWithPrevious}
-                    streamingPreview={streamingPreview?.turnId === item.turn.turnId ? streamingPreview : null}
-                    visualStreamMode={props.visualStreamMode}
-                    renderUserMetaAddon={renderUserMetaAddon}
-                    renderCitationList={renderCitationList}
-                    onToggleContextTurn={onToggleContextTurn}
-                    onSelectTurn={onSelectTurn}
-                    onStartNewThreadFromTurn={onStartNewThreadFromTurn}
-                    onSwitchBranch={onSwitchBranch}
-                    onRetryTurn={onRetryTurn}
-                    renderSkillCapture={renderSkillCapture}
-                    onEditTurn={onEditTurn}
-                    onOpenRunDetails={onOpenRunDetails}
-                    onOpenUniversalRunDetail={onOpenUniversalRunDetailStable}
-                    onOpenGeneratedArtifact={onOpenGeneratedArtifact}
-                    onCreateGeneratedArtifact={onCreateGeneratedArtifact}
-                    onCreateGeneratedArtifactVersion={onCreateGeneratedArtifactVersion}
-                    onStopStreamingTurn={onStopStreamingTurn}
-                    hidePendingIndicator={item.turn.turnId === activeWorkState?.turnId}
-                    hideRecoveryAction={
-                      item.turn.turnId === activeWorkState?.turnId &&
-                      ["folder_failure", "failure", "stream_error"].includes(activeWorkState?.kind ?? "")
-                    }
-                    hideApprovedToolFailureOutput={props.mode === "chat"}
-                  />
+                  <div key={item.turn.turnId} className="canvas-turn">
+                    <ChatThreadTurnCard
+                      mode={props.mode}
+                      turn={item.turn}
+                      selected={props.selectedTurnId === item.turn.turnId}
+                      contextSelected={selectedContextTurnIdSet.has(item.turn.turnId)}
+                      groupedWithPrevious={groupedWithPrevious}
+                      streamingPreview={streamingPreview?.turnId === item.turn.turnId ? streamingPreview : null}
+                      visualStreamMode={props.visualStreamMode}
+                      renderUserMetaAddon={renderUserMetaAddon}
+                      renderCitationList={renderCitationList}
+                      onToggleContextTurn={onToggleContextTurn}
+                      onSelectTurn={onSelectTurn}
+                      onStartNewThreadFromTurn={onStartNewThreadFromTurn}
+                      onSwitchBranch={onSwitchBranch}
+                      onRetryTurn={onRetryTurn}
+                      renderSkillCapture={renderSkillCapture}
+                      onEditTurn={onEditTurn}
+                      onOpenRunDetails={onOpenRunDetails}
+                      onOpenUniversalRunDetail={onOpenUniversalRunDetailStable}
+                      onOpenGeneratedArtifact={onOpenGeneratedArtifact}
+                      onCreateGeneratedArtifact={onCreateGeneratedArtifact}
+                      onCreateGeneratedArtifactVersion={onCreateGeneratedArtifactVersion}
+                      onStopStreamingTurn={onStopStreamingTurn}
+                      hidePendingIndicator={item.turn.turnId === activeWorkState?.turnId}
+                      hideRecoveryAction={
+                        item.turn.turnId === activeWorkState?.turnId &&
+                        ["folder_failure", "failure", "stream_error"].includes(activeWorkState?.kind ?? "")
+                      }
+                      hideApprovedToolFailureOutput={props.mode === "chat"}
+                    />
+                    <CanvasTurnWidgets canvas={canvas} turnId={item.turn.turnId} onDraft={addCanvasDraft} />
+                  </div>
                 );
               })}
               {visibleOptimisticUserMessage ? (

@@ -92,7 +92,7 @@ export async function createChatGeneratedArtifactFromTurn(
   }
   const sourceSurface = trace.mode;
   const turnArtifacts = await deps.storage.chatGeneratedArtifacts.listByTurn(turnId, 50);
-  const latestSameTurnArtifact = turnArtifacts[0];
+  const latestSameTurnArtifact = turnArtifacts.find((artifact) => artifact.kind !== "canvas");
   if (!input.supersedeLatest && latestSameTurnArtifact) {
     return withDesignAdvisories(latestSameTurnArtifact);
   }

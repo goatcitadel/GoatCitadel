@@ -2926,6 +2926,32 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     description: "Send message to Zalo OA bot integration.",
     pack: "comms",
   },
+  {
+    name: "canvas.show",
+    category: "session",
+    riskLevel: "safe",
+    requiresApproval: false,
+    readOnly: false,
+    description: "Show a structured report or self-contained HTML widget in the current Chat.",
+    recommendedContexts: ["chat"],
+    pack: "core",
+    argSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["report", "html_sandboxed"] },
+        title: { type: "string" },
+        report: {
+          type: "object",
+          properties: { blocks: { type: "array", items: { type: "object" } } },
+          required: ["blocks"],
+        },
+        html: { type: "string" },
+        capabilities: { type: "object", properties: { prompt: { type: "boolean" } }, additionalProperties: false },
+      },
+      required: ["kind", "title"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export class ToolRegistry {

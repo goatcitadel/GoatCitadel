@@ -388,6 +388,7 @@ async function runLockedVerification(lane, options) {
     } else if (lane === "surface-regression") {
       await runSurfaceRegressionLane(context, { profile, secretEnvKeys: directBrowserSecretEnvKeys });
     } else if (lane === "visual-regression") {
+      await import("./canvas-frame-proof.mjs");
       await runVisualRegressionLane(context, {
         profile,
         updateBaselines: false,

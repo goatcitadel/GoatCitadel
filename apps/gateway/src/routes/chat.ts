@@ -4,6 +4,8 @@ import { registerChatSessionRoutes } from "./chat.sessions.js";
 import { registerChatMessagingRoutes } from "./chat.messaging.js";
 import { registerChatAttachmentRoutes } from "./chat.attachments.js";
 import { registerChatArtifactRenderRoutes } from "./chat.artifact-render.js";
+import { registerCanvasRoutes } from "./canvas.js";
+import { hasOperatorControlPlaneAccess } from "../plugins/auth.js";
 import { registerChatMessageRoutes } from "./chat.messages.js";
 import { registerSessionControlRoutes } from "./session-control.js";
 import { registerChatDelegateRoutes } from "./chat.delegate.js";
@@ -39,4 +41,14 @@ export const chatRoutes: FastifyPluginAsync = async (fastify) => {
   registerChatToolRoutes(fastify);
   registerChatAttachmentRoutes(fastify);
   registerChatArtifactRenderRoutes(fastify);
+  if (fastify.services.canvasWidgets) {
+    await fastify.register(async (canvas) => {
+      canvas.addHook("preHandler", async (request, reply) => {
+        if (!hasOperatorControlPlaneAccess(canvas, request.authActorSource)) {
+          return reply.code(403).send({ error: "Canvas is available to operators." });
+        }
+      });
+      registerCanvasRoutes(canvas, fastify.services.canvasWidgets!);
+    });
+  }
 };

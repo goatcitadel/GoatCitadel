@@ -55,6 +55,7 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
       "context.query",
       "context.read_range",
       "mcp.invoke",
+      "canvas.show",
     ],
   },
   {

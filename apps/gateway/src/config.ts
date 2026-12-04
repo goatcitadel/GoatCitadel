@@ -181,6 +181,8 @@ export interface FeatureFlagsConfig {
   chatTimersV1Enabled?: boolean;
   typedRunVariablesV1Enabled?: boolean;
   documentEditingV1Enabled?: boolean;
+  canvasWidgetsV1Enabled?: boolean;
+  canvasHtmlWidgetsV1Enabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
   channelVoiceReplyV1Enabled?: boolean;
   /**
@@ -918,6 +920,8 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["chatTimersV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_TIMERS_V1_ENABLED],
     ["typedRunVariablesV1Enabled", process.env.GOATCITADEL_FEATURE_TYPED_RUN_VARIABLES_V1_ENABLED],
     ["documentEditingV1Enabled", process.env.GOATCITADEL_FEATURE_DOCUMENT_EDITING_V1_ENABLED],
+    ["canvasWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_WIDGETS_V1_ENABLED],
+    ["canvasHtmlWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_HTML_WIDGETS_V1_ENABLED],
     ["channelVoiceInboundV1Enabled", process.env.GOATCITADEL_FEATURE_CHANNEL_VOICE_INBOUND_V1_ENABLED],
     ["plannerFastPathV1Disabled", process.env.GOATCITADEL_FEATURE_PLANNER_FAST_PATH_V1_DISABLED],
     ["parallelToolExecutionV1Disabled", process.env.GOATCITADEL_FEATURE_PARALLEL_TOOL_EXECUTION_V1_DISABLED],

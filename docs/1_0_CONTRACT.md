@@ -215,3 +215,5 @@ When claims conflict, resolve them in this order:
 2. [docs/CANONICAL_RUNTIME_STATE_MODEL.md](./CANONICAL_RUNTIME_STATE_MODEL.md) for runtime ownership
 3. this contract for `1.0` promise and release-scope truth
 4. [docs/ENGINEERING_HANDBOOK.md](./ENGINEERING_HANDBOOK.md) for broader subsystem orientation
+
+- Cockpit Chat Canvas renders structured reports and separately framed interactive HTML widgets. Canvas and HTML have separate operator switches. The browser policy blocks ordinary network requests, and WebRTC egress remains a browser residual. [Canvas verification](./testing/CANVAS_VALIDATION_CHECKLIST.md)

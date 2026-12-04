@@ -270,9 +270,11 @@ public sealed partial class MainWindow : Window
             {
                 // Never let window.open / target=_blank spawn an off-allowlist popup WebView.
                 args.Handled = true;
+                if (IsCanvasPopup(args.OriginalSourceFrameInfo, view.CoreWebView2.Source)) return;
                 if (ReferenceEquals(view, MissionWebView))
                     TryAction(() => OpenTargetService.OpenBrowserPopup(args.Uri, args.IsUserInitiated));
             };
+            RegisterCanvasFrameNavigation(view.CoreWebView2);
             _webViewReady = true;
         }
         catch (InvalidOperationException error)

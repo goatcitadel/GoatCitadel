@@ -13,6 +13,7 @@ export interface CanvasWidgetRecord {
   title: string;
   capabilities: { prompt?: boolean };
   approvalState: "not_required" | "blocked";
+  pinned: boolean;
 }
 
 export const CANVAS_REPORT_MAX_BYTES = 8192;

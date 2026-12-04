@@ -139,8 +139,7 @@ export class ChatGeneratedArtifactRepository {
           previous.session_id !== sessionId ||
           previous.workspace_id !== workspaceId ||
           previous.turn_id !== input.turnId ||
-          previous.content_hash !== input.contentHash ||
-          previous.content !== input.content
+          previous.content_hash !== input.contentHash
         ) {
           throw new ValidationError({ message: "Canvas tool replay changed the widget identity or content." });
         }
@@ -156,6 +155,35 @@ export class ChatGeneratedArtifactRepository {
         throw new ValidationError({ message: "Canvas is limited to 32 widgets per session." });
       }
       return this.insert({ ...input, artifactId, sessionId, workspaceId });
+    });
+  }
+
+  public listCanvasWidgets(scope: { sessionId: string; workspaceId: string }): ChatGeneratedArtifactRecord[] {
+    return toChatGeneratedArtifactRows(
+      this.db
+        .prepare(
+          `SELECT * FROM chat_generated_artifacts
+      WHERE session_id = @sessionId AND workspace_id = @workspaceId AND kind = 'canvas'
+      ORDER BY created_at, artifact_id LIMIT 32`,
+        )
+        .all(scope),
+    ).map(mapRow);
+  }
+
+  public setCanvasWidgetPin(
+    artifactId: string,
+    scope: { sessionId: string; workspaceId: string },
+    pinned: boolean,
+  ): void {
+    this.db.transaction("immediate", () => {
+      const row = this.lockForVersion(artifactId);
+      if (row.kind !== "canvas" || row.sessionId !== scope.sessionId || row.workspaceId !== scope.workspaceId) {
+        throw new NotFoundError({ entity: "Canvas widget", id: artifactId });
+      }
+      const envelope = JSON.parse(row.content) as { source: string; pinned: boolean };
+      this.db
+        .prepare("UPDATE chat_generated_artifacts SET content = ? WHERE artifact_id = ?")
+        .run(JSON.stringify({ ...envelope, pinned }), artifactId);
     });
   }
 

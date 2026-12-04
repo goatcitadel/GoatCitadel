@@ -5,6 +5,33 @@
   overflow-wrap: anywhere;
 }
 
+.canvas-turn {
+  display: contents;
+}
+
+.canvas-card,
+.canvas-pins {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+}
+
+.canvas-card > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  margin-block-end: 12px;
+}
+
+.canvas-pins .canvas-card {
+  border-width: 1px 0 0;
+  border-radius: 0;
+  padding-inline: 0;
+}
+
 .canvas-report p,
 .canvas-report dl,
 .canvas-report ul {
@@ -54,4 +81,13 @@
 .canvas-report-chart meter {
   width: 100%;
   accent-color: var(--accent);
+}
+
+.canvas-report-chart meter::-webkit-meter-bar {
+  border: 0;
+  background: var(--bg-surface-3, var(--border-subtle));
+}
+
+.canvas-report-chart meter::-webkit-meter-optimum-value {
+  background: var(--accent);
 }

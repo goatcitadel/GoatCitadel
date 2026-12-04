@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Adapted from OpenClaw src/canvas/wrap.ts at 0b53e1442b4 (MIT, Copyright (c) 2026 OpenClaw Foundation). See THIRD_PARTY_NOTICES.md. -->
+<!-- Adapted from Hermes Agent apps/desktop/src/components/assistant-ui/inline-preview-directive.tsx at 11e2cf1c76 (MIT, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; script-src-attr 'none'; style-src 'unsafe-inline'; img-src data: blob:; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <style>html,body{margin:0}iframe{display:block;border:0;width:100%;height:100vh}</style>
+  <title>Canvas widget</title>
+</head>
+<body>
+<script>
+(() => {
+  if (window.parent === window) return;
+  let offered = false;
+  window.addEventListener("message", (hello) => {
+    if (offered || hello.source !== window.parent || hello.data !== "canvas:hello") return;
+    offered = true;
+    const { port1, port2 } = new MessageChannel();
+    window.parent.postMessage("canvas:offer", "*", [port2]);
+    port1.onmessage = ({ data }) => {
+      port1.onmessage = null;
+      if (typeof data?.document !== "string" || data.document.length > 130000) return;
+      const child = document.createElement("iframe");
+      child.title = "Widget";
+      child.setAttribute("sandbox", "allow-scripts");
+      child.setAttribute("referrerpolicy", "no-referrer");
+      const activation = data.allowPrompt === true;
+      const theme = data.theme === "dark" ? "dark" : "light";
+      const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
+      let adopted = false;
+      const adopt = (offer) => {
+        if (adopted || offer.source !== child.contentWindow || offer.origin !== "null" ||
+            offer.data !== nonce || offer.ports.length !== 1) return;
+        adopted = true;
+        window.removeEventListener("message", adopt);
+        offer.ports[0].onmessage = ({ data }) => port1.postMessage(data);
+      };
+      window.addEventListener("message", adopt);
+      const bootstrap = `
+        (() => {
+          const channel = new MessageChannel();
+          const notify = channel.port1.postMessage.bind(channel.port1);
+          parent.postMessage(${JSON.stringify(nonce)}, "*", [channel.port2]);
+          const activation = navigator.userActivation;
+          const active = activation && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), "isActive")?.get?.bind(activation);
+          if (${activation}) Object.defineProperty(window, "prompt", {
+            value: (text) => {
+              if (active?.() && typeof text === "string" && text.trim() && text.length <= 2000) notify({ prompt: text });
+              return null;
+            },
+          });
+          addEventListener("DOMContentLoaded", () => {
+            const size = () => notify({ height: Math.ceil(document.body?.getBoundingClientRect().height ?? 0) + 16 });
+            new ResizeObserver(size).observe(document.body);
+            size();
+          }, { once: true });
+          addEventListener("error", () => notify({ failure: true }), { once: true });
+        })();`;
+      child.srcdoc = '<!doctype html><meta name="color-scheme" content="' + theme + '"><meta name="referrer" content="no-referrer"><script>' +
+        bootstrap + '<' + '/script>' + data.document.replace(/^<!doctype html>/i, "");
+      document.body.append(child);
+    };
+  });
+})();
+</script>
+</body>
+</html>

@@ -12,12 +12,15 @@ import {
 type Scope = { workspaceId: string; sessionId: string };
 type CanvasFlag = "canvasWidgetsV1Enabled" | "canvasHtmlWidgetsV1Enabled";
 type WidgetArtifact = CanvasWidgetRecord & { report?: Extract<CanvasShowInput, { kind: "report" }>["report"] };
+type VerifiedWidget = { widget: CanvasShowInput; pinned: boolean };
 
 interface CanvasWidgetDependencies {
   enabled(flag: CanvasFlag): Promise<boolean>;
   getTurnScope(turnId: string): Promise<Scope & { projectId?: string }>;
   create(record: ChatGeneratedArtifactRecord): Promise<ChatGeneratedArtifactRecord>;
   read(widgetId: string, scope: Scope): Promise<ChatGeneratedArtifactRecord>;
+  list?(scope: Scope): Promise<ChatGeneratedArtifactRecord[]>;
+  setPin?(widgetId: string, scope: Scope, pinned: boolean): Promise<void>;
 }
 
 export const CANVAS_WIDGET_DOCUMENT_CSP = [
@@ -61,7 +64,7 @@ export class CanvasWidgetService {
       await this.assertEnabled("canvasHtmlWidgetsV1Enabled");
       validateScripts(widget.html);
     }
-    const content = JSON.stringify(widget);
+    const source = JSON.stringify(widget);
     const now = new Date().toISOString();
     const artifact = await this.deps.create({
       artifactId: digest(JSON.stringify([request.turnId, request.toolRunId])).slice(0, 32),
@@ -70,8 +73,8 @@ export class CanvasWidgetService {
       title: widget.title,
       kind: "canvas",
       sourceSurface: "chat",
-      content,
-      contentHash: digest(content),
+      content: JSON.stringify({ source, pinned: false }),
+      contentHash: digest(source),
       version: 1,
       createdAt: now,
       updatedAt: now,
@@ -79,10 +82,25 @@ export class CanvasWidgetService {
     return projectWidget(artifact, verifiedWidget(artifact, scope));
   }
 
+  public async list(scope: Scope): Promise<{ widgets: WidgetArtifact[]; htmlEnabled: boolean }> {
+    if (!(await this.deps.enabled("canvasWidgetsV1Enabled"))) return { widgets: [], htmlEnabled: false };
+    const rows = (await this.deps.list?.(scope)) ?? [];
+    return {
+      widgets: rows.map((row) => projectWidget(row, verifiedWidget(row, scope))),
+      htmlEnabled: await this.deps.enabled("canvasHtmlWidgetsV1Enabled"),
+    };
+  }
+
+  public async pin(widgetId: string, scope: Scope, pinned: boolean): Promise<void> {
+    await this.assertEnabled("canvasWidgetsV1Enabled");
+    verifiedWidget(await this.deps.read(widgetId, scope), scope);
+    await this.deps.setPin?.(widgetId, scope, pinned);
+  }
+
   public async document(widgetId: string, scope: Scope): Promise<string> {
     await this.assertEnabled("canvasWidgetsV1Enabled");
     await this.assertEnabled("canvasHtmlWidgetsV1Enabled");
-    const widget = verifiedWidget(await this.deps.read(widgetId, scope), scope);
+    const { widget } = verifiedWidget(await this.deps.read(widgetId, scope), scope);
     if (widget.kind !== "html_sandboxed") throw new CanvasWidgetError(404, "Canvas document is unavailable.");
     const hashes = validateScripts(widget.html).map(
       (body) => "'sha256-" + createHash("sha256").update(body).digest("base64") + "'",
@@ -111,7 +129,7 @@ function digest(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-function verifiedWidget(artifact: ChatGeneratedArtifactRecord, scope: Scope): CanvasShowInput {
+function verifiedWidget(artifact: ChatGeneratedArtifactRecord, scope: Scope): VerifiedWidget {
   if (
     !artifact ||
     artifact.kind !== "canvas" ||
@@ -120,17 +138,23 @@ function verifiedWidget(artifact: ChatGeneratedArtifactRecord, scope: Scope): Ca
   ) {
     throw new CanvasWidgetError(404, "Canvas widget is unavailable.");
   }
-  if (digest(artifact.content) !== artifact.contentHash) {
-    throw new CanvasWidgetError(409, "Canvas widget integrity check failed.");
-  }
   try {
-    return CanvasShowInputSchema.parse(JSON.parse(artifact.content));
+    const { source, pinned } = JSON.parse(artifact.content) as { source?: unknown; pinned?: unknown };
+    if (
+      typeof source !== "string" ||
+      typeof pinned !== "boolean" ||
+      digest(source) !== artifact.contentHash ||
+      JSON.stringify({ source, pinned }) !== artifact.content
+    ) {
+      throw new Error("Invalid Canvas envelope");
+    }
+    return { widget: CanvasShowInputSchema.parse(JSON.parse(source)), pinned };
   } catch {
     throw new CanvasWidgetError(409, "Canvas widget integrity check failed.");
   }
 }
 
-function projectWidget(artifact: ChatGeneratedArtifactRecord, widget: CanvasShowInput): WidgetArtifact {
+function projectWidget(artifact: ChatGeneratedArtifactRecord, { widget, pinned }: VerifiedWidget): WidgetArtifact {
   return {
     widgetId: artifact.artifactId,
     sessionId: artifact.sessionId,
@@ -142,6 +166,7 @@ function projectWidget(artifact: ChatGeneratedArtifactRecord, widget: CanvasShow
     policyVersion: 1,
     capabilities: widget.kind === "html_sandboxed" ? (widget.capabilities ?? {}) : {},
     approvalState: "not_required",
+    pinned,
     ...(widget.kind === "report" ? { report: widget.report } : {}),
   };
 }
