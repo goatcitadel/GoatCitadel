@@ -112,6 +112,7 @@ export async function restoreBackupOffline(
     filePath: string;
     confirm: boolean;
     backupDir?: string;
+    expectedManifestSha256?: string;
   } & OfflineRestoreHooks,
 ): Promise<{ restored: boolean; backupId?: string; filesRestored: number }> {
   if (!input.confirm) {
@@ -141,6 +142,12 @@ export async function restoreBackupOffline(
     // before file-copy restore consumes it.
     const stagedBackupPath = path.join(restoreStageRoot, "backup");
     await materializeBackupArchive(resolvedBackup.resolvedPath, stagedBackupPath);
+    if (
+      input.expectedManifestSha256 &&
+      (await digestBackupFile(path.join(stagedBackupPath, "manifest.json"))).sha256 !== input.expectedManifestSha256
+    ) {
+      throw new Error("The selected backup changed after rollback review.");
+    }
     const verification = await verifyMaterializedBackupAtPath(stagedBackupPath, resolvedBackup.resolvedPath);
     const manifest = verification.manifest;
     if (manifest?.files.some((file) => isWindowsEquivalentBackupPath(file.path, POSTGRES_DUMP_PATH))) {

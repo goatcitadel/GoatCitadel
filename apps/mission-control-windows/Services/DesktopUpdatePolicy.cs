@@ -41,15 +41,27 @@ public static class DesktopUpdatePolicy
             if (root.GetProperty("type").GetString() != "goatcitadel.updates.request"
                 || !Guid.TryParse(root.GetProperty("requestId").GetString(), out var id)) return null;
             var action = root.GetProperty("action").GetString();
-            if (action is not ("status" or "check" or "download" or "install" or "reveal" or "notes" or "snooze" or "channel")) return null;
+            if (action is not ("status" or "check" or "download" or "install" or "reveal" or "notes" or "snooze" or "channel" or "rollback")) return null;
             var channel = root.TryGetProperty("channel", out var c) ? c.GetString() : null;
             var tag = root.TryGetProperty("releaseTag", out var t) ? t.GetString() : null;
             if (action == "channel" && channel is not ("stable" or "preview")) return null;
             if (action is ("download" or "install")
                 && (tag is null || !Tag.IsMatch(tag) || tag.Contains("..", StringComparison.Ordinal))) return null;
             // The native host owns installer paths and confirms renderer install requests.
-            if (root.EnumerateObject().Any(p => p.Name is not ("type" or "requestId" or "action" or "channel" or "releaseTag"))) return null;
-            return new(id.ToString(), action!, channel, tag);
+            if (root.EnumerateObject().Any(p => p.Name is not ("type" or "requestId" or "action" or "channel" or "releaseTag" or "rollback"))) return null;
+            DesktopRollbackRequest? rollback = null;
+            if (root.TryGetProperty("rollback", out var binding))
+            {
+                if (action != "rollback" || binding.ValueKind != JsonValueKind.Object ||
+                    binding.EnumerateObject().Any(p => p.Name is not ("targetBuild" or "installerSha256" or "backupName"))) return null;
+                rollback = binding.Deserialize<DesktopRollbackRequest>(Json);
+                if (rollback is null || !Hash.IsMatch(rollback.InstallerSha256 ?? "")
+                    || rollback.TargetBuild is not { Length: > 41 and < 160 } build
+                    || !Version.IsMatch(build[..^41]) || build[^41] != '-' || !Sha.IsMatch(build[^40..])
+                    || !Regex.IsMatch(rollback.BackupName ?? "", "^pre-upgrade-[a-z0-9._-]{1,180}$", RegexOptions.CultureInvariant)) return null;
+            }
+            if (action == "rollback" && rollback is null) return null;
+            return new(id.ToString(), action!, channel, tag, rollback);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)
         { return null; }

@@ -65,12 +65,13 @@
                     </Expander>
 
                     <Grid x:Name="RecoveryActions" Visibility="Collapsed" ColumnSpacing="8" RowSpacing="8">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <Button x:Name="RetryButton" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" Click="RetryButton_Click" Content="Retry" />
                         <Button x:Name="OpenBrowserButton" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" Click="OpenBrowserButton_Click" Content="Open in Browser" />
                         <Button x:Name="OpenLogsButton" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" Click="OpenLogsButton_Click" Content="Open Logs" />
                         <Button x:Name="OpenFolderButton" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Click="OpenFolderButton_Click" Content="Open Install Folder" />
+                        <Button x:Name="RollbackRecoveryButton" Grid.Row="2" Grid.ColumnSpan="2" Visibility="Collapsed" HorizontalAlignment="Stretch" Click="RollbackRecoveryButton_Click" Content="Review previous versions" />
                     </Grid>
                 </StackPanel>
             </Border>

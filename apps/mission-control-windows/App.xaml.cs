@@ -25,5 +25,7 @@ public partial class App : Application
             diagnostic => _window.DispatcherQueue.TryEnqueue(() => _window.ShowActivationDiagnostic(diagnostic)));
         _window.Activate();
         ActivationService.FlushPendingActivation();
+        if (Environment.GetCommandLineArgs().Contains("--rollback-dialog", StringComparer.Ordinal))
+            _window.DispatcherQueue.TryEnqueue(() => _ = _window.ShowRollbackAsync());
     }
 }

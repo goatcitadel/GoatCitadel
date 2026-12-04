@@ -4,6 +4,7 @@ import path from "node:path";
 import { snapshotSqliteDatabaseFile } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { attachOperatorSummary } from "../startup-errors.js";
+import { digestBackupFile } from "./backup-file-digest.js";
 import { BackupRetentionService, verifyBackupOffline } from "./backup-retention-service.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory } from "./backup-paths.js";
 import { MAX_RELEASE_MANIFEST_BYTES } from "./runtime-release-trust-filesystem.js";
@@ -79,6 +80,7 @@ export interface PreUpgradeBackupOptions {
   appDir?: string;
   /** Installer preflight runs while the outgoing payload is still installed here. */
   outgoingAppDir?: string;
+  rollbackBackupName?: string;
   now?: () => Date;
   /** Writes one backup under the given name. Defaults to the backup service with an offline SQLite snapshot. */
   createBackup?: (name: string) => Promise<{ outputPath: string }>;
@@ -201,8 +203,13 @@ async function writeUpgradeBackup(
   const build = packaged.id;
   // Installs share the backup folder, and the backup service replaces a backup of the same name, so
   // a random part keeps two installs upgrading in the same millisecond from overwriting each other.
-  const name = `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
+  const name =
+    options.rollbackBackupName ??
+    `${PRE_UPGRADE_BACKUP_PREFIX}${packaged.namePart}-${formatTimestamp(now)}-${randomBytes(4).toString("hex")}`;
   if (!isUpgradeBackupName(name)) throw new Error("The generated upgrade backup name is invalid.");
+  if (options.rollbackBackupName && (await exists(backupFolderPath(backupDir, name)))) {
+    throw new Error("The rollback safety backup already exists. Keep it for offline recovery before retrying.");
+  }
   await writeUpgradeBackupRecord(upgradeBackupRecordPath(config), { backups: record.backups, pending: name });
   const createBackup = options.createBackup ?? ((backupName: string) => createOfflineBackup(config, backupName));
   const backupPath = (await createBackup(name)).outputPath;
@@ -261,6 +268,50 @@ async function selectRetainedBuildBackups(
     }
   }
   return [...matching.values()];
+}
+
+export async function listRollbackBackupPairs(config: GatewayRuntimeConfig) {
+  const record = await readUpgradeBackupRecord(upgradeBackupRecordPath(config), { strict: true });
+  const backups = record.backups
+    .filter((entry) => entry.fromBuild && !entry.superseded)
+    .map((entry) => ({
+      targetBuild: entry.fromBuild,
+      backupName: entry.name,
+      restorePointAt: new Date(entry.createdAtMs).toISOString(),
+    }));
+  return { databaseDriver: config.assistant.database.driver, backups };
+}
+
+export async function verifyRollbackBackupPair(config: GatewayRuntimeConfig, targetBuild: string, name: string) {
+  if (config.assistant.database.driver !== "sqlite") {
+    throw new Error(
+      "This rollback requires a SQLite profile. PostgreSQL rollback needs an offline pg_restore transaction.",
+    );
+  }
+  if (!RETAINED_WINDOWS_BUILD_PATTERN.test(targetBuild) || !isUpgradeBackupName(name)) {
+    throw new Error("The reviewed backup identity is invalid.");
+  }
+  const { backups } = await listRollbackBackupPairs(config);
+  if (!backups.some((item) => item.targetBuild === targetBuild && item.backupName === name)) {
+    throw new Error("No verified backup matches the reviewed build.");
+  }
+  const backupDir = resolveBackupDirectory();
+  const folder = backupFolderPath(backupDir, name);
+  const manifestPath = path.join(folder, "manifest.json");
+  const stat = await fs.lstat(manifestPath);
+  if (!stat.isFile() || stat.size > MAX_RELEASE_MANIFEST_BYTES) throw new Error("Invalid rollback backup manifest.");
+  const initialDigest = (await digestBackupFile(manifestPath)).sha256;
+  const verified = await verifyBackupOffline({ filePath: folder, backupDir, upgradeConfig: config });
+  if (
+    !verified.verified ||
+    !verified.contractVerified ||
+    verified.backupId !== name ||
+    verified.manifest?.files.some((file) => file.path.replaceAll("\\", "/").toLowerCase().endsWith(".dump")) ||
+    initialDigest !== (await digestBackupFile(manifestPath)).sha256
+  ) {
+    throw new Error("The reviewed SQLite backup could not be verified.");
+  }
+  return { filePath: folder, manifestSha256: initialDigest };
 }
 
 /**

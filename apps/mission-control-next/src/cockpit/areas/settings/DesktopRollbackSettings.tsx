@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DesktopRollbackOption, DesktopRollbackRequest, DesktopUpdateStatus } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -29,6 +29,7 @@ export function DesktopRollbackSettings({
   disabled: boolean;
   onRollback: (request: DesktopRollbackRequest) => void;
 }) {
+  const staleDescription = useId();
   const [review, setReview] = useState<{ option: ReadyOption; binding: string }>();
   // Older desktop hosts do not publish any rollback inventory.
   if (!status.rollbackOptions) return null;
@@ -109,12 +110,15 @@ export function DesktopRollbackSettings({
               GoatCitadel must create and verify the recovery backup before switching versions.
             </p>
             {!current ? (
-              <p role="alert">The installed build or restore point changed. Close and review again.</p>
+              <p id={staleDescription} className="text-sm text-status-failed">
+                The installed build or restore point changed. Close and review again.
+              </p>
             ) : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={() => setReview(undefined)}>Cancel</Button>
               <Button
                 variant="danger"
+                aria-describedby={current ? undefined : staleDescription}
                 disabled={disabled || !current}
                 onClick={() => {
                   if (disabled || !current) return;

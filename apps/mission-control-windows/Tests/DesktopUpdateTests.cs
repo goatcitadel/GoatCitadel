@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using GoatCitadel.MissionControl.Windows.Models;
 using GoatCitadel.MissionControl.Windows.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,6 +13,23 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 [TestClass]
 public class DesktopUpdateTests
 {
+    [TestMethod]
+    public void RollbackMessageRequiresReviewedIdentityAndExpectedOrigin()
+    {
+        const string origin = "http://127.0.0.1:5173";
+        var binding = new DesktopRollbackRequest("1.0.0-" + new string('a', 40), new string('b', 64), "pre-upgrade-test");
+        var json = JsonSerializer.Serialize(new
+        {
+            type = "goatcitadel.updates.request", requestId = Guid.NewGuid().ToString(),
+            action = "rollback", rollback = binding,
+        }, DesktopUpdatePolicy.Json);
+        Assert.AreEqual(binding, DesktopUpdatePolicy.ReadRequest(origin, origin, json)?.Rollback);
+        Assert.IsNull(DesktopUpdatePolicy.ReadRequest("http://127.0.0.1:5174", origin, json));
+        Assert.IsNull(DesktopUpdatePolicy.ReadRequest(origin, origin, json.Replace("pre-upgrade-test", "../backup")));
+        Assert.IsNull(DesktopUpdatePolicy.ReadRequest(origin, origin, json.Replace("1.0.0-", "../")));
+    }
+
+
     private string _root = "";
     private static readonly byte[] Installer = Encoding.UTF8.GetBytes("test installer payload");
     private const string StableTag = "v1.0.0";

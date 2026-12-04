@@ -1,3 +1,60 @@
+function Invoke-UnsignedWindowsRollbackProof {
+  param(
+    [Parameter(Mandatory)][string]$InstallDir,
+    [Parameter(Mandatory)][string]$StorageBackend,
+    [Parameter(Mandatory)][string]$ExpectedInstallerSha256
+  )
+  $node = Join-Path $InstallDir 'app/runtime/node/node.exe'
+  $launcher = Join-Path $InstallDir 'app/bin/goatcitadel.mjs'
+  $pending = Join-Path $InstallDir 'runtime/updates/rollback-pending.json'
+  $oldHost = $env:GOATCITADEL_DESKTOP_HOST
+  $env:GOATCITADEL_DESKTOP_HOST = '1'
+  try {
+    $optionsText = & $node $launcher desktop-rollback list
+    if ($LASTEXITCODE -ne 0) { throw "The installed rollback inventory could not be read." }
+    $options = @(($optionsText -join [Environment]::NewLine) | ConvertFrom-Json)
+    if ($StorageBackend -ceq 'bundled-postgres') {
+      if ($options.Count -ne 1 -or $options[0].state -cne 'blocked' -or $options[0].reason -notmatch 'PostgreSQL') {
+        throw "PostgreSQL rollback was not refused by the installed host inventory."
+      }
+      if (Test-Path -LiteralPath $pending) { throw "Refusal created a rollback transaction." }
+      return @{ status = 'postgres-restore-refused'; installerChanged = $false }
+    }
+    if ($options.Count -ne 1 -or $options[0].state -cne 'ready') { throw "Expected one verified local rollback option." }
+    $request = $options[0].request
+    if ($request.installerSha256 -cne $ExpectedInstallerSha256) { throw "Rollback inventory selected different installer bytes." }
+
+    $preparedText = & $node $launcher desktop-rollback prepare $request.targetBuild $request.installerSha256 $request.backupName
+    if ($LASTEXITCODE -ne 0) { throw "Rollback preflight refused the reviewed SQLite backup." }
+    $prepared = ($preparedText -join [Environment]::NewLine) | ConvertFrom-Json
+    if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback preflight omitted its startup interlock." }
+    & $node $launcher stop --json | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Could not stop the disposable runtime." }
+
+    $common = @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS','/NORESTARTAPPLICATIONS',('/DIR="' + $InstallDir + '"'))
+    $ordinary = Start-Process -FilePath $prepared.installer -ArgumentList $common -WindowStyle Hidden -Wait -PassThru
+    if ($ordinary.ExitCode -eq 0) { throw "The older retained installer accepted a regular downgrade." }
+    $setup = Start-Process -FilePath $prepared.installer -ArgumentList ($common + '/ROLLBACK') -WindowStyle Hidden -Wait -PassThru
+    if ($setup.ExitCode -ne 0) { throw "Reviewed rollback Setup exited $($setup.ExitCode)." }
+    if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback Setup removed the interlock before restoration." }
+    & $node $launcher desktop-rollback restore | Out-Host
+    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $pending)) { throw "The offline rollback restore did not settle." }
+
+    $manifest = Get-Content -LiteralPath (Join-Path $InstallDir 'app/release-manifest.json') -Raw | ConvertFrom-Json
+    $receipt = Get-Content -LiteralPath (Join-Path $InstallDir 'runtime/updates/last-rollback-result.json') -Raw | ConvertFrom-Json
+    if ("$($manifest.version)-$($manifest.sourceCommit)" -cne $request.targetBuild -or
+        $receipt.status -cne 'restored' -or $receipt.targetBuild -cne $request.targetBuild) {
+      throw "The rollback receipt or restored install did not match the reviewed build."
+    }
+    & $node $launcher launch --wait --no-open --json | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "The restored Windows release did not become healthy." }
+    return @{ status = 'restored'; targetBuild = $request.targetBuild; installerSha256 = $request.installerSha256 }
+  }
+  finally {
+    $env:GOATCITADEL_DESKTOP_HOST = $oldHost
+  }
+}
+
 function Get-UnsignedUpgradePostgresClusterId {
   param([string]$PostgresBin, [string]$RuntimeRoot)
 

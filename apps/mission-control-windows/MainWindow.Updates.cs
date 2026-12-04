@@ -17,6 +17,9 @@ public sealed partial class MainWindow
     private ContentDialog? _updateDialog;
     private DesktopUpdateStatus? _renderedUpdateStatus;
     private bool _installUpdatePending;
+    private bool _rollbackRefreshPending;
+    private IReadOnlyList<DesktopRollbackOption>? _rollbackOptions;
+    private bool _rollbackCanResume;
 
     private void InitializeUpdates()
     {
@@ -61,11 +64,11 @@ public sealed partial class MainWindow
         if (_updates is null) return false;
         var request = DesktopUpdatePolicy.ReadRequest(source, _lastRuntime?.UiUrl, json);
         if (request is null) return false;
-        _ = HandleUpdateActionAsync(request.Action, request.Channel, request.ReleaseTag, request.RequestId);
+        _ = HandleUpdateActionAsync(request.Action, request.Channel, request.ReleaseTag, request.RequestId, request.Rollback);
         return true;
     }
 
-    private async Task HandleUpdateActionAsync(string action, string? channel = null, string? tag = null, string? requestId = null)
+    private async Task HandleUpdateActionAsync(string action, string? channel = null, string? tag = null, string? requestId = null, DesktopRollbackRequest? rollback = null)
     {
         if (_updates is null) return;
         string? actionError = null;
@@ -74,12 +77,13 @@ public sealed partial class MainWindow
             var token = _updateCts?.Token ?? CancellationToken.None;
             switch (action)
             {
-                case "status": break;
-                case "check": await _updates.CheckAsync(true, token); break;
+                case "status": await RefreshRollbackOptionsAsync(token); break;
+                case "check": await RefreshRollbackOptionsAsync(token); await _updates.CheckAsync(true, token); break;
                 case "channel": await _updates.SetChannelAsync(channel ?? "", token); break;
                 case "snooze": await _updates.SnoozeAsync(token); break;
                 case "download": await _updates.DownloadAsync(tag ?? "", token); break;
                 case "install": await UpdateAndRestartAsync(tag, requestId is not null, token); break;
+                case "rollback" when rollback is not null: await RollbackAndRestartAsync(rollback, token); break;
                 case "reveal":
                     var file = await _updates.GetVerifiedDownloadAsync(token);
                     var explorer = new ProcessStartInfo(Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
@@ -165,8 +169,138 @@ public sealed partial class MainWindow
             || !DesktopUpdatePolicy.IsExpectedOrigin(MissionWebView.Source?.ToString(), _lastRuntime?.UiUrl)) return;
         MissionWebView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
         {
-            type = "goatcitadel.updates.status", requestId, error, status = _updates.Status,
+            type = "goatcitadel.updates.status", requestId, error, status = _updates.Status with { RollbackOptions = _rollbackOptions },
         }, DesktopUpdatePolicy.Json));
+    }
+
+    private async Task RefreshRollbackOptionsAsync(CancellationToken token)
+    {
+        if (_rollbackRefreshPending) return;
+        _rollbackRefreshPending = true;
+        try
+        {
+            var result = await _launcherService.RunAsync(new[] { "desktop-rollback", "list" }, token);
+            _rollbackOptions = JsonSerializer.Deserialize<List<DesktopRollbackOption>>(result, DesktopUpdatePolicy.Json);
+            using var journal = JsonDocument.Parse(await _launcherService.RunAsync(new[] { "desktop-rollback", "journal" }, token));
+            _rollbackCanResume = journal.RootElement.GetProperty("canResume").GetBoolean();
+        }
+        catch (Exception error) when (error is IOException or JsonException or InvalidOperationException or OperationCanceledException)
+        {
+            // Fresh profiles and builds predating retention may not have a backup inventory.
+            _rollbackOptions = Array.Empty<DesktopRollbackOption>();
+            _rollbackCanResume = false;
+        }
+        finally { _rollbackRefreshPending = false; }
+    }
+
+    internal async Task ShowRollbackAsync()
+    {
+        ShowAndFocus();
+        if (_updates is null || _installUpdatePending || _profileRecoveryOpen || _updateDialog is not null) return;
+        var token = _updateCts?.Token ?? CancellationToken.None;
+        await RefreshRollbackOptionsAsync(token);
+        var stack = new StackPanel { Spacing = 10 };
+        var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = "Previous versions", Content = stack, CloseButtonText = "Close" };
+        DesktopRollbackRequest? selected = null;
+        var resume = false;
+        if (_rollbackCanResume)
+        {
+            var button = new Button { Content = "Resume offline restore" };
+            button.Click += (_, _) => { resume = true; dialog.Hide(); };
+            stack.Children.Add(button);
+        }
+        foreach (var entry in _rollbackOptions ?? Array.Empty<DesktopRollbackOption>())
+        {
+            var label = $"{entry.Version} · Installed {entry.InstalledAt.ToLocalTime():g}";
+            if (entry is { State: "ready", Request: { } request })
+            {
+                var button = new Button { Content = $"Review rollback to {label}" };
+                button.Click += (_, _) => { selected = request; dialog.Hide(); };
+                stack.Children.Add(button);
+            }
+            else
+            {
+                stack.Children.Add(new TextBlock { Text = label + "\n" + entry.Reason, TextWrapping = TextWrapping.Wrap });
+            }
+        }
+        if (stack.Children.Count == 0) stack.Children.Add(new TextBlock { Text = "No previous versions are available.", TextWrapping = TextWrapping.Wrap });
+        _updateDialog = dialog;
+        try { await dialog.ShowAsync(); }
+        finally { _updateDialog = null; }
+        if (selected is not null) await HandleUpdateActionAsync("rollback", rollback: selected);
+        if (resume)
+        {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot, Title = "Resume rollback restore?",
+                Content = "Restore the backup already selected for this rollback. GoatCitadel stays offline until it finishes.",
+                PrimaryButtonText = "Resume restore", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            try
+            {
+                await _launcherService.RunAsync(new[] { "desktop-rollback", "restore" }, token);
+                await LaunchRuntimeAsync();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException)
+            { ShowToast("Rollback restore stopped: " + error.Message); }
+        }
+    }
+
+    private async Task RollbackAndRestartAsync(DesktopRollbackRequest request, CancellationToken token)
+    {
+        if (_installUpdatePending || _profileRecoveryOpen || _updateDialog is not null)
+            throw new InvalidOperationException("Close the other desktop dialog and try again.");
+        var choice = (_rollbackOptions ?? Array.Empty<DesktopRollbackOption>()).FirstOrDefault(entry =>
+            entry.State == "ready" && entry.Request == request);
+        if (choice is null) throw new InvalidOperationException("The reviewed rollback changed. Open Previous versions again.");
+        _installUpdatePending = true;
+        try
+        {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = $"Roll back to {choice.Version}?",
+                Content = $"Changes since {choice.RestorePointAt?.ToLocalTime():g} will leave the running copy. "
+                    + $"The installer must first create and verify {choice.RecoveryBackupName}, which keeps those changes.",
+                PrimaryButtonText = "Back up and roll back",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            var root = DesktopUpdateHandoff.ValidateInstalledHost(_launcherService.ResolveLauncher().InstallRoot, Environment.ProcessPath);
+            var result = await _launcherService.RunAsync(new[]
+                { "desktop-rollback", "prepare", request.TargetBuild, request.InstallerSha256, request.BackupName }, token);
+            var prepared = JsonSerializer.Deserialize<PreparedDesktopRollback>(result, DesktopUpdatePolicy.Json)
+                ?? throw new InvalidOperationException("Could not verify the prepared rollback.");
+            var expectedInstaller = Path.Join(root, "runtime", "updates", "installed", request.TargetBuild, "installer.exe");
+            if (!string.Equals(expectedInstaller, prepared.Installer, StringComparison.OrdinalIgnoreCase)
+                || prepared.RecoveryBackupName != choice.RecoveryBackupName)
+                throw new InvalidOperationException("The prepared recovery backup or installer changed.");
+            DesktopUpdateStore.AssertRegularPath(expectedInstaller);
+            var sidecars = Path.Join(Path.GetDirectoryName(expectedInstaller), "release-evidence");
+            var certificate = Path.Join(sidecars, DesktopUpdateEvidence.CertificateName);
+            var proof = Path.Join(sidecars, DesktopUpdateEvidence.ProofName);
+            DesktopUpdateEvidence? evidence = null;
+            if (File.Exists(certificate) || File.Exists(proof))
+            {
+                DesktopUpdateStore.AssertRegularPath(certificate);
+                DesktopUpdateStore.AssertRegularPath(proof);
+                if (new FileInfo(certificate).Length > DesktopUpdateEvidence.MaxFileBytes
+                    || new FileInfo(proof).Length > DesktopUpdateEvidence.MaxFileBytes)
+                    throw new IOException("Retained release evidence is too large.");
+                evidence = new(await File.ReadAllTextAsync(certificate, token), await File.ReadAllTextAsync(proof, token));
+            }
+            var release = new DesktopUpdateRelease(choice.Version, request.TargetBuild[^40..], 0, "", "", choice.InstalledAt, "",
+                new DesktopUpdateAsset("installer.exe", "", new FileInfo(expectedInstaller).Length, request.InstallerSha256),
+                evidence is not null);
+            if (!await StopRuntimeAsync())
+                throw new InvalidOperationException("The runtime could not stop. No installer was started.");
+            DesktopUpdateHandoff.Begin(root, expectedInstaller, release, evidence, rollback: true);
+            if (!DispatcherQueue.TryEnqueue(Quit))
+                throw new InvalidOperationException("GoatCitadel could not schedule its rollback shutdown.");
+        }
+        finally { _installUpdatePending = false; }
     }
 
     private async Task ShowUpdatesAsync()
@@ -190,6 +324,10 @@ public sealed partial class MainWindow
         stack.Children.Add(check);
         stack.Children.Add(notes);
         stack.Children.Add(later);
+        var openRollback = false;
+        var previousVersions = new Button { Content = "Previous versions" };
+        previousVersions.Click += (_, _) => { openRollback = true; _updateDialog?.Hide(); };
+        stack.Children.Add(previousVersions);
         _updateDialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot, Title = "GoatCitadel updates",
@@ -209,6 +347,7 @@ public sealed partial class MainWindow
         _ = HandleUpdateActionAsync("check");
         try { await _updateDialog.ShowAsync(); }
         finally { _updateDialog = null; _updateDialogText = null; _renderedUpdateStatus = null; }
+        if (openRollback) await ShowRollbackAsync();
     }
 
     private void RenderUpdateDialog(DesktopUpdateStatus status)

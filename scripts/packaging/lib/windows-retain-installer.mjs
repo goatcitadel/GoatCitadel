@@ -178,6 +178,7 @@ export async function retainWindowsInstaller({ installRoot, installer, installed
         path.join(stage, EVIDENCE),
         JSON.stringify({
           schemaVersion: 1,
+          rollbackProtocol: 1,
           build,
           version: manifest.version,
           sourceCommit: manifest.sourceCommit,

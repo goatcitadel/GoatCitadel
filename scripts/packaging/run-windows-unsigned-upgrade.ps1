@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][ValidateSet("windows-x64", "windows-arm64")][string]$Target,
-  [Parameter(Mandatory)][ValidateSet("preview-0.9.10-r2", "preview-0.9.11")][string]$Preview,
+  [Parameter(Mandatory)][ValidateSet("preview-0.9.10-r2", "preview-0.9.11", "f11-retained")][string]$Preview,
   [Parameter(Mandatory)][ValidateSet("sqlite", "bundled-postgres")][string]$StorageBackend,
   [Parameter(Mandatory)][ValidatePattern("^[0-9a-f]{40}$")][string]$CandidateCommit,
   [Parameter(Mandatory)][string]$CandidateVersion
@@ -51,8 +51,15 @@ if ($checksum -cne "$candidateHash *$asset" -or $manifest.sourceCommit -cne $Can
 $scratch = Join-Path $env:RUNNER_TEMP "windows-upgrade-proof"
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $baseline = Join-Path $scratch "$Preview-$Target.exe"
-$baselineUri = "https://github.com/goatcitadel/GoatCitadel/releases/download/$Preview/$asset"
-Invoke-WebRequest -Uri $baselineUri -OutFile $baseline -TimeoutSec 240
+if ($Preview -ceq 'f11-retained') {
+  $baselineHash = (Get-Content -LiteralPath (Join-Path $candidateDirectory 'rollback-predecessor.sha256') -Raw).Trim()
+  $source = @{ SourceCommit = $CandidateCommit; Installers = @{ $Target = $baselineHash } }
+  Copy-Item -LiteralPath (Join-Path $candidateDirectory 'rollback-predecessor.exe') -Destination $baseline
+}
+else {
+  $baselineUri = "https://github.com/goatcitadel/GoatCitadel/releases/download/$Preview/$asset"
+  Invoke-WebRequest -Uri $baselineUri -OutFile $baseline -TimeoutSec 240
+}
 if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $source.Installers[$Target]) {
   throw "The downloaded preview installer does not match its published SHA-256."
 }
@@ -97,6 +104,7 @@ $smoke = @{
     StorageBackend = $StorageBackend
     PostgresBin = $postgresBin
     RunnerArchitecture = $architecture
+    Rollback = ($Preview -ceq "f11-retained")
   }
 }
 & (Join-Path $PSScriptRoot "smoke-windows-installer.ps1") @smoke

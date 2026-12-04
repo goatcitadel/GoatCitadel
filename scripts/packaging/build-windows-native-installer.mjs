@@ -246,6 +246,7 @@ Source: "{#MyRetentionHelper}"; DestDir: "{tmp}"; DestName: "windows-retain-inst
 ; installer remains usable but truthfully reports proof unverified.
 
 [Icons]
+Name: "{autoprograms}\\Roll back GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; Parameters: "--rollback-dialog"
 Name: "{autoprograms}\\GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; AppUserModelID: "{#MyToastAppId}"; AppUserModelToastActivatorCLSID: "{#MyToastActivator}"
 Name: "{autodesktop}\\GoatCitadel"; Filename: "{app}\\{#MyDesktopExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
@@ -757,6 +758,36 @@ begin
   StagedPayloadPrepared := True;
 end;
 
+function IsReviewedRollback(): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 1 to ParamCount do
+    if CompareText(ParamStr(Index), '/ROLLBACK') = 0 then
+      Result := True;
+end;
+
+function RollbackArgument(): String;
+begin
+  Result := '';
+  if IsReviewedRollback() then Result := ' --rollback';
+end;
+
+procedure ValidateSetupDirection();
+var
+  StagedAppRoot: String;
+begin
+  StagedAppRoot := AddBackslash(GoatCitadelInstallStageRoot()) + 'app';
+  RunPayloadOperation(
+    AddBackslash(StagedAppRoot) + 'runtime\\node\\node.exe',
+    AddQuotes(AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs') + ' installer-rollback-check ' +
+      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')) + RollbackArgument(),
+    StagedAppRoot,
+    'Checking the installed version and rollback evidence'
+  );
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   FailureMessage: String;
@@ -764,6 +795,7 @@ begin
   Result := '';
   try
     PrepareStagedGoatCitadelPayload();
+    ValidateSetupDirection();
   except
     FailureMessage := GetExceptionMessage();
     // AssertInstallDestinationSafe can fail because a prior killed setup left a
@@ -1064,7 +1096,7 @@ begin
   try
     RunPayloadOperation(
       AddBackslash(StagedAppRoot) + 'runtime\\node\\node.exe',
-      '"' + AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs" installer-backup-preflight "' + ExpandConstant('{app}') + '"',
+      '"' + AddBackslash(StagedAppRoot) + 'bin\\goatcitadel.mjs" installer-backup-preflight "' + ExpandConstant('{app}') + '"' + RollbackArgument(),
       StagedAppRoot,
       'Backing up and verifying existing GoatCitadel data'
     );
@@ -1095,6 +1127,7 @@ begin
     // The bundle was already extracted and hash-validated under the same-volume transaction
     // stage. Promote before Inno begins its managed install transaction so any later Inno
     // failure reaches DeinitializeSetup with the old payload backup still available.
+    ValidateSetupDirection();
     StopExistingGoatCitadelRuntime(False);
     StopExistingGoatCitadelPayloadProcesses(False);
     PrepareVerifiedUpgradeBackup();

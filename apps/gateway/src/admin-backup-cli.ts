@@ -4,7 +4,13 @@ import { repoHasConfigMarker } from "./config-files.js";
 import { probeGatewayAddress } from "./gateway-liveness-probe.js";
 import { acquireRestoreLock, type RestoreLock } from "./restore-lock.js";
 import { restoreBackupOffline, verifyBackupOffline } from "./services/backup-retention-service.js";
-import { backupBeforeUpgrade, checkRestoreCanBeRecorded, recordDataRestored } from "./services/pre-upgrade-backup.js";
+import {
+  backupBeforeUpgrade,
+  checkRestoreCanBeRecorded,
+  listRollbackBackupPairs,
+  recordDataRestored,
+  verifyRollbackBackupPair,
+} from "./services/pre-upgrade-backup.js";
 import {
   assertNoUnfinishedRestore,
   beginRestore,
@@ -18,16 +24,55 @@ import {
 
 export async function runOfflineBackupCommand(action: string | undefined, args: string[]): Promise<void> {
   const rootDir = resolveRootDir();
+  if (action === "rollback-pairs" || action === "rollback-verify" || action === "rollback-restore") {
+    const { loadGatewayConfig } = await import("./config.js");
+    const config = await loadGatewayConfig(rootDir, { readOnly: true });
+    if (action === "rollback-pairs" && args.length === 0) {
+      process.stdout.write(JSON.stringify(await listRollbackBackupPairs(config)) + "\n");
+      return;
+    }
+    if (
+      (action === "rollback-verify" ? args.length === 2 : action === "rollback-restore" && args.length === 3) &&
+      args[0] &&
+      args[1]
+    ) {
+      const [targetBuild, backupName, expectedManifestSha256] = args;
+      if (action === "rollback-verify") {
+        await assertNoUnfinishedRestore(rootDir);
+        const verified = await verifyRollbackBackupPair(config, targetBuild, backupName);
+        process.stdout.write(JSON.stringify({ manifestSha256: verified.manifestSha256 }) + "\n");
+        return;
+      }
+      await withRestoreLock(rootDir, async (lock) => {
+        await assertGatewayStopped();
+        const verified = await verifyRollbackBackupPair(config, targetBuild, backupName);
+        if (verified.manifestSha256 !== expectedManifestSha256) throw new Error("The reviewed backup changed.");
+        const restored = await restoreRecorded(rootDir, verified.filePath, lock, expectedManifestSha256);
+        if (!restored.restored || restored.backupId !== backupName)
+          throw new Error("Could not confirm the rollback restore.");
+        process.stdout.write(JSON.stringify(restored) + "\n");
+      });
+      return;
+    }
+    throw new Error("Supply the reviewed target build and backup name.");
+  }
   if (action === "prepare-upgrade") {
-    const [flag, outgoingAppDir] = args;
+    const [flag, outgoingAppDir, backupFlag, rollbackBackupName] = args;
     const stagedAppDir = process.env.GOATCITADEL_APP_DIR?.trim();
     if (
-      args.length !== 2 || flag !== "--outgoing-app-dir" || !outgoingAppDir || !path.isAbsolute(outgoingAppDir)
-      || !stagedAppDir || !path.isAbsolute(stagedAppDir)
+      (args.length !== 2 &&
+        (args.length !== 4 ||
+          backupFlag !== "--rollback-backup-name" ||
+          !/^pre-upgrade-rollback-[a-f0-9]{24}$/u.test(rollbackBackupName ?? ""))) ||
+      flag !== "--outgoing-app-dir" ||
+      !outgoingAppDir ||
+      !path.isAbsolute(outgoingAppDir) ||
+      !stagedAppDir ||
+      !path.isAbsolute(stagedAppDir)
     ) {
       throw new Error("Upgrade backup requires absolute staged and outgoing app paths.");
     }
-    await prepareUpgradeBackup(rootDir, stagedAppDir, outgoingAppDir);
+    await prepareUpgradeBackup(rootDir, stagedAppDir, outgoingAppDir, rollbackBackupName);
     return;
   }
   if (action === "restore" && args.includes("--clear-pending")) {
@@ -78,7 +123,12 @@ export async function runOfflineBackupCommand(action: string | undefined, args: 
   throw new Error("Unknown backup command");
 }
 
-async function prepareUpgradeBackup(rootDir: string, stagedAppDir: string, outgoingAppDir: string): Promise<void> {
+async function prepareUpgradeBackup(
+  rootDir: string,
+  stagedAppDir: string,
+  outgoingAppDir: string,
+  rollbackBackupName?: string,
+): Promise<void> {
   const root = await fs.lstat(rootDir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined;
     throw error;
@@ -98,7 +148,7 @@ async function prepareUpgradeBackup(rootDir: string, stagedAppDir: string, outgo
     let outcome;
     try {
       await lock.confirm();
-      outcome = await backupBeforeUpgrade(config, { appDir: stagedAppDir, outgoingAppDir });
+      outcome = await backupBeforeUpgrade(config, { appDir: stagedAppDir, outgoingAppDir, rollbackBackupName });
     } finally {
       await bundledPostgres?.stop();
     }
@@ -143,7 +193,7 @@ async function withRestoreLock(rootDir: string, work: (lock: RestoreLock) => Pro
  * Gateway does not start on data the restore changed only partly. The record keeps how each
  * database looked, so clearing it leaves the upgrade backups of an untouched database reusable.
  */
-async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreLock) {
+async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreLock, expectedManifestSha256?: string) {
   let started: StartedRestore | undefined;
   // Once a hook has run, it removed the record or said itself why the Gateway will not start.
   let settled = false;
@@ -152,6 +202,7 @@ async function restoreRecorded(rootDir: string, filePath: string, lock: RestoreL
       rootDir,
       filePath,
       confirm: true,
+      ...(expectedManifestSha256 ? { expectedManifestSha256 } : {}),
       beforeRuntimeWrite: async (databasePaths, restoredDigests) => {
         // Checking the archive's databases can block long enough to stop the lock's refresh.
         await lock.confirm();
