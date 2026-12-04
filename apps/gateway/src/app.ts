@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
-import { MISSION_CONTROL_BASELINE_CSP } from "@goatcitadel/policy-engine";
+import { MISSION_CONTROL_SHELL_CSP } from "@goatcitadel/policy-engine";
 import { enterRequestAttribution } from "@goatcitadel/storage";
 import { loadLocalEnvFile } from "./env-file.js";
 import { gatewayPlugin, type GatewayPluginOptions } from "./plugins/storage.js";
@@ -144,7 +144,7 @@ function isSecureRuntimeConfigurationSubmitPath(url: string): boolean {
 // policy) and the offline PNG render evidence (which injects it) never drift apart. D4: fonts may be
 // inline data: URIs; scripts never run and no cross-origin fetch is allowed. Same-origin ('self')
 // shell assets can still load in the preview; the offline renders have no origin and no network.
-const BASELINE_CONTENT_SECURITY_POLICY = MISSION_CONTROL_BASELINE_CSP;
+const BASELINE_CONTENT_SECURITY_POLICY = MISSION_CONTROL_SHELL_CSP;
 
 interface GatewayRequestState {
   correlationId?: string;
