@@ -57,6 +57,7 @@ import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
 import {
   resolveMemoryContextAccessReceipt,
+  resolveMemoryEmbeddingWorkspaceBinding,
   resolveTrustedMemoryUsageWorkspaceId,
 } from "./memory-context-access-policy.js";
 import {
@@ -174,7 +175,14 @@ export class MemoryContextService {
           providerIsReal: currentEmbeddingProfile().provider !== "pseudo",
         }
       : await this.queryEmbedding
-          .resolve(input, prompt, accessReceipt.fingerprint, usageLineage, diagnostics)
+          .resolve(
+            input,
+            prompt,
+            accessReceipt.fingerprint,
+            usageLineage,
+            diagnostics,
+            await resolveMemoryEmbeddingWorkspaceBinding(this.storage, input.sessionId, input.workspaceId),
+          )
           .finally(() => {
             diagnostics.timings.embeddingMs = elapsedMs(embeddingStarted);
           });

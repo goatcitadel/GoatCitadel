@@ -44,6 +44,31 @@ export async function resolveMemoryContextAccessReceipt(
   };
 }
 
+/**
+ * The workspace a query embedding is attributed to and ward-checked against.
+ * A session's canonical workspace wins over a caller-supplied one. When a
+ * session is named but its workspace cannot be read, the binding is not
+ * established and remote embeddings must keep the text local.
+ */
+export type MemoryEmbeddingWorkspaceBinding =
+  | { readonly established: true; readonly workspaceId?: string }
+  | { readonly established: false };
+
+export async function resolveMemoryEmbeddingWorkspaceBinding(
+  storage: Storage,
+  sessionIdInput: string | undefined,
+  suppliedWorkspaceId: string | undefined,
+): Promise<MemoryEmbeddingWorkspaceBinding> {
+  const sessionId = sessionIdInput?.trim();
+  if (!sessionId) {
+    const workspaceId = suppliedWorkspaceId?.trim();
+    return workspaceId ? { established: true, workspaceId } : { established: true };
+  }
+  // Missing or unreadable session truth reads as undefined and fails closed.
+  const workspaceId = (await resolveTrustedMemoryUsageWorkspaceId(storage, sessionId))?.trim();
+  return workspaceId ? { established: true, workspaceId } : { established: false };
+}
+
 export async function resolveTrustedMemoryUsageWorkspaceId(
   storage: Storage,
   sessionId?: string,
