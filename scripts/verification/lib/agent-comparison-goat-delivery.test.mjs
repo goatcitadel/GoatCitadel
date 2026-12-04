@@ -43,7 +43,8 @@ async function fixture(t, fault) {
     reviewedAt: new Date().toISOString(),
     sourceReceipts: [{ path: "native-launch.json", sha256: sha256(JSON.stringify(launch)) }],
   });
-  const due = Date.now() + 1500;
+  // Far enough ahead that a slow runner still reads the job as not yet due, inside the 30 s observation window.
+  const due = Date.now() + 5000;
   const authorization = {
     channelKey: "telegram",
     connectionId: "11111111-1111-4111-8111-111111111111",

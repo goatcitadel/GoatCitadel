@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ScheduledChatProviderRouteError } from "../chat-feature-admission-service.js";
+import { ConflictError } from "@goatcitadel/contracts";
 import type { CronRunExecutionToken, DurableRunRecord, DurableRunStatus } from "@goatcitadel/contracts";
 import { Storage } from "@goatcitadel/storage";
 import { buildCronChatAdmissionIdentity } from "../chat-autonomous-turn-service.js";
@@ -311,6 +312,50 @@ describe("HX-204 canonical cron settlement evidence", () => {
       expect(storage.cronJobs.get("unverifiable-provider")?.activeRunId).toBeUndefined();
       await service.recoverPendingAgentTurnCronRuns();
       expect(handler).toHaveBeenCalledTimes(1);
+    } finally {
+      storage.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("settles a run whose Chat session already holds an active turn so the job is not left with an active run", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-cron-session-busy-"));
+    const storage = createStorage(root);
+    try {
+      seedAgentTurnJob(storage, "busy-session");
+      // Same shape as the storage admission owner's one-active-turn refusal.
+      const busy = () =>
+        new ConflictError({
+          code: "STATE_CONFLICT",
+          message: "Session already has one active durable turn admission.",
+          details: { sessionMutationAdmissionCode: "SESSION_MUTATION_TURN_ALREADY_ACTIVE" },
+        });
+      const admitChild = createAgentHandler(storage);
+      let sessionBusy = true;
+      const handler = vi.fn(async (input: Parameters<typeof admitChild>[0]) => {
+        if (sessionBusy) throw busy();
+        return await admitChild(input);
+      });
+      const service = createService(storage, handler);
+      await expect(service.runCronJobNow("busy-session")).rejects.toThrow(
+        "Session already has one active durable turn admission.",
+      );
+      const runs = storage.cronRuns.listByJob("busy-session");
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ status: "failed", phase: "settlement" });
+      expect(runs[0]?.childDurableRunId).toBeUndefined();
+      expect(storage.cronJobs.get("busy-session")).toMatchObject({
+        activeRunId: undefined,
+        lastRunStatus: "failed",
+        lastRunId: runs[0]?.runId,
+      });
+      await service.recoverPendingAgentTurnCronRuns();
+      expect(handler).toHaveBeenCalledTimes(1);
+      // Once the session is free, the next occurrence is admitted instead of being fenced forever.
+      sessionBusy = false;
+      const next = await service.runCronJobNow("busy-session", { force: true });
+      expect(next.runId).not.toBe(runs[0]?.runId);
+      expect(handler).toHaveBeenCalledTimes(2);
     } finally {
       storage.close();
       fs.rmSync(root, { recursive: true, force: true });

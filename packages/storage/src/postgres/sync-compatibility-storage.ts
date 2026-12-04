@@ -2,6 +2,7 @@ import { Storage } from "../index.js";
 import type { DatabaseClient } from "../db.js";
 import type { PostgresConnectionOptions } from "./client.js";
 import { applyPostgresMigrationsSync } from "./migrator.js";
+import { assertSupportedPostgresServerVersionSync } from "./server-version.js";
 import {
   PostgresSyncDatabaseClient,
   type PostgresSyncDatabaseClientObservability,
@@ -50,6 +51,7 @@ export function createPostgresSyncCompatibilityStorage(
     },
   );
   try {
+    assertSupportedPostgresServerVersionSync(migrationDb);
     dependencies.applyMigrations(migrationDb, { migrationsTable: options.migrationsTable });
   } catch (error) {
     throw closePreservingFailure(migrationDb, error, "PostgreSQL migration storage cleanup failed");

@@ -12,6 +12,7 @@ import {
   type NativePostgresCommands,
   discoverNativePostgresCommands,
   highestVersionedNativePostgresCommands,
+  listTooOldNativePostgresInstalls,
   nativePostgresCommandsFromPathEnv,
   nativePostgresCommandsInBinDir,
   nativePostgresInstallRoots,
@@ -225,6 +226,7 @@ export async function ensureBundledPostgresRuntime(
   throw attachOperatorSummary(
     new NonRetryableStartupError(
       [
+        ...tooOldNativePostgresLines(),
         "Bundled Postgres is enabled but no managed runtime backend is available.",
         "Docker is NOT required — a local PostgreSQL install is the preferred backend, but none",
         "was found on this host and the Docker fallback is unavailable too. Choose one:",
@@ -1057,6 +1059,16 @@ async function markNativeBundledPostgresBackend(dataDir: string): Promise<void> 
   );
 }
 
+/** Leading refusal line naming local PostgreSQL installs that discovery skipped as too old; empty when none. */
+function tooOldNativePostgresLines(): string[] {
+  const skipped = listTooOldNativePostgresInstalls();
+  if (skipped.length === 0) {
+    return [];
+  }
+  const found = skipped.map((install) => `PostgreSQL ${install.major} at ${install.binDir}`).join("; ");
+  return [`GoatCitadel needs PostgreSQL 16 or newer. Found ${found}, which is too old to use.`];
+}
+
 function buildNativeCommandsUnavailableMessage(config: GatewayRuntimeConfig): string {
   const binDir = config.assistant.database.bundledPostgres.binDir?.trim();
   const dataDir = path.resolve(config.rootDir, config.assistant.database.bundledPostgres.dataDir);
@@ -1065,6 +1077,7 @@ function buildNativeCommandsUnavailableMessage(config: GatewayRuntimeConfig): st
       ? `Configured bundledPostgres.binDir did not contain both initdb and pg_ctl: ${binDir}.`
       : `Bundled Postgres dataDir was initialized by the native backend but no local PostgreSQL server tools were found: ${dataDir}.`;
   return [
+    ...tooOldNativePostgresLines(),
     "Bundled Postgres native backend is required but unavailable.",
     detail,
     "Install PostgreSQL server tools, set assistant.database.bundledPostgres.binDir to their bin directory, or move this dataDir aside before choosing Docker fallback.",
@@ -1695,6 +1708,7 @@ function wait(ms: number): Promise<void> {
 }
 
 export const __bundledPostgresRuntimeInternals = {
+  buildNativeCommandsUnavailableMessage,
   discoverNativePostgresCommands,
   highestVersionedNativePostgresCommands,
   nativePostgresInstallRoots,

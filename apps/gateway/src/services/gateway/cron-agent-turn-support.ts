@@ -1,9 +1,10 @@
-import type {
-  CronAgentTurnConfig,
-  CronJobRecord,
-  CronRunExecutionToken,
-  CronRunLinkage,
-  CronRunRecord,
+import {
+  ConflictError,
+  type CronAgentTurnConfig,
+  type CronJobRecord,
+  type CronRunExecutionToken,
+  type CronRunLinkage,
+  type CronRunRecord,
 } from "@goatcitadel/contracts";
 import { normalizeFollowThroughSchedule } from "../follow-through-schedule-input.js";
 
@@ -48,6 +49,19 @@ export type AgentTurnCronRunHandler = (input: {
   /** Server-resolved workspace of the job's citadel; absent for global jobs. */
   workspaceId?: string;
 }) => Promise<AgentTurnCronRunOutcome>;
+
+/**
+ * The session admission owner refused the child turn because the Chat session
+ * already holds its one active turn. Nothing was admitted for the occurrence,
+ * so the cron owner can settle it instead of leaving it admitting.
+ */
+export function isAgentTurnSessionBusyConflict(error: unknown): error is ConflictError {
+  return (
+    error instanceof ConflictError &&
+    (error.details as { sessionMutationAdmissionCode?: unknown } | undefined)?.sessionMutationAdmissionCode ===
+      "SESSION_MUTATION_TURN_ALREADY_ACTIVE"
+  );
+}
 
 /**
  * Normalize + validate the `agent_turn` action config. Rejects an empty prompt
@@ -169,6 +183,14 @@ function normalizeAgentTurnCreatedBy(value: unknown): NonNullable<CronAgentTurnC
   };
 }
 
+/** A deterministic refusal before the handler runs: the same occurrence fails the same way on every attempt. */
+export class AgentTurnCronConfigurationError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "AgentTurnCronConfigurationError";
+  }
+}
+
 /**
  * Admit a scheduled `agent_turn` child under the canonical cron execution
  * token. Enqueue/attachment is deliberately non-terminal: the automation
@@ -195,11 +217,13 @@ export async function runAgentTurnCronJob(input: {
     !Number.isSafeInteger(input.cronRun.executionGeneration) ||
     input.cronRun.executionGeneration < 1
   ) {
-    throw new Error(`Canonical cron execution token does not own ${input.job.jobId}/${input.runId}.`);
+    throw new AgentTurnCronConfigurationError(
+      `Canonical cron execution token does not own ${input.job.jobId}/${input.runId}.`,
+    );
   }
   const agentTurnConfig = input.job.actionConfig?.agentTurn;
   if (!agentTurnConfig?.prompt?.trim()) {
-    throw new Error(`agent_turn cron job missing prompt: ${input.normalizedJobId}`);
+    throw new AgentTurnCronConfigurationError(`agent_turn cron job missing prompt: ${input.normalizedJobId}`);
   }
   const outcome = await input.runHandler({
     job: input.job,
