@@ -11,4 +11,9 @@ internal static class CanvasNavigationPolicy
         relay.AbsolutePath == "/canvas-widget-frame.html";
 
     internal static bool IsInlineDocument(string target) => target is "about:srcdoc" or "about:blank";
+
+    // For a nested popup WebView2 can report the source frame ID without its parent.
+    internal static bool IsPopupSource(
+        IReadOnlySet<uint> canvasFrameIds, uint frameId, string cockpitSource, string frameSource) =>
+        canvasFrameIds.Contains(frameId) || IsRelay(cockpitSource, frameSource);
 }

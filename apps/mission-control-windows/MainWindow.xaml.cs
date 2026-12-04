@@ -266,15 +266,15 @@ public sealed partial class MainWindow : Window
             {
                 if (ReferenceEquals(view, MissionWebView) && _webViewNavigationSucceeded) RecordWebViewNavigation();
             };
+            var isCanvasPopup = RegisterCanvasFrameNavigation(view.CoreWebView2);
             view.CoreWebView2.NewWindowRequested += (_, args) =>
             {
                 // Never let window.open / target=_blank spawn an off-allowlist popup WebView.
                 args.Handled = true;
-                if (IsCanvasPopup(args.OriginalSourceFrameInfo, view.CoreWebView2.Source)) return;
+                if (isCanvasPopup(args.OriginalSourceFrameInfo)) return;
                 if (ReferenceEquals(view, MissionWebView))
                     TryAction(() => OpenTargetService.OpenBrowserPopup(args.Uri, args.IsUserInitiated));
             };
-            RegisterCanvasFrameNavigation(view.CoreWebView2);
             _webViewReady = true;
         }
         catch (InvalidOperationException error)
