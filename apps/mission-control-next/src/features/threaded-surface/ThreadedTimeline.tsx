@@ -296,10 +296,11 @@ export function ThreadedTimeline({
       : (lastTurn?.trace.status ?? null);
   const sessionId = props.thread?.sessionId ?? visibleOptimisticUserMessage?.sessionId ?? null;
   const canvas = useSessionCanvas(
-    sessionId,
+    props.mode === "chat" ? (props.thread?.sessionId ?? null) : null,
     props.workspaceId,
     props.mode === "chat" &&
       Boolean(
+        props.thread?.hasCanvasWidgets ||
         props.thread?.turns.some((turn) => turn.generatedArtifacts?.some((artifact) => artifact.kind === "canvas")),
       ),
   );

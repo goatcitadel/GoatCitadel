@@ -10,12 +10,16 @@ type Widget = CanvasWidgetRecord & { report?: CanvasReport };
 type SessionWidgets = { widgets: Widget[]; htmlEnabled: boolean };
 const route = "/api/v1/canvas/widgets";
 
-export function useSessionCanvas(sessionId: string | null, workspaceId: string | undefined, visible: boolean) {
+export function useSessionCanvas(
+  sessionId: string | null,
+  workspaceId: string | undefined,
+  hasSessionWidgets: boolean,
+) {
   const scope = new URLSearchParams({ sessionId: sessionId ?? "", workspaceId: workspaceId ?? "default" }).toString();
   const [state, setState] = useState<{ scope: string; data: SessionWidgets }>();
   const [revision, refresh] = useState(0);
   useEffect(() => {
-    if (!sessionId || !visible) return;
+    if (!sessionId || !hasSessionWidgets) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
@@ -29,8 +33,8 @@ export function useSessionCanvas(sessionId: string | null, workspaceId: string |
       stopped = true;
       clearTimeout(timer);
     };
-  }, [sessionId, visible, scope, revision]);
-  const data = visible && state?.scope === scope ? state.data : undefined;
+  }, [sessionId, hasSessionWidgets, scope, revision]);
+  const data = sessionId && hasSessionWidgets && state?.scope === scope ? state.data : undefined;
   return {
     widgets: data?.widgets ?? [],
     htmlEnabled: data?.htmlEnabled === true,

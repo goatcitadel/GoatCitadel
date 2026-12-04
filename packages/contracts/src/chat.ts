@@ -2404,6 +2404,8 @@ export interface ChatThreadResponse {
   activeLeafTurnId?: string;
   selectedTurnId?: string;
   turns: ChatThreadTurnRecord[];
+  /** Canvas artifacts exist in the session, possibly on an unselected branch. */
+  hasCanvasWidgets?: boolean;
   /** Additive retained-system projection; absent on older cached responses. */
   systemNotices?: ChatThreadSystemNoticeRecord[];
   /** Count omitted before the bounded retained-system projection. */
