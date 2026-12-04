@@ -163,6 +163,16 @@ describe("native first-run setup", () => {
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose your safety settings");
     expect(api.completeOnboarding).not.toHaveBeenCalled();
   });
+  it("step summary renders model and provider on separate lines", async () => {
+    await render();
+    await click("Continue setup");
+    const lines = [...stepButton("Choose a model").querySelectorAll("[data-summary-line]")];
+    expect(lines.map((line) => line.textContent)).toEqual(["model-a", "Provider A"]);
+    for (const line of lines) {
+      expect(line.className).toContain("truncate");
+      expect(line.getAttribute("title")).toBe(line.textContent);
+    }
+  });
   it("reports a failed saved Firecrawl connection before letting setup proceed", async () => {
     const firecrawl = {
       enabled: true,

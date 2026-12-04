@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { onboardingFixture } from "../../../features/native-routes/settings/onboarding.test-support";
-import { firstRunModelSummary, firstRunSafetySummary } from "./first-run-summaries";
+import { firstRunModelSummary, firstRunModelSummaryParts, firstRunSafetySummary } from "./first-run-summaries";
+
+describe("firstRunModelSummaryParts", () => {
+  it("returns the model and the saved provider name separately", () => {
+    expect(firstRunModelSummaryParts(onboardingFixture())).toEqual({ model: "model-a", provider: "Provider A" });
+  });
+
+  it("leaves the provider out when it has no saved name", () => {
+    const state = onboardingFixture();
+    state.settings.llm.activeProviderId = "provider-unlisted-id";
+    expect(firstRunModelSummaryParts(state)).toEqual({ model: "model-a" });
+  });
+
+  it("returns null when no model is confirmed", () => {
+    const noModel = onboardingFixture();
+    noModel.settings.llm.activeModel = "  ";
+    expect(firstRunModelSummaryParts(noModel)).toBeNull();
+  });
+});
 
 describe("firstRunModelSummary (ST-N06)", () => {
   it("names the model and then the provider by its saved name", () => {

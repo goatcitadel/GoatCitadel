@@ -16,7 +16,7 @@ import { FirstRunChecks } from "./FirstRunChecks";
 import { FirstRunWebSearch } from "./FirstRunWebSearch";
 import { McpDraftLeave } from "./McpDraftLeave";
 import { SetupStepBadge } from "./GuidedModelSteps";
-import { firstRunModelSummary, firstRunSafetySummary } from "./first-run-summaries";
+import { firstRunModelSummary, firstRunModelSummaryParts, firstRunSafetySummary } from "./first-run-summaries";
 import { useFirstRunSetup, type FirstRunStep } from "./use-first-run-setup";
 
 const STEPS: readonly { id: FirstRunStep; label: string; detail: string }[] = [
@@ -100,6 +100,7 @@ export function FirstRunArea() {
                           ? firstRunSafetySummary(state)
                           : `First response: ${progress.firstResponseLabel}`
                     : item.detail;
+                const modelParts = done && !current && item.id === "model" ? firstRunModelSummaryParts(state) : null;
                 return (
                   <li key={item.id} className="min-w-0">
                     <button
@@ -121,7 +122,25 @@ export function FirstRunArea() {
                         <SetupStepBadge phase={done ? "done" : current ? "current" : "not_started"} />
                       </span>
                       <span className="block text-sm font-semibold text-fg">{item.label}</span>
-                      <span className="mt-1 block break-words text-xs text-fg-muted">{summary}</span>
+                      {modelParts ? (
+                        // One truncated line each, so the row height never depends on where the text would wrap.
+                        <span className="mt-1 block w-full min-w-0 text-xs text-fg-muted">
+                          <span data-summary-line className="block truncate" title={modelParts.model}>
+                            {modelParts.model}
+                          </span>
+                          {modelParts.provider ? (
+                            <>
+                              {/* Keeps the spoken label "model · provider" while the lines stack visually. */}
+                              <span className="sr-only"> · </span>
+                              <span data-summary-line className="block truncate" title={modelParts.provider}>
+                                {modelParts.provider}
+                              </span>
+                            </>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="mt-1 block break-words text-xs text-fg-muted">{summary}</span>
+                      )}
                     </button>
                   </li>
                 );
