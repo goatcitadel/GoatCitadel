@@ -1,6 +1,6 @@
 import { AssistantReadinessService } from "./assistant-readiness-service.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
-import { resolveMemoryEmbeddingsRuntime } from "./memory-embeddings-runtime.js";
+import { resolveWorkspaceEmbeddingMode } from "./memory-embeddings-runtime.js";
 export function createAssistantReadinessForGateway(
   gateway: Pick<
     GatewayRouteCompositionPort,
@@ -12,13 +12,20 @@ export function createAssistantReadinessForGateway(
   return new AssistantReadinessService({
     setupReviewOwner: gateway.chatAssistant.setupPlans,
     readSession: async (sessionId) => {
+      const storage = gateway.storage;
       const [meta, session, prefs, flags] = await Promise.all([
-        gateway.storage.chatSessionMeta.get(sessionId),
-        gateway.storage.sessions.getBySessionId(sessionId),
-        gateway.storage.chatSessionPrefs.get(sessionId),
+        storage.chatSessionMeta.get(sessionId),
+        storage.sessions.getBySessionId(sessionId),
+        storage.chatSessionPrefs.get(sessionId),
         gateway.readFeatureFlags(),
       ]);
       if (!meta) return undefined;
+      // A route_local ward on this session's Citadel keeps its memory search on word match.
+      const embeddingMode = await resolveWorkspaceEmbeddingMode(
+        meta.workspaceId,
+        { config, env: process.env },
+        () => storage,
+      );
       return {
         sessionId,
         workspaceId: meta.workspaceId,
@@ -29,7 +36,7 @@ export function createAssistantReadinessForGateway(
         configRevision: gateway.readSettingsRevision(),
         memoryEnabled: config.assistant.memory.enabled,
         flags: { ...flags },
-        memoryMatchMode: resolveMemoryEmbeddingsRuntime({ config, env: process.env }).status.matchMode,
+        memoryMatchMode: embeddingMode.matchMode,
       };
     },
     readLearningReadiness: (input) => gateway.chatAssistant.readLearningReadiness(input),

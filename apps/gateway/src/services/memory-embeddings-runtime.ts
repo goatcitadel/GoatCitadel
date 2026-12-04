@@ -351,10 +351,17 @@ async function workspaceAllowsRemoteEmbeddings(
 ): Promise<boolean> {
   const storage = wardStorage?.();
   if (!storage) return true;
-  const results = await Promise.all(
-    REMOTE_EMBEDDING_WARD_ACTIONS.map((action) => resolveWardEffectForExternalAction({ storage, workspaceId, action })),
-  );
-  return results.every((result) => result.effect === undefined);
+  try {
+    const results = await Promise.all(
+      REMOTE_EMBEDDING_WARD_ACTIONS.map((action) =>
+        resolveWardEffectForExternalAction({ storage, workspaceId, action }),
+      ),
+    );
+    return results.every((result) => result.effect === undefined);
+  } catch {
+    // A ward that cannot be read fails closed: the text stays on this computer.
+    return false;
+  }
 }
 
 function remoteHostLabel(url: string | undefined): string {

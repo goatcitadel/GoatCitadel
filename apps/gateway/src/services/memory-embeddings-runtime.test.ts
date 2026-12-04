@@ -285,6 +285,24 @@ describe("remote memory embeddings governance", () => {
     }
   });
 
+  it("a ward lookup failure keeps the workspace on word match", async () => {
+    const storage = {
+      workspaces: { find: () => ({ citadelId: "citadel-private" }) },
+      citadels: {
+        listWards: async () => {
+          throw new Error("ward storage unavailable");
+        },
+      },
+    };
+    await expect(
+      resolveWorkspaceEmbeddingMode(
+        "private",
+        { config: withEmbeddings(REMOTE, ["api.example.com"]), env: {} },
+        () => storage,
+      ),
+    ).resolves.toEqual({ matchMode: "word_match_only", reason: "route_local_ward" });
+  });
+
   it("a local source needs no ward check", async () => {
     const storage = wardStorage({ "citadel-private": [{ effect: "route_local", actionPattern: "model.chat.*" }] });
     const input = {
