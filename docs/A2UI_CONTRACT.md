@@ -3,6 +3,8 @@
 Last updated: 2026-05-22
 Contract id: `a2ui.v1`
 
+> Superseded for live Chat by [Canvas widgets](testing/CANVAS_VALIDATION_CHECKLIST.md). This contract documents the archived Office Lab and historical proof bundles.
+
 ## Purpose
 
 This document defines the first repo-native A2UI contract for GoatCitadel.

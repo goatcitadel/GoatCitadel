@@ -12,6 +12,7 @@ type FeatureControl = {
   slug: string;
   legacyDefaultCouldBeOff?: boolean;
   setup?: { label: string; href: string };
+  firstRunGroup?: "memory" | "voice" | "automation" | "media" | "computer_use" | "learning" | "chat";
 };
 type FeatureControls = {
   [Flag in ShippedFeatureFlag]: FeatureControl & { switchable: (typeof SHIPPED_FEATURE_SWITCHABILITY)[Flag] };
@@ -441,6 +442,22 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat",
     slug: "claude-cli-warm-continuation",
     switchable: true,
+  },
+  canvasWidgetsV1Enabled: {
+    label: "Canvas widgets",
+    description: "Show reports and interactive widgets in Chat.",
+    usedIn: "Chat",
+    slug: "canvas-widgets",
+    switchable: true,
+    firstRunGroup: "chat",
+  },
+  canvasHtmlWidgetsV1Enabled: {
+    label: "Interactive HTML widgets",
+    description: "Run interactive HTML widgets in isolated frames. Reports remain available when this is off.",
+    usedIn: "Chat",
+    slug: "canvas-html-widgets",
+    switchable: true,
+    firstRunGroup: "chat",
   },
 } as const satisfies FeatureControls;
 

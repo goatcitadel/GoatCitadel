@@ -153,6 +153,7 @@ export type * from "./admin.js";
 export * from "./voice.js";
 export type * from "./a2a.js";
 export type * from "./a2ui.js";
+export * from "./canvas.js";
 export type * from "./companion.js";
 export type * from "./companion-auth.js";
 export * from "./mobile.js";

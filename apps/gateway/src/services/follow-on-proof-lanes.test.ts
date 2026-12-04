@@ -385,7 +385,7 @@ describe("follow-on proof lane builders", () => {
     vi.useRealTimers();
   });
 
-  it("marks A2UI current when Mission Control and Android proof are both on file", () => {
+  it("requests fresh Chat widget proof even when historical companion proof is current", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-31T18:14:00.000Z"));
 
@@ -401,7 +401,7 @@ describe("follow-on proof lane builders", () => {
       },
     });
 
-    expect(draft.summary).toContain("Android Canvas proof is on file");
+    expect(draft.summary).toContain("Chat widget verification checklist");
     expect(draft.steps).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -411,7 +411,7 @@ describe("follow-on proof lane builders", () => {
         expect.objectContaining({
           stepId: "boundary",
           status: "ready",
-          instructions: expect.stringContaining("Android-resident companion proof is now on file"),
+          instructions: expect.stringContaining("WebRTC egress"),
         }),
         expect.objectContaining({
           stepId: "bundle",
@@ -437,13 +437,13 @@ describe("follow-on proof lane builders", () => {
       },
     });
 
-    expect(draft.summary).toContain("blocked until the live contract");
+    expect(draft.summary).toContain("blocked until the runtime metadata");
     expect(draft.steps).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           stepId: "preflight",
           status: "blocked",
-          instructions: "Resolve the missing A2UI contract before attempting any proof-lane claim.",
+          instructions: "Resolve missing Canvas readiness metadata before recording proof.",
         }),
         expect.objectContaining({
           stepId: "mission-control",
@@ -454,7 +454,7 @@ describe("follow-on proof lane builders", () => {
           stepId: "boundary",
           status: "blocked",
           instructions:
-            "No companion-capable platform targets are declared, so platform boundary proof cannot be recorded yet.",
+            "No companion platform targets are listed. Record the Cockpit and Windows results independently.",
         }),
         expect.objectContaining({
           stepId: "bundle",

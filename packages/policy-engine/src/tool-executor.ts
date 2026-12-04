@@ -190,6 +190,7 @@ export interface ToolExecutorRuntimeHooks {
   ) => Promise<boolean>;
   /** Read-only, server-scoped callable metadata. Discovery never grants invocation authority. */
   searchCapabilities?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  showCanvasWidget?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   /** Read-only scoped capability/setup explanations. Never grants invocation authority. */
   explainCapabilities?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   /** Read-only exact-byte skill content; Gateway revalidates callable state and tree integrity. */
@@ -575,6 +576,10 @@ export async function executeTool(
         throw new Error("Optional input requires only a bounded title and question.");
       }
       return finalizeToolResult({ status: "optional_input_requested", title: title.trim(), question: question.trim() });
+    }
+    case "canvas.show": {
+      if (!runtimeHooks.showCanvasWidget) throw new Error("Canvas is unavailable in this runtime.");
+      return finalizeToolResult(await runtimeHooks.showCanvasWidget(request));
     }
     case "capabilities.search": {
       if (!parseCapabilitySearchArgs(request.args)) {

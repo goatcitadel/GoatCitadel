@@ -141,6 +141,16 @@ describe("chat thread utils", () => {
           }),
           userMessage: makeMessage("user-turn-2a", "user", "Path A"),
           assistantMessage: makeMessage("assistant-turn-2a", "assistant", "A"),
+          generatedArtifacts: [
+            {
+              artifactId: "widget-a",
+              kind: "canvas",
+              title: "Launch report",
+              sourceSurface: "chat",
+              version: 1,
+              createdAt: "2026-03-07T00:01:00.000Z",
+            },
+          ],
         },
         {
           trace: makeTrace("turn-2b", {
@@ -164,6 +174,8 @@ describe("chat thread utils", () => {
     });
 
     expect(thread.turns.map((turn) => turn.turnId)).toEqual(["turn-1", "turn-2b", "turn-3b"]);
+    expect(thread.hasCanvasWidgets).toBe(true);
+    expect(thread.turns.flatMap((turn) => turn.generatedArtifacts ?? [])).toEqual([]);
     expect(thread.turns[1]?.branch).toMatchObject({
       siblingTurnIds: ["turn-2a", "turn-2b"],
       activeSiblingIndex: 1,

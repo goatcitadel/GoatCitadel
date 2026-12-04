@@ -137,11 +137,15 @@ export function buildChatThreadResponse(input: {
       };
     });
 
+  const hasCanvasWidgets = nodes.some((node) =>
+    node.generatedArtifacts?.some((artifact) => artifact.kind === "canvas"),
+  );
   return {
     sessionId: input.sessionId,
     activeLeafTurnId: validActiveLeafTurnId,
     selectedTurnId: validActiveLeafTurnId,
     turns,
+    ...(hasCanvasWidgets ? { hasCanvasWidgets: true } : {}),
     systemNotices,
     systemNoticeHiddenCount,
   };

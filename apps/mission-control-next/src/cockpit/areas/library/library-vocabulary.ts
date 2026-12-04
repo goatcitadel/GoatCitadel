@@ -108,6 +108,7 @@ const ARTIFACT_KIND: Record<ChatGeneratedArtifactKind, string> = {
   mermaid: "Diagram",
   code: "Code",
   text: "Text",
+  canvas: "Canvas widget",
 };
 export const artifactKindLabel = (value: ChatGeneratedArtifactKind) => ARTIFACT_KIND[value];
 

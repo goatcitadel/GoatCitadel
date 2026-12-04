@@ -4,7 +4,7 @@ import type {
   ChatGeneratedArtifactRecord,
   ChatGeneratedArtifactSourceSurface,
 } from "@goatcitadel/contracts";
-import { NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import { CANVAS_SESSION_WIDGET_LIMIT, NotFoundError, ValidationError } from "@goatcitadel/contracts";
 
 interface ChatGeneratedArtifactRow {
   artifact_id: string;
@@ -110,6 +110,84 @@ export class ChatGeneratedArtifactRepository {
   }
 
   public create(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
+    return input.kind === "canvas" ? this.createCanvasWidget(input) : this.insert(input);
+  }
+
+  public createCanvasWidget(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
+    const artifactId = sanitizeRequired(input.artifactId, "artifactId");
+    const sessionId = sanitizeRequired(input.sessionId, "sessionId");
+    const workspaceId = sanitizeRequired(input.workspaceId ?? "", "workspaceId");
+    if (input.kind !== "canvas" || !input.contentHash) {
+      throw new ValidationError({ message: "A Canvas widget requires immutable content evidence." });
+    }
+    return this.db.transaction("immediate", () => {
+      if (this.db.dialect === "postgres") {
+        // Share the lifecycle owner's lock namespace so close and admission cannot race.
+        this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@sessionId, 411))").get({ sessionId });
+      }
+      const active = this.db
+        .prepare(
+          `SELECT 1 FROM chat_session_meta
+        WHERE session_id = @sessionId AND workspace_id = @workspaceId AND lifecycle_status = 'active'`,
+        )
+        .get({ sessionId, workspaceId });
+      if (!active) throw new NotFoundError({ entity: "Canvas session", id: sessionId });
+      const previous = toChatGeneratedArtifactRow(this.getStmt.get(artifactId));
+      if (previous) {
+        if (
+          previous.kind !== "canvas" ||
+          previous.session_id !== sessionId ||
+          previous.workspace_id !== workspaceId ||
+          previous.turn_id !== input.turnId ||
+          previous.content_hash !== input.contentHash
+        ) {
+          throw new ValidationError({ message: "Canvas tool replay changed the widget identity or content." });
+        }
+        return mapRow(previous);
+      }
+      const count = this.db
+        .prepare(
+          `SELECT COUNT(*) AS total FROM chat_generated_artifacts
+        WHERE session_id = @sessionId AND kind = 'canvas'`,
+        )
+        .get<{ total: number | string | bigint }>({ sessionId });
+      if (Number(count?.total) >= CANVAS_SESSION_WIDGET_LIMIT) {
+        throw new ValidationError({ message: "Canvas is limited to 32 widgets per session." });
+      }
+      return this.insert({ ...input, artifactId, sessionId, workspaceId });
+    });
+  }
+
+  public listCanvasWidgets(scope: { sessionId: string; workspaceId: string }): ChatGeneratedArtifactRecord[] {
+    return toChatGeneratedArtifactRows(
+      this.db
+        .prepare(
+          `SELECT * FROM chat_generated_artifacts
+      WHERE session_id = @sessionId AND workspace_id = @workspaceId AND kind = 'canvas'
+      ORDER BY created_at, artifact_id LIMIT 32`,
+        )
+        .all(scope),
+    ).map(mapRow);
+  }
+
+  public setCanvasWidgetPin(
+    artifactId: string,
+    scope: { sessionId: string; workspaceId: string },
+    pinned: boolean,
+  ): void {
+    this.db.transaction("immediate", () => {
+      const row = this.lockForVersion(artifactId);
+      if (row.kind !== "canvas" || row.sessionId !== scope.sessionId || row.workspaceId !== scope.workspaceId) {
+        throw new NotFoundError({ entity: "Canvas widget", id: artifactId });
+      }
+      const envelope = JSON.parse(row.content) as { source: string; pinned: boolean };
+      this.db
+        .prepare("UPDATE chat_generated_artifacts SET content = ? WHERE artifact_id = ?")
+        .run(JSON.stringify({ ...envelope, pinned }), artifactId);
+    });
+  }
+
+  private insert(input: ChatGeneratedArtifactRecord): ChatGeneratedArtifactRecord {
     this.insertStmt.run({
       artifactId: sanitizeRequired(input.artifactId, "artifactId"),
       sessionId: sanitizeRequired(input.sessionId, "sessionId"),

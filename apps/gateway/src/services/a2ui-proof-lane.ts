@@ -19,49 +19,41 @@ export function buildA2UIProofLaneDraft(report: FollowOnParityReport): A2UIProof
   );
   const missionControlReady = (contract?.scopes.includes("ui_canvas") ?? false) && canvasCatalogReady;
   const companionDeclared = report.canvas.platformTargets.length > 0;
-  const proofCurrent =
-    report.canvas.artifactStatus.hasArtifact &&
-    report.canvas.artifactStatus.freshness === "current" &&
-    report.canvas.artifactStatus.matchedCurrentProfile;
   const steps: FollowOnProofLaneStepRecord[] = [
     {
       stepId: "preflight",
-      title: "Capture live A2UI contract state",
+      title: "Check Canvas availability",
       status: contract ? "ready" : "blocked",
       instructions: contract
-        ? `Confirm ${contract.contractId}, scopes (${contract.scopes.join(", ")}), transports (${contract.transports.join(", ")}), and the current canvas summary from System before starting operator proof.`
-        : "Resolve the missing A2UI contract before attempting any proof-lane claim.",
+        ? "Confirm both Canvas feature switches and the availability of canvas.show in Chat."
+        : "Resolve missing Canvas readiness metadata before recording proof.",
       evidenceHint:
         "Capture the System-page contract summary, parity summary, and current canvas/companion target list.",
     },
     {
       stepId: "mission-control",
-      title: "Run the Office Lab handoff and directed-move proof",
+      title: "Exercise Canvas widgets in Chat",
       status: missionControlReady ? "ready" : "blocked",
       instructions: missionControlReady
-        ? "Open Office Lab, capture the zone-level canvas state first, then select an agent from the canvas or deck controls and confirm both the Citadel One readout and Inspector panel switch from zone context to agent context. After that, direct the selected agent to a seat or tile and confirm the readout plus Inspector canvas-command field reflect the movement instruction."
+        ? "Render a report and an HTML widget in Chat. Verify reload, pin and unpin, draft-only follow-ups, and the blocked HTML state."
         : !canvasCatalogReady
           ? "Canvas + A2UI is still marked below an operator-ready catalog maturity, so the Mission Control proof lane should stay blocked."
           : "Mission Control canvas scope is not currently resolved in the contract.",
-      evidenceHint:
-        "Capture before/after screenshots or notes showing the zone-to-agent handoff, then the directed seat/tile command appearing in the readout and Inspector canvas-command field.",
+      evidenceHint: "Capture desktop and phone evidence in Light and Dark and attach the Canvas Playwright result.",
     },
     {
       stepId: "boundary",
-      title: "Record companion-session boundary honestly",
+      title: "Record browser and platform boundaries",
       status: companionDeclared ? "ready" : "blocked",
       instructions: companionDeclared
-        ? proofCurrent
-          ? "Document that companion-session scope is declared in a2ui.v1 and that Android-resident companion proof is now on file for the current deployment profile."
-          : "Document that companion-session scope is declared in a2ui.v1 but still lacks an end-to-end companion.android.v1 proof run, and confirm the current proof claim stays Mission-Control-first."
-        : "No companion-capable platform targets are declared, so platform boundary proof cannot be recorded yet.",
-      evidenceHint: proofCurrent
-        ? "Capture the declared platform targets together with the Android proof bundle and confirm the companion-backed Canvas lane matches the current contract."
-        : "Capture the declared platform targets and a note that the existing mobile lane is not yet proven for companion-session A2UI work.",
+        ? "Record browser isolation, residual WebRTC egress risk, and each platform that was actually exercised."
+        : "No companion platform targets are listed. Record the Cockpit and Windows results independently.",
+      evidenceHint:
+        "Attach browser and Windows navigation evidence. Historical companion evidence does not certify Chat widgets.",
     },
     {
       stepId: "bundle",
-      title: "Complete the A2UI proof bundle",
+      title: "Complete the Canvas proof bundle",
       status: contract && missionControlReady ? "ready" : "blocked",
       instructions: `Fill ${A2UI_PROOF_LANE.templatePath} using ${A2UI_PROOF_LANE.checklistPath}.`,
       evidenceHint:
@@ -72,10 +64,8 @@ export function buildA2UIProofLaneDraft(report: FollowOnParityReport): A2UIProof
   const blockingIssues = mergeProofLaneBlockingIssues(report.canvas.blockingIssues, steps);
   const summary =
     contract && missionControlReady
-      ? proofCurrent
-        ? `A2UI proof lane is current for ${contract.contractId}; Android Canvas proof is on file for the active deployment profile and should only be rerun when runtime truth changes.`
-        : `A2UI proof lane is ready for a Mission-Control-first Office Lab handoff and directed-move pass with ${contract.contractId}; companion-session expansion remains unproven.`
-      : "A2UI proof lane is blocked until the live contract, Mission Control canvas scope, and an operator-ready canvas catalog entry are all available.";
+      ? "Canvas is ready for the Chat widget verification checklist."
+      : "Canvas proof is blocked until the runtime metadata and operator catalog are available.";
 
   return {
     generatedAt,
@@ -108,7 +98,7 @@ function buildA2UIProofLaneMarkdown(
   const contract = report.canvas.contract;
   return [
     ...formatProofLaneMarkdownHeader({
-      title: "A2UI Proof Bundle Draft",
+      title: "Canvas Proof Bundle Draft",
       generatedAt,
       deploymentProfile: report.deploymentProfile,
       authMode: report.authMode,

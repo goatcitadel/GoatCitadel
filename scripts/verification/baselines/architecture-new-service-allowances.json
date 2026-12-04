@@ -3277,6 +3277,14 @@
       "evidence": "memory-precompaction-flush-service.test.ts covers proposals only under an allowed write policy and an enabled switch, the scanner, write-gate and 5-per-window caps, reading only operator-authored text (assistant, external-channel, refused-operator, other-session and missing turns are skipped), a failing proposal, read or registrar never throwing into the caller, identical proposals for a repeated window, and the factory being absent without its governed sources; chat-message-history-service.test.ts covers the before hook naming the window's turns and a failing flush leaving the summary persisted. It also covers skipping saved and pending text (case and whitespace variants included), recalled text (recall reaches the model only as a system message, and recalled lines typed back are not re-proposed), and skipped candidates leaving the cap unused. The collector measures 4 host callbacks (the stored-message read, scanner, propose and lifecycle-read options) and 22 dependency accesses (the window read, policy, skip-text read, scanner, write gate, propose, registrar and switch reads, and the factory's trace, context-manifest, operator-source, policy, write-gate, registrar and switch sources).",
       "maxHostCallbacks": 4,
       "maxDependencyMemberAccesses": 22
+    },
+    {
+      "path": "apps/gateway/src/services/canvas-widget-service.ts",
+      "planStep": "C0",
+      "reason": "F7 binds generated Canvas widgets to Chat's current turn, feature flags, repository and read scope.",
+      "evidence": "canvas-widget-service.test.ts covers flags, mismatched scope, syntax and stored content integrity. The collector measures nine dependency accesses and no host callbacks.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
     }
   ]
 }

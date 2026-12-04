@@ -60,3 +60,60 @@ GoatCitadel is licensed under the Apache License 2.0 (see `LICENSE`). This file 
 - License: MIT, Copyright (c) 2025 Nous Research
 - Reviewed at commit: `07ee800dc7`
 - Used in: `apps/gateway/src/services/mcp-vendor-server-templates.ts` (server names, descriptions, vendor endpoint URLs and documentation links from `optional-mcps/*/manifest.yaml`; no code)
+
+## OpenClaw code
+
+MIT License
+
+Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+| GoatCitadel file | Upstream path | Commit | What changed |
+| --- | --- | --- | --- |
+| `apps/gateway/src/services/canvas-widget-service.ts` | `src/canvas/widget-script-validation.ts` | `0b53e1442b4` | Adapted syntax-before-hosting to bounded classic scripts, immutable generated artifacts, and a widget policy with no external script sources. |
+| `apps/mission-control-next/public/canvas-widget-frame.html` | `src/canvas/wrap.ts` | `0b53e1442b4` | Adapted the first-offer private port and browser-activation guard for draft-only Chat prompts. |
+
+## Hermes Agent code
+
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+| GoatCitadel file | Upstream path | Commit | What changed |
+| --- | --- | --- | --- |
+| `apps/mission-control-next/public/canvas-widget-frame.html` | `apps/desktop/src/components/assistant-ui/inline-preview-directive.tsx` | `11e2cf1c76` | Adapted the per-mount token for isolated frame sizing. |

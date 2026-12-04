@@ -295,6 +295,7 @@ export interface EvolutionManagedSourceRouteService {
   }): Promise<ChangePlanRecord>;
 }
 export interface GatewayRouteServices {
+  canvasWidgets?: Pick<import("./canvas-widget-service.js").CanvasWidgetService, "document" | "list" | "pin">;
   scripts?: import("./scripts-service.js").ScriptsService;
   a2a: A2ARouteService;
   agents: AgentsRouteService;

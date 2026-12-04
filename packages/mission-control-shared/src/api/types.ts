@@ -645,6 +645,8 @@ export interface RuntimeSettingsResponse {
     chatTimersV1Enabled?: boolean;
     typedRunVariablesV1Enabled?: boolean;
     documentEditingV1Enabled?: boolean;
+    canvasWidgetsV1Enabled?: boolean;
+    canvasHtmlWidgetsV1Enabled?: boolean;
     channelVoiceInboundV1Enabled?: boolean;
     plannerFastPathV1Disabled?: boolean;
     parallelToolExecutionV1Disabled?: boolean;

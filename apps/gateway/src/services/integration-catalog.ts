@@ -1233,12 +1233,11 @@ export const INTEGRATION_CATALOG: IntegrationCatalogEntry[] = [
   entry(
     "automation",
     "canvas-a2ui",
-    "Canvas + A2UI",
-    // A2UI has a contract and a proof lane but no operator runtime yet (see onboarding readiness).
-    "Visual canvas workspace and agent-to-ui interactions (not available yet).",
-    "planned",
+    "Canvas widgets",
+    "Show native reports and interactive HTML widgets inside Chat, with session pins and draft-only follow-ups.",
+    "native",
     ["local"],
-    ["scene-view", "selection", "inspect", "agent-apply"],
+    ["reports", "interactive-widgets", "session-pins"],
   ),
   entry(
     "automation",

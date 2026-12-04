@@ -468,6 +468,7 @@ import { createGatewayErrandPressGuard } from "./browser-errands/errand-approval
 import { createGatewayBrowserErrandService } from "./browser-errands/browser-errand-composition.js";
 import type { BrowserErrandService } from "./browser-errands/browser-errand-service.js";
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
+import { CanvasWidgetService } from "./canvas-widget-service.js";
 import * as chatThreadKnowledgeService from "./chat-thread-knowledge-service.js";
 import * as chatToolArtifactService from "./chat-tool-artifact-service.js";
 import { buildOrchestrationPlan } from "../orchestration/router.js";
@@ -1519,6 +1520,7 @@ export class GatewayService {
         return this.chatTimerService.preview(request);
       },
       readToolArtifact: (request) => chatToolArtifactService.readChatToolArtifactForTool(this, request),
+      showCanvasWidget: async (request) => ({ ...(await this.getCanvasWidgets().show(request)) }),
       searchCapabilities: (request) => this.capabilityKnowledge.discovery.discover(request),
       explainCapabilities: async (request) => ({ ...(await this.capabilityKnowledge.explanation.explain(request)) }),
       readSkill: (request) => this.capabilityKnowledge.discovery.readSkill(request),
@@ -3708,6 +3710,7 @@ export class GatewayService {
     const composed = composeGatewayRouteServices(this.getRouteCompositionPort());
     return {
       ...composed,
+      canvasWidgets: this.getCanvasWidgets(),
       meshCapabilityPublication: this.meshCapabilityPublicationService,
       meshCapabilityActivation: this.meshCapabilityActivationService,
       meshCapabilityInvocation: this.meshCapabilityInvocationService,
@@ -9400,6 +9403,9 @@ export class GatewayService {
     return this.policyEngine
       .listCatalog()
       .filter((tool) => tool.toolName !== "document.propose_patch" || documentEditingEnabled)
+      .filter(
+        (tool) => tool.toolName !== "canvas.show" || this.config.assistant.features.canvasWidgetsV1Enabled !== false,
+      )
       .filter((tool) => isChatAutoApprovalEnabled(this.storage) || !isManagedProjectFileTool(tool.toolName))
       .map((tool) => ({
         ...tool,
@@ -9414,6 +9420,29 @@ export class GatewayService {
           readOnly: tool.readOnly,
         }),
       }));
+  }
+
+  private canvasWidgets?: CanvasWidgetService;
+
+  private getCanvasWidgets(): CanvasWidgetService {
+    return (this.canvasWidgets ??= new CanvasWidgetService({
+      enabled: (flag) => this.isFeatureEnabled(flag),
+      getTurnScope: async (turnId) => {
+        const trace = await this.storage.chatTurnTraces.get(turnId);
+        const session = await this.requireChatSession(trace.sessionId);
+        if (session.scope !== "mission") throw new Error("Canvas requires a Mission Control Chat session.");
+        return {
+          sessionId: trace.sessionId,
+          workspaceId: session.workspaceId ?? "default",
+          projectId: session.projectId,
+        };
+      },
+      create: (record) => this.storage.chatGeneratedArtifacts.createCanvasWidget(record),
+      read: (widgetId, scope) => this.storage.chatGeneratedArtifacts.getForContext(widgetId, scope),
+      list: (scope) => this.storage.chatGeneratedArtifacts.listCanvasWidgets(scope),
+      setPin: (widgetId, scope, pinned) =>
+        this.storage.chatGeneratedArtifacts.setCanvasWidgetPin(widgetId, scope, pinned),
+    }));
   }
 
   /** The storage and activation owners every mesh Chat binding resolves against. */

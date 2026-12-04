@@ -211,6 +211,8 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "channelVoiceInboundV1Enabled",
   "channelVoiceReplyV1Enabled",
   "externalSideEffectReplayJobsV1Disabled",
+  "canvasWidgetsV1Enabled",
+  "canvasHtmlWidgetsV1Enabled",
 ] as const;
 
 export type ChangePlanRuntimeFeatureFlag = (typeof CHANGE_PLAN_RUNTIME_FEATURE_FLAGS)[number];
