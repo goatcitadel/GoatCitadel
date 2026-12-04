@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
       mocks.nativeClients.push(this);
     }
   }
+  class FakeUnsupportedVersionError extends Error {}
   class FakePostgresAsyncDatabaseClient {
     public constructor(public readonly native: FakeNativeClient) {}
   }
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => {
     createDatabase: vi.fn(() => ({ dialect: "sqlite" })),
     nativeClients: [] as FakeNativeClient[],
     resolve: vi.fn(() => ({ database: "goatcitadel" })),
+    assertVersion: vi.fn(async () => undefined),
+    FakeUnsupportedVersionError,
     runMigrations: vi.fn(async () => ({ appliedVersions: [], latestVersion: 130 })),
     FakeNativeClient,
     FakePostgresAsyncDatabaseClient,
@@ -31,6 +34,8 @@ const mocks = vi.hoisted(() => {
 vi.mock("@goatcitadel/storage", () => ({
   PostgresAsyncDatabaseClient: mocks.FakePostgresAsyncDatabaseClient,
   PostgresDatabaseClient: mocks.FakeNativeClient,
+  UnsupportedPostgresServerVersionError: mocks.FakeUnsupportedVersionError,
+  assertSupportedPostgresServerVersion: mocks.assertVersion,
   SqliteAsyncDatabaseClient: mocks.FakeSqliteAsyncDatabaseClient,
   createDatabase: mocks.createDatabase,
   runPostgresMigrations: mocks.runMigrations,
@@ -41,6 +46,7 @@ vi.mock("./postgres-runtime-config.js", () => ({
 }));
 
 import { createGatewayAsyncDatabase } from "./async-database-factory.js";
+import { NonRetryableStartupError } from "./startup-errors.js";
 
 const postgresConfig = {
   dbPath: "F:\\runtime\\data\\goatcitadel.db",
@@ -74,6 +80,19 @@ describe("createGatewayAsyncDatabase", () => {
 
     await expect(createGatewayAsyncDatabase(postgresConfig)).rejects.toThrow(migrationError);
     expect(mocks.nativeClients[0]?.close).toHaveBeenCalledOnce();
+  });
+
+  it("refuses PostgreSQL older than 16 without running migrations and closes the pool", async () => {
+    const floorError = new mocks.FakeUnsupportedVersionError("GoatCitadel needs PostgreSQL 16 or newer. reports 15.4");
+    mocks.assertVersion.mockRejectedValueOnce(floorError);
+
+    const action = createGatewayAsyncDatabase(postgresConfig);
+
+    await expect(action).rejects.toThrow("GoatCitadel needs PostgreSQL 16 or newer");
+    await expect(action).rejects.toBeInstanceOf(NonRetryableStartupError);
+    expect(mocks.assertVersion).toHaveBeenCalledWith(mocks.nativeClients[0]);
+    expect(mocks.runMigrations).not.toHaveBeenCalled();
+    expect(mocks.nativeClients[0]?.close).toHaveBeenCalled();
   });
 
   it("adapts SQLite through resolved Promises", async () => {

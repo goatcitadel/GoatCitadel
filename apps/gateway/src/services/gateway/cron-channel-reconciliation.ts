@@ -1,4 +1,10 @@
-import { isCronRunTerminalStatus, type CronRunRecord, type CronRunExecutionToken, type CronRunTerminalStatus, type DurableRunRecord } from "@goatcitadel/contracts";
+import {
+  isCronRunTerminalStatus,
+  type CronRunRecord,
+  type CronRunExecutionToken,
+  type CronRunTerminalStatus,
+  type DurableRunRecord,
+} from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { CronRunResult } from "./cron-automation-service.js";
 
@@ -7,16 +13,26 @@ interface CronChannelReadDependencies {
 }
 
 interface CronChannelReconciliationPort {
-  settle(current: CronRunRecord, status: CronRunTerminalStatus, details: {
-    outcome?: Record<string, unknown>; failureMessage?: string; reconciliationReason?: string;
-  }): Promise<CronRunResult>;
+  settle(
+    current: CronRunRecord,
+    status: CronRunTerminalStatus,
+    details: {
+      outcome?: Record<string, unknown>;
+      failureMessage?: string;
+      reconciliationReason?: string;
+    },
+  ): Promise<CronRunResult>;
   project(current: CronRunRecord): Promise<CronRunResult>;
   childOutcome(): Record<string, unknown>;
 }
 
 export async function reconcileCompletedCronChannelDelivery(
-  deps: CronChannelReadDependencies, port: CronChannelReconciliationPort, current: CronRunRecord, child: DurableRunRecord,
-  deliveryRun: DurableRunRecord, token: CronRunExecutionToken,
+  deps: CronChannelReadDependencies,
+  port: CronChannelReconciliationPort,
+  current: CronRunRecord,
+  child: DurableRunRecord,
+  deliveryRun: DurableRunRecord,
+  token: CronRunExecutionToken,
 ): Promise<CronRunResult> {
   // Connector completion acknowledges queue admission. The channel repository
   // owns the eventual provider outcome, which may arrive after that checkpoint.
@@ -79,13 +95,20 @@ export async function reconcileCompletedCronChannelDelivery(
   );
 }
 
-/** Observe attached work only; never admit or replay an occurrence here. */
+/** Observe attached work only; never admit or replay an occurrence here, except an admitting one the
+ * owner reports its session refused (nothing was admitted for it, so retrying cannot duplicate work). */
 export async function observeActiveCronAgentRun(
-  deps: { storage: Pick<AsyncStorage, "cronRuns"> }, activeRunId: string,
+  deps: { storage: Pick<AsyncStorage, "cronRuns"> },
+  activeRunId: string,
   process: (run: CronRunRecord) => Promise<unknown>,
+  retryRefusedAdmission: (run: CronRunRecord) => boolean = () => false,
 ): Promise<CronRunRecord | undefined> {
   const active = await deps.storage.cronRuns.get(activeRunId);
-  if (active?.action !== "agent_turn" || active.status === "admitting" || isCronRunTerminalStatus(active.status)) {
+  if (
+    active?.action !== "agent_turn" ||
+    (active.status === "admitting" && !retryRefusedAdmission(active)) ||
+    isCronRunTerminalStatus(active.status)
+  ) {
     return undefined;
   }
   await process(active);

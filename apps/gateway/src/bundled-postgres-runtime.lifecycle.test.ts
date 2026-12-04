@@ -374,6 +374,41 @@ describe("bundled postgres runtime lifecycle", () => {
     await expect(action).rejects.toThrow('driver to "sqlite"');
   });
 
+  it("names a skipped PostgreSQL 15 install when no backend is available", async () => {
+    const rootDir = await makeTempDir();
+    const bin15 = await writeFakePostgresInstall(path.join(await makeTempDir(), "15", "bin"));
+    process.env.PATH = bin15;
+    mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") });
+    mocks.execFileSync.mockImplementation((command: string, args: string[]) => {
+      if (command === "docker" && args[0] === "info") {
+        throw new Error("docker unavailable");
+      }
+      return "";
+    });
+
+    const action = ensureBundledPostgresRuntime(buildConfig(rootDir));
+
+    await expect(action).rejects.toThrow(`GoatCitadel needs PostgreSQL 16 or newer. Found PostgreSQL 15 at ${bin15}`);
+    await expect(action).rejects.toBeInstanceOf(NonRetryableStartupError);
+    await expect(action).rejects.toThrow("no managed runtime backend is available");
+  });
+
+  it("names a skipped PostgreSQL 15 install in the native-tools-unavailable refusal", async () => {
+    const rootDir = await makeTempDir();
+    const bin15 = await writeFakePostgresInstall(path.join(await makeTempDir(), "15", "bin"));
+    process.env.PATH = bin15;
+
+    const message = __bundledPostgresRuntimeInternals.buildNativeCommandsUnavailableMessage(
+      buildConfig(rootDir, { binDir: "auto" }),
+    );
+
+    // The refusal also lists any real old install on the host, so assert only the synthetic one (PATH entries come first).
+    const firstLine = message.split("\n")[0] ?? "";
+    expect(firstLine.startsWith("GoatCitadel needs PostgreSQL 16 or newer. Found ")).toBe(true);
+    expect(firstLine).toContain(`PostgreSQL 15 at ${bin15}`);
+    expect(message).toContain("Bundled Postgres native backend is required but unavailable.");
+  });
+
   it("fails fast with a plain reason when another program holds the port (U-FR-015)", async () => {
     const rootDir = await makeTempDir();
     mocks.dbScripts.push({ queryOne: new Error("ECONNREFUSED") });

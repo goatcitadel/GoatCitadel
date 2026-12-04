@@ -16,6 +16,7 @@ const postgresMocks = vi.hoisted(() => ({
   stopBundled: vi.fn(),
   connectionOptions: vi.fn(),
   runPostgresMigrations: vi.fn(),
+  assertSupportedPostgresServerVersion: vi.fn(),
 }));
 
 vi.mock("@goatcitadel/storage", () => ({
@@ -29,6 +30,7 @@ vi.mock("@goatcitadel/storage", () => ({
     };
   }),
   runPostgresMigrations: postgresMocks.runPostgresMigrations,
+  assertSupportedPostgresServerVersion: postgresMocks.assertSupportedPostgresServerVersion,
 }));
 
 vi.mock("../bundled-postgres-runtime.js", () => ({
@@ -58,6 +60,7 @@ beforeEach(() => {
     latencyMs: 12,
     issues: [],
   });
+  postgresMocks.assertSupportedPostgresServerVersion.mockResolvedValue(undefined);
   postgresMocks.runPostgresMigrations.mockResolvedValue({ latestVersion: 42 });
   postgresMocks.queryOne.mockImplementation(async (sql: string) => {
     if (sql.includes("transcript_events")) {
@@ -236,6 +239,28 @@ describe("DatabaseCutoverService verify", () => {
     expect(config.assistant.database.driver).toBe("sqlite");
     expect(postgresMocks.transaction).toHaveBeenCalled();
     expect(postgresMocks.stopBundled).toHaveBeenCalledTimes(1);
+    expect(postgresMocks.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not migrate a PostgreSQL target older than 16", async () => {
+    const backupRoot = await makeBackupSnapshot();
+    postgresMocks.assertSupportedPostgresServerVersion.mockRejectedValue(
+      new Error("GoatCitadel needs PostgreSQL 16 or newer. reports version 15.4"),
+    );
+    const service = new DatabaseCutoverService({
+      config: buildConfig(path.join(backupRoot, "payload", "data", "index.db"), "sqlite"),
+      createBackup: vi.fn(async () => ({ backupId: "backup-old-pg", outputPath: backupRoot })),
+      readSettingsRevision: () => 7,
+      commitDatabaseDriver: vi.fn(),
+    });
+
+    const outcome = await service.runCutover({ profile: "local", execute: false }).then(
+      (value) => JSON.stringify(value),
+      (error: Error) => error.message,
+    );
+
+    expect(outcome).toContain("GoatCitadel needs PostgreSQL 16 or newer");
+    expect(postgresMocks.runPostgresMigrations).not.toHaveBeenCalled();
     expect(postgresMocks.close).toHaveBeenCalledTimes(1);
   });
 

@@ -1,6 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { Storage } from "../index.js";
 import { applyPostgresMigrationsSync } from "./migrator.js";
+import { assertSupportedPostgresServerVersionSync } from "./server-version.js";
 import type {
   PostgresRemoteStorageRequest,
   PostgresRemoteStorageResponse,
@@ -26,6 +27,7 @@ try {
   database = new PostgresSyncDatabaseClient(options.connection, {
     waitTimeoutMs: options.startupWaitTimeoutMs ?? 180_000,
   });
+  assertSupportedPostgresServerVersionSync(database);
   applyPostgresMigrationsSync(database, { migrationsTable: options.migrationsTable });
   storage = new Storage({
     db: database,

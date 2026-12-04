@@ -581,16 +581,23 @@ for (const { pregrant, label } of [
             },
           };
           for (let occurrence = 1; occurrence <= 2; occurrence++) {
-            await runFollowThroughEventSweep(runtime);
             await vi.waitFor(
               async () => {
-                const current = await app!.inject({
-                  method: "GET",
-                  url: `/api/v1/cron/jobs/${eventJobId}`,
-                  headers: headers(),
-                });
-                const job = current.json().job ?? current.json();
-                expect(job.executionGeneration).toBe(occurrence);
+                const readJob = async () => {
+                  const current = await app!.inject({
+                    method: "GET",
+                    url: `/api/v1/cron/jobs/${eventJobId}`,
+                    headers: headers(),
+                  });
+                  return current.json().job ?? current.json();
+                };
+                // The sweep waits while the session still holds a turn (the parent's
+                // settlement or the previous occurrence), so sweep again until this
+                // occurrence is admitted. One sweep admits at most one occurrence. The
+                // Gateway's own cron tick may admit the next one first during active hours.
+                if ((await readJob()).executionGeneration < occurrence) await runFollowThroughEventSweep(runtime);
+                const job = await readJob();
+                expect(job.executionGeneration).toBeGreaterThanOrEqual(occurrence);
                 expect(job.activeRunId).toBeUndefined();
                 expect(job.lastRunStatus).toBe("ok");
               },

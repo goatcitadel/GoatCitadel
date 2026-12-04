@@ -6,7 +6,7 @@ import {
   type CronJobRecord,
   type HookRunRecord,
 } from "@goatcitadel/contracts";
-import { FollowThroughEventWakeService } from "./follow-through-event-wake-service.js";
+import { FollowThroughEventWakeService, type FollowThroughEventDeferral } from "./follow-through-event-wake-service.js";
 function fixture() {
   const event = {
     runId: "event",
@@ -60,7 +60,7 @@ function fixture() {
     readJob: async () => job,
     readEvent: async () => event,
     validateCanonicalSource: vi.fn(async () => true),
-    isQuiet: vi.fn(async () => false),
+    readDeferral: vi.fn(async (_job: CronJobRecord): Promise<FollowThroughEventDeferral | undefined> => undefined),
     isEnabled: async () => true,
     readAdmission: async () => receipt,
     runCronJobNow: admit,
@@ -74,8 +74,57 @@ function fixture() {
     sourceConnectionId: "hook",
     payloadHash: createHash("sha256").update(canonicalJsonString(event.requestPayload)).digest("hex"),
   };
-  return { job, event, input, deps, admit, service: new FollowThroughEventWakeService(deps as never) };
+  const setReceipt = (value: Record<string, unknown>) => {
+    receipt = value;
+  };
+  return { job, event, input, deps, admit, setReceipt, service: new FollowThroughEventWakeService(deps as never) };
 }
+function pendingFixture() {
+  const f = fixture();
+  const eventSource = {
+    eventId: "event",
+    eventType: "subagent.end",
+    workspaceId: "w",
+    sourceConnectionId: "hook",
+    payloadHash: f.input.payloadHash,
+  };
+  // Admitted under revision 2, but the busy session refused its child turn.
+  f.setReceipt({
+    runId: "run",
+    jobRevision: 2,
+    status: "admitting",
+    scheduledFor: "x",
+    actionSnapshot: { eventSource },
+  });
+  return f;
+}
+it("holds the cursor on an admitted occurrence the owner is retrying, judged by its own revision after an edit", async () => {
+  const f = pendingFixture();
+  f.job.revision = 3;
+  f.input.expectedRevision = 3;
+  f.admit.mockResolvedValue({ jobId: "j", runId: "run", status: "pending", awaitingSessionRetry: true });
+  expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+    disposition: "blocked",
+    reason: "occurrence_pending",
+    retryable: true,
+  });
+  expect(f.admit).toHaveBeenCalledWith(
+    "j",
+    expect.objectContaining({ admissionKey: "event:event", expectedRevision: 2 }),
+  );
+});
+it("does not hold the cursor on an admitting occurrence the owner is not retrying", async () => {
+  for (const outcome of ["unmarked", "throws"] as const) {
+    const f = pendingFixture();
+    if (outcome === "throws") f.admit.mockRejectedValue(new Error("transient storage failure"));
+    else f.admit.mockResolvedValue({ jobId: "j", runId: "run", status: "pending" });
+    expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+      disposition: "blocked",
+      reason: "occurrence_needs_recovery",
+      retryable: false,
+    });
+  }
+});
 it("admits a verified event through the canonical cron owner once, without putting payload instructions in the prompt", async () => {
   const f = fixture(),
     result = await f.service.wakeFollowThroughJob(f.input);
@@ -96,16 +145,30 @@ it("admits a verified event through the canonical cron owner once, without putti
 });
 it("defers through quiet hours and can be retried after restart without losing the event", async () => {
   const f = fixture();
-  f.deps.isQuiet.mockResolvedValue(true);
+  f.deps.readDeferral.mockResolvedValue("quiet_hours");
   expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
     disposition: "blocked",
     retryable: true,
     reason: "quiet_hours",
   });
   expect(f.admit).not.toHaveBeenCalled();
-  f.deps.isQuiet.mockResolvedValue(false);
+  f.deps.readDeferral.mockResolvedValue(undefined);
   const restarted = new FollowThroughEventWakeService(f.deps as never);
   expect((await restarted.wakeFollowThroughJob(f.input)).disposition).toBe("queued");
+});
+it("waits while the source session is still running a turn instead of spending the event on a refused admission", async () => {
+  const f = fixture();
+  f.deps.readDeferral.mockResolvedValue("session_busy");
+  expect(await f.service.wakeFollowThroughJob(f.input)).toMatchObject({
+    disposition: "blocked",
+    retryable: true,
+    reason: "session_busy",
+  });
+  expect(f.deps.readDeferral).toHaveBeenCalledWith(f.job);
+  expect(f.admit).not.toHaveBeenCalled();
+  f.deps.readDeferral.mockResolvedValue(undefined);
+  expect((await f.service.wakeFollowThroughJob(f.input)).disposition).toBe("queued");
+  expect(f.admit).toHaveBeenCalledTimes(1);
 });
 it("rejects changed payload, foreign scope, stale job, unverified canonical source and autonomous recursion", async () => {
   for (const mutate of [
