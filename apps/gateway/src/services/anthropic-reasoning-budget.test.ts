@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   assertAnthropicThinkingFitsMaxTokens,
+  isChatVisibleAnswerCap,
+  markChatVisibleAnswerCap,
   resolveAnthropicEffort,
   resolveAnthropicMaxTokensForVisibleOutput,
   resolveAnthropicThinkingBudgetTokens,
@@ -33,6 +35,27 @@ describe("Chat output cap on Anthropic thinking models", () => {
     expect(
       sizeChatOutputCapForAnthropicThinking({ maxTokens: 9_792, effort: "high", model: "claude-sonnet-4-6" }),
     ).toBe(9_792);
+  });
+  it("always adds the budget to a cap marked as a visible-answer allowance, whatever its size", () => {
+    // Research-list Chat at minimal thinking: a 1,600-token answer cap above the 1,024 budget.
+    expect(
+      sizeChatOutputCapForAnthropicThinking({
+        maxTokens: 1_600,
+        effort: "low",
+        model: "claude-sonnet-4-6",
+        visibleAnswerCap: true,
+      }),
+    ).toBe(2_624);
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 1_600, effort: "low", model: "claude-sonnet-4-6" })).toBe(
+      1_600,
+    );
+  });
+  it("marks a request's cap as a visible-answer allowance that survives internal spreads only", () => {
+    const marked = markChatVisibleAnswerCap({ messages: [], max_tokens: 1_600 });
+    expect(isChatVisibleAnswerCap(marked)).toBe(true);
+    expect(isChatVisibleAnswerCap({ ...marked, max_tokens: 2_624 })).toBe(true);
+    expect(isChatVisibleAnswerCap({ messages: [], max_tokens: 9_792 })).toBe(false);
+    expect(JSON.parse(JSON.stringify(marked))).toEqual({ messages: [], max_tokens: 1_600 });
   });
   it("never exceeds the model's output limit", () => {
     expect(

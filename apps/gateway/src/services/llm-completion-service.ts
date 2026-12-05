@@ -68,7 +68,7 @@ import {
 import { runtimeLifecycleHookDispatcher } from "./runtime-lifecycle-hook-dispatcher.js";
 import { StreamIdleTimeoutError, resolveStreamIdleTimeoutMs, withStreamIdleWatchdog } from "./stream-idle-watchdog.js";
 import { readRetryAfterMs } from "./provider-retry-after.js";
-import { sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
+import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 
 /**
  * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
@@ -91,8 +91,26 @@ function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
     effort: request.reasoning?.effort,
     model,
     outputTokenLimit: llmService.getModelOutputTokenLimit?.(providerId, model),
+    visibleAnswerCap: isChatVisibleAnswerCap(request),
   });
   return maxTokens === request.max_tokens ? request : { ...request, max_tokens: maxTokens };
+}
+
+/** Same rule dispatch applies (LlmService.resolveRequestModel): an explicit model wins, the
+ * active provider falls back to the configured active model, any other provider to its default. */
+function resolvePrimaryCompletionModel(
+  requestedModel: string | undefined,
+  providerId: string,
+  runtime: {
+    activeProviderId: string;
+    activeModel: string;
+    providers: Array<{ providerId: string; defaultModel: string }>;
+  },
+): string {
+  if (requestedModel) return requestedModel;
+  const provider = runtime.providers.find((item) => item.providerId === providerId);
+  const activeModel = providerId === runtime.activeProviderId ? runtime.activeModel?.trim() : undefined;
+  return activeModel || provider?.defaultModel || runtime.activeModel;
 }
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
@@ -267,8 +285,7 @@ export async function createChatCompletion(
     useCache: true,
   });
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
-  const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);
-  const primaryModel = hookableRequest.model ?? primaryProvider?.defaultModel ?? runtime.activeModel;
+  const primaryModel = resolvePrimaryCompletionModel(hookableRequest.model, primaryProviderId, runtime);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
   const usageAttribution = createCompletionUsageAttribution({
     input: { ...attributionInput, ...contextUsageBinding },
@@ -810,7 +827,7 @@ export async function* createChatCompletionStream(
   assertRequiredRuntimeTarget(request, withContext);
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);
-  const primaryModel = withContext.model ?? primaryProvider?.defaultModel ?? runtime.activeModel;
+  const primaryModel = resolvePrimaryCompletionModel(withContext.model, primaryProviderId, runtime);
   const allowLoopbackOllamaStartup =
     configuredIdleTimeoutMs === undefined && primaryProviderId === "ollama" && isLoopbackUrl(primaryProvider?.baseUrl);
   const primaryApiStyle = host.llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);

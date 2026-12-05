@@ -11,7 +11,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
-import { sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
+import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 import {
   isLocalChatProviderUrl,
   issueChatProviderFallbackAuthorization,
@@ -209,6 +209,7 @@ export async function authorizeAdmittedChatProviderFallback(
         effort: request.reasoning?.effort,
         model: fallbackTarget.model,
         outputTokenLimit: llmService.getModelOutputTokenLimit?.(fallbackTarget.providerId, fallbackTarget.model),
+        visibleAnswerCap: isChatVisibleAnswerCap(request),
       }) ?? requestedOutputCap;
   }
   let effectiveRequest = request;

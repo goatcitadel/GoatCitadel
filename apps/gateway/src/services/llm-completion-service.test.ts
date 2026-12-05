@@ -13,6 +13,7 @@ import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } 
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
+import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -1448,6 +1449,48 @@ describe("createChatCompletion", () => {
       reasoning: { effort: "high" },
     });
     expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(9_792);
+  });
+
+  it("adds the thinking budget to a marked Chat answer cap even when it exceeds that budget", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-4-6",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // Research-list Chat at minimal thinking: 1,600 visible tokens plus the 1,024-token low budget.
+    await createChatCompletion(
+      host,
+      markChatVisibleAnswerCap({
+        ...createRequest(),
+        providerId: "primary",
+        model: "claude-sonnet-4-6",
+        max_tokens: 1_600,
+        reasoning: { effort: "low" },
+      }),
+    );
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(2_624);
+  });
+
+  it("sizes an unnamed model for the active model that dispatch uses, not the provider default", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-5-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.getRuntimeConfig).mockReturnValue({
+      activeProviderId: "primary",
+      activeModel: "claude-sonnet-5-5",
+      providers: [{ providerId: "primary", defaultModel: "claude-sonnet-4-6" }],
+    } as never);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // No effort sent: Sonnet 5.5 defaults to high thinking (8,192); Sonnet 4.6 would add none.
+    await createChatCompletion(host, { ...createRequest(), providerId: "primary", max_tokens: 900 });
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(9_092);
   });
 
   it("sizes an Anthropic fallback's cap before its admission check", async () => {
