@@ -20,6 +20,11 @@ import {
 } from "@goatcitadel/policy-engine";
 import { CHAT_COMPLETION_TIMEOUT_MS_BY_MODE } from "./chat-agent-budget.js";
 import {
+  compactToolResultForTurn,
+  extractPersistableToolArtifactContent,
+  type PersistedToolArtifactSummary,
+} from "./chat-agent-tool-result-compaction.js";
+import {
   EffectAwareChatTurnAgentRunner as ChatTurnAgentRunner,
   createExecuteToolCallForTest,
   createMockStorage,
@@ -669,6 +674,90 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(offeredPerStep[1]).toContain("helper_report");
   });
 
+  it("a resumed turn offers the tool nominated by a stored, compacted describe run on its first request", async () => {
+    const content = "Summarize the quarter for me.";
+    const turnId = randomUUID();
+    const large = {
+      discoveryOnly: true,
+      toolId: "helper.report",
+      schema: { type: "object", properties: { outline: { type: "string", description: "x".repeat(13_000) } } },
+      capabilities: [{ kind: "tool", capabilityId: "helper.report", title: "Report", toolName: "helper.report" }],
+    };
+    expect(extractPersistableToolArtifactContent("capabilities.describe", large)?.compactMode).toBe("structured");
+    const storage = createMockStorage() as {
+      chatToolRuns: { create(record: ChatToolRunRecord): ChatToolRunRecord };
+    };
+    storage.chatToolRuns.create({
+      toolRunId: "stored-describe",
+      sessionId: "sess-capability-resume",
+      turnId,
+      toolName: "capabilities.describe",
+      status: "executed",
+      args: { toolId: "helper.report" },
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      // Round-trip through JSON, as storage returns it.
+      result: JSON.parse(
+        JSON.stringify(
+          compactToolResultForTurn(large, {
+            artifactId: "artifact-describe",
+            storageRelPath: "tool-artifacts/artifact-describe.json",
+            byteLength: JSON.stringify(large).length,
+            compactMode: "structured",
+          } as PersistedToolArtifactSummary),
+        ),
+      ),
+    });
+    const offeredPerStep: string[] = [];
+    const createChatCompletion = vi.fn(async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
+      offeredPerStep.push(JSON.stringify(request.tools ?? []));
+      return {
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "The report helper is ready." } }],
+      };
+    });
+    const runner = new ChatTurnAgentRunner({
+      storage: storage as never,
+      listToolCatalog: () => [
+        ...createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) => ["capabilities.search", "capabilities.describe"].includes(toolName)),
+        ...["helper.report", ...Array.from({ length: 16 }, (_, index) => `summary.tool${index}`)].map(
+          (toolName): ToolCatalogEntry => ({
+            toolName,
+            category: "knowledge",
+            riskLevel: "safe",
+            requiresApproval: false,
+            description: toolName === "helper.report" ? "Compile documents" : "Summarize the quarter",
+            argSchema: { type: "object", properties: {} },
+            examples: [],
+            pack: "core",
+          }),
+        ),
+      ],
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool: vi.fn(),
+    });
+
+    await runner.run({
+      sessionId: "sess-capability-resume",
+      turnId,
+      userMessageId: "msg-capability-resume",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    expect(offeredPerStep[0]).toContain("helper_report");
+  });
   it("reuses deterministic pre-search evidence only for the same normalized query", async () => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()
