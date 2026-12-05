@@ -90,6 +90,8 @@ export async function createChatTurnToolView(
       try {
         const access = await inspect(toolName);
         if (!access.allowed) return HIDDEN;
+        // The runner refuses a call whose frozen approval need has since loosened, so it is not offered either.
+        if (frozen?.requiresApproval === true && !access.requiresApproval) return HIDDEN;
         return { visible: true, requiresApproval: access.requiresApproval || frozen?.requiresApproval === true };
       } catch {
         return HIDDEN;

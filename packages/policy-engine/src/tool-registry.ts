@@ -246,7 +246,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     deterministic: true,
     codeModeAllowed: false,
     description:
-      "Show one currently callable tool's full argument schema, risk level and approval need, and make it available on your next step. Describing grants no permission; calling the tool still requires current policy and approvals.",
+      "Show one currently callable tool's full argument schema, risk level and approval need, and make it available on your next step. When a turn has already added its most looked-up tools, describe says so instead. Describing grants no permission; calling the tool still requires current policy and approvals.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {

@@ -147,6 +147,36 @@ describe("Chat read-only capability discovery owner", () => {
     expect(host.getTurnProfile).toHaveBeenCalledWith("turn-1");
   });
 
+  it("hides a frozen tool whose approval need has since loosened, as the runner refuses it", async () => {
+    const { host, request, service } = fixture();
+    host.listCatalog.mockResolvedValue([tool("calendar.read", "Calendar events")]);
+    host.getTurnProfile.mockResolvedValue({
+      selection: { tools: [{ canonicalName: "calendar.read" }] },
+      governance: {
+        policyDecisions: [{ toolName: "calendar.read", allowed: true, requiresApproval: true, reasonCodes: [] }],
+      },
+    } as unknown as ChatTurnCapabilityProfileRecord);
+    const turnRequest = { ...request, turnId: "turn-1" };
+    expect(await service.discover({ ...turnRequest, args: { query: "calendar" } })).toMatchObject({
+      capabilities: [],
+    });
+    await expect(service.describe({ ...turnRequest, args: { toolId: "calendar.read" } })).rejects.toThrow(
+      /is available in this turn/,
+    );
+  });
+
+  it("never spends more than forty policy probes on one search", async () => {
+    const { host, request, denied, service } = fixture();
+    const names = Array.from({ length: 60 }, (_, index) => `calendar.tool${index}`);
+    host.listCatalog.mockResolvedValue([
+      { ...tool("calendar.notes", "Calendar notes"), kind: "skill", toolName: undefined, skillId: "calendar-notes" },
+      ...names.map((name) => tool(name, "Calendar helper")),
+    ]);
+    for (const name of names) denied.add(name);
+    await service.discover({ ...request, args: { query: "calendar", limit: 20 } });
+    expect(host.inspectToolAccess).toHaveBeenCalledTimes(40);
+  });
+
   it("ranks by parameter text from the registered tool catalog", async () => {
     const { host, request, service } = fixture();
     host.listCatalog.mockResolvedValue([tool("calendar.read", "Read events"), tool("time.now", "Current time")]);

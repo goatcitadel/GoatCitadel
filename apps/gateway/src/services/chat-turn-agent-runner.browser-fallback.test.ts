@@ -7,6 +7,7 @@ import type {
   ChatWebMode,
   McpInvokeRequest,
   McpInvokeResponse,
+  ToolCatalogEntry,
   ToolInvokeRequest,
   ToolInvokeResult,
 } from "@goatcitadel/contracts";
@@ -333,7 +334,15 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
         createDefaultToolRegistry()
           .toCatalog()
           .filter(({ toolName }) =>
-            ["capabilities.search", "capabilities.describe", "session.history"].includes(toolName),
+            [
+              "capabilities.search",
+              "capabilities.describe",
+              "session.history",
+              "session.search",
+              "memory.search",
+              "memory.read",
+              "time.now",
+            ].includes(toolName),
           ),
       boundedToolExposureV1Enabled: async () => true,
       inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
@@ -362,6 +371,207 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(invoked.filter((name) => name === "capabilities.describe")).toHaveLength(4);
     const lastRequest = createChatCompletion.mock.calls.at(-1)?.[0];
     expect(JSON.stringify(lastRequest?.messages)).toContain("Tool lookups have finished for this turn.");
+  });
+
+  it("never offers a tool the turn's own gates exclude, even when search and policy return it", async () => {
+    const content = "Find a tool that can split this work across helpers.";
+    // Subagents are not set to automatic, so agent.fanout is outside this turn although policy allows it.
+    const describes: ChatCompletionResponse = {
+      model: "glm-5",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: ["agent.fanout", "session.history"].map((toolId, index) => ({
+              id: `call-gated-describe-${index}`,
+              type: "function" as const,
+              function: { name: "capabilities_describe", arguments: JSON.stringify({ toolId }) },
+            })),
+          },
+        },
+      ],
+    };
+    const createChatCompletion = vi
+      .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "split work helpers" }))
+      .mockResolvedValueOnce(describes)
+      .mockResolvedValue({
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "Only the history tool is available." } }],
+      });
+    const invokeTool = vi.fn(
+      async (request: { toolName: string }): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "catalog-lookup",
+        result:
+          request.toolName === "capabilities.search"
+            ? {
+                discoveryOnly: true,
+                capabilities: [
+                  { kind: "tool", toolName: "agent.fanout" },
+                  { kind: "tool", toolName: "session.history" },
+                ],
+              }
+            : {
+                discoveryOnly: true,
+                toolId: "session.history",
+                capabilities: [{ kind: "tool", toolName: "session.history" }],
+              },
+      }),
+    );
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () =>
+        createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) =>
+            ["capabilities.search", "capabilities.describe", "session.history", "agent.fanout"].includes(toolName),
+          ),
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool,
+    });
+
+    await runner.run({
+      sessionId: "sess-capability-gated",
+      turnId: randomUUID(),
+      userMessageId: "msg-capability-gated",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      subagentPolicy: "off",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    const invoked = invokeTool.mock.calls.map(
+      ([request]) => request as { toolName: string; args: { toolId?: string } },
+    );
+    expect(invoked.filter((request) => request.toolName === "capabilities.describe").map((r) => r.args.toolId)).toEqual(
+      ["session.history"],
+    );
+    const lastRequest = createChatCompletion.mock.calls.at(-1)?.[0];
+    const toolMessages = (lastRequest?.messages ?? []).filter((message) => message.role === "tool");
+    const searchMessage = toolMessages.find((message) => String(message.content).includes("discoveryOnly"));
+    expect(String(searchMessage?.content)).toContain("session.history");
+    expect(String(searchMessage?.content)).not.toContain("agent.fanout");
+    expect(
+      toolMessages.some((message) =>
+        String(message.content).includes('No tool named \\"agent.fanout\\" is available in this turn.'),
+      ),
+    ).toBe(true);
+    const offeredTools = (lastRequest?.tools ?? []).map((tool) => JSON.stringify(tool)).join();
+    // The search nominated session.history, so the next step offers it; agent.fanout never is.
+    expect(offeredTools).toContain("session_history");
+    expect(offeredTools).not.toContain("agent_fanout");
+  });
+
+  it("refuses a describe that the turn's full nomination list could no longer offer", async () => {
+    const content = "Find helpers for this job.";
+    const helpers = Array.from({ length: 9 }, (_, index) => `helper.tool${index}`);
+    const describeCalls = (toolIds: string[], prefix: string): ChatCompletionResponse => ({
+      model: "glm-5",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: toolIds.map((toolId, index) => ({
+              id: `${prefix}-${index}`,
+              type: "function" as const,
+              function: { name: "capabilities_describe", arguments: JSON.stringify({ toolId }) },
+            })),
+          },
+        },
+      ],
+    });
+    const createChatCompletion = vi
+      .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "helpers" }))
+      // Search nominates five; three describes fill the turn's eight; the ninth tool cannot be added.
+      .mockResolvedValueOnce(describeCalls(helpers.slice(5, 9), "call-full"))
+      .mockResolvedValue({
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "Used the helpers I could add." } }],
+      });
+    const invokeTool = vi.fn(
+      async (request: { toolName: string; args: { toolId?: string } }): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "catalog-lookup",
+        result:
+          request.toolName === "capabilities.search"
+            ? {
+                discoveryOnly: true,
+                capabilities: helpers.slice(0, 5).map((toolName) => ({ kind: "tool", toolName })),
+              }
+            : {
+                discoveryOnly: true,
+                toolId: request.args.toolId,
+                capabilities: [{ kind: "tool", toolName: request.args.toolId }],
+              },
+      }),
+    );
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => [
+        ...createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) => ["capabilities.search", "capabilities.describe"].includes(toolName)),
+        ...helpers.map(
+          (toolName): ToolCatalogEntry => ({
+            toolName,
+            category: "knowledge",
+            riskLevel: "safe",
+            requiresApproval: false,
+            description: `${toolName} helper`,
+            argSchema: { type: "object", properties: {} },
+            examples: [],
+            pack: "core",
+          }),
+        ),
+      ],
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool,
+    });
+
+    await runner.run({
+      sessionId: "sess-capability-full",
+      turnId: randomUUID(),
+      userMessageId: "msg-capability-full",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    const described = invokeTool.mock.calls
+      .map(([request]) => request as { toolName: string; args: { toolId?: string } })
+      .filter((request) => request.toolName === "capabilities.describe")
+      .map((request) => request.args.toolId);
+    expect(described).toEqual(helpers.slice(5, 8));
+    const lastRequest = createChatCompletion.mock.calls.at(-1)?.[0];
+    const toolMessages = (lastRequest?.messages ?? []).filter((message) => message.role === "tool");
+    expect(toolMessages.some((message) => String(message.content).includes("most looked-up tools"))).toBe(true);
+    const offered = (lastRequest?.tools ?? []).map((tool) => JSON.stringify(tool)).join();
+    expect(offered).toContain("helper_tool7");
+    expect(offered).not.toContain("helper_tool8");
   });
 
   it("reuses deterministic pre-search evidence only for the same normalized query", async () => {

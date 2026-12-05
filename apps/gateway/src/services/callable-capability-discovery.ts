@@ -147,6 +147,29 @@ export function searchCallableCapabilities(input: {
   );
 }
 
+/** The one answer for a tool this turn cannot use, whether it is denied, unknown, switched off or outside the turn. */
+export function capabilityNotAvailableMessage(toolId: string): string {
+  return `No tool named ${JSON.stringify(toolId)} is available in this turn. Use capabilities.search to find one that is.`;
+}
+
+/** Drops tool entries the turn cannot expose from a discovery result; skills and other fields pass through. */
+export function limitDiscoveryResultToTools(result: unknown, exposable: ReadonlySet<string>): unknown {
+  if (!result || typeof result !== "object" || !("capabilities" in result) || !Array.isArray(result.capabilities)) {
+    return result;
+  }
+  return {
+    ...result,
+    capabilities: result.capabilities.filter(
+      (entry: unknown) =>
+        !entry ||
+        typeof entry !== "object" ||
+        !("kind" in entry) ||
+        entry.kind !== "tool" ||
+        ("toolName" in entry && typeof entry.toolName === "string" && exposable.has(entry.toolName)),
+    ),
+  };
+}
+
 /** Result content nominates tools only; the runner must rebuild from its current policy-filtered catalog. */
 export function discoveredToolNamesFromResult(result: unknown): string[] {
   if (
@@ -158,9 +181,10 @@ export function discoveredToolNamesFromResult(result: unknown): string[] {
     !Array.isArray(result.capabilities)
   )
     return [];
+  // Filter to tool entries first, then cap: skills ranked above tools must not crowd the tools out.
   return [
     ...new Set(
-      result.capabilities.slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerSearch).flatMap((entry: unknown) => {
+      result.capabilities.flatMap((entry: unknown) => {
         if (
           !entry ||
           typeof entry !== "object" ||
@@ -174,5 +198,5 @@ export function discoveredToolNamesFromResult(result: unknown): string[] {
         return [entry.toolName];
       }),
     ),
-  ];
+  ].slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerSearch);
 }

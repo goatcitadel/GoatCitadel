@@ -66,6 +66,20 @@ describe("callable capability discovery", () => {
     ).toEqual([]);
   });
 
+  it("nominates the top five tools even when skills rank above them", () => {
+    const capabilities = [
+      ...Array.from({ length: 5 }, (_, index) => ({ kind: "skill", skillId: `skill-${index}` })),
+      ...Array.from({ length: 6 }, (_, index) => ({ kind: "tool", toolName: `tool.${index}` })),
+    ];
+    expect(discoveredToolNamesFromResult({ discoveryOnly: true, capabilities })).toEqual([
+      "tool.0",
+      "tool.1",
+      "tool.2",
+      "tool.3",
+      "tool.4",
+    ]);
+  });
+
   it("bm25 ranks parameter-text matches", () => {
     const callableCatalog = [
       entry("time.now", { summary: "Read the current time" }),

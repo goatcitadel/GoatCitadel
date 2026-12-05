@@ -2,6 +2,7 @@ import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runt
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
   CAPABILITY_DISCOVERY_LIMITS,
+  parseCapabilityDescribeArgs,
   projectManagedFileToolArgs,
   projectManagedFileToolResult,
 } from "@goatcitadel/contracts";
@@ -53,10 +54,47 @@ import {
   toolClosureSummary,
 } from "./chat-turn-control.js";
 import { isExplicitLocalMcpTask } from "./chat-local-mcp-intent.js";
-import { discoveredToolNamesFromResult } from "./callable-capability-discovery.js";
+import {
+  capabilityNotAvailableMessage,
+  discoveredToolNamesFromResult,
+  limitDiscoveryResultToTools,
+} from "./callable-capability-discovery.js";
 
 /** Tool runs whose results nominate tools for the next model call (through a fresh policy pass). */
 const CAPABILITY_DISCOVERY_TOOL_NAMES: ReadonlySet<string> = new Set(["capabilities.search", "capabilities.describe"]);
+
+/**
+ * In a bounded-exposure turn, the tools this turn could expose: past the runner's turn gates (fanout, routed context,
+ * delegation, Code Mode, errands and the rest) and allowed by policy. Undefined when exposure is not bounded.
+ * Discovery answers are narrowed to this set so search and describe never promise a tool the next step cannot offer.
+ */
+function turnDiscoveryNominations(
+  runs: readonly ChatToolRunRecord[],
+  input: Pick<ChatTurnAgentRunnerInput, "sessionId" | "turnId">,
+): string[] {
+  // Every search and describe in this turn nominates; the union keeps first-seen order and its own cap.
+  return [
+    ...new Set(
+      runs
+        .filter(
+          (run) =>
+            run.status === "executed" &&
+            CAPABILITY_DISCOVERY_TOOL_NAMES.has(run.toolName) &&
+            run.sessionId === input.sessionId &&
+            run.turnId === input.turnId,
+        )
+        .flatMap((run) => discoveredToolNamesFromResult(run.result)),
+    ),
+  ].slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn);
+}
+
+function turnExposableToolNames(
+  schema: ResolvedChatTurnToolSchema,
+  input: Pick<ChatTurnAgentRunnerInput, "capabilityProfile">,
+): ReadonlySet<string> | undefined {
+  if (!schema.selectionDiagnostics || input.capabilityProfile) return undefined;
+  return new Set(schema.policyDecisions.filter((decision) => decision.allowed).map((decision) => decision.toolName));
+}
 /** Discovery tools a bounded turn always offers, and a turn without bounded exposure never does. */
 const CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "capabilities.search",
@@ -1424,20 +1462,7 @@ export class ChatTurnAgentRunner {
     runs: readonly ChatToolRunRecord[],
   ): Promise<void> {
     if (!schema.selectionDiagnostics || input.capabilityProfile) return;
-    // Every search and describe in this turn nominates; the union keeps first-seen order and its own cap.
-    const names = [
-      ...new Set(
-        runs
-          .filter(
-            (run) =>
-              run.status === "executed" &&
-              CAPABILITY_DISCOVERY_TOOL_NAMES.has(run.toolName) &&
-              run.sessionId === input.sessionId &&
-              run.turnId === input.turnId,
-          )
-          .flatMap((run) => discoveredToolNamesFromResult(run.result)),
-      ),
-    ].slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn);
+    const names = turnDiscoveryNominations(runs, input);
     if (names.length === 0) return;
     // Returned names are nominations only. A fresh registered-catalog and
     // deny-wins policy pass builds the next allow-map, including on resume.
@@ -5851,10 +5876,13 @@ export class ChatTurnAgentRunner {
               const discoveryRuns = toolRuns.filter((run) => isChatDiscovery(run.toolName));
               // Allow a corrected lookup after an empty search, but prevent
               // rephrases from repeatedly asking the operator for the same discovery.
+              const exposable = turnExposableToolNames(toolSchema, input);
               if (
                 discoveryRuns.length >= 2 ||
                 discoveryRuns.some(
-                  (run) => run.status !== "executed" || discoveredToolNamesFromResult(run.result).length > 0,
+                  (run) =>
+                    run.status !== "executed" ||
+                    discoveredToolNamesFromResult(run.result).some((name) => !exposable || exposable.has(name)),
                 )
               ) {
                 answeredToolCallIds.add(toolCall.id);
@@ -5865,6 +5893,39 @@ export class ChatTurnAgentRunner {
                     error:
                       "Capability discovery has finished for this turn. Use the tools available to you or explain which step remains blocked.",
                   }),
+                } as ChatCompletionMessage);
+                continue;
+              }
+            }
+            if (isChatDescribe(toolCall.toolName)) {
+              // The turn's own gates decide what the next step can offer; describe never promises more than that.
+              const exposable = turnExposableToolNames(toolSchema, input);
+              const describedToolId = parseCapabilityDescribeArgs(toolCall.args)?.toolId;
+              const nominations = turnDiscoveryNominations(toolRuns, input);
+              // A full nomination list would drop this tool before the next step, so describe would promise too much.
+              const nominationsFull =
+                describedToolId !== undefined &&
+                !toolSchema.canonicalToModel.has(describedToolId) &&
+                !nominations.includes(describedToolId) &&
+                nominations.length >= CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn;
+              if (exposable && describedToolId && nominationsFull && exposable.has(describedToolId)) {
+                answeredToolCallIds.add(toolCall.id);
+                conversationMessages.push({
+                  role: "tool",
+                  tool_call_id: toolCall.id,
+                  content: serializeToolResultForModel({
+                    error:
+                      "This turn already has the most looked-up tools it can add. Use the tools available to you or explain which step remains blocked.",
+                  }),
+                } as ChatCompletionMessage);
+                continue;
+              }
+              if (exposable && describedToolId && !exposable.has(describedToolId)) {
+                answeredToolCallIds.add(toolCall.id);
+                conversationMessages.push({
+                  role: "tool",
+                  tool_call_id: toolCall.id,
+                  content: serializeToolResultForModel({ error: capabilityNotAvailableMessage(describedToolId) }),
                 } as ChatCompletionMessage);
                 continue;
               }
@@ -6042,7 +6103,13 @@ export class ChatTurnAgentRunner {
                   : {}),
               }));
             toolRuns.push(executed.record);
-            await this.refreshDiscoveredToolSchema(input, toolSchema, toolRuns);
+            // Only a settled search or describe changes the nominations; other tools never trigger a rebuild.
+            if (
+              executed.record.status === "executed" &&
+              CAPABILITY_DISCOVERY_TOOL_NAMES.has(executed.record.toolName)
+            ) {
+              await this.refreshDiscoveredToolSchema(input, toolSchema, toolRuns);
+            }
             if (codingState) {
               await persistCodingProgress(
                 executed.record.status === "approval_required"
@@ -6192,8 +6259,15 @@ export class ChatTurnAgentRunner {
               ? (executed.record.failureGuidance ??
                 `Approval-gated tool execution is unavailable for this evaluation (\`${executed.record.toolName}\`). Do not retry the same gated tool call; continue with the completed evidence and state any remaining unknowns explicitly.`)
               : executed.record.failureGuidance;
+            const searchExposable =
+              executed.record.toolName === "capabilities.search"
+                ? turnExposableToolNames(toolSchema, input)
+                : undefined;
             const toolResultPayload = {
-              ...(executed.activeResult ??
+              ...((searchExposable && executed.record.result
+                ? limitDiscoveryResultToTools(executed.record.result, searchExposable)
+                : undefined) ??
+                executed.activeResult ??
                 executed.record.result ?? {
                   error:
                     executed.record.error ??

@@ -5,7 +5,17 @@ import { isFailedCodeModeRequest } from "@goatcitadel/mission-control-shared/com
 import { projectChatToolEffectTruth } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-effect-truth";
 import { summarizeShellCommand } from "./summarize-shell-command";
 
-type ToolCategory = "edit" | "explore" | "search" | "read" | "interact" | "run" | "create" | "send" | "other";
+type ToolCategory =
+  | "edit"
+  | "explore"
+  | "search"
+  | "read"
+  | "lookup"
+  | "interact"
+  | "run"
+  | "create"
+  | "send"
+  | "other";
 
 /** Clause order is fixed, so the same turn always reads the same way. */
 const CATEGORY_ORDER: readonly ToolCategory[] = [
@@ -13,6 +23,7 @@ const CATEGORY_ORDER: readonly ToolCategory[] = [
   "explore",
   "search",
   "read",
+  "lookup",
   "interact",
   "run",
   "create",
@@ -27,6 +38,7 @@ const CATEGORY_COPY: Record<ToolCategory, CategoryCopy> = {
   explore: { noun: ["file", "files"], base: "explore", past: "Explored", present: "Exploring" },
   search: { noun: ["search", "searches"], base: "search for", past: "Searched", present: "Searching" },
   read: { noun: ["page", "pages"], base: "read", past: "Read", present: "Reading" },
+  lookup: { noun: ["tool", "tools"], base: "look up", past: "Looked up", present: "Looking up" },
   interact: { noun: ["browser action", "browser actions"], base: "perform", past: "Performed", present: "Performing" },
   run: { noun: ["command", "commands"], base: "run", past: "Ran", present: "Running" },
   create: { noun: ["document", "documents"], base: "create", past: "Created", present: "Creating" },
@@ -108,7 +120,7 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   "docs.search": "search",
   "session.search": "search",
   "capabilities.search": "search",
-  "capabilities.describe": "read",
+  "capabilities.describe": "lookup",
   "browser.navigate": "read",
   "browser.extract": "read",
   "http.get": "read",
@@ -180,6 +192,10 @@ export function toolRunTarget(run: Pick<ChatToolRunRecord, "toolName" | "args">)
   if (run.toolName === "file.find") {
     const pattern = stringArg(args, "pattern");
     return pattern ? { label: `“${shorten(pattern, 48)}”`, full: pattern, kind: "query" } : undefined;
+  }
+  if (category === "lookup") {
+    const toolId = stringArg(args, "toolId");
+    return toolId ? { label: shorten(toolId, 48), full: toolId, kind: "query" } : undefined;
   }
   if (category === "read" || run.toolName === "browser.interact") {
     const url = stringArg(args, "url");

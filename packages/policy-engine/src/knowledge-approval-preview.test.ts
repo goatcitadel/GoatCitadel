@@ -72,6 +72,12 @@ describe("knowledge lookup approval previews", () => {
       knowledgeApprovalPreview(request("capabilities.describe", { args: { toolId: "browser.search" } })),
     ).toMatchObject({ reviewKind: "knowledge.operation", input: "browser.search" });
     expect(knowledgeApprovalPreview(request("capabilities.describe", { args: { toolId: "" } }))).toBeUndefined();
+    const token = "synthetic-approval-redaction-fixture";
+    const redacted = knowledgeApprovalPreview(
+      request("capabilities.describe", { args: { toolId: `Bearer ${token}` } }),
+    );
+    expect(redacted?.input).toContain("[REDACTED]");
+    expect(redacted?.input).not.toContain(token);
   });
 
   it("shows the capability search scope for new and previously saved approvals", () => {

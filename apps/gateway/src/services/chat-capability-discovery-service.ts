@@ -7,7 +7,11 @@ import {
   type ToolInvokeRequest,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
-import { projectCapabilityDiscoveryResult, rankCallableCapabilities } from "./callable-capability-discovery.js";
+import {
+  capabilityNotAvailableMessage,
+  projectCapabilityDiscoveryResult,
+  rankCallableCapabilities,
+} from "./callable-capability-discovery.js";
 import { buildTrustedSkillSnapshot } from "./chat-turn-capability-profile-service.js";
 import { createChatTurnToolView, type ChatTurnToolViewHost } from "./chat-turn-tool-view.js";
 import { readGovernedSkillContent } from "./governed-skill-instruction-service.js";
@@ -30,9 +34,7 @@ export interface ChatCapabilityDiscoveryHost extends ChatTurnToolViewHost {
 }
 
 function notAvailable(toolId: string): Error {
-  return new Error(
-    `No tool named ${JSON.stringify(toolId)} is available in this turn. Use capabilities.search to find one that is.`,
-  );
+  return new Error(capabilityNotAvailableMessage(toolId));
 }
 
 export class ChatCapabilityDiscoveryService {
@@ -69,11 +71,20 @@ export class ChatCapabilityDiscoveryService {
       toolCatalog: view.tools,
     });
     const visible: CapabilityCatalogEntry[] = [];
+    // Each batch holds at most eight entries and never more tool probes than the search has left.
     let probes = 0;
-    for (let start = 0; start < ranked.length && visible.length < search.limit; start += PROBE_CONCURRENCY) {
-      if (probes >= MAX_SEARCH_PROBES) break;
-      const batch = ranked.slice(start, start + PROBE_CONCURRENCY);
-      probes += batch.filter((entry) => entry.kind === "tool").length;
+    let next = 0;
+    while (next < ranked.length && visible.length < search.limit && probes < MAX_SEARCH_PROBES) {
+      const batch: CapabilityCatalogEntry[] = [];
+      while (next < ranked.length && batch.length < PROBE_CONCURRENCY) {
+        const entry = ranked[next]!;
+        if (entry.kind === "tool") {
+          if (probes >= MAX_SEARCH_PROBES) break;
+          probes += 1;
+        }
+        batch.push(entry);
+        next += 1;
+      }
       const checks = await Promise.all(batch.map(view.visibility));
       batch.forEach((entry, index) => {
         if (checks[index]?.visible) visible.push(entry);

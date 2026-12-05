@@ -37,7 +37,7 @@ function lookupApprovalPreview(toolName: string, args: Record<string, unknown>):
       reviewKind: "knowledge.operation",
       toolName,
       target: "Available tools in this workspace",
-      input: describe.toolId,
+      input: redactSecretText(describe.toolId, { env: process.env }).value,
       summary: "Show one tool's details. Using the tool is subject to its own permissions and approvals.",
     };
   }
