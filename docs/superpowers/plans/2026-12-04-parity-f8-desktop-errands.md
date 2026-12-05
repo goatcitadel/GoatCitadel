@@ -27,3 +27,17 @@
 - [x] Extract `ErrandSurfaceSession` with geometry, capture, lifecycle, overlay, target description and dispatch. Keep page URLs on the browser interface. Parameterize coordinate normalization with a default of `COMPUTER_SCREEN`.
 - [x] Add the desktop prompt/schema and adapt the loop to accept desktop surface, inspection and approval dependencies. Reuse the same model loop, approval wait and after-evidence path. Recheck the desktop verdict and subject binding after approval before returning permission to dispatch.
 - [x] Rebuild contracts and policy-engine outputs. Run focused Gateway browser-errand and policy-engine surface tests with Vitest `--maxWorkers=2`, then typecheck affected packages and check the diff. The browser suites must stay green and the fake desktop cases must pass.
+
+## Task 8.2 Windows driver and host
+
+The owner approved the four-state mockup. Keep composition with the Gateway, the production feature flag, approval registration, and Settings in the later tasks.
+
+- [x] Add native tests for physical-pixel mapping at 96/144/192 DPI, window masking and overlap, overlay exclusion, injected versus physical input, elevation refusal, and the pipe handshake and replay rules.
+- [x] Run the native tests red before adding the driver.
+- [x] Extract the Windows.Graphics.Capture and UIA boundaries from HX-416. Compose authorized same-process window pixels in selected-monitor coordinates. Apply the mask before export and verify process, foreground, target and desktop before input.
+- [x] Bind the native session to one authenticated local pipe connection. Tie capture and input to the visible overlay and the current control lease. Dispose the overlay, hooks, and per-frame capture resources on stop or disconnect.
+- [x] Run the focused native suite, build the WinUI host, and run `verify:desktop`. Record the evidence boundary for interactive Windows behavior.
+
+The Windows x64 build, 211 native tests and local `verify:desktop` passed. Windows.Graphics.Capture reproduced the test pixels from a task-owned scratch window. Separate native overlay windows rendered active control, the cursor mark and takeover, and confirmed click-through, no activation and display affinity. The overlap and elevation results come from fixtures. A live Notepad errand and end-to-end dispatch through the Gateway are still later gates.
+
+For Task 8.3, start `DesktopErrandHost.RunAsync` from the local UI context after consent. The host takes the authorized window and monitor, the Gateway process identity and a one-use 32-byte bootstrap secret. The pipe uses little-endian length-prefixed JSON. A capture reply's `pngBytes` identifies a binary PNG body of exactly that length. The client must echo the current frame and one-use inspection IDs for input and close on a partial reply. Handback stays local. The native input set currently supports clicks, cursor movement, vertical scroll, plain text and a fixed set of single keys. Desktop action routing must reflect this set until the driver expands it.
