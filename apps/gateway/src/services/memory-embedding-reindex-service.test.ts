@@ -542,10 +542,14 @@ describe("MemoryEmbeddingReindexService", () => {
       memoryRecall: { ...fake.storage.memoryRecall, backfillLearningVectorArtifacts: backfill },
     };
     const embed = vi.fn(async () => generated(NOMIC));
-    const { service, settle } = createService({ storage, embed, target: () => NOMIC });
+    const yieldBetweenBatches = vi.fn(async () => {
+      expect(embed).not.toHaveBeenCalled();
+    });
+    const { service, settle } = createService({ storage, embed, target: () => NOMIC, yieldBetweenBatches });
     service.start();
     await settle();
     expect(backfill).toHaveBeenCalledTimes(3);
+    expect(yieldBetweenBatches).toHaveBeenCalledTimes(2);
     expect(fake.writes.map((write) => write.chunkId).sort()).toEqual(["learning-chunk-0", "learning-chunk-1"]);
   });
 

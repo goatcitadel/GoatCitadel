@@ -13,6 +13,13 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<button aria-label="Open the palette">Search</button>'), {
       "label-in-name": 1,
     });
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", "<button aria-label='Open palette'>Search</button>"), {
+      "label-in-name": 1,
+    });
+    assert.deepEqual(
+      countSemanticRatchets("areas/x/X.tsx", "<label>Kind<select aria-label='Filter by kind'/></label>"),
+      { "label-in-name": 1 },
+    );
     // An arrow handler before the label doesn't end the tag.
     assert.deepEqual(
       countSemanticRatchets("areas/x/X.tsx", '<button onClick={() => go()} aria-label="Open the palette">Search</button>'),
@@ -127,6 +134,8 @@ describe("cockpit semantics guard", () => {
     const unsafeElse = '<a href="/work" onClick={(event) => { if (!isModifiedClick(event)) { go(); } else { event.preventDefault(); } }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(inverse), []);
     assert.deepEqual(findUnguardedLinkHandlers(unsafeElse), [1]);
+    const unrelated = '<a href="/work" onClick={(event) => { otherEvent.preventDefault(); go(event); }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(unrelated), []);
   });
 
   it("resolves identically named handlers inside their own component scopes", () => {

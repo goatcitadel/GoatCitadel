@@ -27,6 +27,7 @@ const definitions = {
 } as const;
 const sourceTypes = Object.keys(definitions) as MemoryRecallSourceType[];
 type SourceRow = Record<string, unknown>;
+const TRUSTED_LEARNING_AUTHORITIES = "('operator', 'trusted_lifecycle')";
 
 /** Query syntax is generated from bounded Unicode words, never model-supplied FTS operators. */
 export function memoryRecallQueryTokens(query: string): string[] {
@@ -487,7 +488,7 @@ export class MemoryRecallRepository {
         SELECT 1 FROM chat_session_meta om WHERE om.session_id=@sessionId AND om.created_at=o.source_created_at AND COALESCE(om.lifecycle_intent_id,'')=o.source_lifecycle_id)))))`;
     if (kind === "knowledge_chunk")
       return `kd.workspace_id = @workspaceId AND kd.source_type = 'memory' AND kd.source_ref NOT LIKE 'memory-item:%' AND kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' AND (kd.session_id IS NULL OR kd.session_id = @sessionId)`;
-    return `s.workspace_id = @workspaceId AND s.status = 'trusted' AND s.authority IN ('operator', 'trusted_lifecycle') AND
+    return `s.workspace_id = @workspaceId AND s.status = 'trusted' AND s.authority IN ${TRUSTED_LEARNING_AUTHORITIES} AND
       (s.claim_scope_kind IS NULL OR (s.claim_scope_kind = 'workspace' AND s.claim_scope_id = @workspaceId)
        OR (s.claim_scope_kind = 'session' AND s.claim_scope_id = @sessionId)
        OR (s.claim_scope_kind = 'project' AND EXISTS (SELECT 1 FROM chat_session_projects a JOIN chat_projects p ON p.project_id = a.project_id
@@ -569,7 +570,8 @@ const EMBEDDING_REPAIR_CANONICAL_TEXT = `CASE
   WHEN substr(kd.source_ref, 1, length('${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}')) = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' THEN (
     SELECT rl.insight FROM memory_learnings rl
     WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id
-      AND rl.workspace_id = kd.workspace_id AND rl.status = 'trusted' AND length(rl.insight) <= 65536
+      AND rl.workspace_id = kd.workspace_id AND rl.status = 'trusted'
+      AND rl.authority IN ${TRUSTED_LEARNING_AUTHORITIES} AND length(rl.insight) <= 65536
   )
   END`;
 const EMBEDDING_REPAIR_BINDING_COLUMNS = `kd.source_ref, c.content AS chunk_content, c.seq AS chunk_sequence,

@@ -165,6 +165,7 @@ export class MemoryEmbeddingReindexService {
       const recall = this.recall;
       const backfill = recall.backfillLearningVectorArtifacts?.bind(recall);
       while (backfill && (await backfill({ limit: 200 })) > 0) {
+        await this.yieldAfterPage();
         const halted = await this.checkpoint(target, controller);
         if (halted) return halted;
       }
@@ -187,7 +188,7 @@ export class MemoryEmbeddingReindexService {
         if (batch !== "done") return batch;
         if (!page.hasMore || !page.after || page.after === after) break;
         after = page.after;
-        await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
+        await this.yieldAfterPage();
       }
       const final = await this.count(target, controller);
       if (typeof final === "string") return final;
@@ -285,6 +286,10 @@ export class MemoryEmbeddingReindexService {
     return reindexTargetId(this.deps.target());
   }
 
+  private async yieldAfterPage(): Promise<void> {
+    await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
+  }
+
   private get runtimeReady(): boolean {
     return this.deps.ready();
   }
@@ -309,7 +314,7 @@ export class MemoryEmbeddingReindexService {
       totals.total += page.total;
       if (!page.after || page.after === after) return totals;
       after = page.after;
-      await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
+      await this.yieldAfterPage();
     }
   }
 

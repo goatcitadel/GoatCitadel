@@ -274,6 +274,11 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, workspaceId: "other-workspace" }), false);
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, content: "outdated text" }), false);
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, chunkId: "no-such-chunk" }), false);
+  db.prepare("UPDATE memory_learnings SET authority = 'agent_proposed' WHERE learning_id = 'l1'").run();
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(stale[0]!, [1, 0], { profileId: other }), false);
+  db.prepare("UPDATE memory_learnings SET authority = 'operator' WHERE learning_id = 'l1'").run();
   db.prepare("UPDATE memory_learnings SET insight = ? WHERE learning_id = 'l1'").run("Different insight.");
   assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
   assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);

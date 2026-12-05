@@ -169,18 +169,18 @@ export function countSemanticRatchets(relativePath, contents) {
     [
       ...contents.matchAll(
         // (?:=>|[^>]) lets an arrow handler (`onClick={() => …}`) sit inside the tag without ending it.
-        /<(?:button|a|summary|Button|NativeOwnerLink)\b(?:=>|[^>])*?\baria-label="([^"]+)"(?:=>|[^>])*>\s*([^<{}\s][^<{}]*)/g,
+        /<(?:button|a|summary|Button|NativeOwnerLink)\b(?:=>|[^>])*?\saria-label\s*=\s*(?:"([^"]+)"|'([^']+)')(?:=>|[^>])*>\s*([^<{}\s][^<{}]*)/g,
       ),
-    ].filter((match) => !starts(match[1], match[2])).length,
+    ].filter((match) => !starts(match[1] ?? match[2], match[3])).length,
   );
   // A control inside a <label> whose literal text comes first.
   add(
     "label-in-name",
     [
       ...contents.matchAll(
-        /<label\b[^>]*>\s*([^<{}\s][^<{}]*?)\s*<(?:select|input|textarea)\b[^>]*?\baria-label="([^"]+)"/g,
+        /<label\b[^>]*>\s*([^<{}\s][^<{}]*?)\s*<(?:select|input|textarea)\b[^>]*?\saria-label\s*=\s*(?:"([^"]+)"|'([^']+)')/g,
       ),
-    ].filter((match) => !starts(match[2], match[1])).length,
+    ].filter((match) => !starts(match[2] ?? match[3], match[1])).length,
   );
   if (contents.includes("aria-label")) {
     walkSyntax(cockpitSource(contents), (node) => {
@@ -236,7 +236,9 @@ function cancelsClick(node, eventName) {
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === "preventDefault"
+    node.expression.name.text === "preventDefault" &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === eventName
   )
     return true;
   return Boolean(ts.forEachChild(node, (child) => cancelsClick(child, eventName) || undefined));
