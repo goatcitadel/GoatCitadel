@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "@goatcitadel/contracts";
 import { ErrandOverlayError, type ComputerAction, type ErrandTargetInfo } from "@goatcitadel/policy-engine";
+import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import { ERRAND_TARGET_CHANGED_AFTER_APPROVAL, runErrandLoop, type ErrandLoopDeps } from "./errand-loop.js";
 
 const PNG = Buffer.from("png-bytes");
@@ -95,6 +96,72 @@ function makeDeps(replies: ChatCompletionResponse[], overrides: Partial<ErrandLo
   };
   return { deps, browser, requests, ran };
 }
+
+describe("desktop errand surface", () => {
+  function desktopDeps(replies: ChatCompletionResponse[]) {
+    const { deps: browserDeps, requests, ran } = makeDeps(replies);
+    const { browser, ...shared } = browserDeps;
+    const deps: DesktopErrandLoopDeps = {
+      ...shared,
+      surface: { ...browser, geometry: { width: 640, height: 360, monitorId: "fixture", dpi: 144 } },
+      inspectAction: vi.fn(async () => ({ kind: "go" as const })),
+      requestApproval: vi.fn(async () => "approved" as const),
+    };
+    return { deps, requests, ran };
+  }
+
+  const send = {
+    kind: "ask",
+    category: "send",
+    title: "Send message",
+    reason: "Sends a message",
+    binding: "target-a",
+  } as const;
+
+  it("bounds coordinates and action count to the desktop surface and dispatches only after approval", async () => {
+    const { deps, requests, ran } = desktopDeps([
+      toolReply("computer", { actions: [{ type: "click", x: 640, y: 0 }], about_to: "Outside the frame" }),
+      toolReply("computer", { actions: [{ type: "wait" }, { type: "wait" }], about_to: "Two actions" }),
+      click("Send the message"),
+      textReply("Done"),
+    ]);
+    vi.mocked(deps.inspectAction).mockResolvedValue(send);
+    vi.mocked(deps.requestApproval).mockImplementation(async () => {
+      expect(ran).toEqual([]);
+      return "approved";
+    });
+    const outcome = await runErrandLoop(deps, { goal: "send" });
+    expect(outcome.status).toBe("done");
+    expect(requests[0]?.messages[0]?.content).toContain("640x360");
+    expect(requests[0]?.tools?.[0]).toMatchObject({
+      function: { parameters: { properties: { actions: { minItems: 1, maxItems: 1 } } } },
+    });
+    expect(ran).toEqual([{ type: "click", x: 5, y: 6, button: "left" }]);
+    expect(deps.inspectAction).toHaveBeenCalledTimes(2);
+    expect(deps.requestApproval).toHaveBeenCalledTimes(1);
+    expect(deps.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ binding: "target-a", peopleScreenshotPng: PEOPLE_PNG }),
+    );
+    expect(outcome.visitedUrls).toEqual([]);
+  });
+
+  it.each(["denied", "changed", "refuse", "handover"] as const)("withholds desktop input when %s", async (reason) => {
+    const { deps, ran } = desktopDeps([click(), textReply("No action taken")]);
+    if (reason === "refuse" || reason === "handover") {
+      vi.mocked(deps.inspectAction).mockResolvedValue({ kind: reason, reason: "Sensitive surface" });
+    } else {
+      vi.mocked(deps.inspectAction)
+        .mockResolvedValueOnce(send)
+        .mockResolvedValue({ ...send, binding: "target-b" });
+      if (reason === "denied") vi.mocked(deps.requestApproval).mockResolvedValue("denied");
+    }
+    const outcome = await runErrandLoop(deps, { goal: "inspect" });
+    expect(outcome.status).toBe(reason === "handover" ? "done" : "declined");
+    expect(ran).toEqual([]);
+    expect(deps.requestApproval).toHaveBeenCalledTimes(reason === "denied" || reason === "changed" ? 1 : 0);
+    expect(deps.waitForHandBack).toHaveBeenCalledTimes(reason === "handover" ? 1 : 0);
+  });
+});
 
 describe("runErrandLoop", () => {
   it("finishes with the model's text answer", async () => {

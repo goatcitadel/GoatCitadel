@@ -3285,6 +3285,14 @@
       "evidence": "canvas-widget-service.test.ts covers flags, mismatched scope, syntax and stored content integrity. The collector measures nine dependency accesses and no host callbacks.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 9
+    },
+    {
+      "path": "apps/gateway/src/services/browser-errands/errand-desktop-action.ts",
+      "planStep": "C0",
+      "reason": "F8 Task 8.1 keeps desktop action inspection and approval binding behind an adapter so the existing errand loop can drive either surface.",
+      "evidence": "The fake desktop in errand-loop.test.ts checks bounds, one action per step, approval before input, denial, stale binding, refusal and handover. The collector measures five dependency accesses and zero host callbacks.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 5
     }
   ]
 }

@@ -114,7 +114,12 @@ export function normalizeComputerKey(key: string): string {
  * Turns the model's raw action list into validated actions. The model fills every field of every action, so only the
  * fields relevant to each type are read. Invalid actions are dropped with an error naming their 1-based position.
  */
-export function normalizeComputerActions(raw: unknown): { actions: ComputerAction[]; errors: string[] } {
+type ComputerScreen = { width: number; height: number };
+
+export function normalizeComputerActions(
+  raw: unknown,
+  screen: ComputerScreen = COMPUTER_SCREEN,
+): { actions: ComputerAction[]; errors: string[] } {
   const actions: ComputerAction[] = [];
   const errors: string[] = [];
   if (!Array.isArray(raw)) {
@@ -122,7 +127,7 @@ export function normalizeComputerActions(raw: unknown): { actions: ComputerActio
   }
   raw.forEach((entry: unknown, index) => {
     const label = `action ${index + 1}`;
-    const result = normalizeOne(entry, label);
+    const result = normalizeOne(entry, label, screen);
     if (typeof result === "string") {
       errors.push(result);
     } else {
@@ -132,14 +137,14 @@ export function normalizeComputerActions(raw: unknown): { actions: ComputerActio
   return { actions, errors };
 }
 
-function normalizeOne(entry: unknown, label: string): ComputerAction | string {
+function normalizeOne(entry: unknown, label: string, screen: ComputerScreen): ComputerAction | string {
   if (!entry || typeof entry !== "object") {
     return `${label} is not an object.`;
   }
   const record = entry as Record<string, unknown>;
   switch (record.type) {
     case "click": {
-      const point = readPoint(record, label);
+      const point = readPoint(record, label, screen);
       if (typeof point === "string") return point;
       const button = readButton(record.button);
       if (!button) return `${label} has an unsupported mouse button.`;
@@ -147,12 +152,12 @@ function normalizeOne(entry: unknown, label: string): ComputerAction | string {
     }
     case "double_click":
     case "move": {
-      const point = readPoint(record, label);
+      const point = readPoint(record, label, screen);
       if (typeof point === "string") return point;
       return { type: record.type, ...point };
     }
     case "scroll": {
-      const point = readPoint(record, label);
+      const point = readPoint(record, label, screen);
       if (typeof point === "string") return point;
       return {
         type: "scroll",
@@ -200,7 +205,7 @@ function normalizeOne(entry: unknown, label: string): ComputerAction | string {
       }
       const path: ComputerPoint[] = [];
       for (const candidate of rawPath) {
-        const point = readPoint((candidate ?? {}) as Record<string, unknown>, label);
+        const point = readPoint((candidate ?? {}) as Record<string, unknown>, label, screen);
         if (typeof point === "string") return point;
         path.push(point);
       }
@@ -223,13 +228,13 @@ function hasControlCharacter(text: string): boolean {
   return false;
 }
 
-function readPoint(record: Record<string, unknown>, label: string): ComputerPoint | string {
+function readPoint(record: Record<string, unknown>, label: string, screen: ComputerScreen): ComputerPoint | string {
   const { x, y } = record;
   if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {
     return `${label} needs numeric x and y coordinates.`;
   }
-  if (x < 0 || y < 0 || x > COMPUTER_SCREEN.width - 1 || y > COMPUTER_SCREEN.height - 1) {
-    return `${label} is outside the ${COMPUTER_SCREEN.width}x${COMPUTER_SCREEN.height} screen.`;
+  if (x < 0 || y < 0 || x > screen.width - 1 || y > screen.height - 1) {
+    return `${label} is outside the ${screen.width}x${screen.height} screen.`;
   }
   return { x: Math.round(x), y: Math.round(y) };
 }
