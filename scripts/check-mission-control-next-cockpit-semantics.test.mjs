@@ -80,6 +80,12 @@ describe("cockpit semantics guard", () => {
   });
 
   it("allows layer-level z-index only in layer owners", () => {
+    for (const layer of [40, 45, 55, 75, 99, 100]) {
+      assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", `className="sm:z-${layer}"`), [
+        "areas/work/WorkBoard.tsx:1: layer z-index outside a layer owner",
+      ]);
+    }
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", 'className="z-39"'), []);
     assert.deepEqual(checkFile("ui/Tooltip.tsx", 'className="z-60 rounded-sm"'), []);
     assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", 'className="fixed z-50 inset-0"'), [
       "areas/work/WorkBoard.tsx:1: layer z-index outside a layer owner",

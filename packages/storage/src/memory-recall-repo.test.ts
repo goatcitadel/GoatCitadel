@@ -204,10 +204,12 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
   const other = "remote:fixture:2:goatcitadel-embedding-v1";
   assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other }).chunks, []);
   assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: other }), { current: 0, stale: 0, total: 0 });
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
   db.prepare("UPDATE memory_learnings SET status = 'trusted' WHERE learning_id = 'l1'").run();
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), true);
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: "no-such-chunk" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), true);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, workspaceId: "other-workspace" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, content: "outdated text" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, chunkId: "no-such-chunk" }), false);
 });
 
 it("never re-embeds a forgotten memory item", () => {

@@ -359,17 +359,17 @@ export class MemoryRecallRepository {
   }
 
   /**
-   * Whether a repair chunk is still in the re-index scope: its memory item still active, its learning still trusted.
-   * Checked just before each chunk is embedded, so a record forgotten after its page was read is never sent.
+   * Match the eligible row to the snapshot the re-index intends to dispatch.
+   * Compare both ownership and text so a stale page cannot supply either.
    */
-  public isEmbeddingRepairChunkEligible(input: { chunkId: string }): boolean {
+  public isEmbeddingRepairChunkEligible(input: { chunkId: string; workspaceId: string; content: string }): boolean {
     const row = this.db
       .prepare(
-        `SELECT 1 AS eligible FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+        `SELECT c.content, kd.workspace_id FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
         WHERE c.chunk_id = @chunkId AND ${EMBEDDING_REPAIR_SCOPE}`,
       )
-      .get<{ eligible: number }>({ chunkId: input.chunkId });
-    return row !== undefined;
+      .get<{ content: string; workspace_id: string }>({ chunkId: input.chunkId });
+    return row?.workspace_id === input.workspaceId && row.content === input.content;
   }
 
   /** How many re-index candidates already carry the target profile; the same scope and rules as the repair page. */

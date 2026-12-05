@@ -13,12 +13,11 @@ internal sealed class DesktopErrandHost : IDisposable
 {
     private const int MaxCommandBytes = 8 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static int _active;
-    private readonly CancellationTokenSource _localStop = new();
+    private static readonly SemaphoreSlim ActiveErrand = new(1, 1);
+    private CancellationTokenSource? _localStop;
     private DesktopErrandDriver? _driver;
     private bool _disposed;
     private bool _started;
-    private bool _finished;
 
     private sealed record Request(Guid Session, long Sequence, string Operation, byte[]? Secret = null,
         Guid FrameId = default, Guid InspectionId = default, DesktopErrandAction? Action = null);
@@ -34,12 +33,14 @@ internal sealed class DesktopErrandHost : IDisposable
     internal async Task RunAsync(Guid session, Process gateway, nint authorizedRoot, nint selectedMonitor,
         byte[] bootstrapSecret, CancellationToken cancellationToken)
     {
-        if (_started || _disposed || Interlocked.CompareExchange(ref _active, 1, 0) != 0)
+        if (_started || _disposed || !ActiveErrand.Wait(0))
         {
             CryptographicOperations.ZeroMemory(bootstrapSecret);
             throw new InvalidOperationException("A desktop errand is already active or unavailable.");
         }
         _started = true;
+        using var localStop = new CancellationTokenSource();
+        _localStop = localStop;
         try
         {
             if (SynchronizationContext.Current is null || !DesktopErrandWindows.IsNonElevatedInteractive())
@@ -51,7 +52,7 @@ internal sealed class DesktopErrandHost : IDisposable
             if (gateway.SessionId != windowsSession) throw DesktopErrandWindows.Unavailable();
             using var admission = new DesktopErrandPipeAdmission(bootstrapSecret, session, expectedPid, windowsSession);
             CryptographicOperations.ZeroMemory(bootstrapSecret);
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _localStop.Token);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, localStop.Token);
             lifetime.CancelAfter(TimeSpan.FromMinutes(20));
             using var pipe = new NamedPipeServerStream(PipeName(session, windowsSession), PipeDirection.InOut, 1,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
@@ -73,7 +74,7 @@ internal sealed class DesktopErrandHost : IDisposable
                 finally { CryptographicOperations.ZeroMemory(secret); }
             }
 
-            using var driver = new DesktopErrandDriver(authorizedRoot, selectedMonitor, _localStop.Cancel);
+            using var driver = new DesktopErrandDriver(authorizedRoot, selectedMonitor, localStop.Cancel);
             _driver = driver;
             await WriteReplyAsync(pipe, new("active"), lifetime.Token);
             while (!lifetime.IsCancellationRequested)
@@ -95,18 +96,21 @@ internal sealed class DesktopErrandHost : IDisposable
                 if (driver.Status == "stopped") return;
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _localStop.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || localStop.IsCancellationRequested)
         {
             // Local stop and shutdown close the connection and release the driver.
         }
-        catch (EndOfStreamException) { }
+        catch (EndOfStreamException)
+        {
+            // The connected peer closed the pipe. The driver is retired by the using scope.
+            return;
+        }
         finally
         {
             CryptographicOperations.ZeroMemory(bootstrapSecret);
             _driver = null;
-            _finished = true;
-            Interlocked.Exchange(ref _active, 0);
-            if (_disposed) _localStop.Dispose();
+            _localStop = null;
+            ActiveErrand.Release();
         }
     }
 
@@ -197,8 +201,7 @@ internal sealed class DesktopErrandHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _localStop.Cancel();
-        if (!_started || _finished) _localStop.Dispose();
+        _localStop?.Cancel();
     }
 
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);

@@ -124,11 +124,17 @@ export function readFirecrawlDraft(settings: RuntimeSettingsResponse): string | 
 }
 
 export const matchesFirecrawlPlan = (plan: ChangePlanRecord, submitted: string) => {
-  if (plan.request.kind !== "runtime_configuration") return false;
+  if (plan.request.kind !== "runtime_configuration" || plan.target.ownerId !== "runtime_settings") return false;
   const change = plan.request.change;
   if (change.operation !== "web_firecrawl_configuration") return false;
   const draft = decodeFirecrawlDraft(submitted);
-  return change.config.enabled === draft.enabled && change.config.baseUrl === draft.baseUrl;
+  return (
+    change.config.enabled === draft.enabled &&
+    change.config.baseUrl === draft.baseUrl &&
+    change.config.defaultReadBackend === draft.defaultReadBackend &&
+    change.config.fallbackToNative === draft.fallbackToNative &&
+    change.config.timeoutMs === draft.timeoutMs
+  );
 };
 
 export function firecrawlUrlProblem(baseUrl: string): string | undefined {

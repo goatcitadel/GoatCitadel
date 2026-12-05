@@ -73,7 +73,7 @@ export const LAYER_OWNERS = new Set([
   "app/CockpitShell.tsx",
   "app/use-cockpit-shell-switch.tsx",
 ]);
-const LAYER_CLASS = /(?:^|[\s"'`:])z-(40|50|60|70|[89]\d|\d{3,})(?=[\s"'`]|$)/;
+const LAYER_CLASS = /(?:^|[\s"'`:])z-([4-9]\d|\d{3,})(?=[\s"'`]|$)/;
 
 // Files that intercepted link clicks before this guard existed. Remove entries as they adopt isModifiedClick.
 export const MODIFIED_CLICK_BASELINE = new Set([

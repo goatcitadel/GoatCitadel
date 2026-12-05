@@ -1,10 +1,39 @@
+import type { ChangePlanRecord } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
   blockedServiceAddress,
+  encodeFirecrawlDraft,
   firecrawlAllowlistGap,
   firecrawlUrlProblem,
   isBaseUrlAllowlisted,
+  matchesFirecrawlPlan,
 } from "./web-search-state";
+
+it("matches only the Firecrawl plan for the exact submitted configuration and owner", () => {
+  const config = {
+    enabled: true,
+    baseUrl: "https://api.firecrawl.dev",
+    defaultReadBackend: "firecrawl",
+    fallbackToNative: true,
+    timeoutMs: 20_000,
+  } as const;
+  const submitted = encodeFirecrawlDraft(config);
+  const plan = {
+    target: { ownerId: "runtime_settings" },
+    request: { kind: "runtime_configuration", change: { operation: "web_firecrawl_configuration", config } },
+  } as const;
+  expect(matchesFirecrawlPlan(plan as ChangePlanRecord, submitted)).toBe(true);
+  for (const changed of [
+    { enabled: false },
+    { baseUrl: "https://other.example" },
+    { defaultReadBackend: "native" as const },
+    { fallbackToNative: false },
+    { timeoutMs: 10_000 },
+  ]) {
+    expect(matchesFirecrawlPlan(plan as ChangePlanRecord, encodeFirecrawlDraft({ ...config, ...changed }))).toBe(false);
+  }
+  expect(matchesFirecrawlPlan({ ...plan, target: { ownerId: "other" } } as ChangePlanRecord, submitted)).toBe(false);
+});
 
 describe("firecrawlUrlProblem", () => {
   it("accepts plain http for loopback and private LAN IPv4 Firecrawl hosts", () => {

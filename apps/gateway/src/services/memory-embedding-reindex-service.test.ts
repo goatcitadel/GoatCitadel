@@ -79,6 +79,10 @@ function createFakeStorage(chunks: FakeChunk[]) {
   const writes: Array<{ chunkId: string; profileId: unknown }> = [];
   const storage: MemoryEmbeddingReindexDeps["storage"] = {
     memoryRecall: {
+      isEmbeddingRepairChunkEligible: vi.fn(async ({ chunkId, workspaceId, content }) => {
+        const row = rows.get(chunkId);
+        return row?.workspaceId === workspaceId && row.content === content;
+      }),
       listEmbeddingRepairPage: vi.fn(async ({ targetProfileId, after, limit }) => {
         const remaining = sorted().filter((row) => row.chunkId > (after ?? ""));
         const stale = remaining.filter((row) => row.profileId !== targetProfileId);
@@ -462,6 +466,22 @@ describe("MemoryEmbeddingReindexService", () => {
     expect(fake.writes.map((write) => write.chunkId)).toEqual(["chunk-0000", "chunk-0002"]);
   });
 
+  it("skips stale workspace and content snapshots before dispatch", async () => {
+    const fake = createFakeStorage(pseudoChunks(3));
+    const embed = vi.fn(async ({ text }: MemoryEmbeddingReindexEmbedInput) => {
+      if (text === "memory 0") {
+        fake.rows.get("chunk-0001")!.workspaceId = "moved";
+        fake.rows.get("chunk-0002")!.content = "edited";
+      }
+      return generated(NOMIC);
+    });
+    const { service, settle } = createService({ storage: fake.storage, embed, target: () => NOMIC });
+    service.start();
+    await settle();
+    expect(embed.mock.calls.map(([input]) => input.text)).toEqual(["memory 0"]);
+    expect(fake.writes.map((write) => write.chunkId)).toEqual(["chunk-0000"]);
+  });
+
   it("backfills vector chunks for older learnings before counting, then embeds them", async () => {
     const fake = createFakeStorage([]);
     let pending = 2;
@@ -605,7 +625,11 @@ describe("installMemoryEmbeddingReindex", () => {
     const lifecycle = installMemoryEmbeddingReindex(
       {
         storage: {
-          memoryRecall: { countEmbeddingProfiles, listEmbeddingRepairPage: vi.fn() },
+          memoryRecall: {
+            countEmbeddingProfiles,
+            listEmbeddingRepairPage: vi.fn(),
+            isEmbeddingRepairChunkEligible: vi.fn(),
+          },
           knowledge: { updateChunkEmbedding: vi.fn() },
         } as never,
         llmService: { prepareScopedModelUsageDispatch: vi.fn() } as never,
@@ -658,7 +682,11 @@ describe("installMemoryEmbeddingReindex", () => {
       const lifecycle = installMemoryEmbeddingReindex(
         {
           storage: {
-            memoryRecall: { countEmbeddingProfiles, listEmbeddingRepairPage: vi.fn() },
+            memoryRecall: {
+              countEmbeddingProfiles,
+              listEmbeddingRepairPage: vi.fn(),
+              isEmbeddingRepairChunkEligible: vi.fn(),
+            },
             knowledge: { updateChunkEmbedding: vi.fn() },
           } as never,
           llmService: { prepareScopedModelUsageDispatch: vi.fn() } as never,

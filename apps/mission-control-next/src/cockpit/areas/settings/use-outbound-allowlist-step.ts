@@ -54,7 +54,8 @@ export function useOutboundAllowlistStep({
       const receipt = response.changePlanReceipt;
       const status = receipt?.status;
       const action = receipt?.requiredAction;
-      if (!status || status === "completed") onAllowlistApplied?.(latest.revision);
+      const saved = !status || status === "completed" || status === "applied";
+      if (saved) onAllowlistApplied?.(latest.revision);
       setApproval(
         receipt && status === "awaiting_approval" && action?.kind === "approval" && action.approvalId
           ? { approvalId: action.approvalId, planId: receipt.planId, host, revision: latest.revision }
@@ -62,12 +63,11 @@ export function useOutboundAllowlistStep({
       );
       setMessage({
         tone: "info",
-        text:
-          !status || status === "completed"
-            ? `${host} is now in the outbound allowlist.`
-            : status === "awaiting_approval"
-              ? `Adding ${host} needs your approval. Once approved, it is added and you can ${next}.`
-              : `The allowlist change is ${presentChangeStatusLabel(status).toLowerCase()}. Finish it, then ${next}.`,
+        text: saved
+          ? `${host} is now in the outbound allowlist.`
+          : status === "awaiting_approval"
+            ? `Adding ${host} needs your approval. Once approved, it is added and you can ${next}.`
+            : `The allowlist change is ${presentChangeStatusLabel(status).toLowerCase()}. Finish it, then ${next}.`,
       });
       await settings.refetch();
     } catch (error) {

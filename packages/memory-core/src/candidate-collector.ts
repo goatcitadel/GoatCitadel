@@ -1,3 +1,4 @@
+import { MEMORY_HYBRID_DEFAULTS } from "./hybrid-score.js";
 import type { MemoryCandidate, MemorySourceInput } from "./types.js";
 
 export interface CandidateCollectorOptions {
@@ -102,6 +103,7 @@ export function collectMemoryCandidates(
       continue;
     }
 
+    if (maxFileCandidates === 0) continue;
     const chunks = splitIntoChunks(source.content, maxCharsPerCandidate);
     const group: Array<MemoryCandidate & { matchCount: number }> = [];
     for (let index = 0; index < chunks.length; index += 1) {
@@ -135,14 +137,18 @@ export function collectMemoryCandidates(
 
   const maximum = options.maxCandidates === undefined ? out.length : Math.max(0, Math.floor(options.maxCandidates));
   if (out.length <= maximum) return out;
-  const groups = new Map<string, Array<{ candidate: MemoryCandidate; matches: number }>>();
+  const { vectorWeight, textWeight } = MEMORY_HYBRID_DEFAULTS;
+  const groups = new Map<string, Array<{ candidate: MemoryCandidate; score: number }>>();
   for (const candidate of out) {
     const text = candidate.text.normalize("NFKC").toLowerCase();
     const group = groups.get(candidate.sourceType) ?? [];
-    group.push({ candidate, matches: queryTokens.filter((token) => text.includes(token)).length });
+    const lexical = queryTokens.filter((token) => text.includes(token)).length / Math.max(1, queryTokens.length);
+    const indexed = candidate.indexedSemanticScore;
+    const semantic = indexed !== undefined && indexed >= 0 && indexed <= 1 ? indexed : 0;
+    group.push({ candidate, score: textWeight * lexical + vectorWeight * semantic });
     groups.set(candidate.sourceType, group);
   }
-  for (const group of groups.values()) group.sort((a, b) => b.matches - a.matches);
+  for (const group of groups.values()) group.sort((a, b) => b.score - a.score);
   const selected: MemoryCandidate[] = [];
   for (
     let offset = 0;

@@ -61,6 +61,18 @@ it("caps the merged corpus without letting one source type consume every slot", 
   expect(candidates.some((candidate) => candidate.sourceRef === "answer.md")).toBe(true);
 });
 
+it("keeps a strong semantic-only candidate when its source group exceeds the budget", () => {
+  const common = { type: "memory_item" as const, namespace: "notes", title: "Note", updatedAt: "2026-12-05" };
+  const candidates = collectMemoryCandidates(
+    [
+      { ...common, itemId: "lexical", content: "Dog name" },
+      { ...common, itemId: "semantic", content: "Our puppy is called Biscuit.", indexedSemanticScore: 0.9 },
+    ],
+    { maxCandidates: 1, maxTranscriptEvents: 0, maxFileCandidates: 0, maxCharsPerCandidate: 200, query: "dog name" },
+  );
+  expect(candidates.map((candidate) => candidate.sourceRef)).toEqual(["semantic"]);
+});
+
 it("counts worker cosine only under a real-provider ranking receipt", () => {
   const candidate = {
     candidateId: "k:1",

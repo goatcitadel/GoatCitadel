@@ -48,8 +48,11 @@ export interface MemoryEmbeddingReindexEmbedInput {
 
 export interface MemoryEmbeddingReindexDeps {
   storage: {
-    memoryRecall: Pick<AsyncStorage["memoryRecall"], "listEmbeddingRepairPage" | "countEmbeddingProfiles"> &
-      Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts" | "isEmbeddingRepairChunkEligible">>;
+    memoryRecall: Pick<
+      AsyncStorage["memoryRecall"],
+      "listEmbeddingRepairPage" | "countEmbeddingProfiles" | "isEmbeddingRepairChunkEligible"
+    > &
+      Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts">>;
     knowledge: Pick<AsyncStorage["knowledge"], "updateChunkEmbedding">;
   };
   /** One embedding through the shared seam (`generateEmbedding`, purpose `embedding_repair`). */
@@ -224,8 +227,8 @@ export class MemoryEmbeddingReindexService {
     for (let attempt = 0; ; attempt += 1) {
       const before = await this.checkpoint(target, controller);
       if (before) return before;
-      // A record forgotten after its page was read is never sent to the embedding service.
-      if ((await this.recall.isEmbeddingRepairChunkEligible?.({ chunkId: chunk.chunkId })) === false) return "skip";
+      // Revalidate the page snapshot just before dispatch, including the workspace whose ward governs it.
+      if (!(await this.recall.isEmbeddingRepairChunkEligible(chunk))) return "skip";
       const generated = await this.deps.embed({
         text: chunk.content,
         workspaceId: chunk.workspaceId,
