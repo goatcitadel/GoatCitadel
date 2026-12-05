@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as chat from "./chat";
 import * as integrations from "./integrations";
 import * as memory from "./memory";
+import * as memoryEmbeddings from "./memory-embeddings";
 import * as opsQuality from "./ops-quality";
 import * as promptPacks from "./prompt-packs";
 import * as improvement from "./improvement";
@@ -294,9 +295,9 @@ describe("shared API wrappers", () => {
     await expectCall(memory.fetchMemoryContext("ctx/1"), "/api/v1/memory/context/ctx%2F1");
     await expectCall(memory.fetchMemoryQmdStats("a", "b", 10), "/api/v1/memory/qmd/stats?from=a&to=b&limit=10");
     await expectCall(memory.fetchMemoryRetrievalStatus(), "/api/v1/memory/retrieval/status");
-    await expectCall(memory.fetchMemoryEmbeddingsStatus(), "/api/v1/memory/embeddings/status");
+    await expectCall(memoryEmbeddings.fetchMemoryEmbeddingsStatus(), "/api/v1/memory/embeddings/status");
     await expectCall(
-      memory.startMemoryEmbeddingModelDownload("bge-small-en-v1.5-q8_0"),
+      memoryEmbeddings.startMemoryEmbeddingModelDownload("bge-small-en-v1.5-q8_0"),
       "/api/v1/memory/embeddings/model/download",
       { method: "POST", body: JSON.stringify({ modelId: "bge-small-en-v1.5-q8_0" }) },
     );

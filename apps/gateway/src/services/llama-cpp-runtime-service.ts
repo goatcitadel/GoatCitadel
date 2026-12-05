@@ -84,6 +84,9 @@ export interface LlamaCppHuggingFaceDownloadRequest {
   revision?: string;
 }
 
+/** How a download's `error` starts when the finished file failed its expected sha256. */
+export const LLAMA_CPP_SHA256_MISMATCH_PREFIX = "SHA256 mismatch for ";
+
 export interface LlamaCppHuggingFaceDownloadJobStatus {
   jobId: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
@@ -2407,7 +2410,7 @@ async function downloadUrlToFile(input: {
 
     const sha256 = hash.digest("hex");
     if (expectedSha256 && sha256 !== expectedSha256) {
-      throw new Error(`SHA256 mismatch for ${path.basename(destinationPath)}.`);
+      throw new Error(`${LLAMA_CPP_SHA256_MISMATCH_PREFIX}${path.basename(destinationPath)}.`);
     }
     await fs.rename(tempPath, destinationPath);
     return {

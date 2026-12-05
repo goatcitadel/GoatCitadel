@@ -86,8 +86,6 @@ export const queryKeys = {
   health: (workspaceId: string): TopicKey => ["system", "health", workspaceId],
   healthAll: (): TopicKey => ["system", "health"],
   memory: (): TopicKey => ["memory"],
-  /** Memory search's embeddings status: the managed model, its download and re-index progress. */
-  memoryEmbeddingsStatus: (): TopicKey => ["memory", "embeddings-status"],
   improvement: (): TopicKey => ["improvement"],
   costs: (): TopicKey => ["system", "costs", "day"],
   durableRuns: (): TopicKey => ["tasks", "durable-runs"],
@@ -131,13 +129,12 @@ export const queryKeys = {
  */
 export const SETTINGS_READER_KEYS: readonly QueryKey[] = [
   ["system", "managed-runtime-settings"],
-  // The budget preference, model reasoning in Chat, the two Claude Code CLI switches and Spend share this one read.
+  // The budget preference, model reasoning in Chat, the two Claude Code CLI switches, Memory search and Spend share it.
   ["system", "settings-governed"],
   // Settings › Advanced › Features and the screens that say a feature is off read the feature switches.
   ["system", "settings-feature-switches"],
   ["system", "settings-claude-cli-background-jobs"],
   ["system", "settings-web-search"],
-  ["system", "settings-memory-search"],
   ["system", "settings-approval-mode"],
   ["system", "settings-approval-skip"],
   ["system", "settings-browser-errands"],

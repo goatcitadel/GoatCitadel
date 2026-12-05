@@ -96,8 +96,28 @@ export type MemoryEmbeddingsServerState =
   | "running"
   | "failed";
 
+/**
+ * Why the managed embedding server cannot use its model, when the Gateway knows.
+ * `sha_mismatch`: the model file, or a finished download, failed its pinned sha256.
+ * `model_unreadable`: the model file exists but could not be read to check it.
+ * `model_refused`: the configured model is outside the pinned catalog, or its configured sha256 differs from the pin.
+ * `download_failed`: the model download stopped for another reason.
+ * `restart_exhausted`: the server kept exiting and its restart budget is spent.
+ */
+export type MemoryEmbeddingsServerFailure =
+  | "sha_mismatch"
+  | "model_unreadable"
+  | "model_refused"
+  | "download_failed"
+  | "restart_exhausted";
+
 export interface MemoryEmbeddingsServerStatus {
   state: MemoryEmbeddingsServerState;
+  failure?: MemoryEmbeddingsServerFailure;
+  /** The catalog model the managed server runs (memory's model, else `assistant.llamaCpp.embedding.modelId`). */
+  modelId?: string;
+  /** That model's catalog dimensions. */
+  dimensions?: number;
   download?: { jobId: string; bytesDownloaded: number; totalBytes?: number; status: string };
 }
 

@@ -22,7 +22,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchChangePlan: api.fetchChangePlan,
   isApiRequestError: (value: unknown) => Boolean(value && typeof value === "object" && "status" in value),
 }));
-vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
+vi.mock("@goatcitadel/mission-control-shared/api/memory-embeddings", () => ({
   fetchMemoryEmbeddingsStatus: api.fetchMemoryEmbeddingsStatus,
   startMemoryEmbeddingModelDownload: api.startMemoryEmbeddingModelDownload,
 }));
@@ -359,7 +359,7 @@ describe("Settings › Memory › Memory search", () => {
   it("explains a checksum mismatch without claiming the file was deleted", async () => {
     installGateway(
       { provider: "local", model: NOMIC },
-      { ...localMissing, server: { state: "failed" }, reason: "model_missing" },
+      { ...localMissing, server: { state: "failed", failure: "sha_mismatch" }, reason: "model_missing" },
     );
     preferences.showTechnicalDetails = true;
     const { container, unmount } = await mount();
@@ -372,6 +372,79 @@ describe("Settings › Memory › Memory search", () => {
       expect(button(container, "Smaller download (37 MB)")).toBeTruthy();
       expect(container.textContent).toContain("3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7");
       expect(container.textContent).toContain("sha_mismatch");
+    } finally {
+      unmount();
+    }
+  });
+
+  it.each([
+    [{ state: "failed" } as const, "GoatCitadel could not use the local model."],
+    [
+      { state: "failed", failure: "restart_exhausted" } as const,
+      "The local model server kept stopping, so GoatCitadel stopped restarting it.",
+    ],
+    [
+      { state: "failed", failure: "model_refused" } as const,
+      "The configured model is not one GoatCitadel can check, so it was not used.",
+    ],
+  ])("never claims a checksum problem for another failure (%o)", async (server, sentence) => {
+    installGateway({ provider: "local", model: NOMIC }, { ...localMissing, server, reason: "model_missing" });
+    preferences.showTechnicalDetails = true;
+    const { container, unmount } = await mount();
+    try {
+      await vi.waitFor(() => expect(container.textContent).toContain(sentence));
+      expect(container.textContent).not.toMatch(/checksum|sha_mismatch/iu);
+      expect(container.querySelector('[data-tone="error"]')?.textContent).toContain(
+        "Memory search stays on word match.",
+      );
+      const calls = api.fetchMemoryEmbeddingsStatus.mock.calls.length;
+      await click(button(container, "Check again"));
+      expect(api.fetchMemoryEmbeddingsStatus.mock.calls.length).toBeGreaterThan(calls);
+      expect(api.startMemoryEmbeddingModelDownload).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("a failed download offers the download again without naming a checksum", async () => {
+    installGateway(
+      { provider: "local", model: NOMIC },
+      {
+        ...localMissing,
+        server: {
+          state: "model_missing",
+          failure: "download_failed",
+          download: { jobId: "dl-1", bytesDownloaded: 1_000_000, totalBytes: 146_146_432, status: "failed" },
+        },
+      },
+    );
+    const { container, unmount } = await mount();
+    try {
+      await vi.waitFor(() => expect(container.textContent).toContain("The model download did not finish."));
+      expect(container.textContent).not.toMatch(/checksum/iu);
+      await click(button(container, "Try the download again"));
+      expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledWith(NOMIC);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("downloads and describes the model the Gateway runs, not only the saved one", async () => {
+    // No memory model saved: the managed server runs assistant.llamaCpp.embedding.modelId (bge).
+    installGateway(
+      { provider: "local" },
+      { ...localMissing, server: { state: "model_missing", modelId: BGE, dimensions: 384 } },
+    );
+    preferences.showTechnicalDetails = true;
+    const { container, unmount } = await mount();
+    try {
+      await vi.waitFor(() => expect(button(container, "Download model (37 MB)")).toBeTruthy());
+      expect(button(container, "Smaller download (37 MB)")).toBeUndefined();
+      const details = container.querySelector("details")!;
+      expect(details.textContent).toContain(`${BGE} (bge-small-en-v1.5-q8_0.gguf)`);
+      expect(details.textContent).toContain(`llamacpp:${BGE}:384:goatcitadel-embedding-v1`);
+      await click(button(container, "Download model (37 MB)"));
+      expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledWith(BGE);
     } finally {
       unmount();
     }

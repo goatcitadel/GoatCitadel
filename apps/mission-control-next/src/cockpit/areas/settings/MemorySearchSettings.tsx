@@ -1,13 +1,11 @@
 import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MemoryEmbeddingsProvider, MemoryEmbeddingsStatus } from "@goatcitadel/contracts";
-import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import {
   fetchMemoryEmbeddingsStatus,
   startMemoryEmbeddingModelDownload,
-} from "@goatcitadel/mission-control-shared/api/memory";
-import { queryKeys } from "../../data/query-keys";
+} from "@goatcitadel/mission-control-shared/api/memory-embeddings";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { StatusBadge } from "../../ui/StatusBadge";
@@ -16,10 +14,15 @@ import {
   GovernedSettingDraftState,
   GovernedSettingLoadState,
 } from "./GovernedSettingParts";
-import { MemorySearchChecksumFailure, MemorySearchLocalModel } from "./MemorySearchLocalModel";
+import {
+  MemorySearchChecksumFailure,
+  MemorySearchLocalModel,
+  MemorySearchServerFailure,
+} from "./MemorySearchLocalModel";
 import { MemorySearchRemoteFields } from "./MemorySearchRemoteFields";
 import { MemorySearchTechnicalDetails } from "./MemorySearchTechnicalDetails";
 import { SettingsApprovalDialog } from "./SettingsApprovalDialog";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 import { useOutboundAllowlistStep } from "./use-outbound-allowlist-step";
 import { isBaseUrlAllowlisted } from "./web-search-state";
@@ -28,9 +31,11 @@ import {
   describeMemorySearchDraft,
   draftForChoice,
   encodeMemorySearchDraft,
+  findDownload,
   hostOfAddress,
   matchesMemorySearchPlan,
   MEMORY_EMBEDDINGS_OPERATION,
+  MEMORY_EMBEDDINGS_STATUS_KEY,
   MEMORY_SEARCH_ANCHOR,
   MEMORY_SEARCH_CHOICES,
   memorySearchConfig,
@@ -79,13 +84,9 @@ function reviewHelp(draft: MemorySearchDraft, dirty: boolean, gapHost: string | 
 export function MemorySearchSettings() {
   const queryClient = useQueryClient();
   const reviewHelpId = useId();
-  const settings = useQuery({
-    queryKey: ["system", "settings-memory-search"],
-    queryFn: () => fetchSettings(),
-    refetchInterval: 60_000,
-  });
+  const settings = useGovernedSettingsQuery();
   const status = useQuery({
-    queryKey: queryKeys.memoryEmbeddingsStatus(),
+    queryKey: MEMORY_EMBEDDINGS_STATUS_KEY,
     queryFn: fetchMemoryEmbeddingsStatus,
     refetchInterval: (query) => (statusIsMoving(query.state.data) ? ACTIVE_POLL_MS : IDLE_POLL_MS),
   });
@@ -123,7 +124,7 @@ export function MemorySearchSettings() {
   // A saved change moves the Gateway's status; read it again rather than waiting for the next poll.
   const revision = settings.data?.revision;
   useEffect(() => {
-    if (revision !== undefined) void queryClient.invalidateQueries({ queryKey: queryKeys.memoryEmbeddingsStatus() });
+    if (revision !== undefined) void queryClient.invalidateQueries({ queryKey: MEMORY_EMBEDDINGS_STATUS_KEY });
   }, [queryClient, revision]);
   // The allowlist save bumps the settings revision; carry the memory search draft onto it.
   useEffect(() => {
@@ -133,7 +134,8 @@ export function MemorySearchSettings() {
   }, [draft, rebaseAfterRevision, revision]);
 
   const current = status.data;
-  const localModel = savedLocalModel(saved) ?? DEFAULT_DOWNLOAD;
+  // The model the managed server runs can differ from the saved one (assistant.llamaCpp.embedding.modelId).
+  const localModel = findDownload(current?.server?.modelId) ?? savedLocalModel(saved) ?? DEFAULT_DOWNLOAD;
   const phase = memorySearchPhase(current, localModel);
   const managedLocal = saved.provider === "local" && !saved.url && current?.source !== "environment";
   const draftUrl = value.url?.trim();
@@ -163,7 +165,7 @@ export function MemorySearchSettings() {
     setDownloadError(undefined);
     try {
       const next = await startMemoryEmbeddingModelDownload(modelId);
-      queryClient.setQueryData(queryKeys.memoryEmbeddingsStatus(), next);
+      queryClient.setQueryData(MEMORY_EMBEDDINGS_STATUS_KEY, next);
       // The managed server loads the model the setting names, so the smaller file needs the setting to name it too.
       if (modelId === SMALLER_DOWNLOAD.id && saved.model !== SMALLER_DOWNLOAD.id) {
         governed.clearNotice();
@@ -247,6 +249,17 @@ export function MemorySearchSettings() {
           busy={downloadBusy}
           disabled={governed.locked}
           onDownload={(modelId) => void download(modelId)}
+        />
+      ) : null}
+      {managedLocal && phase.kind === "failed" ? (
+        <MemorySearchServerFailure
+          cause={phase.cause}
+          model={localModel}
+          busy={downloadBusy}
+          disabled={governed.locked}
+          checking={status.isFetching}
+          onDownload={(modelId) => void download(modelId)}
+          onCheckAgain={() => void status.refetch()}
         />
       ) : null}
       <GovernedSettingLoadState

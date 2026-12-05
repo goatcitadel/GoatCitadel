@@ -20,7 +20,12 @@ function inUse(status: MemoryEmbeddingsStatus): string {
   return parts.join(" · ");
 }
 
-function modelRows(saved: MemorySearchDraft, status: MemoryEmbeddingsStatus, phase: MemorySearchPhase): Row[] {
+function modelRows(
+  saved: MemorySearchDraft,
+  status: MemoryEmbeddingsStatus,
+  phase: MemorySearchPhase,
+  runningModel: string | undefined,
+): Row[] {
   if (saved.provider === "off" && status.effectiveProvider === "pseudo") {
     return [
       ["Model id", "none"],
@@ -29,7 +34,8 @@ function modelRows(saved: MemorySearchDraft, status: MemoryEmbeddingsStatus, pha
       ["Default local model", `${DEFAULT_DOWNLOAD.id} · ${DEFAULT_DOWNLOAD.dimensions} dimensions`],
     ];
   }
-  const modelId = status.modelId ?? saved.model ?? (saved.provider === "local" ? DEFAULT_DOWNLOAD.id : undefined);
+  const modelId =
+    status.modelId ?? runningModel ?? saved.model ?? (saved.provider === "local" ? DEFAULT_DOWNLOAD.id : undefined);
   const catalog = saved.provider === "local" && !saved.url ? findDownload(modelId) : undefined;
   const dimensions =
     status.dimensions ?? catalog?.dimensions ?? (saved.dimensions ? Number(saved.dimensions) : undefined);
@@ -58,6 +64,8 @@ function modelRows(saved: MemorySearchDraft, status: MemoryEmbeddingsStatus, pha
   ];
   if (catalog && phase.kind === "checksum_failed") {
     rows.push(["Expected sha256", catalog.sha256], ["Check result", "sha_mismatch"]);
+  } else if (phase.kind === "failed") {
+    rows.push(["Server failure", phase.cause ?? "unknown"]);
   } else if (catalog && !active && catalog.id !== SMALLER_DOWNLOAD.id) {
     rows.push([
       "Smaller download",
@@ -97,7 +105,9 @@ export function MemorySearchTechnicalDetails({
   ];
   const rows: Row[] = [settingRow];
   if (dirty) rows.push(["Draft", describeDraft(draft)]);
-  rows.push(["In use", inUse(status)], ...modelRows(dirty ? draft : saved, status, phase));
+  // The managed server's model describes the saved setting only; a draft names its own.
+  const runningModel = dirty ? undefined : status.server?.modelId;
+  rows.push(["In use", inUse(status)], ...modelRows(dirty ? draft : saved, status, phase, runningModel));
   if (status.reindex.state !== "idle" || status.reindex.total > 0) {
     const { state, current, stale, total, lastError } = status.reindex;
     rows.push([

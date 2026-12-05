@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlamaCppEmbeddingConfig, MemoryEmbeddingsConfig } from "@goatcitadel/contracts";
 import { getEmbeddingRuntimeSource, setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
 import type { LlamaCppConfig } from "../config.js";
-import { buildLlamaCppLaunchArgs, type LlamaCppRuntimeServiceOptions } from "./llama-cpp-runtime-service.js";
+import {
+  buildLlamaCppLaunchArgs,
+  LLAMA_CPP_SHA256_MISMATCH_PREFIX,
+  type LlamaCppHuggingFaceDownloadJobStatus,
+  type LlamaCppRuntimeServiceOptions,
+} from "./llama-cpp-runtime-service.js";
 import {
   LlamaCppEmbeddingRuntime,
   buildEmbeddingRuntimeConfig,
@@ -516,7 +521,10 @@ describe("LlamaCppEmbeddingRuntime failures", () => {
 
     await emit("llamacpp_restart_failed", { exhausted: true, message: "llama.cpp restart budget exhausted" });
     expect(onServerStateChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ state: { state: "failed" }, failure: "server_unavailable" }),
+      expect.objectContaining({
+        state: { state: "failed", failure: "restart_exhausted" },
+        failure: "server_unavailable",
+      }),
     );
     expect(resolvedSource(runtime.localServer()).source).toBeUndefined();
   });
@@ -542,6 +550,89 @@ describe("LlamaCppEmbeddingRuntime failures", () => {
     await expect(beforeOwnedStart("restart")).rejects.toThrow(/sha256/i);
     expect(runtime.localServer()).toMatchObject({ state: { state: "failed" }, failure: "model_missing" });
     await lease.release();
+  });
+});
+
+describe("LlamaCppEmbeddingRuntime failure causes", () => {
+  function failedJob(error: string): LlamaCppHuggingFaceDownloadJobStatus {
+    return {
+      jobId: "job-1",
+      status: "failed",
+      stage: "model",
+      repo: nomic.repo,
+      alias: nomic.id,
+      filename: nomic.file,
+      sourceUrl: "https://huggingface.co/x",
+      bytesDownloaded: 1024,
+      totalBytes: nomic.sizeBytes,
+      error,
+      startedAt: "2026-12-04T00:00:00.000Z",
+      updatedAt: "2026-12-04T00:00:00.000Z",
+    };
+  }
+
+  it("names a model file that fails its pinned sha256 as sha_mismatch", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "other bytes");
+    const { port } = fakeInnerRuntime();
+    const runtime = createRuntime({ rootDir, inner: port });
+
+    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/sha256/i);
+    expect(runtime.localServer().state).toEqual({ state: "failed", failure: "sha_mismatch" });
+  });
+
+  it("names an unreadable model file as model_unreadable, never as a checksum problem", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const { port } = fakeInnerRuntime();
+    const runtime = createRuntime({
+      rootDir,
+      inner: port,
+      verifyModelFile: async () => ({ ok: false, reason: "missing" }),
+    });
+
+    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/not downloaded/i);
+    expect(runtime.localServer().state).toEqual({ state: "failed", failure: "model_unreadable" });
+  });
+
+  it("names a configured model outside the pinned catalog as model_refused", async () => {
+    const rootDir = await makeTempDir();
+    const { port } = fakeInnerRuntime();
+    const runtime = createRuntime({
+      rootDir,
+      inner: port,
+      memoryEmbeddings: { provider: "local", model: "some/other" },
+    });
+
+    expect(runtime.localServer().state).toEqual({ state: "failed", failure: "model_refused" });
+  });
+
+  it("names a failed download as download_failed, and a download that failed its sha256 as sha_mismatch", async () => {
+    for (const [error, failure] of [
+      ["socket hang up", "download_failed"],
+      [`${LLAMA_CPP_SHA256_MISMATCH_PREFIX}${nomic.file}.`, "sha_mismatch"],
+    ] as const) {
+      const rootDir = await makeTempDir();
+      const { port } = fakeInnerRuntime({ getHuggingFaceDownloadStatus: vi.fn(() => failedJob(error)) });
+      const runtime = createRuntime({ rootDir, inner: port });
+
+      await runtime.startModelDownload(nomic.id);
+      expect(runtime.localServer().state).toMatchObject({
+        state: "model_missing",
+        failure,
+        download: { status: "failed" },
+      });
+      await runtime.close();
+    }
+  });
+
+  it("reports no failure cause while the server is usable", async () => {
+    const rootDir = await makeTempDir();
+    const { port } = fakeInnerRuntime();
+    const runtime = createRuntime({ rootDir, inner: port });
+    expect(runtime.localServer().state).toEqual({ state: "model_missing" });
+    await writeModel(rootDir, "pinned bytes");
+    expect(await runtime.refresh()).toEqual({ state: "stopped" });
   });
 });
 

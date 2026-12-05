@@ -9,12 +9,15 @@ import {
   type MemoryEmbeddingModelDownloadSummary,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsProvider,
+  type MemoryEmbeddingsServerFailure,
   type MemoryEmbeddingsStatus,
 } from "@goatcitadel/contracts";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 
 export const MEMORY_SEARCH_ANCHOR = "memory";
 export const MEMORY_EMBEDDINGS_OPERATION = "memory_embeddings_configuration";
+/** The embeddings status read: the managed model, its download and re-index progress. Kept with the lazy panel. */
+export const MEMORY_EMBEDDINGS_STATUS_KEY = ["memory", "embeddings-status"] as const;
 export const REMOTE_OPT_IN_LABEL = "Send memory text to this service to search it by meaning";
 
 export const MEMORY_SEARCH_CHOICES: readonly { provider: MemoryEmbeddingsProvider; label: string; hint: string }[] = [
@@ -203,7 +206,7 @@ export function formatMegabytes(bytes: number): string {
 export type MemorySearchPhase =
   | { kind: "downloading"; bytes: number; total: number; percent: number; jobId: string }
   | { kind: "checksum_failed" }
-  | { kind: "download_failed" }
+  | { kind: "failed"; cause?: MemoryEmbeddingsServerFailure }
   | { kind: "model_missing" }
   | { kind: "ready" };
 
@@ -226,11 +229,36 @@ export function memorySearchPhase(
     };
   }
   if (status?.configuredProvider !== "local") return { kind: "ready" };
-  // A model file that fails its pinned sha256 is the only reason the managed server reports a failed, missing model.
-  if (server?.state === "failed" && status.reason === "model_missing") return { kind: "checksum_failed" };
-  if (download?.status === "failed") return { kind: "download_failed" };
+  // Only the Gateway's own cause names a checksum problem; any other failure stays generic.
+  if (server?.failure === "sha_mismatch") return { kind: "checksum_failed" };
+  if (server?.failure || server?.state === "failed") {
+    return server.failure ? { kind: "failed", cause: server.failure } : { kind: "failed" };
+  }
+  // A Gateway that predates failure causes reports a failed download only on the job.
+  if (download?.status === "failed") return { kind: "failed", cause: "download_failed" };
   if (server?.state === "model_missing" || status.reason === "model_missing") return { kind: "model_missing" };
   return { kind: "ready" };
+}
+
+/** The first sentence of the error callout for a failure that is not a checksum mismatch. */
+export function serverFailureSentence(cause: MemoryEmbeddingsServerFailure | undefined): string {
+  switch (cause) {
+    case "download_failed":
+      return "The model download did not finish.";
+    case "model_unreadable":
+      return "GoatCitadel could not read the downloaded model file to check it.";
+    case "model_refused":
+      return "The configured model is not one GoatCitadel can check, so it was not used.";
+    case "restart_exhausted":
+      return "The local model server kept stopping, so GoatCitadel stopped restarting it.";
+    default:
+      return "GoatCitadel could not use the local model.";
+  }
+}
+
+/** Whether downloading the model again is the retry for this failure; otherwise the retry reads the status again. */
+export function failureRetriesDownload(cause: MemoryEmbeddingsServerFailure | undefined): boolean {
+  return cause === "download_failed" || cause === "model_unreadable";
 }
 
 /** The sentence after "Word match only": why search by meaning is not in use. */

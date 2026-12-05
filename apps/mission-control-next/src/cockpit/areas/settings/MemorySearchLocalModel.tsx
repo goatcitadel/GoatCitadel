@@ -1,8 +1,14 @@
 import { Download, RotateCw } from "lucide-react";
-import type { MemoryEmbeddingModelDownloadSummary } from "@goatcitadel/contracts";
+import type { MemoryEmbeddingModelDownloadSummary, MemoryEmbeddingsServerFailure } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
-import { formatMegabytes, SMALLER_DOWNLOAD, type MemorySearchPhase } from "./memory-search-state";
+import {
+  failureRetriesDownload,
+  formatMegabytes,
+  serverFailureSentence,
+  SMALLER_DOWNLOAD,
+  type MemorySearchPhase,
+} from "./memory-search-state";
 
 const SMALLER_HELP =
   "The smaller download suits computers with less memory. It finds slightly fewer matches. Each file is checked before it is used.";
@@ -44,15 +50,10 @@ export function MemorySearchLocalModel({
       </div>
     );
   }
-  if (phase.kind !== "model_missing" && phase.kind !== "download_failed") return null;
+  if (phase.kind !== "model_missing") return null;
   const showSmaller = model.id !== SMALLER_DOWNLOAD.id;
   return (
     <div className="mt-2 space-y-2 pl-6">
-      {phase.kind === "download_failed" ? (
-        <Callout tone="error" announce={false}>
-          <p>The model download did not finish. Try the download again.</p>
-        </Callout>
-      ) : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={disabled || busy} onClick={() => onDownload(model.id)}>
           <Download aria-hidden="true" className="size-4" />
@@ -104,6 +105,46 @@ export function MemorySearchChecksumFailure({
               Smaller download ({formatMegabytes(SMALLER_DOWNLOAD.sizeBytes)})
             </Button>
           ) : null}
+        </div>
+      </Callout>
+    </div>
+  );
+}
+
+/** Any other reason the managed model cannot be used: say what the Gateway knows, and offer the matching retry. */
+export function MemorySearchServerFailure({
+  cause,
+  model,
+  busy,
+  disabled,
+  checking,
+  onDownload,
+  onCheckAgain,
+}: {
+  cause: MemoryEmbeddingsServerFailure | undefined;
+  model: MemoryEmbeddingModelDownloadSummary;
+  busy: boolean;
+  disabled: boolean;
+  checking: boolean;
+  onDownload: (modelId: string) => void;
+  onCheckAgain: () => void;
+}) {
+  return (
+    <div className="mt-3">
+      <Callout tone="error">
+        <p>{serverFailureSentence(cause)} Memory search stays on word match.</p>
+        <div className="mt-2">
+          {failureRetriesDownload(cause) ? (
+            <Button size="sm" disabled={disabled || busy} onClick={() => onDownload(model.id)}>
+              <RotateCw aria-hidden="true" className="size-4" />
+              Try the download again
+            </Button>
+          ) : (
+            <Button size="sm" disabled={checking} onClick={onCheckAgain}>
+              <RotateCw aria-hidden="true" className="size-4" />
+              Check again
+            </Button>
+          )}
         </div>
       </Callout>
     </div>

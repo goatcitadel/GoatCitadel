@@ -7,11 +7,13 @@ import type {
   LlamaCppRuntimeLeaseRequest,
   MemoryEmbeddingsConfig,
   MemoryEmbeddingsFallbackReason,
+  MemoryEmbeddingsServerFailure,
   MemoryEmbeddingsServerStatus,
   MemoryEmbeddingsStatus,
 } from "@goatcitadel/contracts";
 import type { LlamaCppConfig } from "../config.js";
 import {
+  LLAMA_CPP_SHA256_MISMATCH_PREFIX,
   LlamaCppRuntimeService,
   huggingFaceDownloadPath,
   resolveLlamaCppModelsRoot,
@@ -414,8 +416,14 @@ export class LlamaCppEmbeddingRuntime {
   private snapshot(): ServerSnapshot {
     const resolved = this.resolve();
     const progress = this.downloadProgress();
-    const withDownload = (state: MemoryEmbeddingsServerStatus["state"]): MemoryEmbeddingsServerStatus =>
-      progress ? { state, download: progress } : { state };
+    const withDownload = (
+      state: MemoryEmbeddingsServerStatus["state"],
+      failure?: MemoryEmbeddingsServerFailure,
+    ): MemoryEmbeddingsServerStatus => ({
+      state,
+      ...(failure ? { failure } : {}),
+      ...(progress ? { download: progress } : {}),
+    });
     if (this.installed === false) {
       return { state: withDownload("not_installed") };
     }
@@ -423,14 +431,15 @@ export class LlamaCppEmbeddingRuntime {
       return { state: withDownload("model_missing") };
     }
     if (resolved.refusal || !resolved.config || !resolved.entry) {
-      return { state: withDownload("failed"), failure: "model_missing" };
+      return { state: withDownload("failed", "model_refused"), failure: "model_missing" };
     }
     const key = verificationKey(resolved.config.launch.modelPath!, resolved.entry.sha256);
     if (!key) {
-      return { state: withDownload("model_missing") };
+      return { state: withDownload("model_missing", this.downloadFailure(resolved.entry.id)) };
     }
     if (this.verification?.key === key && !this.verification.result.ok) {
-      return { state: withDownload("failed"), failure: "model_missing" };
+      const failure = this.verification.result.reason === "sha_mismatch" ? "sha_mismatch" : "model_unreadable";
+      return { state: withDownload("failed", failure), failure: "model_missing" };
     }
     switch (this.runtime.getStatus().processState) {
       case "running":
@@ -440,11 +449,19 @@ export class LlamaCppEmbeddingRuntime {
       case "error":
         // A failed start or crash is transient: report stopped so the next embed retries the lease.
         return this.restartExhausted
-          ? { state: withDownload("failed"), failure: "server_unavailable" }
+          ? { state: withDownload("failed", "restart_exhausted"), failure: "server_unavailable" }
           : { state: withDownload("stopped") };
       default:
         return { state: withDownload("stopped") };
     }
+  }
+
+  /** Why the last download stopped, when it failed: its file failed the pinned sha256, or something else. */
+  private downloadFailure(modelId: string): MemoryEmbeddingsServerFailure | undefined {
+    if (this.download?.modelId !== modelId) return undefined;
+    const job = this.download.last;
+    if (job?.status !== "failed") return undefined;
+    return job.error?.startsWith(LLAMA_CPP_SHA256_MISMATCH_PREFIX) ? "sha_mismatch" : "download_failed";
   }
 
   private downloadProgress(): MemoryEmbeddingsServerStatus["download"] | undefined {
@@ -486,7 +503,7 @@ export class LlamaCppEmbeddingRuntime {
   private notify(): void {
     if (!this.options.onServerStateChange || this.closed) return;
     const server = this.localServer();
-    const fingerprint = `${server.state.state}:${server.failure ?? ""}`;
+    const fingerprint = `${server.state.state}:${server.state.failure ?? ""}:${server.failure ?? ""}`;
     if (fingerprint === this.lastReported) return;
     this.lastReported = fingerprint;
     this.options.onServerStateChange(server);

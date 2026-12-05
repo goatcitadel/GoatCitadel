@@ -14,7 +14,6 @@ import type {
   MemoryDecisionRetrospectiveInput,
   MemoryEntityInput,
   MemoryEntityRecord,
-  MemoryEmbeddingsStatus,
   MemoryFeedbackInput,
   MemoryFeedbackKind,
   MemoryFeedbackRecord,
@@ -226,22 +225,6 @@ export async function fetchMemoryQmdStats(
 
 export async function fetchMemoryRetrievalStatus(): Promise<MemoryRetrievalStatusResponse> {
   return request<MemoryRetrievalStatusResponse>("/api/v1/memory/retrieval/status");
-}
-
-/** Memory search: the configured and effective embeddings provider, the managed server and re-index progress. */
-export async function fetchMemoryEmbeddingsStatus(): Promise<MemoryEmbeddingsStatus> {
-  return request<MemoryEmbeddingsStatus>("/api/v1/memory/embeddings/status");
-}
-
-/**
- * Starts downloading a pinned catalog embedding model. The Gateway runs one download at a time; asking again for the
- * model already downloading returns its progress.
- */
-export async function startMemoryEmbeddingModelDownload(modelId: string): Promise<MemoryEmbeddingsStatus> {
-  return request<MemoryEmbeddingsStatus>("/api/v1/memory/embeddings/model/download", {
-    method: "POST",
-    body: JSON.stringify({ modelId }),
-  });
 }
 
 export async function runMemoryRetrievalBenchmark(
