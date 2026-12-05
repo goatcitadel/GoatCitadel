@@ -56,7 +56,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // failure (one each), the allowlist step's outcome and the re-index progress sentence (+6). Its loading line and
 // polled match-mode line are not announced.
 // 908: count announcing elements once and exclude explicit aria-live="off".
-export const LIVE_REGION_BUDGET = 908;
+// The Subagents capability guidance is static status text and no longer announces.
+export const LIVE_REGION_BUDGET = 907;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;
@@ -148,10 +149,10 @@ export function countLiveRegions(contents) {
   let count = 0;
   walkSyntax(cockpitSource(contents), (node) => {
     if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
-    const ariaLive = attributeValue(jsxAttribute(node, "aria-live"));
+    const ariaLive = unwrapExpression(attributeValue(jsxAttribute(node, "aria-live")));
     if (isLiteral(ariaLive, "off")) return;
     const role = attributeValue(jsxAttribute(node, "role"));
-    const announces = attributeValue(jsxAttribute(node, "announce"));
+    const announces = unwrapExpression(attributeValue(jsxAttribute(node, "announce")));
     const callout = node.tagName.getText() === "Callout" && announces?.kind !== ts.SyntaxKind.FalseKeyword;
     if (ariaLive || hasAnnouncingRole(role) || callout) count++;
   });
@@ -236,7 +237,11 @@ function hasMismatchedLabel(node, tag) {
     element.parent.openingElement.tagName.getText() === "label"
   ) {
     const siblings = element.parent.children;
-    text = literalVisibleChildren(siblings.slice(0, siblings.indexOf(element)));
+    const position = siblings.indexOf(element);
+    const before = literalVisibleChildren(siblings.slice(0, position));
+    const after = siblings.slice(position + 1);
+    // Additional elements after an existing label can hold help text. Adjacent text still belongs to the label.
+    text = before + (before.trim() ? after.map(visibleLiteral).join("") : literalVisibleChildren(after));
   }
   return Boolean(text?.trim() && !starts(label.text, text));
 }
@@ -248,12 +253,7 @@ function hasSmallPhoneText(node) {
     return false;
   const classes = unwrapExpression(attributeValue(jsxAttribute(node, "className")));
   if (!classes || classes.getText().includes("cockpitInputClass")) return false;
-  const literal = ts.isStringLiteralLike(classes)
-    ? classes.text
-    : ts.isTemplateExpression(classes)
-      ? [classes.head.text, ...classes.templateSpans.map((span) => span.literal.text)].join(" ")
-      : "";
-  return /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(literal);
+  return classExpressionMatches(classes, (literal) => /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(literal));
 }
 
 function alwaysAnnounces(expression, announcingValues) {
@@ -279,41 +279,40 @@ function hasUnconditionalCalloutAnnouncement(contents) {
   return found;
 }
 
-function containsLayerClass(expression) {
+function classExpressionMatches(expression, matches) {
   const node = unwrapExpression(expression);
   if (!node) return false;
-  if (ts.isStringLiteralLike(node)) return LAYER_CLASS.test(node.text);
+  if (ts.isStringLiteralLike(node)) return matches(node.text);
   if (ts.isTemplateExpression(node)) {
     return (
-      [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => LAYER_CLASS.test(part.text)) ||
-      node.templateSpans.some((span) => containsLayerClass(span.expression))
+      [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => matches(part.text)) ||
+      node.templateSpans.some((span) => classExpressionMatches(span.expression, matches))
     );
   }
-  if (ts.isConditionalExpression(node)) return containsLayerClass(node.whenTrue) || containsLayerClass(node.whenFalse);
+  if (ts.isConditionalExpression(node))
+    return classExpressionMatches(node.whenTrue, matches) || classExpressionMatches(node.whenFalse, matches);
   if (ts.isBinaryExpression(node)) {
     const operator = node.operatorToken.kind;
     return (
-      (operator === ts.SyntaxKind.AmpersandAmpersandToken && containsLayerClass(node.right)) ||
+      (operator === ts.SyntaxKind.AmpersandAmpersandToken && classExpressionMatches(node.right, matches)) ||
       ((operator === ts.SyntaxKind.BarBarToken ||
         operator === ts.SyntaxKind.QuestionQuestionToken ||
         operator === ts.SyntaxKind.PlusToken) &&
-        (containsLayerClass(node.left) || containsLayerClass(node.right)))
+        (classExpressionMatches(node.left, matches) || classExpressionMatches(node.right, matches)))
     );
   }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.some(containsLayerClass);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.some((item) => classExpressionMatches(item, matches));
   if (ts.isObjectLiteralExpression(node)) {
     return node.properties.some(
       (property) =>
-        ts.isPropertyAssignment(property) &&
-        ts.isStringLiteralLike(property.name) &&
-        LAYER_CLASS.test(property.name.text),
+        ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.name) && matches(property.name.text),
     );
   }
   return (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
     /^(cn|clsx|classnames)$/.test(node.expression.text) &&
-    node.arguments.some(containsLayerClass)
+    node.arguments.some((argument) => classExpressionMatches(argument, matches))
   );
 }
 
@@ -324,7 +323,7 @@ function layerClassLines(contents) {
   walkSyntax(source, (node) => {
     if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
     const className = jsxAttribute(node, "className");
-    if (containsLayerClass(attributeValue(className)))
+    if (classExpressionMatches(attributeValue(className), (literal) => LAYER_CLASS.test(literal)))
       lines.push(source.getLineAndCharacterOfPosition(className.getStart(source)).line + 1);
   });
   return lines;

@@ -84,9 +84,7 @@ describe("Cockpit execution settings", () => {
     await render(dock);
     const selectAuto = async () =>
       act(async () => {
-        tree.root
-          .findByProps({ "aria-label": "Subagents" })
-          .props.onChange({ target: { value: "auto_when_useful" } });
+        tree.root.findByProps({ "aria-label": "Subagents" }).props.onChange({ target: { value: "auto_when_useful" } });
       });
     await selectAuto();
     expect(dock.onPrefPatch).not.toHaveBeenCalled();
@@ -98,6 +96,26 @@ describe("Cockpit execution settings", () => {
     expect(tree.root.findAllByProps({ "data-confirm-auto": true })).toHaveLength(0);
     expect(dock.onPrefPatch).toHaveBeenCalledTimes(1);
   });
+  it("requires a new auto-delegation confirmation after switching between eligible conversations", async () => {
+    const first = { ...fixture(), automaticFanout: { enabled: true } };
+    const second = { ...fixture(), selectedSessionId: "session-2", automaticFanout: { enabled: true } };
+    await render(first);
+    const selectAuto = async () =>
+      act(async () => {
+        tree.root.findByProps({ "aria-label": "Subagents" }).props.onChange({ target: { value: "auto_when_useful" } });
+      });
+    await selectAuto();
+    expect(tree.root.findAllByProps({ "data-confirm-auto": true })).toHaveLength(1);
+    await act(async () => tree.update(<ChatFeatureSettings dock={second} />));
+    expect(tree.root.findAllByProps({ "data-confirm-auto": true })).toHaveLength(0);
+    expect(first.onPrefPatch).not.toHaveBeenCalled();
+    expect(second.onPrefPatch).not.toHaveBeenCalled();
+    await selectAuto();
+    await act(async () => tree.root.findByProps({ "data-confirm-auto": true }).props.onClick());
+    expect(second.onPrefPatch).toHaveBeenCalledWith({ subagentPolicy: "auto_when_useful" });
+    expect(first.onPrefPatch).not.toHaveBeenCalled();
+  });
+
   it("switches this conversation's tool autonomy through the saved-preference patch (#501)", async () => {
     const dock = fixture();
     dock.prefs = { ...dock.prefs!, toolAutonomy: "manual", planningMode: "off" };

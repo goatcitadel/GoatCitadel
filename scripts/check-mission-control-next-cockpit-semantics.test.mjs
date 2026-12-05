@@ -23,6 +23,9 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
       countSemanticRatchets("areas/x/X.tsx", "<label>Kind<select aria-label='Filter by kind'/></label>"),
       { "label-in-name": 1 },
     );
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<label><input aria-label="Other"/>Name</label>'), {
+      "label-in-name": 1,
+    });
     // An arrow handler before the label doesn't end the tag.
     assert.deepEqual(
       countSemanticRatchets("areas/x/X.tsx", '<button onClick={() => go()} aria-label="Open the palette">Search</button>'),
@@ -57,6 +60,7 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
   it("counts Callout without announce={false} as a live region", () => {
     assert.equal(countLiveRegions('<Callout tone="info">Saved.</Callout>'), 1);
     assert.equal(countLiveRegions('<Callout tone="info" announce={false}>Read me.</Callout>'), 0);
+    assert.equal(countLiveRegions('<><Callout announce={(false)}/><p aria-live={"off" as const} role="alert"/></>'), 0);
   });
 
   it("flags aria-label on div, span or p without a role", () => {
@@ -70,6 +74,9 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
 
   it("flags inputs without cockpitInputClass or text-md below sm (iOS zoom)", () => {
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", "<input className='text-sm'/>"), { "phone-input-size": 1 });
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<input className={cn("border", compact && "text-sm")}/>'), {
+      "phone-input-size": 1,
+    });
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<input type = "checkbox" className="text-sm"/>'), {});
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<input className="rounded-md border px-2 text-sm" />'), {
       "phone-input-size": 1,
