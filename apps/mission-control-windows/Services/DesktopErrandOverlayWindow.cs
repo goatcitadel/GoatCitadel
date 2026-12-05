@@ -45,6 +45,7 @@ internal sealed class DesktopErrandOverlayWindow : Form
     }
 
     protected override bool ShowWithoutActivation => true;
+    internal event Action? DisplayBindingInvalidated;
 
     protected override CreateParams CreateParams
     {
@@ -60,6 +61,9 @@ internal sealed class DesktopErrandOverlayWindow : Form
     protected override void WndProc(ref Message message)
     {
         if (message.Msg == 0x84) { message.Result = -1; return; } // HTTRANSPARENT
+        // A topology or device-tree notification can invalidate a reused monitor handle.
+        if (message.Msg == 0x007e || (message.Msg == 0x0219 && message.WParam == 7))
+            DisplayBindingInvalidated?.Invoke();
         base.WndProc(ref message);
     }
 

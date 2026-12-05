@@ -259,6 +259,28 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
 }
 
 describe("errand approval gate", () => {
+  it("withdraws a desktop approval when its native frame becomes stale", async () => {
+    const { deps, db, waitForPending, host } = setup();
+    const gate = createDesktopErrandApprovalGate(deps);
+    const isCurrent = vi.fn(async () => true);
+    const answer = gate.request({
+      category: "delete",
+      title: "Discard draft",
+      reason: "Close without saving",
+      binding: "native-binding",
+      peopleScreenshotPng: BEFORE_PNG,
+      isCurrent,
+      action: { type: "click", x: 5, y: 5, button: "left" },
+    });
+    const approvalId = await waitForPending();
+    isCurrent.mockResolvedValue(false);
+    await expect(answer).resolves.toBe("stopped");
+    expect(db.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+      expect.objectContaining({ eventType: "resolved", payload: expect.objectContaining({ outcome: "withdrawn" }) }),
+    );
+    expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
+  }, 20_000);
+
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
     const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();
     const gate = createDesktopErrandApprovalGate(deps);

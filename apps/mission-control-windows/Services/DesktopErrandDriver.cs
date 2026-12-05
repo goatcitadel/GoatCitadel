@@ -5,18 +5,19 @@ using System.Security.Cryptography;
 
 namespace GoatCitadel.MissionControl.Windows.Services;
 
-internal sealed record DesktopErrandFrame(Guid Id, int Width, int Height, int Dpi, byte[] Png);
+internal sealed record DesktopErrandFrame(Guid Id, Guid MonitorId, int Width, int Height, int Dpi, byte[]? Png);
 internal sealed record DesktopErrandInspection(Guid Id, Guid Binding, DesktopErrandTarget Target);
 
 /// <summary>One locally admitted app and monitor. All methods run on the desktop host's UI context.</summary>
 internal sealed class DesktopErrandDriver : IDisposable
 {
     private sealed record Observation(Guid Id, long Epoch, DesktopErrandWindows.Scene Scene, DesktopErrandTarget Focus,
-        bool[] VisiblePixels);
+        bool[] VisiblePixels, byte[] PixelHash);
     private sealed record Prepared(Guid Id, Guid Binding, Observation Observation, DesktopErrandAction Action,
         DesktopErrandTarget Target, (int X, int Y)? Point);
 
     private readonly nint _root, _monitor;
+    private readonly Guid _monitorId = Guid.NewGuid();
     private readonly DesktopErrandWindows.Identity _identity;
     private readonly nuint _marker = (nuint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
     private readonly DesktopErrandWindowCapture _capture = new();
@@ -50,7 +51,11 @@ internal sealed class DesktopErrandDriver : IDisposable
             try
             {
                 _hooks = new DesktopErrandInputHooks(_marker, OnInput);
-                try { _overlay.Present(scene.Geometry.Monitor, false, _identity.AppName); }
+                try
+                {
+                    _overlay.Present(scene.Geometry.Monitor, false, _identity.AppName);
+                    _overlay.DisplayBindingInvalidated += () => OnInput(DesktopErrandInputEffect.Stop);
+                }
                 catch { _hooks.Dispose(); throw; }
             }
             catch { _cursorMark.Dispose(); throw; }
@@ -66,9 +71,10 @@ internal sealed class DesktopErrandDriver : IDisposable
     internal string Status => _stopped ? "stopped" : _human ? "human_has_control" : "active";
     internal CancellationToken LeaseToken => _lease.Token;
 
-    internal async Task<DesktopErrandFrame> CaptureAsync(CancellationToken token)
+    internal async Task<DesktopErrandFrame> CaptureAsync(Guid retainedFrameId, CancellationToken token)
     {
         RequireControl();
+        var previous = _observation;
         _observation = null;
         _prepared = null;
         long epoch = _epoch;
@@ -96,13 +102,23 @@ internal sealed class DesktopErrandDriver : IDisposable
             if (await Task.Run(() => CheckFocus(scene), cancellation.Token).WaitAsync(cancellation.Token) != focus)
                 throw DesktopErrandWindows.Unavailable();
             RequireSameScene(scene, epoch);
+            byte[] pixelHash = SHA256.HashData(masked);
+            if (previous is not null && previous.Id == retainedFrameId && previous.Epoch == epoch &&
+                DesktopErrandBoundary.MaySend(previous.Focus, focus) && SameScene(previous.Scene, scene) &&
+                previous.PixelHash.AsSpan().SequenceEqual(pixelHash))
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                RequireSameScene(scene, epoch);
+                _observation = previous;
+                return new(previous.Id, _monitorId, width, height, geometry.Dpi, null);
+            }
             byte[] png = Encode(masked, width, height);
             try
             {
                 cancellation.Token.ThrowIfCancellationRequested();
                 RequireSameScene(scene, epoch);
-                _observation = new(Guid.NewGuid(), epoch, scene, focus, visible);
-                return new(_observation.Id, width, height, geometry.Dpi, png);
+                _observation = new(Guid.NewGuid(), epoch, scene, focus, visible, pixelHash);
+                return new(_observation.Id, _monitorId, width, height, geometry.Dpi, png);
             }
             catch { CryptographicOperations.ZeroMemory(png); throw; }
         }
@@ -250,11 +266,14 @@ internal sealed class DesktopErrandDriver : IDisposable
     {
         RequireControl();
         var now = Observe();
-        if (_epoch != epoch || now.Geometry != scene.Geometry || now.WindowDpi != scene.WindowDpi ||
-            !now.Layers.SequenceEqual(scene.Layers) ||
+        if (_epoch != epoch || !SameScene(scene, now) ||
             !now.Layers.Any(layer => layer.Authorized && layer.Window == WindowsForeground()))
             throw new InvalidOperationException("The desktop scene changed. A fresh frame is required.");
     }
+
+    private static bool SameScene(DesktopErrandWindows.Scene observed, DesktopErrandWindows.Scene current) =>
+        DesktopErrandBoundary.SameFrameGeometry(observed.Geometry, observed.WindowDpi, observed.Layers,
+            current.Geometry, current.WindowDpi, current.Layers);
 
     private DesktopErrandTarget CheckFocus(DesktopErrandWindows.Scene scene)
     {

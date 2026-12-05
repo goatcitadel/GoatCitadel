@@ -64,3 +64,13 @@ Local verification passed for the focused Gateway, policy, contracts, tool label
 - [x] Run the focused Gateway and native fixtures, typecheck and desktop verification. Keep live Notepad acceptance in Task 8.7.
 
 The classifier uses a small app allowlist and exact action or UI Automation signals. It hands unknown effects to the operator. It permits Enter to edit an identified document, and hands over when Enter might submit an unrecognized dialog. Verification covered the classifier and transport fixtures, the x64 WinUI build, the desktop and architecture lanes, and the docs slice of the fast lane. The pre-commit hook now passes `--no-stash` to lint-staged.
+
+## Task 8.5 Frame binding and identical observations
+
+- [x] Add failing loop tests for missing and stale frame echoes and metadata-only model replies. Update the fake desktop to expose the current frame ID.
+- [x] Add native focus and DPI fixtures and Gateway transport fixtures for unchanged metadata, monitor or DPI drift, and protected-surface handback. Reject a metadata-only reply when the matching image is unavailable.
+- [x] Bind every desktop input to the last delivered frame. Keep the matching image in model history and skip adding a new image only when the native capture confirms the same binding and masked pixels. A read-only screenshot or wait can recover a stale frame.
+- [x] Fence approval polling and final dispatch against native focus, scene, monitor and lease changes. Preserve browser tool schemas and screenshot behavior.
+- [x] Run Gateway and native tests, the x64 WinUI build, typecheck, desktop and architecture verification, and document the proof boundary.
+
+The 120 focused Gateway tests, x64 WinUI build, typecheck, lint, desktop and architecture lanes, and the docs slice of the fast lane passed. The selected monitor is bound for the lifetime of the errand. Windows display or device-tree change notifications end the errand and require a new selection. The focus and DPI checks were tested through fixtures. Physical monitor reconnection and a live Notepad errand were outside this verification.

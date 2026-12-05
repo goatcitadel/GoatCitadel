@@ -12,6 +12,7 @@ const PNG_HEADER = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 export interface DesktopNativeReply {
   status: string;
   frameId?: string;
+  monitorId?: string;
   width?: number;
   height?: number;
   dpi?: number;
@@ -155,7 +156,7 @@ function openDesktopPipe(pipe: Socket, session: string, stopping: AbortSignal): 
   };
 }
 
-type Frame = { id: string; width: number; height: number; dpi: number; png: Buffer };
+type Frame = { id: string; monitorId: string; width: number; height: number; dpi: number; png: Buffer };
 
 function requiresHandBack(status: string): boolean {
   return status === "protected_surface" || status === "human_has_control";
@@ -171,21 +172,42 @@ async function waitForLocalControl(port: DesktopNativePort, signal: AbortSignal)
   return false;
 }
 
-async function captureModelFrame(port: DesktopNativePort, signal: AbortSignal): Promise<Frame> {
+async function captureModelFrame(port: DesktopNativePort, signal: AbortSignal, retained?: Frame): Promise<Frame> {
   for (;;) {
     signal.throwIfAborted();
-    const reply = await port.request("capture");
-    if (!requiresHandBack(reply.status)) return parseFrame(reply);
+    const reply = await port.request("capture", retained && { frameId: retained.id });
+    signal.throwIfAborted();
+    if (reply.status === "unchanged") {
+      if (
+        !retained ||
+        reply.frameId !== retained.id ||
+        reply.monitorId !== retained.monitorId ||
+        reply.width !== retained.width ||
+        reply.height !== retained.height ||
+        reply.dpi !== retained.dpi ||
+        reply.png !== undefined
+      )
+        throw new Error("The native desktop returned an invalid retained frame.");
+      return retained;
+    }
+    if (!requiresHandBack(reply.status)) {
+      const frame = parseFrame(reply);
+      if (frame.id === retained?.id) throw new Error("The native desktop reused a frame ID for new pixels.");
+      return frame;
+    }
+    retained = undefined;
     if (!(await waitForLocalControl(port, signal))) throw new Error("The desktop handover ended.");
   }
 }
 
 function parseFrame(reply: DesktopNativeReply): Frame {
-  const { frameId, width, height, dpi, png } = reply;
+  const { frameId, monitorId, width, height, dpi, png } = reply;
   if (
     reply.status !== "captured" ||
     typeof frameId !== "string" ||
     !GUID.test(frameId) ||
+    typeof monitorId !== "string" ||
+    !GUID.test(monitorId) ||
     typeof width !== "number" ||
     typeof height !== "number" ||
     !Number.isInteger(width) ||
@@ -206,7 +228,7 @@ function parseFrame(reply: DesktopNativeReply): Frame {
     png.readUInt32BE(20) !== height
   )
     throw new Error("The desktop host did not provide a valid frame.");
-  return { id: frameId, width, height, dpi, png };
+  return { id: frameId, monitorId, width, height, dpi, png };
 }
 
 function encodeAction(action: ComputerAction): Record<string, unknown> {
@@ -232,7 +254,7 @@ function encodeAction(action: ComputerAction): Record<string, unknown> {
 
 export class DesktopSurfaceClient {
   readonly geometry;
-  private displayed = false;
+  private modelFrameId?: string;
   private frame: Frame | undefined;
   private inspected: { frame: Frame; id: string; action: ComputerAction } | undefined;
   private nativeHandover = false;
@@ -244,7 +266,7 @@ export class DesktopSurfaceClient {
     private readonly signal: AbortSignal,
   ) {
     this.frame = first;
-    this.geometry = { width: first.width, height: first.height, dpi: first.dpi, monitorId: null };
+    this.geometry = { width: first.width, height: first.height, dpi: first.dpi, monitorId: first.monitorId };
   }
 
   static async open(
@@ -259,12 +281,17 @@ export class DesktopSurfaceClient {
     }
   }
 
-  async captureForModel(): Promise<Buffer> {
-    if (!this.displayed && this.frame) {
-      this.displayed = true;
-      return this.frame.png;
+  async captureObservation(): Promise<{ id: string; png?: Buffer }> {
+    const previous = this.frame;
+    const needsDelivery = previous && previous.id !== this.modelFrameId;
+    const frame = needsDelivery ? previous : await this.capture(true);
+    const alreadyDelivered = frame === previous && frame.id === this.modelFrameId;
+    if (!alreadyDelivered && frame.id === this.modelFrameId) {
+      this.close();
+      throw new Error("The native desktop recycled an invalidated frame ID.");
     }
-    return (await this.capture(true)).png;
+    this.modelFrameId = frame.id;
+    return alreadyDelivered ? { id: frame.id } : { id: frame.id, png: frame.png };
   }
 
   async captureForPeople(): Promise<Buffer> {
@@ -272,11 +299,12 @@ export class DesktopSurfaceClient {
     return (this.frame ?? (await this.capture())).png;
   }
 
-  async inspect(action: ComputerAction): Promise<DesktopNativeReply> {
+  async inspect(action: ComputerAction, frameId: string): Promise<DesktopNativeReply> {
     this.inspected = undefined;
     const frame = this.frame;
-    if (!frame || this.closed) throw new Error("A fresh desktop frame is required.");
-    const result = await this.port.request("inspect", { frameId: frame.id, action: encodeAction(action) });
+    if (!frame || this.closed || frame.id !== frameId || this.modelFrameId !== frameId)
+      return { status: "unavailable" };
+    const result = await this.port.request("inspect", { frameId, action: encodeAction(action) });
     this.nativeHandover = requiresHandBack(result.status);
     if (this.nativeHandover) this.frame = undefined;
     if (
@@ -350,14 +378,15 @@ export class DesktopSurfaceClient {
   }
 
   private async capture(forModel = false): Promise<Frame> {
+    const retained = this.frame?.id === this.modelFrameId ? this.frame : undefined;
     this.inspected = undefined;
     this.frame = undefined;
     if (this.closed) throw new Error("The desktop surface has closed.");
     const frame = forModel
-      ? await captureModelFrame(this.port, this.signal)
+      ? await captureModelFrame(this.port, this.signal, retained)
       : parseFrame(await this.port.request("capture"));
-    const { width, height, dpi } = this.geometry;
-    if (frame.width !== width || frame.height !== height || frame.dpi !== dpi) {
+    const { width, height, dpi, monitorId } = this.geometry;
+    if (frame.width !== width || frame.height !== height || frame.dpi !== dpi || frame.monitorId !== monitorId) {
       this.close();
       throw new Error("Desktop geometry changed. Start a new errand.");
     }

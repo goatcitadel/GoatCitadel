@@ -61,12 +61,14 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
                 lineage: { sessionId, turnId, workspaceId },
               }),
             ),
-          inspectAction: async (action, declared) => {
+          inspectAction: async (action, declared, frameId) => {
             if (!enabled()) return { kind: "refuse", reason: "Desktop errands are disabled." };
             const unsupported = unsupportedDesktopInput(action);
             if (unsupported) return { kind: "refuse", reason: unsupported };
             const inspected =
-              action.type === "wait" || action.type === "screenshot" ? undefined : await surface.inspect(action);
+              action.type === "wait" || action.type === "screenshot"
+                ? undefined
+                : await surface.inspect(action, frameId);
             return classifyDesktopErrandAction(action, inspected, declared);
           },
           requestApproval: gate.request,
