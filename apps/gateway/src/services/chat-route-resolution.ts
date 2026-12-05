@@ -32,7 +32,13 @@ export interface ChatRouteResolutionDependencies {
   resolveSessionWorkspaceId?: RouteLocalWardDependencies["resolveSessionWorkspaceId"];
   readonly llmService: Pick<LlmService, "getRuntimeConfig" | "withPublicCodexStatusSnapshot"> &
     Partial<
-      Pick<LlmService, "getCachedModelAvailability" | "refreshModelCatalogInBackground" | "ensureProviderReadiness">
+      Pick<
+        LlmService,
+        | "getCachedModelAvailability"
+        | "refreshModelCatalogInBackground"
+        | "ensureProviderReadiness"
+        | "ensureKnownKeychainPresence"
+      >
     >;
   resolveFallbackTargets(
     runtime: LlmRuntimeConfig,
@@ -238,6 +244,7 @@ async function readRouteRuntimeConfig(
         useCache: true,
         includeKnownKeychainPresence: true,
       });
+    await llmService.ensureKnownKeychainPresence?.();
     const runtime = readRuntime();
     const provider = resolveRequestedProvider(runtime, prefs, input);
     if (provider?.authMode !== "claude-code-cli-login") {

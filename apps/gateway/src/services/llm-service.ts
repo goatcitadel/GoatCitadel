@@ -134,6 +134,9 @@ import {
 const log = logger.child("llm-service");
 const MAX_PROVIDER_ERROR_BODY_BYTES = 64 * 1024;
 const PROVIDER_ERROR_BODY_TIMEOUT_MS = 5000;
+// How long an operator read waits for the background keychain-presence pass before
+// showing what is already known; the pass keeps running.
+const KEYCHAIN_PRESENCE_WAIT_MS = 3000;
 const MAX_PROVIDER_SSE_BYTES = 16 * 1024 * 1024;
 // OpenAI-compatible and local servers send about one token per SSE event, and
 // Responses Lite emits thousands of reasoning/control deltas before visible
@@ -356,7 +359,9 @@ export class LlmService {
   // provider; this lets every other keychain-backed provider still show as configured
   // without a keychain read per list. Filled once, lazily, on the first list.
   private readonly keychainPresence = new Map<string, boolean>();
-  private keychainPresenceWarmed = false;
+  // One background pass of off-thread keychain reads; a config replace starts a new epoch.
+  private keychainPresenceWarm: Promise<void> | undefined;
+  private keychainPresenceEpoch = 0;
   private readonly modelDiscoveryCache = new Map<string, ModelDiscoveryCacheEntry>();
   private readonly modelCatalogRefreshAttemptAt = new Map<string, number>();
   private modelCatalogGeneration = 0;
@@ -555,6 +560,23 @@ export class LlmService {
   /** Populate probe-backed readiness (the local Claude Code CLI) before callers snapshot
    * `listProviders()`, so a freshly started Gateway does not freeze "auth missing"
    * evidence for a provider that is in fact signed in. Cached; other providers are no-ops. */
+  /**
+   * Operator-facing reads (the Settings view, the Chat route check) wait briefly for the
+   * background keychain-presence pass, so a non-active provider's stored key counts on the
+   * first read. The reads run off the event loop; a slow keychain only delays this caller,
+   * up to `timeoutMs`, and the pass carries on in the background.
+   */
+  public async ensureKnownKeychainPresence(timeoutMs = KEYCHAIN_PRESENCE_WAIT_MS): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.warmKeychainPresence(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   public async ensureProviderReadiness(providerId: string | undefined): Promise<void> {
     const provider = providerId ? this.providers.get(providerId) : undefined;
     if (provider?.apiStyle !== "claude-code-cli") return;
@@ -881,7 +903,8 @@ export class LlmService {
     // A replaced config can follow a key change made outside set/delete (a rolled-back
     // save restores the keychain directly), so known presence is re-read on the next list.
     this.keychainPresence.clear();
-    this.keychainPresenceWarmed = false;
+    this.keychainPresenceWarm = undefined;
+    this.keychainPresenceEpoch += 1;
     this.modelCatalogGeneration += 1;
     this.modelDiscoveryCache.clear();
     this.modelCatalogRefreshAttemptAt.clear();
@@ -933,7 +956,7 @@ export class LlmService {
         return cached;
       }
       if (options.includeKnownKeychainPresence) {
-        this.warmKeychainPresence();
+        void this.warmKeychainPresence();
         if (this.keychainPresence.get(provider.providerId) === true) {
           return keychainSecretStatus(provider.providerId);
         }
@@ -3239,18 +3262,25 @@ export class LlmService {
   }
 
   private async resolveModelCatalogApiKey(provider: LlmProviderConfig): Promise<string | undefined> {
-    const readKeychain = this.secretStore.getProviderApiKeyAsync;
-    if (!readKeychain) return this.resolveApiKey(provider);
-    let keychain: string | undefined;
+    let keychain: { supported: boolean; value?: string };
     try {
-      keychain = await readKeychain.call(this.secretStore, provider.providerId);
+      keychain = await this.readKeychainApiKeyOffThread(provider.providerId);
     } catch {
       // Fall back to configured credentials when the OS keychain is unavailable.
+      keychain = { supported: true };
     }
+    if (!keychain.supported) return this.resolveApiKey(provider);
     if (this.providers.get(provider.providerId) !== provider) {
       throw new ConflictError({ message: "Provider configuration changed while loading its model catalog." });
     }
-    return keychain || this.resolveConfiguredApiKey(provider);
+    return keychain.value || this.resolveConfiguredApiKey(provider);
+  }
+
+  /** Keychain read that does not block the event loop; unsupported when the store has no async read. */
+  private async readKeychainApiKeyOffThread(providerId: string): Promise<{ supported: boolean; value?: string }> {
+    const readKeychain = this.secretStore.getProviderApiKeyAsync;
+    if (!readKeychain) return { supported: false };
+    return { supported: true, value: await readKeychain.call(this.secretStore, providerId) };
   }
 
   private resolveConfiguredApiKey(provider: LlmProviderConfig): string | undefined {
@@ -3446,18 +3476,39 @@ export class LlmService {
     };
   }
 
-  /** One keychain read per API-key provider, once per process; later changes go through set/delete. */
-  private warmKeychainPresence(): void {
-    if (this.keychainPresenceWarmed) return;
-    this.keychainPresenceWarmed = true;
+  /**
+   * Starts one background pass of off-thread keychain reads for the API-key providers whose
+   * presence is unknown. A projection never waits on it: until it finishes they show what is
+   * already known. Later changes arrive through set/delete or a fresh read.
+   */
+  private warmKeychainPresence(): Promise<void> {
+    this.keychainPresenceWarm ??= this.readKeychainPresence(this.keychainPresenceEpoch);
+    return this.keychainPresenceWarm;
+  }
+
+  private async readKeychainPresence(epoch: number): Promise<void> {
     if (!this.isProviderKeychainAvailable()) return;
-    for (const provider of this.providers.values()) {
-      if (this.keychainPresence.has(provider.providerId)) continue;
+    const unknown = [...this.providers.values()].filter((provider) => {
+      if (this.keychainPresence.has(provider.providerId)) return false;
       const authMode = resolveProviderAuthMode(provider);
       if (isOpenAICodexProvider(provider) || authMode === "google-adc" || authMode === "claude-code-cli-login")
-        continue;
-      this.keychainPresence.set(provider.providerId, Boolean(this.readKeychainApiKey(provider.providerId)));
-    }
+        return false;
+      // A provider already configured by env or inline key needs no keychain read to show as such.
+      return !this.buildQuickSecretStatus(provider).hasApiKey;
+    });
+    await Promise.all(
+      unknown.map(async ({ providerId }) => {
+        let read: { supported: boolean; value?: string };
+        try {
+          read = await this.readKeychainApiKeyOffThread(providerId);
+        } catch {
+          return; // Presence stays unknown; the provider shows its configured-key status.
+        }
+        // A config replace, save, delete or fresh read since this pass started wins.
+        if (!read.supported || epoch !== this.keychainPresenceEpoch || this.keychainPresence.has(providerId)) return;
+        this.keychainPresence.set(providerId, Boolean(read.value));
+      }),
+    );
   }
 
   private getCachedSecretStatus(providerId: string): LlmProviderSecretStatus | undefined {
