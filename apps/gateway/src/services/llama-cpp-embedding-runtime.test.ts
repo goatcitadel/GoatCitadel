@@ -641,6 +641,24 @@ describe("LlamaCppEmbeddingRuntime failure causes", () => {
     expect(verifyModelFile).toHaveBeenCalledTimes(2);
   });
 
+  it("a download retry clears a cached unreadable result once the file passes", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const { port } = fakeInnerRuntime();
+    const verifyModelFile = vi
+      .fn<typeof verifyEmbeddingModelFile>()
+      .mockResolvedValueOnce({ ok: false, reason: "unreadable" })
+      .mockResolvedValue({ ok: true });
+    const runtime = createRuntime({ rootDir, inner: port, verifyModelFile });
+
+    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/could not be read/i);
+    expect(runtime.localServer().state).toEqual({ state: "failed", failure: "model_unreadable" });
+    const state = await runtime.startModelDownload(nomic.id);
+    expect(state).not.toMatchObject({ state: "failed" });
+    expect(runtime.localServer().state).not.toMatchObject({ state: "failed" });
+    expect(port.startHuggingFaceDownload).not.toHaveBeenCalled();
+  });
+
   it("names a configured model outside the pinned catalog as model_refused", async () => {
     const rootDir = await makeTempDir();
     const { port } = fakeInnerRuntime();

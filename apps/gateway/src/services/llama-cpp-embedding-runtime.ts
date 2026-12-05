@@ -272,7 +272,14 @@ export class LlamaCppEmbeddingRuntime {
       throw new Error("Another embedding model download is in progress.");
     }
     const modelsRoot = this.embeddingModelsRoot();
-    if ((await this.verifyModelFile(embeddingModelFilePath(modelsRoot, entry), entry.sha256)).ok) {
+    const filePath = embeddingModelFilePath(modelsRoot, entry);
+    if ((await this.verifyModelFile(filePath, entry.sha256)).ok) {
+      // The file now passes: replace a cached failure for this same file (e.g. permissions fixed) and re-report.
+      const key = verificationKey(filePath, entry.sha256);
+      if (key && this.verification?.key === key && !this.verification.result.ok) {
+        this.verification = { key, result: { ok: true } };
+        this.notify();
+      }
       return this.snapshot().state;
     }
     const job = await this.runtime.startHuggingFaceDownload({
