@@ -60,6 +60,10 @@ export class DesktopErrandService {
     return desktopErrandAvailability(this.deps.environment());
   }
 
+  cancelIfUnavailable(): void {
+    if (this.availability() !== "available") this.active?.abort();
+  }
+
   async run(request: ToolInvokeRequest) {
     const { host, origin, runSurface } = this.deps;
     const availability = this.availability();

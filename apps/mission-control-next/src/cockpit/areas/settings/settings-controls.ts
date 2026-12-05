@@ -48,6 +48,9 @@ export const ClaudeCliWarmContinuationControl = preloadable(async () => ({
 export const BrowserErrandsControl = preloadable(async () => ({
   default: (await import("./BrowserErrandsControl")).BrowserErrandsControl,
 }));
+export const DesktopErrandsControl = preloadable(async () => ({
+  default: (await import("./DesktopErrandsControl")).DesktopErrandsControl,
+}));
 export const ChatThinkingStreamControl = preloadable(async () => ({
   default: (await import("./ChatThinkingStreamControl")).ChatThinkingStreamControl,
 }));
@@ -135,6 +138,7 @@ const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }
     ApprovalModeControl,
     SettingsApprovalSkipControl,
     BrowserErrandsControl,
+    DesktopErrandsControl,
     FilesystemWriteRootsControl,
     ToolGrantSettings,
     SafetyCatalogSummary,

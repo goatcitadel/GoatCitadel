@@ -461,6 +461,24 @@ export const SHIPPED_FEATURE_CONTROLS = {
   },
 } as const satisfies FeatureControls;
 
+/** Optional first-run choices whose availability defaults to off. */
+export const FIRST_RUN_OPT_IN_FEATURE_CONTROLS = {
+  desktopErrandsV1Enabled: {
+    label: "Desktop errands",
+    description: "Allow errands in a Windows app you select on the PC.",
+    usedIn: "Settings › Tools",
+    slug: "desktop-errands",
+    setup: { label: "Open Desktop errands", href: "/settings/tools#desktop-errands" },
+    firstRunGroup: "computer_use",
+    defaultEnabled: false,
+  },
+} as const satisfies Partial<
+  Record<
+    import("./change-plan.js").ChangePlanRuntimeFeatureFlag,
+    FeatureControl & { firstRunGroup: NonNullable<FeatureControl["firstRunGroup"]>; defaultEnabled: false }
+  >
+>;
+
 /** Earlier releases or their installer templates could supply false without an operator decision. */
 export const LEGACY_FALSE_FEATURE_FLAGS: ReadonlySet<ShippedFeatureFlag> = new Set(
   SHIPPED_FEATURE_FLAGS.filter((flag) => "legacyDefaultCouldBeOff" in SHIPPED_FEATURE_CONTROLS[flag]),

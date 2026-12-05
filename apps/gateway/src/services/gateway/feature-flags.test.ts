@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { FIRST_RUN_OPT_IN_FEATURE_CONTROLS } from "@goatcitadel/contracts";
 import {
   buildUpdatedFeatureFlags,
   configurationFeatureFlags,
   resolveGatewayFeatureFlags,
   type GatewayFeatureFlags,
 } from "./feature-flags.js";
+
+describe("desktop errands default", () => {
+  it("keeps Desktop errands off and places the opt-in in the first-run Computer use group", () => {
+    const { desktopErrandsV1Enabled: choice } = FIRST_RUN_OPT_IN_FEATURE_CONTROLS;
+    const defaults = resolveGatewayFeatureFlags(undefined, {});
+    expect(defaults.desktopErrandsV1Enabled).toBe(false);
+    expect(choice).toMatchObject({ defaultEnabled: false, firstRunGroup: "computer_use" });
+    expect(buildUpdatedFeatureFlags(defaults, { desktopErrandsV1Enabled: true }).desktopErrandsV1Enabled).toBe(true);
+    expect(
+      resolveGatewayFeatureFlags({ desktopErrandsV1Enabled: false }, { desktopErrandsV1Enabled: true })
+        .desktopErrandsV1Enabled,
+    ).toBe(false);
+  });
+});
 
 describe("shipped assistant learning feature flags", () => {
   const defaults = resolveGatewayFeatureFlags(undefined, {});

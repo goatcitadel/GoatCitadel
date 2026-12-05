@@ -18,6 +18,7 @@ const request: ToolInvokeRequest = {
 };
 
 function fixture(sourceAuthority: "operator" | "agent_proposed" | "external_channel" = "operator") {
+  let enabled = true;
   const origin: ErrandOriginDeps = {
     sessionChannel: async () => (sourceAuthority === "external_channel" ? "telegram" : "mission"),
     binding: async () => undefined,
@@ -28,7 +29,7 @@ function fixture(sourceAuthority: "operator" | "agent_proposed" | "external_chan
   const requestConsent = vi.fn<DesktopErrandHostPort["requestConsent"]>(async () => undefined);
   const service = new DesktopErrandService({
     environment: () => ({
-      enabled: true,
+      enabled,
       platform: "win32",
       nativeHost: true,
       docker: false,
@@ -38,10 +39,33 @@ function fixture(sourceAuthority: "operator" | "agent_proposed" | "external_chan
     host: { requestConsent },
     runSurface: vi.fn(),
   });
-  return { service, requestConsent };
+  return {
+    service,
+    requestConsent,
+    setEnabled: (value: boolean) => {
+      enabled = value;
+    },
+  };
 }
 
 describe("desktop errand admission", () => {
+  it("cancels pending local consent when the setting switches off", async () => {
+    const { service, requestConsent, setEnabled } = fixture();
+    requestConsent.mockImplementationOnce(
+      async (_scope, signal) =>
+        new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true })),
+    );
+    const running = service.run(request);
+    const rejected = expect(running).rejects.toThrow(/consent|abort/i);
+    await vi.waitFor(() => expect(requestConsent).toHaveBeenCalledTimes(1));
+    const [, signal] = requestConsent.mock.calls[0]!;
+    setEnabled(false);
+    service.cancelIfUnavailable();
+    expect(signal.aborted).toBe(true);
+    await rejected;
+    expect(service.availability()).toBe("disabled");
+  });
+
   it("distinguishes disabled, Docker, hardened and missing Windows host", () => {
     const available = {
       enabled: true,

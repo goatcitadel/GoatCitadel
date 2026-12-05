@@ -11644,6 +11644,7 @@ export class GatewayService {
     await this.storage.systemSettings.set(FEATURE_FLAGS_SETTING_KEY, stored);
     if (sources) sources.canonicalStore = stored;
     this.config.assistant.features = { ...next };
+    this.desktopErrandService?.cancelIfUnavailable();
     // Prime the read cache so the new flags are visible immediately (Finding 6);
     // this is the sole writer, so no invalidation race with the TTL path.
     this.featureFlagsCache = next;
@@ -11670,6 +11671,7 @@ export class GatewayService {
 
   private async applyStoredFeatureFlags(): Promise<void> {
     this.config.assistant.features = await this.readFeatureFlags();
+    this.desktopErrandService?.cancelIfUnavailable();
   }
 
   private async applyStartupFeatureFlags(): Promise<void> {
@@ -11704,6 +11706,7 @@ export class GatewayService {
     await this.storage.systemSettings.set(FEATURE_FLAGS_SETTING_KEY, stored);
     if (sources) sources.canonicalStore = stored;
     this.config.assistant.features = canonicalFeatures;
+    this.desktopErrandService?.cancelIfUnavailable();
     this.featureFlagsCache = canonicalFeatures;
     this.featureFlagsCacheAtMs = Date.now();
   }
