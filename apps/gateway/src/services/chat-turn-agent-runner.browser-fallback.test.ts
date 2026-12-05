@@ -574,6 +574,101 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(offered).not.toContain("helper_tool8");
   });
 
+  it("offers a described tool on the next step after its large describe result is stored as an artifact", async () => {
+    const content = "Summarize the quarter for me.";
+    const offeredPerStep: string[] = [];
+    const createChatCompletion = vi.fn(async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
+      offeredPerStep.push(JSON.stringify(request.tools ?? []));
+      return offeredPerStep.length === 1
+        ? namedToolCallCompletion("capabilities.describe", { toolId: "helper.report" })
+        : {
+            model: "glm-5",
+            choices: [{ index: 0, message: { role: "assistant", content: "The report helper is ready." } }],
+          };
+    });
+    const invokeTool = vi.fn(
+      async (): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "catalog-lookup",
+        result: {
+          discoveryOnly: true,
+          toolId: "helper.report",
+          description: "Build a report.",
+          schema: { type: "object", properties: { outline: { type: "string", description: "x".repeat(13_000) } } },
+          riskLevel: "safe",
+          requiresApproval: false,
+          capabilities: [{ kind: "tool", capabilityId: "helper.report", title: "Report", toolName: "helper.report" }],
+        },
+      }),
+    );
+    const persistToolArtifact = vi.fn(async (input: { toolRunId: string; content: string }) => ({
+      artifactId: `artifact-${input.toolRunId}`,
+      storageRelPath: `tool-artifacts/${input.toolRunId}.json`,
+      byteLength: input.content.length,
+      contentType: "application/json",
+    }));
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => [
+        ...createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) => ["capabilities.search", "capabilities.describe"].includes(toolName)),
+        ...Array.from(
+          { length: 16 },
+          (_, index): ToolCatalogEntry => ({
+            toolName: `summary.tool${index}`,
+            category: "knowledge",
+            riskLevel: "safe",
+            requiresApproval: false,
+            description: "Summarize the quarter",
+            argSchema: { type: "object", properties: {} },
+            examples: [],
+            pack: "core",
+          }),
+        ),
+        {
+          toolName: "helper.report",
+          category: "knowledge",
+          riskLevel: "safe",
+          requiresApproval: false,
+          description: "Compile documents",
+          argSchema: { type: "object", properties: {} },
+          examples: [],
+          pack: "core",
+        },
+      ],
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool,
+      persistToolArtifact: persistToolArtifact as never,
+    });
+
+    const result = await runner.run({
+      sessionId: "sess-capability-artifact",
+      turnId: randomUUID(),
+      userMessageId: "msg-capability-artifact",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    expect(persistToolArtifact).toHaveBeenCalledTimes(1);
+    const describeRun = result.turnTrace.toolRuns.find((run) => run.toolName === "capabilities.describe");
+    expect(describeRun?.result?.storedAsArtifact).toBe(true);
+    expect(JSON.stringify(describeRun?.result)).not.toContain("x".repeat(100));
+    expect(offeredPerStep.length).toBeGreaterThanOrEqual(2);
+    expect(offeredPerStep[0]).not.toContain("helper_report");
+    expect(offeredPerStep[1]).toContain("helper_report");
+  });
+
   it("reuses deterministic pre-search evidence only for the same normalized query", async () => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()

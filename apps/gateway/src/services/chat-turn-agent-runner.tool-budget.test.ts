@@ -13,6 +13,11 @@ import {
 } from "./chat-turn-agent-runner.js";
 import { createMockStorage } from "./chat-turn-agent-runner-test-fixtures.js";
 import { estimateSerializedProviderSchemaTokens } from "./chat-tool-schema-budget.js";
+import {
+  compactToolResultForTurn,
+  extractPersistableToolArtifactContent,
+  type PersistedToolArtifactSummary,
+} from "./chat-agent-tool-result-compaction.js";
 
 function input(content = "Help me choose a suitable capability"): ChatTurnAgentRunnerInput {
   return {
@@ -123,6 +128,32 @@ describe("ordinary Chat bounded tool exposure", () => {
       discoveryRun("describe", "capabilities.describe", ["fixture.tool_14"]),
     ]);
     expect(schema.canonicalToModel.has("fixture.tool_15")).toBe(true);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(true);
+  });
+
+  it("a resumed turn still hydrates from a stored, compacted describe run", async () => {
+    const { runner } = harness();
+    const turn = input();
+    const schema = await runner.resolveCapabilityToolSchema(turn);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(false);
+    const large = {
+      discoveryOnly: true,
+      toolId: "fixture.tool_14",
+      schema: { type: "object", properties: { note: { type: "string", description: "x".repeat(13_000) } } },
+      capabilities: [{ kind: "tool", capabilityId: "fixture.tool_14", title: "Tool", toolName: "fixture.tool_14" }],
+    };
+    const persistable = extractPersistableToolArtifactContent("capabilities.describe", large);
+    expect(persistable?.compactMode).toBe("structured");
+    const stored = compactToolResultForTurn(large, {
+      artifactId: "artifact-describe",
+      storageRelPath: "tool-artifacts/artifact-describe.json",
+      byteLength: JSON.stringify(large).length,
+      compactMode: "structured",
+    } as PersistedToolArtifactSummary);
+    // Resume rebuilds the schema from the turn's settled runs as storage holds them.
+    await refreshWith(runner, turn, schema, [
+      { ...discoveryRun("describe", "capabilities.describe", []), result: JSON.parse(JSON.stringify(stored)) },
+    ]);
     expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(true);
   });
 
