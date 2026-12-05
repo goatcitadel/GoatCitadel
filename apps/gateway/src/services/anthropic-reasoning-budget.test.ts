@@ -5,7 +5,40 @@ import {
   resolveAnthropicMaxTokensForVisibleOutput,
   resolveAnthropicThinkingBudgetTokens,
   resolveAnthropicThinkingMode,
+  sizeChatOutputCapForAnthropicThinking,
 } from "./anthropic-reasoning-budget.js";
+
+describe("Chat output cap on Anthropic thinking models", () => {
+  it("treats the Chat cap as the visible answer and adds the thinking budget", () => {
+    // Chat's minimal thinking (low) with its 300-token answer cap.
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 300, effort: "low", model: "claude-sonnet-4-6" })).toBe(
+      1_324,
+    );
+    expect(
+      sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, effort: "medium", model: "claude-sonnet-4-6" }),
+    ).toBe(4_996);
+  });
+  it("uses the model's default effort when Chat sent none", () => {
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, model: "claude-sonnet-5-5" })).toBe(9_092);
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, model: "claude-sonnet-4-6" })).toBe(900);
+  });
+  it("leaves the cap alone when thinking is off or no cap was sent", () => {
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 300, effort: "none", model: "claude-sonnet-4-6" })).toBe(
+      300,
+    );
+    expect(sizeChatOutputCapForAnthropicThinking({ effort: "low", model: "claude-sonnet-4-6" })).toBeUndefined();
+  });
+  it("never exceeds the model's output limit", () => {
+    expect(
+      sizeChatOutputCapForAnthropicThinking({
+        maxTokens: 900,
+        effort: "max",
+        model: "claude-opus-4-8",
+        outputTokenLimit: 32_000,
+      }),
+    ).toBe(32_000);
+  });
+});
 
 describe("Anthropic reasoning budgets", () => {
   it("maps every governed reasoning effort to one bounded thinking budget", () => {

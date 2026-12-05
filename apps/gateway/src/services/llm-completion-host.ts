@@ -17,7 +17,12 @@ export interface LlmCompletionHost {
     LlmService,
     "chatCompletions" | "chatCompletionsStream" | "getRuntimeConfig" | "resolveExecutionApiStyle"
   > &
-    Partial<Pick<LlmService, "runWithDispatchGuard" | "streamWithDispatchGuard" | "admitsDispatchWard">>;
+    Partial<
+      Pick<
+        LlmService,
+        "runWithDispatchGuard" | "streamWithDispatchGuard" | "admitsDispatchWard" | "getModelOutputTokenLimit"
+      >
+    >;
   resolveMemoryWorkspaceRelativeDir(workspace: string | undefined, sessionId: string | undefined): Promise<string>;
   resolveChatCompletionHookWorkspaceId(request: ChatCompletionRequest): Promise<string>;
   persistContextManifestForCompletionRequest(input: {

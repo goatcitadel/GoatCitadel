@@ -81,6 +81,34 @@ export function resolveAnthropicMaxTokensForVisibleOutput(input: {
   return (resolveAnthropicThinkingBudgetTokens(input.effort) ?? 0) + input.visibleOutputTokenBudget;
 }
 
+/**
+ * Chat sizes `max_tokens` for the visible answer (300-900 tokens), but Anthropic's
+ * `max_tokens` also has to hold hidden thinking, and the Messages adapter fails
+ * closed when it cannot. Add the effort's thinking budget on top so a Chat turn
+ * keeps its visible allowance, using the same default effort the adapter applies
+ * when Chat sent none. Clamped to the model's output limit when one is known.
+ */
+export function sizeChatOutputCapForAnthropicThinking(input: {
+  maxTokens?: number;
+  effort?: ChatCompletionReasoningEffort;
+  model: string;
+  outputTokenLimit?: number;
+}): number | undefined {
+  if (input.maxTokens === undefined) return undefined;
+  const thinkingMode = resolveAnthropicThinkingMode(input.model);
+  const effort =
+    input.effort ??
+    (thinkingMode === "adaptive_default_disable_supported" || thinkingMode === "adaptive_always_on"
+      ? "high"
+      : undefined);
+  const thinkingBudgetTokens = effort ? resolveAnthropicThinkingBudgetTokens(effort) : undefined;
+  if (thinkingBudgetTokens === undefined) return input.maxTokens;
+  const sized = thinkingBudgetTokens + input.maxTokens;
+  return input.outputTokenLimit !== undefined && input.outputTokenLimit > 0
+    ? Math.min(sized, Math.floor(input.outputTokenLimit))
+    : sized;
+}
+
 export function assertAnthropicThinkingFitsMaxTokens(input: {
   effort: ChatCompletionReasoningEffort;
   maxTokens: number;
