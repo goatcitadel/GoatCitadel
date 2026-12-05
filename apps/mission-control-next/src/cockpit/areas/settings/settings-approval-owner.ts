@@ -18,6 +18,7 @@ export type SettingsApprovalOwner =
   | "automatic-repairs"
   | "settings-approval-skip"
   | "browser-errands"
+  | "desktop-errands"
   | "browser-errand-approvals"
   | "feature-switch"
   | "firecrawl"
@@ -158,7 +159,8 @@ export function settingsApprovalOwnerBinding(
     owner === "chat-thinking-stream" ||
     owner === "automatic-repairs" ||
     owner === "settings-approval-skip" ||
-    owner === "browser-errands"
+    owner === "browser-errands" ||
+    owner === "desktop-errands"
   ) {
     // A registered rollout gate: the plan names this one flag, never another.
     const flag =
@@ -172,7 +174,9 @@ export function settingsApprovalOwnerBinding(
               ? "runtimeRepairSweepV1Enabled"
               : owner === "browser-errands"
                 ? "browserErrandsEnabled"
-                : "settingsApprovalSkipEnabled";
+                : owner === "desktop-errands"
+                  ? "desktopErrandsV1Enabled"
+                  : "settingsApprovalSkipEnabled";
     expectedWorkspace = "default";
     matches =
       plan.kind === "runtime_configuration" &&

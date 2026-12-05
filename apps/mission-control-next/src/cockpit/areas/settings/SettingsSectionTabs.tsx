@@ -39,6 +39,7 @@ export function selectedSettingsSection(page: SettingsIndexPage, routeSection: s
       ? "appearance"
       : hash === "approval-mode" ||
           hash === "browser-errands" ||
+          hash === "desktop-errands" ||
           hash === "filesystem-write-roots" ||
           hash === "settings-approval-skip"
         ? "tools"

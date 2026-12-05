@@ -74,3 +74,13 @@ The classifier uses a small app allowlist and exact action or UI Automation sign
 - [x] Run Gateway and native tests, the x64 WinUI build, typecheck, desktop and architecture verification, and document the proof boundary.
 
 The 120 focused Gateway tests, x64 WinUI build, typecheck, lint, desktop and architecture lanes, and the docs slice of the fast lane passed. The selected monitor is bound for the lifetime of the errand. Windows display or device-tree change notifications end the errand and require a new selection. The focus and DPI checks were tested through fixtures. Physical monitor reconnection and a live Notepad errand were outside this verification.
+
+## Task 8.6 Default-off setting
+
+- [x] Test that the Settings PATCH schema preserves both values and the runtime default is off. Make a failing Cockpit test for the Desktop errands control, its governed save, and the pending approval state.
+- [x] Add a control under Settings › Tools. Reuse the canonical Settings read, pending approval card, optimistic revision, and recovery link. Make the local Windows host and per-errand consent requirements clear.
+- [x] Publish default-off Computer use metadata for the F14 first-run wizard. Leave the wizard renderer to its owner.
+- [x] Test and wire immediate cancellation when the runtime flag is switched off, including a pending request for local consent.
+- [x] Check typecheck, focused tests and the rendered control at desktop and phone widths in both themes. Keep the installed Windows picker and live Notepad acceptance for the next task.
+
+The default-off desktop choice lives in the first-run opt-in catalog so adding it to Computer use cannot switch it on by default. Gateway and Cockpit typecheck, 141 focused tests, lint, architecture metrics, the docs slice of the fast lane, and desktop verification passed. The desktop lane passed with one Rust test thread after a launcher deadline failure. A headless Edge fixture exercised the settings state, keyboard toggle, exact save request, approval dialog and disclosure, missing flag, and error recovery at 1440px and 390px in light and dark themes. It used fixture API data. The installed Windows consent picker and live Notepad run remain pending.

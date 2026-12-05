@@ -57,6 +57,12 @@ const EXPECTED_PATCH_TOGGLEABLE: Record<keyof FeatureFlagsConfig, true> = {
 describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
   const featuresShape = updateSettingsSchema.shape.features.unwrap().shape;
 
+  it.each([true, false])("retains the desktop errand setting when saved as %s", (enabled) => {
+    expect(
+      updateSettingsSchema.parse({ expectedRevision: 3, features: { desktopErrandsV1Enabled: enabled } }).features,
+    ).toEqual({ desktopErrandsV1Enabled: enabled });
+  });
+
   it("retains the independent default-off restoration switches through settings PATCH", () => {
     const features = {
       chatSkillInstructionsV1Enabled: true,

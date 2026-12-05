@@ -25,6 +25,7 @@ import {
   ApprovalModeControl,
   SettingsApprovalSkipControl,
   BrowserErrandsControl,
+  DesktopErrandsControl,
   FilesystemWriteRootsControl,
   ModelsSettings,
   ClaudeCliToolBridgeControl,
@@ -183,6 +184,7 @@ export function SettingsArea() {
             <ApprovalModeControl />
             <SettingsApprovalSkipControl />
             <BrowserErrandsControl workspaceId={activeWorkspaceId || "default"} />
+            <DesktopErrandsControl />
             <FilesystemWriteRootsControl />
             <ToolGrantSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />
             <SafetyCatalogSummary />
@@ -225,6 +227,7 @@ export function SettingsArea() {
               "application-updates",
               "approval-mode",
               "browser-errands",
+              "desktop-errands",
               "chat-thinking-stream",
               "claude-cli-tool-bridge",
               "claude-cli-warm-continuation",

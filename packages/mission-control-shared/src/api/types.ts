@@ -679,6 +679,7 @@ export interface RuntimeSettingsResponse {
     claudeCliWarmContinuationEnabled?: boolean;
     /** Browser errands in GoatCitadel's own Chrome window on this PC (off by default). */
     browserErrandsEnabled?: boolean;
+    desktopErrandsV1Enabled?: boolean;
     evolutionControlPlaneV1Enabled?: boolean;
     settingsApprovalSkipEnabled?: boolean;
     improvementLocalObservationV1Enabled?: boolean;

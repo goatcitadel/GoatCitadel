@@ -299,6 +299,7 @@ export const updateSettingsSchema = z.object({
       claudeCliToolBridgeEnabled: z.boolean().optional(),
       claudeCliWarmContinuationEnabled: z.boolean().optional(),
       browserErrandsEnabled: z.boolean().optional(),
+      desktopErrandsV1Enabled: z.boolean().optional(),
       evolutionControlPlaneV1Enabled: z.boolean().optional(),
       settingsApprovalSkipEnabled: z.boolean().optional(),
       improvementLocalObservationV1Enabled: z.boolean().optional(),
