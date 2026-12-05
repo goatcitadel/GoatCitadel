@@ -12,6 +12,8 @@ import {
 import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } from "@goatcitadel/gateway-core";
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
+import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
+import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -828,6 +830,43 @@ describe("createChatCompletionStream", () => {
     expect(host.llmService.resolveExecutionApiStyle).toHaveBeenLastCalledWith("primary", "primary-model");
   });
 
+  it("sizes a streamed Chat answer cap above the thinking budget for an Anthropic Messages target", async () => {
+    const host = createHost(async function* () {
+      yield { model: "claude-sonnet-4-6", choices: [{ delta: { content: "ok" } }] };
+    }, []);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    const result = await collectStream(
+      createChatCompletionStream(host, {
+        ...createRequest(),
+        providerId: "primary",
+        model: "claude-sonnet-4-6",
+        max_tokens: 300,
+        reasoning: { effort: "low" },
+      }),
+    );
+    expect(result.error).toBeUndefined();
+    expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
+  });
+
+  it("sizes an Anthropic fallback stream's cap before its admission check", async () => {
+    const caps: Array<[string, number | undefined]> = [];
+    const host = createHost(async function* (request) {
+      const providerId = request.providerId ?? "primary";
+      caps.push([providerId, request.max_tokens]);
+      if (providerId === "primary") throw new Error("primary hard fail");
+      yield { model: "backup-model", choices: [{ delta: { content: "fallback stream" } }] };
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockImplementation((providerId?: string) =>
+      providerId === "backup" ? "anthropic-messages" : "openai-chat-completions",
+    );
+    const result = await collectStream(
+      createChatCompletionStream(host, { ...createRequest(), max_tokens: 300, reasoning: { effort: "low" } }),
+    );
+    expect(result.error).toBeUndefined();
+    expect(caps[0]).toEqual(["primary", 300]);
+    expect(caps.at(-1)).toEqual(["backup", 1_324]);
+  });
+
   it("records the provider-returned model for a fallback stream", async () => {
     const host = createHost(async function* (request) {
       if ((request.providerId ?? "primary") === "primary") {
@@ -1331,6 +1370,171 @@ describe("createChatCompletion", () => {
     expect(attributions.every((item) => item.reasoningReasonCode === "requested_reasoning_preserved")).toBe(true);
     expect(attributions.every((item) => item.workspaceId === "workspace-trusted")).toBe(true);
     expect(attributions.every((item) => item.sessionId === "session-1")).toBe(true);
+  });
+
+  it("sizes a Chat answer cap above the thinking budget for an Anthropic Messages target", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-4-6",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    await createChatCompletion(host, {
+      ...createRequest(),
+      providerId: "primary",
+      model: "claude-sonnet-4-6",
+      max_tokens: 300,
+      reasoning: { effort: "low" },
+    });
+    const dispatched = vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0];
+    expect(dispatched?.max_tokens).toBe(1_324);
+  });
+
+  it("sizes the admitted request too, so explicit context validates the cap it dispatches", async () => {
+    const validated: Array<number | undefined> = [];
+    let guard: ((dispatch: LlmDispatchGuardInput) => Promise<void>) | undefined;
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async (request) => {
+        await guard!({
+          ...({} as LlmDispatchGuardInput),
+          attribution: { sessionId: "s", turnId: "t", durableRunId: "r" },
+          route: { providerId: "primary", modelId: "claude-sonnet-4-6" } as LlmDispatchGuardInput["route"],
+          effectiveOutputTokenCap: request.max_tokens,
+        });
+        return {
+          model: "claude-sonnet-4-6",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        };
+      },
+    });
+    host.llmService.runWithDispatchGuard = async (dispatchGuard, operation) => {
+      guard = dispatchGuard;
+      return operation();
+    };
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    const request = bindChatExplicitContextValidator(
+      {
+        ...createRequest(),
+        providerId: "primary",
+        model: "claude-sonnet-4-6",
+        max_tokens: 300,
+        reasoning: { effort: "low" },
+        memory: { sessionId: "s", turnId: "t", runId: "r" },
+      } as ChatCompletionRequest,
+      async (effective) => void validated.push(effective.max_tokens),
+    );
+    await createChatCompletion(host, request);
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
+    expect(validated).toEqual([1_324, 1_324]);
+  });
+
+  it("keeps a council synthesis cap that already holds its thinking budget", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-4-6",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // High thinking (8,192) plus the council's 1,600-token visible answer, as the council reserves it.
+    await createChatCompletion(host, {
+      ...createRequest(),
+      providerId: "primary",
+      model: "claude-sonnet-4-6",
+      max_tokens: 9_792,
+      reasoning: { effort: "high" },
+    });
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(9_792);
+  });
+
+  it("adds the thinking budget to a marked Chat answer cap even when it exceeds that budget", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-4-6",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // Research-list Chat at minimal thinking: 1,600 visible tokens plus the 1,024-token low budget.
+    await createChatCompletion(
+      host,
+      markChatVisibleAnswerCap({
+        ...createRequest(),
+        providerId: "primary",
+        model: "claude-sonnet-4-6",
+        max_tokens: 1_600,
+        reasoning: { effort: "low" },
+      }),
+    );
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(2_624);
+  });
+
+  it("sizes an unnamed model for the active model that dispatch uses, not the provider default", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-5-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.getRuntimeConfig).mockReturnValue({
+      activeProviderId: "primary",
+      activeModel: "claude-sonnet-5-5",
+      providers: [{ providerId: "primary", defaultModel: "claude-sonnet-4-6" }],
+    } as never);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // No effort sent: Sonnet 5.5 defaults to high thinking (8,192); Sonnet 4.6 would add none.
+    await createChatCompletion(host, { ...createRequest(), providerId: "primary", max_tokens: 900 });
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(9_092);
+  });
+
+  it("sizes an Anthropic fallback's cap before its admission check", async () => {
+    const host = createCompletionHost({
+      completion: async () => ({
+        model: "unused",
+        choices: [{ index: 0, message: { role: "assistant", content: "unused" }, finish_reason: "stop" }],
+      }),
+    });
+    const caps: Array<[string, number | undefined]> = [];
+    host.llmService.chatCompletions = vi.fn(async (request: ChatCompletionRequest) => {
+      const providerId = request.providerId ?? "primary";
+      caps.push([providerId, request.max_tokens]);
+      if (providerId === "primary") throw new Error("primary hard fail");
+      return {
+        model: "backup-model",
+        choices: [{ index: 0, message: { role: "assistant", content: "fallback" }, finish_reason: "stop" }],
+      };
+    }) as never;
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockImplementation((providerId?: string) =>
+      providerId === "backup" ? "anthropic-messages" : "openai-chat-completions",
+    );
+    const authorized = authorizeTestRequest(host, {
+      ...createRequest(),
+      max_tokens: 300,
+      reasoning: { effort: "low" },
+      memory: { sessionId: "session-1", turnId: "turn-1", runId: "durable-1" },
+    });
+    await createChatCompletion(host, authorized.request);
+    expect(caps[0]).toEqual(["primary", 300]);
+    expect(caps.at(-1)).toEqual(["backup", 1_324]);
+    expect(authorized.revalidate.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "backup", max_tokens: 1_324 });
+  });
+
+  it("keeps the Chat answer cap unchanged for other API styles", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "primary-model",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    await createChatCompletion(host, { ...createRequest(), max_tokens: 300, reasoning: { effort: "low" } });
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(300);
   });
 
   it("records provider-default reasoning when no effort was explicitly requested", async () => {

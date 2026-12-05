@@ -169,7 +169,8 @@ export interface SettingsRuntimeDependencies {
     | "setProviderApiKey"
     | "updateNetworkAllowlist"
     | "updateRuntimeConfig"
-  >;
+  > &
+    Partial<Pick<LlmService, "ensureKnownKeychainPresence">>;
   readonly meshService: Pick<MeshService, "updateOptions">;
   readonly npuSidecar: Pick<NpuSidecarService, "getStatus" | "updateConfig" | "stop" | "start">;
   readonly llamaCppRuntime: Pick<LlamaCppRuntimeService, "getStatus" | "updateConfig" | "stop" | "start">;
@@ -221,6 +222,9 @@ export interface SettingsAuthRuntimeDependencies {
 }
 
 export async function getSettings(deps: SettingsRuntimeDependencies): Promise<RuntimeSettings> {
+  const llmService = deps.llmService;
+  // Off-thread and bounded: lets a non-active provider's stored key count on the first read.
+  await llmService.ensureKnownKeychainPresence?.();
   const features = await deps.readFeatureFlags();
   const config = deps.config;
   const toolPolicy = config.toolPolicy;
@@ -292,9 +296,11 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
       },
     },
     auth: getAuthRuntimeSettings(deps),
-    llm: deps.llmService.getRuntimeConfig({
+    llm: llmService.getRuntimeConfig({
       includeKeychainForActiveProvider: true,
       useCache: true,
+      // Operator-facing: a keychain key on a non-active provider must not read "setup required".
+      includeKnownKeychainPresence: true,
     }),
     mesh: {
       enabled: assistant.mesh.enabled,

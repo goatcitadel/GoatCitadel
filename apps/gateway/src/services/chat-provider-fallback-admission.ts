@@ -11,6 +11,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
+import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 import {
   isLocalChatProviderUrl,
   issueChatProviderFallbackAuthorization,
@@ -25,7 +26,8 @@ export interface ChatProviderFallbackAdmissionHost {
     Pick<
       LlmService,
       "getRuntimeConfig" | "getModelContextWindow" | "getCachedModelAvailability" | "resolveExecutionApiStyle"
-    >;
+    > &
+    Partial<Pick<LlmService, "getModelOutputTokenLimit">>;
   isFeatureEnabled(feature: "chatProviderFallbackV1Enabled"): boolean | Promise<boolean>;
 }
 
@@ -76,10 +78,13 @@ export async function authorizeAdmittedChatProviderFallback(
     reject("Chat fallback requires the original bounded completion deadline.");
   }
   const deadlineAt = Date.now() + request.timeoutMs;
-  const admittedOutputCap = request.max_tokens;
-  if (typeof admittedOutputCap !== "number" || !Number.isSafeInteger(admittedOutputCap) || admittedOutputCap < 1) {
+  const requestedOutputCap = request.max_tokens;
+  if (typeof requestedOutputCap !== "number" || !Number.isSafeInteger(requestedOutputCap) || requestedOutputCap < 1) {
     reject("Chat fallback requires the original bounded output budget.");
   }
+  const llmService = host.llmService;
+  // Sized for the fallback target once its route is confirmed, below.
+  let admittedOutputCap: number = requestedOutputCap;
   const assertCurrent = async (effective: ChatCompletionRequest, checkFallbackCapacity = true): Promise<void> => {
     await fence(async () => {
       if (input.signal?.aborted || effective.signal?.aborted) reject("Chat fallback was cancelled.");
@@ -151,13 +156,13 @@ export async function authorizeAdmittedChatProviderFallback(
       if (
         expectedRoute.primary.providerId !== input.providerId ||
         expectedRoute.primary.model !== input.model ||
-        fingerprintChatProviderFallbackRoute(host.llmService, expectedRoute.primary, expectedRoute.fallback) !==
+        fingerprintChatProviderFallbackRoute(llmService, expectedRoute.primary, expectedRoute.fallback) !==
           expectedRoute.fingerprint
       ) {
         reject("Chat fallback provider configuration changed.");
       }
       const target = expectedRoute.fallback!;
-      const runtime = host.llmService.getRuntimeConfig({ useCache: false });
+      const runtime = llmService.getRuntimeConfig({ useCache: false });
       const primary = runtime.providers.find((p) => p.providerId === expectedRoute.primary.providerId);
       const fallback = runtime.providers.find((p) => p.providerId === target.providerId);
       if (
@@ -173,10 +178,10 @@ export async function authorizeAdmittedChatProviderFallback(
       // Backup capacity must not prevent a healthy primary from answering. It
       // becomes mandatory immediately before the backup's first dispatch.
       if (!checkFallbackCapacity) return;
-      const availability = host.llmService.getCachedModelAvailability(target.providerId, target.model);
+      const availability = llmService.getCachedModelAvailability(target.providerId, target.model);
       if (availability === "unavailable" || availability === "stale_unavailable")
         reject("The selected fallback model is unavailable.");
-      const window = host.llmService.getModelContextWindow(target.providerId, target.model);
+      const window = llmService.getModelContextWindow(target.providerId, target.model);
       const promptTokens = estimateTokensFromText(
         canonicalJsonString({ messages: effective.messages, tools: effective.tools ?? [] }),
       );
@@ -194,6 +199,19 @@ export async function authorizeAdmittedChatProviderFallback(
     });
   };
   await assertCurrent(request, false);
+  // An Anthropic fallback's max_tokens also holds thinking. Admit that total before any
+  // dispatch, so the completion service's identically sized fallback request stays within it.
+  const fallbackTarget = expectedRoute.fallback!;
+  if (llmService.resolveExecutionApiStyle(fallbackTarget.providerId, fallbackTarget.model) === "anthropic-messages") {
+    admittedOutputCap =
+      sizeChatOutputCapForAnthropicThinking({
+        maxTokens: requestedOutputCap,
+        effort: request.reasoning?.effort,
+        model: fallbackTarget.model,
+        outputTokenLimit: llmService.getModelOutputTokenLimit?.(fallbackTarget.providerId, fallbackTarget.model),
+        visibleAnswerCap: isChatVisibleAnswerCap(request),
+      }) ?? requestedOutputCap;
+  }
   let effectiveRequest = request;
   return issueChatProviderFallbackAuthorization({
     sessionId: input.sessionId,
@@ -213,7 +231,7 @@ export async function authorizeAdmittedChatProviderFallback(
         dispatch.attribution.turnId !== input.turnId ||
         dispatch.attribution.durableRunId !== runId ||
         dispatch.route.apiStyle !==
-          host.llmService.resolveExecutionApiStyle(expectedRoute.fallback!.providerId, expectedRoute.fallback!.model)
+          llmService.resolveExecutionApiStyle(expectedRoute.fallback!.providerId, expectedRoute.fallback!.model)
       ) {
         reject("Chat fallback network dispatch does not match its admission.");
       }

@@ -77,7 +77,7 @@ describe("LlmService model discovery metadata extraction", () => {
     const discovery = buildService(store).listModelsWithSource("openrouter");
     try {
       expect(store.getProviderApiKey).not.toHaveBeenCalled();
-      expect(store.getProviderApiKeyAsync).toHaveBeenCalledWith("openrouter");
+      expect(store.getProviderApiKeyAsync).toHaveBeenCalledWith("openrouter", { offThreadOnly: false });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       resolveCredential("async-fixture-key");

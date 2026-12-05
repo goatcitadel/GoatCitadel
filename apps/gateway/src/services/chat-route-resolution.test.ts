@@ -107,6 +107,28 @@ function createHost(input?: {
 }
 
 describe("chat-route-resolution", () => {
+  it("waits for known keychain keys so a chat can use any connected provider, not only the active one", async () => {
+    const base = createHost();
+    const order: string[] = [];
+    const readRuntime = base.llmService.getRuntimeConfig;
+    const host = {
+      ...base,
+      llmService: {
+        ...base.llmService,
+        ensureKnownKeychainPresence: vi.fn(async () => void order.push("presence")),
+        getRuntimeConfig: vi.fn((options: unknown) => {
+          order.push("runtime");
+          return readRuntime(options as never);
+        }),
+      },
+    };
+    await preflightChatRoute(host as never, "session-1", { action: "send" });
+    expect(order.slice(0, 2)).toEqual(["presence", "runtime"]);
+    expect(host.llmService.getRuntimeConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ includeKnownKeychainPresence: true }),
+    );
+  });
+
   it("preserves LLM and optional preflight owner receivers", async () => {
     const base = createHost();
     const refresh = vi.fn();

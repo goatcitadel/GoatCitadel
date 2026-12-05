@@ -32,7 +32,13 @@ export interface ChatRouteResolutionDependencies {
   resolveSessionWorkspaceId?: RouteLocalWardDependencies["resolveSessionWorkspaceId"];
   readonly llmService: Pick<LlmService, "getRuntimeConfig" | "withPublicCodexStatusSnapshot"> &
     Partial<
-      Pick<LlmService, "getCachedModelAvailability" | "refreshModelCatalogInBackground" | "ensureProviderReadiness">
+      Pick<
+        LlmService,
+        | "getCachedModelAvailability"
+        | "refreshModelCatalogInBackground"
+        | "ensureProviderReadiness"
+        | "ensureKnownKeychainPresence"
+      >
     >;
   resolveFallbackTargets(
     runtime: LlmRuntimeConfig,
@@ -230,7 +236,15 @@ async function readRouteRuntimeConfig(
   input: RoutingPreflightRequest,
 ): Promise<LlmRuntimeConfig> {
   return llmService.withPublicCodexStatusSnapshot(async () => {
-    const readRuntime = () => llmService.getRuntimeConfig({ includeKeychainForActiveProvider: true, useCache: true });
+    // Operator-triggered (send/route check, never boot): a chat may pick any connected
+    // provider, so a keychain key on a non-active provider must count as configured.
+    const readRuntime = () =>
+      llmService.getRuntimeConfig({
+        includeKeychainForActiveProvider: true,
+        useCache: true,
+        includeKnownKeychainPresence: true,
+      });
+    await llmService.ensureKnownKeychainPresence?.();
     const runtime = readRuntime();
     const provider = resolveRequestedProvider(runtime, prefs, input);
     if (provider?.authMode !== "claude-code-cli-login") {

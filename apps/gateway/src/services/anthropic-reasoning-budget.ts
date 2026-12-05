@@ -1,4 +1,4 @@
-import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+import type { ChatCompletionReasoningEffort, ChatCompletionRequest } from "@goatcitadel/contracts";
 
 export type AnthropicThinkingMode =
   | "manual"
@@ -79,6 +79,55 @@ export function resolveAnthropicMaxTokensForVisibleOutput(input: {
     throw new TypeError("Anthropic visible output token budget must be a positive safe integer.");
   }
   return (resolveAnthropicThinkingBudgetTokens(input.effort) ?? 0) + input.visibleOutputTokenBudget;
+}
+
+const VISIBLE_ANSWER_CAP = Symbol("goatcitadel.chatVisibleAnswerCap");
+
+type VisibleAnswerCapMarked = { [VISIBLE_ANSWER_CAP]?: true };
+
+/**
+ * Marks a request whose `max_tokens` is a visible-answer allowance (Chat's execution
+ * budget), not a total that already holds thinking. Enumerable symbols survive internal
+ * request spreads but never JSON/wire output.
+ */
+export function markChatVisibleAnswerCap<T extends ChatCompletionRequest>(request: T): T {
+  return { ...request, [VISIBLE_ANSWER_CAP]: true };
+}
+
+export function isChatVisibleAnswerCap(request: Partial<ChatCompletionRequest>): boolean {
+  return (request as VisibleAnswerCapMarked)[VISIBLE_ANSWER_CAP] === true;
+}
+
+/**
+ * Chat sizes `max_tokens` for the visible answer, but Anthropic's `max_tokens` also has
+ * to hold hidden thinking, and the Messages adapter fails closed when it cannot. A cap
+ * marked as a visible-answer allowance always gets the effort's thinking budget added,
+ * using the same default effort the adapter applies when Chat sent none. An unmarked
+ * cap is a caller-sized total (for example model-council synthesis) and is kept, unless
+ * it cannot hold the thinking budget at all, in which case the budget is added so the
+ * request does not fail closed. Clamped to the model's output limit when one is known.
+ */
+export function sizeChatOutputCapForAnthropicThinking(input: {
+  maxTokens?: number;
+  effort?: ChatCompletionReasoningEffort;
+  model: string;
+  outputTokenLimit?: number;
+  visibleAnswerCap?: boolean;
+}): number | undefined {
+  if (input.maxTokens === undefined) return undefined;
+  const thinkingMode = resolveAnthropicThinkingMode(input.model);
+  const effort =
+    input.effort ??
+    (thinkingMode === "adaptive_default_disable_supported" || thinkingMode === "adaptive_always_on"
+      ? "high"
+      : undefined);
+  const thinkingBudgetTokens = effort ? resolveAnthropicThinkingBudgetTokens(effort) : undefined;
+  if (thinkingBudgetTokens === undefined) return input.maxTokens;
+  if (!input.visibleAnswerCap && input.maxTokens > thinkingBudgetTokens) return input.maxTokens;
+  const sized = thinkingBudgetTokens + input.maxTokens;
+  return input.outputTokenLimit !== undefined && input.outputTokenLimit > 0
+    ? Math.min(sized, Math.floor(input.outputTokenLimit))
+    : sized;
 }
 
 export function assertAnthropicThinkingFitsMaxTokens(input: {

@@ -548,6 +548,21 @@ function signCompanionRequest(input: {
 }
 
 describe("settings-auth-service durable settings", () => {
+  it("waits for known keychain keys before listing providers", async () => {
+    const host = buildHost();
+    const order: string[] = [];
+    const readRuntime = host.llmService.getRuntimeConfig.bind(host.llmService);
+    const llmService = Object.assign(Object.create(host.llmService), {
+      ensureKnownKeychainPresence: async () => void order.push("presence"),
+      getRuntimeConfig: (options: Parameters<typeof readRuntime>[0]) => {
+        order.push("runtime");
+        return readRuntime(options);
+      },
+    });
+    await getSettings({ ...host, llmService });
+    expect(order).toEqual(["presence", "runtime"]);
+  });
+
   it("includes live Chat feature availability through the shared public Settings owner", async () => {
     const host = buildHost();
     host.config.assistant.durable = { ...host.config.assistant.durable, enabled: true, executionEnabled: true };

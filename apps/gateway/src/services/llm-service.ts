@@ -127,6 +127,7 @@ import {
 } from "./openai-codex-oauth-service.js";
 import {
   isSecretStoreUnavailableLikeError,
+  SecretStoreReadWouldBlockError,
   SecretStoreService,
   SecretStoreUnavailableError,
 } from "./secret-store-service.js";
@@ -134,6 +135,11 @@ import {
 const log = logger.child("llm-service");
 const MAX_PROVIDER_ERROR_BODY_BYTES = 64 * 1024;
 const PROVIDER_ERROR_BODY_TIMEOUT_MS = 5000;
+// How long an operator read waits for the background keychain-presence pass before
+// showing what is already known; the pass keeps running.
+const KEYCHAIN_PRESENCE_WAIT_MS = 3000;
+// After a pass that could not read the keychain, the next operator read retries after this long.
+const KEYCHAIN_PRESENCE_RETRY_MS = 60_000;
 const MAX_PROVIDER_SSE_BYTES = 16 * 1024 * 1024;
 // OpenAI-compatible and local servers send about one token per SSE event, and
 // Responses Lite emits thousands of reasoning/control deltas before visible
@@ -275,6 +281,13 @@ export type LlmLocalServiceLeaseAcquirer = (
 export interface LlmProviderSecretStatusOptions {
   includeKeychain?: boolean;
   useCache?: boolean;
+  /**
+   * Operator-facing views only (Settings, the Chat model picker). When the keychain is not
+   * read live, report a keychain key known from one earlier read per provider or a Gateway
+   * save/delete. Boot, catalog prewarm and runtime reads leave this off so they never add
+   * keychain reads, which block on Windows.
+   */
+  includeKnownKeychainPresence?: boolean;
 }
 
 export interface LlmListProvidersOptions extends LlmProviderSecretStatusOptions {
@@ -344,6 +357,15 @@ export class LlmService {
   private readonly googleCloudAuth: GoogleCloudAuthService;
   private readonly claudeCodeCli: ClaudeCodeCliRuntime;
   private readonly secretStatusCache = new Map<string, SecretStatusCacheEntry>();
+  // Whether each provider has a keychain key, as of the last real keychain read or a
+  // Gateway save/delete. The provider list reads the keychain only for the active
+  // provider; this lets every other keychain-backed provider still show as configured
+  // without a keychain read per list. Filled once, lazily, on the first list.
+  private readonly keychainPresence = new Map<string, boolean>();
+  // One background pass of off-thread keychain reads; a config replace starts a new epoch.
+  private keychainPresenceWarm: Promise<void> | undefined;
+  private keychainPresenceEpoch = 0;
+  private keychainPresenceRetryAt = 0;
   private readonly modelDiscoveryCache = new Map<string, ModelDiscoveryCacheEntry>();
   private readonly modelCatalogRefreshAttemptAt = new Map<string, number>();
   private modelCatalogGeneration = 0;
@@ -517,6 +539,7 @@ export class LlmService {
             : this.getProviderSecretStatus(provider.providerId, {
                 includeKeychain,
                 useCache: options.useCache,
+                includeKnownKeychainPresence: options.includeKnownKeychainPresence,
               });
       return {
         providerId: provider.providerId,
@@ -541,6 +564,23 @@ export class LlmService {
   /** Populate probe-backed readiness (the local Claude Code CLI) before callers snapshot
    * `listProviders()`, so a freshly started Gateway does not freeze "auth missing"
    * evidence for a provider that is in fact signed in. Cached; other providers are no-ops. */
+  /**
+   * Operator-facing reads (the Settings view, the Chat route check) wait briefly for the
+   * background keychain-presence pass, so a non-active provider's stored key counts on the
+   * first read. The reads run off the event loop; a slow keychain only delays this caller,
+   * up to `timeoutMs`, and the pass carries on in the background.
+   */
+  public async ensureKnownKeychainPresence(timeoutMs = KEYCHAIN_PRESENCE_WAIT_MS): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.warmKeychainPresence(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   public async ensureProviderReadiness(providerId: string | undefined): Promise<void> {
     const provider = providerId ? this.providers.get(providerId) : undefined;
     if (provider?.apiStyle !== "claude-code-cli") return;
@@ -651,7 +691,11 @@ export class LlmService {
   }
 
   public getRuntimeConfig(
-    options: { includeKeychainForActiveProvider?: boolean; useCache?: boolean } = {},
+    options: {
+      includeKeychainForActiveProvider?: boolean;
+      useCache?: boolean;
+      includeKnownKeychainPresence?: boolean;
+    } = {},
   ): LlmRuntimeConfig {
     const activeMeta = this.activeProviderId
       ? lookupModelMetadata(this.modelMetadata, this.activeProviderId, this.activeModel)
@@ -660,6 +704,7 @@ export class LlmService {
       includeKeychain: false,
       includeKeychainForProviderId: options.includeKeychainForActiveProvider ? this.activeProviderId : undefined,
       useCache: options.useCache,
+      includeKnownKeychainPresence: options.includeKnownKeychainPresence,
     }).map((provider) => {
       const providerModel = provider.providerId === this.activeProviderId ? this.activeModel : provider.defaultModel;
       const providerMeta = lookupModelMetadata(this.modelMetadata, provider.providerId, providerModel);
@@ -859,6 +904,12 @@ export class LlmService {
     this.utilityProviderId = nextUtilityProviderId;
     this.utilityModel = nextUtilityModel;
     this.secretStatusCache.clear();
+    // A replaced config can follow a key change made outside set/delete (a rolled-back
+    // save restores the keychain directly), so known presence is re-read on the next list.
+    this.keychainPresence.clear();
+    this.keychainPresenceWarm = undefined;
+    this.keychainPresenceEpoch += 1;
+    this.keychainPresenceRetryAt = 0;
     this.modelCatalogGeneration += 1;
     this.modelDiscoveryCache.clear();
     this.modelCatalogRefreshAttemptAt.clear();
@@ -909,6 +960,14 @@ export class LlmService {
       if (cached?.apiKeySource === "keychain" && cached.hasApiKey) {
         return cached;
       }
+      if (options.includeKnownKeychainPresence) {
+        this.warmKeychainPresence().catch((error: unknown) => {
+          log.warn("keychain presence pass failed", { errorName: (error as Error | undefined)?.name });
+        });
+        if (this.keychainPresence.get(provider.providerId) === true) {
+          return keychainSecretStatus(provider.providerId);
+        }
+      }
       return this.buildQuickSecretStatus(provider);
     }
 
@@ -917,15 +976,10 @@ export class LlmService {
     }
 
     const keychainSecret = this.readKeychainApiKey(provider.providerId);
+    this.keychainPresence.set(provider.providerId, Boolean(keychainSecret));
     let status: LlmProviderSecretStatus;
     if (keychainSecret) {
-      status = {
-        providerId: provider.providerId,
-        hasApiKey: true,
-        apiKeySource: "keychain",
-        hasKeychainSecret: true,
-        apiKeyRef: `keychain:goatcitadel:provider:${provider.providerId}`,
-      };
+      status = keychainSecretStatus(provider.providerId);
     } else {
       status = this.buildQuickSecretStatus(provider);
     }
@@ -953,6 +1007,7 @@ export class LlmService {
       }
       throw error;
     }
+    this.keychainPresence.set(providerId, true);
     this.setCachedSecretStatus({
       providerId,
       hasApiKey: true,
@@ -1049,6 +1104,7 @@ export class LlmService {
       }
       throw error;
     }
+    this.keychainPresence.set(providerId, false);
     this.setCachedSecretStatus(this.buildQuickSecretStatus(provider));
     this.googleCloudAuth.invalidate(providerId);
     this.modelCatalogGeneration += 1;
@@ -3213,18 +3269,37 @@ export class LlmService {
   }
 
   private async resolveModelCatalogApiKey(provider: LlmProviderConfig): Promise<string | undefined> {
-    const readKeychain = this.secretStore.getProviderApiKeyAsync;
-    if (!readKeychain) return this.resolveApiKey(provider);
-    let keychain: string | undefined;
+    let keychain: { supported: boolean; value?: string };
     try {
-      keychain = await readKeychain.call(this.secretStore, provider.providerId);
+      // The catalog keeps its platform read; it runs only when a catalog is requested.
+      keychain = await this.readKeychainApiKeyAsync(provider.providerId, { offThreadOnly: false });
     } catch {
       // Fall back to configured credentials when the OS keychain is unavailable.
+      keychain = { supported: true };
     }
+    if (!keychain.supported) return this.resolveApiKey(provider);
     if (this.providers.get(provider.providerId) !== provider) {
       throw new ConflictError({ message: "Provider configuration changed while loading its model catalog." });
     }
-    return keychain || this.resolveConfiguredApiKey(provider);
+    return keychain.value || this.resolveConfiguredApiKey(provider);
+  }
+
+  /**
+   * Async keychain read. Unsupported when the store has no async read or, with `offThreadOnly`,
+   * when its read would block the event loop (macOS, Linux).
+   */
+  private async readKeychainApiKeyAsync(
+    providerId: string,
+    options: { offThreadOnly: boolean },
+  ): Promise<{ supported: boolean; value?: string }> {
+    const read = this.secretStore.getProviderApiKeyAsync?.(providerId, options);
+    if (!read) return { supported: false };
+    try {
+      return { supported: true, value: await read };
+    } catch (error) {
+      if (error instanceof SecretStoreReadWouldBlockError) return { supported: false };
+      throw error;
+    }
   }
 
   private resolveConfiguredApiKey(provider: LlmProviderConfig): string | undefined {
@@ -3418,6 +3493,54 @@ export class LlmService {
       hasKeychainSecret: false,
       apiKeyRef: provider.apiKeyEnv,
     };
+  }
+
+  /**
+   * Starts one background pass of off-thread keychain reads for the API-key providers whose
+   * presence is unknown. A projection never waits on it: until it finishes they show what is
+   * already known. Later changes arrive through set/delete or a fresh read.
+   */
+  private warmKeychainPresence(): Promise<void> {
+    if (!this.keychainPresenceWarm && Date.now() >= this.keychainPresenceRetryAt) {
+      const epoch = this.keychainPresenceEpoch;
+      this.keychainPresenceWarm = this.readKeychainPresence(epoch).then((complete) => {
+        // An unavailable keychain or a failed read is retried by a later operator read.
+        if (complete || epoch !== this.keychainPresenceEpoch) return;
+        this.keychainPresenceRetryAt = Date.now() + KEYCHAIN_PRESENCE_RETRY_MS;
+        this.keychainPresenceWarm = undefined;
+      });
+    }
+    return this.keychainPresenceWarm ?? Promise.resolve();
+  }
+
+  /** Resolves false when the keychain could not be read, so the pass is retried later. */
+  private async readKeychainPresence(epoch: number): Promise<boolean> {
+    if (!this.isProviderKeychainAvailable()) return false;
+    const unknown = [...this.providers.values()].filter((provider) => {
+      if (this.keychainPresence.has(provider.providerId)) return false;
+      const authMode = resolveProviderAuthMode(provider);
+      if (isOpenAICodexProvider(provider) || authMode === "google-adc" || authMode === "claude-code-cli-login")
+        return false;
+      // A provider already configured by env or inline key needs no keychain read to show as such.
+      return !this.buildQuickSecretStatus(provider).hasApiKey;
+    });
+    const reads = await Promise.all(
+      unknown.map(async ({ providerId }) => {
+        let read: { supported: boolean; value?: string };
+        try {
+          read = await this.readKeychainApiKeyAsync(providerId, { offThreadOnly: true });
+        } catch {
+          return false; // Presence stays unknown and is retried; the provider shows its configured-key status.
+        }
+        // No off-thread read on this platform: presence stays unknown rather than block the Gateway.
+        if (!read.supported) return true;
+        // A config replace, save, delete or fresh read since this pass started wins.
+        if (epoch === this.keychainPresenceEpoch && !this.keychainPresence.has(providerId))
+          this.keychainPresence.set(providerId, Boolean(read.value));
+        return true;
+      }),
+    );
+    return reads.every(Boolean);
   }
 
   private getCachedSecretStatus(providerId: string): LlmProviderSecretStatus | undefined {
@@ -7009,4 +7132,14 @@ function isOpenAiGpt54Or52Model(model: string): boolean {
 function isOlderOpenAiGpt5Model(model: string): boolean {
   const normalized = model.trim().toLowerCase();
   return /^gpt-5(?:$|-)/.test(normalized) && !isOpenAiGpt54Or52Model(normalized);
+}
+
+function keychainSecretStatus(providerId: string): LlmProviderSecretStatus {
+  return {
+    providerId,
+    hasApiKey: true,
+    apiKeySource: "keychain",
+    hasKeychainSecret: true,
+    apiKeyRef: `keychain:goatcitadel:provider:${providerId}`,
+  };
 }
