@@ -67,7 +67,12 @@ export class MemoryCorpusSemanticService {
         },
       };
     }
-    if (input.sourceTypes && !input.sourceTypes.some((kind) => kind === "knowledge_chunk" || kind === "memory_item"))
+    if (
+      input.sourceTypes &&
+      !input.sourceTypes.some(
+        (kind) => kind === "knowledge_chunk" || kind === "memory_item" || kind === "memory_learning",
+      )
+    )
       return result;
     // While the installed re-index rewrites vectors for this profile, old and new vectors are never searched together.
     if (isMemoryEmbeddingsReindexing(query.profile.profileId))

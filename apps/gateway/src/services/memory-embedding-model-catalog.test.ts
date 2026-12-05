@@ -1,12 +1,37 @@
 import { describe, expect, it } from "vitest";
+import { MEMORY_EMBEDDING_MODEL_DOWNLOADS, SMALLER_MEMORY_EMBEDDING_MODEL_ID } from "@goatcitadel/contracts";
 import {
   DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   EXTERNAL_LOCAL_EMBEDDING_MODEL_ID,
+  MEMORY_EMBEDDING_MODEL_CATALOG,
   resolveEffectiveLocalEmbeddingProfile,
   resolveManagedEmbeddingModelId,
 } from "./memory-embedding-model-catalog.js";
 
 const BGE = "bge-small-en-v1.5-q8_0";
+
+describe("MEMORY_EMBEDDING_MODEL_DOWNLOADS", () => {
+  it("Settings' download summaries match the pinned catalog exactly", () => {
+    expect(SMALLER_MEMORY_EMBEDDING_MODEL_ID).toBe(BGE);
+    expect(
+      MEMORY_EMBEDDING_MODEL_DOWNLOADS.map(({ id, file, sizeBytes, sha256, dimensions }) => ({
+        id,
+        file,
+        sizeBytes,
+        sha256,
+        dimensions,
+      })),
+    ).toEqual(
+      [...MEMORY_EMBEDDING_MODEL_CATALOG.values()].map(({ id, file, sizeBytes, sha256, dimensions }) => ({
+        id,
+        file,
+        sizeBytes,
+        sha256,
+        dimensions,
+      })),
+    );
+  });
+});
 
 describe("resolveEffectiveLocalEmbeddingProfile", () => {
   it("the managed server and the profile follow assistant.llamaCpp.embedding.modelId when memory names no model", () => {

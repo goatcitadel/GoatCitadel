@@ -66,6 +66,9 @@ export const TrustPolicySettings = preloadable(async () => ({
 export const LocalAiSettings = preloadable(async () => ({
   default: (await import("./LocalAiSettings")).LocalAiSettings,
 }));
+export const MemorySearchSettings = preloadable(async () => ({
+  default: (await import("./MemorySearchSettings")).MemorySearchSettings,
+}));
 export const CitadelBlueprintSettings = preloadable(async () => ({
   default: (await import("./CitadelBlueprintSettings")).CitadelBlueprintSettings,
 }));
@@ -125,6 +128,7 @@ const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }
   runtime: [ManagedRuntimeSettings, DaemonDiagnostics, VoiceRuntimeSettings],
   providers: [ModelsSettings, ChatThinkingStreamControl, ClaudeCliToolBridgeControl, ClaudeCliWarmContinuationControl],
   "local-ai": [LlamaSetupSettings, LocalAiSettings],
+  memory: [MemorySearchSettings],
   permissions: [PermissionProfileSettings],
   hooks: [HooksSettings],
   tools: [

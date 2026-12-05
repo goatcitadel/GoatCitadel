@@ -25,6 +25,41 @@ export interface MemoryEmbeddingsConfig {
   apiKeyEnv?: string;
 }
 
+/** The smaller catalog model (O2), for computers with less memory. */
+export const SMALLER_MEMORY_EMBEDDING_MODEL_ID = "bge-small-en-v1.5-q8_0";
+
+/**
+ * What Settings shows about each pinned local model before it is downloaded. The Gateway's catalog
+ * (`memory-embedding-model-catalog.ts`) is the authority; its test keeps these values equal to it.
+ */
+export interface MemoryEmbeddingModelDownloadSummary {
+  readonly id: string;
+  readonly file: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly dimensions: number;
+}
+
+export const MEMORY_EMBEDDING_MODEL_DOWNLOADS: readonly MemoryEmbeddingModelDownloadSummary[] = Object.freeze([
+  Object.freeze({
+    id: DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
+    file: "nomic-embed-text-v1.5.Q8_0.gguf",
+    sizeBytes: 146_146_432,
+    sha256: "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+    dimensions: 768,
+  }),
+  Object.freeze({
+    id: SMALLER_MEMORY_EMBEDDING_MODEL_ID,
+    file: "bge-small-en-v1.5-q8_0.gguf",
+    sizeBytes: 36_685_152,
+    sha256: "f046db1dc724cf4f6f0a0c5917e922823b73eb1d27b8f9a9c2797f7866974804",
+    dimensions: 384,
+  }),
+]);
+
+/** The embedding profile version every stored vector carries (`<provider>:<model>:<dimensions>:<version>`). */
+export const MEMORY_EMBEDDING_PROFILE_VERSION = "goatcitadel-embedding-v1";
+
 export type MemoryEmbeddingsSetupChoice = "local_now" | "local_later" | "remote" | "off";
 
 export function memoryEmbeddingsConfigForSetupChoice(choice: MemoryEmbeddingsSetupChoice): MemoryEmbeddingsConfig {
@@ -61,8 +96,28 @@ export type MemoryEmbeddingsServerState =
   | "running"
   | "failed";
 
+/**
+ * Why the managed embedding server cannot use its model, when the Gateway knows.
+ * `sha_mismatch`: the model file, or a finished download, failed its pinned sha256.
+ * `model_unreadable`: the model file exists but could not be read to check it.
+ * `model_refused`: the configured model is outside the pinned catalog, or its configured sha256 differs from the pin.
+ * `download_failed`: the model download stopped for another reason.
+ * `restart_exhausted`: the server kept exiting and its restart budget is spent.
+ */
+export type MemoryEmbeddingsServerFailure =
+  | "sha_mismatch"
+  | "model_unreadable"
+  | "model_refused"
+  | "download_failed"
+  | "restart_exhausted";
+
 export interface MemoryEmbeddingsServerStatus {
   state: MemoryEmbeddingsServerState;
+  failure?: MemoryEmbeddingsServerFailure;
+  /** The catalog model the managed server runs (memory's model, else `assistant.llamaCpp.embedding.modelId`). */
+  modelId?: string;
+  /** That model's catalog dimensions. */
+  dimensions?: number;
   download?: { jobId: string; bytesDownloaded: number; totalBytes?: number; status: string };
 }
 

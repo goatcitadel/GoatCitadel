@@ -7,6 +7,7 @@ import { useId, type ComponentType, type ReactNode } from "react";
 import {
   Cable,
   CheckCircle2,
+  Brain,
   Gauge,
   HardDrive,
   Webhook,
@@ -565,6 +566,8 @@ export function iconForSettingsSection(section: string) {
       return SlidersHorizontal;
     case "local-ai":
       return Gauge;
+    case "memory":
+      return Brain;
     case "personalities":
       return Sparkles;
     case "access":
@@ -606,6 +609,8 @@ export function labelForSettingsSection(section: string) {
       return "Providers & Models";
     case "local-ai":
       return "Local AI";
+    case "memory":
+      return "Memory";
     case "personalities":
       return "Personalities";
     case "access":
@@ -647,6 +652,8 @@ export function descriptionForSettingsSection(section: string) {
       return "Choose active routing, inspect provider and model posture, and manage secrets.";
     case "local-ai":
       return "Inspect local hardware readiness, model fit, downloads, serve jobs, and endpoint registration.";
+    case "memory":
+      return "Memory search: by meaning or word match only; managed in the cockpit layout.";
     case "personalities":
       return "Manage conversation tone presets and choose the global Work default.";
     case "access":

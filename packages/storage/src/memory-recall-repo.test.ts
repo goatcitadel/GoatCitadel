@@ -5,6 +5,7 @@ import { SessionRepository } from "./session-repo.js";
 import { ChatSessionMetaRepository } from "./chat-session-meta-repo.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 import { KnowledgeRepository } from "./knowledge-repo.js";
+import { MemoryLearningRepository } from "./memory-learning-repo.js";
 
 const files = new TempSqliteFiles();
 afterEach(() => files.cleanup());
@@ -144,6 +145,112 @@ it("repair page lists pseudo and missing vectors as stale", () => {
   assert.ok(repo.readGeneration() > generation);
   assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 3, stale: 0, total: 3 });
   assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+});
+
+it("gives a saved learning one vector chunk that recall pages as the learning, never as knowledge", () => {
+  const db = files.open({ dbPath: files.path("recall-learning-vector") });
+  new SessionRepository(db).upsert({
+    sessionId: "dm",
+    sessionKey: "dm",
+    kind: "dm",
+    channel: "web",
+    account: "operator",
+    timestamp: now,
+  });
+  const meta = new ChatSessionMetaRepository(db);
+  meta.ensure("dm", now, "default");
+  meta.patch("dm", { origin: "operator" });
+  new MemoryLearningRepository(db).insert({
+    learningId: "l1",
+    workspaceId: "default",
+    key: "trace.fact.puppy",
+    type: "repo_fact",
+    insight: "Our puppy is named Biscuit.",
+    confidence: 0.9,
+    status: "trusted",
+    sourceRefs: [{ sourceType: "manual", sourceRef: "operator" }],
+    fileRefs: [],
+    authority: "operator",
+    createdAt: now,
+    updatedAt: now,
+  });
+  const repo = new MemoryRecallRepository(db);
+  const scope = { workspaceId: "default", sessionId: "dm" };
+  const target = "llamacpp:nomic-embed-text-v1.5-q8_0:2:goatcitadel-embedding-v1";
+
+  // The re-index fills the vector: the chunk starts missing, under the learning's workspace.
+  const stale = repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks;
+  assert.deepEqual(
+    stale.map((chunk) => [chunk.workspaceId, chunk.content]),
+    [["default", "Our puppy is named Biscuit."]],
+  );
+  assert.deepEqual(repo.listVectorPage(scope).entries, []);
+  new KnowledgeRepository(db).updateChunkEmbedding(stale[0]!.chunkId, [1, 0], {
+    provider: "llamacpp",
+    profileId: target,
+  });
+  assert.deepEqual(
+    repo.listVectorPage(scope).entries.map((entry) => [entry.sourceType, entry.sourceRef]),
+    [["memory_learning", "l1"]],
+  );
+
+  const hits = repo.searchEligibleCorpus({ ...scope, query: "puppy Biscuit", limit: 40 }).hits;
+  assert.ok(hits.some((hit) => hit.sourceType === "memory_learning" && hit.sourceRef === "l1"));
+  assert.ok(hits.every((hit) => hit.sourceType !== "knowledge_chunk"));
+
+  db.prepare("UPDATE memory_learnings SET status = 'forgotten' WHERE learning_id = 'l1'").run();
+  assert.deepEqual(repo.listVectorPage(scope).entries, []);
+  // A forgotten learning is never re-embedded, so its text is not sent to a newly chosen embedding service.
+  const other = "remote:fixture:2:goatcitadel-embedding-v1";
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other }).chunks, []);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: other }), { current: 0, stale: 0, total: 0 });
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), false);
+  db.prepare("UPDATE memory_learnings SET status = 'trusted' WHERE learning_id = 'l1'").run();
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), true);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: "no-such-chunk" }), false);
+});
+
+it("never re-embeds a forgotten memory item", () => {
+  const db = files.open({ dbPath: files.path("recall-forgotten-item-repair") });
+  const knowledge = new KnowledgeRepository(db);
+  const insert =
+    db.prepare(`INSERT INTO memory_items(item_id,workspace_id,namespace,title,content,metadata_json,pinned,status,created_at,updated_at)
+    VALUES(?, 'default', 'notes', ?, ?, '{}', 0, ?, ?, ?)`);
+  insert.run("kept", "Kept", "Still remembered.", "active", now, now);
+  insert.run("gone", "Gone", "Forgotten text.", "forgotten", now, now);
+  for (const id of ["kept", "gone"]) {
+    knowledge.createDocumentWithChunks(
+      { namespace: "notes", title: id, sourceType: "memory", sourceRef: `memory-item:${id}`, workspaceId: "default" },
+      [{ content: id === "kept" ? "Still remembered." : "Forgotten text." }],
+    );
+  }
+  const repo = new MemoryRecallRepository(db);
+  const target = "remote:fixture:2:goatcitadel-embedding-v1";
+  assert.deepEqual(
+    repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks.map((chunk) => chunk.content),
+    ["Still remembered."],
+  );
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 0, stale: 1, total: 1 });
+});
+
+it("backfills a vector chunk for trusted learnings saved before learnings were searched by meaning", () => {
+  const db = files.open({ dbPath: files.path("recall-learning-backfill") });
+  const insert = db.prepare(`INSERT INTO memory_learnings
+    (learning_id, workspace_id, learning_key, learning_type, insight, confidence, status, source_refs_json, file_refs_json,
+     authority, superseded_by_id, created_at, updated_at)
+    VALUES (?, 'default', ?, 'repo_fact', ?, 0.9, ?, '[]', '[]', 'operator', NULL, ?, ?)`);
+  insert.run("old-trusted", "k1", "Our puppy is named Biscuit.", "trusted", now, now);
+  insert.run("old-proposed", "k2", "An unreviewed guess.", "proposed", now, now);
+  const repo = new MemoryRecallRepository(db);
+  const target = "llamacpp:nomic-embed-text-v1.5-q8_0:2:goatcitadel-embedding-v1";
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+
+  assert.equal(repo.backfillLearningVectorArtifacts({ limit: 50 }), 1);
+  assert.deepEqual(
+    repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks.map((chunk) => chunk.content),
+    ["Our puppy is named Biscuit."],
+  );
+  assert.equal(repo.backfillLearningVectorArtifacts({ limit: 50 }), 0);
 });
 
 it("preserves carried source trust, scopes vector pages, and invalidates generations on document ownership changes", () => {

@@ -388,6 +388,14 @@ export const ROUTE_RELEASE_SCOPE: readonly RouteReleaseScope[] = [
   },
   {
     area: "settings",
+    section: "memory",
+    status: "ship",
+    releaseAction: "Choose how memories are searched, download the local embedding model, and watch re-index progress.",
+    verification: "verify:surface:regression, verify:runtime:truth",
+    note: "Memory search says Word match only whenever no real embedding provider is active; remote embeddings need an operator opt-in and an outbound allowlist entry.",
+  },
+  {
+    area: "settings",
     section: "workspaces",
     status: "ship",
     releaseAction: "Configure workspace context, guidance, and extension posture.",

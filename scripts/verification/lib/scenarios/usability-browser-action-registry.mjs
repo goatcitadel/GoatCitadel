@@ -33,6 +33,12 @@ const DEDICATED_BROWSER_PROOFS = Object.freeze({
     "surface-regression.settings-web-search",
     "The route-specific Chromium scenario verifies that the Web & Search route renders from canonical Gateway state; it does not submit a save.",
   ),
+  // Render-only browser proof. Memory search is managed in the cockpit; the governed save, allowlist step, model
+  // download and re-index are proven by the Gateway and MemorySearchSettings unit tests, not by this scenario.
+  "route.settings-memory.memory-settings-render-from-gateway-state": dedicated(
+    "surface-regression.settings-memory",
+    "The route-specific Chromium scenario verifies that the Memory route renders from canonical Gateway state; it does not submit a save.",
+  ),
 });
 
 const SUPPLEMENTAL_ACTION_PROOFS = Object.freeze({

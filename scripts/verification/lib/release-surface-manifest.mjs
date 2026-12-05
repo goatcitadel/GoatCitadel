@@ -108,6 +108,7 @@ export const NEXT_RELEASE_SURFACE_STATUS_BY_SLUG = {
   "settings-trust-policy": "ship",
   "settings-runtime": "ship",
   "settings-local-ai": "ship",
+  "settings-memory": "ship",
   "settings-workspaces": "ship",
   "settings-budget": "ship",
   "settings-integrations": "ship",
@@ -447,6 +448,14 @@ export const NEXT_RELEASE_SURFACE_MANIFEST = withReleaseSurfaceStatus([
     readyText: "Hardware readiness",
     expectedArea: "settings",
     expectedSection: "local-ai",
+    interaction: "open-inspector",
+  },
+  {
+    slug: "settings-memory",
+    href: "/settings/memory",
+    readyText: "Memory",
+    expectedArea: "settings",
+    expectedSection: "memory",
     interaction: "open-inspector",
   },
   {

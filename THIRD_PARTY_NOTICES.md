@@ -89,6 +89,11 @@ SOFTWARE.
 | --- | --- | --- | --- |
 | `apps/gateway/src/services/canvas-widget-service.ts` | `src/canvas/widget-script-validation.ts` | `0b53e1442b4` | Adapted syntax-before-hosting to bounded classic scripts, immutable generated artifacts, and a widget policy with no external script sources. |
 | `apps/mission-control-next/public/canvas-widget-frame.html` | `src/canvas/wrap.ts` | `0b53e1442b4` | Adapted the first-offer private port and browser-activation guard for draft-only Chat prompts. |
+| `packages/memory-core/src/mmr.ts` | `extensions/memory-core/src/memory/mmr.ts`, `extensions/memory-core/src/memory/tokenize.ts` | `0b53e1442b4` | Generic candidate shape and an explicit limit; CJK handling reuses GoatCitadel's tokenizer rules. |
+| `packages/memory-core/src/temporal-decay.ts` | `extensions/memory-core/src/memory/temporal-decay.ts` | `0b53e1442b4` | Score function only; an `exempt` flag replaces file-path evergreen rules. |
+| `packages/memory-core/src/hybrid-score.ts` | `extensions/memory-core/src/memory/hybrid.ts`, `src/agents/memory-search.ts` | `0b53e1442b4` | Keyword rescaling against the best vector score and the hybrid defaults; no path tiers or project ranking. |
+| `apps/gateway/src/services/memory-embedding-model-catalog.ts` | `extensions/llama-cpp/src/defaults.ts` | `0b53e1442b4` | Pinned revision, sha256 and size pattern; different models (nomic, bge-small). |
+| `apps/gateway/src/services/llama-cpp-embedding-runtime.ts` | `extensions/llama-cpp/src/llama-server-preset.ts` | `0b53e1442b4` | Embedding defaults (`parallel 1`, ctx and ubatch equal) applied to a separate llama-server process with explicit `--pooling`. |
 
 ## Hermes Agent code
 
@@ -117,3 +122,4 @@ SOFTWARE.
 | GoatCitadel file | Upstream path | Commit | What changed |
 | --- | --- | --- | --- |
 | `apps/mission-control-next/public/canvas-widget-frame.html` | `apps/desktop/src/components/assistant-ui/inline-preview-directive.tsx` | `11e2cf1c76` | Adapted the per-mount token for isolated frame sizing. |
+| `packages/memory-core/src/trivial-prompt.ts` | `agent/memory_provider.py` | `11e2cf1c76` | Python regex translated to TypeScript. |

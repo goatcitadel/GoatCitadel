@@ -33,9 +33,11 @@ import type { ResolvedChatRouteDescriptor } from "./chat-route-resolution.js";
  * fallbacks, delegation workers, assembly calls, and utility calls with a
  * session or turn lineage.
  *
- * Not ward-gated: utility calls without a session or turn lineage, embedding
- * and image-generation calls, and `model.tool.<toolName>` actions (there is no
- * single model-backed tool boundary to gate yet).
+ * Embedding calls honor `route_local` by staying on word match for that
+ * workspace (`memory-embeddings-runtime.ts`). Not ward-gated: utility calls
+ * without a session or turn lineage, image-generation calls, and
+ * `model.tool.<toolName>` actions (there is no single model-backed tool
+ * boundary to gate yet).
  */
 
 type LlmRuntimeConfig = ReturnType<LlmService["getRuntimeConfig"]>;

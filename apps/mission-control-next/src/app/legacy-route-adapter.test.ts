@@ -398,7 +398,7 @@ describe("mission-control-next route model", () => {
       "needs_release_polish" satisfies ReleaseSurfaceStatus,
     );
     // Keep the Classic rollback inventory classified.
-    expect(ROUTE_RELEASE_SCOPE.filter((scope) => scope.status === "ship")).toHaveLength(43);
+    expect(ROUTE_RELEASE_SCOPE.filter((scope) => scope.status === "ship")).toHaveLength(44);
     // Reviewed route-inventory tripwire: the five intentionally experimental routes must remain explicitly labeled.
     expect(ROUTE_RELEASE_SCOPE.filter((scope) => scope.status === "experimental")).toHaveLength(6);
     expect(describeReleaseScopeForOperator(getRouteReleaseScope({ area: "settings", section: "providers" }))).toBe(

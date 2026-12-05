@@ -40,6 +40,9 @@ const ToolsSection = lazy(() =>
 const HooksSection = lazy(() =>
   import("./settings/sections/HooksSection").then((module) => ({ default: module.HooksSection })),
 );
+const MemorySection = lazy(() =>
+  import("./settings/sections/MemorySection").then((module) => ({ default: module.MemorySection })),
+);
 const WebSearchSection = lazy(() =>
   import("./settings/sections/WebSearchSection").then((module) => ({ default: module.WebSearchSection })),
 );
@@ -156,6 +159,8 @@ function renderSettingsSection(props: SettingsSectionProps) {
       return <ProvidersSection {...props} />;
     case "local-ai":
       return <LocalAiSection {...props} />;
+    case "memory":
+      return <MemorySection {...props} />;
     case "personalities":
       return <PersonalitiesSection {...props} />;
     case "access":

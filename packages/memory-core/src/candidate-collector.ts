@@ -93,7 +93,7 @@ export function collectMemoryCandidates(
         sourceType: source.type,
         sourceRef: source.type === "memory_learning" ? source.learningId : source.chunkId,
         sourceHash: source.sourceHash,
-        indexedSemanticScore: source.type === "knowledge_chunk" ? source.indexedSemanticScore : undefined,
+        indexedSemanticScore: source.indexedSemanticScore,
         text,
         timestamp: source.updatedAt,
         retrievalHints: source.type === "memory_learning" ? source.retrievalHints : undefined,

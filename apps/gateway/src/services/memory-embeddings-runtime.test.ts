@@ -182,6 +182,43 @@ describe("resolveMemoryEmbeddingsRuntime", () => {
     expect(staleDimensions.source).toEqual(bgeProfile);
   });
 
+  it("reports the model the managed server runs, even before it can search", () => {
+    // The managed server launches assistant.llamaCpp.embedding.modelId when memory names no model.
+    const missing = resolveMemoryEmbeddingsRuntime({
+      config: {
+        assistant: {
+          memory: { embeddings: { provider: "local" } },
+          llamaCpp: { embedding: { modelId: "bge-small-en-v1.5-q8_0" } },
+        },
+      },
+      env: {},
+      localServer: { baseUrl: "http://127.0.0.1:18081", state: { state: "model_missing" } },
+    });
+    expect(missing.status).toMatchObject({
+      matchMode: "word_match_only",
+      server: { state: "model_missing", modelId: "bge-small-en-v1.5-q8_0", dimensions: 384 },
+    });
+
+    const running = resolveMemoryEmbeddingsRuntime({
+      config: withEmbeddings({ provider: "local", model: "nomic-embed-text-v1.5-q8_0" }),
+      env: {},
+      localServer: { baseUrl: "http://127.0.0.1:18081", state: { state: "running" } },
+    });
+    expect(running.status.server).toEqual({
+      state: "running",
+      modelId: "nomic-embed-text-v1.5-q8_0",
+      dimensions: 768,
+    });
+
+    // An operator-run server (a URL) is not the managed one, so no managed model is reported.
+    const external = resolveMemoryEmbeddingsRuntime({
+      config: withEmbeddings({ provider: "local", url: "http://127.0.0.1:8090/embedding", model: "m", dimensions: 8 }),
+      env: {},
+      localServer: { baseUrl: "http://127.0.0.1:18081", state: { state: "running" } },
+    });
+    expect(external.status.server).toEqual({ state: "running" });
+  });
+
   it("reports a failed managed local server as word match only", () => {
     const { source, status } = resolveMemoryEmbeddingsRuntime({
       config: withEmbeddings({ provider: "local", model: "nomic-embed-text-v1.5-q8_0", dimensions: 768 }),

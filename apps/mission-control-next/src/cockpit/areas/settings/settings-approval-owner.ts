@@ -22,6 +22,7 @@ export type SettingsApprovalOwner =
   | "feature-switch"
   | "firecrawl"
   | "search-engine-order"
+  | "memory-search"
   | "public-web-address";
 export type SettingsApprovalReceipt = Pick<ChangePlanRecord, "planId" | "revision" | "status" | "requiredAction">;
 
@@ -96,6 +97,7 @@ export function settingsApprovalOwnerBinding(
       "budget-mode",
       "firecrawl",
       "search-engine-order",
+      "memory-search",
       "public-web-address",
       "browser-errand-approvals",
     ].includes(owner)
@@ -115,11 +117,13 @@ export function settingsApprovalOwnerBinding(
                   ? "web_firecrawl_configuration"
                   : owner === "search-engine-order"
                     ? "web_search_configuration"
-                    : owner === "public-web-address"
-                      ? "public_web_address_configuration"
-                      : owner === "browser-errand-approvals"
-                        ? "browser_errand_approval_conversation"
-                        : "llama_cpp_setup";
+                    : owner === "memory-search"
+                      ? "memory_embeddings_configuration"
+                      : owner === "public-web-address"
+                        ? "public_web_address_configuration"
+                        : owner === "browser-errand-approvals"
+                          ? "browser_errand_approval_conversation"
+                          : "llama_cpp_setup";
     expectedWorkspace = owner === "llama-setup" ? workspaceId : "default";
     matches =
       plan.kind === "runtime_configuration" &&

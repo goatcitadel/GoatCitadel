@@ -52,6 +52,7 @@ export type SettingsSection =
   | "onboarding"
   | "runtime"
   | "local-ai"
+  | "memory"
   | "workspaces"
   | "integrations"
   | "channels"
@@ -578,6 +579,13 @@ export const RAIL_ITEMS: Record<PrimaryArea, RailItem[]> = {
       description: "llama.cpp setup, hardware readiness, model fit, local endpoints, and serve jobs.",
       area: "settings",
       section: "local-ai",
+    },
+    {
+      id: "settings-memory",
+      label: ROUTE_SECTION_LABELS.settings["memory"],
+      description: "Memory search: find memories by meaning, the local embedding model, and re-index progress.",
+      area: "settings",
+      section: "memory",
     },
     {
       id: "settings-workspaces",

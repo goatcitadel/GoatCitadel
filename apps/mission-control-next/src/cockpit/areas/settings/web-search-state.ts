@@ -156,12 +156,13 @@ export function hostOf(baseUrl: string): string | undefined {
  * Client-side preview of the Gateway allowlist check, used only to offer the "add host" step.
  * The Gateway re-checks on save and on every tool call. Like the Gateway, a loopback or private LAN address passes
  * only by an exact host and port entry; a hostname-only entry or a wildcard does not cover it. A channel bridge
- * keeps its own looser reading, so it asks with `hostOnlyEntriesCoverPrivate`.
+ * keeps its own looser reading, so it asks with `hostOnlyEntriesCoverPrivate`. The loopback port 3002 exception is
+ * Firecrawl's alone; another owner, such as remote memory embeddings, turns it off with `firecrawlLoopback: false`.
  */
 export function isBaseUrlAllowlisted(
   baseUrl: string,
   allowlist: readonly string[],
-  options: { hostOnlyEntriesCoverPrivate?: boolean } = {},
+  options: { hostOnlyEntriesCoverPrivate?: boolean; firecrawlLoopback?: boolean } = {},
 ): boolean {
   let parsed: URL;
   try {
@@ -169,7 +170,7 @@ export function isBaseUrlAllowlisted(
   } catch {
     return false;
   }
-  if (isLocalHost(parsed.hostname) && parsed.port === "3002") return true;
+  if (options.firecrawlLoopback !== false && isLocalHost(parsed.hostname) && parsed.port === "3002") return true;
   const host = parsed.host.toLowerCase();
   const hostname = parsed.hostname.toLowerCase();
   // The Gateway always refuses these for a service address, listed or not (a channel bridge keeps its own reading).
@@ -237,6 +238,25 @@ function hostnameOf(baseUrl: string): string {
  * documentation and multicast ranges, `.local` names and the cloud-metadata host, 169.254.x, the documentation and
  * relay IPv4 ranges and other reserved IPv4. An IPv4-mapped IPv6 address is judged by its IPv4 part.
  */
+/**
+ * Why the Gateway would block a remote service address whatever the allowlist says, without the Firecrawl loopback
+ * exception: `this-computer` for loopback in any spelling (an IPv4-mapped IPv6 address included), `reserved` for the
+ * other always-blocked addresses. A LAN IPv4 address is not blocked here; it needs an exact allowlist entry.
+ */
+export function blockedServiceAddress(baseUrl: string): "this-computer" | "reserved" | undefined {
+  let hostname: string;
+  try {
+    hostname = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (!isReservedHost(hostname)) return undefined;
+  const inner = hostname.startsWith("[") ? hostname.slice(1, -1) : undefined;
+  const ipv4 = inner === undefined ? hostname : mappedIpv4(inner);
+  const loopback = hostname === "localhost" || inner === "::1" || (ipv4 !== undefined && ipv4.split(".")[0] === "127");
+  return loopback ? "this-computer" : "reserved";
+}
+
 function isReservedHost(hostname: string): boolean {
   if (!hostname || hostname === "localhost" || hostname.endsWith(".local") || hostname === "metadata.google.internal") {
     return true;

@@ -36,6 +36,7 @@ const NATIVE_SECTIONS = new Set([
   "citadel-overview",
   "channels",
   "local-ai",
+  "memory",
   "integrations",
   "permissions",
   "hooks",

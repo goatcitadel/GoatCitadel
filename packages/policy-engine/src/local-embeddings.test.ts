@@ -172,6 +172,22 @@ describe("local embeddings real provider", () => {
     expect(isEmbeddingCurrent(generated.embedding, generated.metadata)).toBe(true);
   });
 
+  it("reads the pooled vector from a current llama-server /embedding response", async () => {
+    // llama-server b11026 answers `[{ index: 0, embedding: [[...vector]] }]`.
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "llamacpp");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_MODEL", "nomic-embed-text");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse([{ index: 0, embedding: [vector] }])),
+    );
+
+    const generated = await generateEmbedding("real semantic text");
+
+    expect(generated.method).toBe("llamacpp-embedding");
+    expect(generated.metadata.fallbackReason).toBeUndefined();
+    expect(generated.embedding).toHaveLength(dims);
+  });
+
   it("parses an OpenAI-compatible remote response and forwards the model + auth", async () => {
     vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", "remote");
     vi.stubEnv("GOATCITADEL_EMBEDDINGS_MODEL", "text-embedding-3-small");

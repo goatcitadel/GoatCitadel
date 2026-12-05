@@ -256,7 +256,7 @@ function resolveLocal(
   localServer: MemoryEmbeddingsLocalServer | undefined,
   llamaCppEmbedding: Partial<LlamaCppEmbeddingConfig> | undefined,
 ): MemoryEmbeddingsRuntimeResolution {
-  const server = localServer ? { server: { ...localServer.state } } : {};
+  const server = localServer ? { server: managedServerStatus(config, localServer, llamaCppEmbedding) } : {};
   const url = config.url ?? managedServerUrl(localServer);
   // A hand-edited config can name any host; local embeddings stay on this computer.
   if (url && !isLoopbackEmbeddingsUrl(url)) {
@@ -292,6 +292,26 @@ function resolveLocal(
       dimensions,
       ...server,
     },
+  };
+}
+
+/**
+ * The managed server's state, with the catalog model it runs. That model comes
+ * from the same resolver the server launches from, so it can be
+ * `assistant.llamaCpp.embedding.modelId` rather than the saved memory model.
+ * An operator-run server (a URL) is not the managed one, so it names no model.
+ */
+function managedServerStatus(
+  config: MemoryEmbeddingsConfig,
+  localServer: MemoryEmbeddingsLocalServer,
+  llamaCppEmbedding: Partial<LlamaCppEmbeddingConfig> | undefined,
+): MemoryEmbeddingsServerStatus {
+  if (config.url) return { ...localServer.state };
+  const { modelId, dimensions } = resolveEffectiveLocalEmbeddingProfile(config, llamaCppEmbedding);
+  return {
+    ...localServer.state,
+    modelId,
+    ...(isPositiveInteger(dimensions) ? { dimensions } : {}),
   };
 }
 

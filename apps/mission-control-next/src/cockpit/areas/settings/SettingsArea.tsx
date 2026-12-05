@@ -35,6 +35,7 @@ import {
   PermissionProfileSettings,
   TrustPolicySettings,
   LocalAiSettings,
+  MemorySearchSettings,
   CitadelBlueprintSettings,
   CitadelOverviewSettings,
   CitadelMasonSettings,
@@ -170,6 +171,8 @@ export function SettingsArea() {
             />
           </>
         );
+      case "memory":
+        return <MemorySearchSettings />;
       case "permissions":
         return <PermissionProfileSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />;
       case "hooks":
