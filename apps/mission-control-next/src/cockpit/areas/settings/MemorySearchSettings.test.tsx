@@ -282,6 +282,35 @@ describe("Settings › Memory › Memory search", () => {
     }
   });
 
+  it("keeps another operator's memory search change as a conflict when it lands with the allowlist change", async () => {
+    installGateway({ provider: "off" }, pseudoStatus);
+    const allowlistPatch = api.patchSettings.getMockImplementation()!;
+    api.patchSettings.mockImplementation(async (input: { expectedRevision: number; networkAllowlist?: string[] }) => {
+      const response = await allowlistPatch(input);
+      // Someone else switches memory search on before this page reads the settings again.
+      saved = {
+        ...saved,
+        revision: saved.revision + 1,
+        memory: { ...(saved.memory as object), embeddings: { provider: "local", model: NOMIC } },
+      };
+      return response;
+    });
+    const { container, unmount } = await mount();
+    try {
+      await vi.waitFor(() => expect(radio(container, "A remote embeddings service")).toBeTruthy());
+      await chooseRemote(container);
+      await click(button(container, "Add api.example.com to the outbound allowlist"));
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("api.example.com is now in the outbound allowlist."),
+      );
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("The saved setting changed after this draft began."),
+      );
+    } finally {
+      unmount();
+    }
+  });
+
   it("shows re-index progress without announcing the bar on every tick", async () => {
     installGateway({ provider: "local", model: NOMIC }, localRunning);
     const { container, unmount } = await mount();

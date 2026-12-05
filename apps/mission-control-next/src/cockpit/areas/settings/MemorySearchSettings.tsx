@@ -119,6 +119,8 @@ export function MemorySearchSettings() {
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadError, setDownloadError] = useState<string>();
   const [rebaseAfterRevision, setRebaseAfterRevision] = useState<number>();
+  // The saved memory search setting when the allowlist step started; the allowlist change never touches it.
+  const savedAtAllowlistStep = useRef<string>();
   const allowlist = useOutboundAllowlistStep({
     settings,
     next: "review the memory search change",
@@ -135,8 +137,10 @@ export function MemorySearchSettings() {
   useEffect(() => {
     if (rebaseAfterRevision === undefined || revision === undefined || revision <= rebaseAfterRevision) return;
     setRebaseAfterRevision(undefined);
-    if (Number(draft.baseRevision) === rebaseAfterRevision) draft.rebaseToCurrent();
-  }, [draft, rebaseAfterRevision, revision]);
+    // Another change to memory search that landed meanwhile stays a conflict, even if it arrived in the same refetch.
+    const unchanged = JSON.stringify(governed.current) === savedAtAllowlistStep.current;
+    if (unchanged && Number(draft.baseRevision) === rebaseAfterRevision) draft.rebaseToCurrent();
+  }, [draft, governed, rebaseAfterRevision, revision]);
 
   const current = status.data;
   // The model the managed server runs can differ from the saved one (assistant.llamaCpp.embedding.modelId).
@@ -312,7 +316,11 @@ export function MemorySearchSettings() {
                       allowlistBusy={allowlist.busy}
                       allowlistDisabled={Boolean(allowlist.approval) || governed.locked}
                       onEdit={edit}
-                      onAddHost={() => gapHost && void allowlist.add(gapHost)}
+                      onAddHost={() => {
+                        if (!gapHost) return;
+                        savedAtAllowlistStep.current = JSON.stringify(governed.current);
+                        void allowlist.add(gapHost);
+                      }}
                     />
                   ) : null}
                 </li>

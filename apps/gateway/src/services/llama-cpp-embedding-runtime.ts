@@ -401,14 +401,18 @@ export class LlamaCppEmbeddingRuntime {
     }
   }
 
-  /** Verifies once per file path, mtime, size and expected sha256. */
+  /**
+   * Verifies once per file path, mtime, size and expected sha256. An unreadable result is checked again on every
+   * attempt: fixing a file's permissions changes neither its mtime nor its size.
+   */
   private async verifyCurrentModel(filePath: string, sha256: string): Promise<EmbeddingModelVerification> {
     const key = verificationKey(filePath, sha256);
     if (!key) {
       return { ok: false, reason: "missing" };
     }
-    if (this.verification?.key === key) {
-      return this.verification.result;
+    const cached = this.verification?.key === key ? this.verification.result : undefined;
+    if (cached && (cached.ok || cached.reason !== "unreadable")) {
+      return cached;
     }
     const result = await this.verifyModelFile(filePath, sha256);
     this.verification = { key, result };
