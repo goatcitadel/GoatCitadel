@@ -878,6 +878,10 @@ export class LlmService {
     this.utilityProviderId = nextUtilityProviderId;
     this.utilityModel = nextUtilityModel;
     this.secretStatusCache.clear();
+    // A replaced config can follow a key change made outside set/delete (a rolled-back
+    // save restores the keychain directly), so known presence is re-read on the next list.
+    this.keychainPresence.clear();
+    this.keychainPresenceWarmed = false;
     this.modelCatalogGeneration += 1;
     this.modelDiscoveryCache.clear();
     this.modelCatalogRefreshAttemptAt.clear();
@@ -3446,7 +3450,7 @@ export class LlmService {
   private warmKeychainPresence(): void {
     if (this.keychainPresenceWarmed) return;
     this.keychainPresenceWarmed = true;
-    if (!this.secretStore.isAvailable()) return;
+    if (!this.isProviderKeychainAvailable()) return;
     for (const provider of this.providers.values()) {
       if (this.keychainPresence.has(provider.providerId)) continue;
       const authMode = resolveProviderAuthMode(provider);

@@ -12,6 +12,7 @@ import {
 import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } from "@goatcitadel/gateway-core";
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
+import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -1369,6 +1370,45 @@ describe("createChatCompletion", () => {
     });
     const dispatched = vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0];
     expect(dispatched?.max_tokens).toBe(1_324);
+  });
+
+  it("sizes the admitted request too, so explicit context validates the cap it dispatches", async () => {
+    const validated: Array<number | undefined> = [];
+    let guard: ((dispatch: LlmDispatchGuardInput) => Promise<void>) | undefined;
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async (request) => {
+        await guard!({
+          ...({} as LlmDispatchGuardInput),
+          attribution: { sessionId: "s", turnId: "t", durableRunId: "r" },
+          route: { providerId: "primary", modelId: "claude-sonnet-4-6" } as LlmDispatchGuardInput["route"],
+          effectiveOutputTokenCap: request.max_tokens,
+        });
+        return {
+          model: "claude-sonnet-4-6",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        };
+      },
+    });
+    host.llmService.runWithDispatchGuard = async (dispatchGuard, operation) => {
+      guard = dispatchGuard;
+      return operation();
+    };
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    const request = bindChatExplicitContextValidator(
+      {
+        ...createRequest(),
+        providerId: "primary",
+        model: "claude-sonnet-4-6",
+        max_tokens: 300,
+        reasoning: { effort: "low" },
+        memory: { sessionId: "s", turnId: "t", runId: "r" },
+      } as ChatCompletionRequest,
+      async (effective) => void validated.push(effective.max_tokens),
+    );
+    await createChatCompletion(host, request);
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
+    expect(validated).toEqual([1_324, 1_324]);
   });
 
   it("keeps the Chat answer cap unchanged for other API styles", async () => {

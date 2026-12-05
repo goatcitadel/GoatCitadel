@@ -93,6 +93,28 @@ describe("keychain presence in the provider list", () => {
     expect(listed(service, "other")?.hasApiKey).toBe(false);
   });
 
+  it("shows a key saved through a provider connection plan, so its readiness check passes", () => {
+    const { store } = fakeKeychain();
+    const service = new LlmService(config, {}, { secretStore: store });
+    expect(listed(service, "other")?.hasApiKey).toBe(false);
+    // The secret generation owner writes the keychain itself, replaces the runtime config,
+    // then reads the provider's status fresh.
+    store.setProviderApiKey("other", "saved");
+    service.replaceRuntimeConfig(config);
+    service.getProviderSecretStatus("other", { useCache: false });
+    expect(listed(service, "other")?.hasApiKey).toBe(true);
+  });
+
+  it("forgets a key that a rolled-back save removed from the keychain", () => {
+    const { store } = fakeKeychain({ other: "stored" });
+    const service = new LlmService(config, {}, { secretStore: store });
+    expect(listed(service, "other")?.hasApiKey).toBe(true);
+    // Compensation restores the keychain directly, then restores the previous config.
+    store.deleteProviderApiKey("other");
+    service.replaceRuntimeConfig(config);
+    expect(listed(service, "other")?.hasApiKey).toBe(false);
+  });
+
   it("adds no keychain reads to boot, prewarm and runtime listings, which do not opt in", () => {
     const { store, reads } = fakeKeychain({ active: "a", other: "stored" });
     const service = new LlmService(config, {}, { secretStore: store });

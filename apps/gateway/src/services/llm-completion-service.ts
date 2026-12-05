@@ -70,20 +70,27 @@ import { StreamIdleTimeoutError, resolveStreamIdleTimeoutMs, withStreamIdleWatch
 import { readRetryAfterMs } from "./provider-retry-after.js";
 import { sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 
-/** Chat's max_tokens is a visible-answer budget; Anthropic's also holds thinking. */
-function sizeChatOutputCapForTarget<T extends ChatCompletionRequest>(
+/**
+ * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
+ * thinking. Sized on the admitted attempt itself, so the explicit-context check validates the
+ * combined reservation and the dispatched cap never exceeds its authority request. Cross-provider
+ * fallback keeps its separately admitted cap.
+ */
+function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
   host: LlmCompletionHost,
   request: T,
-  target: { providerId: string; model: string },
+  primary: { providerId: string; model: string },
 ): T {
   if (request.max_tokens === undefined) return request;
-  if (host.llmService.resolveExecutionApiStyle(target.providerId, target.model) !== "anthropic-messages")
-    return request;
+  const llmService = host.llmService;
+  const providerId = request.providerId ?? primary.providerId;
+  const model = request.model ?? primary.model;
+  if (llmService.resolveExecutionApiStyle(providerId, model) !== "anthropic-messages") return request;
   const maxTokens = sizeChatOutputCapForAnthropicThinking({
     maxTokens: request.max_tokens,
     effort: request.reasoning?.effort,
-    model: target.model,
-    outputTokenLimit: host.llmService.getModelOutputTokenLimit?.(target.providerId, target.model),
+    model,
+    outputTokenLimit: llmService.getModelOutputTokenLimit?.(providerId, model),
   });
   return maxTokens === request.max_tokens ? request : { ...request, max_tokens: maxTokens };
 }
@@ -254,14 +261,15 @@ export async function createChatCompletion(
     },
   });
 
-  const runtime = host.llmService.getRuntimeConfig({
+  const llmService = host.llmService;
+  const runtime = llmService.getRuntimeConfig({
     includeKeychainForActiveProvider: true,
     useCache: true,
   });
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);
   const primaryModel = hookableRequest.model ?? primaryProvider?.defaultModel ?? runtime.activeModel;
-  const primaryApiStyle = host.llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
+  const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
   const usageAttribution = createCompletionUsageAttribution({
     input: { ...attributionInput, ...contextUsageBinding },
     defaultCallKind: "chat_initial",
@@ -299,11 +307,12 @@ export async function createChatCompletion(
     providers: runtime.providers,
   });
 
+  const primaryTarget = { providerId: primaryProviderId, model: primaryModel };
   const retryAttempts = [
     hookableRequest,
     normalizeToolProtocolRetryRequest(hookableRequest, TOOL_PROTOCOL_RETRY_NORMALIZED),
     normalizeToolProtocolRetryRequest(hookableRequest, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING),
-  ];
+  ].map((attempt) => sizeChatAttemptForAnthropicThinking(host, attempt, primaryTarget));
   let lastError: Error | undefined;
 
   attemptLoop: for (let index = 0; index < retryAttempts.length; index += 1) {
@@ -321,13 +330,12 @@ export async function createChatCompletion(
         throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
         const attemptTimeoutMs = getRemainingChatCompletionTimeoutMs(completionDeadline, hookableRequest.timeoutMs);
         response = await dispatchAdmittedChatCompletion(
-          host.llmService,
+          llmService,
           attemptRequest,
-          sizeChatOutputCapForTarget(
-            host,
-            { ...attemptRequest, timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs },
-            lastAttemptTarget,
-          ),
+          {
+            ...attemptRequest,
+            timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs,
+          },
           usageAttribution.next({
             callKind: index === 0 ? undefined : "chat_repair",
             repairIndex: index,
@@ -337,7 +345,7 @@ export async function createChatCompletion(
         throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
         routing.effectiveProviderId = attemptRequest.providerId ?? primaryProviderId;
         routing.effectiveModel = response.model ?? attemptRequest.model ?? primaryModel;
-        routing.effectiveApiStyle = host.llmService.resolveExecutionApiStyle(
+        routing.effectiveApiStyle = llmService.resolveExecutionApiStyle(
           routing.effectiveProviderId,
           attemptRequest.model ?? primaryModel,
         );
@@ -468,9 +476,9 @@ export async function createChatCompletion(
           );
           lastAttemptTarget = { providerId: fallback.providerId, model: fallback.model };
           response = await dispatchAdmittedChatCompletion(
-            host.llmService,
+            llmService,
             dispatchRequest,
-            sizeChatOutputCapForTarget(host, dispatchRequest, lastAttemptTarget),
+            dispatchRequest,
             usageAttribution.next({
               callKind: "chat_fallback",
               fallbackIndex: fallbackOrdinal + 1,
@@ -499,7 +507,7 @@ export async function createChatCompletion(
           routing.fallbackUsed = true;
           routing.fallbackProviderId = fallback.providerId;
           routing.fallbackModel = response.model ?? fallback.model;
-          routing.fallbackApiStyle = host.llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
+          routing.fallbackApiStyle = llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
           routing.fallbackReason = `primary failed (${lastError?.message ?? "unknown error"})`;
           routing.effectiveProviderId = fallback.providerId;
           routing.effectiveModel = routing.fallbackModel;
@@ -842,11 +850,12 @@ export async function* createChatCompletionStream(
   const bufferedChunks: Array<Record<string, unknown>> = [];
   const telemetryChunks: Array<Record<string, unknown>> = [];
   const canonicalUsageEventIds = new Set<string>();
+  const primaryTarget = { providerId: primaryProviderId, model: primaryModel };
   const retryAttempts = [
     withContext,
     normalizeToolProtocolRetryRequest(withContext, TOOL_PROTOCOL_RETRY_NORMALIZED),
     normalizeToolProtocolRetryRequest(withContext, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING),
-  ];
+  ].map((attempt) => sizeChatAttemptForAnthropicThinking(host, attempt, primaryTarget));
   let streamed = false;
   let streamFailedAfterEmit = false;
   let lastError: Error | undefined;
@@ -879,16 +888,12 @@ export async function* createChatCompletionStream(
         const providerStream = streamAdmittedChatCompletion(
           host.llmService,
           attemptRequest,
-          sizeChatOutputCapForTarget(
-            host,
-            {
-              ...attemptRequest,
-              stream: true,
-              timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs,
-              signal: attemptSignal,
-            },
-            lastAttemptTarget,
-          ),
+          {
+            ...attemptRequest,
+            stream: true,
+            timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs,
+            signal: attemptSignal,
+          },
           usageAttribution.next({
             callKind: index === 0 ? undefined : "chat_repair",
             repairIndex: index,
@@ -1131,16 +1136,12 @@ export async function* createChatCompletionStream(
           const fallbackProviderStream = streamAdmittedChatCompletion(
             host.llmService,
             dispatchRequest,
-            sizeChatOutputCapForTarget(
-              host,
-              {
-                ...dispatchRequest,
-                stream: true,
-                timeoutMs: attemptTimeoutMs ?? withContext.timeoutMs,
-                signal: fallbackSignal,
-              },
-              lastAttemptTarget,
-            ),
+            {
+              ...dispatchRequest,
+              stream: true,
+              timeoutMs: attemptTimeoutMs ?? withContext.timeoutMs,
+              signal: fallbackSignal,
+            },
             usageAttribution.next({
               callKind: "chat_fallback",
               fallbackIndex: fallbackOrdinal + 1,

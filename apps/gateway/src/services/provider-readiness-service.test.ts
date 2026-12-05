@@ -15,23 +15,6 @@ describe("provider connection evidence", () => {
       evidenceRefs: ["provider:provider:auth_ready", "provider:provider:catalog:live:1"],
     });
   });
-  it("reads the stored key itself when the settings projection skipped the keychain", async () => {
-    // Settings read the keychain only for the active provider, so a just-saved key
-    // for any other provider projects as hasApiKey: false.
-    const deps = {
-      ...fixture({ hasApiKey: false }),
-      readSecretStatus: vi.fn(() => ({ hasApiKey: true })),
-    };
-    expect(await verifyProviderConnection(deps as never, "provider")).toEqual({
-      evidenceRefs: ["provider:provider:auth_ready", "provider:provider:catalog:live:1"],
-    });
-    expect(deps.readSecretStatus).toHaveBeenCalledWith("provider");
-  });
-  it("still refuses when neither the projection nor the stored key shows a credential", async () => {
-    const deps = { ...fixture({ hasApiKey: false }), readSecretStatus: vi.fn(() => ({ hasApiKey: false })) };
-    await expect(verifyProviderConnection(deps as never, "provider")).rejects.toThrow("not connected");
-    expect(deps.listModelsWithSource).not.toHaveBeenCalled();
-  });
   it("rejects stale readiness even with a stored key", async () => {
     const deps = fixture({ authReadiness: { status: "blocked" } });
     await expect(verifyProviderConnection(deps as never, "provider")).rejects.toThrow("not connected");

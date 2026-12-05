@@ -28,6 +28,12 @@ describe("Chat output cap on Anthropic thinking models", () => {
     );
     expect(sizeChatOutputCapForAnthropicThinking({ effort: "low", model: "claude-sonnet-4-6" })).toBeUndefined();
   });
+  it("keeps a cap that already holds the thinking budget, so a sized total is not counted twice", () => {
+    // Model-council synthesis: high thinking (8,192) plus its 1,600-token answer.
+    expect(
+      sizeChatOutputCapForAnthropicThinking({ maxTokens: 9_792, effort: "high", model: "claude-sonnet-4-6" }),
+    ).toBe(9_792);
+  });
   it("never exceeds the model's output limit", () => {
     expect(
       sizeChatOutputCapForAnthropicThinking({
