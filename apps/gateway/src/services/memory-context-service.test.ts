@@ -16,8 +16,10 @@ import {
   setEmbeddingRemoteWorkspaceGuard,
   setEmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
+import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { MemoryContextService } from "./memory-context-service.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
+import { BISCUIT_RECALL_PAIR, createRecallQualityFixtureEmbedder } from "./memory-recall-quality.fixture.js";
 import { MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON } from "./memory-distiller-route.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 
@@ -2473,7 +2475,140 @@ describe("MemoryContextService", () => {
       fallbackMode: "disabled",
     });
   });
+
+  describe("F1 acceptance", () => {
+    afterEach(() => {
+      setEmbeddingRuntimeSource(undefined);
+    });
+
+    it("paraphrase recall works in Chat with the local model", async () => {
+      // The fixture embedder stands in for the managed llama.cpp embedding server on 127.0.0.1:18081.
+      embeddingMock.provider = "llamacpp";
+      for (const name of EMBEDDING_ENV_VARS) vi.stubEnv(name, undefined);
+      const embedder = createRecallQualityFixtureEmbedder();
+      const requests: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          const content = String((JSON.parse(String(init?.body)) as { content: unknown }).content);
+          requests.push(content);
+          return new Response(JSON.stringify({ embedding: embedder.embed(content) }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }),
+      );
+      setEmbeddingRuntimeSource({
+        provider: "llamacpp",
+        url: "http://127.0.0.1:18081/embedding",
+        modelId: "nomic-embed-text-v1.5-q8_0",
+        dimensions: embedder.dimensions,
+        queryPrefix: "search_query: ",
+        documentPrefix: "search_document: ",
+      });
+      const stored = (text: string, itemId: string): MemoryItemRecord =>
+        ({
+          itemId,
+          namespace: "workspace/default",
+          title: itemId,
+          content: text,
+          metadata: { embedding: embedder.embed(text) },
+          pinned: false,
+          status: "active",
+          lifecycleState: "active",
+          createdAt: "2026-05-30T18:00:00.000Z",
+          updatedAt: "2026-05-30T18:00:00.000Z",
+        }) as MemoryItemRecord;
+      const storage = createStorage({
+        memoryItems: [
+          stored(BISCUIT_RECALL_PAIR.memory, "biscuit"),
+          ...BISCUIT_RECALL_PAIR.distractors.map((text, index) => stored(text, `distractor-${index + 1}`)),
+        ],
+      });
+      const service = new MemoryContextService(
+        storage as never,
+        createLlmService() as never,
+        createConfig(await createWorkspaceRoot()) as never,
+        vi.fn(),
+      );
+
+      const pack = await service.compose({
+        scope: "chat",
+        workspaceId: "default",
+        sessionId: "session-1",
+        prompt: BISCUIT_RECALL_PAIR.query,
+        forceRefresh: true,
+      });
+
+      expect(requests).toContain(`search_query: ${BISCUIT_RECALL_PAIR.query}`);
+      const memoryCitations = pack.citations.filter((citation) => citation.sourceType === "memory_item");
+      const biscuit = memoryCitations.find((citation) => citation.sourceRef === "biscuit");
+      // The memory shares no words with the question, so it is found by meaning alone. The code
+      // labels a vector-only match `semantic_vector`; `hybrid_rank` needs a word match as well.
+      expect(biscuit?.provenance?.retrievalStrategy).toBe("semantic_vector");
+      expect(biscuit?.provenance?.matchSignals?.embeddingStatus).toBe("used");
+      expect(biscuit?.provenance?.matchSignals?.semanticVectorScore).toBeGreaterThan(0.9);
+      // The word-overlap distractors never outrank it.
+      expect(memoryCitations[0]?.sourceRef).toBe("biscuit");
+    });
+
+    it("no model says Word match only in Chat and Settings", async () => {
+      embeddingMock.provider = "pseudo";
+      for (const name of EMBEDDING_ENV_VARS) vi.stubEnv(name, undefined);
+      const storage = createStorage();
+      const config = createConfig(await createWorkspaceRoot());
+      const service = new MemoryContextService(storage as never, createLlmService() as never, config as never, vi.fn());
+
+      // Settings › Memory reads the same embeddings status that retrievalStatus carries.
+      const status = await service.retrievalStatus(new Date("2026-05-15T00:10:00.000Z"));
+      expect(status.embeddings?.matchMode).toBe("word_match_only");
+
+      // Chat's "Learning and recall details" reads readiness.indexedRecall.
+      const readiness = createAssistantReadinessForGateway({
+        storage: {
+          ...storage,
+          chatSessionMeta: {
+            get: async (sessionId: string) => ({
+              sessionId,
+              workspaceId: "default",
+              lifecycleStatus: "active",
+              origin: "operator",
+            }),
+          },
+          chatSessionPrefs: { get: async () => undefined },
+        },
+        config,
+        readFeatureFlags: async () => ({ memoryLifecycleAdminV1Enabled: true, memoryCorpusRecallV1Enabled: true }),
+        readSettingsRevision: () => 1,
+        chatAssistant: {
+          setupPlans: undefined,
+          readLearningReadiness: async () => ({
+            source: { state: "ready" },
+            provider: { state: "ready" },
+            budget: { state: "ready" },
+            memory: { state: "ready" },
+            skill: { state: "disabled" },
+            maintenance: { state: "disabled" },
+            canExtractMemory: true,
+            canDraftSkill: false,
+            canEvaluateMaintenance: false,
+          }),
+        },
+      } as never);
+      const result = await readiness.getAssistantReadiness("session-1", "default");
+      expect(result.indexedRecall.matchMode).toBe("word_match_only");
+    });
+  });
 });
+
+const EMBEDDING_ENV_VARS = [
+  "GOATCITADEL_EMBEDDINGS_PROVIDER",
+  "GOATCITADEL_EMBEDDINGS_URL",
+  "GOATCITADEL_EMBEDDINGS_MODEL",
+  "GOATCITADEL_EMBEDDINGS_DIMENSIONS",
+  "GOATCITADEL_EMBEDDINGS_API_KEY",
+  "GOATCITADEL_EMBEDDINGS_TIMEOUT_MS",
+] as const;
 
 function holdEmbeddingCalls(count: number) {
   const original = vi.mocked(generateEmbedding).getMockImplementation()!;
