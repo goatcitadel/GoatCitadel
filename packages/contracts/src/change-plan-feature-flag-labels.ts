@@ -108,4 +108,8 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
     label: "Interactive HTML widgets",
     description: "Enable scripted Canvas widgets in Chat.",
   },
+  desktopErrandsV1Enabled: {
+    label: "Desktop errands",
+    description: "Allow errands in a Windows app you select on the PC.",
+  },
 };

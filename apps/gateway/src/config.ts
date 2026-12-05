@@ -183,6 +183,7 @@ export interface FeatureFlagsConfig {
   documentEditingV1Enabled?: boolean;
   canvasWidgetsV1Enabled?: boolean;
   canvasHtmlWidgetsV1Enabled?: boolean;
+  desktopErrandsV1Enabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
   channelVoiceReplyV1Enabled?: boolean;
   /**

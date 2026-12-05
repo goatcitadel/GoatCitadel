@@ -54,6 +54,7 @@ export const CODE_MODE_REQUEST_TOOL_NAME = "code_mode.request";
  * Risky steps inside the errand ask through Gateway approvals; the call itself does not.
  */
 export const BROWSER_ERRAND_TOOL_NAME = "browser.errand";
+export const DESKTOP_ERRAND_TOOL_NAME = "desktop.errand";
 
 /** tests.run, lint.run and build.run only ever run a package script; they accept no command. */
 const RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA = {
@@ -2949,6 +2950,23 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
         capabilities: { type: "object", properties: { prompt: { type: "boolean" } }, additionalProperties: false },
       },
       required: ["kind", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: DESKTOP_ERRAND_TOOL_NAME,
+    category: "session",
+    riskLevel: "caution",
+    requiresApproval: false,
+    readOnly: false,
+    codeModeAllowed: false,
+    description: "Work in a Windows app selected on the PC. The operator authorizes control and reviews risky actions.",
+    recommendedContexts: ["chat"],
+    pack: "core",
+    argSchema: {
+      type: "object",
+      properties: { goal: { type: "string", minLength: 1, maxLength: 4000 } },
+      required: ["goal"],
       additionalProperties: false,
     },
   },

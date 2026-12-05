@@ -6,14 +6,14 @@ using System.Security.Cryptography;
 namespace GoatCitadel.MissionControl.Windows.Services;
 
 internal sealed record DesktopErrandFrame(Guid Id, int Width, int Height, int Dpi, byte[] Png);
-internal sealed record DesktopErrandInspection(Guid Id, DesktopErrandTarget Target);
+internal sealed record DesktopErrandInspection(Guid Id, Guid Binding, DesktopErrandTarget Target);
 
 /// <summary>One locally admitted app and monitor. All methods run on the desktop host's UI context.</summary>
 internal sealed class DesktopErrandDriver : IDisposable
 {
     private sealed record Observation(Guid Id, long Epoch, DesktopErrandWindows.Scene Scene, DesktopErrandTarget Focus,
         bool[] VisiblePixels);
-    private sealed record Prepared(Guid Id, Observation Observation, DesktopErrandAction Action,
+    private sealed record Prepared(Guid Id, Guid Binding, Observation Observation, DesktopErrandAction Action,
         DesktopErrandTarget Target, (int X, int Y)? Point);
 
     private readonly nint _root, _monitor;
@@ -111,6 +111,7 @@ internal sealed class DesktopErrandDriver : IDisposable
 
     internal async Task<DesktopErrandInspection> InspectAsync(Guid frame, DesktopErrandAction action, CancellationToken token)
     {
+        var previous = _prepared;
         _prepared = null;
         var observation = RequireFrame(frame);
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(token, _lease.Token);
@@ -127,8 +128,10 @@ internal sealed class DesktopErrandDriver : IDisposable
         var target = await Task.Run(() => ReadTarget(observation, point), pending.Token).WaitAsync(pending.Token);
         RequireFrame(frame);
         if (!DesktopErrandBoundary.MaySend(target, target)) throw DesktopErrandWindows.Unavailable();
-        _prepared = new(Guid.NewGuid(), observation, action, target, point);
-        return new(_prepared.Id, target);
+        var binding = previous is not null && previous.Observation == observation &&
+            previous.Action == action && previous.Target == target ? previous.Binding : Guid.NewGuid();
+        _prepared = new(Guid.NewGuid(), binding, observation, action, target, point);
+        return new(_prepared.Id, binding, target);
     }
 
     internal async Task SendAsync(Guid frame, Guid position, DesktopErrandAction action, CancellationToken token)
@@ -177,6 +180,8 @@ internal sealed class DesktopErrandDriver : IDisposable
         _overlay.Hide();
         _cursorMark.Hide();
     }
+
+    internal void HandOver() => OnInput(DesktopErrandInputEffect.Takeover);
 
     private void OnInput(DesktopErrandInputEffect effect)
     {

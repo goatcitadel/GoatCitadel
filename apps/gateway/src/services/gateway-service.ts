@@ -466,6 +466,8 @@ import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
 import * as chatAttachmentService from "./chat-attachment-service.js";
 import { createGatewayErrandPressGuard } from "./browser-errands/errand-approval-press-guard.js";
 import { createGatewayBrowserErrandService } from "./browser-errands/browser-errand-composition.js";
+import { createGatewayDesktopErrandService } from "./desktop-errands/desktop-errand-composition.js";
+import type { DesktopErrandHostPort, DesktopErrandService } from "./desktop-errands/desktop-errand-service.js";
 import type { BrowserErrandService } from "./browser-errands/browser-errand-service.js";
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
@@ -1176,6 +1178,7 @@ export class GatewayService {
   public readonly mcpElicitationService = new McpElicitationService();
   public readonly browserSessionRuntimeService: BrowserSessionRuntimeService;
   public readonly browserErrandService: BrowserErrandService;
+  public readonly desktopErrandService: DesktopErrandService;
   public readonly reviewReadinessService: ReviewReadinessService;
   public readonly chatSessionStatusService: ChatSessionStatusService;
   public readonly chatTimerService: ChatTimerService;
@@ -1247,6 +1250,7 @@ export class GatewayService {
        */
       mcpRequesterResolvers?: McpRequesterResolverRegistryInput;
       mcpRequesterAdmission?: McpRequesterAdmissionConfiguration;
+      desktopErrandHost?: DesktopErrandHostPort;
     } = {},
   ) {
     this.mcpRequesterAdmissionConfiguration = options.mcpRequesterAdmission;
@@ -1514,6 +1518,7 @@ export class GatewayService {
       // audit fire first in `engine.invoke`.
       subagentFanout: (request) => this.subagentFanout.execute(request),
       runBrowserErrand: (request) => this.browserErrandService.run(request),
+      runDesktopErrand: (request) => this.desktopErrandService.run(request),
       getChatSessionStatus: (sessionId) => this.chatSessionStatusService.getModelProjection(sessionId),
       previewChatReminder: async (request) => {
         if (!(await this.isFeatureEnabled("chatTimersV1Enabled"))) throw new Error("Chat timers are turned off.");
@@ -2517,15 +2522,22 @@ export class GatewayService {
       enqueueApprovalRemoteTokenDelivery: async (approval, connector, tokenRecord, delivery) =>
         await this.enqueueApprovalRemoteTokenDelivery(approval, connector, tokenRecord, delivery),
     });
-    this.browserErrandService = createGatewayBrowserErrandService({
+    const errandInputs = {
       config: this.config,
       storage: this.storage,
       approvals: this.approvalRuntime,
-      isEnabled: () => this.isFeatureEnabled("browserErrandsEnabled"),
-      chatCompletions: (request, attribution) => this.llmService.chatCompletions(request, attribution),
-      uploadAttachment: (input) => chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input),
-      subscribeRealtime: (listener) => this.realtimeEventService.subscribeRealtime(listener),
+      chatCompletions: (...args: Parameters<typeof this.llmService.chatCompletions>) =>
+        this.llmService.chatCompletions(...args),
+      uploadAttachment: (input: Parameters<typeof chatAttachmentService.uploadChatAttachment>[1]) =>
+        chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input),
+      subscribeRealtime: (listener: Parameters<typeof this.realtimeEventService.subscribeRealtime>[0]) =>
+        this.realtimeEventService.subscribeRealtime(listener),
       readDiscordPairings: () => this.readDiscordPairings(),
+    };
+    this.desktopErrandService = createGatewayDesktopErrandService(errandInputs, options.desktopErrandHost);
+    this.browserErrandService = createGatewayBrowserErrandService({
+      ...errandInputs,
+      isEnabled: () => this.isFeatureEnabled("browserErrandsEnabled"),
       sendChannelMessage: (input) => this.commsSend(input, OWN_DELIVERY),
       clearChannelMessageButtons: (input) => this.buildIntegrationChannelService().clearMessageButtons(input),
     });
@@ -9407,6 +9419,7 @@ export class GatewayService {
         (tool) => tool.toolName !== "canvas.show" || this.config.assistant.features.canvasWidgetsV1Enabled !== false,
       )
       .filter((tool) => isChatAutoApprovalEnabled(this.storage) || !isManagedProjectFileTool(tool.toolName))
+      .filter((tool) => tool.toolName !== "desktop.errand" || this.desktopErrandService.availability() === "available")
       .map((tool) => ({
         ...tool,
         // The policy registry is the Gateway-owned built-in registry. Recompute
@@ -11980,6 +11993,7 @@ export class GatewayService {
     this.stopIntervalSchedulers();
     this.orchestrationWorktreeService.close();
     await this.browserErrandService?.dispose();
+    this.desktopErrandService?.dispose();
     if (this.backgroundTasks.size > 0) {
       const tasks = [...this.backgroundTasks];
       this.backgroundTasks.clear();

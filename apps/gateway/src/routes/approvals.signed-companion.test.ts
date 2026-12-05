@@ -519,6 +519,22 @@ describe("the errand view on GET /api/v1/approvals/:approvalId", () => {
     expect(operator.json().errandPhoneView).toBeUndefined();
   });
 
+  it("uses the existing evidence permission for desktop approval screenshots", async () => {
+    const authorized = await readAs("desktop.errand.action", COMPANION_HEADERS, undefined, { screenshot: true });
+    expect(authorized.statusCode).toBe(200);
+    expect(authorized.rawPayload).toEqual(png);
+    expect(authorized.headers["cache-control"]).toBe("private, no-store");
+
+    const denied = await readAs(
+      "desktop.errand.action",
+      { "x-auth-source": "companion", "x-auth-purpose": "session_control_client" },
+      undefined,
+      { screenshot: true },
+    );
+    expect(denied.statusCode).toBe(403);
+    expect(denied.readChatAttachmentContent).not.toHaveBeenCalled();
+  });
+
   it("preserves the approval read's encoded workspace scope in the screenshot URL", async () => {
     const response = await readAs("browser.errand.action", COMPANION_HEADERS, undefined, {
       query: "?workspaceId=work+%26+space%2Fone",

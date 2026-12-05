@@ -23,7 +23,7 @@ internal sealed class DesktopErrandHost : IDisposable
         Guid FrameId = default, Guid InspectionId = default, DesktopErrandAction? Action = null);
     private sealed record Reply(string Status, Guid FrameId = default, int Width = 0, int Height = 0, int Dpi = 0,
         int PngBytes = 0, Guid InspectionId = default, string? Role = null, string? Name = null, int ProcessId = 0,
-        bool? IsPassword = null, bool? Elevated = null);
+        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default);
 
     internal static string PipeName(Guid session, int windowsSession) =>
         $"GoatCitadel.DesktopErrand.1.{windowsSession}.{session:N}";
@@ -126,7 +126,8 @@ internal sealed class DesktopErrandHost : IDisposable
 
     private static async Task HandleAsync(Stream pipe, DesktopErrandDriver driver, Request request, CancellationToken token)
     {
-        if (request.Operation == "status" || driver.Status != "active")
+        if (request.Operation == "handover") driver.HandOver();
+        if (request.Operation is "status" or "handover" || driver.Status != "active")
         {
             await WriteReplyAsync(pipe, new(driver.Status), token);
             return;
@@ -146,7 +147,8 @@ internal sealed class DesktopErrandHost : IDisposable
                 case "inspect" when request.Action is { } action:
                     var result = await driver.InspectAsync(request.FrameId, action, operation.Token);
                     reply = new("inspected", InspectionId: result.Id, Role: result.Target.Role, Name: result.Target.Name,
-                        ProcessId: result.Target.ProcessId, IsPassword: result.Target.IsPassword, Elevated: result.Target.Elevated);
+                        ProcessId: result.Target.ProcessId, IsPassword: result.Target.IsPassword, Elevated: result.Target.Elevated,
+                        Binding: result.Binding);
                     break;
                 case "input" when request.Action is { } action:
                     await driver.SendAsync(request.FrameId, request.InspectionId, action, operation.Token);
