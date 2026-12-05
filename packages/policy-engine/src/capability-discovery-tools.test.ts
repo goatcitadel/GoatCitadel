@@ -25,7 +25,7 @@ const request = (toolName: string, args: Record<string, unknown>): ToolInvokeReq
 
 describe("governed discovery/read tools", () => {
   it("registers trusted built-in read-only descriptors with no effect potential", () => {
-    for (const name of ["capabilities.search", "capabilities.explain", "skills.read"]) {
+    for (const name of ["capabilities.search", "capabilities.describe", "capabilities.explain", "skills.read"]) {
       const definition = createDefaultToolRegistry().get(name)!;
       expect(definition).toMatchObject({
         readOnly: true,
@@ -51,7 +51,8 @@ describe("governed discovery/read tools", () => {
     const searchCapabilities = vi.fn(async () => ({ discoveryOnly: true, capabilities: [] }));
     for (const args of [
       { query: "calendar", workspaceId: "other" },
-      { query: "calendar", limit: 6 },
+      { query: "calendar", limit: 21 },
+      { query: "calendar", additionalQueries: ["a", "b", "c", "d", "e"] },
       { query: "x".repeat(513) },
     ]) {
       await expect(
@@ -59,6 +60,22 @@ describe("governed discovery/read tools", () => {
       ).rejects.toThrow(/bounded/);
     }
     expect(searchCapabilities).not.toHaveBeenCalled();
+  });
+
+  it("validates describe reads and fails closed without the Gateway hook", async () => {
+    const req = request("capabilities.describe", { toolId: "browser.search" });
+    await expect(executeTool(req, config, {} as AsyncStorage)).rejects.toThrow(/unavailable/);
+    const describeCapability = vi.fn(async () => ({ discoveryOnly: true, toolId: "browser.search" }));
+    expect(await executeTool(req, config, {} as AsyncStorage, { describeCapability })).toMatchObject({
+      discoveryOnly: true,
+    });
+    expect(describeCapability).toHaveBeenCalledWith(req);
+    for (const args of [{ toolId: "browser.search", workspaceId: "other" }, { toolId: "" }, {}]) {
+      await expect(executeTool({ ...req, args }, config, {} as AsyncStorage, { describeCapability })).rejects.toThrow(
+        /bounded/,
+      );
+    }
+    expect(describeCapability).toHaveBeenCalledTimes(1);
   });
 
   it("forwards the server-bound invoke request to read-only owner hooks", async () => {

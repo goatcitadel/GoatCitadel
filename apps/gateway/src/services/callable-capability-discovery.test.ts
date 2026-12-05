@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { CapabilityCatalogEntry } from "@goatcitadel/contracts";
-import { discoveredToolNamesFromResult, searchCallableCapabilities } from "./callable-capability-discovery.js";
+import {
+  discoveredToolNamesFromResult,
+  rankCallableCapabilities,
+  searchCallableCapabilities,
+} from "./callable-capability-discovery.js";
 
 const entry = (id: string, overrides: Partial<CapabilityCatalogEntry> = {}): CapabilityCatalogEntry => ({
   capabilityId: id,
@@ -13,10 +17,13 @@ const entry = (id: string, overrides: Partial<CapabilityCatalogEntry> = {}): Cap
   ...overrides,
 });
 
+const ids = (result: Record<string, unknown>): string[] =>
+  (result.capabilities as Array<{ capabilityId: string }>).map((item) => item.capabilityId);
+
 describe("callable capability discovery", () => {
   it("returns bounded metadata only and never promotes inactive or proposal records", () => {
     const result = searchCallableCapabilities({
-      query: "calendar",
+      queries: ["calendar"],
       callableCatalog: [
         entry("inactive", { callable: false }),
         entry("proposal", { kind: "proposal" }),
@@ -25,6 +32,7 @@ describe("callable capability discovery", () => {
         ),
       ],
     });
+    expect(ids(result)).toHaveLength(8);
     expect(discoveredToolNamesFromResult(result)).toEqual([
       "calendar.0",
       "calendar.1",
@@ -38,12 +46,78 @@ describe("callable capability discovery", () => {
 
   it("abstains for no match, validates bounds, and treats discovery text as nominations only", () => {
     expect(
-      searchCallableCapabilities({ query: "unmatched", callableCatalog: [entry("time.now")] }).capabilities,
+      searchCallableCapabilities({ queries: ["unmatched"], callableCatalog: [entry("time.now")] }).capabilities,
     ).toEqual([]);
-    expect(() => searchCallableCapabilities({ query: "x", limit: 6, callableCatalog: [] })).toThrow(/bounded/);
+    for (const input of [
+      { queries: ["x"], limit: 21 },
+      { queries: ["x"], limit: 0 },
+      { queries: [] },
+      { queries: ["a", "b", "c", "d", "e", "f"] },
+      { queries: [" "] },
+      { queries: ["x".repeat(513)] },
+    ]) {
+      expect(() => searchCallableCapabilities({ ...input, callableCatalog: [] }), JSON.stringify(input)).toThrow(
+        /bounded/,
+      );
+    }
     expect(discoveredToolNamesFromResult({ capabilities: [{ kind: "tool", toolName: "shell.exec" }] })).toEqual([]);
     expect(
       discoveredToolNamesFromResult({ discoveryOnly: true, capabilities: [{ kind: "skill", toolName: "shell.exec" }] }),
     ).toEqual([]);
+  });
+
+  it("bm25 ranks parameter-text matches", () => {
+    const callableCatalog = [
+      entry("time.now", { summary: "Read the current time" }),
+      entry("weather.get", { summary: "Read the forecast" }),
+      entry("timezone.convert", { summary: "Convert between zones" }),
+    ];
+    const toolCatalog = [
+      {
+        toolName: "time.now",
+        argSchema: { type: "object", properties: { zone: { type: "string", description: "IANA timezone name" } } },
+      },
+      { toolName: "weather.get", argSchema: { type: "object", properties: { city: { type: "string" } } } },
+      { toolName: "timezone.convert", argSchema: { type: "object", properties: {} } },
+    ];
+    const ranked = rankCallableCapabilities({ queries: ["timezone"], callableCatalog, toolCatalog });
+    // The name match ranks first; the tool whose only mention is a parameter description is still found.
+    expect(ranked.map((item) => item.capabilityId)).toEqual(["timezone.convert", "time.now"]);
+    // A parameter name counts too, and camelCase or dotted names split into words.
+    expect(
+      rankCallableCapabilities({
+        queries: ["city"],
+        callableCatalog,
+        toolCatalog,
+      }).map((item) => item.capabilityId),
+    ).toEqual(["weather.get"]);
+    expect(
+      rankCallableCapabilities({
+        queries: ["convert"],
+        callableCatalog: [entry("files.convertImage", { summary: "Change formats" })],
+      }).map((item) => item.capabilityId),
+    ).toEqual(["files.convertImage"]);
+  });
+
+  it("batch queries merge without duplicates", () => {
+    const callableCatalog = [
+      entry("gmail.send", { summary: "Send an email" }),
+      entry("calendar.list", { summary: "List calendar events" }),
+      entry("time.now", { summary: "Read the current time" }),
+    ];
+    const result = searchCallableCapabilities({
+      queries: ["send email", "calendar events", "email"],
+      callableCatalog,
+    });
+    expect(ids(result).sort()).toEqual(["calendar.list", "gmail.send"]);
+    expect(new Set(ids(result)).size).toBe(ids(result).length);
+  });
+
+  it("limit defaults to 8 and caps at 20", () => {
+    const callableCatalog = Array.from({ length: 30 }, (_, index) =>
+      entry(`calendar.${String(index).padStart(2, "0")}`),
+    );
+    expect(ids(searchCallableCapabilities({ queries: ["calendar"], callableCatalog }))).toHaveLength(8);
+    expect(ids(searchCallableCapabilities({ queries: ["calendar"], limit: 20, callableCatalog }))).toHaveLength(20);
   });
 });

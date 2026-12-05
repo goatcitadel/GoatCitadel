@@ -3293,6 +3293,14 @@
       "evidence": "The fake desktop in errand-loop.test.ts checks bounds, one action per step, approval before input, denial, stale binding, refusal and handover. The collector measures five dependency accesses and zero host callbacks.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/chat-turn-tool-view.ts",
+      "planStep": "C0",
+      "reason": "Parity F2 tool search and describe need each Chat turn's view of the registered tools: schemas, a fresh deny-wins policy probe and the frozen capability profile. This owner holds those reads so the discovery service and the capability knowledge wiring stay within their baseline limits.",
+      "evidence": "chat-capability-discovery-service.test.ts covers denied, inactive, probe-failure and frozen-profile filtering and describe answering a denied tool like an unknown one. The collector measures five dependency accesses and three host callbacks; the discovery service drops to 5/5 and the knowledge wiring to 9.",
+      "maxHostCallbacks": 3,
+      "maxDependencyMemberAccesses": 5
     }
   ]
 }

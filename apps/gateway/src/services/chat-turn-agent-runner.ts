@@ -1,6 +1,10 @@
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
-import { projectManagedFileToolArgs, projectManagedFileToolResult } from "@goatcitadel/contracts";
+import {
+  CAPABILITY_DISCOVERY_LIMITS,
+  projectManagedFileToolArgs,
+  projectManagedFileToolResult,
+} from "@goatcitadel/contracts";
 import {
   filterFeatureContextToolSchema,
   bindFeatureContextRequest,
@@ -50,6 +54,15 @@ import {
 } from "./chat-turn-control.js";
 import { isExplicitLocalMcpTask } from "./chat-local-mcp-intent.js";
 import { discoveredToolNamesFromResult } from "./callable-capability-discovery.js";
+
+/** Tool runs whose results nominate tools for the next model call (through a fresh policy pass). */
+const CAPABILITY_DISCOVERY_TOOL_NAMES: ReadonlySet<string> = new Set(["capabilities.search", "capabilities.describe"]);
+/** Discovery tools a bounded turn always offers, and a turn without bounded exposure never does. */
+const CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "capabilities.search",
+  "capabilities.describe",
+  "skills.read",
+]);
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import {
   claimDelegatedResultCorrection,
@@ -1408,18 +1421,24 @@ export class ChatTurnAgentRunner {
   private async refreshDiscoveredToolSchema(
     input: ChatTurnAgentRunnerInput,
     schema: ResolvedChatTurnToolSchema,
-    run: ChatToolRunRecord | undefined,
+    runs: readonly ChatToolRunRecord[],
   ): Promise<void> {
-    if (
-      !schema.selectionDiagnostics ||
-      input.capabilityProfile ||
-      run?.status !== "executed" ||
-      run.toolName !== "capabilities.search" ||
-      run.sessionId !== input.sessionId ||
-      run.turnId !== input.turnId
-    )
-      return;
-    const names = discoveredToolNamesFromResult(run.result);
+    if (!schema.selectionDiagnostics || input.capabilityProfile) return;
+    // Every search and describe in this turn nominates; the union keeps first-seen order and its own cap.
+    const names = [
+      ...new Set(
+        runs
+          .filter(
+            (run) =>
+              run.status === "executed" &&
+              CAPABILITY_DISCOVERY_TOOL_NAMES.has(run.toolName) &&
+              run.sessionId === input.sessionId &&
+              run.turnId === input.turnId,
+          )
+          .flatMap((run) => discoveredToolNamesFromResult(run.result)),
+      ),
+    ].slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn);
+    if (names.length === 0) return;
     // Returned names are nominations only. A fresh registered-catalog and
     // deny-wins policy pass builds the next allow-map, including on resume.
     const rebuilt = await this.resolveCapabilityToolSchema(input, [], [], names);
@@ -2639,13 +2658,7 @@ export class ChatTurnAgentRunner {
       .flatMap(projectApprovedChatToolBatchResults);
     const persistedUnsettledToolRuns = allPersistedToolRuns.filter((run) => !isSettledToolRunContinuationEvidence(run));
     const toolRuns: ChatToolRunRecord[] = [...persistedSettledToolRuns];
-    await this.refreshDiscoveredToolSchema(
-      input,
-      toolSchema,
-      [...persistedSettledToolRuns]
-        .reverse()
-        .find((run) => run.toolName === "capabilities.search" && run.status === "executed"),
-    );
+    await this.refreshDiscoveredToolSchema(input, toolSchema, persistedSettledToolRuns);
     const sustainedCoding = executionProfile === "sustained_local_coding";
     const uncertainCodingMutations = sustainedCoding
       ? allPersistedToolRuns.filter(
@@ -5611,6 +5624,9 @@ export class ChatTurnAgentRunner {
           });
           const isChatDiscovery = (toolName: string): boolean =>
             input.mode === "chat" && !promptLabHarnessTurn && toolName === "capabilities.search";
+          // Describe follows a search, so the search guard above never blocks it; it has its own per-turn cap.
+          const isChatDescribe = (toolName: string): boolean =>
+            input.mode === "chat" && !promptLabHarnessTurn && toolName === "capabilities.describe";
           // Approval-capable batches stay serial: without an access evaluator
           // we cannot prove the batch is approval-free, and a runtime profile
           // (approve_all, outside-roots grants) can approval-gate even
@@ -5648,8 +5664,8 @@ export class ChatTurnAgentRunner {
           if (
             parallelBatchDecision.parallel &&
             !circuitBreakerReason &&
-            // Discovery can update the callable schemas for the next step.
-            toolCalls.every((call) => !isChatDiscovery(call.toolName)) &&
+            // Discovery and describe can update the callable schemas for the next step, and describe has a per-turn cap.
+            toolCalls.every((call) => !isChatDiscovery(call.toolName) && !isChatDescribe(call.toolName)) &&
             // Any loop-guard hit falls back to the serial path so trip
             // handling stays in exactly one place (the loop below).
             toolCalls.every((call) => !detectToolLoopRisk(loopGuardState, call.toolName, call.args)) &&
@@ -5853,6 +5869,22 @@ export class ChatTurnAgentRunner {
                 continue;
               }
             }
+            if (
+              isChatDescribe(toolCall.toolName) &&
+              toolRuns.filter((run) => isChatDescribe(run.toolName)).length >=
+                CAPABILITY_DISCOVERY_LIMITS.describesPerTurn
+            ) {
+              answeredToolCallIds.add(toolCall.id);
+              conversationMessages.push({
+                role: "tool",
+                tool_call_id: toolCall.id,
+                content: serializeToolResultForModel({
+                  error:
+                    "Tool lookups have finished for this turn. Use the tools available to you or explain which step remains blocked.",
+                }),
+              } as ChatCompletionMessage);
+              continue;
+            }
             const toolRunBudgetCost = toolRunBudgetCostForToolCall(toolCall.toolName, toolCall.args);
             if (codingState && codingTotalToolRuns + toolRunBudgetCost > SUSTAINED_LOCAL_CODING_TOOL_RUN_LIMIT) {
               finalStatus = "partial";
@@ -6010,7 +6042,7 @@ export class ChatTurnAgentRunner {
                   : {}),
               }));
             toolRuns.push(executed.record);
-            await this.refreshDiscoveredToolSchema(input, toolSchema, executed.record);
+            await this.refreshDiscoveredToolSchema(input, toolSchema, toolRuns);
             if (codingState) {
               await persistCodingProgress(
                 executed.record.status === "approval_required"
@@ -7393,7 +7425,7 @@ export class ChatTurnAgentRunner {
       if (tool.toolName === CODE_MODE_REQUEST_TOOL_NAME && !codeModeRequestEligible) continue;
       if (tool.toolName === BROWSER_ERRAND_TOOL_NAME && !browserErrandEligible) continue;
       if (tool.toolName === "chat.reminder.preview" && !reminderPreviewEligible) continue;
-      if ((tool.toolName === "capabilities.search" || tool.toolName === "skills.read") && !boundedExposure) continue;
+      if (CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES.has(tool.toolName) && !boundedExposure) continue;
       if (tool.toolName === "user_input.request" && !optionalInputToolEligible) continue;
       if (quickWebProfile && !QUICK_WEB_ALLOWED_TOOL_NAMES.has(tool.toolName)) {
         continue;
@@ -7594,9 +7626,9 @@ export class ChatTurnAgentRunner {
     if (reminderPreviewEligible && /\b(?:remind|reminder|timer)\b/iu.test(input.content))
       essentialToolNames.push("chat.reminder.preview");
     if (boundedExposure) {
-      essentialToolNames.push("capabilities.search", "skills.read");
+      essentialToolNames.push(...CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES);
       const essentials = new Set(essentialToolNames);
-      const discovered = new Set(discoveredToolNames.slice(0, 5));
+      const discovered = new Set(discoveredToolNames.slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn));
       const aliases = new Map<string, string>();
       // Reserve remote aliases before builtin aliases, then allocate in stable
       // canonical order. Temporary aliases never become invocation authority.

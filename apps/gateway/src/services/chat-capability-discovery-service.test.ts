@@ -1,36 +1,67 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CapabilityCatalogEntry, ChatSessionRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
+import type {
+  CapabilityCatalogEntry,
+  ChatSessionRecord,
+  ChatTurnCapabilityProfileRecord,
+  ToolCatalogEntry,
+  ToolInvokeRequest,
+} from "@goatcitadel/contracts";
 import { ChatCapabilityDiscoveryService } from "./chat-capability-discovery-service.js";
+
+const tool = (toolName: string, summary: string): CapabilityCatalogEntry => ({
+  capabilityId: toolName,
+  title: toolName,
+  summary,
+  kind: "tool",
+  category: "built_in",
+  callable: true,
+  toolName,
+});
+const registered = (toolName: string, overrides: Partial<ToolCatalogEntry> = {}): ToolCatalogEntry =>
+  ({
+    toolName,
+    category: "knowledge",
+    riskLevel: "safe",
+    requiresApproval: false,
+    description: `${toolName} description`,
+    argSchema: { type: "object", properties: { when: { type: "string", description: "Calendar day" } } },
+    ...overrides,
+  }) as ToolCatalogEntry;
 
 function fixture() {
   const session = { sessionId: "session-1", workspaceId: "workspace-1" } as ChatSessionRecord;
-  const entry: CapabilityCatalogEntry = {
-    capabilityId: "calendar.read",
-    title: "Read calendar",
-    summary: "Calendar events",
-    kind: "tool",
-    category: "built_in",
-    callable: true,
-    toolName: "calendar.read",
-  };
+  const entry = tool("calendar.read", "Calendar events");
+  const denied = new Set<string>();
   const host = {
     requireEnabled: vi.fn(async () => undefined),
     requireSession: vi.fn(async () => session),
-    listCatalog: vi.fn(async () => [entry]),
+    listCatalog: vi.fn(async (): Promise<CapabilityCatalogEntry[]> => [entry]),
     listSkills: vi.fn(async () => []),
     listLifecycle: vi.fn(async () => []),
+    listToolCatalog: vi.fn((): ToolCatalogEntry[] => [
+      registered("calendar.read"),
+      registered("calendar.write", { riskLevel: "caution", requiresApproval: true }),
+      registered("shell.exec", { riskLevel: "danger" }),
+    ]),
+    inspectToolAccess: vi.fn(async ({ toolName }: { toolName: string }) => ({
+      allowed: !denied.has(toolName),
+      requiresApproval: toolName === "calendar.write",
+      reasonCodes: [],
+    })),
+    getTurnProfile: vi.fn(async (): Promise<ChatTurnCapabilityProfileRecord | undefined> => undefined),
   };
   const request = {
     sessionId: "session-1",
     workspaceId: "workspace-1",
     args: { query: "calendar", skillId: "inactive" },
   } as ToolInvokeRequest;
-  return { host, request, session, service: new ChatCapabilityDiscoveryService(host) };
+  return { host, request, session, denied, service: new ChatCapabilityDiscoveryService(host) };
 }
 
 describe("Chat read-only capability discovery owner", () => {
   it("reads only the canonical workspace callable catalog and observes revocation on the next read", async () => {
-    const { host, request, service } = fixture();
+    const { host, request: base, service } = fixture();
+    const request = { ...base, args: { query: "calendar" } };
     expect(await service.discover(request)).toMatchObject({
       discoveryOnly: true,
       capabilities: [{ toolName: "calendar.read" }],
@@ -49,7 +80,8 @@ describe("Chat read-only capability discovery owner", () => {
       if (failure === "missing_workspace") session.workspaceId = undefined;
       if (failure === "request_scope") request.workspaceId = "workspace-2";
       if (failure === "policy_scope") request.policyContext = { workspaceId: "workspace-2" };
-      await expect(service.discover(request)).rejects.toThrow();
+      await expect(service.discover({ ...request, args: { query: "calendar" } })).rejects.toThrow();
+      await expect(service.describe({ ...request, args: { toolId: "calendar.read" } })).rejects.toThrow();
       await expect(service.readSkill(request)).rejects.toThrow();
       expect(host.listCatalog).not.toHaveBeenCalled();
       expect(host.listSkills).not.toHaveBeenCalled();
@@ -62,5 +94,111 @@ describe("Chat read-only capability discovery owner", () => {
     await expect(service.readSkill(request)).rejects.toThrow(/not currently callable/);
     expect(host.listCatalog).toHaveBeenCalledWith("callable", "workspace-1");
     expect(host.listSkills).toHaveBeenCalledWith("workspace-1");
+  });
+
+  it("denied tools are absent from results", async () => {
+    const { host, request, denied, service } = fixture();
+    host.listCatalog.mockResolvedValue([
+      tool("calendar.read", "Calendar events"),
+      tool("calendar.write", "Create calendar events"),
+      tool("shell.exec", "Run calendar scripts"),
+    ]);
+    denied.add("shell.exec");
+    const result = await service.discover({ ...request, args: { query: "calendar" } });
+    const names = (result.capabilities as Array<{ toolName?: string }>).map((item) => item.toolName);
+    expect(names).toContain("calendar.write");
+    expect(names).not.toContain("shell.exec");
+    expect(JSON.stringify(result)).not.toContain("shell.exec");
+  });
+
+  it("inactive candidates are absent", async () => {
+    const { host, request, service } = fixture();
+    host.listCatalog.mockResolvedValue([
+      tool("calendar.read", "Calendar events"),
+      { ...tool("calendar.candidate", "Calendar candidate"), kind: "candidate_skill", callable: false },
+      { ...tool("calendar.proposal", "Calendar proposal"), kind: "proposal", callable: false },
+    ]);
+    const result = await service.discover({ ...request, args: { query: "calendar" } });
+    expect(JSON.stringify(result)).not.toMatch(/candidate|proposal/);
+  });
+
+  it("a failed policy probe hides the tool", async () => {
+    const { host, request, service } = fixture();
+    host.inspectToolAccess.mockRejectedValueOnce(new Error("policy store unavailable"));
+    expect(await service.discover({ ...request, args: { query: "calendar" } })).toMatchObject({ capabilities: [] });
+  });
+
+  it("keeps a frozen capability-profile turn inside its selection and decisions", async () => {
+    const { host, request, service } = fixture();
+    host.listCatalog.mockResolvedValue([tool("calendar.read", "Calendar events"), tool("calendar.write", "Calendar")]);
+    host.getTurnProfile.mockResolvedValue({
+      selection: { tools: [{ canonicalName: "calendar.read" }, { canonicalName: "calendar.write" }] },
+      governance: {
+        policyDecisions: [
+          { toolName: "calendar.read", allowed: true, requiresApproval: false, reasonCodes: [] },
+          { toolName: "calendar.write", allowed: false, requiresApproval: false, reasonCodes: [] },
+        ],
+      },
+    } as unknown as ChatTurnCapabilityProfileRecord);
+    const result = await service.discover({ ...request, turnId: "turn-1", args: { query: "calendar" } });
+    expect((result.capabilities as Array<{ toolName?: string }>).map((item) => item.toolName)).toEqual([
+      "calendar.read",
+    ]);
+    expect(host.getTurnProfile).toHaveBeenCalledWith("turn-1");
+  });
+
+  it("ranks by parameter text from the registered tool catalog", async () => {
+    const { host, request, service } = fixture();
+    host.listCatalog.mockResolvedValue([tool("calendar.read", "Read events"), tool("time.now", "Current time")]);
+    const result = await service.discover({ ...request, args: { query: "day" } });
+    expect((result.capabilities as Array<{ toolName?: string }>).map((item) => item.toolName)).toEqual([
+      "calendar.read",
+    ]);
+  });
+
+  it("describes one allowed tool with its schema, risk and the stricter approval need", async () => {
+    const { host, request, service } = fixture();
+    host.listCatalog.mockResolvedValue([tool("calendar.write", "Create calendar events")]);
+    expect(await service.describe({ ...request, args: { toolId: "calendar.write" } })).toEqual({
+      discoveryOnly: true,
+      toolId: "calendar.write",
+      description: "calendar.write description",
+      schema: { type: "object", properties: { when: { type: "string", description: "Calendar day" } } },
+      riskLevel: "caution",
+      requiresApproval: true,
+      capabilities: [
+        {
+          kind: "tool",
+          capabilityId: "calendar.write",
+          title: "calendar.write",
+          summary: "Create calendar events",
+          toolName: "calendar.write",
+        },
+      ],
+    });
+  });
+
+  it("describe answers a denied tool exactly like an unknown one", async () => {
+    const { host, request, denied, service } = fixture();
+    host.listCatalog.mockResolvedValue([tool("shell.exec", "Run commands")]);
+    denied.add("shell.exec");
+    const deniedError = await service.describe({ ...request, args: { toolId: "shell.exec" } }).catch((error) => error);
+    const unknownError = await service.describe({ ...request, args: { toolId: "nope.tool" } }).catch((error) => error);
+    expect(deniedError).toBeInstanceOf(Error);
+    expect(String(deniedError.message).replace("shell.exec", "X")).toBe(
+      String(unknownError.message).replace("nope.tool", "X"),
+    );
+    // A registered tool outside the callable catalog is not described either.
+    const offError = await service.describe({ ...request, args: { toolId: "calendar.read" } }).catch((e) => e);
+    expect(String(offError.message).replace("calendar.read", "X")).toBe(
+      String(unknownError.message).replace("nope.tool", "X"),
+    );
+  });
+
+  it("refuses malformed search and describe arguments before reading the catalog", async () => {
+    const { host, request, service } = fixture();
+    await expect(service.discover({ ...request, args: { query: "a", limit: 21 } })).rejects.toThrow(/bounded/);
+    await expect(service.describe({ ...request, args: {} })).rejects.toThrow(/bounded/);
+    expect(host.listCatalog).not.toHaveBeenCalled();
   });
 });

@@ -165,6 +165,15 @@ test and closes it before deleting its temp folder. Record the dependency/host c
 unchanged analyzer: this adds no test-file exemption, every original baseline-owner
 limit remains unchanged, and it does not permit future growth above this cap.
 
+Additional operator clarification, December 5: parity F2 (tool search and
+`capabilities.describe`) adds `chat-turn-tool-view.ts`. It holds each Chat turn's view
+of the registered tools: their schemas, a fresh deny-wins policy probe and the frozen
+capability profile. Record the dependency/host caps of **5/3** for that file as an
+explicit C0 gate-reconciliation scope exception. Moving these reads there keeps
+`chat-capability-discovery-service.ts` and `capability-knowledge-runtime.ts` within
+their original baseline-owner limits, which remain unchanged. This does not permit
+future growth above these caps.
+
 ### 2. Simplify onboarding through the first useful response
 
 Use the existing guided setup and Change Plans to provide one continuous flow:

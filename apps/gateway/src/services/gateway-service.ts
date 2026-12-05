@@ -1522,6 +1522,7 @@ export class GatewayService {
       readToolArtifact: (request) => chatToolArtifactService.readChatToolArtifactForTool(this, request),
       showCanvasWidget: async (request) => ({ ...(await this.getCanvasWidgets().show(request)) }),
       searchCapabilities: (request) => this.capabilityKnowledge.discovery.discover(request),
+      describeCapability: (request) => this.capabilityKnowledge.discovery.describe(request),
       explainCapabilities: async (request) => ({ ...(await this.capabilityKnowledge.explanation.explain(request)) }),
       readSkill: (request) => this.capabilityKnowledge.discovery.readSkill(request),
       assertOptionalUserInputAvailable: async () => {

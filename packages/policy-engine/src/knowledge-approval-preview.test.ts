@@ -67,6 +67,13 @@ describe("knowledge lookup approval previews", () => {
     expect(knowledgeApprovalPreview(request("fs.list", { args: {} }))).toMatchObject({ input: "Path: ." });
   });
 
+  it("shows which tool a describe request reads", () => {
+    expect(
+      knowledgeApprovalPreview(request("capabilities.describe", { args: { toolId: "browser.search" } })),
+    ).toMatchObject({ reviewKind: "knowledge.operation", input: "browser.search" });
+    expect(knowledgeApprovalPreview(request("capabilities.describe", { args: { toolId: "" } }))).toBeUndefined();
+  });
+
   it("shows the capability search scope for new and previously saved approvals", () => {
     const toolName = "capabilities.search";
     const payload = { query: "  browser.errand Google Cloud  ", limit: 3 };
@@ -93,10 +100,13 @@ describe("knowledge lookup approval previews", () => {
     expect(withLegacyToolApprovalPreview(approval)).toMatchObject({ preview: expected });
     expect(approval.preview).toEqual({ toolName });
     expect(knowledgeApprovalPreview(request(toolName, { args: { query: payload.query } }))).toMatchObject({
-      optionsSummary: "Maximum results: 5",
+      optionsSummary: "Maximum results: 8",
     });
+    expect(
+      knowledgeApprovalPreview(request(toolName, { args: { query: "calendar", additionalQueries: ["email"] } })),
+    ).toMatchObject({ query: "calendar; email" });
 
-    for (const args of [{ query: " " }, { ...payload, limit: 6 }, { ...payload, workspaceId: "other" }]) {
+    for (const args of [{ query: " " }, { ...payload, limit: 21 }, { ...payload, workspaceId: "other" }]) {
       expect(knowledgeApprovalPreview(request(toolName, { args }))).toBeUndefined();
       const invalid = { ...approval, payload: args };
       expect(withLegacyToolApprovalPreview(invalid)).toBe(invalid);

@@ -289,6 +289,81 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(turn.assistantContent).toContain("conversation history tool");
   });
 
+  it("lets describe run after a search returned tools, and caps describe calls per turn", async () => {
+    const content = "Find the tool that can inspect my earlier conversation.";
+    // One model step asks for five lookups; only the per-turn cap of four may run.
+    const describes: ChatCompletionResponse = {
+      model: "glm-5",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: ["session.history", "session.search", "memory.search", "memory.read", "time.now"].map(
+              (toolId, index) => ({
+                id: `call-describe-${index}`,
+                type: "function" as const,
+                function: { name: "capabilities_describe", arguments: JSON.stringify({ toolId }) },
+              }),
+            ),
+          },
+        },
+      ],
+    };
+    const createChatCompletion = vi
+      .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "chat history" }))
+      .mockResolvedValueOnce(describes)
+      .mockResolvedValue({
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "I found the conversation history tool." } }],
+      });
+    const invokeTool = vi.fn(
+      async (): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "catalog-lookup",
+        result: { discoveryOnly: true, capabilities: [{ kind: "tool", toolName: "session.history" }] },
+      }),
+    );
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () =>
+        createDefaultToolRegistry()
+          .toCatalog()
+          .filter(({ toolName }) =>
+            ["capabilities.search", "capabilities.describe", "session.history"].includes(toolName),
+          ),
+      boundedToolExposureV1Enabled: async () => true,
+      inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+      createChatCompletion,
+      invokeTool,
+    });
+
+    await runner.run({
+      sessionId: "sess-capability-describe",
+      turnId: randomUUID(),
+      userMessageId: "msg-capability-describe",
+      content,
+      mode: "chat",
+      providerId: "glm",
+      model: "glm-5",
+      // The ordinary budget (7 tool runs) leaves room to reach the describe cap.
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    const invoked = invokeTool.mock.calls.map(([request]) => (request as { toolName: string }).toolName);
+    expect(invoked.filter((name) => name === "capabilities.search")).toHaveLength(1);
+    expect(invoked.filter((name) => name === "capabilities.describe")).toHaveLength(4);
+    const lastRequest = createChatCompletion.mock.calls.at(-1)?.[0];
+    expect(JSON.stringify(lastRequest?.messages)).toContain("Tool lookups have finished for this turn.");
+  });
+
   it("reuses deterministic pre-search evidence only for the same normalized query", async () => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()

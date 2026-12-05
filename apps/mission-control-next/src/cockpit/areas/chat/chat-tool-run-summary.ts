@@ -108,6 +108,7 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   "docs.search": "search",
   "session.search": "search",
   "capabilities.search": "search",
+  "capabilities.describe": "read",
   "browser.navigate": "read",
   "browser.extract": "read",
   "http.get": "read",

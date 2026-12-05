@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import {
+  CAPABILITY_DISCOVERY_LIMITS,
   CAPABILITY_EXPLANATION_LIMITS,
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
   CURATED_FS_MUTATION_TOOLS,
@@ -217,16 +218,42 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     deterministic: true,
     codeModeAllowed: false,
     description:
-      "Find currently callable tools or skills by task. Results are discovery only; tool execution still requires current policy and approvals.",
+      "Find currently callable tools or skills by task. Use additionalQueries for up to four more phrasings or sub-tasks in the same call. Results are discovery only; tool execution still requires current policy and approvals.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {
       type: "object",
       properties: {
-        query: { type: "string", minLength: 1, maxLength: 512 },
-        limit: { type: "integer", minimum: 1, maximum: 5 },
+        query: { type: "string", minLength: 1, maxLength: CAPABILITY_DISCOVERY_LIMITS.queryLength },
+        additionalQueries: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: CAPABILITY_DISCOVERY_LIMITS.queryLength },
+          maxItems: CAPABILITY_DISCOVERY_LIMITS.queries - 1,
+        },
+        limit: { type: "integer", minimum: 1, maximum: CAPABILITY_DISCOVERY_LIMITS.maxResults },
       },
       required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "capabilities.describe",
+    category: "knowledge",
+    riskLevel: "safe",
+    requiresApproval: false,
+    readOnly: true,
+    deterministic: true,
+    codeModeAllowed: false,
+    description:
+      "Show one currently callable tool's full argument schema, risk level and approval need, and make it available on your next step. Describing grants no permission; calling the tool still requires current policy and approvals.",
+    pack: "core",
+    recommendedContexts: ["chat"],
+    argSchema: {
+      type: "object",
+      properties: {
+        toolId: { type: "string", minLength: 1, maxLength: CAPABILITY_DISCOVERY_LIMITS.toolIdLength },
+      },
+      required: ["toolId"],
       additionalProperties: false,
     },
   },
