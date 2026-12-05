@@ -1,0 +1,104 @@
+using System.Security.Cryptography;
+using GoatCitadel.MissionControl.Windows.Services;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace GoatCitadel.MissionControl.Windows.Tests;
+
+[TestClass]
+public sealed class DesktopErrandBoundaryTests
+{
+    [DataTestMethod]
+    [DataRow(96)]
+    [DataRow(144)]
+    [DataRow(192)]
+    public void MapsPhysicalMonitorPixelsExactlyOnceAtEachDpi(int dpi)
+    {
+        var geometry = new DesktopErrandGeometry(
+            new DesktopRect(-1920, -200, 0, 880), new DesktopRect(-1920, -200, 1920, 1080), dpi);
+        Assert.AreEqual((1280, 720), geometry.FrameSize);
+        Assert.AreEqual((-1920, -200), geometry.ToScreen(0, 0));
+        Assert.AreEqual((-1, 879), geometry.ToScreen(1279, 719));
+        Assert.AreEqual((8, 25), geometry.ToAbsolute(-1920, -200));
+        Assert.AreEqual((32759, 55270), geometry.ToAbsolute(-1, 879));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => geometry.ToAbsolute(1919, 1079));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => geometry.ToScreen(1280, 0));
+    }
+
+    [TestMethod]
+    public void OwnDialogRemainsVisibleAndAnotherProcessMasksOverlap()
+    {
+        var monitor = new DesktopRect(0, 0, 4, 2);
+        var foreign = new DesktopErrandLayer(1, new DesktopRect(2, 0, 3, 2), false);
+        var dialog = new DesktopErrandLayer(2, new DesktopRect(1, 0, 4, 2), true);
+        var app = new DesktopErrandLayer(3, monitor, true);
+        var owners = DesktopErrandBoundary.VisibleOwners(monitor, [foreign, dialog, app]);
+        CollectionAssert.AreEqual(new nint[] { 3, 2, 0, 2, 3, 2, 0, 2 }, owners);
+    }
+
+    [TestMethod]
+    public void RefusesElevatedUnknownProtectedAndChangedTargets()
+    {
+        var target = new DesktopErrandTarget(10, 42, 123, "button", "OK", false, false);
+        Assert.IsTrue(DesktopErrandBoundary.MaySend(target, target));
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(target, target with { Elevated = true }));
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(target, target with { Elevated = null }));
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(target, target with { IsPassword = true }));
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(target, target with { ProcessStarted = 124 }));
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(target, target with { Window = 11 }));
+    }
+
+    [TestMethod]
+    public void PhysicalEscapeStopsAndAnInjectedEscapeCannotConsentOrStop()
+    {
+        Assert.AreEqual(DesktopErrandInputEffect.Stop, DesktopErrandBoundary.InputEffect(false, false, 0x1b));
+        Assert.AreEqual(DesktopErrandInputEffect.Takeover, DesktopErrandBoundary.InputEffect(true, false, 0x1b));
+        Assert.AreEqual(DesktopErrandInputEffect.None, DesktopErrandBoundary.InputEffect(true, true, 0x1b));
+        Assert.AreEqual(DesktopErrandInputEffect.Takeover, DesktopErrandBoundary.InputEffect(false, false, null));
+    }
+
+    [TestMethod]
+    public void OverlayRequiresConfirmedExclusionBeforeCapture()
+    {
+        Assert.IsTrue(DesktopErrandBoundary.OverlayReady(true, true, 0x11));
+        Assert.IsFalse(DesktopErrandBoundary.OverlayReady(false, true, 0x11));
+        Assert.IsFalse(DesktopErrandBoundary.OverlayReady(true, false, 0x11));
+        Assert.IsFalse(DesktopErrandBoundary.OverlayReady(true, true, 1));
+    }
+
+    [DataTestMethod]
+    [DataRow("Ctrl+V")]
+    [DataRow("Ctrl-Alt-Delete")]
+    [DataRow("Alt+F4")]
+    [DataRow("Win+L")]
+    public void NativeInputRejectsUnlistedChordsBeforeItCanDispatch(string key)
+    {
+        Assert.ThrowsException<InvalidOperationException>(() => DesktopErrandInput.PreparedInput.Prepare(
+            new DesktopErrandAction("keypress", null, null, null, key), null, 1));
+    }
+
+    [TestMethod]
+    public void NativeInputPreparesAContextClickAndRefusesUnknownMouseButtons()
+    {
+        var click = new DesktopErrandAction("click", 20, 40, null, null, Button: "right");
+        Assert.IsNotNull(DesktopErrandInput.PreparedInput.Prepare(click, (20, 40), 1));
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            DesktopErrandInput.PreparedInput.Prepare(click with { Button = "unknown" }, (20, 40), 1));
+    }
+
+    [TestMethod]
+    public void PipeRequiresTheBoundClientAndSecretAndRejectsReplay()
+    {
+        byte[] secret = RandomNumberGenerator.GetBytes(32);
+        var session = Guid.NewGuid();
+        using var admission = new DesktopErrandPipeAdmission(secret, session, 123, 2);
+        Assert.IsFalse(admission.Authenticate(secret, session, 987, 2));
+        Assert.IsFalse(admission.Authenticate(secret, session, 123, 3));
+        Assert.IsFalse(admission.Authenticate(new byte[32], session, 123, 2));
+        Assert.IsTrue(admission.Authenticate(secret, session, 123, 2));
+        Assert.IsFalse(admission.Authenticate(secret, session, 123, 2));
+        Assert.IsTrue(admission.Accept(session, 1));
+        Assert.IsFalse(admission.Accept(session, 1));
+        Assert.IsFalse(admission.Accept(Guid.NewGuid(), 2));
+        Assert.IsTrue(admission.Accept(session, 2));
+    }
+}

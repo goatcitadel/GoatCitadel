@@ -37,5 +37,7 @@
     <Compile Include="..\Services\DesktopStartupDiagnostics.cs" Link="Services\DesktopStartupDiagnostics.cs" />
     <Compile Include="..\Services\StartupDraftHandoff.cs" Link="Services\StartupDraftHandoff.cs" />
     <Compile Include="..\Services\ChromeShareHost.cs" Link="Services\ChromeShareHost.cs" />
+    <Compile Include="..\Services\DesktopErrandBoundary.cs" Link="Services\DesktopErrandBoundary.cs" />
+    <Compile Include="..\Services\DesktopErrandInput.cs" Link="Services\DesktopErrandInput.cs" />
   </ItemGroup>
 </Project>
