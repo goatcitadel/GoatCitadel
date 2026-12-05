@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /*
  * Cockpit semantics guard (UI audit 2026-10-14, workstream D). Keeps four fixed problems from coming back:
- * 1. Shared page primitives (EmptyState, Callout) are never live regions by default and never print
- *    "Problem:"-style prefixes.
+ * 1. EmptyState stays silent, Callout respects its announcement control, and neither prints "Problem:"-style prefixes.
  * 2. The number of live regions (role=status/alert, aria-live) in cockpit source only goes down. Static or polled
  *    content must not be announced; lower LIVE_REGION_BUDGET when the count drops.
  * 3. Layer-level stacking (z-40 and above) lives only in the files that own a layer, so menus and tooltips stay
@@ -172,7 +171,8 @@ export const SEMANTIC_RATCHETS = {
   "phone-input-size": { budget: 0, help: "use cockpitInputClass, or text-md with sm:text-sm" },
 };
 
-const starts = (label, text) => label.trim().toLowerCase().startsWith(text.trim().toLowerCase());
+const normalizeLabel = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
+const starts = (label, text) => normalizeLabel(label).startsWith(normalizeLabel(text));
 
 export function countSemanticRatchets(relativePath, contents) {
   if (!relativePath.endsWith(".tsx")) return {};
@@ -200,10 +200,27 @@ function isTextControl(tag) {
 
 function visibleLiteral(child) {
   if (!child) return undefined;
-  if (ts.isJsxText(child)) return child.text.trim();
+  if (ts.isJsxText(child)) return child.text;
   if (!ts.isJsxExpression(child)) return undefined;
   const value = unwrapExpression(child.expression);
-  return value && ts.isStringLiteralLike(value) ? value.text.trim() : undefined;
+  return value && ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+function literalVisibleChildren(children) {
+  return children
+    .map((child) => {
+      if (!ts.isJsxElement(child)) return visibleLiteral(child) ?? "";
+      const opening = child.openingElement;
+      const hidden = unwrapExpression(attributeValue(jsxAttribute(opening, "aria-hidden")));
+      if (
+        isLiteral(hidden, "true") ||
+        hidden?.kind === ts.SyntaxKind.TrueKeyword ||
+        opening.tagName.getText() === "kbd"
+      )
+        return "";
+      return literalVisibleChildren(child.children);
+    })
+    .join("");
 }
 
 function hasMismatchedLabel(node, tag) {
@@ -212,16 +229,16 @@ function hasMismatchedLabel(node, tag) {
   const element = ts.isJsxOpeningElement(node) ? node.parent : node;
   let text;
   if (/^(button|a|summary|Button|NativeOwnerLink)$/.test(tag) && ts.isJsxElement(element)) {
-    text = visibleLiteral(element.children[0]);
+    text = literalVisibleChildren(element.children);
   } else if (
     isTextControl(tag) &&
     ts.isJsxElement(element.parent) &&
     element.parent.openingElement.tagName.getText() === "label"
   ) {
-    const [textChild, firstControl] = element.parent.children.filter((child) => visibleLiteral(child) !== "");
-    if (firstControl === element) text = visibleLiteral(textChild);
+    const siblings = element.parent.children;
+    text = literalVisibleChildren(siblings.slice(0, siblings.indexOf(element)));
   }
-  return Boolean(text && !starts(label.text, text));
+  return Boolean(text?.trim() && !starts(label.text, text));
 }
 
 // iOS zooms focused text controls whose font size is below 16px.
@@ -239,17 +256,92 @@ function hasSmallPhoneText(node) {
   return /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(literal);
 }
 
+function alwaysAnnounces(expression, announcingValues) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (ts.isStringLiteralLike(node)) return announcingValues.includes(node.text);
+  return (
+    ts.isConditionalExpression(node) &&
+    alwaysAnnounces(node.whenTrue, announcingValues) &&
+    alwaysAnnounces(node.whenFalse, announcingValues)
+  );
+}
+
+function hasUnconditionalCalloutAnnouncement(contents) {
+  let found = false;
+  walkSyntax(cockpitSource(contents), (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    if (isLiteral(unwrapExpression(attributeValue(jsxAttribute(node, "aria-live"))), "off")) return;
+    found ||=
+      alwaysAnnounces(attributeValue(jsxAttribute(node, "role")), ["alert", "status"]) ||
+      alwaysAnnounces(attributeValue(jsxAttribute(node, "aria-live")), ["polite", "assertive"]);
+  });
+  return found;
+}
+
+function containsLayerClass(expression) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (ts.isStringLiteralLike(node)) return LAYER_CLASS.test(node.text);
+  if (ts.isTemplateExpression(node)) {
+    return (
+      [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => LAYER_CLASS.test(part.text)) ||
+      node.templateSpans.some((span) => containsLayerClass(span.expression))
+    );
+  }
+  if (ts.isConditionalExpression(node)) return containsLayerClass(node.whenTrue) || containsLayerClass(node.whenFalse);
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    return (
+      (operator === ts.SyntaxKind.AmpersandAmpersandToken && containsLayerClass(node.right)) ||
+      ((operator === ts.SyntaxKind.BarBarToken ||
+        operator === ts.SyntaxKind.QuestionQuestionToken ||
+        operator === ts.SyntaxKind.PlusToken) &&
+        (containsLayerClass(node.left) || containsLayerClass(node.right)))
+    );
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.some(containsLayerClass);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.some(
+      (property) =>
+        ts.isPropertyAssignment(property) &&
+        ts.isStringLiteralLike(property.name) &&
+        LAYER_CLASS.test(property.name.text),
+    );
+  }
+  return (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    /^(cn|clsx|classnames)$/.test(node.expression.text) &&
+    node.arguments.some(containsLayerClass)
+  );
+}
+
+function layerClassLines(contents) {
+  if (!contents.includes("z-") || !contents.includes("className")) return [];
+  const source = cockpitSource(contents);
+  const lines = [];
+  walkSyntax(source, (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    const className = jsxAttribute(node, "className");
+    if (containsLayerClass(attributeValue(className)))
+      lines.push(source.getLineAndCharacterOfPosition(className.getStart(source)).line + 1);
+  });
+  return lines;
+}
+
 export function checkFile(relativePath, contents) {
   const findings = [];
   if (NON_LIVE_PRIMITIVES.includes(relativePath)) {
     if (relativePath === "ui/EmptyState.tsx" && countLiveRegions(contents) > 0)
       findings.push(`${relativePath}: EmptyState must not be a live region`);
+    if (relativePath === "ui/Callout.tsx" && hasUnconditionalCalloutAnnouncement(contents))
+      findings.push(`${relativePath}: Callout must respect its announcement control`);
     if (BANNED_PREFIXES.test(contents)) findings.push(`${relativePath}: no "Problem:"-style prefixes`);
   }
   if (!LAYER_OWNERS.has(relativePath)) {
-    contents.split(/\r?\n/).forEach((line, index) => {
-      if (LAYER_CLASS.test(line)) findings.push(`${relativePath}:${index + 1}: layer z-index outside a layer owner`);
-    });
+    for (const line of layerClassLines(contents))
+      findings.push(`${relativePath}:${line}: layer z-index outside a layer owner`);
   }
   if (!MODIFIED_CLICK_BASELINE.has(relativePath)) {
     for (const line of findUnguardedLinkHandlers(contents))
@@ -260,6 +352,7 @@ export function checkFile(relativePath, contents) {
 
 function cancelsClick(node, eventName) {
   if (!node || ts.isFunctionLike(node)) return false;
+  if (ts.isBlock(node)) return cancelsInBlock(node, eventName);
   if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
     const test = ts.isIfStatement(node) ? node.expression : node.condition;
     const condition = modifiedClickCondition(test, eventName);
@@ -309,24 +402,25 @@ function modifiedClickCondition(condition, eventName) {
 }
 
 function leavesModifiedClicks(statement, eventName) {
+  if (!statement) return false;
+  if (ts.isReturnStatement(statement)) return true;
+  if (ts.isBlock(statement)) return statement.statements.some((child) => leavesModifiedClicks(child, eventName));
   if (!ts.isIfStatement(statement)) return false;
   const condition = modifiedClickCondition(statement.expression, eventName);
   if (condition === undefined) return false;
-  const exit = condition ? statement.thenStatement : statement.elseStatement;
-  return Boolean(
-    exit && (ts.isReturnStatement(exit) || (ts.isBlock(exit) && exit.statements.some(ts.isReturnStatement))),
-  );
+  return leavesModifiedClicks(condition ? statement.thenStatement : statement.elseStatement, eventName);
+}
+
+function cancelsInBlock(block, eventName) {
+  for (const statement of block.statements) {
+    if (cancelsClick(statement, eventName)) return true;
+    if (leavesModifiedClicks(statement, eventName)) return false;
+  }
+  return false;
 }
 
 function hasUnguardedCancellation(handler) {
-  if (!handler.body) return false;
-  const eventName = handler.parameters[0]?.name.getText();
-  if (!ts.isBlock(handler.body)) return cancelsClick(handler.body, eventName);
-  for (const statement of handler.body.statements) {
-    if (cancelsClick(statement, eventName)) return true;
-    if (eventName && leavesModifiedClicks(statement, eventName)) return false;
-  }
-  return false;
+  return cancelsClick(handler.body, handler.parameters[0]?.name.getText());
 }
 
 function bindingScope(declaration) {

@@ -13,6 +13,9 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<button aria-label="Open the palette">Search</button>'), {
       "label-in-name": 1,
     });
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<button aria-label="Open"><span aria-hidden="true">Icon</span> Search</button>'), {
+      "label-in-name": 1,
+    });
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", "<button aria-label='Open palette'>Search</button>"), {
       "label-in-name": 1,
     });
@@ -97,6 +100,9 @@ describe("cockpit semantics guard", () => {
       'ui/Callout.tsx: no "Problem:"-style prefixes',
     ]);
     assert.deepEqual(checkFile("ui/Callout.tsx", '<div role={live ? "alert" : undefined}>{children}</div>'), []);
+    assert.deepEqual(checkFile("ui/Callout.tsx", '<div role="alert"/>'), [
+      "ui/Callout.tsx: Callout must respect its announcement control",
+    ]);
   });
 
   it("counts every live-region form", () => {
@@ -115,16 +121,20 @@ describe("cockpit semantics guard", () => {
 
   it("allows layer-level z-index only in layer owners", () => {
     for (const layer of [40, 45, 55, 75, 99, 100]) {
-      assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", `className="sm:z-${layer}"`), [
+      assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", `<div className="sm:z-${layer}"/>`), [
         "areas/work/WorkBoard.tsx:1: layer z-index outside a layer owner",
       ]);
     }
-    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", 'className="z-39"'), []);
-    assert.deepEqual(checkFile("ui/Tooltip.tsx", 'className="z-60 rounded-sm"'), []);
-    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", 'className="fixed z-50 inset-0"'), [
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", '<div className="z-39"/>'), []);
+    assert.deepEqual(checkFile("ui/Tooltip.tsx", '<div className="z-60 rounded-sm"/>'), []);
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", '<div className="fixed z-50 inset-0"/>'), [
       "areas/work/WorkBoard.tsx:1: layer z-index outside a layer owner",
     ]);
-    assert.deepEqual(checkFile("areas/chat/ChatTranscript.tsx", 'className="sticky z-10"'), []);
+    assert.deepEqual(checkFile("areas/chat/ChatTranscript.tsx", '<div className="sticky z-10"/>'), []);
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", '// Dialog uses "z-50"\nconst example = "z-40";'), []);
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", '<div\n className={cn(condition && "z-45")}/>'), [
+      "areas/work/WorkBoard.tsx:2: layer z-index outside a layer owner",
+    ]);
   });
 
   it("requires isModifiedClick when a new file intercepts link clicks", () => {
@@ -153,6 +163,8 @@ describe("cockpit semantics guard", () => {
     const loggedExit =
       '<a href="/work" onClick={(event) => { if (isModifiedClick(event)) { log(event); return; } event.preventDefault(); }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(loggedExit), []);
+    const nestedExit = '<a href="/work" onClick={(event) => { if (canNavigate) { if (isModifiedClick(event)) return; event.preventDefault(); } }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(nestedExit), []);
   });
 
   it("resolves identically named handlers inside their own component scopes", () => {

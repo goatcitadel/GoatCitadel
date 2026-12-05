@@ -72,7 +72,7 @@ describe("Cockpit execution settings", () => {
   it("keeps default-off capabilities visible without activating anything", async () => {
     const dock = fixture();
     await render(dock);
-    const select = tree.root.findByProps({ "aria-label": "Subagent policy" });
+    const select = tree.root.findByProps({ "aria-label": "Subagents" });
     expect(select.props.value).toBe("ask_when_useful");
     expect(select.props.disabled).toBe(true);
     expect(tree.root.findByProps({ "aria-label": "Fallback provider" }).props.value).toBe("");
@@ -85,7 +85,7 @@ describe("Cockpit execution settings", () => {
     const selectAuto = async () =>
       act(async () => {
         tree.root
-          .findByProps({ "aria-label": "Subagent policy" })
+          .findByProps({ "aria-label": "Subagents" })
           .props.onChange({ target: { value: "auto_when_useful" } });
       });
     await selectAuto();

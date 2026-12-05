@@ -82,7 +82,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
         <label className="mc-next-context-field">
           <span>Subagents</span>
           <select
-            aria-label="Subagent policy"
+            aria-label="Subagents"
             value={effectivePolicy}
             disabled={busy || (!dock.supervisedDelegationAvailable && !automaticAvailable)}
             onChange={(event) => changePolicy(event.target.value as ChatSubagentPolicy)}
