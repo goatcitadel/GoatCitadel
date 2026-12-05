@@ -847,6 +847,25 @@ describe("createChatCompletionStream", () => {
     expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
   });
 
+  it("sizes an Anthropic fallback stream's cap before its admission check", async () => {
+    const caps: Array<[string, number | undefined]> = [];
+    const host = createHost(async function* (request) {
+      const providerId = request.providerId ?? "primary";
+      caps.push([providerId, request.max_tokens]);
+      if (providerId === "primary") throw new Error("primary hard fail");
+      yield { model: "backup-model", choices: [{ delta: { content: "fallback stream" } }] };
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockImplementation((providerId?: string) =>
+      providerId === "backup" ? "anthropic-messages" : "openai-chat-completions",
+    );
+    const result = await collectStream(
+      createChatCompletionStream(host, { ...createRequest(), max_tokens: 300, reasoning: { effort: "low" } }),
+    );
+    expect(result.error).toBeUndefined();
+    expect(caps[0]).toEqual(["primary", 300]);
+    expect(caps.at(-1)).toEqual(["backup", 1_324]);
+  });
+
   it("records the provider-returned model for a fallback stream", async () => {
     const host = createHost(async function* (request) {
       if ((request.providerId ?? "primary") === "primary") {
@@ -1409,6 +1428,58 @@ describe("createChatCompletion", () => {
     await createChatCompletion(host, request);
     expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
     expect(validated).toEqual([1_324, 1_324]);
+  });
+
+  it("keeps a council synthesis cap that already holds its thinking budget", async () => {
+    const host = createCompletionHost({
+      fallbacks: [],
+      completion: async () => ({
+        model: "claude-sonnet-4-6",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      }),
+    });
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    // High thinking (8,192) plus the council's 1,600-token visible answer, as the council reserves it.
+    await createChatCompletion(host, {
+      ...createRequest(),
+      providerId: "primary",
+      model: "claude-sonnet-4-6",
+      max_tokens: 9_792,
+      reasoning: { effort: "high" },
+    });
+    expect(vi.mocked(host.llmService.chatCompletions).mock.calls[0]?.[0]?.max_tokens).toBe(9_792);
+  });
+
+  it("sizes an Anthropic fallback's cap before its admission check", async () => {
+    const host = createCompletionHost({
+      completion: async () => ({
+        model: "unused",
+        choices: [{ index: 0, message: { role: "assistant", content: "unused" }, finish_reason: "stop" }],
+      }),
+    });
+    const caps: Array<[string, number | undefined]> = [];
+    host.llmService.chatCompletions = vi.fn(async (request: ChatCompletionRequest) => {
+      const providerId = request.providerId ?? "primary";
+      caps.push([providerId, request.max_tokens]);
+      if (providerId === "primary") throw new Error("primary hard fail");
+      return {
+        model: "backup-model",
+        choices: [{ index: 0, message: { role: "assistant", content: "fallback" }, finish_reason: "stop" }],
+      };
+    }) as never;
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockImplementation((providerId?: string) =>
+      providerId === "backup" ? "anthropic-messages" : "openai-chat-completions",
+    );
+    const authorized = authorizeTestRequest(host, {
+      ...createRequest(),
+      max_tokens: 300,
+      reasoning: { effort: "low" },
+      memory: { sessionId: "session-1", turnId: "turn-1", runId: "durable-1" },
+    });
+    await createChatCompletion(host, authorized.request);
+    expect(caps[0]).toEqual(["primary", 300]);
+    expect(caps.at(-1)).toEqual(["backup", 1_324]);
+    expect(authorized.revalidate.mock.calls.at(-1)?.[0]).toMatchObject({ providerId: "backup", max_tokens: 1_324 });
   });
 
   it("keeps the Chat answer cap unchanged for other API styles", async () => {

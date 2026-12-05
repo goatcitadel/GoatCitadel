@@ -59,6 +59,14 @@ export class SecretStoreUnavailableError extends GoatError {
   }
 }
 
+/** An `offThreadOnly` read was asked for where the keychain read would block the event loop. */
+export class SecretStoreReadWouldBlockError extends Error {
+  public constructor() {
+    super("This keychain backend has no off-thread read.");
+    this.name = "SecretStoreReadWouldBlockError";
+  }
+}
+
 export class CredentialWriteUncertainError extends Error {
   constructor(cause: unknown) {
     super("Credential write custody changed or ownership was not acknowledged; retain its staged slots.", { cause });
@@ -121,8 +129,19 @@ export class SecretStoreService {
     return this.getSecret(providerAccount(providerId));
   }
 
-  public async getProviderApiKeyAsync(providerId: string): Promise<string | undefined> {
-    if (process.platform !== "win32") return this.getProviderApiKey(providerId);
+  /**
+   * Only the Windows read runs off the event loop; macOS and Linux fall back to the synchronous
+   * CLI read. With `offThreadOnly`, those platforms reject with SecretStoreReadWouldBlockError
+   * instead of blocking.
+   */
+  public async getProviderApiKeyAsync(
+    providerId: string,
+    options: { offThreadOnly?: boolean } = {},
+  ): Promise<string | undefined> {
+    if (process.platform !== "win32") {
+      if (options.offThreadOnly) throw new SecretStoreReadWouldBlockError();
+      return this.getProviderApiKey(providerId);
+    }
     assertProviderId(providerId);
     return this.getSecretAsync(providerAccount(providerId));
   }

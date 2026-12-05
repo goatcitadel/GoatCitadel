@@ -218,6 +218,23 @@ describe("admitted Chat provider fallback", () => {
     ).rejects.toThrow(/context budget/);
   });
 
+  it("admits an Anthropic fallback's answer cap plus its thinking budget, and no more", async () => {
+    const admit = async (effectiveOutputTokenCap: number) => {
+      const f = fixture();
+      f.llm.resolveExecutionApiStyle.mockReturnValue("anthropic-messages");
+      f.completion.max_tokens = 300;
+      f.completion.reasoning = { effort: "low" };
+      const guard = await prepare(f);
+      return guard!({
+        ...f.dispatch,
+        route: { ...f.dispatch.route, apiStyle: "anthropic-messages" },
+        effectiveOutputTokenCap,
+      });
+    };
+    await expect(admit(1_324)).resolves.toBeUndefined();
+    await expect(admit(1_325)).rejects.toThrow(/output budget/);
+  });
+
   it("preserves the original deadline and caps the actual transport output budget", async () => {
     const f = fixture();
     f.completion.timeoutMs = Number.NaN;

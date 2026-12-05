@@ -2,17 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlmConfigFile } from "@goatcitadel/contracts";
 import type { SecretStoreService } from "@goatcitadel/gateway-core";
 import { LlmService } from "./llm-service.js";
+import { SecretStoreReadWouldBlockError } from "./secret-store-service.js";
 
 // The provider list reads the keychain only for the active provider. These tests pin that a
 // keychain-backed key for any other provider still shows as configured, read off the event
 // loop once rather than synchronously on every list.
 
-function fakeKeychain(initial: Record<string, string> = {}, available = true) {
+function fakeKeychain(initial: Record<string, string> = {}, available = true, offThread = true) {
   const keys = new Map(Object.entries(initial));
+  const availability = { available };
   const reads = vi.fn((providerId: string) => keys.get(providerId));
-  const asyncReads = vi.fn(async (providerId: string) => keys.get(providerId));
+  const asyncReads = vi.fn(async (providerId: string, options?: { offThreadOnly?: boolean }) => {
+    if (!offThread && options?.offThreadOnly) throw new SecretStoreReadWouldBlockError();
+    return keys.get(providerId);
+  });
   const store = {
-    isAvailable: () => available,
+    isAvailable: () => availability.available,
     setProviderApiKey: (providerId: string, value: string) => void keys.set(providerId, value),
     getProviderApiKey: reads,
     getProviderApiKeyAsync: asyncReads,
@@ -22,7 +27,7 @@ function fakeKeychain(initial: Record<string, string> = {}, available = true) {
     deleteSecret: () => undefined,
     status: (providerId: string) => ({ providerId, hasSecret: keys.has(providerId), source: "none" }),
   } as unknown as SecretStoreService;
-  return { store, reads, asyncReads };
+  return { store, reads, asyncReads, availability };
 }
 
 const config: LlmConfigFile = {
@@ -45,7 +50,7 @@ const config: LlmConfigFile = {
   ],
 };
 
-const otherCalls = (mock: { mock: { calls: Array<[string]> } }) =>
+const otherCalls = (mock: { mock: { calls: Array<readonly unknown[]> } }) =>
   mock.mock.calls.filter(([providerId]) => providerId === "other").length;
 
 // The operator-facing settings view (Settings, the Chat model picker), after its bounded wait.
@@ -110,6 +115,43 @@ describe("keychain presence in the provider list", () => {
     const service = new LlmService(config, {}, { secretStore: store });
     await service.ensureKnownKeychainPresence(5);
     expect(listed(service, "other")?.hasApiKey).toBe(false);
+  });
+
+  it("never reads other providers synchronously where the keychain has no off-thread read (macOS, Linux)", async () => {
+    const { store, reads, asyncReads } = fakeKeychain({ other: "stored" }, true, false);
+    const service = new LlmService(config, {}, { secretStore: store });
+    expect((await settled(service, "other"))?.hasApiKey).toBe(false);
+    expect(asyncReads).toHaveBeenCalledWith("other", { offThreadOnly: true });
+    expect(otherCalls(reads)).toBe(0);
+  });
+
+  it("retries after the keychain was unavailable, once its back-off has passed", async () => {
+    const { store, availability } = fakeKeychain({ other: "stored" }, false);
+    const service = new LlmService(config, {}, { secretStore: store });
+    expect((await settled(service, "other"))?.hasApiKey).toBe(false);
+    availability.available = true;
+    expect((await settled(service, "other"))?.hasApiKey).toBe(false); // still backing off
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await settled(service, "other"))?.hasApiKey).toBe(true);
+  });
+
+  it("retries a provider whose keychain read failed", async () => {
+    const { store, asyncReads } = fakeKeychain({ other: "stored" });
+    let failed = false;
+    asyncReads.mockImplementation(async (providerId: string) => {
+      if (providerId === "other" && !failed) {
+        failed = true;
+        throw new Error("keychain busy");
+      }
+      return providerId === "other" ? "stored" : undefined;
+    });
+    const service = new LlmService(config, {}, { secretStore: store });
+    expect((await settled(service, "other"))?.hasApiKey).toBe(false);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await settled(service, "other"))?.hasApiKey).toBe(true);
+    expect(otherCalls(asyncReads)).toBe(2);
   });
 
   it("follows a key saved and then removed through the Gateway", async () => {

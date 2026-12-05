@@ -74,17 +74,17 @@ import { sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-bud
  * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
  * thinking. Sized on the admitted attempt itself, so the explicit-context check validates the
  * combined reservation and the dispatched cap never exceeds its authority request. Cross-provider
- * fallback keeps its separately admitted cap.
+ * fallback admission sizes its admitted cap the same way for the fallback target.
  */
 function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
   host: LlmCompletionHost,
   request: T,
-  primary: { providerId: string; model: string },
+  defaultTarget: { providerId: string; model: string },
 ): T {
   if (request.max_tokens === undefined) return request;
   const llmService = host.llmService;
-  const providerId = request.providerId ?? primary.providerId;
-  const model = request.model ?? primary.model;
+  const providerId = request.providerId ?? defaultTarget.providerId;
+  const model = request.model ?? defaultTarget.model;
   if (llmService.resolveExecutionApiStyle(providerId, model) !== "anthropic-messages") return request;
   const maxTokens = sizeChatOutputCapForAnthropicThinking({
     maxTokens: request.max_tokens,
@@ -467,7 +467,12 @@ export async function createChatCompletion(
           const fallbackRequest = fallbackRequiresToolProtocolNormalization
             ? normalizeToolProtocolRetryRequest(hookableRequest, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING)
             : hookableRequest;
-          const dispatchRequest = { ...fallbackRequest, providerId: fallback.providerId, model: fallback.model };
+          // Sized the same way fallback admission sized its admitted cap for this target.
+          const dispatchRequest = sizeChatAttemptForAnthropicThinking(
+            host,
+            { ...fallbackRequest, providerId: fallback.providerId, model: fallback.model },
+            fallback,
+          );
           const guard = await prepareCurrentChatProviderFallbackDispatch(host, hookableRequest, dispatchRequest);
           throwIfChatCompletionRequestAborted(hookableRequest.signal, memoryInput?.turnId);
           dispatchRequest.timeoutMs = getRemainingChatCompletionTimeoutMs(
@@ -1121,7 +1126,12 @@ export async function* createChatCompletionStream(
           const fallbackRetryRequest = fallbackRequiresToolProtocolNormalization
             ? normalizeToolProtocolRetryRequest(withContext, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING)
             : withContext;
-          const dispatchRequest = { ...fallbackRetryRequest, providerId: fallback.providerId, model: fallback.model };
+          // Sized the same way fallback admission sized its admitted cap for this target.
+          const dispatchRequest = sizeChatAttemptForAnthropicThinking(
+            host,
+            { ...fallbackRetryRequest, providerId: fallback.providerId, model: fallback.model },
+            fallback,
+          );
           const guard = await prepareCurrentChatProviderFallbackDispatch(host, withContext, dispatchRequest);
           throwIfChatCompletionRequestAborted(withContext.signal, memoryInput?.turnId);
           const attemptTimeoutMs = getRemainingChatCompletionTimeoutMs(completionDeadline, withContext.timeoutMs);

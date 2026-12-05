@@ -127,6 +127,7 @@ import {
 } from "./openai-codex-oauth-service.js";
 import {
   isSecretStoreUnavailableLikeError,
+  SecretStoreReadWouldBlockError,
   SecretStoreService,
   SecretStoreUnavailableError,
 } from "./secret-store-service.js";
@@ -137,6 +138,8 @@ const PROVIDER_ERROR_BODY_TIMEOUT_MS = 5000;
 // How long an operator read waits for the background keychain-presence pass before
 // showing what is already known; the pass keeps running.
 const KEYCHAIN_PRESENCE_WAIT_MS = 3000;
+// After a pass that could not read the keychain, the next operator read retries after this long.
+const KEYCHAIN_PRESENCE_RETRY_MS = 60_000;
 const MAX_PROVIDER_SSE_BYTES = 16 * 1024 * 1024;
 // OpenAI-compatible and local servers send about one token per SSE event, and
 // Responses Lite emits thousands of reasoning/control deltas before visible
@@ -362,6 +365,7 @@ export class LlmService {
   // One background pass of off-thread keychain reads; a config replace starts a new epoch.
   private keychainPresenceWarm: Promise<void> | undefined;
   private keychainPresenceEpoch = 0;
+  private keychainPresenceRetryAt = 0;
   private readonly modelDiscoveryCache = new Map<string, ModelDiscoveryCacheEntry>();
   private readonly modelCatalogRefreshAttemptAt = new Map<string, number>();
   private modelCatalogGeneration = 0;
@@ -905,6 +909,7 @@ export class LlmService {
     this.keychainPresence.clear();
     this.keychainPresenceWarm = undefined;
     this.keychainPresenceEpoch += 1;
+    this.keychainPresenceRetryAt = 0;
     this.modelCatalogGeneration += 1;
     this.modelDiscoveryCache.clear();
     this.modelCatalogRefreshAttemptAt.clear();
@@ -956,7 +961,9 @@ export class LlmService {
         return cached;
       }
       if (options.includeKnownKeychainPresence) {
-        void this.warmKeychainPresence();
+        this.warmKeychainPresence().catch((error: unknown) => {
+          log.warn("keychain presence pass failed", { errorName: (error as Error | undefined)?.name });
+        });
         if (this.keychainPresence.get(provider.providerId) === true) {
           return keychainSecretStatus(provider.providerId);
         }
@@ -3264,7 +3271,8 @@ export class LlmService {
   private async resolveModelCatalogApiKey(provider: LlmProviderConfig): Promise<string | undefined> {
     let keychain: { supported: boolean; value?: string };
     try {
-      keychain = await this.readKeychainApiKeyOffThread(provider.providerId);
+      // The catalog keeps its platform read; it runs only when a catalog is requested.
+      keychain = await this.readKeychainApiKeyAsync(provider.providerId, { offThreadOnly: false });
     } catch {
       // Fall back to configured credentials when the OS keychain is unavailable.
       keychain = { supported: true };
@@ -3276,11 +3284,22 @@ export class LlmService {
     return keychain.value || this.resolveConfiguredApiKey(provider);
   }
 
-  /** Keychain read that does not block the event loop; unsupported when the store has no async read. */
-  private async readKeychainApiKeyOffThread(providerId: string): Promise<{ supported: boolean; value?: string }> {
-    const readKeychain = this.secretStore.getProviderApiKeyAsync;
-    if (!readKeychain) return { supported: false };
-    return { supported: true, value: await readKeychain.call(this.secretStore, providerId) };
+  /**
+   * Async keychain read. Unsupported when the store has no async read or, with `offThreadOnly`,
+   * when its read would block the event loop (macOS, Linux).
+   */
+  private async readKeychainApiKeyAsync(
+    providerId: string,
+    options: { offThreadOnly: boolean },
+  ): Promise<{ supported: boolean; value?: string }> {
+    const read = this.secretStore.getProviderApiKeyAsync?.(providerId, options);
+    if (!read) return { supported: false };
+    try {
+      return { supported: true, value: await read };
+    } catch (error) {
+      if (error instanceof SecretStoreReadWouldBlockError) return { supported: false };
+      throw error;
+    }
   }
 
   private resolveConfiguredApiKey(provider: LlmProviderConfig): string | undefined {
@@ -3482,12 +3501,21 @@ export class LlmService {
    * already known. Later changes arrive through set/delete or a fresh read.
    */
   private warmKeychainPresence(): Promise<void> {
-    this.keychainPresenceWarm ??= this.readKeychainPresence(this.keychainPresenceEpoch);
-    return this.keychainPresenceWarm;
+    if (!this.keychainPresenceWarm && Date.now() >= this.keychainPresenceRetryAt) {
+      const epoch = this.keychainPresenceEpoch;
+      this.keychainPresenceWarm = this.readKeychainPresence(epoch).then((complete) => {
+        // An unavailable keychain or a failed read is retried by a later operator read.
+        if (complete || epoch !== this.keychainPresenceEpoch) return;
+        this.keychainPresenceRetryAt = Date.now() + KEYCHAIN_PRESENCE_RETRY_MS;
+        this.keychainPresenceWarm = undefined;
+      });
+    }
+    return this.keychainPresenceWarm ?? Promise.resolve();
   }
 
-  private async readKeychainPresence(epoch: number): Promise<void> {
-    if (!this.isProviderKeychainAvailable()) return;
+  /** Resolves false when the keychain could not be read, so the pass is retried later. */
+  private async readKeychainPresence(epoch: number): Promise<boolean> {
+    if (!this.isProviderKeychainAvailable()) return false;
     const unknown = [...this.providers.values()].filter((provider) => {
       if (this.keychainPresence.has(provider.providerId)) return false;
       const authMode = resolveProviderAuthMode(provider);
@@ -3496,19 +3524,23 @@ export class LlmService {
       // A provider already configured by env or inline key needs no keychain read to show as such.
       return !this.buildQuickSecretStatus(provider).hasApiKey;
     });
-    await Promise.all(
+    const reads = await Promise.all(
       unknown.map(async ({ providerId }) => {
         let read: { supported: boolean; value?: string };
         try {
-          read = await this.readKeychainApiKeyOffThread(providerId);
+          read = await this.readKeychainApiKeyAsync(providerId, { offThreadOnly: true });
         } catch {
-          return; // Presence stays unknown; the provider shows its configured-key status.
+          return false; // Presence stays unknown and is retried; the provider shows its configured-key status.
         }
+        // No off-thread read on this platform: presence stays unknown rather than block the Gateway.
+        if (!read.supported) return true;
         // A config replace, save, delete or fresh read since this pass started wins.
-        if (!read.supported || epoch !== this.keychainPresenceEpoch || this.keychainPresence.has(providerId)) return;
-        this.keychainPresence.set(providerId, Boolean(read.value));
+        if (epoch === this.keychainPresenceEpoch && !this.keychainPresence.has(providerId))
+          this.keychainPresence.set(providerId, Boolean(read.value));
+        return true;
       }),
     );
+    return reads.every(Boolean);
   }
 
   private getCachedSecretStatus(providerId: string): LlmProviderSecretStatus | undefined {
