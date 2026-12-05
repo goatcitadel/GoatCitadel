@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { splitMemoryNoteText } from "@goatcitadel/contracts";
 import { afterEach, it } from "node:test";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 import { SessionRepository } from "./session-repo.js";
@@ -215,32 +216,38 @@ it("projects only current, unchanged note embeddings under the canonical item id
       trustLevel: "trusted_operator",
       upsert: false,
     });
+  const content = "First notebook evidence. ".repeat(51) + "Second notebook evidence.";
   const saved = f.notes.write({
     binding,
     namespace: "notes",
     title: "Vectors",
-    content: "First notebook evidence. Second notebook evidence.",
+    content,
     metadata: {},
     actorId: "operator",
     upsert: false,
-    chunks: [
-      {
-        content: "First notebook evidence.",
-        embedding: [1, 0],
-        embeddingMetadata: { provider: "remote", modelId: "fixture", dimensions: 2, version: "1" },
-      },
-      {
-        content: "Second notebook evidence.",
-        embedding: [0, 1],
-        embeddingMetadata: { provider: "remote", modelId: "fixture", dimensions: 2, version: "1" },
-      },
-    ],
+    chunks: splitMemoryNoteText(content).map((chunk, index) => ({
+      content: chunk,
+      embedding: index === 0 ? [1, 0] : [0, 1],
+      embeddingMetadata: { provider: "remote", modelId: "fixture", dimensions: 2, version: "1" },
+    })),
   });
   const input = { workspaceId: "default", sessionId: "private" };
   const page = f.recall.listVectorPage(input);
   assert.equal(page.entries.length, 2);
   assert.ok(page.entries.every((entry) => entry.sourceType === "memory_item" && entry.sourceRef === saved.itemId));
   assert.equal(new Set(page.entries.map((entry) => entry.vectorRef)).size, 2);
+  const docId = saved.document.docId;
+  const docWorkspace = f.db.prepare("UPDATE knowledge_documents SET workspace_id = ? WHERE doc_id = ?");
+  docWorkspace.run("foreign", docId);
+  assert.deepEqual(f.recall.listVectorPage(input).entries, []);
+  docWorkspace.run("default", docId);
+  const sourceRef = f.db.prepare("UPDATE knowledge_documents SET source_ref = ? WHERE doc_id = ?");
+  sourceRef.run("incorrect-source", docId);
+  assert.deepEqual(f.recall.listVectorPage(input).entries, []);
+  sourceRef.run(`memory-item:${saved.itemId}`, docId);
+  const firstChunk = page.entries[0]!.vectorRef;
+  f.db.prepare("UPDATE knowledge_chunks SET content = 'Wrong text' WHERE chunk_id = ?").run(firstChunk);
+  assert.equal(f.recall.listVectorPage(input).entries.length, 1);
   f.db
     .prepare("UPDATE memory_items SET content='A new canonical note without fresh embeddings.' WHERE item_id=?")
     .run(saved.itemId);

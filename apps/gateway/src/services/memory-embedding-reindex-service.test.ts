@@ -440,7 +440,10 @@ describe("MemoryEmbeddingReindexService", () => {
     const { service, settle } = createService({ storage: fake.storage, embed, target: () => NOMIC });
     service.start();
     await vi.waitFor(() => expect(embed).toHaveBeenCalledTimes(3));
+    expect(service.isReindexing(NOMIC.profileId)).toBe(true);
     await service.close();
+    expect(service.progress().state).toBe("idle");
+    expect(service.isReindexing(NOMIC.profileId)).toBe(false);
     release?.();
     await settle();
     expect(fake.writes).toHaveLength(2);

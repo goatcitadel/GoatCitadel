@@ -257,15 +257,20 @@ export class MemoryRecallRepository {
     const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 200)));
     const rows = this.db
       .prepare(
-        `SELECT s.chunk_id,${boundedEmbeddingJson("s")},s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,NULL AS note_content,NULL AS note_metadata FROM knowledge_chunks s
+        `SELECT s.chunk_id,${boundedEmbeddingJson("s")},s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        NULL AS canonical_content,NULL AS artifact_metadata,s.content AS chunk_content,s.seq AS chunk_sequence FROM knowledge_chunks s
       JOIN knowledge_documents kd ON kd.doc_id = s.doc_id WHERE ${this.eligibility("knowledge_chunk")}
       AND s.chunk_id > @after AND s.embedding_json IS NOT NULL
+      AND kd.doc_id NOT IN (SELECT artifact_doc_id FROM memory_item_origins)
       UNION ALL
-      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,s.content AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        s.content AS canonical_content,kd.metadata_json AS artifact_metadata,c.content AS chunk_content,c.seq AS chunk_sequence
       FROM memory_items s JOIN memory_item_origins o ON o.item_id=s.item_id JOIN knowledge_documents kd ON kd.doc_id=o.artifact_doc_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
-      WHERE ${this.eligibility("memory_item")} AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
+      WHERE ${this.eligibility("memory_item")} AND kd.workspace_id = @workspaceId AND kd.source_type = 'memory'
+        AND kd.source_ref = 'memory-item:' || s.item_id AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
       UNION ALL
-      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,s.insight AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        s.insight AS canonical_content,kd.metadata_json AS artifact_metadata,c.content AS chunk_content,c.seq AS chunk_sequence
       FROM memory_learnings s JOIN knowledge_documents kd ON kd.source_type='memory' AND kd.workspace_id=s.workspace_id
         AND kd.source_ref='${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || s.learning_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
       WHERE ${this.eligibility("memory_learning")} AND LENGTH(s.insight)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
@@ -275,8 +280,11 @@ export class MemoryRecallRepository {
         chunk_id: string;
         source_kind: "knowledge_chunk" | "memory_item" | "memory_learning";
         source_ref: string;
-        note_content: string | null;
-        note_metadata: string | null;
+        artifact_source_ref: string;
+        canonical_content: string | null;
+        artifact_metadata: string | null;
+        chunk_content: string;
+        chunk_sequence: number | string;
         embedding_json: string | null;
         embedding_metadata_json: string | null;
       }>({
@@ -288,11 +296,11 @@ export class MemoryRecallRepository {
       });
     const page = rows.slice(0, limit);
     // A memory item's or learning's vector counts only while its text still matches the text that was embedded.
-    const current = page.filter((row) => {
-      if (row.source_kind === "knowledge_chunk") return true;
-      const key = row.source_kind === "memory_item" ? "memoryItemContentSha256" : "memoryLearningInsightSha256";
-      return matchesArtifactDigest(row.note_content, row.note_metadata, key);
-    });
+    const current = page.filter(
+      (row) =>
+        row.source_kind === "knowledge_chunk" ||
+        matchesCanonicalArtifact({ ...row, source_ref: row.artifact_source_ref }),
+    );
     return {
       entries: current.map((row) => ({
         sourceType: row.source_kind,

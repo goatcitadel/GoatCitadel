@@ -138,6 +138,7 @@ export class MemoryEmbeddingReindexService {
     this.controller?.abort(new Error("Gateway service is closing."));
     this.deps.onClose?.();
     await this.loop;
+    this.state = { ...IDLE_MEMORY_EMBEDDINGS_REINDEX };
   }
 
   private async drain(): Promise<void> {

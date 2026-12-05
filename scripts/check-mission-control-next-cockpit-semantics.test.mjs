@@ -136,6 +136,9 @@ describe("cockpit semantics guard", () => {
     assert.deepEqual(findUnguardedLinkHandlers(unsafeElse), [1]);
     const unrelated = '<a href="/work" onClick={(event) => { otherEvent.preventDefault(); go(event); }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(unrelated), []);
+    const loggedExit =
+      '<a href="/work" onClick={(event) => { if (isModifiedClick(event)) { log(event); return; } event.preventDefault(); }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(loggedExit), []);
   });
 
   it("resolves identically named handlers inside their own component scopes", () => {

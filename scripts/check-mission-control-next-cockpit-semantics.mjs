@@ -267,9 +267,7 @@ function leavesModifiedClicks(statement, eventName) {
   if (condition === undefined) return false;
   const exit = condition ? statement.thenStatement : statement.elseStatement;
   return Boolean(
-    exit &&
-    (ts.isReturnStatement(exit) ||
-      (ts.isBlock(exit) && exit.statements.length === 1 && ts.isReturnStatement(exit.statements[0]))),
+    exit && (ts.isReturnStatement(exit) || (ts.isBlock(exit) && exit.statements.some(ts.isReturnStatement))),
   );
 }
 
