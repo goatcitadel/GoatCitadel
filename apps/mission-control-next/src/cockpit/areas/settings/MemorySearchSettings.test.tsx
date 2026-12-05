@@ -282,6 +282,22 @@ describe("Settings › Memory › Memory search", () => {
     }
   });
 
+  it("offers the allowlist step for a loopback port 3002 address, which only Firecrawl may skip", async () => {
+    installGateway({ provider: "off" }, pseudoStatus);
+    const { container, unmount } = await mount();
+    try {
+      await vi.waitFor(() => expect(radio(container, "A remote embeddings service")).toBeTruthy());
+      await chooseRemote(container);
+      typeInto(field(container, "Service address"), "http://localhost:3002/v1/embeddings");
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("localhost:3002 is not in the outbound allowlist."),
+      );
+      expect(button(container, "Add localhost:3002 to the outbound allowlist")).toBeTruthy();
+    } finally {
+      unmount();
+    }
+  });
+
   it("keeps another operator's memory search change as a conflict when it lands with the allowlist change", async () => {
     installGateway({ provider: "off" }, pseudoStatus);
     const allowlistPatch = api.patchSettings.getMockImplementation()!;

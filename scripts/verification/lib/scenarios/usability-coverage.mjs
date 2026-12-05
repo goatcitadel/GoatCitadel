@@ -73,8 +73,8 @@ const DEFAULT_SETTINGS_TEST_REFS = Object.freeze([
 ]);
 
 export const EXPECTED_USABILITY_SURFACE_COUNTS = Object.freeze({
-  routes: 49,
-  shipped: 43,
+  routes: 50,
+  shipped: 44,
   experimental: 6,
   redirects: 20,
   directCompatibility: 3,
@@ -131,6 +131,7 @@ export const ROUTE_ACTIONS_BY_SLUG = Object.freeze({
   "settings-trust-policy": ["trust-policy-inspection-and-owner-handoff"],
   "settings-runtime": ["runtime-settings-update-and-conflict"],
   "settings-local-ai": ["hardware-readiness-and-not-configured-reason"],
+  "settings-memory": ["memory-settings-render-from-gateway-state"],
   "settings-workspaces": ["workspace-create-select-archive-restore", "workspace-isolation"],
   "settings-budget": ["budget-mode-update-and-conflict"],
   "settings-integrations": ["integration-validation-and-diagnostics", "sandbox-destination"],

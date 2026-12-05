@@ -150,7 +150,8 @@ export function MemorySearchSettings() {
   const draftUrl = value.url?.trim();
   const gapHost =
     value.provider === "remote" && draftUrl && !remoteDraftProblem(value).url && hostOfAddress(draftUrl)
-      ? isBaseUrlAllowlisted(draftUrl, settings.data?.networkAllowlist ?? [])
+      ? // The Gateway's remote embeddings check has no Firecrawl loopback exception.
+        isBaseUrlAllowlisted(draftUrl, settings.data?.networkAllowlist ?? [], { firecrawlLoopback: false })
         ? undefined
         : hostOfAddress(draftUrl)
       : undefined;

@@ -156,12 +156,13 @@ export function hostOf(baseUrl: string): string | undefined {
  * Client-side preview of the Gateway allowlist check, used only to offer the "add host" step.
  * The Gateway re-checks on save and on every tool call. Like the Gateway, a loopback or private LAN address passes
  * only by an exact host and port entry; a hostname-only entry or a wildcard does not cover it. A channel bridge
- * keeps its own looser reading, so it asks with `hostOnlyEntriesCoverPrivate`.
+ * keeps its own looser reading, so it asks with `hostOnlyEntriesCoverPrivate`. The loopback port 3002 exception is
+ * Firecrawl's alone; another owner, such as remote memory embeddings, turns it off with `firecrawlLoopback: false`.
  */
 export function isBaseUrlAllowlisted(
   baseUrl: string,
   allowlist: readonly string[],
-  options: { hostOnlyEntriesCoverPrivate?: boolean } = {},
+  options: { hostOnlyEntriesCoverPrivate?: boolean; firecrawlLoopback?: boolean } = {},
 ): boolean {
   let parsed: URL;
   try {
@@ -169,7 +170,7 @@ export function isBaseUrlAllowlisted(
   } catch {
     return false;
   }
-  if (isLocalHost(parsed.hostname) && parsed.port === "3002") return true;
+  if (options.firecrawlLoopback !== false && isLocalHost(parsed.hostname) && parsed.port === "3002") return true;
   const host = parsed.host.toLowerCase();
   const hostname = parsed.hostname.toLowerCase();
   // The Gateway always refuses these for a service address, listed or not (a channel bridge keeps its own reading).

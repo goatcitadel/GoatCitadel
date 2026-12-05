@@ -40,6 +40,10 @@ describe("allowlist preview matches the Gateway", () => {
     expect(isBaseUrlAllowlisted("http://127.0.0.1:3002", [])).toBe(true);
     expect(isBaseUrlAllowlisted("http://localhost:3002", [])).toBe(true);
   });
+  it("keeps the loopback port 3002 exception to Firecrawl", () => {
+    expect(isBaseUrlAllowlisted("http://127.0.0.1:3002", [], { firecrawlLoopback: false })).toBe(false);
+    expect(isBaseUrlAllowlisted("http://localhost:3002", [], { firecrawlLoopback: false })).toBe(false);
+  });
   it("refuses loopback on another port and reserved addresses even when listed, as the Gateway does", () => {
     expect(isBaseUrlAllowlisted("http://127.0.0.1:9", ["127.0.0.1:9"])).toBe(false);
     expect(isBaseUrlAllowlisted("http://localhost:9", ["localhost:9", "localhost"])).toBe(false);
