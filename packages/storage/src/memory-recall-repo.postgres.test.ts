@@ -119,7 +119,12 @@ for (const lineage of ["fresh", "upgraded"] as const) {
         assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
         for (const chunk of page.chunks) {
           const generation = await worker.memoryRecall.readGeneration();
-          await worker.knowledge.updateChunkEmbedding(chunk.chunkId, [1, 0], { profileId: TARGET_PROFILE });
+          const metadata = { profileId: TARGET_PROFILE };
+          assert.equal(
+            await worker.memoryRecall.updateEmbeddingRepairChunk({ ...chunk, content: "stale" }, [1, 0], metadata),
+            false,
+          );
+          assert.equal(await worker.memoryRecall.updateEmbeddingRepairChunk(chunk, [1, 0], metadata), true);
           assert.ok((await worker.memoryRecall.readGeneration()) > generation);
         }
         assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {

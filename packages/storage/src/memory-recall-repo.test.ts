@@ -145,6 +145,38 @@ it("repair page lists pseudo and missing vectors as stale", () => {
   assert.ok(repo.readGeneration() > generation);
   assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 3, stale: 0, total: 3 });
   assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+
+  const setVector = db.prepare("UPDATE knowledge_chunks SET embedding_json = @vector WHERE chunk_id = @chunkId");
+  setVector.run({ vector: "malformed", chunkId: stalePseudo!.chunkId });
+  setVector.run({ vector: "[]", chunkId: missing!.chunkId });
+  const repairs = repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks;
+  assert.deepEqual(
+    repairs.map((chunk) => chunk.chunkId),
+    [stalePseudo!.chunkId, missing!.chunkId].sort(),
+  );
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 1, stale: 2, total: 3 });
+
+  const snapshot = repairs[0]!;
+  const metadata = { provider: "remote", profileId: target };
+  assert.equal(repo.updateEmbeddingRepairChunk({ ...snapshot, content: "stale content" }, [1, 0], metadata), false);
+  assert.equal(
+    repo.updateEmbeddingRepairChunk({ ...snapshot, workspaceId: "another-workspace" }, [1, 0], metadata),
+    false,
+  );
+  assert.equal(repo.updateEmbeddingRepairChunk(snapshot, [1, 0], metadata), true);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 2, stale: 1, total: 3 });
+
+  knowledge.createDocumentWithChunks(
+    { namespace: "notes", title: "Many", sourceType: "memory", sourceRef: "many", workspaceId: "default" },
+    Array.from({ length: 201 }, (_, index) => ({ content: `note ${index}` })),
+  );
+  const firstCount = repo.countEmbeddingProfiles({ targetProfileId: target });
+  assert.equal(firstCount.total, 200);
+  assert.ok(firstCount.after);
+  const nextCount = repo.countEmbeddingProfiles({ targetProfileId: target, after: firstCount.after });
+  assert.equal(nextCount.total, 4);
+  assert.equal(nextCount.current + firstCount.current, 2);
+  assert.equal(nextCount.after, undefined);
 });
 
 it("gives a saved learning one vector chunk that recall pages as the learning, never as knowledge", () => {

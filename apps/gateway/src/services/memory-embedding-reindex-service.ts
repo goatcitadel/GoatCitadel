@@ -17,7 +17,7 @@ import type { LlmService } from "./llm-service.js";
 /**
  * Background re-embed of stored memory vectors whose embedding profile is not
  * the active one: pseudo vectors once a real provider runs, and every vector
- * after a model switch. Writes go through `knowledge.updateChunkEmbedding`,
+ * after a model switch. Writes use a conditional storage update,
  * whose recall trigger bumps the generation, so the semantic index rebuilds.
  *
  * - Only vectors stamped with the target profile are written. A fallback
@@ -50,10 +50,12 @@ export interface MemoryEmbeddingReindexDeps {
   storage: {
     memoryRecall: Pick<
       AsyncStorage["memoryRecall"],
-      "listEmbeddingRepairPage" | "countEmbeddingProfiles" | "isEmbeddingRepairChunkEligible"
+      | "listEmbeddingRepairPage"
+      | "countEmbeddingProfiles"
+      | "isEmbeddingRepairChunkEligible"
+      | "updateEmbeddingRepairChunk"
     > &
       Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts">>;
-    knowledge: Pick<AsyncStorage["knowledge"], "updateChunkEmbedding">;
   };
   /** One embedding through the shared seam (`generateEmbedding`, purpose `embedding_repair`). */
   embed: (input: MemoryEmbeddingReindexEmbedInput) => Promise<GeneratedEmbedding>;
@@ -167,7 +169,8 @@ export class MemoryEmbeddingReindexService {
         if (halted) return halted;
       }
       this.state = { state: "running", targetProfileId, current: 0, stale: 0, total: 0 };
-      const counts = await this.count(targetProfileId);
+      const counts = await this.count(target, controller);
+      if (typeof counts === "string") return counts;
       this.state = { state: counts.stale ? "running" : "idle", targetProfileId, ...counts };
       if (!counts.stale) return "done";
       let after: string | undefined;
@@ -185,7 +188,8 @@ export class MemoryEmbeddingReindexService {
         after = page.after;
         await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
       }
-      const final = await this.count(targetProfileId);
+      const final = await this.count(target, controller);
+      if (typeof final === "string") return final;
       this.state = { state: "idle", targetProfileId, ...final };
       return "done";
     } catch (error) {
@@ -210,9 +214,8 @@ export class MemoryEmbeddingReindexService {
       const generated = await this.embedChunk(target, controller, chunk);
       if (generated === "skip") continue;
       if (typeof generated === "string") return generated;
-      await this.deps.storage.knowledge.updateChunkEmbedding(chunk.chunkId, generated.embedding, {
-        ...generated.metadata,
-      });
+      if (!(await this.recall.updateEmbeddingRepairChunk(chunk, generated.embedding, { ...generated.metadata })))
+        continue;
       this.state = { ...this.state, current: this.state.current + 1, stale: Math.max(0, this.state.stale - 1) };
     }
     return "done";
@@ -279,8 +282,23 @@ export class MemoryEmbeddingReindexService {
     return this.deps.storage.memoryRecall;
   }
 
-  private count(targetProfileId: string) {
-    return this.recall.countEmbeddingProfiles({ targetProfileId });
+  private async count(target: MemoryEmbeddingProfile, controller: AbortController) {
+    const totals = { current: 0, stale: 0, total: 0 };
+    let after: string | undefined;
+    for (;;) {
+      const halted = await this.checkpoint(target, controller);
+      if (halted) return halted;
+      const page = await this.recall.countEmbeddingProfiles({
+        targetProfileId: target.profileId,
+        ...(after ? { after } : {}),
+      });
+      totals.current += page.current;
+      totals.stale += page.stale;
+      totals.total += page.total;
+      if (!page.after || page.after === after) return totals;
+      after = page.after;
+      await (this.deps.yieldBetweenBatches ?? yieldToForeground)();
+    }
   }
 
   private fail(): void {

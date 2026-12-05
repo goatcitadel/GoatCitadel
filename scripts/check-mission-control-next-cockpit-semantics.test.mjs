@@ -68,15 +68,26 @@ describe("cockpit semantics guard", () => {
     assert.deepEqual(checkFile("ui/EmptyState.tsx", '<section role="status"><h2>Empty</h2></section>'), [
       "ui/EmptyState.tsx: EmptyState must not be a live region",
     ]);
+    assert.deepEqual(checkFile("ui/EmptyState.tsx", '<section role="group"/>'), []);
+    assert.deepEqual(checkFile("ui/EmptyState.tsx", '<section aria-live="polite"/>'), [
+      "ui/EmptyState.tsx: EmptyState must not be a live region",
+    ]);
     assert.deepEqual(checkFile("ui/Callout.tsx", '<strong>{"Problem: "}</strong>'), [
       'ui/Callout.tsx: no "Problem:"-style prefixes',
     ]);
-    assert.deepEqual(checkFile("ui/Callout.tsx", "<div role={live ? \"alert\" : undefined}>{children}</div>"), []);
+    assert.deepEqual(checkFile("ui/Callout.tsx", '<div role={live ? "alert" : undefined}>{children}</div>'), []);
   });
 
   it("counts every live-region form", () => {
-    assert.equal(countLiveRegions('<p role="status"/><p role="alert"/><p aria-live="polite"/><p role={x ? "alert" : "status"}/>'), 4);
+    assert.equal(
+      countLiveRegions('<p role="status"/><p role="alert"/><p aria-live="polite"/><p role={x ? "alert" : "status"}/>'),
+      4,
+    );
     assert.equal(countLiveRegions('<p role="group"/>'), 0);
+    assert.equal(
+      countLiveRegions('<p role="status" aria-live="polite"/><p aria-live="off"/><p role="alert" aria-live="off"/>'),
+      1,
+    );
   });
 
   it("allows layer-level z-index only in layer owners", () => {
@@ -98,8 +109,15 @@ describe("cockpit semantics guard", () => {
     assert.deepEqual(checkFile("areas/inbox/NewLink.tsx", intercepting), [
       "areas/inbox/NewLink.tsx:1: intercepts clicks on a link without isModifiedClick",
     ]);
-    const guarded = '<a href="/work" onClick={(event) => { if (isModifiedClick(event)) return; event.preventDefault(); }}>Work</a>';
+    const guarded =
+      '<a href="/work" onClick={(event) => { if (isModifiedClick(event)) return; event.preventDefault(); }}>Work</a>';
     assert.deepEqual(checkFile("areas/inbox/NewLink.tsx", guarded), []);
+    const reversed =
+      '<a href="/work" onClick={(event) => { event.preventDefault(); if (isModifiedClick(event)) return; }}>Work</a>';
+    const commentOnly =
+      '<a href="/work" onClick={(event) => { /* if (isModifiedClick(event)) return; */ event.preventDefault(); }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(reversed), [1]);
+    assert.deepEqual(findUnguardedLinkHandlers(commentOnly), [1]);
   });
 
   it("checks every link handler on its own, inline or named", () => {

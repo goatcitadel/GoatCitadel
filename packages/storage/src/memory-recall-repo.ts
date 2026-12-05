@@ -372,16 +372,51 @@ export class MemoryRecallRepository {
     return row?.workspace_id === input.workspaceId && row.content === input.content;
   }
 
-  /** How many re-index candidates already carry the target profile; the same scope and rules as the repair page. */
-  public countEmbeddingProfiles(input: { targetProfileId: string }): { current: number; stale: number; total: number } {
+  /** Commit the vector only if the original eligible content and workspace still match. */
+  public updateEmbeddingRepairChunk(
+    input: { chunkId: string; workspaceId: string; content: string },
+    embedding: number[],
+    embeddingMetadata: Record<string, unknown>,
+  ): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE knowledge_chunks AS c SET embedding_json = @embeddingJson, embedding_metadata_json = @metadataJson
+        WHERE c.chunk_id = @chunkId AND c.content = @content AND EXISTS (
+          SELECT 1 FROM knowledge_documents kd WHERE kd.doc_id = c.doc_id AND kd.workspace_id = @workspaceId
+            AND ${EMBEDDING_REPAIR_SCOPE}
+        )`,
+      )
+      .run({
+        chunkId: input.chunkId,
+        workspaceId: input.workspaceId,
+        content: input.content,
+        embeddingJson: JSON.stringify(embedding),
+        metadataJson: JSON.stringify(embeddingMetadata),
+      });
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /** One bounded page of profile counts, with the same scope and vector validation as the repair page. */
+  public countEmbeddingProfiles(input: { targetProfileId: string; after?: string }): {
+    current: number;
+    stale: number;
+    total: number;
+    after?: string;
+  } {
     const rows = this.db
       .prepare(
-        `SELECT ${EMBEDDING_REPAIR_COLUMNS} FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
-        WHERE ${EMBEDDING_REPAIR_SCOPE}`,
+        `SELECT c.chunk_id, ${EMBEDDING_REPAIR_COLUMNS} FROM knowledge_chunks c
+        JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+        WHERE ${EMBEDDING_REPAIR_SCOPE} AND c.chunk_id > @after ORDER BY c.chunk_id LIMIT @limit`,
       )
-      .all<EmbeddingRepairRow>();
-    const current = rows.filter((row) => storedEmbeddingProfileId(row) === input.targetProfileId).length;
-    return { current, stale: rows.length - current, total: rows.length };
+      .all<EmbeddingRepairRow & { chunk_id: string }>({
+        after: input.after ?? "",
+        limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+      });
+    const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
+    const current = page.filter((row) => storedEmbeddingProfileId(row) === input.targetProfileId).length;
+    const after = rows.length > page.length ? page.at(-1)?.chunk_id : undefined;
+    return { current, stale: page.length - current, total: page.length, ...(after === undefined ? {} : { after }) };
   }
 
   private privateScope(input: { workspaceId: string; sessionId: string }): boolean {
@@ -496,25 +531,27 @@ const EMBEDDING_REPAIR_SCOPE = `kd.source_type = 'memory' AND kd.workspace_id IS
     WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ri.status = 'active'))
   AND (kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' OR EXISTS (SELECT 1 FROM memory_learnings rl
     WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id AND rl.status = 'trusted'))`;
-const EMBEDDING_REPAIR_COLUMNS =
-  "CASE WHEN c.embedding_json IS NULL THEN 1 ELSE 0 END AS embedding_missing, c.embedding_metadata_json";
+// 16,384 supported dimensions fit with up to 32 JSON characters per finite number.
+const EMBEDDING_REPAIR_COLUMNS = `CASE WHEN length(c.embedding_json) <= 524288 THEN c.embedding_json END AS embedding_json,
+  CASE WHEN length(c.embedding_metadata_json) <= 8000 THEN c.embedding_metadata_json END AS embedding_metadata_json`;
 const EMBEDDING_REPAIR_SCAN_ROWS = 200;
 const EMBEDDING_REPAIR_MAX_SCANS = 5;
 
 interface EmbeddingRepairRow {
-  embedding_missing: number | string | boolean;
+  embedding_json: string | null;
   embedding_metadata_json: string | null;
 }
 
 /** The stored vector's profile id, or `undefined` when the vector or its metadata is missing or unreadable. */
 function storedEmbeddingProfileId(row: EmbeddingRepairRow): string | undefined {
-  if (Number(row.embedding_missing) === 1 || row.embedding_missing === true) return undefined;
   const raw = row.embedding_metadata_json;
   if (!raw || raw.length > 8000) return undefined;
   const metadata = safeJsonParse<unknown>(raw, undefined);
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
   const profileId = (metadata as { profileId?: unknown }).profileId;
-  return typeof profileId === "string" && profileId ? profileId : undefined;
+  if (typeof profileId !== "string" || !profileId || !row.embedding_json) return undefined;
+  const vector = safeJsonParse<unknown>(row.embedding_json, undefined);
+  return Array.isArray(vector) && vector.length > 0 && vector.every(Number.isFinite) ? profileId : undefined;
 }
 
 function unavailableCoverage(reason: string): RecallCoverage {

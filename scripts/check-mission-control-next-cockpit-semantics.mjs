@@ -12,6 +12,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,7 +56,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 909: Settings › Memory search announces why its status read or a model download failed, a checksum or local server
 // failure (one each), the allowlist step's outcome and the re-index progress sentence (+6). Its loading line and
 // polled match-mode line are not announced.
-export const LIVE_REGION_BUDGET = 909;
+// 908: count announcing elements once and exclude explicit aria-live="off".
+export const LIVE_REGION_BUDGET = 908;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;
@@ -91,14 +93,53 @@ export const MODIFIED_CLICK_BASELINE = new Set([
   "ui/ClassicOwnerLink.tsx",
 ]);
 
-/** Live regions, including a Callout left announcing (it is role=status/alert unless announce={false}). */
+function cockpitSource(contents) {
+  return ts.createSourceFile("cockpit.tsx", contents, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+}
+
+function walkSyntax(node, visit) {
+  visit(node);
+  ts.forEachChild(node, (child) => walkSyntax(child, visit));
+}
+
+function jsxAttribute(node, name) {
+  return node.attributes.properties.find(
+    (attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText() === name,
+  );
+}
+
+function attributeValue(attribute) {
+  const value = attribute?.initializer;
+  return value && ts.isJsxExpression(value) ? value.expression : value;
+}
+
+function isLiteral(node, value) {
+  return Boolean(node && ts.isStringLiteralLike(node) && node.text === value);
+}
+
+function hasAnnouncingRole(node) {
+  return Boolean(
+    node &&
+    (isLiteral(node, "status") ||
+      isLiteral(node, "alert") ||
+      ts.forEachChild(node, (child) => hasAnnouncingRole(child) || undefined)),
+  );
+}
+
+/** Count an announcing JSX element once. Dynamic aria-live values may announce. */
 export function countLiveRegions(contents) {
-  const explicit = (contents.match(/role="(?:status|alert)"|role=\{[^}]*["'](?:status|alert)["']|aria-live=/g) ?? [])
-    .length;
-  const callouts = [...contents.matchAll(/<Callout\b([^>]*)>/g)].filter(
-    (match) => !/\bannounce=\{false\}/.test(match[1]),
-  ).length;
-  return explicit + callouts;
+  if (!/aria-live|role=|<Callout\b/.test(contents)) return 0;
+  let count = 0;
+  walkSyntax(cockpitSource(contents), (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    const ariaLive = attributeValue(jsxAttribute(node, "aria-live"));
+    if (isLiteral(ariaLive, "off")) return;
+    const role = attributeValue(jsxAttribute(node, "role"));
+    const announces = attributeValue(jsxAttribute(node, "announce"));
+    const callout = node.tagName.getText() === "Callout" && announces?.kind !== ts.SyntaxKind.FalseKeyword;
+    if (ariaLive || hasAnnouncingRole(role) || callout) count++;
+  });
+  return count;
 }
 
 /*
@@ -162,7 +203,7 @@ export function countSemanticRatchets(relativePath, contents) {
 export function checkFile(relativePath, contents) {
   const findings = [];
   if (NON_LIVE_PRIMITIVES.includes(relativePath)) {
-    if (relativePath === "ui/EmptyState.tsx" && /role=/.test(contents))
+    if (relativePath === "ui/EmptyState.tsx" && countLiveRegions(contents) > 0)
       findings.push(`${relativePath}: EmptyState must not be a live region`);
     if (BANNED_PREFIXES.test(contents)) findings.push(`${relativePath}: no "Problem:"-style prefixes`);
   }
@@ -178,48 +219,79 @@ export function checkFile(relativePath, contents) {
   return findings;
 }
 
-/** Returns the text between the brace at `open` and its matching close brace (string contents are skipped). */
-function braceBody(source, open) {
-  let depth = 0;
-  let quote = null;
-  for (let index = open; index < source.length; index += 1) {
-    const char = source[index];
-    if (quote) {
-      if (char === "\\") index += 1;
-      else if (char === quote) quote = null;
-    } else if (char === '"' || char === "'" || char === "`") quote = char;
-    else if (char === "{") depth += 1;
-    else if (char === "}" && --depth === 0) return source.slice(open + 1, index);
+function cancelsClick(node) {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === "preventDefault"
+  )
+    return true;
+  return Boolean(ts.forEachChild(node, (child) => cancelsClick(child) || undefined));
+}
+
+function leavesModifiedClicks(statement, eventName) {
+  if (!ts.isIfStatement(statement)) return false;
+  const condition = statement.expression;
+  if (
+    !ts.isCallExpression(condition) ||
+    !ts.isIdentifier(condition.expression) ||
+    condition.expression.text !== "isModifiedClick" ||
+    condition.arguments[0]?.getText() !== eventName
+  )
+    return false;
+  const exit = statement.thenStatement;
+  return (
+    ts.isReturnStatement(exit) ||
+    (ts.isBlock(exit) && exit.statements.length === 1 && ts.isReturnStatement(exit.statements[0]))
+  );
+}
+
+function hasUnguardedCancellation(handler) {
+  if (!handler.body) return false;
+  if (!ts.isBlock(handler.body)) return cancelsClick(handler.body);
+  const eventName = handler.parameters[0]?.name.getText();
+  for (const statement of handler.body.statements) {
+    if (cancelsClick(statement)) return true;
+    if (eventName && leavesModifiedClicks(statement, eventName)) return false;
   }
-  return "";
+  return false;
 }
 
-function namedHandlerBody(source, name) {
-  const declaration = new RegExp(`(?:const|let|function)\\s+${name}\\b[^{]*`).exec(source);
-  return declaration ? braceBody(source, declaration.index + declaration[0].length) : "";
-}
-
-/**
- * Line numbers of onClick handlers on elements with an href that cancel the click without first leaving modified
- * clicks to the browser. Each handler is checked on its own, inline or named, so one guarded link cannot hide
- * another.
- */
+/** Inspects actual handler statements, including named and inline click handlers. */
 export function findUnguardedLinkHandlers(contents) {
-  const lines = [];
-  for (const match of contents.matchAll(/onClick=\{/g)) {
-    const expression = braceBody(contents, match.index + "onClick=".length);
-    const tag = contents.slice(contents.lastIndexOf("<", match.index), match.index);
-    if (
-      !/\bhref=/.test(tag) &&
-      !/\bhref=/.test(contents.slice(match.index, contents.indexOf(">", match.index + 9 + expression.length)))
-    )
-      continue;
-    const named = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(expression);
-    const body = named ? namedHandlerBody(contents, named[1]) : expression;
-    if (/preventDefault\(\)/.test(body) && !/isModifiedClick/.test(body))
-      lines.push(contents.slice(0, match.index).split(/\r?\n/).length);
-  }
-  return lines;
+  if (!contents.includes("preventDefault") || !contents.includes("onClick")) return [];
+  const source = cockpitSource(contents);
+  const handlers = new Map();
+  const links = [];
+  walkSyntax(source, (node) => {
+    const named = ts.isFunctionDeclaration(node)
+      ? node
+      : ts.isVariableDeclaration(node) &&
+          node.initializer &&
+          (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+        ? node.initializer
+        : undefined;
+    if (named && node.name && ts.isIdentifier(node.name)) {
+      const existing = handlers.get(node.name.text) ?? [];
+      handlers.set(node.name.text, [...existing, named]);
+    }
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && jsxAttribute(node, "href")) {
+      const click = jsxAttribute(node, "onClick");
+      if (click) links.push(click);
+    }
+  });
+  return links.flatMap((link) => {
+    const expression = attributeValue(link);
+    if (!expression) return [];
+    const candidates = ts.isIdentifier(expression)
+      ? (handlers.get(expression.text) ?? [])
+      : ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)
+        ? [expression]
+        : [];
+    return candidates.some(hasUnguardedCancellation)
+      ? [source.getLineAndCharacterOfPosition(link.getStart(source)).line + 1]
+      : [];
+  });
 }
 
 async function walk(dir) {
