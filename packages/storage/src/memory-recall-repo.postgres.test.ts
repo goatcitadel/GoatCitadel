@@ -177,6 +177,19 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           await worker.memoryRecall.updateEmbeddingRepairChunk(managed, targetVector, { profileId: TARGET_PROFILE }),
           true,
         );
+        await seed.query("UPDATE knowledge_chunks SET content = 'Different chunk' WHERE chunk_id = $1", [
+          managed.chunkId,
+        ]);
+        const altered = { ...managed, content: "Different chunk" };
+        assert.equal(await worker.memoryRecall.isEmbeddingRepairChunkEligible(altered), false);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(altered, targetVector, { profileId: TARGET_PROFILE }),
+          false,
+        );
+        await seed.query("UPDATE knowledge_chunks SET content = $1 WHERE chunk_id = $2", [
+          managed.content,
+          managed.chunkId,
+        ]);
         await seed.query("UPDATE memory_learnings SET insight = 'Edited insight' WHERE learning_id = 'managed-learn'");
         assert.equal(await worker.memoryRecall.isEmbeddingRepairChunkEligible(managed), false);
         assert.equal(

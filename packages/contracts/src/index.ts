@@ -8,6 +8,7 @@ export * from "./capability-scope.js";
 export type * from "./continuation-gate.js";
 export type * from "./evidence.js";
 export type * from "./memory-write-gate.js";
+export { splitMemoryNoteText } from "./memory-write-gate.js";
 export type * from "./session.js";
 export * from "./session-control.js";
 export type * from "./runtime-lifecycle.js";

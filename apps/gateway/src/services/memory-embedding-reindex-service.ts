@@ -237,7 +237,7 @@ export class MemoryEmbeddingReindexService {
         const halted = this.halted(target, controller);
         if (halted) return halted;
         if (!eligible) return "skip";
-        if (this.deps.ready()) break;
+        if (this.runtimeReady) break;
       }
       const generated = await this.deps.embed({
         text: chunk.content,
@@ -265,7 +265,7 @@ export class MemoryEmbeddingReindexService {
   ): Promise<PassOutcome | undefined> {
     for (;;) {
       const halted = this.halted(target, controller);
-      if (halted || this.deps.ready()) return halted;
+      if (halted || this.runtimeReady) return halted;
       await this.pause(MEMORY_EMBEDDING_REINDEX_READY_POLL_MS, controller);
     }
   }
@@ -283,6 +283,10 @@ export class MemoryEmbeddingReindexService {
 
   private currentTargetId(): string | undefined {
     return reindexTargetId(this.deps.target());
+  }
+
+  private get runtimeReady(): boolean {
+    return this.deps.ready();
   }
 
   private get recall() {

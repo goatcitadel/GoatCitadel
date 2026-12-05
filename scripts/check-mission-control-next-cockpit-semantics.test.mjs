@@ -123,6 +123,10 @@ describe("cockpit semantics guard", () => {
     const nested =
       '<a href="/work" onClick={(event) => { const unused = () => event.preventDefault(); if (isModifiedClick(event)) return; event.preventDefault(); }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(nested), []);
+    const inverse = '<a href="/work" onClick={(event) => { if (!isModifiedClick(event)) { event.preventDefault(); go(); } }}>Work</a>';
+    const unsafeElse = '<a href="/work" onClick={(event) => { if (!isModifiedClick(event)) { go(); } else { event.preventDefault(); } }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(inverse), []);
+    assert.deepEqual(findUnguardedLinkHandlers(unsafeElse), [1]);
   });
 
   it("resolves identically named handlers inside their own component scopes", () => {

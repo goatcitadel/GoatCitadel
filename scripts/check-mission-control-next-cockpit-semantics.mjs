@@ -227,40 +227,56 @@ export function checkFile(relativePath, contents) {
   return findings;
 }
 
-function cancelsClick(node) {
-  if (ts.isFunctionLike(node)) return false;
+function cancelsClick(node, eventName) {
+  if (!node || ts.isFunctionLike(node)) return false;
+  if (ts.isIfStatement(node)) {
+    const condition = modifiedClickCondition(node.expression, eventName);
+    if (condition !== undefined) return cancelsClick(condition ? node.thenStatement : node.elseStatement, eventName);
+  }
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.name.text === "preventDefault"
   )
     return true;
-  return Boolean(ts.forEachChild(node, (child) => cancelsClick(child) || undefined));
+  return Boolean(ts.forEachChild(node, (child) => cancelsClick(child, eventName) || undefined));
 }
 
-function leavesModifiedClicks(statement, eventName) {
-  if (!ts.isIfStatement(statement)) return false;
-  const condition = statement.expression;
+function modifiedClickCondition(condition, eventName) {
+  if (!eventName) return undefined;
+  if (ts.isParenthesizedExpression(condition)) return modifiedClickCondition(condition.expression, eventName);
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = modifiedClickCondition(condition.operand, eventName);
+    return operand === undefined ? undefined : !operand;
+  }
   if (
     !ts.isCallExpression(condition) ||
     !ts.isIdentifier(condition.expression) ||
     condition.expression.text !== "isModifiedClick" ||
     condition.arguments[0]?.getText() !== eventName
   )
-    return false;
-  const exit = statement.thenStatement;
-  return (
-    ts.isReturnStatement(exit) ||
-    (ts.isBlock(exit) && exit.statements.length === 1 && ts.isReturnStatement(exit.statements[0]))
+    return undefined;
+  return true;
+}
+
+function leavesModifiedClicks(statement, eventName) {
+  if (!ts.isIfStatement(statement)) return false;
+  const condition = modifiedClickCondition(statement.expression, eventName);
+  if (condition === undefined) return false;
+  const exit = condition ? statement.thenStatement : statement.elseStatement;
+  return Boolean(
+    exit &&
+    (ts.isReturnStatement(exit) ||
+      (ts.isBlock(exit) && exit.statements.length === 1 && ts.isReturnStatement(exit.statements[0]))),
   );
 }
 
 function hasUnguardedCancellation(handler) {
   if (!handler.body) return false;
-  if (!ts.isBlock(handler.body)) return cancelsClick(handler.body);
   const eventName = handler.parameters[0]?.name.getText();
+  if (!ts.isBlock(handler.body)) return cancelsClick(handler.body, eventName);
   for (const statement of handler.body.statements) {
-    if (cancelsClick(statement)) return true;
+    if (cancelsClick(statement, eventName)) return true;
     if (eventName && leavesModifiedClicks(statement, eventName)) return false;
   }
   return false;

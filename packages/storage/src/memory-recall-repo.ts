@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   MAX_MEMORY_EMBEDDINGS_DIMENSIONS,
+  splitMemoryNoteText,
   type MemoryCorpusSearchRequest,
   type MemoryCorpusSearchResult,
   type MemoryRecallSourceType,
@@ -328,11 +329,11 @@ export class MemoryRecallRepository {
     for (let scan = 0; scan < EMBEDDING_REPAIR_MAX_SCANS && chunks.length < limit; scan++) {
       const rows = this.db
         .prepare(
-          `SELECT c.chunk_id, c.content, kd.workspace_id, ${EMBEDDING_REPAIR_BINDING_COLUMNS}, ${EMBEDDING_REPAIR_COLUMNS}
+          `SELECT c.chunk_id, kd.workspace_id, ${EMBEDDING_REPAIR_BINDING_COLUMNS}, ${EMBEDDING_REPAIR_COLUMNS}
           FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
           WHERE ${EMBEDDING_REPAIR_SCOPE} AND c.chunk_id > @after ORDER BY c.chunk_id LIMIT @limit`,
         )
-        .all<EmbeddingRepairRow & { chunk_id: string; content: string; workspace_id: string }>({
+        .all<EmbeddingRepairRow & { chunk_id: string; workspace_id: string }>({
           after: cursor,
           limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
           now,
@@ -347,7 +348,7 @@ export class MemoryRecallRepository {
           chunks.push({
             chunkId: row.chunk_id,
             workspaceId: row.workspace_id,
-            content: String(row.content),
+            content: row.chunk_content,
             ...(profileId ? { profileId } : {}),
           });
         }
@@ -399,7 +400,7 @@ export class MemoryRecallRepository {
         ? ""
         : `AND kd.metadata_json = @artifactMetadata AND (${EMBEDDING_REPAIR_CANONICAL_TEXT}) = @canonicalContent`;
     const sql = `UPDATE knowledge_chunks AS c SET embedding_json = @embeddingJson, embedding_metadata_json = @metadataJson
-        WHERE c.chunk_id = @chunkId AND c.content = @content AND EXISTS (
+        WHERE c.chunk_id = @chunkId AND c.content = @content AND c.seq = @chunkSequence AND EXISTS (
           SELECT 1 FROM knowledge_documents kd WHERE kd.doc_id = c.doc_id AND kd.workspace_id = @workspaceId
             AND kd.source_ref = @sourceRef AND ${EMBEDDING_REPAIR_SCOPE} ${canonicalCondition}
         )`;
@@ -412,6 +413,7 @@ export class MemoryRecallRepository {
         metadataJson: JSON.stringify(embeddingMetadata),
         now: new Date().toISOString(),
         sourceRef: binding.source_ref,
+        chunkSequence: binding.chunk_sequence,
         artifactMetadata: binding.artifact_metadata,
         canonicalContent: binding.canonical_content,
       }),
@@ -570,7 +572,7 @@ const EMBEDDING_REPAIR_CANONICAL_TEXT = `CASE
       AND rl.workspace_id = kd.workspace_id AND rl.status = 'trusted' AND length(rl.insight) <= 65536
   )
   END`;
-const EMBEDDING_REPAIR_BINDING_COLUMNS = `kd.source_ref,
+const EMBEDDING_REPAIR_BINDING_COLUMNS = `kd.source_ref, c.content AS chunk_content, c.seq AS chunk_sequence,
   CASE WHEN length(kd.metadata_json) <= 200000 THEN kd.metadata_json END AS artifact_metadata,
   ${EMBEDDING_REPAIR_CANONICAL_TEXT} AS canonical_content`;
 // Reserve up to 32 JSON characters per finite number, including its separator.
@@ -591,6 +593,8 @@ interface EmbeddingRepairTarget {
 
 interface EmbeddingRepairBinding {
   source_ref: string;
+  chunk_content: string;
+  chunk_sequence: number | string;
   artifact_metadata: string | null;
   canonical_content: string | null;
 }
@@ -602,7 +606,12 @@ function matchesCanonicalArtifact(row: EmbeddingRepairBinding): boolean {
       ? "memoryLearningInsightSha256"
       : undefined;
   if (!key) return true;
-  return matchesArtifactDigest(row.canonical_content, row.artifact_metadata, key);
+  if (row.canonical_content === null || !matchesArtifactDigest(row.canonical_content, row.artifact_metadata, key))
+    return false;
+  const index = Number(row.chunk_sequence);
+  return key === "memoryItemContentSha256"
+    ? splitMemoryNoteText(row.canonical_content)[index] === row.chunk_content
+    : index === 0 && row.canonical_content === row.chunk_content;
 }
 
 function matchesArtifactDigest(content: string | null, raw: string | null, key: string): boolean {

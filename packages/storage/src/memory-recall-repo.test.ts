@@ -317,6 +317,15 @@ it("excludes forgotten and expired memory items from embedding repair", () => {
   assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 1, total: 1 });
   const [beforeExpiry] = repo.listEmbeddingRepairPage(request).chunks;
   assert.ok(beforeExpiry);
+  const tampered = { ...beforeExpiry, content: "different artifact text" };
+  db.prepare("UPDATE knowledge_chunks SET content = ? WHERE chunk_id = ?").run(tampered.content, tampered.chunkId);
+  assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(tampered), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(tampered, [1, 0], { profileId: target }), false);
+  db.prepare("UPDATE knowledge_chunks SET content = ? WHERE chunk_id = ?").run(
+    beforeExpiry.content,
+    beforeExpiry.chunkId,
+  );
   db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run("Edited canonical text.");
   assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
   assert.equal(repo.isEmbeddingRepairChunkEligible(beforeExpiry), false);
