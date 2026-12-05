@@ -148,24 +148,33 @@ export class MemoryRecallRepository {
     sources: Array<{ sourceType: MemoryRecallSourceType; sourceRef: string }>;
   }): RecallHit[] {
     if (!this.privateScope(input)) return [];
-    const result: RecallHit[] = [];
-    for (const source of input.sources.slice(0, 300)) {
-      const definition = definitions[source.sourceType];
-      if (!definition) continue;
-      const sql = `SELECT s.*, ${this.documentColumns(source.sourceType)} 0 AS recall_score
-        FROM ${definition.table} s ${this.canonicalJoin(source.sourceType)}
-        WHERE s.${definition.id} = @sourceRef AND ${this.eligibility(source.sourceType)}`;
-      const row = this.db.prepare(sql).get<SourceRow>(
-        bindReferenced(sql, {
-          workspaceId: input.workspaceId,
-          sessionId: input.sessionId,
-          sourceRef: source.sourceRef,
-          now: new Date().toISOString(),
-        }),
-      );
-      if (row) result.push(this.hit(source.sourceType, row, input.workspaceId, []));
+    const requested = input.sources.slice(0, 300);
+    const matches = new Map<MemoryRecallSourceType, Map<string, SourceRow>>();
+    const now = new Date().toISOString();
+    for (const kind of sourceTypes) {
+      const refs = [
+        ...new Set(requested.filter((source) => source.sourceType === kind).map((source) => source.sourceRef)),
+      ];
+      if (!refs.length) continue;
+      const parameters = Object.fromEntries(refs.map((ref, index) => [`sourceRef${index}`, ref]));
+      const placeHolders = Object.keys(parameters)
+        .map((name) => `@${name}`)
+        .join(", ");
+      const definition = definitions[kind];
+      const sql = `SELECT s.*, ${this.documentColumns(kind)} 0 AS recall_score
+        FROM ${definition.table} s ${this.canonicalJoin(kind)}
+        WHERE s.${definition.id} IN (${placeHolders}) AND ${this.eligibility(kind)}`;
+      const rows = this.db
+        .prepare(sql)
+        .all<SourceRow>(
+          bindReferenced(sql, { workspaceId: input.workspaceId, sessionId: input.sessionId, now, ...parameters }),
+        );
+      matches.set(kind, new Map(rows.map((row) => [String(row[definition.id]), row])));
     }
-    return result;
+    return requested.flatMap(({ sourceType, sourceRef }) => {
+      const row = matches.get(sourceType)?.get(sourceRef);
+      return row ? [this.hit(sourceType, row, input.workspaceId, [])] : [];
+    });
   }
 
   /** Default recall reads complete bytes and their hash together, independently of the optional index. */

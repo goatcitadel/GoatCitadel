@@ -58,6 +58,17 @@ it("searches old facts among 10,000 entries before applying candidate limits and
   assert.deepEqual(repo.searchEligibleCorpus({ ...request, workspaceId: "foreign" }).hits, []);
   db.prepare("UPDATE memory_items SET status = 'forgotten' WHERE item_id = 'm37'").run();
   assert.deepEqual(repo.searchEligibleCorpus(request).hits, []);
+  const prepare = t.mock.method(db, "prepare");
+  const eligible = repo.getEligibleSources({
+    workspaceId: "default",
+    sessionId: "dm",
+    sources: ["m9", "m37", "m3", "foreign", "m9"].map((sourceRef) => ({ sourceType: "memory_item", sourceRef })),
+  });
+  assert.deepEqual(
+    eligible.map((hit) => hit.sourceRef),
+    ["m9", "m3", "m9"],
+  );
+  assert.equal(prepare.mock.callCount(), 2);
 });
 
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {
