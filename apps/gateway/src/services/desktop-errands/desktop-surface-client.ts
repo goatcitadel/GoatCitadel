@@ -2,6 +2,7 @@ import { createConnection, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ComputerAction } from "@goatcitadel/policy-engine";
+import { desktopInputKey } from "./desktop-action-classifier.js";
 
 const MAX_REPLY_BYTES = 8192;
 const MAX_PNG_BYTES = 4 * 1024 * 1024;
@@ -18,6 +19,8 @@ export interface DesktopNativeReply {
   inspectionId?: string;
   binding?: string;
   role?: string;
+  app?: string;
+  effect?: string;
   processId?: number;
   elevated?: boolean;
   isPassword?: boolean;
@@ -154,6 +157,29 @@ function openDesktopPipe(pipe: Socket, session: string, stopping: AbortSignal): 
 
 type Frame = { id: string; width: number; height: number; dpi: number; png: Buffer };
 
+function requiresHandBack(status: string): boolean {
+  return status === "protected_surface" || status === "human_has_control";
+}
+
+async function waitForLocalControl(port: DesktopNativePort, signal: AbortSignal): Promise<boolean> {
+  while (!signal.aborted) {
+    const { status } = await port.request("status");
+    if (status === "active") return true;
+    if (!requiresHandBack(status)) break;
+    await delay(500, undefined, { signal });
+  }
+  return false;
+}
+
+async function captureModelFrame(port: DesktopNativePort, signal: AbortSignal): Promise<Frame> {
+  for (;;) {
+    signal.throwIfAborted();
+    const reply = await port.request("capture");
+    if (!requiresHandBack(reply.status)) return parseFrame(reply);
+    if (!(await waitForLocalControl(port, signal))) throw new Error("The desktop handover ended.");
+  }
+}
+
 function parseFrame(reply: DesktopNativeReply): Frame {
   const { frameId, width, height, dpi, png } = reply;
   if (
@@ -195,9 +221,11 @@ function encodeAction(action: ComputerAction): Record<string, unknown> {
       return { kind: action.type, x: action.x, y: action.y, wheel: action.scrollY };
     case "type":
       return { kind: action.type, text: action.text };
-    case "keypress":
-      if (action.keys.length === 1) return { kind: action.type, key: action.keys[0] };
+    case "keypress": {
+      const key = desktopInputKey(action.keys);
+      if (key) return { kind: action.type, key };
       break;
+    }
   }
   throw new Error("This input is unavailable on the desktop.");
 }
@@ -207,19 +235,24 @@ export class DesktopSurfaceClient {
   private displayed = false;
   private frame: Frame | undefined;
   private inspected: { frame: Frame; id: string; action: ComputerAction } | undefined;
+  private nativeHandover = false;
   private closed = false;
 
   private constructor(
     private readonly port: DesktopNativePort,
     first: Frame,
+    private readonly signal: AbortSignal,
   ) {
     this.frame = first;
     this.geometry = { width: first.width, height: first.height, dpi: first.dpi, monitorId: null };
   }
 
-  static async open(port: DesktopNativePort): Promise<DesktopSurfaceClient> {
+  static async open(
+    port: DesktopNativePort,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<DesktopSurfaceClient> {
     try {
-      return new DesktopSurfaceClient(port, parseFrame(await port.request("capture")));
+      return new DesktopSurfaceClient(port, await captureModelFrame(port, signal), signal);
     } catch (error) {
       port.close();
       throw error;
@@ -231,7 +264,7 @@ export class DesktopSurfaceClient {
       this.displayed = true;
       return this.frame.png;
     }
-    return (await this.capture()).png;
+    return (await this.capture(true)).png;
   }
 
   async captureForPeople(): Promise<Buffer> {
@@ -244,6 +277,8 @@ export class DesktopSurfaceClient {
     const frame = this.frame;
     if (!frame || this.closed) throw new Error("A fresh desktop frame is required.");
     const result = await this.port.request("inspect", { frameId: frame.id, action: encodeAction(action) });
+    this.nativeHandover = requiresHandBack(result.status);
+    if (this.nativeHandover) this.frame = undefined;
     if (
       result.status === "inspected" &&
       result.inspectionId &&
@@ -282,6 +317,12 @@ export class DesktopSurfaceClient {
         action: encodeAction(action),
       });
       if (result.status === "sent") return { ran: 1, halted: false };
+      if (requiresHandBack(result.status))
+        return {
+          ran: 0,
+          halted: true,
+          error: "Windows paused input. Continue only after the operator hands back control.",
+        };
       if (result.status !== "outcome_unknown")
         return { ran: 0, halted: true, error: "Windows refused the desktop input." };
     } catch {
@@ -295,15 +336,9 @@ export class DesktopSurfaceClient {
     this.frame = undefined;
     this.inspected = undefined;
     if (this.closed || signal.aborted) return "stopped";
-    const handover = await this.port.request("handover");
-    if (handover.status !== "human_has_control") return "stopped";
-    while (!this.closed && !signal.aborted) {
-      const status = await this.port.request("status");
-      if (status.status === "active") return "resumed";
-      if (status.status !== "human_has_control") break;
-      await delay(500, undefined, { signal });
-    }
-    return "stopped";
+    if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
+    this.nativeHandover = false;
+    return (await waitForLocalControl(this.port, signal)) ? "resumed" : "stopped";
   }
 
   close(): void {
@@ -314,11 +349,13 @@ export class DesktopSurfaceClient {
     this.port.close();
   }
 
-  private async capture(): Promise<Frame> {
+  private async capture(forModel = false): Promise<Frame> {
     this.inspected = undefined;
     this.frame = undefined;
     if (this.closed) throw new Error("The desktop surface has closed.");
-    const frame = parseFrame(await this.port.request("capture"));
+    const frame = forModel
+      ? await captureModelFrame(this.port, this.signal)
+      : parseFrame(await this.port.request("capture"));
     const { width, height, dpi } = this.geometry;
     if (frame.width !== width || frame.height !== height || frame.dpi !== dpi) {
       this.close();

@@ -141,14 +141,19 @@ internal sealed class DesktopErrandDriver : IDisposable
         var observation = RequireFrame(frame);
         if (prepared is null || prepared.Id != position || prepared.Action != action || prepared.Observation != observation)
             throw new InvalidOperationException("The desktop action must be inspected again.");
+        if ((prepared.Target.Effect == "clipboard" && (action.Kind is "click" or "double_click" || action.Key == "Enter")) ||
+            (action.Key == "Control+Enter" && prepared.Target.App is not ("outlook" or "olk")) ||
+            (action.Key == "Shift+Delete" && prepared.Target.App != "explorer"))
+            throw DesktopErrandWindows.Unavailable();
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(token, _lease.Token);
         pending.CancelAfter(TimeSpan.FromSeconds(2));
         var input = DesktopErrandInput.PreparedInput.Prepare(action, prepared.Point is { } p
             ? observation.Scene.Geometry.ToAbsolute(p.X, p.Y) : null, _marker);
         var current = await Task.Run(() => ReadTarget(observation, prepared.Point), pending.Token).WaitAsync(pending.Token);
         RequireFrame(frame);
+        if (!DesktopErrandWindows.OnDefaultInputDesktop()) throw new DesktopErrandProtectedSurfaceException();
         if (!DesktopErrandBoundary.MaySend(prepared.Target, current) || DesktopErrandInput.HasHeldKeys() ||
-            WindowsForeground() != observation.Focus.Window || !DesktopErrandWindows.OnDefaultInputDesktop())
+            WindowsForeground() != observation.Focus.Window)
             throw DesktopErrandWindows.Unavailable();
         pending.Token.ThrowIfCancellationRequested();
         _observation = null;

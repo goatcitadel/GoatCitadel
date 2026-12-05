@@ -113,7 +113,7 @@ export class DesktopErrandService {
         consent?.ticket.secret.fill(0);
         throw new Error("Fresh local consent for this desktop errand is required.");
       }
-      surface = await DesktopSurfaceClient.open(await connectDesktopErrand(consent.ticket, signal));
+      surface = await DesktopSurfaceClient.open(await connectDesktopErrand(consent.ticket, signal), signal);
       return await runSurface({ scope, goal, surface, signal, runId: request.runId });
     } finally {
       surface?.close();

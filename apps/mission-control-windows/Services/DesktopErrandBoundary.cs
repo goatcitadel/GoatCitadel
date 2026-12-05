@@ -46,11 +46,49 @@ internal readonly record struct DesktopErrandGeometry(DesktopRect Monitor, Deskt
 
 internal readonly record struct DesktopErrandLayer(nint Window, DesktopRect Bounds, bool Authorized);
 internal sealed record DesktopErrandTarget(nint Window, int ProcessId, long ProcessStarted,
-    string Role, string Name, bool IsPassword, bool? Elevated, string ElementId = "");
+    string Role, string Name, bool IsPassword, bool? Elevated, string ElementId = "", string App = "", string? Effect = null);
+internal sealed class DesktopErrandProtectedSurfaceException()
+    : InvalidOperationException("Windows requires local control for this desktop surface.");
 internal enum DesktopErrandInputEffect { None, Takeover, Stop }
 
 internal static class DesktopErrandBoundary
 {
+    private static readonly HashSet<string> ProtectedImages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "consent", "credentialuibroker", "logonui", "lockapp", "lsass", "keepass", "keepassxc", "1password", "bitwarden",
+    };
+
+    internal static bool IsProtectedImage(string image) =>
+        ProtectedImages.Contains(image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? image[..^4] : image);
+
+    internal static bool IsCredentialLabel(string name) => name.Trim().ToLowerInvariant() is
+        "password" or "pin" or "one-time code" or "verification code" or "security code" or
+        "windows security" or "windows sign-in" or "user account control";
+
+    // UIA names may only raise risk. They cannot identify the app or authorize an action.
+    internal static string? ActionEffect(string app, string role, string name)
+    {
+        if (role is not ("ControlType.Button" or "ControlType.MenuItem" or "ControlType.Hyperlink" or
+            "ControlType.ListItem" or "ControlType.CheckBox" or "ControlType.RadioButton")) return null;
+        string label = name.Replace("&", "").Trim().ToLowerInvariant();
+        return label switch
+        {
+            "copy" or "cut" or "paste" or "paste special" or "copy path" or "clipboard" => "clipboard",
+            "send" or "send message" or "submit" or "publish" or "post" or "send now" => "send",
+            "buy" or "buy now" or "purchase" or "place order" or "pay now" or "confirm purchase" => "spend",
+            "delete" or "delete permanently" or "permanently delete" or "discard" or "don't save" or "don’t save" or
+                "discard changes" or "move to recycle bin" => "delete",
+            "install" or "install now" or "update and install" or "get this app" => "install_program",
+            "run" or "run anyway" or "run program" or "open executable" => "run_program",
+            "apply changes" or "save settings" or "change settings" => "settings",
+            "apply" or "save" when app == "systemsettings" => "settings",
+            _ when app == "explorer" && role == "ControlType.ListItem" &&
+                (label.EndsWith(".exe", StringComparison.Ordinal) || label.EndsWith(".msi", StringComparison.Ordinal)) =>
+                label.EndsWith(".msi", StringComparison.Ordinal) ? "install_program" : "run_program",
+            _ => null,
+        };
+    }
+
     // Layers are front to back. A foreign or unrecognized layer occludes every layer behind it.
     internal static nint[] VisibleOwners(DesktopRect monitor, IReadOnlyList<DesktopErrandLayer> layers)
     {

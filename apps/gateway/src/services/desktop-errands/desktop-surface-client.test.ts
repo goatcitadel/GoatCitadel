@@ -32,6 +32,27 @@ function fixture() {
 }
 
 describe("desktop surface client", () => {
+  it("waits for local handback without capturing or sending input on the protected desktop", async () => {
+    const native = fixture();
+    native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockResolvedValueOnce({ status: "active" });
+    const surface = await DesktopSurfaceClient.open(native);
+    expect(native.request.mock.calls.map(([operation]) => operation)).toEqual(["capture", "status", "capture"]);
+    expect(await surface.captureForModel()).toEqual(png);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockResolvedValueOnce({ status: "active" });
+    expect(await surface.inspect(action)).toMatchObject({ status: "protected_surface" });
+    expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0 });
+    expect(await surface.waitForHandBack(new AbortController().signal)).toBe("resumed");
+    expect(native.request.mock.calls.map(([operation]) => operation)).toEqual([
+      "capture",
+      "status",
+      "capture",
+      "inspect",
+      "status",
+    ]);
+    surface.close();
+  });
+
   it.skipIf(process.platform !== "win32")("reads length-prefixed JSON and PNG on a Windows named pipe", async () => {
     const session = randomUUID();
     const windowsSession = 1;

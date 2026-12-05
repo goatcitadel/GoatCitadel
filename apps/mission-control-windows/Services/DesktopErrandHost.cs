@@ -22,8 +22,8 @@ internal sealed class DesktopErrandHost : IDisposable
     private sealed record Request(Guid Session, long Sequence, string Operation, byte[]? Secret = null,
         Guid FrameId = default, Guid InspectionId = default, DesktopErrandAction? Action = null);
     private sealed record Reply(string Status, Guid FrameId = default, int Width = 0, int Height = 0, int Dpi = 0,
-        int PngBytes = 0, Guid InspectionId = default, string? Role = null, string? Name = null, int ProcessId = 0,
-        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default);
+        int PngBytes = 0, Guid InspectionId = default, string? Role = null, int ProcessId = 0,
+        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default, string? App = null, string? Effect = null);
 
     internal static string PipeName(Guid session, int windowsSession) =>
         $"GoatCitadel.DesktopErrand.1.{windowsSession}.{session:N}";
@@ -146,9 +146,9 @@ internal sealed class DesktopErrandHost : IDisposable
                     break;
                 case "inspect" when request.Action is { } action:
                     var result = await driver.InspectAsync(request.FrameId, action, operation.Token);
-                    reply = new("inspected", InspectionId: result.Id, Role: result.Target.Role, Name: result.Target.Name,
+                    reply = new("inspected", InspectionId: result.Id, Role: result.Target.Role,
                         ProcessId: result.Target.ProcessId, IsPassword: result.Target.IsPassword, Elevated: result.Target.Elevated,
-                        Binding: result.Binding);
+                        Binding: result.Binding, App: result.Target.App, Effect: result.Target.Effect);
                     break;
                 case "input" when request.Action is { } action:
                     await driver.SendAsync(request.FrameId, request.InspectionId, action, operation.Token);
@@ -158,6 +158,11 @@ internal sealed class DesktopErrandHost : IDisposable
                     reply = new("unsupported");
                     break;
             }
+        }
+        catch (DesktopErrandProtectedSurfaceException)
+        {
+            driver.HandOver();
+            reply = new("protected_surface");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
