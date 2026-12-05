@@ -3,7 +3,6 @@ import {
   MEMORY_EMBEDDING_MODEL_DOWNLOADS,
   MEMORY_EMBEDDING_PROFILE_VERSION,
   SMALLER_MEMORY_EMBEDDING_MODEL_ID,
-  isLoopbackEmbeddingsUrl,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsConfigForSetupChoice,
   type ChangePlanRecord,
@@ -14,6 +13,7 @@ import {
   type MemoryEmbeddingsStatus,
 } from "@goatcitadel/contracts";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
+import { blockedServiceAddress } from "./web-search-state";
 
 export const MEMORY_SEARCH_ANCHOR = "memory";
 export const MEMORY_EMBEDDINGS_OPERATION = "memory_embeddings_configuration";
@@ -143,9 +143,15 @@ export function remoteDraftProblem(draft: MemorySearchDraft): {
       problems.url = "Enter a full address that starts with https:// or http://.";
     } else if (parsed.username || parsed.password || parsed.search || parsed.hash) {
       problems.url = "Leave out sign-in details, ? and #. Name the key's environment variable below instead.";
-    } else if (isLoopbackEmbeddingsUrl(url)) {
-      // The Gateway blocks a remote service on this computer even when the allowlist names it.
-      problems.url = "A remote service cannot run on this computer. Choose On this computer instead.";
+    } else {
+      // The Gateway blocks these for a remote service even when the allowlist names them.
+      const blocked = blockedServiceAddress(url);
+      if (blocked === "this-computer") {
+        problems.url = "A remote service cannot run on this computer. Choose On this computer instead.";
+      } else if (blocked === "reserved") {
+        problems.url =
+          "This address is private or reserved, so a remote service cannot use it. Enter a public address.";
+      }
     }
   }
   const dimensions = draft.dimensions?.trim();

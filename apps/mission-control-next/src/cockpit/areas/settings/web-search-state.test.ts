@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { firecrawlAllowlistGap, firecrawlUrlProblem, isBaseUrlAllowlisted } from "./web-search-state";
+import {
+  blockedServiceAddress,
+  firecrawlAllowlistGap,
+  firecrawlUrlProblem,
+  isBaseUrlAllowlisted,
+} from "./web-search-state";
 
 describe("firecrawlUrlProblem", () => {
   it("accepts plain http for loopback and private LAN IPv4 Firecrawl hosts", () => {
@@ -162,5 +167,29 @@ describe("firecrawlAllowlistGap", () => {
     expect(
       firecrawlAllowlistGap({ draft: { ...lan, enabled: false }, draftDirty: true, allowlist: [] }),
     ).toBeUndefined();
+  });
+});
+
+describe("blockedServiceAddress", () => {
+  it("names loopback in any spelling as this computer", () => {
+    for (const url of [
+      "http://localhost:3002",
+      "http://127.0.0.1:3002",
+      "http://127.8.9.10",
+      "http://[::1]:8080",
+      "http://[::ffff:127.0.0.1]:3002",
+    ]) {
+      expect(blockedServiceAddress(url), url).toBe("this-computer");
+    }
+  });
+  it("names other always-blocked addresses as reserved, including a mapped LAN address", () => {
+    expect(blockedServiceAddress("http://169.254.169.254")).toBe("reserved");
+    expect(blockedServiceAddress("http://printer.local")).toBe("reserved");
+    expect(blockedServiceAddress("http://[::ffff:192.168.0.10]:8080")).toBe("reserved");
+  });
+  it("leaves public and plain LAN IPv4 addresses to the allowlist", () => {
+    expect(blockedServiceAddress("https://api.example.com/v1")).toBeUndefined();
+    expect(blockedServiceAddress("http://192.168.0.10:8080")).toBeUndefined();
+    expect(blockedServiceAddress("not a url")).toBeUndefined();
   });
 });

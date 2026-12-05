@@ -283,24 +283,26 @@ describe("Settings › Memory › Memory search", () => {
   });
 
   it.each([
-    ["not allowlisted", [] as string[]],
-    ["already allowlisted", ["localhost:3002"]],
+    ["http://localhost:3002/v1/embeddings", "not allowlisted", [] as string[]],
+    ["http://localhost:3002/v1/embeddings", "already allowlisted", ["localhost:3002"]],
+    ["http://[::ffff:127.0.0.1]:3002/v1/embeddings", "not allowlisted", [] as string[]],
+    ["http://[::ffff:127.0.0.1]:3002/v1/embeddings", "already allowlisted", ["[::ffff:7f00:1]:3002"]],
   ])(
-    "refuses a remote address on this computer (%s) instead of offering the allowlist step",
-    async (_label, allowlist) => {
+    "refuses the remote address %s on this computer (%s) instead of offering the allowlist step",
+    async (address, _label, allowlist) => {
       installGateway({ provider: "off" }, pseudoStatus, allowlist);
       const { container, unmount } = await mount();
       try {
         await vi.waitFor(() => expect(radio(container, "A remote embeddings service")).toBeTruthy());
         await chooseRemote(container);
-        typeInto(field(container, "Service address"), "http://localhost:3002/v1/embeddings");
+        typeInto(field(container, "Service address"), address);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("A remote service cannot run on this computer."),
         );
         expect(container.textContent).not.toContain("is not in the outbound allowlist");
-        expect([...container.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Add localhost"))).toBe(
-          false,
-        );
+        expect(
+          [...container.querySelectorAll("button")].some((b) => b.textContent?.endsWith("to the outbound allowlist")),
+        ).toBe(false);
       } finally {
         unmount();
       }
