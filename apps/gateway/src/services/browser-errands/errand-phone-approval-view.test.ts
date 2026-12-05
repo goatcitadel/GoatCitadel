@@ -46,6 +46,15 @@ function reads(overrides: Partial<Awaited<ReturnType<ErrandScreenshotReads["reco
 }
 
 describe("buildErrandPhoneApprovalView", () => {
+  it("uses the same private digest-checked screenshot for desktop approvals without a browser URL", async () => {
+    const approval = errandApproval({ kind: "desktop.errand.action" });
+    const screenshots = reads();
+    const view = await buildErrandPhoneApprovalView(approval, screenshots);
+    expect(view).toMatchObject({ screenshot: { sha256: PNG_SHA256 } });
+    expect(view).not.toHaveProperty("page");
+    expect(await readErrandPhoneScreenshot(approval, screenshots)).toEqual(PNG);
+    expect(await readErrandPhoneScreenshot(approval, reads({ sessionId: "another-session" }))).toBeUndefined();
+  });
   it("carries the plain line, the page and the approval's own spotlight screenshot", async () => {
     const screenshots = reads();
     const view = await buildErrandPhoneApprovalView(errandApproval(), screenshots);

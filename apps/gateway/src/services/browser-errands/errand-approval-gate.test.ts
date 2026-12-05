@@ -18,6 +18,7 @@ import { assertChatTurnToolUseOpen } from "../chat-turn-control.js";
 import { ERRAND_APPROVAL_TTL_MS } from "./errand-constants.js";
 import type { ErrandApprovalInput } from "./errand-loop.js";
 import {
+  createDesktopErrandApprovalGate,
   createErrandApprovalGate,
   errandLoopApprovalHooks,
   ERRAND_APPROVAL_IN_FLIGHT_MESSAGE,
@@ -258,6 +259,42 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
 }
 
 describe("errand approval gate", () => {
+  it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
+    const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();
+    const gate = createDesktopErrandApprovalGate(deps);
+    const answer = gate.request({
+      category: "delete",
+      title: "Discard draft",
+      reason: "Close without saving",
+      binding: "native-binding",
+      peopleScreenshotPng: BEFORE_PNG,
+      action: { type: "click", x: 5, y: 5, button: "left" },
+    });
+    const approvalId = await waitForPending();
+    const approval = db.approvals.get(approvalId);
+    expect(approval).toMatchObject({
+      kind: "desktop.errand.action",
+      payload: { category: "delete", binding: "native-binding" },
+      preview: { screenshotSha256: createHash("sha256").update(BEFORE_PNG).digest("hex") },
+      linkage: { sessionId: SESSION_ID, turnId: TURN_ID, toolName: "desktop.errand" },
+    });
+    expect(approval.preview).not.toHaveProperty("url");
+    expect(approval.payload).not.toHaveProperty("action");
+    await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("approved");
+    expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
+    await gate.recordAfterScreenshot(AFTER_PNG);
+    expect(await host.storage.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+      expect.objectContaining({
+        eventType: "errand_after_screenshot",
+        payload: {
+          screenshotAttachmentId: "attachment-2",
+          screenshotSha256: createHash("sha256").update(AFTER_PNG).digest("hex"),
+        },
+      }),
+    );
+  }, 20_000);
+
   it("creates a caution approval with the screenshot attachment", async () => {
     const { db, gate, nowMs, waitForPending, attachments, controller, SESSION_ID, TURN_ID } = setup();
     const answer = gate.request(approvalInput());

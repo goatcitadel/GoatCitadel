@@ -922,6 +922,7 @@ export const AssistantConfigInputSchema = z
         improvementModelEvaluationV1Enabled: z.boolean().optional(),
         productSourceEvolutionV1Enabled: z.boolean().optional(),
         runtimeRepairSweepV1Enabled: z.boolean().optional(),
+        desktopErrandsV1Enabled: z.boolean().optional(),
       })
       .passthrough()
       .optional(),

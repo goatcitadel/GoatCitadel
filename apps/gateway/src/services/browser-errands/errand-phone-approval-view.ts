@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 import type { ApprovalRequest, ChatAttachmentRecord, ErrandPhoneApprovalView } from "@goatcitadel/contracts";
-import { ERRAND_APPROVAL_KIND } from "./errand-constants.js";
+import { ERRAND_APPROVAL_KIND, isSelfPolledApprovalKind } from "./errand-constants.js";
 export type { ErrandPhoneApprovalView } from "@goatcitadel/contracts";
 
 /** The largest spotlight screenshot available to the phone. Larger images are omitted. */
@@ -27,7 +27,7 @@ export async function buildErrandPhoneApprovalView(
   screenshots: ErrandScreenshotReads,
   workspaceId?: string,
 ): Promise<ErrandPhoneApprovalView | undefined> {
-  if (approval.kind !== ERRAND_APPROVAL_KIND || approval.status !== "pending") {
+  if (!isSelfPolledApprovalKind(approval.kind) || approval.status !== "pending") {
     return undefined;
   }
   const preview = approval.preview ?? {};
@@ -35,7 +35,7 @@ export async function buildErrandPhoneApprovalView(
   if (!summary) {
     return undefined;
   }
-  const page = readText(preview.url);
+  const page = approval.kind === ERRAND_APPROVAL_KIND ? readText(preview.url) : undefined;
   // The normal approval read consults metadata only; the authenticated image route reads bytes separately.
   const screenshot = await readOwnScreenshotMetadata(approval, screenshots);
   const query = new URLSearchParams(workspaceId === undefined ? {} : { workspaceId });
@@ -55,7 +55,7 @@ async function readOwnScreenshotMetadata(
   approval: ErrandApproval,
   screenshots: ErrandScreenshotReads,
 ): Promise<{ attachmentId: string; sessionId: string; sha256: string; sizeBytes: number } | undefined> {
-  if (approval.kind !== ERRAND_APPROVAL_KIND || approval.status !== "pending") return undefined;
+  if (!isSelfPolledApprovalKind(approval.kind) || approval.status !== "pending") return undefined;
   const attachmentId = readText(approval.preview?.screenshotAttachmentId);
   const expectedSha256 = readText(approval.preview?.screenshotSha256);
   const sessionId = readText(approval.linkage?.sessionId);
