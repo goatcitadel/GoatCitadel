@@ -55,6 +55,8 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
   });
 
   it("flags inputs without cockpitInputClass or text-md below sm (iOS zoom)", () => {
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", "<input className='text-sm'/>"), { "phone-input-size": 1 });
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<input type = "checkbox" className="text-sm"/>'), {});
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<input className="rounded-md border px-2 text-sm" />'), {
       "phone-input-size": 1,
     });
@@ -93,6 +95,7 @@ describe("cockpit semantics guard", () => {
     );
     assert.equal(countLiveRegions('<p role="group"/>'), 0);
     assert.equal(countLiveRegions('<p role = "alert"/>'), 1);
+    assert.equal(countLiveRegions("<p role={mode === 'alert' ? 'group' : undefined}/>"), 0);
     assert.equal(
       countLiveRegions('<p role="status" aria-live="polite"/><p aria-live="off"/><p role="alert" aria-live="off"/>'),
       1,
@@ -153,6 +156,16 @@ describe("cockpit semantics guard", () => {
       '}',
     ].join("\n");
     assert.deepEqual(findUnguardedLinkHandlers(source), [7]);
+  });
+
+  it("checks memoized link handlers for cancellation", () => {
+    const source = [
+      'const open = useCallback((event) => event.preventDefault(), []);',
+      'const safe = React.useCallback((event) => { if (isModifiedClick(event)) return; event.preventDefault(); }, []);',
+      '<a href="/open" onClick={open}/>;',
+      '<a href="/safe" onClick={safe}/>;',
+    ].join("\n");
+    assert.deepEqual(findUnguardedLinkHandlers(source), [3]);
   });
 
   it("checks every link handler on its own, inline or named", () => {

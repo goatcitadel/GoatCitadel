@@ -192,7 +192,7 @@ export class MemoryRecallRepository {
         bindReferenced(sql, {
           ...input,
           now: new Date().toISOString(),
-          limit: Math.max(1, Math.min(300, input.limit ?? 300)),
+          limit: Math.max(1, Math.min(300, Math.floor(input.limit ?? 300))),
         }),
       )
       .map((row) => ({
@@ -270,7 +270,7 @@ export class MemoryRecallRepository {
         NULL AS canonical_content,NULL AS artifact_metadata,s.content AS chunk_content,s.seq AS chunk_sequence FROM knowledge_chunks s
       JOIN knowledge_documents kd ON kd.doc_id = s.doc_id WHERE ${this.eligibility("knowledge_chunk")}
       AND s.chunk_id > @after AND s.embedding_json IS NOT NULL
-      AND kd.doc_id NOT IN (SELECT artifact_doc_id FROM memory_item_origins)
+      AND kd.doc_id NOT IN (SELECT artifact_doc_id FROM memory_item_origins WHERE artifact_doc_id IS NOT NULL)
       UNION ALL
       SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,kd.source_ref AS artifact_source_ref,
         s.content AS canonical_content,kd.metadata_json AS artifact_metadata,c.content AS chunk_content,c.seq AS chunk_sequence

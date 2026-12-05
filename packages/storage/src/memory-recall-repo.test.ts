@@ -69,6 +69,7 @@ it("searches old facts among 10,000 entries before applying candidate limits and
     ["m9", "m3", "m9"],
   );
   assert.equal(prepare.mock.callCount(), 2);
+  assert.equal(repo.listEligibleMemoryItemSources({ workspaceId: "default", sessionId: "dm", limit: 1.5 }).length, 1);
 });
 
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {

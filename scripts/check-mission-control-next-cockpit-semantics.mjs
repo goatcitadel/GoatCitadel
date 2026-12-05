@@ -117,13 +117,30 @@ function isLiteral(node, value) {
   return Boolean(node && ts.isStringLiteralLike(node) && node.text === value);
 }
 
-function hasAnnouncingRole(node) {
-  return Boolean(
+function unwrapExpression(node) {
+  while (
     node &&
-    (isLiteral(node, "status") ||
-      isLiteral(node, "alert") ||
-      ts.forEachChild(node, (child) => hasAnnouncingRole(child) || undefined)),
-  );
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node))
+  )
+    node = node.expression;
+  return node;
+}
+
+function hasAnnouncingRole(expression) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (isLiteral(node, "status") || isLiteral(node, "alert")) return true;
+  if (ts.isConditionalExpression(node)) return hasAnnouncingRole(node.whenTrue) || hasAnnouncingRole(node.whenFalse);
+  if (!ts.isBinaryExpression(node)) return false;
+  const operator = node.operatorToken.kind;
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.CommaToken)
+    return hasAnnouncingRole(node.right);
+  if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+    return hasAnnouncingRole(node.left) || hasAnnouncingRole(node.right);
+  return false;
 }
 
 /** Count an announcing JSX element once. Dynamic aria-live values may announce. */
@@ -182,7 +199,7 @@ export function countSemanticRatchets(relativePath, contents) {
       ),
     ].filter((match) => !starts(match[2] ?? match[3], match[1])).length,
   );
-  if (contents.includes("aria-label")) {
+  if (/aria-label|<(?:input|select|textarea)\b/.test(contents)) {
     walkSyntax(cockpitSource(contents), (node) => {
       if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
       if (
@@ -192,20 +209,26 @@ export function countSemanticRatchets(relativePath, contents) {
       ) {
         add("aria-label-no-role", 1);
       }
+      if (/^(input|select|textarea)$/.test(node.tagName.getText()) && hasSmallPhoneText(node))
+        add("phone-input-size", 1);
     });
   }
-  add(
-    "phone-input-size",
-    // iOS zooms any focused text field under 16px: inputs, selects and text areas.
-    [...contents.matchAll(/<(?:input|select|textarea)\b((?:=>|[^>])*)>/g)].filter((match) => {
-      const attributes = match[1];
-      if (/type=["'](?:checkbox|radio|hidden|file|range|color)["']/.test(attributes)) return false;
-      if (/cockpitInputClass/.test(attributes)) return false;
-      const classes = /className=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(attributes);
-      return Boolean(classes && /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(classes[1] ?? classes[2] ?? ""));
-    }).length,
-  );
   return counts;
+}
+
+// iOS zooms focused text controls whose font size is below 16px.
+function hasSmallPhoneText(node) {
+  const type = unwrapExpression(attributeValue(jsxAttribute(node, "type")));
+  if (type && ts.isStringLiteralLike(type) && /^(checkbox|radio|hidden|file|range|color)$/.test(type.text))
+    return false;
+  const classes = unwrapExpression(attributeValue(jsxAttribute(node, "className")));
+  if (!classes || classes.getText().includes("cockpitInputClass")) return false;
+  const literal = ts.isStringLiteralLike(classes)
+    ? classes.text
+    : ts.isTemplateExpression(classes)
+      ? [classes.head.text, ...classes.templateSpans.map((span) => span.literal.text)].join(" ")
+      : "";
+  return /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(literal);
 }
 
 export function checkFile(relativePath, contents) {
@@ -306,6 +329,21 @@ function resolveNamedHandler(identifier, bindings) {
   }
 }
 
+function handlerFunction(expression) {
+  const node = unwrapExpression(expression);
+  if (!node) return undefined;
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node;
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = node.expression;
+  const isCallback = ts.isIdentifier(callee)
+    ? callee.text === "useCallback"
+    : ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === "React" &&
+      callee.name.text === "useCallback";
+  return isCallback ? handlerFunction(node.arguments[0]) : undefined;
+}
+
 /** Inspects actual handler statements, including named and inline click handlers. */
 export function findUnguardedLinkHandlers(contents) {
   if (!contents.includes("preventDefault") || !contents.includes("onClick")) return [];
@@ -315,10 +353,8 @@ export function findUnguardedLinkHandlers(contents) {
   walkSyntax(source, (node) => {
     const named = ts.isFunctionDeclaration(node)
       ? node
-      : ts.isVariableDeclaration(node) &&
-          node.initializer &&
-          (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
-        ? node.initializer
+      : ts.isVariableDeclaration(node)
+        ? handlerFunction(node.initializer)
         : undefined;
     if (
       (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
@@ -340,9 +376,7 @@ export function findUnguardedLinkHandlers(contents) {
     if (!expression) return [];
     const handler = ts.isIdentifier(expression)
       ? resolveNamedHandler(expression, bindings)
-      : ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)
-        ? expression
-        : undefined;
+      : handlerFunction(expression);
     return handler && hasUnguardedCancellation(handler)
       ? [source.getLineAndCharacterOfPosition(link.getStart(source)).line + 1]
       : [];
