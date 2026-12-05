@@ -17,10 +17,20 @@ type DesktopInspection =
   | ({ kind: "ask" } & DesktopApprovalSubject);
 
 export interface DesktopErrandLoopDeps extends Omit<ErrandLoopDeps, "browser" | "requestApproval"> {
-  surface: Pick<ErrandSurfaceSession, "geometry" | "captureForModel" | "captureForPeople" | "runActions">;
-  inspectAction(action: ComputerAction, modelDeclared?: ErrandRiskCategory): Promise<DesktopInspection>;
+  surface: Pick<ErrandSurfaceSession, "geometry" | "captureForPeople" | "runActions"> & {
+    captureObservation(): Promise<{ id: string; png?: Buffer }>;
+  };
+  inspectAction(
+    action: ComputerAction,
+    modelDeclared: ErrandRiskCategory | undefined,
+    frameId: string,
+  ): Promise<DesktopInspection>;
   requestApproval(
-    input: DesktopApprovalSubject & { action: ComputerAction; peopleScreenshotPng: Buffer },
+    input: DesktopApprovalSubject & {
+      action: ComputerAction;
+      peopleScreenshotPng: Buffer;
+      isCurrent?(): Promise<boolean>;
+    },
   ): ReturnType<ErrandLoopDeps["requestApproval"]>;
 }
 
@@ -37,9 +47,11 @@ export function bindDesktopErrand(deps: DesktopErrandLoopDeps) {
     async decide(
       action: ComputerAction,
       modelDeclared: ErrandRiskCategory | undefined,
+      frameId: string,
       approve: (request: ApprovalRequest) => Promise<boolean>,
     ): Promise<DesktopActionDecision> {
-      const verdict = await deps.inspectAction(action, modelDeclared);
+      const inspect = () => deps.inspectAction(action, modelDeclared, frameId);
+      const verdict = await inspect();
       if (signal.aborted) return { kind: "stopped" };
       if (verdict.kind === "refuse" || verdict.kind === "handover") return verdict;
       if (verdict.kind === "go") {
@@ -50,6 +62,8 @@ export function bindDesktopErrand(deps: DesktopErrandLoopDeps) {
 
       const { category, title, reason, binding } = verdict;
       if (!binding.trim()) return { kind: "refuse", reason: "The desktop could not identify the target for approval." };
+      const stillBound = (current: DesktopInspection) =>
+        current.kind === "ask" && current.category === category && current.binding === binding;
       if (
         !(await approve(async () =>
           deps.requestApproval({
@@ -59,15 +73,16 @@ export function bindDesktopErrand(deps: DesktopErrandLoopDeps) {
             binding,
             action,
             peopleScreenshotPng: await surface.captureForPeople(),
+            isCurrent: async () => stillBound(await inspect()),
           }),
         ))
       )
         return { kind: "halt" };
 
-      const current = await deps.inspectAction(action, modelDeclared);
+      const current = await inspect();
       if (signal.aborted) return { kind: "stopped" };
       if (current.kind === "handover") return current;
-      if (current.kind !== "ask" || current.category !== category || current.binding !== binding) {
+      if (!stillBound(current)) {
         return { kind: "refuse", reason: "The desktop target changed after approval. No input was sent." };
       }
       return { kind: "go", approved: true };

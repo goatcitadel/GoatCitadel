@@ -98,12 +98,22 @@ function makeDeps(replies: ChatCompletionResponse[], overrides: Partial<ErrandLo
 }
 
 describe("desktop errand surface", () => {
+  const currentFrameId = "fixture-current-frame";
+  const desktopClick = (frameId?: string) => click("Send the message", { frameId });
+
   function desktopDeps(replies: ChatCompletionResponse[]) {
     const { deps: browserDeps, requests, ran } = makeDeps(replies);
     const { browser, ...shared } = browserDeps;
     const deps: DesktopErrandLoopDeps = {
       ...shared,
-      surface: { ...browser, geometry: { width: 640, height: 360, monitorId: "fixture", dpi: 144 } },
+      surface: {
+        ...browser,
+        geometry: { width: 640, height: 360, monitorId: "fixture", dpi: 144 },
+        captureObservation: vi.fn<() => Promise<{ id: string; png?: Buffer }>>(async () => ({
+          id: currentFrameId,
+          png: PNG,
+        })),
+      },
       inspectAction: vi.fn(async () => ({ kind: "go" as const })),
       requestApproval: vi.fn(async () => "approved" as const),
     };
@@ -122,7 +132,7 @@ describe("desktop errand surface", () => {
     const { deps, requests, ran } = desktopDeps([
       toolReply("computer", { actions: [{ type: "click", x: 640, y: 0 }], about_to: "Outside the frame" }),
       toolReply("computer", { actions: [{ type: "wait" }, { type: "wait" }], about_to: "Two actions" }),
-      click("Send the message"),
+      desktopClick(currentFrameId),
       textReply("Done"),
     ]);
     vi.mocked(deps.inspectAction).mockResolvedValue(send);
@@ -146,7 +156,7 @@ describe("desktop errand surface", () => {
   });
 
   it.each(["denied", "changed", "refuse", "handover"] as const)("withholds desktop input when %s", async (reason) => {
-    const { deps, ran } = desktopDeps([click(), textReply("No action taken")]);
+    const { deps, ran } = desktopDeps([desktopClick(currentFrameId), textReply("No action taken")]);
     if (reason === "refuse" || reason === "handover") {
       vi.mocked(deps.inspectAction).mockResolvedValue({ kind: reason, reason: "Sensitive surface" });
     } else {
@@ -160,6 +170,29 @@ describe("desktop errand surface", () => {
     expect(ran).toEqual([]);
     expect(deps.requestApproval).toHaveBeenCalledTimes(reason === "denied" || reason === "changed" ? 1 : 0);
     expect(deps.waitForHandBack).toHaveBeenCalledTimes(reason === "handover" ? 1 : 0);
+  });
+
+  it("refuses missing and stale frame echoes before inspecting an input", async () => {
+    const { deps, requests, ran } = desktopDeps([desktopClick(), desktopClick("old-frame"), textReply("Done")]);
+    await runErrandLoop(deps, { goal: "inspect the app" });
+    expect(ran).toEqual([]);
+    expect(deps.inspectAction).not.toHaveBeenCalled();
+    expect(JSON.stringify(requests[0]?.messages)).toContain(currentFrameId);
+    expect(JSON.stringify(requests[2]?.messages)).toContain("latest frameId");
+  });
+
+  it("returns the retained frame ID without an extra image when the native frame is identical", async () => {
+    const { deps, requests } = desktopDeps([
+      toolReply("computer", { actions: [{ type: "screenshot" }], about_to: "Look again" }),
+      textReply("Still here"),
+    ]);
+    vi.mocked(deps.surface.captureObservation)
+      .mockResolvedValueOnce({ id: currentFrameId, png: PNG })
+      .mockResolvedValueOnce({ id: currentFrameId });
+    await runErrandLoop(deps, { goal: "look at the app" });
+    const messages = requests[1]?.messages ?? [];
+    expect(JSON.stringify(messages.find((message) => message.role === "tool")?.content)).toContain(currentFrameId);
+    expect(JSON.stringify(messages).match(/input_image/g)).toHaveLength(1);
   });
 });
 

@@ -233,7 +233,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   /** Waits for a decision; undefined means the errand was stopped (the approval is withdrawn). */
-  const waitForDecision = async (approvalId: string): Promise<ApprovalRequest | undefined> => {
+  const waitForDecision = async (
+    approvalId: string,
+    isCurrent?: () => Promise<boolean>,
+  ): Promise<ApprovalRequest | undefined> => {
     for (;;) {
       if (signal.aborted) {
         await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
@@ -242,6 +245,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       const current = await storage.approvals.get(approvalId);
       if (current.status !== "pending") {
         return withCanonicalApprovalOutcome(storage, current);
+      }
+      if (isCurrent && !(await isCurrent().catch(() => false))) {
+        await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
+        return undefined;
       }
       await sleep();
     }
@@ -589,7 +596,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       pendingId = approval.approvalId;
       const stopListening = listen(pendingId);
       try {
-        const decision = await waitForDecision(pendingId);
+        const decision = await waitForDecision(pendingId, input.isCurrent);
         const answer = decision ? answerFor(decision) : "stopped";
         if (answer === "approved") lastApproved = pendingId;
         return answer;

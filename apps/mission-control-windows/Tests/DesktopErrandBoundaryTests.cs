@@ -48,6 +48,27 @@ public sealed class DesktopErrandBoundaryTests
     }
 
     [TestMethod]
+    public void ActionRefusedAfterFocusChangeEvenWhenPixelsMatch()
+    {
+        var before = new DesktopErrandTarget(10, 42, 123, "button", "Open", false, false, "element-a");
+        var after = before with { ElementId = "element-b" };
+        Assert.IsFalse(DesktopErrandBoundary.MaySend(before, after));
+    }
+
+    [TestMethod]
+    public void ActionRefusedAfterDpiChange()
+    {
+        var bounds = new DesktopRect(0, 0, 1920, 1080);
+        var before = new DesktopErrandGeometry(bounds, bounds, 96);
+        var layers = new[] { new DesktopErrandLayer(1, bounds, true) };
+        Assert.IsTrue(DesktopErrandBoundary.SameFrameGeometry(before, 96, layers, before, 96, layers));
+        Assert.IsFalse(DesktopErrandBoundary.SameFrameGeometry(before, 96, layers, before with { Dpi = 144 }, 96, layers));
+        Assert.IsFalse(DesktopErrandBoundary.SameFrameGeometry(before, 96, layers, before, 144, layers));
+        Assert.IsFalse(DesktopErrandBoundary.SameFrameGeometry(before, 96, layers,
+            before with { Virtual = new DesktopRect(-1920, 0, 1920, 1080) }, 96, layers));
+    }
+
+    [TestMethod]
     public void PhysicalEscapeStopsAndAnInjectedEscapeCannotConsentOrStop()
     {
         Assert.AreEqual(DesktopErrandInputEffect.Stop, DesktopErrandBoundary.InputEffect(false, false, 0x1b));

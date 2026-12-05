@@ -115,6 +115,12 @@ internal static class DesktopErrandBoundary
         current.Window != 0 && current.ProcessId > 0 && current.ProcessStarted > 0 &&
         current.Elevated == false && !current.IsPassword && observed == current;
 
+    internal static bool SameFrameGeometry(DesktopErrandGeometry observed, uint observedWindowDpi,
+        DesktopErrandLayer[] observedLayers, DesktopErrandGeometry current, uint currentWindowDpi,
+        DesktopErrandLayer[] currentLayers) =>
+        observed == current && observedWindowDpi == currentWindowDpi &&
+        observedLayers.AsSpan().SequenceEqual(currentLayers);
+
     internal static DesktopErrandInputEffect InputEffect(bool injected, bool own, int? pressedKey)
     {
         if (injected) return own ? DesktopErrandInputEffect.None : DesktopErrandInputEffect.Takeover;

@@ -7,6 +7,7 @@ import { connectDesktopErrand, DesktopSurfaceClient } from "./desktop-surface-cl
 const frameId = "8b613ebd-e9bf-436d-a25b-b11088e1b815";
 const inspectionId = "028fbcf1-2854-41e4-9443-ed71924dfec6";
 const binding = "ff8567a7-693b-4bef-bf4b-260098eac56a";
+const monitorId = "046b6185-d93c-4267-84bb-05f2ea799825";
 const png = Buffer.alloc(33);
 Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
 png.writeUInt32BE(640, 16);
@@ -14,7 +15,8 @@ png.writeUInt32BE(360, 20);
 
 function fixture() {
   const request = vi.fn(async (operation: string) => {
-    if (operation === "capture") return { status: "captured", frameId, width: 640, height: 360, dpi: 144, png };
+    if (operation === "capture")
+      return { status: "captured", frameId, monitorId, width: 640, height: 360, dpi: 144, png };
     if (operation === "inspect")
       return {
         status: "inspected",
@@ -37,10 +39,10 @@ describe("desktop surface client", () => {
     native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockResolvedValueOnce({ status: "active" });
     const surface = await DesktopSurfaceClient.open(native);
     expect(native.request.mock.calls.map(([operation]) => operation)).toEqual(["capture", "status", "capture"]);
-    expect(await surface.captureForModel()).toEqual(png);
+    expect(await surface.captureObservation()).toEqual({ id: frameId, png });
     const action = { type: "click", x: 7, y: 9, button: "left" } as const;
     native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockResolvedValueOnce({ status: "active" });
-    expect(await surface.inspect(action)).toMatchObject({ status: "protected_surface" });
+    expect(await surface.inspect(action, frameId)).toMatchObject({ status: "protected_surface" });
     expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0 });
     expect(await surface.waitForHandBack(new AbortController().signal)).toBe("resumed");
     expect(native.request.mock.calls.map(([operation]) => operation)).toEqual([
@@ -73,7 +75,7 @@ describe("desktop surface client", () => {
         const json = Buffer.from(
           JSON.stringify(
             capture
-              ? { status: "captured", frameId, width: 640, height: 360, dpi: 144, pngBytes: png.length }
+              ? { status: "captured", frameId, monitorId, width: 640, height: 360, dpi: 144, pngBytes: png.length }
               : { status: "active" },
           ),
         );
@@ -90,7 +92,7 @@ describe("desktop surface client", () => {
       const surface = await DesktopSurfaceClient.open(
         await connectDesktopErrand({ session, windowsSession, secret }, controller.signal),
       );
-      expect(await surface.captureForModel()).toEqual(png);
+      expect(await surface.captureObservation()).toEqual({ id: frameId, png });
       expect(commands).toEqual([
         { session, sequence: 0, operation: "hello", secret: expectedSecret },
         { session, sequence: 1, operation: "capture" },
@@ -108,8 +110,8 @@ describe("desktop surface client", () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
     const action = { type: "click", x: 7, y: 9, button: "left" } as const;
-    await surface.captureForModel();
-    await surface.inspect(action);
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
     expect(await surface.captureForPeople()).toEqual(png);
     expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(1);
     expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 1 });
@@ -125,7 +127,8 @@ describe("desktop surface client", () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
     const action = { type: "keypress", keys: ["Enter"] } as const;
-    await surface.inspect({ ...action, keys: [...action.keys] });
+    await surface.captureObservation();
+    await surface.inspect({ ...action, keys: [...action.keys] }, frameId);
     native.request.mockRejectedValueOnce(new Error("connection lost"));
     const response = await surface.runActions([{ ...action, keys: [...action.keys] }], async () => "proceed");
     expect(response).toMatchObject({ ran: 0, halted: true, error: expect.stringContaining("unknown") });
@@ -133,7 +136,50 @@ describe("desktop surface client", () => {
     expect(native.request.mock.calls.filter(([operation]) => operation === "input")).toHaveLength(1);
 
     const invalid = fixture();
-    invalid.request.mockResolvedValueOnce({ status: "captured", frameId, width: 3000, height: 360, dpi: 144, png });
+    invalid.request.mockResolvedValueOnce({
+      status: "captured",
+      frameId,
+      monitorId,
+      width: 3000,
+      height: 360,
+      dpi: 144,
+      png,
+    });
     await expect(DesktopSurfaceClient.open(invalid)).rejects.toThrow();
+  });
+
+  it("accepts metadata only for the delivered frame retained on the same monitor", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    expect(surface.geometry.monitorId).toBe(monitorId);
+    expect(await surface.captureObservation()).toEqual({ id: frameId, png });
+    const unchanged = { status: "unchanged", frameId, monitorId, width: 640, height: 360, dpi: 144 };
+    native.request.mockResolvedValueOnce(unchanged);
+    expect(await surface.captureObservation()).toEqual({ id: frameId });
+    expect(native.request).toHaveBeenLastCalledWith("capture", { frameId });
+    expect(await surface.captureForPeople()).toEqual(png);
+    native.request.mockResolvedValueOnce({ ...unchanged, monitorId: randomUUID() });
+    await expect(surface.captureObservation()).rejects.toThrow();
+  });
+
+  it("refuses an undelivered frame and refuses changed DPI", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "move", x: 7, y: 9 } as const;
+    expect(await surface.inspect(action, frameId)).toMatchObject({ status: "unavailable" });
+    await surface.captureObservation();
+    expect(await surface.inspect(action, randomUUID())).toMatchObject({ status: "unavailable" });
+    expect(native.request.mock.calls.map(([operation]) => operation)).toEqual(["capture"]);
+    native.request.mockResolvedValueOnce({
+      status: "captured",
+      frameId: randomUUID(),
+      monitorId,
+      width: 640,
+      height: 360,
+      dpi: 192,
+      png,
+    });
+    await expect(surface.captureObservation()).rejects.toThrow(/geometry changed/i);
+    expect(native.close).toHaveBeenCalledTimes(1);
   });
 });

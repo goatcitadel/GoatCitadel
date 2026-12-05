@@ -23,7 +23,8 @@ internal sealed class DesktopErrandHost : IDisposable
         Guid FrameId = default, Guid InspectionId = default, DesktopErrandAction? Action = null);
     private sealed record Reply(string Status, Guid FrameId = default, int Width = 0, int Height = 0, int Dpi = 0,
         int PngBytes = 0, Guid InspectionId = default, string? Role = null, int ProcessId = 0,
-        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default, string? App = null, string? Effect = null);
+        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default, string? App = null, string? Effect = null,
+        Guid MonitorId = default);
 
     internal static string PipeName(Guid session, int windowsSession) =>
         $"GoatCitadel.DesktopErrand.1.{windowsSession}.{session:N}";
@@ -141,8 +142,9 @@ internal sealed class DesktopErrandHost : IDisposable
             switch (request.Operation)
             {
                 case "capture":
-                    frame = await driver.CaptureAsync(operation.Token);
-                    reply = new("captured", frame.Id, frame.Width, frame.Height, frame.Dpi, frame.Png.Length);
+                    frame = await driver.CaptureAsync(request.FrameId, operation.Token);
+                    reply = new(frame.Png is null ? "unchanged" : "captured", frame.Id, frame.Width, frame.Height,
+                        frame.Dpi, frame.Png?.Length ?? 0, MonitorId: frame.MonitorId);
                     break;
                 case "inspect" when request.Action is { } action:
                     var result = await driver.InspectAsync(request.FrameId, action, operation.Token);
@@ -183,13 +185,13 @@ internal sealed class DesktopErrandHost : IDisposable
         {
             // Once a frame header is written, cancel by closing the pipe, never by appending another reply.
             await WriteReplyAsync(pipe, reply, operation.Token);
-            await pipe.WriteAsync(frame.Png, operation.Token);
+            if (frame.Png is { } png) await pipe.WriteAsync(png, operation.Token);
         }
         catch (OperationCanceledException error) when (token.IsCancellationRequested && error.CancellationToken == operation.Token)
         {
             throw new OperationCanceledException(token);
         }
-        finally { CryptographicOperations.ZeroMemory(frame.Png); }
+        finally { if (frame.Png is { } png) CryptographicOperations.ZeroMemory(png); }
     }
 
     private static async Task<Request> ReadAsync(Stream pipe, CancellationToken token)

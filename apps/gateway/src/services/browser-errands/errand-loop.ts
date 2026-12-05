@@ -1,4 +1,5 @@
 import type { ChatCompletionMessage, ChatCompletionRequest, ChatCompletionResponse } from "@goatcitadel/contracts";
+// Desktop frame reuse adapted from OpenClaw src/agents/tools/computer-tool.ts at 0b53e1442b4 (MIT, Copyright (c) 2026 OpenClaw Foundation). See THIRD_PARTY_NOTICES.md.
 import {
   ErrandOverlayError,
   normalizeComputerActions,
@@ -281,10 +282,23 @@ export async function runErrandLoop(
     }
   };
 
-  const captureForModel = async (): Promise<Buffer> => {
+  let deliveredFrameId: string | undefined;
+  const captureContent = async (text: string, progress?: { step: number; text: string }) => {
+    if (desktop) {
+      const { id, png } = await desktop.surface.captureObservation();
+      if (!png && deliveredFrameId !== id) throw new StopErrand("failed", "The desktop image is unavailable.");
+      deliveredFrameId = id;
+      const observation = `${text}\nframeId: ${id}`;
+      if (progress) onProgress({ ...progress, ...(png ? { modelScreenshotPng: png } : {}) });
+      // The matching image is still the newest one in history, so the screenshot window retains it.
+      return png ? imageContent(observation, png) : [{ type: "input_text", text: `${observation} (unchanged)` }];
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await surface.captureForModel();
+        if (!browser) throw new TypeError("A browser surface is required.");
+        const png = await browser.captureForModel();
+        if (progress) onProgress({ ...progress, modelScreenshotPng: png });
+        return imageContent(text, png);
       } catch (error) {
         if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
           throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
@@ -319,7 +333,7 @@ export async function runErrandLoop(
     noteUrl();
     messages.push({
       role: "user",
-      content: imageContent(`Errand: ${input.goal}`, await captureForModel()),
+      content: await captureContent(`Errand: ${input.goal}`),
     });
 
     for (;;) {
@@ -353,9 +367,8 @@ export async function runErrandLoop(
         steps += 1;
         messages.push({
           role: "user",
-          content: imageContent(
+          content: await captureContent(
             "Nothing was run. A tool call had no id. Send one computer or hand_over call again.",
-            await captureForModel(),
           ),
         });
         continue;
@@ -367,10 +380,7 @@ export async function runErrandLoop(
           steps += 1;
           messages.push({
             role: "user",
-            content: imageContent(
-              "Reply with a computer or hand_over call, or a final answer.",
-              await captureForModel(),
-            ),
+            content: await captureContent("Reply with a computer or hand_over call, or a final answer."),
           });
           continue;
         }
@@ -422,10 +432,7 @@ export async function runErrandLoop(
     if (call.name === COMPUTER_TOOL_NAME) {
       return await handleComputer(call, step);
     }
-    return imageContent(
-      `Unknown tool "${call.name}". Use ${COMPUTER_TOOL_NAME} or ${HAND_OVER_TOOL_NAME}.`,
-      await captureForModel(),
-    );
+    return await captureContent(`Unknown tool "${call.name}". Use ${COMPUTER_TOOL_NAME} or ${HAND_OVER_TOOL_NAME}.`);
   }
 
   async function handleHandOver(call: ToolCallRecord, step: number): Promise<Array<Record<string, unknown>>> {
@@ -446,25 +453,30 @@ export async function runErrandLoop(
       throw new StopErrand("stopped", "The operator stopped the errand.");
     }
     noteUrl();
-    return imageContent(
-      `The operator handed the ${surfaceName} back. Look at the screen and continue.`,
-      await captureForModel(),
-    );
+    return await captureContent(`The operator handed the ${surfaceName} back. Look at the screen and continue.`);
   }
 
   async function handleComputer(call: ToolCallRecord, step: number): Promise<Array<Record<string, unknown>>> {
-    let parsed: { actions?: unknown; about_to?: unknown; risk?: unknown };
+    let parsed: { actions?: unknown; about_to?: unknown; risk?: unknown; frameId?: unknown };
     try {
       parsed = JSON.parse(call.arguments) as typeof parsed;
     } catch {
-      return imageContent("The tool arguments were not valid JSON. Send the call again.", await captureForModel());
+      return await captureContent("The tool arguments were not valid JSON. Send the call again.");
     }
     if (desktop && (!Array.isArray(parsed.actions) || parsed.actions.length !== 1)) {
-      return imageContent("Nothing was run. Send exactly one desktop action per call.", await captureForModel());
+      return await captureContent("Nothing was run. Send exactly one desktop action per call.");
     }
     const { actions, errors } = normalizeComputerActions(parsed.actions, geometry);
     if (errors.length > 0) {
-      return imageContent(`Nothing was run. ${errors.join(" ")}`, await captureForModel());
+      return await captureContent(`Nothing was run. ${errors.join(" ")}`);
+    }
+    const frameId = typeof parsed.frameId === "string" ? parsed.frameId : "";
+    if (
+      desktop &&
+      actions.some(({ type }) => type !== "wait" && type !== "screenshot") &&
+      (!frameId || frameId !== deliveredFrameId)
+    ) {
+      return await captureContent("Nothing was run. Echo the latest frameId before sending desktop input.");
     }
     const aboutTo = typeof parsed.about_to === "string" ? parsed.about_to.trim() : "";
     const declaredRisk: ErrandRiskCategory | undefined =
@@ -473,9 +485,8 @@ export async function runErrandLoop(
         : undefined;
     // A declaration is never dropped: a risky batch with no carrier (typing only) is refused like one with several.
     if (declaredRisk && actions.filter(carriesDeclaredRisk).length !== 1) {
-      return imageContent(
+      return await captureContent(
         "Nothing was run. You marked this step as risky. Send the risky action (one click, drag or key press) in its own computer call so it can be shown to the user before it runs.",
-        await captureForModel(),
       );
     }
     let declared: ErrandRiskCategory | undefined = declaredRisk;
@@ -530,7 +541,7 @@ export async function runErrandLoop(
       }
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       if (desktop) {
-        const outcome = await desktop.decide(action, modelDeclared, approve);
+        const outcome = await desktop.decide(action, modelDeclared, frameId, approve);
         switch (outcome.kind) {
           case "go":
             if (outcome.approved) approvedIndex = index;
@@ -637,8 +648,6 @@ export async function runErrandLoop(
     if (result.error) {
       parts.push(result.error);
     }
-    const png = await captureForModel();
-    onProgress({ step, text: aboutTo || progressText, modelScreenshotPng: png });
-    return imageContent(parts.join(" "), png);
+    return await captureContent(parts.join(" "), { step, text: aboutTo || progressText });
   }
 }
