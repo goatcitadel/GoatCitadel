@@ -179,6 +179,7 @@ export class MemoryEmbeddingReindexService {
         if (halted) return halted;
         const page = await recall.listEmbeddingRepairPage({
           targetProfileId,
+          targetDimensions: target.dimensions,
           ...(after ? { after } : {}),
           limit: MEMORY_EMBEDDING_REINDEX_BATCH_SIZE,
         });
@@ -228,10 +229,16 @@ export class MemoryEmbeddingReindexService {
     chunk: { chunkId: string; workspaceId: string; content: string },
   ): Promise<GeneratedEmbedding | PassOutcome | "skip"> {
     for (let attempt = 0; ; attempt += 1) {
-      const before = await this.checkpoint(target, controller);
-      if (before) return before;
-      // Revalidate the page snapshot just before dispatch, including the workspace whose ward governs it.
-      if (!(await this.recall.isEmbeddingRepairChunkEligible(chunk))) return "skip";
+      for (;;) {
+        const before = await this.checkpoint(target, controller);
+        if (before) return before;
+        // Revalidate ownership and text after every readiness pause. The storage read can itself span a Settings change.
+        const eligible = await this.recall.isEmbeddingRepairChunkEligible(chunk);
+        const halted = this.halted(target, controller);
+        if (halted) return halted;
+        if (!eligible) return "skip";
+        if (this.deps.ready()) break;
+      }
       const generated = await this.deps.embed({
         text: chunk.content,
         workspaceId: chunk.workspaceId,
@@ -290,6 +297,7 @@ export class MemoryEmbeddingReindexService {
       if (halted) return halted;
       const page = await this.recall.countEmbeddingProfiles({
         targetProfileId: target.profileId,
+        targetDimensions: target.dimensions,
         ...(after ? { after } : {}),
       });
       totals.current += page.current;

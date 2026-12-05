@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import type {
-  MemoryCorpusSearchRequest,
-  MemoryCorpusSearchResult,
-  MemoryRecallSourceType,
-  RecallCoverage,
-  RecallHit,
+import {
+  MAX_MEMORY_EMBEDDINGS_DIMENSIONS,
+  type MemoryCorpusSearchRequest,
+  type MemoryCorpusSearchResult,
+  type MemoryRecallSourceType,
+  type RecallCoverage,
+  type RecallHit,
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { buildMemoryWorkspaceScopeSql } from "./memory-maintenance-repo.js";
@@ -249,15 +250,15 @@ export class MemoryRecallRepository {
     const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 200)));
     const rows = this.db
       .prepare(
-        `SELECT s.chunk_id,s.embedding_json,s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,NULL AS note_content,NULL AS note_metadata FROM knowledge_chunks s
+        `SELECT s.chunk_id,${boundedEmbeddingJson("s")},s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,NULL AS note_content,NULL AS note_metadata FROM knowledge_chunks s
       JOIN knowledge_documents kd ON kd.doc_id = s.doc_id WHERE ${this.eligibility("knowledge_chunk")}
       AND s.chunk_id > @after AND s.embedding_json IS NOT NULL
       UNION ALL
-      SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,s.content AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,s.content AS note_content,kd.metadata_json AS note_metadata
       FROM memory_items s JOIN memory_item_origins o ON o.item_id=s.item_id JOIN knowledge_documents kd ON kd.doc_id=o.artifact_doc_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
       WHERE ${this.eligibility("memory_item")} AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
       UNION ALL
-      SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,s.insight AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,s.insight AS note_content,kd.metadata_json AS note_metadata
       FROM memory_learnings s JOIN knowledge_documents kd ON kd.source_type='memory' AND kd.workspace_id=s.workspace_id
         AND kd.source_ref='${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || s.learning_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
       WHERE ${this.eligibility("memory_learning")} AND LENGTH(s.insight)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
@@ -269,7 +270,7 @@ export class MemoryRecallRepository {
         source_ref: string;
         note_content: string | null;
         note_metadata: string | null;
-        embedding_json: string;
+        embedding_json: string | null;
         embedding_metadata_json: string | null;
       }>({
         workspaceId: input.workspaceId,
@@ -296,7 +297,7 @@ export class MemoryRecallRepository {
         sourceType: row.source_kind,
         sourceRef: row.source_ref,
         vectorRef: row.chunk_id,
-        vector: row.embedding_json.length <= 200_000 ? safeJsonParse<number[]>(row.embedding_json, []) : [],
+        vector: readStoredVector(row.embedding_json),
         metadata:
           row.embedding_metadata_json && row.embedding_metadata_json.length <= 8000
             ? safeJsonParse<Record<string, unknown>>(row.embedding_metadata_json, {})
@@ -315,7 +316,7 @@ export class MemoryRecallRepository {
    * compared here in TypeScript, as `listVectorPage` does; at most 1,000 rows
    * are scanned per call, so a page may be empty while `hasMore` is true.
    */
-  public listEmbeddingRepairPage(input: { targetProfileId: string; after?: string; limit?: number }): {
+  public listEmbeddingRepairPage(input: EmbeddingRepairTarget & { after?: string; limit?: number }): {
     chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }>;
     hasMore: boolean;
     after?: string;
@@ -324,6 +325,7 @@ export class MemoryRecallRepository {
     const chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }> = [];
     let cursor = input.after ?? "";
     let hasMore = false;
+    const now = new Date().toISOString();
     for (let scan = 0; scan < EMBEDDING_REPAIR_MAX_SCANS && chunks.length < limit; scan++) {
       const rows = this.db
         .prepare(
@@ -334,12 +336,13 @@ export class MemoryRecallRepository {
         .all<EmbeddingRepairRow & { chunk_id: string; content: string; workspace_id: string }>({
           after: cursor,
           limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+          now,
         });
       const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
       hasMore = rows.length > EMBEDDING_REPAIR_SCAN_ROWS;
       for (const [index, row] of page.entries()) {
         cursor = row.chunk_id;
-        const profileId = storedEmbeddingProfileId(row);
+        const profileId = storedEmbeddingProfileId(row, input);
         if (profileId !== input.targetProfileId) {
           chunks.push({
             chunkId: row.chunk_id,
@@ -368,7 +371,7 @@ export class MemoryRecallRepository {
         `SELECT c.content, kd.workspace_id FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
         WHERE c.chunk_id = @chunkId AND ${EMBEDDING_REPAIR_SCOPE}`,
       )
-      .get<{ content: string; workspace_id: string }>({ chunkId: input.chunkId });
+      .get<{ content: string; workspace_id: string }>({ chunkId: input.chunkId, now: new Date().toISOString() });
     return row?.workspace_id === input.workspaceId && row.content === input.content;
   }
 
@@ -392,12 +395,13 @@ export class MemoryRecallRepository {
         content: input.content,
         embeddingJson: JSON.stringify(embedding),
         metadataJson: JSON.stringify(embeddingMetadata),
+        now: new Date().toISOString(),
       });
     return Number(result.changes ?? 0) > 0;
   }
 
   /** One bounded page of profile counts, with the same scope and vector validation as the repair page. */
-  public countEmbeddingProfiles(input: { targetProfileId: string; after?: string }): {
+  public countEmbeddingProfiles(input: EmbeddingRepairTarget & { after?: string }): {
     current: number;
     stale: number;
     total: number;
@@ -412,9 +416,10 @@ export class MemoryRecallRepository {
       .all<EmbeddingRepairRow & { chunk_id: string }>({
         after: input.after ?? "",
         limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+        now: new Date().toISOString(),
       });
     const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
-    const current = page.filter((row) => storedEmbeddingProfileId(row) === input.targetProfileId).length;
+    const current = page.filter((row) => storedEmbeddingProfileId(row, input) === input.targetProfileId).length;
     const after = rows.length > page.length ? page.at(-1)?.chunk_id : undefined;
     return { current, stale: page.length - current, total: page.length, ...(after === undefined ? {} : { after }) };
   }
@@ -528,14 +533,25 @@ export class MemoryRecallRepository {
  */
 const EMBEDDING_REPAIR_SCOPE = `kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL
   AND (kd.source_ref NOT LIKE 'memory-item:%' OR EXISTS (SELECT 1 FROM memory_items ri
-    WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ri.status = 'active'))
+    WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ri.status = 'active'
+      AND (ri.expires_at IS NULL OR ri.expires_at > @now)))
   AND (kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' OR EXISTS (SELECT 1 FROM memory_learnings rl
     WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id AND rl.status = 'trusted'))`;
-// 16,384 supported dimensions fit with up to 32 JSON characters per finite number.
-const EMBEDDING_REPAIR_COLUMNS = `CASE WHEN length(c.embedding_json) <= 524288 THEN c.embedding_json END AS embedding_json,
+// Reserve up to 32 JSON characters per finite number, including its separator.
+const MAX_STORED_VECTOR_JSON_LENGTH = MAX_MEMORY_EMBEDDINGS_DIMENSIONS * 32;
+function boundedEmbeddingJson(alias: "c" | "s"): string {
+  return `CASE WHEN length(${alias}.embedding_json) <= ${MAX_STORED_VECTOR_JSON_LENGTH} THEN ${alias}.embedding_json END AS embedding_json`;
+}
+
+const EMBEDDING_REPAIR_COLUMNS = `${boundedEmbeddingJson("c")},
   CASE WHEN length(c.embedding_metadata_json) <= 8000 THEN c.embedding_metadata_json END AS embedding_metadata_json`;
 const EMBEDDING_REPAIR_SCAN_ROWS = 200;
 const EMBEDDING_REPAIR_MAX_SCANS = 5;
+
+interface EmbeddingRepairTarget {
+  targetProfileId: string;
+  targetDimensions: number;
+}
 
 interface EmbeddingRepairRow {
   embedding_json: string | null;
@@ -543,15 +559,25 @@ interface EmbeddingRepairRow {
 }
 
 /** The stored vector's profile id, or `undefined` when the vector or its metadata is missing or unreadable. */
-function storedEmbeddingProfileId(row: EmbeddingRepairRow): string | undefined {
+function storedEmbeddingProfileId(row: EmbeddingRepairRow, target: EmbeddingRepairTarget): string | undefined {
   const raw = row.embedding_metadata_json;
   if (!raw || raw.length > 8000) return undefined;
   const metadata = safeJsonParse<unknown>(raw, undefined);
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
   const profileId = (metadata as { profileId?: unknown }).profileId;
-  if (typeof profileId !== "string" || !profileId || !row.embedding_json) return undefined;
-  const vector = safeJsonParse<unknown>(row.embedding_json, undefined);
-  return Array.isArray(vector) && vector.length > 0 && vector.every(Number.isFinite) ? profileId : undefined;
+  if (typeof profileId !== "string" || !profileId) return undefined;
+  const vector = readStoredVector(row.embedding_json);
+  if (!vector.length || (profileId === target.targetProfileId && vector.length !== target.targetDimensions))
+    return undefined;
+  return profileId;
+}
+
+function readStoredVector(raw: string | null): number[] {
+  if (!raw || raw.length > MAX_STORED_VECTOR_JSON_LENGTH) return [];
+  const vector = safeJsonParse<unknown>(raw, undefined);
+  return Array.isArray(vector) && vector.length <= MAX_MEMORY_EMBEDDINGS_DIMENSIONS && vector.every(Number.isFinite)
+    ? vector
+    : [];
 }
 
 function unavailableCoverage(reason: string): RecallCoverage {

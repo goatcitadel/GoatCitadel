@@ -128,7 +128,7 @@ function hasAnnouncingRole(node) {
 
 /** Count an announcing JSX element once. Dynamic aria-live values may announce. */
 export function countLiveRegions(contents) {
-  if (!/aria-live|role=|<Callout\b/.test(contents)) return 0;
+  if (!/(?:aria-live|role)\s*=|<Callout\b/.test(contents)) return 0;
   let count = 0;
   walkSyntax(cockpitSource(contents), (node) => {
     if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
@@ -257,11 +257,35 @@ function hasUnguardedCancellation(handler) {
   return false;
 }
 
+function bindingScope(declaration) {
+  const functionScoped =
+    ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0;
+  for (let scope = declaration.parent; scope; scope = scope.parent) {
+    if (ts.isSourceFile(scope) || ts.isFunctionLike(scope)) return scope;
+    if (
+      !functionScoped &&
+      (ts.isBlock(scope) ||
+        ts.isForStatement(scope) ||
+        ts.isForOfStatement(scope) ||
+        ts.isForInStatement(scope) ||
+        ts.isCaseBlock(scope))
+    )
+      return scope;
+  }
+}
+
+function resolveNamedHandler(identifier, bindings) {
+  for (let scope = identifier.parent; scope; scope = scope.parent) {
+    const declarations = bindings.get(scope);
+    if (declarations?.has(identifier.text)) return declarations.get(identifier.text);
+  }
+}
+
 /** Inspects actual handler statements, including named and inline click handlers. */
 export function findUnguardedLinkHandlers(contents) {
   if (!contents.includes("preventDefault") || !contents.includes("onClick")) return [];
   const source = cockpitSource(contents);
-  const handlers = new Map();
+  const bindings = new Map();
   const links = [];
   walkSyntax(source, (node) => {
     const named = ts.isFunctionDeclaration(node)
@@ -271,9 +295,15 @@ export function findUnguardedLinkHandlers(contents) {
           (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
         ? node.initializer
         : undefined;
-    if (named && node.name && ts.isIdentifier(node.name)) {
-      const existing = handlers.get(node.name.text) ?? [];
-      handlers.set(node.name.text, [...existing, named]);
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    ) {
+      const scope = bindingScope(node);
+      const declarations = bindings.get(scope) ?? new Map();
+      declarations.set(node.name.text, named);
+      bindings.set(scope, declarations);
     }
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && jsxAttribute(node, "href")) {
       const click = jsxAttribute(node, "onClick");
@@ -283,12 +313,12 @@ export function findUnguardedLinkHandlers(contents) {
   return links.flatMap((link) => {
     const expression = attributeValue(link);
     if (!expression) return [];
-    const candidates = ts.isIdentifier(expression)
-      ? (handlers.get(expression.text) ?? [])
+    const handler = ts.isIdentifier(expression)
+      ? resolveNamedHandler(expression, bindings)
       : ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)
-        ? [expression]
-        : [];
-    return candidates.some(hasUnguardedCancellation)
+        ? expression
+        : undefined;
+    return handler && hasUnguardedCancellation(handler)
       ? [source.getLineAndCharacterOfPosition(link.getStart(source)).line + 1]
       : [];
   });

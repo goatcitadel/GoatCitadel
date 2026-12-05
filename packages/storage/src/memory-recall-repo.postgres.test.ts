@@ -85,7 +85,7 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           );
           seededIds = created.chunks.map((chunk) => chunk.chunkId);
         }
-        await worker.knowledge.createDocumentWithChunks(
+        const currentDoc = await worker.knowledge.createDocumentWithChunks(
           {
             namespace: "notes",
             sourceType: "memory",
@@ -93,47 +93,75 @@ for (const lineage of ["fresh", "upgraded"] as const) {
             title: "Current",
             workspaceId: "default",
           },
-          [{ content: "already current", embedding: [1, 0], embeddingMetadata: { profileId: TARGET_PROFILE } }],
+          [{ content: "wrong vector dimensions", embedding: [1, 0], embeddingMetadata: { profileId: TARGET_PROFILE } }],
         );
         await worker.knowledge.createDocumentWithChunks(
           { namespace: "notes", sourceType: "memory", sourceRef: "unowned", title: "Unowned" },
           [{ content: "unowned legacy stays out" }],
         );
-        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
-          current: 1,
-          stale: 2,
-          total: 3,
+        assert.deepEqual(
+          await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE, targetDimensions: 768 }),
+          {
+            current: 0,
+            stale: 3,
+            total: 3,
+          },
+        );
+        const page = await worker.memoryRecall.listEmbeddingRepairPage({
+          targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
+          limit: 32,
         });
-        const page = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 32 });
-        assert.deepEqual(page.chunks.map((chunk) => chunk.chunkId).sort(), [...seededIds].sort());
+        assert.deepEqual(
+          page.chunks.map((chunk) => chunk.chunkId).sort(),
+          [...seededIds, currentDoc.chunks[0]!.chunkId].sort(),
+        );
         assert.ok(page.chunks.every((chunk) => chunk.workspaceId === "default"));
         assert.equal(page.hasMore, false);
-        const first = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 1 });
+        const first = await worker.memoryRecall.listEmbeddingRepairPage({
+          targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
+          limit: 1,
+        });
         assert.equal(first.chunks.length, 1);
         assert.equal(first.hasMore, true);
         const second = await worker.memoryRecall.listEmbeddingRepairPage({
           targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
           after: first.after,
           limit: 1,
         });
         assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
+        const targetVector = Array.from({ length: 768 }, (_, index) => (index === 0 ? 1 : 0));
         for (const chunk of page.chunks) {
           const generation = await worker.memoryRecall.readGeneration();
           const metadata = { profileId: TARGET_PROFILE };
           assert.equal(
-            await worker.memoryRecall.updateEmbeddingRepairChunk({ ...chunk, content: "stale" }, [1, 0], metadata),
+            await worker.memoryRecall.updateEmbeddingRepairChunk(
+              { ...chunk, content: "stale" },
+              targetVector,
+              metadata,
+            ),
             false,
           );
-          assert.equal(await worker.memoryRecall.updateEmbeddingRepairChunk(chunk, [1, 0], metadata), true);
+          assert.equal(await worker.memoryRecall.updateEmbeddingRepairChunk(chunk, targetVector, metadata), true);
           assert.ok((await worker.memoryRecall.readGeneration()) > generation);
         }
-        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
-          current: 3,
-          stale: 0,
-          total: 3,
-        });
         assert.deepEqual(
-          (await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE })).chunks,
+          await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE, targetDimensions: 768 }),
+          {
+            current: 3,
+            stale: 0,
+            total: 3,
+          },
+        );
+        assert.deepEqual(
+          (
+            await worker.memoryRecall.listEmbeddingRepairPage({
+              targetProfileId: TARGET_PROFILE,
+              targetDimensions: 768,
+            })
+          ).chunks,
           [],
         );
       } finally {

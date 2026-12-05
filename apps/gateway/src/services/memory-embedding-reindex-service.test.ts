@@ -175,7 +175,12 @@ describe("MemoryEmbeddingReindexService", () => {
     await settle();
 
     expect(MEMORY_EMBEDDING_REINDEX_BATCH_SIZE).toBe(32);
-    expect(await fake.storage.memoryRecall.countEmbeddingProfiles({ targetProfileId: NOMIC.profileId })).toEqual({
+    expect(
+      await fake.storage.memoryRecall.countEmbeddingProfiles({
+        targetProfileId: NOMIC.profileId,
+        targetDimensions: NOMIC.dimensions,
+      }),
+    ).toEqual({
       current: 70,
       stale: 0,
       total: 70,
@@ -293,6 +298,33 @@ describe("MemoryEmbeddingReindexService", () => {
     expect(seen).toEqual(Array(3).fill({ embeds: 3, writes: 2 }));
     expect(fake.writes).toHaveLength(6);
     expect(service.progress()).toMatchObject({ state: "idle", current: 6, stale: 0 });
+  });
+
+  it("does not dispatch during a Settings change that starts during storage revalidation", async () => {
+    const fake = createFakeStorage(pseudoChunks(1));
+    let ready = true;
+    const eligible = vi.mocked(fake.storage.memoryRecall.isEmbeddingRepairChunkEligible);
+    eligible.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      ready = false;
+      return true;
+    });
+    const embed = vi.fn(async () => generated(NOMIC));
+    const { service, settle, wait } = createService({
+      storage: fake.storage,
+      target: () => NOMIC,
+      ready: () => ready,
+      embed,
+      wait: async () => {
+        expect(embed).not.toHaveBeenCalled();
+        ready = true;
+      },
+    });
+    service.start();
+    await settle();
+    expect(wait).toHaveBeenCalledOnce();
+    expect(eligible).toHaveBeenCalledTimes(2);
+    expect(embed).toHaveBeenCalledOnce();
   });
 
   it("re-index does not start before reconciliation completes", async () => {
@@ -669,7 +701,7 @@ describe("installMemoryEmbeddingReindex", () => {
         total: 3,
       }),
     );
-    expect(countEmbeddingProfiles).toHaveBeenCalledWith({ targetProfileId });
+    expect(countEmbeddingProfiles).toHaveBeenCalledWith({ targetProfileId, targetDimensions: 8 });
     await lifecycle.close();
     expect(order).toEqual(["runtime.init", "count", "runtime.close"]);
     expect(readMemoryEmbeddingsStatus({ config, env: {} }).reindex).toEqual({
@@ -712,7 +744,12 @@ describe("installMemoryEmbeddingReindex", () => {
         () => true,
       );
       await lifecycle.init();
-      await vi.waitFor(() => expect(countEmbeddingProfiles).toHaveBeenCalledWith({ targetProfileId: BGE.profileId }));
+      await vi.waitFor(() =>
+        expect(countEmbeddingProfiles).toHaveBeenCalledWith({
+          targetProfileId: BGE.profileId,
+          targetDimensions: BGE.dimensions,
+        }),
+      );
       await lifecycle.close();
     } finally {
       setMemoryEmbeddingsLocalServerSource(undefined);

@@ -84,6 +84,7 @@ describe("cockpit semantics guard", () => {
       4,
     );
     assert.equal(countLiveRegions('<p role="group"/>'), 0);
+    assert.equal(countLiveRegions('<p role = "alert"/>'), 1);
     assert.equal(
       countLiveRegions('<p role="status" aria-live="polite"/><p aria-live="off"/><p role="alert" aria-live="off"/>'),
       1,
@@ -118,6 +119,20 @@ describe("cockpit semantics guard", () => {
       '<a href="/work" onClick={(event) => { /* if (isModifiedClick(event)) return; */ event.preventDefault(); }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(reversed), [1]);
     assert.deepEqual(findUnguardedLinkHandlers(commentOnly), [1]);
+  });
+
+  it("resolves identically named handlers inside their own component scopes", () => {
+    const source = [
+      'function Safe() {',
+      '  const open = (event) => { if (isModifiedClick(event)) return; event.preventDefault(); };',
+      '  return <a href="/safe" onClick={open}>Safe</a>;',
+      '}',
+      'function Unsafe() {',
+      '  const open = (event) => { event.preventDefault(); };',
+      '  return <a href="/unsafe" onClick={open}>Unsafe</a>;',
+      '}',
+    ].join("\n");
+    assert.deepEqual(findUnguardedLinkHandlers(source), [7]);
   });
 
   it("checks every link handler on its own, inline or named", () => {
