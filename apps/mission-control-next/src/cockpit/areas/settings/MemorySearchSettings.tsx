@@ -120,7 +120,7 @@ export function MemorySearchSettings() {
   const [downloadError, setDownloadError] = useState<string>();
   const [rebaseAfterRevision, setRebaseAfterRevision] = useState<number>();
   // The saved memory search setting when the allowlist step started; the allowlist change never touches it.
-  const savedAtAllowlistStep = useRef<string>();
+  const savedAtAllowlistStep = useRef<string | undefined>(undefined);
   const allowlist = useOutboundAllowlistStep({
     settings,
     next: "review the memory search change",
