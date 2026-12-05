@@ -275,6 +275,13 @@ export type LlmLocalServiceLeaseAcquirer = (
 export interface LlmProviderSecretStatusOptions {
   includeKeychain?: boolean;
   useCache?: boolean;
+  /**
+   * Operator-facing views only (Settings, the Chat model picker). When the keychain is not
+   * read live, report a keychain key known from one earlier read per provider or a Gateway
+   * save/delete. Boot, catalog prewarm and runtime reads leave this off so they never add
+   * keychain reads, which block on Windows.
+   */
+  includeKnownKeychainPresence?: boolean;
 }
 
 export interface LlmListProvidersOptions extends LlmProviderSecretStatusOptions {
@@ -344,6 +351,12 @@ export class LlmService {
   private readonly googleCloudAuth: GoogleCloudAuthService;
   private readonly claudeCodeCli: ClaudeCodeCliRuntime;
   private readonly secretStatusCache = new Map<string, SecretStatusCacheEntry>();
+  // Whether each provider has a keychain key, as of the last real keychain read or a
+  // Gateway save/delete. The provider list reads the keychain only for the active
+  // provider; this lets every other keychain-backed provider still show as configured
+  // without a keychain read per list. Filled once, lazily, on the first list.
+  private readonly keychainPresence = new Map<string, boolean>();
+  private keychainPresenceWarmed = false;
   private readonly modelDiscoveryCache = new Map<string, ModelDiscoveryCacheEntry>();
   private readonly modelCatalogRefreshAttemptAt = new Map<string, number>();
   private modelCatalogGeneration = 0;
@@ -517,6 +530,7 @@ export class LlmService {
             : this.getProviderSecretStatus(provider.providerId, {
                 includeKeychain,
                 useCache: options.useCache,
+                includeKnownKeychainPresence: options.includeKnownKeychainPresence,
               });
       return {
         providerId: provider.providerId,
@@ -651,7 +665,11 @@ export class LlmService {
   }
 
   public getRuntimeConfig(
-    options: { includeKeychainForActiveProvider?: boolean; useCache?: boolean } = {},
+    options: {
+      includeKeychainForActiveProvider?: boolean;
+      useCache?: boolean;
+      includeKnownKeychainPresence?: boolean;
+    } = {},
   ): LlmRuntimeConfig {
     const activeMeta = this.activeProviderId
       ? lookupModelMetadata(this.modelMetadata, this.activeProviderId, this.activeModel)
@@ -660,6 +678,7 @@ export class LlmService {
       includeKeychain: false,
       includeKeychainForProviderId: options.includeKeychainForActiveProvider ? this.activeProviderId : undefined,
       useCache: options.useCache,
+      includeKnownKeychainPresence: options.includeKnownKeychainPresence,
     }).map((provider) => {
       const providerModel = provider.providerId === this.activeProviderId ? this.activeModel : provider.defaultModel;
       const providerMeta = lookupModelMetadata(this.modelMetadata, provider.providerId, providerModel);
@@ -909,6 +928,12 @@ export class LlmService {
       if (cached?.apiKeySource === "keychain" && cached.hasApiKey) {
         return cached;
       }
+      if (options.includeKnownKeychainPresence) {
+        this.warmKeychainPresence();
+        if (this.keychainPresence.get(provider.providerId) === true) {
+          return keychainSecretStatus(provider.providerId);
+        }
+      }
       return this.buildQuickSecretStatus(provider);
     }
 
@@ -917,15 +942,10 @@ export class LlmService {
     }
 
     const keychainSecret = this.readKeychainApiKey(provider.providerId);
+    this.keychainPresence.set(provider.providerId, Boolean(keychainSecret));
     let status: LlmProviderSecretStatus;
     if (keychainSecret) {
-      status = {
-        providerId: provider.providerId,
-        hasApiKey: true,
-        apiKeySource: "keychain",
-        hasKeychainSecret: true,
-        apiKeyRef: `keychain:goatcitadel:provider:${provider.providerId}`,
-      };
+      status = keychainSecretStatus(provider.providerId);
     } else {
       status = this.buildQuickSecretStatus(provider);
     }
@@ -953,6 +973,7 @@ export class LlmService {
       }
       throw error;
     }
+    this.keychainPresence.set(providerId, true);
     this.setCachedSecretStatus({
       providerId,
       hasApiKey: true,
@@ -1049,6 +1070,7 @@ export class LlmService {
       }
       throw error;
     }
+    this.keychainPresence.set(providerId, false);
     this.setCachedSecretStatus(this.buildQuickSecretStatus(provider));
     this.googleCloudAuth.invalidate(providerId);
     this.modelCatalogGeneration += 1;
@@ -3418,6 +3440,20 @@ export class LlmService {
       hasKeychainSecret: false,
       apiKeyRef: provider.apiKeyEnv,
     };
+  }
+
+  /** One keychain read per API-key provider, once per process; later changes go through set/delete. */
+  private warmKeychainPresence(): void {
+    if (this.keychainPresenceWarmed) return;
+    this.keychainPresenceWarmed = true;
+    if (!this.secretStore.isAvailable()) return;
+    for (const provider of this.providers.values()) {
+      if (this.keychainPresence.has(provider.providerId)) continue;
+      const authMode = resolveProviderAuthMode(provider);
+      if (isOpenAICodexProvider(provider) || authMode === "google-adc" || authMode === "claude-code-cli-login")
+        continue;
+      this.keychainPresence.set(provider.providerId, Boolean(this.readKeychainApiKey(provider.providerId)));
+    }
   }
 
   private getCachedSecretStatus(providerId: string): LlmProviderSecretStatus | undefined {
@@ -7009,4 +7045,14 @@ function isOpenAiGpt54Or52Model(model: string): boolean {
 function isOlderOpenAiGpt5Model(model: string): boolean {
   const normalized = model.trim().toLowerCase();
   return /^gpt-5(?:$|-)/.test(normalized) && !isOpenAiGpt54Or52Model(normalized);
+}
+
+function keychainSecretStatus(providerId: string): LlmProviderSecretStatus {
+  return {
+    providerId,
+    hasApiKey: true,
+    apiKeySource: "keychain",
+    hasKeychainSecret: true,
+    apiKeyRef: `keychain:goatcitadel:provider:${providerId}`,
+  };
 }

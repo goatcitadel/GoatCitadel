@@ -20,6 +20,7 @@ export function getLlmConfigForGateway(gateway: Pick<GatewayRouteCompositionPort
   return gateway.llmService.getRuntimeConfig({
     includeKeychainForActiveProvider: true,
     useCache: true,
+    includeKnownKeychainPresence: true,
   });
 }
 

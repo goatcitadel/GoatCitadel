@@ -295,6 +295,8 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
     llm: deps.llmService.getRuntimeConfig({
       includeKeychainForActiveProvider: true,
       useCache: true,
+      // Operator-facing: a keychain key on a non-active provider must not read "setup required".
+      includeKnownKeychainPresence: true,
     }),
     mesh: {
       enabled: assistant.mesh.enabled,

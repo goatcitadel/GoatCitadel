@@ -107,6 +107,14 @@ function createHost(input?: {
 }
 
 describe("chat-route-resolution", () => {
+  it("asks for known keychain keys so a chat can use any connected provider, not only the active one", async () => {
+    const host = createHost();
+    await preflightChatRoute(host as never, "session-1", { action: "send" });
+    expect(host.llmService.getRuntimeConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ includeKnownKeychainPresence: true }),
+    );
+  });
+
   it("preserves LLM and optional preflight owner receivers", async () => {
     const base = createHost();
     const refresh = vi.fn();
