@@ -128,7 +128,7 @@ export function MemorySearchTechnicalDetails({
   return (
     <div className="mt-4">
       <TechnicalDetails>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+        <dl className="cockpit-definition-grid grid gap-x-4 gap-y-1">
           {rows.map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="font-medium text-fg">{label}</dt>

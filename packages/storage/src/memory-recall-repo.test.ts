@@ -200,6 +200,33 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
 
   db.prepare("UPDATE memory_learnings SET status = 'forgotten' WHERE learning_id = 'l1'").run();
   assert.deepEqual(repo.listVectorPage(scope).entries, []);
+  // A forgotten learning is never re-embedded, so its text is not sent to a newly chosen embedding service.
+  const other = "remote:fixture:2:goatcitadel-embedding-v1";
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other }).chunks, []);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: other }), { current: 0, stale: 0, total: 0 });
+});
+
+it("never re-embeds a forgotten memory item", () => {
+  const db = files.open({ dbPath: files.path("recall-forgotten-item-repair") });
+  const knowledge = new KnowledgeRepository(db);
+  const insert =
+    db.prepare(`INSERT INTO memory_items(item_id,workspace_id,namespace,title,content,metadata_json,pinned,status,created_at,updated_at)
+    VALUES(?, 'default', 'notes', ?, ?, '{}', 0, ?, ?, ?)`);
+  insert.run("kept", "Kept", "Still remembered.", "active", now, now);
+  insert.run("gone", "Gone", "Forgotten text.", "forgotten", now, now);
+  for (const id of ["kept", "gone"]) {
+    knowledge.createDocumentWithChunks(
+      { namespace: "notes", title: id, sourceType: "memory", sourceRef: `memory-item:${id}`, workspaceId: "default" },
+      [{ content: id === "kept" ? "Still remembered." : "Forgotten text." }],
+    );
+  }
+  const repo = new MemoryRecallRepository(db);
+  const target = "remote:fixture:2:goatcitadel-embedding-v1";
+  assert.deepEqual(
+    repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks.map((chunk) => chunk.content),
+    ["Still remembered."],
+  );
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 0, stale: 1, total: 1 });
 });
 
 it("backfills a vector chunk for trusted learnings saved before learnings were searched by meaning", () => {

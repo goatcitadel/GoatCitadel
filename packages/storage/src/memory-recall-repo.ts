@@ -472,8 +472,16 @@ export class MemoryRecallRepository {
   }
 }
 
-/** Memory documents the semantic recall index reads: workspace-owned `memory` sources (notes and memory-item artifacts). */
-const EMBEDDING_REPAIR_SCOPE = "kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL";
+/**
+ * Memory documents the semantic recall index reads: workspace-owned `memory` sources (notes and memory-item and
+ * learning artifacts). An artifact whose memory item is no longer active, or whose learning is no longer trusted, is
+ * left out, so a forgotten record is never sent to an embedding service.
+ */
+const EMBEDDING_REPAIR_SCOPE = `kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL
+  AND (kd.source_ref NOT LIKE 'memory-item:%' OR EXISTS (SELECT 1 FROM memory_items ri
+    WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ri.status = 'active'))
+  AND (kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' OR EXISTS (SELECT 1 FROM memory_learnings rl
+    WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id AND rl.status = 'trusted'))`;
 const EMBEDDING_REPAIR_COLUMNS =
   "CASE WHEN c.embedding_json IS NULL THEN 1 ELSE 0 END AS embedding_missing, c.embedding_metadata_json";
 const EMBEDDING_REPAIR_SCAN_ROWS = 200;
