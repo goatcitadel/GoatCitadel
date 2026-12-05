@@ -43,6 +43,7 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
       "aria-label-no-role": 1,
     });
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<div role="group" aria-label="Run summary">…</div>'), {});
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<div role = "group" aria-label="Summary"/>'), {});
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<section aria-label="Run summary">…</section>'), {});
   });
 
@@ -119,6 +120,9 @@ describe("cockpit semantics guard", () => {
       '<a href="/work" onClick={(event) => { /* if (isModifiedClick(event)) return; */ event.preventDefault(); }}>Work</a>';
     assert.deepEqual(findUnguardedLinkHandlers(reversed), [1]);
     assert.deepEqual(findUnguardedLinkHandlers(commentOnly), [1]);
+    const nested =
+      '<a href="/work" onClick={(event) => { const unused = () => event.preventDefault(); if (isModifiedClick(event)) return; event.preventDefault(); }}>Work</a>';
+    assert.deepEqual(findUnguardedLinkHandlers(nested), []);
   });
 
   it("resolves identically named handlers inside their own component scopes", () => {

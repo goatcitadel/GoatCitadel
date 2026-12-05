@@ -182,10 +182,18 @@ export function countSemanticRatchets(relativePath, contents) {
       ),
     ].filter((match) => !starts(match[2], match[1])).length,
   );
-  add(
-    "aria-label-no-role",
-    contents.match(/<(?:div|span|p)\b(?!(?:=>|[^>])*\brole=)(?:=>|[^>])*\baria-label=/g)?.length ?? 0,
-  );
+  if (contents.includes("aria-label")) {
+    walkSyntax(cockpitSource(contents), (node) => {
+      if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+      if (
+        /^(div|span|p)$/.test(node.tagName.getText()) &&
+        jsxAttribute(node, "aria-label") &&
+        !jsxAttribute(node, "role")
+      ) {
+        add("aria-label-no-role", 1);
+      }
+    });
+  }
   add(
     "phone-input-size",
     // iOS zooms any focused text field under 16px: inputs, selects and text areas.
@@ -220,6 +228,7 @@ export function checkFile(relativePath, contents) {
 }
 
 function cancelsClick(node) {
+  if (ts.isFunctionLike(node)) return false;
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&

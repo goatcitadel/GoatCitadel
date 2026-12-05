@@ -164,6 +164,25 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           ).chunks,
           [],
         );
+        await seed.query(`INSERT INTO memory_learnings
+          (learning_id, workspace_id, learning_key, learning_type, insight, confidence, status, source_refs_json,
+           file_refs_json, authority, created_at, updated_at)
+          VALUES ('managed-learn', 'default', 'managed', 'repo_fact', 'Current insight', 0.9, 'trusted', '[]',
+          '[]', 'operator', '2026-11-01', '2026-11-01')`);
+        assert.equal(await worker.memoryRecall.backfillLearningVectorArtifacts(), 1);
+        const repairTarget = { targetProfileId: TARGET_PROFILE, targetDimensions: 768 };
+        const [managed] = (await worker.memoryRecall.listEmbeddingRepairPage(repairTarget)).chunks;
+        assert.ok(managed);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(managed, targetVector, { profileId: TARGET_PROFILE }),
+          true,
+        );
+        await seed.query("UPDATE memory_learnings SET insight = 'Edited insight' WHERE learning_id = 'managed-learn'");
+        assert.equal(await worker.memoryRecall.isEmbeddingRepairChunkEligible(managed), false);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(managed, targetVector, { profileId: TARGET_PROFILE }),
+          false,
+        );
       } finally {
         await worker?.close();
         await db.close();

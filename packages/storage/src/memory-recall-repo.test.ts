@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { afterEach, it } from "node:test";
 import { MemoryRecallRepository } from "./memory-recall-repo.js";
 import { SessionRepository } from "./session-repo.js";
@@ -38,6 +39,8 @@ it("searches old facts among 10,000 entries before applying candidate limits and
   const repo = new MemoryRecallRepository(db);
   const request = { workspaceId: "default", sessionId: "dm", query: "kestrel deployment", limit: 40 };
   const result = repo.searchEligibleCorpus(request);
+  db.prepare("UPDATE memory_items SET updated_at = ? WHERE item_id = ?").run("2026-11-19T00:00:00.000Z", "m37");
+  assert.equal(repo.searchEligibleCorpus({ ...request, query: "?", limit: 1 }).hits[0]?.sourceRef, "m37");
   assert.equal(result.hits[0]?.sourceRef, "m37");
   assert.ok(result.hits.every((hit) => hit.sourceRef !== "foreign"));
   assert.equal(result.hits[0]?.sourceHash.length, 64);
@@ -271,6 +274,10 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, workspaceId: "other-workspace" }), false);
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, content: "outdated text" }), false);
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, chunkId: "no-such-chunk" }), false);
+  db.prepare("UPDATE memory_learnings SET insight = ? WHERE learning_id = 'l1'").run("Different insight.");
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(stale[0]!, [1, 0], { profileId: other }), false);
 });
 
 it("excludes forgotten and expired memory items from embedding repair", () => {
@@ -282,10 +289,23 @@ it("excludes forgotten and expired memory items from embedding repair", () => {
   insert.run("kept", "Kept", "Still remembered.", "active", now, now);
   insert.run("gone", "Gone", "Forgotten text.", "forgotten", now, now);
   for (const id of ["kept", "gone"]) {
-    knowledge.createDocumentWithChunks(
-      { namespace: "notes", title: id, sourceType: "memory", sourceRef: `memory-item:${id}`, workspaceId: "default" },
-      [{ content: id === "kept" ? "Still remembered." : "Forgotten text." }],
+    const content = id === "kept" ? "Still remembered." : "Forgotten text.";
+    const artifact = knowledge.createDocumentWithChunks(
+      {
+        namespace: "notes",
+        title: id,
+        sourceType: "memory",
+        sourceRef: `memory-item:${id}`,
+        workspaceId: "default",
+        metadata: { memoryItemContentSha256: createHash("sha256").update(content).digest("hex") },
+      },
+      [{ content }],
     );
+    db.prepare(
+      `INSERT INTO memory_item_origins(item_id,workspace_id,source_session_id,source_created_at,
+      source_lifecycle_id,source_incarnation,trust_level,upsert_key,artifact_doc_id)
+      VALUES (?, 'default', 'dm', ?, '', 'test', 'trusted_operator', ?, ?)`,
+    ).run(id, now, id, artifact.document.docId);
   }
   const repo = new MemoryRecallRepository(db);
   const target = "remote:fixture:2:goatcitadel-embedding-v1";
@@ -297,6 +317,12 @@ it("excludes forgotten and expired memory items from embedding repair", () => {
   assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 1, total: 1 });
   const [beforeExpiry] = repo.listEmbeddingRepairPage(request).chunks;
   assert.ok(beforeExpiry);
+  db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run("Edited canonical text.");
+  assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(beforeExpiry), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), false);
+  db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run(beforeExpiry.content);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), true);
   db.prepare("UPDATE memory_items SET expires_at = ? WHERE item_id = 'kept'").run("2000-01-01T00:00:00.000Z");
   assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
   assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 0, total: 0 });
