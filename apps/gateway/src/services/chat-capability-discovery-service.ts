@@ -1,12 +1,28 @@
-import { ConflictError, type ToolInvokeRequest, type ChatSessionRecord } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  parseCapabilityDescribeArgs,
+  parseCapabilitySearchArgs,
+  type CapabilityCatalogEntry,
+  type ChatSessionRecord,
+  type ToolInvokeRequest,
+} from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
-import { searchCallableCapabilities } from "./callable-capability-discovery.js";
+import {
+  capabilityNotAvailableMessage,
+  projectCapabilityDiscoveryResult,
+  rankCallableCapabilities,
+} from "./callable-capability-discovery.js";
 import { buildTrustedSkillSnapshot } from "./chat-turn-capability-profile-service.js";
+import { createChatTurnToolView, type ChatTurnToolViewHost } from "./chat-turn-tool-view.js";
 import { readGovernedSkillContent } from "./governed-skill-instruction-service.js";
 import type { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 
+/** Policy probes one search may spend, and how many run at once. */
+const MAX_SEARCH_PROBES = 40;
+const PROBE_CONCURRENCY = 8;
+
 /** Read-only Chat discovery ports. Execution and activation authority stay with their owners. */
-export interface ChatCapabilityDiscoveryHost {
+export interface ChatCapabilityDiscoveryHost extends ChatTurnToolViewHost {
   requireEnabled(): Promise<void>;
   requireSession(sessionId: string): Promise<ChatSessionRecord>;
   /** The session workspace's turn-time reads: a skill its choices leave out is neither found nor readable. */
@@ -15,6 +31,10 @@ export interface ChatCapabilityDiscoveryHost {
   listLifecycle(
     ...args: Parameters<AsyncStorage["skillLifecycle"]["list"]>
   ): ReturnType<AsyncStorage["skillLifecycle"]["list"]>;
+}
+
+function notAvailable(toolId: string): Error {
+  return new Error(capabilityNotAvailableMessage(toolId));
 }
 
 export class ChatCapabilityDiscoveryService {
@@ -34,20 +54,79 @@ export class ChatCapabilityDiscoveryService {
     return workspaceId;
   }
 
+  /** The session workspace's callable catalog, read through one port for search, describe and skill reads. */
+  private callableCatalog(workspaceId: string): Promise<CapabilityCatalogEntry[]> {
+    return this.host.listCatalog("callable", workspaceId);
+  }
+
   public async discover(request: ToolInvokeRequest): Promise<Record<string, unknown>> {
+    const search = parseCapabilitySearchArgs(request.args);
+    if (!search) throw new Error("Capability discovery requires bounded queries and a bounded limit.");
     const workspaceId = await this.requireWorkspace(request);
-    return searchCallableCapabilities({
-      query: String(request.args.query ?? ""),
-      ...(typeof request.args.limit === "number" ? { limit: request.args.limit } : {}),
-      callableCatalog: await this.host.listCatalog("callable", workspaceId),
+    const catalog = await this.callableCatalog(workspaceId);
+    const view = await createChatTurnToolView(this.host, request, workspaceId);
+    const ranked = rankCallableCapabilities({
+      queries: search.queries,
+      callableCatalog: catalog,
+      toolCatalog: view.tools,
     });
+    const visible: CapabilityCatalogEntry[] = [];
+    // Each batch holds at most eight entries and never more tool probes than the search has left.
+    let probes = 0;
+    let next = 0;
+    while (next < ranked.length && visible.length < search.limit && probes < MAX_SEARCH_PROBES) {
+      const batch: CapabilityCatalogEntry[] = [];
+      while (next < ranked.length && batch.length < PROBE_CONCURRENCY) {
+        const entry = ranked[next]!;
+        if (entry.kind === "tool") {
+          if (probes >= MAX_SEARCH_PROBES) break;
+          probes += 1;
+        }
+        batch.push(entry);
+        next += 1;
+      }
+      const checks = await Promise.all(batch.map(view.visibility));
+      batch.forEach((entry, index) => {
+        if (checks[index]?.visible) visible.push(entry);
+      });
+    }
+    return projectCapabilityDiscoveryResult(visible.slice(0, search.limit));
+  }
+
+  /**
+   * One callable, policy-allowed tool's full schema. The result also nominates the tool for the next model call;
+   * that nomination goes through the runner's fresh policy pass and grants nothing. A denied, unknown or switched-off
+   * tool gets the same answer, so describe never reveals what policy hides.
+   */
+  public async describe(request: ToolInvokeRequest): Promise<Record<string, unknown>> {
+    const parsed = parseCapabilityDescribeArgs(request.args);
+    if (!parsed) throw new Error("Capability describe requires one bounded tool ID.");
+    const workspaceId = await this.requireWorkspace(request);
+    const { toolId } = parsed;
+    const entry = (await this.callableCatalog(workspaceId)).find(
+      (candidate) => candidate.callable && candidate.kind === "tool" && candidate.toolName === toolId,
+    );
+    const view = await createChatTurnToolView(this.host, request, workspaceId);
+    const registered = view.tools.find((tool) => tool.toolName === toolId);
+    if (!entry || !registered) throw notAvailable(toolId);
+    const visibility = await view.visibility(entry);
+    if (!visibility.visible) throw notAvailable(toolId);
+    return {
+      discoveryOnly: true,
+      toolId,
+      description: registered.description.slice(0, 1024),
+      schema: registered.argSchema,
+      riskLevel: registered.riskLevel,
+      requiresApproval: registered.requiresApproval || visibility.requiresApproval,
+      ...projectCapabilityDiscoveryResult([entry]),
+    };
   }
 
   public async readSkill(request: ToolInvokeRequest): Promise<Record<string, unknown>> {
     const workspaceId = await this.requireWorkspace(request);
     const skillId = String(request.args.skillId ?? "");
     const [catalog, lifecycleRows, loadedSkills] = await Promise.all([
-      this.host.listCatalog("callable", workspaceId),
+      this.callableCatalog(workspaceId),
       this.host.listLifecycle(),
       this.host.listSkills(workspaceId),
     ]);

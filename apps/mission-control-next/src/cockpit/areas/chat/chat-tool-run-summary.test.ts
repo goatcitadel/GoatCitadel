@@ -187,6 +187,18 @@ describe("summarizeTurnToolRuns", () => {
     );
   });
 
+  it("reads a tool lookup as a looked-up tool, never as a page", () => {
+    expect(summarizeTurnToolRuns([run("capabilities.describe", { toolId: "session.history" })], false)).toBe(
+      "Looked up session.history",
+    );
+    const mixed = [
+      run("browser.navigate", { url: "https://example.com/a" }),
+      run("capabilities.describe", { toolId: "session.history" }),
+      run("capabilities.describe", { toolId: "memory.search" }),
+    ];
+    expect(summarizeTurnToolRuns(mixed, false)).toBe("Read example.com, looked up 2 tools");
+  });
+
   it("speaks in the present tense for the call in progress", () => {
     const runs = [run("fs.read", { path: "a.ts" }), run("shell.exec", { command: "cd x && pnpm build" }, "started")];
     expect(summarizeTurnToolRuns(runs, true)).toBe("Explored a.ts, running pnpm build");

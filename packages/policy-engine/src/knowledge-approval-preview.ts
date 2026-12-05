@@ -3,7 +3,7 @@ import { clampInt, redactSecretText, type ApprovalRequest, type ToolInvokeReques
 import { browserApprovalPreview } from "./browser-approval-preview.js";
 import { toolActionApprovalPreview } from "./tool-action-approval-preview.js";
 import { capabilityExplanationApprovalPreview } from "./capability-explanation-approval-preview.js";
-import { parseCapabilitySearchArgs } from "./capability-search-args.js";
+import { parseCapabilityDescribeArgs, parseCapabilitySearchArgs } from "./capability-search-args.js";
 import { localToolApprovalPreview } from "./local-tool-approval-preview.js";
 
 const LOOKUP_LIMITS = new Map<string, { fallback: number; max: number }>([
@@ -25,9 +25,20 @@ function lookupApprovalPreview(toolName: string, args: Record<string, unknown>):
       reviewKind: "knowledge.operation",
       toolName,
       target: "Available tools and skills in this workspace",
-      query: redactSecretText(search.query, { env: process.env }).value,
+      query: redactSecretText(search.queries.join("; "), { env: process.env }).value,
       optionsSummary: `Maximum results: ${search.limit}`,
       summary: "Search for matching tools and skills. Using a result is subject to its own permissions and approvals.",
+    };
+  }
+  if (toolName === "capabilities.describe") {
+    const describe = parseCapabilityDescribeArgs(args);
+    if (!describe) return undefined;
+    return {
+      reviewKind: "knowledge.operation",
+      toolName,
+      target: "Available tools in this workspace",
+      input: redactSecretText(describe.toolId, { env: process.env }).value,
+      summary: "Show one tool's details. Using the tool is subject to its own permissions and approvals.",
     };
   }
   if (toolName === "capabilities.explain") return capabilityExplanationApprovalPreview(args);

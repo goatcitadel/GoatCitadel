@@ -80,6 +80,8 @@ export async function filterFeatureContextToolSchema(
     modelToCanonical,
     canonicalToModel,
     policyDecisions: schema.policyDecisions.filter((decision) => !contextToolNames.has(decision.toolName)),
+    // Keep the bounded-selection record: discovery hydration and turn gating key off it.
+    ...(schema.selectionDiagnostics ? { selectionDiagnostics: schema.selectionDiagnostics } : {}),
   };
 }
 

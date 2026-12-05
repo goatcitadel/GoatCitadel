@@ -9,8 +9,43 @@ import {
   summarizeVirtualizedToolResult,
   type PersistedToolArtifactSummary,
 } from "./chat-agent-tool-result-compaction.js";
+import { discoveredToolNamesFromResult } from "./callable-capability-discovery.js";
 
 describe("chat-agent-tool-result-compaction", () => {
+  it("keeps a large describe result's nominations through structured compaction", () => {
+    const describe = {
+      discoveryOnly: true,
+      toolId: "presentations.create",
+      description: "Create a slide deck.",
+      schema: { type: "object", properties: { outline: { type: "string", description: "x".repeat(13_000) } } },
+      riskLevel: "caution",
+      requiresApproval: true,
+      capabilities: [
+        {
+          kind: "tool",
+          capabilityId: "tool:presentations.create",
+          title: "Create a presentation",
+          summary: "Slides",
+          toolName: "presentations.create",
+        },
+      ],
+    };
+    const persistable = extractPersistableToolArtifactContent("capabilities.describe", describe);
+    expect(persistable?.compactMode).toBe("structured");
+    const compacted = compactToolResultForTurn(describe, {
+      artifactId: "artifact-describe",
+      storageRelPath: "tool-artifacts/artifact-describe.json",
+      byteLength: JSON.stringify(describe).length,
+      compactMode: "structured",
+      snippet: "preview",
+      summary: "Describe result",
+      virtualized: true,
+    } as PersistedToolArtifactSummary);
+    expect(discoveredToolNamesFromResult(compacted)).toEqual(["presentations.create"]);
+    expect(compacted.capabilities).toEqual([{ kind: "tool", toolName: "presentations.create" }]);
+    expect(JSON.stringify(compacted)).not.toContain("x".repeat(100));
+  });
+
   it("keeps small textual results inline", () => {
     expect(extractPersistableToolArtifactContent("browser.fetch", { body: "short" })).toBeUndefined();
     expect(extractPersistableToolArtifactContent("browser.search", { text: "short" })).toBeUndefined();

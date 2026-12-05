@@ -1,5 +1,5 @@
 import type { ChatNormalizationProfile, ChatToolRunRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
-import { readOpenCodeRunSummary, truncateUtf8Bytes } from "@goatcitadel/contracts";
+import { CAPABILITY_DISCOVERY_LIMITS, readOpenCodeRunSummary, truncateUtf8Bytes } from "@goatcitadel/contracts";
 
 const TOOL_OUTPUT_VIRTUALIZATION_THRESHOLD_BYTES = 12_000;
 const COMPACT_METADATA_STRING_MAX_BYTES = 2_048;
@@ -578,6 +578,29 @@ function readTrustLevel(value: unknown): ToolSourceAttribution["trustLevel"] | u
     : undefined;
 }
 
+/**
+ * A discovery result's nominations, bounded and reduced to the fields that name a tool or skill. Kept through
+ * structured compaction so a large search or describe result still nominates its tools, including on resume.
+ */
+function preservedDiscoveryNominations(result: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (result.discoveryOnly !== true || !Array.isArray(result.capabilities)) return undefined;
+  const { maxResults, toolIdLength } = CAPABILITY_DISCOVERY_LIMITS;
+  return {
+    discoveryOnly: true,
+    capabilities: result.capabilities.slice(0, maxResults).flatMap((value) => {
+      const entry = toPlainRecord(value);
+      if (!entry || typeof entry.kind !== "string") return [];
+      return [
+        {
+          kind: entry.kind,
+          ...(typeof entry.toolName === "string" ? { toolName: entry.toolName.slice(0, toolIdLength) } : {}),
+          ...(typeof entry.skillId === "string" ? { skillId: entry.skillId.slice(0, toolIdLength) } : {}),
+        },
+      ];
+    }),
+  };
+}
+
 export function compactToolResultForTurn(
   result: Record<string, unknown>,
   artifact: PersistedToolArtifactSummary,
@@ -585,7 +608,9 @@ export function compactToolResultForTurn(
   const resultText = typeof result.text === "string" ? result.text : undefined;
   const resultBodySnippet = typeof result.bodySnippet === "string" ? result.bodySnippet : undefined;
   const compacted: Record<string, unknown> = {
-    ...(artifact.compactMode === "structured" ? buildCompactToolResultMetadata(result) : result),
+    ...(artifact.compactMode === "structured"
+      ? { ...buildCompactToolResultMetadata(result), ...preservedDiscoveryNominations(result) }
+      : result),
     artifactId: artifact.artifactId,
     artifactPath: artifact.storageRelPath,
     artifactRead: {

@@ -87,6 +87,7 @@ const TURN_GATED_TOOLS = new Set([
   "browser.errand",
   "user_input.request",
   "capabilities.search",
+  "capabilities.describe",
   "skills.read",
   "submit_work_result",
   "schedule.manage",

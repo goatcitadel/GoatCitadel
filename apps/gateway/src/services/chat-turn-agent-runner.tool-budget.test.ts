@@ -13,6 +13,11 @@ import {
 } from "./chat-turn-agent-runner.js";
 import { createMockStorage } from "./chat-turn-agent-runner-test-fixtures.js";
 import { estimateSerializedProviderSchemaTokens } from "./chat-tool-schema-budget.js";
+import {
+  compactToolResultForTurn,
+  extractPersistableToolArtifactContent,
+  type PersistedToolArtifactSummary,
+} from "./chat-agent-tool-result-compaction.js";
 
 function input(content = "Help me choose a suitable capability"): ChatTurnAgentRunnerInput {
   return {
@@ -47,6 +52,7 @@ function harness(enabled = true) {
   const denied = new Set<string>();
   const catalog = [
     tool("capabilities.search"),
+    tool("capabilities.describe"),
     tool("skills.read"),
     tool("time.now"),
     tool("browser.search"),
@@ -70,7 +76,123 @@ function harness(enabled = true) {
   return { runner, denied, catalog, inspectToolAccess, observeToolSchemaSelection };
 }
 
+function refreshWith(
+  runner: ChatTurnAgentRunner,
+  turn: ChatTurnAgentRunnerInput,
+  schema: ResolvedChatTurnToolSchema,
+  runs: ChatToolRunRecord[],
+): Promise<void> {
+  return (
+    runner as unknown as {
+      refreshDiscoveredToolSchema(
+        input: ChatTurnAgentRunnerInput,
+        schema: ResolvedChatTurnToolSchema,
+        runs: readonly ChatToolRunRecord[],
+      ): Promise<void>;
+    }
+  ).refreshDiscoveredToolSchema(turn, schema, runs);
+}
+
+function discoveryRun(toolRunId: string, toolName: string, nominated: string[]): ChatToolRunRecord {
+  return {
+    toolRunId,
+    sessionId: "session",
+    turnId: "turn",
+    toolName,
+    status: "executed",
+    startedAt: new Date().toISOString(),
+    result: { discoveryOnly: true, capabilities: nominated.map((name) => ({ kind: "tool", toolName: name })) },
+  };
+}
+
 describe("ordinary Chat bounded tool exposure", () => {
+  it("offers capabilities.describe with search only when exposure is bounded", async () => {
+    const { runner } = harness();
+    expect((await runner.resolveCapabilityToolSchema(input())).canonicalToModel.has("capabilities.describe")).toBe(
+      true,
+    );
+    const { runner: unbounded } = harness(false);
+    expect((await unbounded.resolveCapabilityToolSchema(input())).canonicalToModel.has("capabilities.describe")).toBe(
+      false,
+    );
+  });
+
+  it("describe after search keeps both nominations", async () => {
+    const { runner } = harness();
+    const turn = input();
+    const schema = await runner.resolveCapabilityToolSchema(turn);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(false);
+    expect(schema.canonicalToModel.has("fixture.tool_15")).toBe(false);
+    await refreshWith(runner, turn, schema, [
+      discoveryRun("search", "capabilities.search", ["fixture.tool_15"]),
+      discoveryRun("describe", "capabilities.describe", ["fixture.tool_14"]),
+    ]);
+    expect(schema.canonicalToModel.has("fixture.tool_15")).toBe(true);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(true);
+  });
+
+  it("a resumed turn still hydrates from a stored, compacted describe run", async () => {
+    const { runner } = harness();
+    const turn = input();
+    const schema = await runner.resolveCapabilityToolSchema(turn);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(false);
+    const large = {
+      discoveryOnly: true,
+      toolId: "fixture.tool_14",
+      schema: { type: "object", properties: { note: { type: "string", description: "x".repeat(13_000) } } },
+      capabilities: [{ kind: "tool", capabilityId: "fixture.tool_14", title: "Tool", toolName: "fixture.tool_14" }],
+    };
+    const persistable = extractPersistableToolArtifactContent("capabilities.describe", large);
+    expect(persistable?.compactMode).toBe("structured");
+    const stored = compactToolResultForTurn(large, {
+      artifactId: "artifact-describe",
+      storageRelPath: "tool-artifacts/artifact-describe.json",
+      byteLength: JSON.stringify(large).length,
+      compactMode: "structured",
+    } as PersistedToolArtifactSummary);
+    // Resume rebuilds the schema from the turn's settled runs as storage holds them.
+    await refreshWith(runner, turn, schema, [
+      { ...discoveryRun("describe", "capabilities.describe", []), result: JSON.parse(JSON.stringify(stored)) },
+    ]);
+    expect(schema.canonicalToModel.has("fixture.tool_14")).toBe(true);
+  });
+
+  it("nomination does not grant access", async () => {
+    const { runner, denied } = harness();
+    const turn = input();
+    const schema = await runner.resolveCapabilityToolSchema(turn);
+    denied.add("fixture.tool_13");
+    await refreshWith(runner, turn, schema, [
+      discoveryRun("describe", "capabilities.describe", ["fixture.tool_13", "fixture.tool_12"]),
+    ]);
+    expect(schema.canonicalToModel.has("fixture.tool_13")).toBe(false);
+    expect(schema.policyDecisions.find((decision) => decision.toolName === "fixture.tool_13")?.allowed).not.toBe(true);
+    expect(schema.canonicalToModel.has("fixture.tool_12")).toBe(true);
+    // Runs from another tool, an unexecuted run, or another turn nominate nothing.
+    const fresh = await runner.resolveCapabilityToolSchema(turn);
+    await refreshWith(runner, turn, fresh, [
+      discoveryRun("other", "browser.search", ["fixture.tool_11"]),
+      { ...discoveryRun("failed", "capabilities.describe", ["fixture.tool_10"]), status: "failed" },
+      { ...discoveryRun("old", "capabilities.search", ["fixture.tool_09"]), turnId: "earlier" },
+    ]);
+    for (const name of ["fixture.tool_11", "fixture.tool_10", "fixture.tool_09"]) {
+      expect(fresh.canonicalToModel.has(name), name).toBe(false);
+    }
+  });
+
+  it("caps the turn's nominations at eight in first-seen order", async () => {
+    const { runner } = harness();
+    const turn = input();
+    const schema = await runner.resolveCapabilityToolSchema(turn);
+    const names = Array.from({ length: 10 }, (_, index) => `fixture.tool_${String(index + 4).padStart(2, "0")}`);
+    await refreshWith(runner, turn, schema, [
+      discoveryRun("a", "capabilities.search", names.slice(0, 5)),
+      discoveryRun("b", "capabilities.search", names.slice(5, 10)),
+    ]);
+    for (const name of names.slice(0, 8)) expect(schema.canonicalToModel.has(name), name).toBe(true);
+    for (const name of names.slice(8)) expect(schema.canonicalToModel.has(name), name).toBe(false);
+  });
+
   it("selects eight actual schemas with essential discovery and retains opt-out behavior", async () => {
     const { runner, observeToolSchemaSelection } = harness();
     const schema = await runner.resolveCapabilityToolSchema(input());
@@ -123,16 +245,7 @@ describe("ordinary Chat bounded tool exposure", () => {
     const turn = input();
     const schema = await runner.resolveCapabilityToolSchema(turn);
     expect(schema.canonicalToModel.has("fixture.tool_15")).toBe(false);
-    const refresh = (run: ChatToolRunRecord) =>
-      (
-        runner as unknown as {
-          refreshDiscoveredToolSchema(
-            input: ChatTurnAgentRunnerInput,
-            schema: ResolvedChatTurnToolSchema,
-            run: ChatToolRunRecord,
-          ): Promise<void>;
-        }
-      ).refreshDiscoveredToolSchema(turn, schema, run);
+    const refresh = (run: ChatToolRunRecord) => refreshWith(runner, turn, schema, [run]);
     const run: ChatToolRunRecord = {
       toolRunId: "search",
       sessionId: "session",

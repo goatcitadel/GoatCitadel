@@ -266,6 +266,7 @@ export type * from "./design-advisory.js";
 export * from "./managed-project-files.js";
 export * from "./scripts.js";
 export * from "./capability-explanation.js";
+export * from "./capability-discovery.js";
 export * from "./memory-recall.js";
 export * from "./chat-continuity.js";
 export * from "./background-learning.js";

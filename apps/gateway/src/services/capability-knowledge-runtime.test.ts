@@ -18,6 +18,10 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
       expect(this).toBe(runtime);
       return { allowed: true, requiresApproval: false, reasonCodes: [] };
     },
+    listToolCatalog() {
+      expect(this).toBe(runtime);
+      return [];
+    },
     async getChatSessionPrefs() {
       expect(this).toBe(runtime);
       return { toolAutonomy: "safe_auto" as const, planningMode: "off" as const };

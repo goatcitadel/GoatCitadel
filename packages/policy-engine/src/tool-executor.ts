@@ -46,7 +46,7 @@ import type { FirecrawlOperatorEndpoint } from "./firecrawl-endpoint.js";
 import { readCodeModeRequestArgs } from "./tool-executor/code-mode-request-args.js";
 import { collectLeakDetections, sanitizeForModel } from "./tool-security.js";
 import { matchesToolPattern } from "./tool-patterns.js";
-import { parseCapabilitySearchArgs } from "./capability-search-args.js";
+import { parseCapabilityDescribeArgs, parseCapabilitySearchArgs } from "./capability-search-args.js";
 import {
   BROWSER_ERRAND_TOOL_NAME,
   DESKTOP_ERRAND_TOOL_NAME,
@@ -191,6 +191,8 @@ export interface ToolExecutorRuntimeHooks {
   ) => Promise<boolean>;
   /** Read-only, server-scoped callable metadata. Discovery never grants invocation authority. */
   searchCapabilities?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  /** Read-only schema of one callable, policy-allowed tool. Describing never grants invocation authority. */
+  describeCapability?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   showCanvasWidget?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   /** Read-only scoped capability/setup explanations. Never grants invocation authority. */
   explainCapabilities?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
@@ -589,10 +591,19 @@ export async function executeTool(
     }
     case "capabilities.search": {
       if (!parseCapabilitySearchArgs(request.args)) {
-        throw new Error("Capability discovery requires a bounded query and optional limit from 1 to 5.");
+        throw new Error(
+          "Capability discovery requires a bounded query, up to four additional queries, and an optional limit from 1 to 20.",
+        );
       }
       if (!runtimeHooks.searchCapabilities) throw new Error("Capability discovery is unavailable in this runtime.");
       return finalizeToolResult(await runtimeHooks.searchCapabilities(request));
+    }
+    case "capabilities.describe": {
+      if (!parseCapabilityDescribeArgs(request.args)) {
+        throw new Error("Capability describe requires one bounded tool ID.");
+      }
+      if (!runtimeHooks.describeCapability) throw new Error("Capability describe is unavailable in this runtime.");
+      return finalizeToolResult(await runtimeHooks.describeCapability(request));
     }
     case "capabilities.explain": {
       if (!parseCapabilityExplanationArgs(request.args)) {

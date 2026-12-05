@@ -5,6 +5,7 @@ import {
   ChatCapabilityDiscoveryService,
   type ChatCapabilityDiscoveryHost,
 } from "./chat-capability-discovery-service.js";
+import { createChatTurnToolViewHost } from "./chat-turn-tool-view.js";
 import { applyRuntimeBrowserBackendDefaults } from "./runtime-browser-backend-defaults.js";
 import type { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 
@@ -14,6 +15,7 @@ interface CapabilityKnowledgePorts {
     requireFeatureEnabled(flag: "boundedToolExposureV1Enabled"): Promise<void>;
     requireChatSession: ChatCapabilityDiscoveryHost["requireSession"];
     inspectToolAccess: CapabilityExplanationHost["inspectToolAccess"];
+    listToolCatalog: ChatCapabilityDiscoveryHost["listToolCatalog"];
     getChatSessionPrefs: CapabilityExplanationHost["getSessionPrefs"];
   };
   skills: Pick<WorkspaceTurnSkills, "listCatalog" | "listSkills">;
@@ -25,6 +27,7 @@ interface CapabilityKnowledgePorts {
 
 /** Read-only knowledge wiring; callbacks retain live configuration and workspace observations. */
 export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
+  const toolView = createChatTurnToolViewHost(ports);
   const shared = {
     requireSession: (sessionId: string) => ports.runtime.requireChatSession(sessionId),
     listCatalog: (...args: Parameters<WorkspaceTurnSkills["listCatalog"]>) => ports.skills.listCatalog(...args),
@@ -36,10 +39,10 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
       if (!connectors) throw new Error("Capability connector observations are unavailable.");
       return await connectors.list(workspaceId);
     },
-    inspectToolAccess: (request) => ports.runtime.inspectToolAccess(request),
+    inspectToolAccess: toolView.inspectToolAccess,
     getSessionPrefs: (sessionId) => ports.runtime.getChatSessionPrefs(sessionId),
     getCodeModeReadiness: () => ports.codeMode.getCodeModeReadiness(),
-    getTurnProfile: async (turnId) => (await ports.profiles.findByTurn(turnId)) ?? undefined,
+    getTurnProfile: toolView.getTurnProfile,
     getSearchBackend: async () => {
       const config = ports.runtime.config;
       const probe = applyRuntimeBrowserBackendDefaults(
@@ -62,6 +65,9 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
     ...shared,
     requireEnabled: () => ports.runtime.requireFeatureEnabled("boundedToolExposureV1Enabled"),
     listSkills: (workspaceId) => ports.skills.listSkills(workspaceId),
+    listToolCatalog: toolView.listToolCatalog,
+    inspectToolAccess: toolView.inspectToolAccess,
+    getTurnProfile: toolView.getTurnProfile,
     listLifecycle: (...args: Parameters<ChatCapabilityDiscoveryHost["listLifecycle"]>) => ports.lifecycle.list(...args),
   });
   return { explanation, discovery };
