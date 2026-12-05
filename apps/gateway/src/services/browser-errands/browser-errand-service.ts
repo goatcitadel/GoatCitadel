@@ -102,7 +102,7 @@ export interface BrowserErrandServiceDeps {
   gate: GateDeps;
   now?(): number;
   /** Tests inject a fake loop or gate; production uses the real ones. */
-  runLoop?: typeof runErrandLoop;
+  runLoop?(deps: ErrandLoopDeps, input: { goal: string }): Promise<ErrandOutcome>;
   createGate?: (deps: ErrandApprovalGateDeps) => ErrandApprovalGate;
   idleCloseMs?: number;
   disposeSettleMs?: number;

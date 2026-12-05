@@ -1,6 +1,6 @@
 /** Fakes for the browser errand service and route tests: a scripted browser, gate and loop. */
 import type { ToolInvokeRequest } from "@goatcitadel/contracts";
-import type { ErrandBrowserSession, ErrandOverlayEvent } from "@goatcitadel/policy-engine";
+import { COMPUTER_SCREEN, type ErrandBrowserSession, type ErrandOverlayEvent } from "@goatcitadel/policy-engine";
 import type { ErrandApprovalGate, ErrandApprovalGateDeps } from "./errand-approval-gate.js";
 import type { ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandLoopDeps, ErrandOutcome } from "./errand-loop.js";
@@ -22,6 +22,7 @@ export function fakeBrowser(spy: Spy): FakeBrowser {
   let closed = false;
   const renders: unknown[] = [];
   const browser = {
+    geometry: { ...COMPUTER_SCREEN, monitorId: null, dpi: 96 },
     renders,
     currentUrl: () => "https://shop.example/",
     captureForModel: async () => Buffer.from("model-png"),

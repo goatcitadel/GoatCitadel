@@ -7,13 +7,20 @@ import {
   type ErrandTargetInfo,
 } from "@goatcitadel/policy-engine";
 import { classifyErrandAction, type ErrandRiskCategory } from "./errand-action-classifier.js";
+import { bindDesktopErrand, type DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
   ERRAND_DEFAULT_MODEL,
   ERRAND_DEFAULT_PROVIDER_ID,
   ERRAND_MAX_ACTIVE_MS,
   ERRAND_MAX_STEPS,
 } from "./errand-constants.js";
-import { COMPUTER_TOOL_NAME, ERRAND_SYSTEM_PROMPT, ERRAND_TOOLS, HAND_OVER_TOOL_NAME } from "./errand-model-tools.js";
+import {
+  COMPUTER_TOOL_NAME,
+  desktopErrandModelTools,
+  ERRAND_SYSTEM_PROMPT,
+  ERRAND_TOOLS,
+  HAND_OVER_TOOL_NAME,
+} from "./errand-model-tools.js";
 
 export interface ErrandApprovalInput {
   category: ErrandRiskCategory;
@@ -82,8 +89,6 @@ interface ToolCallRecord {
   name: string;
   arguments: string;
 }
-
-type TerminalStatus = Exclude<ErrandStatus, "done" | "failed" | "step_limit" | "time_limit" | "window_closed">;
 
 class StopErrand extends Error {
   constructor(
@@ -236,8 +241,23 @@ function withRecentScreenshots(messages: ChatCompletionMessage[]): ChatCompletio
   return trimmed;
 }
 
-export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string }): Promise<ErrandOutcome> {
-  const { browser, signal } = deps;
+export async function runErrandLoop(
+  deps: ErrandLoopDeps | DesktopErrandLoopDeps,
+  input: { goal: string },
+): Promise<ErrandOutcome> {
+  const { signal } = deps;
+  const onProgress = deps.onProgress.bind(deps);
+  const desktop = "surface" in deps ? bindDesktopErrand(deps) : undefined;
+  const browser = "browser" in deps ? deps.browser : undefined;
+  const selectedSurface = desktop?.surface ?? browser;
+  if (!selectedSurface) throw new TypeError("An errand requires a surface.");
+  const surface = selectedSurface;
+  const geometry = desktop?.surface.geometry;
+  const { prompt, tools } = geometry
+    ? desktopErrandModelTools(geometry)
+    : { prompt: ERRAND_SYSTEM_PROMPT, tools: ERRAND_TOOLS };
+  const surfaceName = desktop ? "desktop" : "browser";
+  const progressText = desktop ? "Working in the app" : "Working on the page";
   const startedAt = deps.now();
   let pausedMs = 0;
   let steps = 0;
@@ -245,6 +265,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
   const visited: string[] = [];
 
   const noteUrl = (): void => {
+    if (!browser) return;
     const url = persistableUrl(browser.currentUrl());
     if (url && !visited.includes(url)) {
       visited.push(url);
@@ -263,7 +284,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
   const captureForModel = async (): Promise<Buffer> => {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await browser.captureForModel();
+        return await surface.captureForModel();
       } catch (error) {
         if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
           throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
@@ -274,10 +295,12 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
 
   const finish = async (status: ErrandStatus, summary: string, answer?: string): Promise<ErrandOutcome> => {
     let finalScreenshotPng: Buffer | undefined;
-    try {
-      finalScreenshotPng = await browser.captureForPeople();
-    } catch {
-      finalScreenshotPng = undefined;
+    if (!desktop || (status !== "stopped" && !signal.aborted)) {
+      try {
+        finalScreenshotPng = await surface.captureForPeople();
+      } catch {
+        finalScreenshotPng = undefined;
+      }
     }
     return {
       status,
@@ -290,7 +313,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
     };
   };
 
-  const messages: ChatCompletionMessage[] = [{ role: "system", content: ERRAND_SYSTEM_PROMPT }];
+  const messages: ChatCompletionMessage[] = [{ role: "system", content: prompt }];
 
   try {
     noteUrl();
@@ -315,7 +338,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
         providerId: ERRAND_DEFAULT_PROVIDER_ID,
         model: ERRAND_DEFAULT_MODEL,
         messages: withRecentScreenshots(messages),
-        tools: ERRAND_TOOLS,
+        tools,
         memory: { enabled: false, mode: "off" },
         stream: false,
         signal,
@@ -417,14 +440,14 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
     } catch {
       // Intentionally ignored: a malformed hand_over falls back to reason "operator"; the operator sees the page.
     }
-    deps.onProgress({ step, text: message || "Waiting for the operator" });
+    onProgress({ step, text: message || "Waiting for the operator" });
     const answer = await paused(() => deps.waitForHandBack(reason));
     if (answer === "stopped") {
       throw new StopErrand("stopped", "The operator stopped the errand.");
     }
     noteUrl();
     return imageContent(
-      "The operator handed the browser back. Look at the screen and continue.",
+      `The operator handed the ${surfaceName} back. Look at the screen and continue.`,
       await captureForModel(),
     );
   }
@@ -436,7 +459,10 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
     } catch {
       return imageContent("The tool arguments were not valid JSON. Send the call again.", await captureForModel());
     }
-    const { actions, errors } = normalizeComputerActions(parsed.actions);
+    if (desktop && (!Array.isArray(parsed.actions) || parsed.actions.length !== 1)) {
+      return imageContent("Nothing was run. Send exactly one desktop action per call.", await captureForModel());
+    }
+    const { actions, errors } = normalizeComputerActions(parsed.actions, geometry);
     if (errors.length > 0) {
       return imageContent(`Nothing was run. ${errors.join(" ")}`, await captureForModel());
     }
@@ -453,7 +479,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
       );
     }
     let declared: ErrandRiskCategory | undefined = declaredRisk;
-    deps.onProgress({ step, text: aboutTo || "Working on the page" });
+    onProgress({ step, text: aboutTo || progressText });
 
     let terminal: StopErrand | null = null;
     let handedBack = false;
@@ -469,8 +495,30 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
       approvedIndex = undefined;
       // A halt after the approval (Take over, Stop) means it never ran: no "after" evidence for it.
       if (ran > index && deps.afterApprovedAction) {
-        await deps.afterApprovedAction(await browser.captureForPeople());
+        await deps.afterApprovedAction(await surface.captureForPeople());
       }
+    };
+
+    const handOver = async (reason: "sign_in" | "operator"): Promise<"halt"> => {
+      const answer = await paused(() => deps.waitForHandBack(reason));
+      if (answer === "stopped" || signal.aborted) {
+        terminal = new StopErrand("stopped", "The operator stopped the errand.");
+      } else {
+        handedBack = true;
+      }
+      return "halt";
+    };
+
+    const approve = async (request: () => ReturnType<ErrandLoopDeps["requestApproval"]>): Promise<boolean> => {
+      const answer = await paused(request);
+      if (signal.aborted || answer === "stopped") {
+        terminal = new StopErrand("stopped", "The operator stopped the errand.");
+      } else if (answer === "denied") {
+        terminal = new StopErrand("declined", deps.lastDenialReason?.() ?? "The operator declined this action.");
+      } else if (answer === "expired") {
+        terminal = new StopErrand("expired", "The approval request expired.");
+      }
+      return terminal === null;
     };
 
     const beforeAction = async (action: ComputerAction, index: number): Promise<"proceed" | "halt"> => {
@@ -480,10 +528,30 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
         terminal = new StopErrand("stopped", "The errand was stopped.");
         return "halt";
       }
+      const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
+      if (desktop) {
+        const outcome = await desktop.decide(action, modelDeclared, approve);
+        switch (outcome.kind) {
+          case "go":
+            if (outcome.approved) approvedIndex = index;
+            return "proceed";
+          case "handover":
+            onProgress({ step, text: outcome.reason });
+            return await handOver("operator");
+          case "stopped":
+            terminal = new StopErrand("stopped", "The errand was stopped.");
+            return "halt";
+          case "refuse":
+            terminal = new StopErrand("declined", outcome.reason);
+            return "halt";
+          case "halt":
+            return "halt";
+        }
+      }
+      if (!("browser" in deps) || !browser) return "halt";
       const point = actionPoint(action);
       const destinationPoint = action.type === "drag" ? (action.path.at(-1) ?? null) : point;
       const isKeyboard = action.type === "type" || action.type === "keypress";
-      const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       const inspect = async () => {
         const points = action.type === "drag" ? [point, destinationPoint] : [point];
         const targets = await Promise.all(
@@ -509,24 +577,15 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
           verdicts.find((value) => value.kind === "ask") ?? { kind: "go" as const };
         return { target, focused, dragSource, verdict };
       };
-      const handOver = async (): Promise<"halt"> => {
-        const answer = await paused(() => deps.waitForHandBack("sign_in"));
-        if (answer === "stopped" || signal.aborted) {
-          terminal = new StopErrand("stopped", "The operator stopped the errand.");
-        } else {
-          handedBack = true;
-        }
-        return "halt";
-      };
       const { target, focused, dragSource, verdict } = await inspect();
 
       if (verdict.kind === "handover") {
-        return await handOver();
+        return await handOver("sign_in");
       }
       if (verdict.kind === "ask") {
         const subject = isKeyboard ? focused : target;
         const pageUrl = browser.currentUrl();
-        const answer = await paused(async () =>
+        const approved = await approve(async () =>
           deps.requestApproval({
             category: verdict.category,
             title: approvalTitle(action, subject, dragSource),
@@ -540,26 +599,12 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
             peopleScreenshotPng: await browser.captureForPeople(),
           }),
         );
-        if (signal.aborted) {
-          terminal = new StopErrand("stopped", "The errand was stopped.");
-          return "halt";
-        }
-        if (answer !== "approved") {
-          const status: TerminalStatus = answer === "denied" ? "declined" : answer;
-          const summary =
-            answer === "denied"
-              ? (deps.lastDenialReason?.() ?? "The operator declined this action.")
-              : answer === "expired"
-                ? "The approval request expired."
-                : "The operator stopped the errand.";
-          terminal = new StopErrand(status, summary);
-          return "halt";
-        }
+        if (!approved) return "halt";
         // The decision took time: classify the target as it is now. A field that became a sign-in field is handed
         // over, and one that now needs a different kind of approval is not acted on.
         const recheck = (await inspect()).verdict;
         if (recheck.kind === "handover") {
-          return await handOver();
+          return await handOver("sign_in");
         }
         if (recheck.kind === "ask" && recheck.category !== verdict.category) {
           terminal = new StopErrand("declined", ERRAND_TARGET_CHANGED_AFTER_APPROVAL);
@@ -573,7 +618,7 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
       return "proceed";
     };
 
-    const result = await browser.runActions(actions, beforeAction);
+    const result = await surface.runActions(actions, beforeAction);
     // A dispatch that failed was still attempted and may have acted on the page, so it keeps its "after" evidence.
     await flushAfter(result.ran + (result.error && !result.halted ? 1 : 0));
     if (terminal) {
@@ -584,14 +629,16 @@ export async function runErrandLoop(deps: ErrandLoopDeps, input: { goal: string 
     const parts = [`Ran ${result.ran} of ${actions.length} actions.`];
     if (handedBack) {
       parts.push(
-        "The operator took over for a sign-in; the remaining actions were not run. Look at the screen and continue.",
+        desktop
+          ? "The operator handed back control. Look at the new screenshot before taking another step."
+          : "The operator took over for a sign-in; the remaining actions were not run. Look at the screen and continue.",
       );
     }
     if (result.error) {
       parts.push(result.error);
     }
     const png = await captureForModel();
-    deps.onProgress({ step, text: aboutTo || "Working on the page", modelScreenshotPng: png });
+    onProgress({ step, text: aboutTo || progressText, modelScreenshotPng: png });
     return imageContent(parts.join(" "), png);
   }
 }

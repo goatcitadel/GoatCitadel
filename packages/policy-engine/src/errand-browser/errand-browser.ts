@@ -9,9 +9,10 @@ import {
   isMissingPlaywrightBrowserError,
   loadPlaywright,
 } from "../playwright-runtime.js";
-import type { ComputerAction, ErrandTargetInfo } from "./computer-actions.js";
+import { COMPUTER_SCREEN, type ErrandTargetInfo } from "./computer-actions.js";
 import { dispatchComputerAction, pointOf } from "./computer-dispatch.js";
-import { createErrandOverlay, type ErrandOverlay } from "./errand-overlay.js";
+import { createErrandOverlay } from "./errand-overlay.js";
+import type { ErrandSurfaceSession } from "./errand-surface.js";
 import { describeFocusedOverCdp, describePointOverCdp } from "./errand-target-cdp.js";
 
 export type ErrandBrowserLaunchErrorCode = "profile_locked" | "chrome_missing" | "launch_failed";
@@ -39,46 +40,18 @@ export interface ErrandBrowserLaunchOptions {
 }
 
 /** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
-export interface ErrandBrowserSession {
+export interface ErrandBrowserSession extends ErrandSurfaceSession {
   currentUrl(): string;
-  /** A PNG of the page for the model. GoatCitadel's overlay is hidden for this capture, so the model sees the page. */
-  captureForModel(): Promise<Buffer>;
-  /** A PNG of the page as the operator sees it, overlay included. */
-  captureForPeople(): Promise<Buffer>;
-  isClosed(): boolean;
-  /** Registers a listener for the browser going away; returns an unsubscribe function. */
-  onClosed(listener: () => void): () => void;
-  close(): Promise<void>;
-  /** The banner, cursor and approval card GoatCitadel draws over the page, out of the page's reach. */
-  overlay: ErrandOverlay;
-  /**
-   * Describes the interactive element at a viewport point, read in an isolated world. Null means GoatCitadel could not
-   * inspect it; callers must treat it as unknown, never as safe.
-   */
-  describeTarget(x: number, y: number): Promise<ErrandTargetInfo | null>;
   /**
    * Like describeTarget, but with GoatCitadel's overlay verified hidden for the read, so an approval card covering the
    * page is not mistaken for the target. Null when the overlay could not be hidden or the point could not be inspected.
    */
   describeTargetBeneathOverlay(x: number, y: number): Promise<ErrandTargetInfo | null>;
   /**
-   * Describes the focused element, read in an isolated world. Null means nothing is focused or GoatCitadel could not
-   * inspect it; callers must treat it as unknown, never as safe.
-   */
-  describeFocused(): Promise<ErrandTargetInfo | null>;
-  /**
    * Like describeFocused, but with GoatCitadel's overlay verified hidden for the read, the way an approval re-check reads
    * the page. Null when the overlay could not be hidden or nothing focused could be inspected.
    */
   describeFocusedBeneathOverlay(): Promise<ErrandTargetInfo | null>;
-  /**
-   * Runs the actions in order, moving the overlay cursor to each action's point first. `beforeAction` is asked before
-   * every action and may halt the batch. Never call this while an approval is pending.
-   */
-  runActions(
-    actions: ComputerAction[],
-    beforeAction: (action: ComputerAction, index: number) => Promise<"proceed" | "halt">,
-  ): Promise<{ ran: number; halted: boolean; error?: string }>;
 }
 
 /** The managed browser also exposes its Playwright page for inspection by its callers. */
@@ -86,7 +59,7 @@ export interface ErrandBrowser extends ErrandBrowserSession {
   page(): Page;
 }
 
-const VIEWPORT = { width: 1280, height: 800 } as const;
+const VIEWPORT = COMPUTER_SCREEN;
 /** The pause after an action batch so the page can react before the next screenshot. */
 const ACTION_SETTLE_MS = 300;
 const PROFILE_LOCKED_PATTERN =
@@ -388,6 +361,7 @@ async function createErrandBrowser(
   await overlay.attach(firstPage);
 
   return {
+    geometry: { ...VIEWPORT, monitorId: null, dpi: 96 },
     overlay,
     describeTarget: (x, y) => describePointOverCdp(context, activePage, x, y),
     describeTargetBeneathOverlay: (x, y) =>
