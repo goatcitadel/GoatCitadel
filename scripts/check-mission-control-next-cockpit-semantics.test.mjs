@@ -64,10 +64,12 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
   });
 
   it("flags aria-label on div, span or p without a role", () => {
-    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<div aria-label="Run summary">…</div>'), {
-      "aria-label-no-role": 1,
-    });
-    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<div role="group" aria-label="Run summary">…</div>'), {});
+    for (const tag of ["div", "span", "p"]) {
+      assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", `<${tag} aria-label="Run summary">…</${tag}>`), {
+        "aria-label-no-role": 1,
+      });
+      assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", `<${tag} role="group" aria-label="Run summary">…</${tag}>`), {});
+    }
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<div role = "group" aria-label="Summary"/>'), {});
     assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<section aria-label="Run summary">…</section>'), {});
   });
