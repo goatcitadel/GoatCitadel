@@ -1,4 +1,5 @@
 import type { MemoryEmbeddingsStatus } from "@goatcitadel/contracts";
+import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import {
   DEFAULT_DOWNLOAD,
@@ -16,7 +17,7 @@ type Row = readonly [label: string, value: string];
 function inUse(status: MemoryEmbeddingsStatus): string {
   const parts = [status.effectiveProvider === "pseudo" ? "pseudo (word match)" : status.effectiveProvider];
   if (status.reason) parts.push(`reason: ${status.reason}`);
-  if (status.server) parts.push(`server: ${status.server.state.replaceAll("_", " ")}`);
+  if (status.server) parts.push(`server: ${status.server.state}`);
   return parts.join(" · ");
 }
 
@@ -118,7 +119,7 @@ export function MemorySearchTechnicalDetails({
   if (phase.kind === "downloading") {
     rows.push([
       "Download",
-      `${phase.bytes.toLocaleString("en-US")} of ${phase.total.toLocaleString("en-US")} bytes · job ${phase.jobId}`,
+      `${phase.bytes.toLocaleString("en-US")} of ${plural(phase.total, "byte")} · job ${phase.jobId}`,
     ]);
   }
   if (dirty) {

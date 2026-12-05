@@ -284,10 +284,10 @@ export function wordMatchReason(status: MemoryEmbeddingsStatus): string | undefi
     case "provider_error":
       return "The embeddings setting is incomplete, or the service returned an error.";
     case "unsupported_provider":
-      return "The embeddings provider set in the Gateway's environment is not supported.";
+      return "The embeddings provider set in GoatCitadel's environment is not supported.";
     default:
       return status.source === "environment"
-        ? "The Gateway's environment variables set memory search to word match."
+        ? "GoatCitadel's environment variables set memory search to word match."
         : "Search by meaning is turned off.";
   }
 }

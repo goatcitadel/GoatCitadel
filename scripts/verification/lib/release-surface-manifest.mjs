@@ -453,7 +453,7 @@ export const NEXT_RELEASE_SURFACE_MANIFEST = withReleaseSurfaceStatus([
   {
     slug: "settings-memory",
     href: "/settings/memory",
-    readyText: "Memory search",
+    readyText: "Memory",
     expectedArea: "settings",
     expectedSection: "memory",
     interaction: "open-inspector",

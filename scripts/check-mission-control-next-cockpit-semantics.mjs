@@ -52,7 +52,10 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 899: Scripts adds one consolidated load/save/error outcome and on-demand preview and source-run outcomes.
 // 903: Canvas announces pin and widget load failures (document fetch or frame startup), and draft insertion refusal.
 // The document and frame loading messages remain visible without announcements.
-export const LIVE_REGION_BUDGET = 903;
+// 909: Settings › Memory search announces why its status read or a model download failed, a checksum or local server
+// failure (one each), the allowlist step's outcome and the re-index progress sentence (+6). Its loading line and
+// polled match-mode line are not announced.
+export const LIVE_REGION_BUDGET = 909;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

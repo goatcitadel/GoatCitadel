@@ -188,11 +188,7 @@ export function MemorySearchSettings() {
       <p className="mt-1 text-sm text-fg-secondary">
         Choose how GoatCitadel finds your saved memories when it answers you in Chat.
       </p>
-      {status.isLoading ? (
-        <p role="status" className="mt-3 text-sm text-fg-muted">
-          Checking memory search…
-        </p>
-      ) : null}
+      {status.isLoading ? <p className="mt-3 text-sm text-fg-muted">Checking memory search…</p> : null}
       {status.isError ? (
         <div className="mt-3 space-y-2">
           <p role="alert" className="text-sm text-status-failed">
@@ -204,7 +200,7 @@ export function MemorySearchSettings() {
         </div>
       ) : null}
       {current ? (
-        <p role="status" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-secondary">
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-secondary">
           <span data-memory-match-mode={current.matchMode} className="inline-flex">
             <StatusBadge
               status={
@@ -238,7 +234,7 @@ export function MemorySearchSettings() {
           <Callout tone="warning" announce={false}>
             <p>
               Re-indexing stopped after {reindex.current} of {reindex.total} memories. Memories not re-indexed yet are
-              still found by word match. It starts again the next time the Gateway starts or memory search changes.
+              still found by word match. It starts again the next time GoatCitadel starts or memory search changes.
             </p>
           </Callout>
         </div>
