@@ -180,40 +180,48 @@ export function countSemanticRatchets(relativePath, contents) {
   const add = (id, hits) => {
     if (hits) counts[id] = (counts[id] ?? 0) + hits;
   };
-  // A control (button, link, summary, or the shared Button) with an aria-label and literal text as its first child.
-  add(
-    "label-in-name",
-    [
-      ...contents.matchAll(
-        // (?:=>|[^>]) lets an arrow handler (`onClick={() => …}`) sit inside the tag without ending it.
-        /<(?:button|a|summary|Button|NativeOwnerLink)\b(?:=>|[^>])*?\saria-label\s*=\s*(?:"([^"]+)"|'([^']+)')(?:=>|[^>])*>\s*([^<{}\s][^<{}]*)/g,
-      ),
-    ].filter((match) => !starts(match[1] ?? match[2], match[3])).length,
-  );
-  // A control inside a <label> whose literal text comes first.
-  add(
-    "label-in-name",
-    [
-      ...contents.matchAll(
-        /<label\b[^>]*>\s*([^<{}\s][^<{}]*?)\s*<(?:select|input|textarea)\b[^>]*?\saria-label\s*=\s*(?:"([^"]+)"|'([^']+)')/g,
-      ),
-    ].filter((match) => !starts(match[2] ?? match[3], match[1])).length,
-  );
   if (/aria-label|<(?:input|select|textarea)\b/.test(contents)) {
     walkSyntax(cockpitSource(contents), (node) => {
       if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
-      if (
-        /^(div|span|p)$/.test(node.tagName.getText()) &&
-        jsxAttribute(node, "aria-label") &&
-        !jsxAttribute(node, "role")
-      ) {
+      const tag = node.tagName.getText();
+      if (hasMismatchedLabel(node, tag)) add("label-in-name", 1);
+      if (/^(div|span|p)$/.test(tag) && jsxAttribute(node, "aria-label") && !jsxAttribute(node, "role")) {
         add("aria-label-no-role", 1);
       }
-      if (/^(input|select|textarea)$/.test(node.tagName.getText()) && hasSmallPhoneText(node))
-        add("phone-input-size", 1);
+      if (isTextControl(tag) && hasSmallPhoneText(node)) add("phone-input-size", 1);
     });
   }
   return counts;
+}
+
+function isTextControl(tag) {
+  return /^(input|select|textarea)$/.test(tag);
+}
+
+function visibleLiteral(child) {
+  if (!child) return undefined;
+  if (ts.isJsxText(child)) return child.text.trim();
+  if (!ts.isJsxExpression(child)) return undefined;
+  const value = unwrapExpression(child.expression);
+  return value && ts.isStringLiteralLike(value) ? value.text.trim() : undefined;
+}
+
+function hasMismatchedLabel(node, tag) {
+  const label = unwrapExpression(attributeValue(jsxAttribute(node, "aria-label")));
+  if (!label || !ts.isStringLiteralLike(label)) return false;
+  const element = ts.isJsxOpeningElement(node) ? node.parent : node;
+  let text;
+  if (/^(button|a|summary|Button|NativeOwnerLink)$/.test(tag) && ts.isJsxElement(element)) {
+    text = visibleLiteral(element.children[0]);
+  } else if (
+    isTextControl(tag) &&
+    ts.isJsxElement(element.parent) &&
+    element.parent.openingElement.tagName.getText() === "label"
+  ) {
+    const [textChild, firstControl] = element.parent.children.filter((child) => visibleLiteral(child) !== "");
+    if (firstControl === element) text = visibleLiteral(textChild);
+  }
+  return Boolean(text && !starts(label.text, text));
 }
 
 // iOS zooms focused text controls whose font size is below 16px.
@@ -252,9 +260,25 @@ export function checkFile(relativePath, contents) {
 
 function cancelsClick(node, eventName) {
   if (!node || ts.isFunctionLike(node)) return false;
-  if (ts.isIfStatement(node)) {
-    const condition = modifiedClickCondition(node.expression, eventName);
-    if (condition !== undefined) return cancelsClick(condition ? node.thenStatement : node.elseStatement, eventName);
+  if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+    const test = ts.isIfStatement(node) ? node.expression : node.condition;
+    const condition = modifiedClickCondition(test, eventName);
+    if (condition !== undefined) {
+      const thenBranch = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
+      const elseBranch = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
+      return cancelsClick(condition ? thenBranch : elseBranch, eventName);
+    }
+  }
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+      const left = modifiedClickCondition(node.left, eventName);
+      if (
+        (operator === ts.SyntaxKind.AmpersandAmpersandToken && left === false) ||
+        (operator === ts.SyntaxKind.BarBarToken && left === true)
+      )
+        return false;
+    }
   }
   if (
     ts.isCallExpression(node) &&
@@ -372,7 +396,7 @@ export function findUnguardedLinkHandlers(contents) {
     }
   });
   return links.flatMap((link) => {
-    const expression = attributeValue(link);
+    const expression = unwrapExpression(attributeValue(link));
     if (!expression) return [];
     const handler = ts.isIdentifier(expression)
       ? resolveNamedHandler(expression, bindings)

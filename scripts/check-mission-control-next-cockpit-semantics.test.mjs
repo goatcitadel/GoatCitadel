@@ -40,6 +40,17 @@ describe("names, Callout regions and phone inputs (GL-L01, GL-R01)", () => {
     );
   });
 
+  it("ignores accessibility attributes that appear only in comments or strings", () => {
+    const source = [
+      '// <button aria-label="Open">Search</button>',
+      'const example = \'<label>Kind<select aria-label="Filter"/></label>\';',
+    ].join("\n");
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", source), {});
+    assert.deepEqual(countSemanticRatchets("areas/x/X.tsx", '<button aria-label={"Open"}>Search</button>'), {
+      "label-in-name": 1,
+    });
+  });
+
   it("counts Callout without announce={false} as a live region", () => {
     assert.equal(countLiveRegions('<Callout tone="info">Saved.</Callout>'), 1);
     assert.equal(countLiveRegions('<Callout tone="info" announce={false}>Read me.</Callout>'), 0);
@@ -156,6 +167,24 @@ describe("cockpit semantics guard", () => {
       '}',
     ].join("\n");
     assert.deepEqual(findUnguardedLinkHandlers(source), [7]);
+  });
+
+  it("checks only the conditional cancellation path for a modified click", () => {
+    const safeAnd = '<a href="/a" onClick={event => !isModifiedClick(event) && event.preventDefault()}/>';
+    const safeOr = '<a href="/b" onClick={event => isModifiedClick(event) || event.preventDefault()}/>';
+    const unsafeAnd = '<a href="/c" onClick={event => isModifiedClick(event) && event.preventDefault()}/>';
+    const safeTernary = '<a href="/d" onClick={event => isModifiedClick(event) ? undefined : event.preventDefault()}/>';
+    const unsafeTernary = '<a href="/e" onClick={event => isModifiedClick(event) ? event.preventDefault() : undefined}/>';
+    assert.deepEqual(findUnguardedLinkHandlers([safeAnd, safeOr, unsafeAnd, safeTernary, unsafeTernary].join("\n")), [3, 5]);
+  });
+
+  it("unwraps named handlers before checking their lexical binding", () => {
+    const source = [
+      'const open = (event) => event.preventDefault();',
+      '<a href="/a" onClick={(open)}/>;',
+      '<a href="/b" onClick={open as React.MouseEventHandler<HTMLAnchorElement>}/>;',
+    ].join("\n");
+    assert.deepEqual(findUnguardedLinkHandlers(source), [2, 3]);
   });
 
   it("checks memoized link handlers for cancellation", () => {
