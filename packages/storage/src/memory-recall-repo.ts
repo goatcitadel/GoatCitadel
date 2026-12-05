@@ -8,7 +8,12 @@ import type {
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { buildMemoryWorkspaceScopeSql } from "./memory-maintenance-repo.js";
-import { mapLearning, type LearningRow } from "./memory-learning-repo.js";
+import {
+  MEMORY_LEARNING_ARTIFACT_REF_PREFIX,
+  MemoryLearningRepository,
+  mapLearning,
+  type LearningRow,
+} from "./memory-learning-repo.js";
 import { safeJsonParse } from "./safe-json.js";
 import type { MemoryVectorEntry } from "./memory-recall-vector-index.js";
 import { MEMORY_ITEM_ORIGIN_COLUMNS, memoryItemSourceHash } from "./memory-item-source.js";
@@ -230,6 +235,11 @@ export class MemoryRecallRepository {
     );
   }
 
+  /** Vector documents for trusted learnings saved before learnings were searched by meaning; see `MemoryLearningRepository`. */
+  public backfillLearningVectorArtifacts(input: { limit?: number } = {}): number {
+    return new MemoryLearningRepository(this.db).backfillVectorArtifacts(input.limit);
+  }
+
   public listVectorPage(input: { workspaceId: string; sessionId: string; after?: string; limit?: number }): {
     entries: MemoryVectorEntry[];
     hasMore: boolean;
@@ -246,11 +256,16 @@ export class MemoryRecallRepository {
       SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,s.content AS note_content,kd.metadata_json AS note_metadata
       FROM memory_items s JOIN memory_item_origins o ON o.item_id=s.item_id JOIN knowledge_documents kd ON kd.doc_id=o.artifact_doc_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
       WHERE ${this.eligibility("memory_item")} AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
+      UNION ALL
+      SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,s.insight AS note_content,kd.metadata_json AS note_metadata
+      FROM memory_learnings s JOIN knowledge_documents kd ON kd.source_type='memory' AND kd.workspace_id=s.workspace_id
+        AND kd.source_ref='${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || s.learning_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
+      WHERE ${this.eligibility("memory_learning")} AND LENGTH(s.insight)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
       ORDER BY chunk_id LIMIT @limit`,
       )
       .all<{
         chunk_id: string;
-        source_kind: "knowledge_chunk" | "memory_item";
+        source_kind: "knowledge_chunk" | "memory_item" | "memory_learning";
         source_ref: string;
         note_content: string | null;
         note_metadata: string | null;
@@ -264,16 +279,18 @@ export class MemoryRecallRepository {
         now: new Date().toISOString(),
       });
     const page = rows.slice(0, limit);
-    const current = page.filter(
-      (row) =>
-        row.source_kind !== "memory_item" ||
-        (row.note_metadata &&
-          row.note_metadata.length <= 200_000 &&
-          safeJsonParse<Record<string, unknown>>(row.note_metadata, {}).memoryItemContentSha256 ===
-            createHash("sha256")
-              .update(row.note_content ?? "")
-              .digest("hex")),
-    );
+    // A memory item's or learning's vector counts only while its text still matches the text that was embedded.
+    const current = page.filter((row) => {
+      if (row.source_kind === "knowledge_chunk") return true;
+      if (!row.note_metadata || row.note_metadata.length > 200_000) return false;
+      const metadata = safeJsonParse<Record<string, unknown>>(row.note_metadata, {});
+      const digest = createHash("sha256")
+        .update(row.note_content ?? "")
+        .digest("hex");
+      return row.source_kind === "memory_item"
+        ? metadata.memoryItemContentSha256 === digest
+        : metadata.memoryLearningInsightSha256 === digest;
+    });
     return {
       entries: current.map((row) => ({
         sourceType: row.source_kind,
@@ -388,7 +405,7 @@ export class MemoryRecallRepository {
       AND (o.item_id IS NULL OR (o.workspace_id=@workspaceId AND (o.owner_session_id IS NULL OR (o.owner_session_id=@sessionId AND EXISTS (
         SELECT 1 FROM chat_session_meta om WHERE om.session_id=@sessionId AND om.created_at=o.source_created_at AND COALESCE(om.lifecycle_intent_id,'')=o.source_lifecycle_id)))))`;
     if (kind === "knowledge_chunk")
-      return "kd.workspace_id = @workspaceId AND kd.source_type = 'memory' AND kd.source_ref NOT LIKE 'memory-item:%' AND (kd.session_id IS NULL OR kd.session_id = @sessionId)";
+      return `kd.workspace_id = @workspaceId AND kd.source_type = 'memory' AND kd.source_ref NOT LIKE 'memory-item:%' AND kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' AND (kd.session_id IS NULL OR kd.session_id = @sessionId)`;
     return `s.workspace_id = @workspaceId AND s.status = 'trusted' AND s.authority IN ('operator', 'trusted_lifecycle') AND
       (s.claim_scope_kind IS NULL OR (s.claim_scope_kind = 'workspace' AND s.claim_scope_id = @workspaceId)
        OR (s.claim_scope_kind = 'session' AND s.claim_scope_id = @sessionId)

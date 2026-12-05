@@ -414,6 +414,54 @@ describe("MemoryEmbeddingReindexService", () => {
     expect(embed).toHaveBeenCalledTimes(3);
   });
 
+  it("a nudge embeds a chunk saved behind a running pass, and starts a pass when idle", async () => {
+    const fake = createFakeStorage(pseudoChunks(2));
+    let release: (() => void) | undefined;
+    const embed = vi.fn(
+      (input: MemoryEmbeddingReindexEmbedInput) =>
+        new Promise<GeneratedEmbedding>((resolve) => {
+          if (input.text === "memory 1" && !release) release = () => resolve(generated(NOMIC));
+          else resolve(generated(NOMIC));
+        }),
+    );
+    const { service, settle } = createService({ storage: fake.storage, embed, target: () => NOMIC });
+    service.start();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    // A learning saved now sorts behind the pass's page cursor.
+    fake.rows.set("chunk-00005", { chunkId: "chunk-00005", workspaceId: "default", content: "Our puppy is Biscuit." });
+    service.nudge();
+    release!();
+    await settle();
+    expect(fake.writes.map((write) => write.chunkId)).toContain("chunk-00005");
+
+    fake.rows.set("chunk-9999", { chunkId: "chunk-9999", workspaceId: "default", content: "Saved while idle." });
+    service.nudge();
+    await settle();
+    expect(fake.writes.map((write) => write.chunkId)).toContain("chunk-9999");
+  });
+
+  it("backfills vector chunks for older learnings before counting, then embeds them", async () => {
+    const fake = createFakeStorage([]);
+    let pending = 2;
+    const backfill = vi.fn(async () => {
+      if (pending === 0) return 0;
+      pending -= 1;
+      const id = `learning-chunk-${pending}`;
+      fake.rows.set(id, { chunkId: id, workspaceId: "default", content: `saved fact ${pending}` });
+      return 1;
+    });
+    const storage = {
+      ...fake.storage,
+      memoryRecall: { ...fake.storage.memoryRecall, backfillLearningVectorArtifacts: backfill },
+    };
+    const embed = vi.fn(async () => generated(NOMIC));
+    const { service, settle } = createService({ storage, embed, target: () => NOMIC });
+    service.start();
+    await settle();
+    expect(backfill).toHaveBeenCalledTimes(3);
+    expect(fake.writes.map((write) => write.chunkId).sort()).toEqual(["learning-chunk-0", "learning-chunk-1"]);
+  });
+
   it("switching models never mixes profiles in one search", async () => {
     const fake = createFakeStorage(pseudoChunks(40));
     let target = NOMIC;

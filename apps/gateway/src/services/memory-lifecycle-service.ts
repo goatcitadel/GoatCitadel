@@ -145,6 +145,7 @@ import { MemoryContextService } from "./memory-context-service.js";
 import type { TrustedUtilityModelUsageLineage } from "./utility-model-usage-attribution.js";
 import { mapMemoryItemRow, recordMemoryChange, requireMemoryItem, type MemoryItemHost } from "./memory-item-helpers.js";
 import { withMemoryEmbeddingMetadata, type MemoryEmbeddingRuntimeOptions } from "./memory-embedding-metadata.js";
+import { requestMemoryEmbeddingsReindexPass } from "./memory-embedding-reindex-service.js";
 import { MemoryMaintenanceService } from "./memory-maintenance-service.js";
 import {
   createMemoryPrecompactionFlush,
@@ -4418,6 +4419,8 @@ export class MemoryLifecycleService {
   }
 
   private async publishMemoryLearningCreated(learning: MemoryLearningRecord): Promise<void> {
+    // After commit: the re-index embeds the trusted learning's new vector chunk under its workspace.
+    if (learning.status === "trusted") requestMemoryEmbeddingsReindexPass();
     await this.publishMemorySignal("system", "memory", {
       type: "memory_learning_created",
       learningId: learning.learningId,

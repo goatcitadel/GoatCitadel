@@ -48,7 +48,8 @@ export interface MemoryEmbeddingReindexEmbedInput {
 
 export interface MemoryEmbeddingReindexDeps {
   storage: {
-    memoryRecall: Pick<AsyncStorage["memoryRecall"], "listEmbeddingRepairPage" | "countEmbeddingProfiles">;
+    memoryRecall: Pick<AsyncStorage["memoryRecall"], "listEmbeddingRepairPage" | "countEmbeddingProfiles"> &
+      Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts">>;
     knowledge: Pick<AsyncStorage["knowledge"], "updateChunkEmbedding">;
   };
   /** One embedding through the shared seam (`generateEmbedding`, purpose `embedding_repair`). */
@@ -101,6 +102,20 @@ export class MemoryEmbeddingReindexService {
     this.deps.registerBackgroundTask?.(loop);
   }
 
+  /**
+   * Asks for one more pass, e.g. after a saved learning added a memory chunk
+   * with no vector yet. A running pass is never cut short; the next pass picks
+   * the new chunk up.
+   */
+  public nudge(): void {
+    if (this.closed) return;
+    if (this.loop) {
+      this.requested = true;
+      return;
+    }
+    this.start();
+  }
+
   public progress(): MemoryEmbeddingsReindexProgress {
     return { ...this.state };
   }
@@ -139,6 +154,15 @@ export class MemoryEmbeddingReindexService {
       // Not before startup reconciliation, nor while a Settings candidate is applied.
       const notReady = await this.checkpoint(target, controller);
       if (notReady) return notReady;
+      // Learnings saved before they were searched by meaning get their (empty) vector chunk first.
+      const recall = this.deps.storage.memoryRecall;
+      while (
+        recall.backfillLearningVectorArtifacts &&
+        (await recall.backfillLearningVectorArtifacts({ limit: 200 })) > 0
+      ) {
+        const halted = await this.checkpoint(target, controller);
+        if (halted) return halted;
+      }
       this.state = { state: "running", targetProfileId, current: 0, stale: 0, total: 0 };
       const counts = await this.count(targetProfileId);
       this.state = { state: counts.stale ? "running" : "idle", targetProfileId, ...counts };
@@ -281,6 +305,11 @@ function isTargetVector(generated: GeneratedEmbedding, target: MemoryEmbeddingPr
 
 /** Process-wide, like the embedding source it follows: one Gateway installs it and removes it on close. */
 let installedReindex: MemoryEmbeddingReindexService | undefined;
+
+/** Fills vectors for memory chunks written without one (saved learnings); a no-op before the re-index is installed. */
+export function requestMemoryEmbeddingsReindexPass(): void {
+  installedReindex?.nudge();
+}
 
 /** The Gateway parts the re-index reads: storage, the LLM usage-dispatch port and the managed embedding runtime. */
 export interface MemoryEmbeddingReindexHost {

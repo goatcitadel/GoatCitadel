@@ -9,7 +9,16 @@ import {
   type TranscriptEvent,
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
+import { KnowledgeRepository } from "./knowledge-repo.js";
 import { safeJsonParse } from "./safe-json.js";
+
+/** `knowledge_documents.source_ref` prefix of the memory document that carries a learning's search vector. */
+export const MEMORY_LEARNING_ARTIFACT_REF_PREFIX = "memory-learning:";
+
+/** The insight digest a learning's vector document records; recall drops a vector whose digest no longer matches. */
+export function memoryLearningInsightSha256(insight: string): string {
+  return createHash("sha256").update(insight).digest("hex");
+}
 
 export interface LearningRow {
   learning_id: string;
@@ -258,7 +267,54 @@ export class MemoryLearningRepository {
         fileRefsJson: JSON.stringify(record.fileRefs),
         ...fields,
       });
+    // Only trusted learnings are searched; proposed text is never embedded. No path promotes a row in place.
+    if (record.status === "trusted") this.createVectorArtifact(record);
     return this.get(record.learningId)!;
+  }
+
+  /**
+   * Gives up to `limit` trusted learnings that have no vector document one,
+   * for learnings saved before they were searched by meaning. Returns how many
+   * it created; 0 means none are left.
+   */
+  public backfillVectorArtifacts(limit = 200): number {
+    const rows = this.db
+      .prepare(
+        `SELECT s.* FROM memory_learnings s WHERE s.status = 'trusted' AND NOT EXISTS (
+          SELECT 1 FROM knowledge_documents kd WHERE kd.source_type = 'memory'
+            AND kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || s.learning_id)
+        ORDER BY s.learning_id LIMIT @limit`,
+      )
+      .all<LearningRow>({ limit: Math.max(1, Math.min(500, Math.floor(limit))) });
+    for (const row of rows) {
+      this.db.transaction("immediate", () => this.createVectorArtifact(mapLearning(row)));
+    }
+    return rows.length;
+  }
+
+  /**
+   * One workspace-owned memory document with one chunk of the insight and no
+   * vector yet. The memory re-index fills the vector under the learning's own
+   * workspace (ward rules apply), and recall pages it as this learning only
+   * while the learning is trusted and the insight is unchanged.
+   */
+  private createVectorArtifact(record: MemoryLearningRecord): void {
+    new KnowledgeRepository(this.db).createDocumentWithChunks(
+      {
+        namespace: "memory/learnings",
+        workspaceId: record.workspaceId,
+        sourceType: "memory",
+        sourceRef: `${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}${record.learningId}`,
+        title: record.key,
+        metadata: {
+          memoryLearningId: record.learningId,
+          memoryLearningInsightSha256: memoryLearningInsightSha256(record.insight),
+          writeArtifact: true,
+        },
+      },
+      [{ content: record.insight }],
+      record.createdAt,
+    );
   }
 
   public findClaim(workspaceId: string, claim: MemoryClaim): MemoryLearningRecord[] {

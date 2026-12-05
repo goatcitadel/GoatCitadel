@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import type { MemoryCorpusSearchRequest, MemoryCorpusSearchResult } from "@goatcitadel/contracts";
 import { MemoryCorpusSemanticService } from "./memory-corpus-semantic-service.js";
 
-it.each(["memory_item", "knowledge_chunk"] as const)(
+it.each(["memory_item", "knowledge_chunk", "memory_learning"] as const)(
   "warms in bounded pages, merges a semantic-only eligible %s, and fails closed on generation changes",
   async (sourceType) => {
     const profile = {
