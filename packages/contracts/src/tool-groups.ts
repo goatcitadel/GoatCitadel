@@ -57,6 +57,7 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
       "context.read_range",
       "mcp.invoke",
       "canvas.show",
+      "desktop.errand",
     ],
   },
   {

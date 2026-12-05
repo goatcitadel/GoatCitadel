@@ -73,7 +73,12 @@ const localRunning: MemoryEmbeddingsStatus = {
 
 let saved: { revision: number; networkAllowlist: string[]; features: Record<string, boolean>; memory: unknown };
 
-function installGateway(embeddings: MemoryEmbeddingsConfig, status: MemoryEmbeddingsStatus, allowlist: string[] = []) {
+function installGateway(
+  embeddings: MemoryEmbeddingsConfig,
+  status: MemoryEmbeddingsStatus,
+  allowlist: string[] = [],
+  receiptStatus: "completed" | "applied" = "completed",
+) {
   saved = {
     revision: 4,
     networkAllowlist: allowlist,
@@ -107,7 +112,7 @@ function installGateway(embeddings: MemoryEmbeddingsConfig, status: MemoryEmbedd
       };
       return {
         ...saved,
-        changePlanReceipt: { planId: `plan-${saved.revision}`, status: "completed", revision: 3, summary: "ok" },
+        changePlanReceipt: { planId: `plan-${saved.revision}`, status: receiptStatus, revision: 3, summary: "ok" },
       };
     },
   );
@@ -265,8 +270,8 @@ describe("Settings › Memory › Memory search", () => {
     }
   });
 
-  it("unallowlisted remote host offers the allowlist step", async () => {
-    installGateway({ provider: "off" }, pseudoStatus);
+  it.each(["completed", "applied"] as const)("confirms an immediate %s allowlist change", async (status) => {
+    installGateway({ provider: "off" }, pseudoStatus, [], status);
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(radio(container, "A remote embeddings service")).toBeTruthy());

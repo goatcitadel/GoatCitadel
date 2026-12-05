@@ -10,7 +10,13 @@ import type { ErrandBrowserSession, ErrandOverlayPoint, ErrandTargetInfo } from 
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ApprovalCreateCommitHook } from "../approval-lifecycle-service.js";
 import { withCanonicalApprovalOutcome } from "../approval-canonical-outcome.js";
-import { ERRAND_APPROVAL_KIND, ERRAND_APPROVAL_TTL_MS, ERRAND_ESCALATE_AFTER_MS } from "./errand-constants.js";
+import {
+  DESKTOP_ERRAND_APPROVAL_KIND,
+  ERRAND_APPROVAL_KIND,
+  ERRAND_APPROVAL_TTL_MS,
+  ERRAND_ESCALATE_AFTER_MS,
+} from "./errand-constants.js";
+import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import { persistableUrl, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
 import type { ErrandOrigin } from "./errand-origin.js";
 import type { ErrandEscalationStage } from "./errand-escalation.js";
@@ -167,9 +173,24 @@ function answerFor(approval: ApprovalRequest): ErrandApprovalAnswer {
 }
 
 export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandApprovalGate {
-  const { browser, storage, signal, sessionId, origin: errandOrigin, escalate } = deps;
+  return createGate(deps, deps.browser);
+}
+
+type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
+
+export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
+  const { requestDesktop, recordAfterScreenshot } = createGate(deps);
+  return { request: requestDesktop, recordAfterScreenshot };
+}
+
+function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {
+  const { storage, signal, sessionId, origin: errandOrigin, escalate } = deps;
+  const requireBrowser = () => {
+    if (!browser) throw new Error("This approval requires a browser surface.");
+    return browser;
+  };
   let pendingId: string | undefined;
-  let lastApproved: Asked | undefined;
+  let lastApproved: string | undefined;
   const wakers = new Set<() => void>();
   const wakeAll = (): void => {
     for (const wake of [...wakers]) {
@@ -228,8 +249,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 
   /** Reads the driving banner shown before the first card, so it can be put back once the operator approves. */
   const readDrivingBanner = (): Promise<string | null> =>
-    browser.overlay
-      .snapshot()
+    requireBrowser()
+      .overlay.snapshot()
       .then((snapshot) => (snapshot.mode === "driving" ? snapshot.bannerText : null))
       .catch(() => null);
 
@@ -248,8 +269,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       if (cancelled) {
         return;
       }
-      await browser.overlay
-        .render({
+      await requireBrowser()
+        .overlay.render({
           mode: "approval",
           bannerText: APPROVAL_BANNER_TEXT,
           cursor: { x: input.target.x, y: input.target.y },
@@ -278,7 +299,9 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
     const bannerText = await drivingBanner;
     if (bannerText !== null) {
       const cursor: ErrandOverlayPoint = { x: input.target.x, y: input.target.y };
-      await browser.overlay.render({ mode: "driving", bannerText, cursor }).catch(() => undefined);
+      await requireBrowser()
+        .overlay.render({ mode: "driving", bannerText, cursor })
+        .catch(() => undefined);
     }
   };
 
@@ -306,13 +329,25 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
         actedOn: false,
         originChanged,
         approvedOrigin: asked.origin,
-        pageUrl: persistableUrl(browser.currentUrl()),
+        pageUrl: persistableUrl(requireBrowser().currentUrl()),
         reasked,
       },
     });
   };
 
-  const ask = async (input: ErrandApprovalInput, title: string): Promise<Asked> => {
+  const createActionApproval = async (
+    input: {
+      category: string;
+      body: string;
+      peopleScreenshotPng: Buffer;
+      pageUrl?: string;
+      payload: Record<string, unknown>;
+    },
+    title: string,
+  ): Promise<ApprovalRequest> => {
+    const kind = browser ? ERRAND_APPROVAL_KIND : DESKTOP_ERRAND_APPROVAL_KIND;
+    const toolName = browser ? ERRAND_TOOL_NAME : "desktop.errand";
+    const page = input.pageUrl === undefined ? {} : { pageUrl: persistableUrl(input.pageUrl) };
     const screenshot = await deps.attachments.upload({
       sessionId,
       fileName: "errand-before.png",
@@ -320,7 +355,6 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       bytes: input.peopleScreenshotPng,
       analysis: "skip",
     });
-    const origin = originOf(input.pageUrl);
     const summary = `${title} — ${input.body}`;
     const expiresAt = new Date(deps.now() + ERRAND_APPROVAL_TTL_MS).toISOString();
     const onCreated: ApprovalCreateCommitHook = async (approval) => {
@@ -328,8 +362,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
         approvalId: approval.approvalId,
         sessionId,
         turnId: deps.turnId,
-        kind: ERRAND_APPROVAL_KIND,
-        toolName: ERRAND_TOOL_NAME,
+        kind,
+        toolName,
         status: "pending",
         reason: summary,
         riskLevel: "caution",
@@ -338,7 +372,7 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
           category: input.category,
           title,
           body: input.body,
-          pageUrl: persistableUrl(input.pageUrl),
+          ...page,
           screenshotAttachmentId: screenshot.attachmentId,
           toolRunId: deps.toolRunId,
         },
@@ -346,9 +380,9 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       });
       return undefined;
     };
-    const approval = await deps.approvals.createApproval(
+    return deps.approvals.createApproval(
       {
-        kind: ERRAND_APPROVAL_KIND,
+        kind,
         riskLevel: "caution",
         expiresAt,
         linkage: {
@@ -357,26 +391,39 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
           ...(deps.workspaceId ? { workspaceId: deps.workspaceId } : {}),
           ...(deps.runId ? { runId: deps.runId } : {}),
           ...(deps.durableRunId ? { durableRunId: deps.durableRunId } : {}),
-          toolName: ERRAND_TOOL_NAME,
+          toolName,
           actionType: input.category,
           originSurface: "chat",
         },
         preview: {
           summary,
-          url: persistableUrl(input.pageUrl),
+          ...(page.pageUrl === undefined ? {} : { url: page.pageUrl }),
           title,
           screenshotAttachmentId: screenshot.attachmentId,
           screenshotSha256: screenshot.sha256,
         },
         payload: {
           category: input.category,
+          ...input.payload,
+        },
+      },
+      onCreated,
+    );
+  };
+
+  const ask = async (input: ErrandApprovalInput, title: string): Promise<Asked> => {
+    const origin = originOf(input.pageUrl);
+    const approval = await createActionApproval(
+      {
+        ...input,
+        payload: {
           targetText: input.target.text,
           targetRect: input.target.rect,
           pageOrigin: origin,
           ...(input.dragSource ? { dragSourceText: input.dragSource.text, dragSourceRect: input.dragSource.rect } : {}),
         },
       },
-      onCreated,
+      title,
     );
     return { approval, approvalId: approval.approvalId, input, origin };
   };
@@ -422,7 +469,7 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
     target: ErrandTargetInfo | null;
     dragSource?: ErrandTargetInfo | null;
   }> => {
-    if (originOf(browser.currentUrl()) !== asked.origin) {
+    if (originOf(requireBrowser().currentUrl()) !== asked.origin) {
       return { unchanged: false, originChanged: true, target: null };
     }
     const expectedTargets = [asked.input.target, ...(asked.input.dragSource ? [asked.input.dragSource] : [])];
@@ -434,8 +481,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       targets.push(
         await (
           index === 0 && asked.input.targetsFocus
-            ? browser.describeFocusedBeneathOverlay()
-            : browser.describeTargetBeneathOverlay(expected.x, expected.y)
+            ? requireBrowser().describeFocusedBeneathOverlay()
+            : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
         ).catch(() => null),
       );
     }
@@ -499,7 +546,7 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       }
       const check = await pageUnchanged(asked);
       if (check.unchanged) {
-        lastApproved = asked;
+        lastApproved = asked.approvalId;
         await restoreDriving(drivingBanner, card.shown, input);
         return "approved";
       }
@@ -509,8 +556,10 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
         lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
         return "denied";
       }
-      const pageUrl = browser.currentUrl();
-      const peopleScreenshotPng = await browser.captureForPeople().catch(() => input.peopleScreenshotPng);
+      const pageUrl = requireBrowser().currentUrl();
+      const peopleScreenshotPng = await requireBrowser()
+        .captureForPeople()
+        .catch(() => input.peopleScreenshotPng);
       input = {
         ...input,
         pageUrl,
@@ -519,6 +568,37 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
         ...(input.dragSource ? { dragSource: check.dragSource ?? input.dragSource } : {}),
       };
       title = ERRAND_PAGE_CHANGED_TITLE;
+    }
+  };
+
+  const requestDesktop = async (input: DesktopApprovalInput): Promise<ErrandApprovalAnswer> => {
+    if (inFlight) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
+    if (signal.aborted) return "stopped";
+    inFlight = true;
+    try {
+      const { title, reason, category, binding, peopleScreenshotPng } = input;
+      const approval = await createActionApproval(
+        {
+          category,
+          body: reason,
+          peopleScreenshotPng,
+          payload: { binding },
+        },
+        title,
+      );
+      pendingId = approval.approvalId;
+      const stopListening = listen(pendingId);
+      try {
+        const decision = await waitForDecision(pendingId);
+        const answer = decision ? answerFor(decision) : "stopped";
+        if (answer === "approved") lastApproved = pendingId;
+        return answer;
+      } finally {
+        stopListening();
+        pendingId = undefined;
+      }
+    } finally {
+      inFlight = false;
     }
   };
 
@@ -544,13 +624,13 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
       analysis: "skip",
     });
     await storage.approvalEvents.append({
-      approvalId: approved.approvalId,
+      approvalId: approved,
       eventType: "errand_after_screenshot",
       actorId: "system:errand",
       payload: {
         screenshotAttachmentId: screenshot.attachmentId,
         screenshotSha256: screenshot.sha256,
-        pageUrl: persistableUrl(browser.currentUrl()),
+        ...(browser ? { pageUrl: persistableUrl(browser.currentUrl()) } : {}),
       },
     });
   };
@@ -563,6 +643,7 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 
   return {
     request,
+    requestDesktop,
     withdrawPending,
     recordAfterScreenshot,
     isPending,

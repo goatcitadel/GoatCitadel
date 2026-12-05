@@ -266,6 +266,12 @@ Win32 call remains necessary for foreground activation, so both were dismissed.
 
 ---
 
+### 2026-12-05 native desktop errand findings
+
+On `2d9409689`, Code Quality reported 54 calls to unmanaged code and 38 unmanaged declarations (#3664–#3717 and #3719–#3756). These findings identify intentional Windows boundaries. The calls and declarations cover peer process identity in the pipe host, foreground and window ownership checks, monitor geometry and token inspection, low-level operator takeover and input, overlay capture exclusion, and exact-window graphics capture. Each flagged location is a call or declaration for one of these functions. The rules reported no faulty call or signature. Retain the Win32 bindings and their validation.
+
+Also retain #3661 and #3662 in `DesktopErrandWindowCapture.cs`. The frame callback forwards exceptions into the capture task, where the caller can handle failure and retire the session. Bitmap scrubbing is best effort during teardown, and the `finally` still disposes the bitmap if scrubbing itself fails. Narrowing either catch would let an unexpected Windows or interop failure escape its intended boundary.
+
 ## 8. Code Quality — AI findings
 
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a

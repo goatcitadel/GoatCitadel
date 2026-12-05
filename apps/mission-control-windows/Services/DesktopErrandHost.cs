@@ -13,18 +13,17 @@ internal sealed class DesktopErrandHost : IDisposable
 {
     private const int MaxCommandBytes = 8 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static int _active;
-    private readonly CancellationTokenSource _localStop = new();
+    private static readonly SemaphoreSlim ActiveErrand = new(1, 1);
+    private CancellationTokenSource? _localStop;
     private DesktopErrandDriver? _driver;
     private bool _disposed;
     private bool _started;
-    private bool _finished;
 
     private sealed record Request(Guid Session, long Sequence, string Operation, byte[]? Secret = null,
         Guid FrameId = default, Guid InspectionId = default, DesktopErrandAction? Action = null);
     private sealed record Reply(string Status, Guid FrameId = default, int Width = 0, int Height = 0, int Dpi = 0,
         int PngBytes = 0, Guid InspectionId = default, string? Role = null, string? Name = null, int ProcessId = 0,
-        bool? IsPassword = null, bool? Elevated = null);
+        bool? IsPassword = null, bool? Elevated = null, Guid Binding = default);
 
     internal static string PipeName(Guid session, int windowsSession) =>
         $"GoatCitadel.DesktopErrand.1.{windowsSession}.{session:N}";
@@ -34,12 +33,15 @@ internal sealed class DesktopErrandHost : IDisposable
     internal async Task RunAsync(Guid session, Process gateway, nint authorizedRoot, nint selectedMonitor,
         byte[] bootstrapSecret, CancellationToken cancellationToken)
     {
-        if (_started || _disposed || Interlocked.CompareExchange(ref _active, 1, 0) != 0)
+        using var localStop = new CancellationTokenSource();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, localStop.Token);
+        if (_started || _disposed || !ActiveErrand.Wait(0))
         {
             CryptographicOperations.ZeroMemory(bootstrapSecret);
             throw new InvalidOperationException("A desktop errand is already active or unavailable.");
         }
         _started = true;
+        _localStop = localStop;
         try
         {
             if (SynchronizationContext.Current is null || !DesktopErrandWindows.IsNonElevatedInteractive())
@@ -51,29 +53,35 @@ internal sealed class DesktopErrandHost : IDisposable
             if (gateway.SessionId != windowsSession) throw DesktopErrandWindows.Unavailable();
             using var admission = new DesktopErrandPipeAdmission(bootstrapSecret, session, expectedPid, windowsSession);
             CryptographicOperations.ZeroMemory(bootstrapSecret);
-            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _localStop.Token);
             lifetime.CancelAfter(TimeSpan.FromMinutes(20));
             using var pipe = new NamedPipeServerStream(PipeName(session, windowsSession), PipeDirection.InOut, 1,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
             using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
             {
                 handshake.CancelAfter(TimeSpan.FromSeconds(15));
-                await pipe.WaitForConnectionAsync(handshake.Token);
-                if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint clientPid) || clientPid != expectedPid)
-                    return;
-                using var client = Process.GetProcessById(checked((int)clientPid));
-                if (client.StartTime.ToFileTimeUtc() != expectedStart || client.SessionId != windowsSession) return;
-                var hello = await ReadAsync(pipe, handshake.Token);
-                if (hello.Secret is not { } secret) return;
                 try
                 {
-                    if (hello.Operation != "hello" || hello.Sequence != 0 ||
-                        !admission.Authenticate(secret, hello.Session, client.Id, client.SessionId)) return;
+                    await pipe.WaitForConnectionAsync(handshake.Token);
+                    if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint clientPid) || clientPid != expectedPid)
+                        return;
+                    using var client = Process.GetProcessById(checked((int)clientPid));
+                    if (client.StartTime.ToFileTimeUtc() != expectedStart || client.SessionId != windowsSession) return;
+                    var hello = await ReadAsync(pipe, handshake.Token);
+                    if (hello.Secret is not { } secret) return;
+                    try
+                    {
+                        if (hello.Operation != "hello" || hello.Sequence != 0 ||
+                            !admission.Authenticate(secret, hello.Session, client.Id, client.SessionId)) return;
+                    }
+                    finally { CryptographicOperations.ZeroMemory(secret); }
                 }
-                finally { CryptographicOperations.ZeroMemory(secret); }
+                catch (OperationCanceledException error) when (handshake.IsCancellationRequested && error.CancellationToken == handshake.Token)
+                {
+                    return;
+                }
             }
 
-            using var driver = new DesktopErrandDriver(authorizedRoot, selectedMonitor, _localStop.Cancel);
+            using var driver = new DesktopErrandDriver(authorizedRoot, selectedMonitor, localStop.Cancel);
             _driver = driver;
             await WriteReplyAsync(pipe, new("active"), lifetime.Token);
             while (!lifetime.IsCancellationRequested)
@@ -95,18 +103,22 @@ internal sealed class DesktopErrandHost : IDisposable
                 if (driver.Status == "stopped") return;
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _localStop.IsCancellationRequested)
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested || localStop.IsCancellationRequested ||
+            (lifetime.IsCancellationRequested && error.CancellationToken == lifetime.Token))
         {
-            // Local stop and shutdown close the connection and release the driver.
+            // An owned lifetime ends the connection and retires the driver.
         }
-        catch (EndOfStreamException) { }
+        catch (EndOfStreamException)
+        {
+            // The connected peer closed the pipe. The driver is retired by the using scope.
+            return;
+        }
         finally
         {
             CryptographicOperations.ZeroMemory(bootstrapSecret);
             _driver = null;
-            _finished = true;
-            Interlocked.Exchange(ref _active, 0);
-            if (_disposed) _localStop.Dispose();
+            _localStop = null;
+            ActiveErrand.Release();
         }
     }
 
@@ -114,7 +126,8 @@ internal sealed class DesktopErrandHost : IDisposable
 
     private static async Task HandleAsync(Stream pipe, DesktopErrandDriver driver, Request request, CancellationToken token)
     {
-        if (request.Operation == "status" || driver.Status != "active")
+        if (request.Operation == "handover") driver.HandOver();
+        if (request.Operation is "status" or "handover" || driver.Status != "active")
         {
             await WriteReplyAsync(pipe, new(driver.Status), token);
             return;
@@ -134,7 +147,8 @@ internal sealed class DesktopErrandHost : IDisposable
                 case "inspect" when request.Action is { } action:
                     var result = await driver.InspectAsync(request.FrameId, action, operation.Token);
                     reply = new("inspected", InspectionId: result.Id, Role: result.Target.Role, Name: result.Target.Name,
-                        ProcessId: result.Target.ProcessId, IsPassword: result.Target.IsPassword, Elevated: result.Target.Elevated);
+                        ProcessId: result.Target.ProcessId, IsPassword: result.Target.IsPassword, Elevated: result.Target.Elevated,
+                        Binding: result.Binding);
                     break;
                 case "input" when request.Action is { } action:
                     await driver.SendAsync(request.FrameId, request.InspectionId, action, operation.Token);
@@ -165,6 +179,10 @@ internal sealed class DesktopErrandHost : IDisposable
             // Once a frame header is written, cancel by closing the pipe, never by appending another reply.
             await WriteReplyAsync(pipe, reply, operation.Token);
             await pipe.WriteAsync(frame.Png, operation.Token);
+        }
+        catch (OperationCanceledException error) when (token.IsCancellationRequested && error.CancellationToken == operation.Token)
+        {
+            throw new OperationCanceledException(token);
         }
         finally { CryptographicOperations.ZeroMemory(frame.Png); }
     }
@@ -197,8 +215,7 @@ internal sealed class DesktopErrandHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _localStop.Cancel();
-        if (!_started || _finished) _localStop.Dispose();
+        _localStop?.Cancel();
     }
 
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);

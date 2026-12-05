@@ -9,6 +9,7 @@ import type { McpRequesterResolverRegistryInput } from "./mcp-requester-resoluti
 import type { CronRunSnapshot } from "./gateway/cron-automation-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import type { BrowserErrandService } from "./browser-errands/browser-errand-service.js";
+import type { DesktopErrandHostPort } from "./desktop-errands/desktop-errand-service.js";
 import type { LocalMcpFixtureTestService } from "../dev-diagnostics/local-mcp-fixture-test.js";
 import type { ReviewReadinessService } from "./review-readiness-service.js";
 import type { RuntimeAuthorityProjectionService } from "./runtime-authority-projection-service.js";
@@ -104,6 +105,8 @@ export interface GatewayRuntimeFactoryOptions {
   sharedHostLifecycle?: SharedHostLifecycleAdmissionPort;
   /** Trusted composition input only; the stock application registers no resolvers. */
   mcpRequesterResolvers?: McpRequesterResolverRegistryInput;
+  /** Trusted local composition only. No native host is supplied by the stock Gateway. */
+  desktopErrandHost?: DesktopErrandHostPort;
 }
 
 export function createGatewayRuntime(

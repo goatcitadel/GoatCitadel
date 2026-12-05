@@ -33,6 +33,7 @@ const PURPOSE_SPECIFIC_KINDS = new Set([
   "code_mode.request",
   "change_plan_effect",
   "browser.errand.action",
+  "desktop.errand.action",
   "skill.lifecycle",
   "citadel_ward.integration_action",
   "citadel_ward.a2a_outbound",

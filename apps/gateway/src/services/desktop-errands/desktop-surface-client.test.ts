@@ -1,0 +1,118 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type Socket } from "node:net";
+import { describe, expect, it, vi } from "vitest";
+import { connectDesktopErrand, DesktopSurfaceClient } from "./desktop-surface-client.js";
+
+const frameId = "8b613ebd-e9bf-436d-a25b-b11088e1b815";
+const inspectionId = "028fbcf1-2854-41e4-9443-ed71924dfec6";
+const binding = "ff8567a7-693b-4bef-bf4b-260098eac56a";
+const png = Buffer.alloc(33);
+Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
+png.writeUInt32BE(640, 16);
+png.writeUInt32BE(360, 20);
+
+function fixture() {
+  const request = vi.fn(async (operation: string) => {
+    if (operation === "capture") return { status: "captured", frameId, width: 640, height: 360, dpi: 144, png };
+    if (operation === "inspect")
+      return {
+        status: "inspected",
+        inspectionId,
+        binding,
+        processId: 5,
+        role: "button",
+        isPassword: false,
+        elevated: false,
+      };
+    return { status: "sent" };
+  });
+  const close = vi.fn();
+  return { request, close };
+}
+
+describe("desktop surface client", () => {
+  it.skipIf(process.platform !== "win32")("reads length-prefixed JSON and PNG on a Windows named pipe", async () => {
+    const session = randomUUID();
+    const windowsSession = 1;
+    const secret = Buffer.alloc(32, 19);
+    const expectedSecret = secret.toString("base64");
+    const commands: unknown[] = [];
+    let peer: Socket | undefined;
+    const server = createServer((socket) => {
+      peer = socket;
+      let pending = Buffer.alloc(0);
+      socket.on("data", (chunk) => {
+        pending = Buffer.concat([pending, chunk]);
+        if (pending.length < 4 || pending.length < 4 + pending.readUInt32LE()) return;
+        const request = JSON.parse(pending.subarray(4).toString("utf8"));
+        commands.push(request);
+        pending = Buffer.alloc(0);
+        const capture = request.operation === "capture";
+        const json = Buffer.from(
+          JSON.stringify(
+            capture
+              ? { status: "captured", frameId, width: 640, height: 360, dpi: 144, pngBytes: png.length }
+              : { status: "active" },
+          ),
+        );
+        const header = Buffer.alloc(4);
+        header.writeUInt32LE(json.length);
+        socket.write(header.subarray(0, 2));
+        socket.write(Buffer.concat([header.subarray(2), json, ...(capture ? [png] : [])]));
+      });
+    });
+    server.listen("\\\\.\\pipe\\GoatCitadel.DesktopErrand.1." + `${windowsSession}.${session.replaceAll("-", "")}`);
+    await once(server, "listening");
+    const controller = new AbortController();
+    try {
+      const surface = await DesktopSurfaceClient.open(
+        await connectDesktopErrand({ session, windowsSession, secret }, controller.signal),
+      );
+      expect(await surface.captureForModel()).toEqual(png);
+      expect(commands).toEqual([
+        { session, sequence: 0, operation: "hello", secret: expectedSecret },
+        { session, sequence: 1, operation: "capture" },
+      ]);
+      expect(secret).toEqual(Buffer.alloc(32));
+      surface.close();
+    } finally {
+      controller.abort();
+      peer?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("uses the displayed frame for approval and dispatches one inspected action", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureForModel();
+    await surface.inspect(action);
+    expect(await surface.captureForPeople()).toEqual(png);
+    expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(1);
+    expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 1 });
+    expect(native.request).toHaveBeenCalledWith("input", {
+      frameId,
+      inspectionId,
+      action: { kind: "click", x: 7, y: 9, button: "left" },
+    });
+    expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0, halted: true });
+  });
+
+  it("refuses unknown geometry and closes after an ambiguous dispatch without retry", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "keypress", keys: ["Enter"] } as const;
+    await surface.inspect({ ...action, keys: [...action.keys] });
+    native.request.mockRejectedValueOnce(new Error("connection lost"));
+    const response = await surface.runActions([{ ...action, keys: [...action.keys] }], async () => "proceed");
+    expect(response).toMatchObject({ ran: 0, halted: true, error: expect.stringContaining("unknown") });
+    expect(native.close).toHaveBeenCalledTimes(1);
+    expect(native.request.mock.calls.filter(([operation]) => operation === "input")).toHaveLength(1);
+
+    const invalid = fixture();
+    invalid.request.mockResolvedValueOnce({ status: "captured", frameId, width: 3000, height: 360, dpi: 144, png });
+    await expect(DesktopSurfaceClient.open(invalid)).rejects.toThrow();
+  });
+});

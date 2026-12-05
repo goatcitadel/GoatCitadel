@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { afterEach, it } from "node:test";
 import { MemoryRecallRepository } from "./memory-recall-repo.js";
 import { SessionRepository } from "./session-repo.js";
@@ -38,6 +39,8 @@ it("searches old facts among 10,000 entries before applying candidate limits and
   const repo = new MemoryRecallRepository(db);
   const request = { workspaceId: "default", sessionId: "dm", query: "kestrel deployment", limit: 40 };
   const result = repo.searchEligibleCorpus(request);
+  db.prepare("UPDATE memory_items SET updated_at = ? WHERE item_id = ?").run("2026-11-19T00:00:00.000Z", "m37");
+  assert.equal(repo.searchEligibleCorpus({ ...request, query: "?", limit: 1 }).hits[0]?.sourceRef, "m37");
   assert.equal(result.hits[0]?.sourceRef, "m37");
   assert.ok(result.hits.every((hit) => hit.sourceRef !== "foreign"));
   assert.equal(result.hits[0]?.sourceHash.length, 64);
@@ -55,6 +58,18 @@ it("searches old facts among 10,000 entries before applying candidate limits and
   assert.deepEqual(repo.searchEligibleCorpus({ ...request, workspaceId: "foreign" }).hits, []);
   db.prepare("UPDATE memory_items SET status = 'forgotten' WHERE item_id = 'm37'").run();
   assert.deepEqual(repo.searchEligibleCorpus(request).hits, []);
+  const prepare = t.mock.method(db, "prepare");
+  const eligible = repo.getEligibleSources({
+    workspaceId: "default",
+    sessionId: "dm",
+    sources: ["m9", "m37", "m3", "foreign", "m9"].map((sourceRef) => ({ sourceType: "memory_item", sourceRef })),
+  });
+  assert.deepEqual(
+    eligible.map((hit) => hit.sourceRef),
+    ["m9", "m3", "m9"],
+  );
+  assert.equal(prepare.mock.callCount(), 2);
+  assert.equal(repo.listEligibleMemoryItemSources({ workspaceId: "default", sessionId: "dm", limit: 1.5 }).length, 1);
 });
 
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {
@@ -121,7 +136,7 @@ it("repair page lists pseudo and missing vectors as stale", () => {
   );
   const [, stalePseudo, missing] = owned.chunks;
   const repo = new MemoryRecallRepository(db);
-  const page = repo.listEmbeddingRepairPage({ targetProfileId: target });
+  const page = repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 });
   assert.deepEqual(
     page.chunks.map((chunk) => chunk.chunkId),
     [stalePseudo!.chunkId, missing!.chunkId].sort(),
@@ -130,12 +145,21 @@ it("repair page lists pseudo and missing vectors as stale", () => {
   assert.equal(page.chunks.find((chunk) => chunk.chunkId === stalePseudo!.chunkId)?.profileId, pseudo);
   assert.equal(page.chunks.find((chunk) => chunk.chunkId === missing!.chunkId)?.profileId, undefined);
   assert.equal(page.hasMore, false);
-  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 1, stale: 2, total: 3 });
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target, targetDimensions: 2 }), {
+    current: 1,
+    stale: 2,
+    total: 3,
+  });
 
-  const first = repo.listEmbeddingRepairPage({ targetProfileId: target, limit: 1 });
+  const first = repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2, limit: 1 });
   assert.equal(first.chunks.length, 1);
   assert.equal(first.hasMore, true);
-  const second = repo.listEmbeddingRepairPage({ targetProfileId: target, after: first.after, limit: 1 });
+  const second = repo.listEmbeddingRepairPage({
+    targetProfileId: target,
+    targetDimensions: 2,
+    after: first.after,
+    limit: 1,
+  });
   assert.equal(second.chunks.length, 1);
   assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
 
@@ -143,8 +167,56 @@ it("repair page lists pseudo and missing vectors as stale", () => {
   knowledge.updateChunkEmbedding(stalePseudo!.chunkId, [1, 0], { provider: "remote", profileId: target });
   knowledge.updateChunkEmbedding(missing!.chunkId, [0, 1], { provider: "remote", profileId: target });
   assert.ok(repo.readGeneration() > generation);
-  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 3, stale: 0, total: 3 });
-  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target, targetDimensions: 2 }), {
+    current: 3,
+    stale: 0,
+    total: 3,
+  });
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks, []);
+
+  const setVector = db.prepare("UPDATE knowledge_chunks SET embedding_json = @vector WHERE chunk_id = @chunkId");
+  setVector.run({ vector: "malformed", chunkId: stalePseudo!.chunkId });
+  setVector.run({ vector: "[]", chunkId: missing!.chunkId });
+  const repairs = repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks;
+  assert.deepEqual(
+    repairs.map((chunk) => chunk.chunkId),
+    [stalePseudo!.chunkId, missing!.chunkId].sort(),
+  );
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target, targetDimensions: 2 }), {
+    current: 1,
+    stale: 2,
+    total: 3,
+  });
+
+  const snapshot = repairs[0]!;
+  const metadata = { provider: "remote", profileId: target };
+  assert.equal(repo.updateEmbeddingRepairChunk({ ...snapshot, content: "stale content" }, [1, 0], metadata), false);
+  assert.equal(
+    repo.updateEmbeddingRepairChunk({ ...snapshot, workspaceId: "another-workspace" }, [1, 0], metadata),
+    false,
+  );
+  assert.equal(repo.updateEmbeddingRepairChunk(snapshot, [1, 0], metadata), true);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target, targetDimensions: 2 }), {
+    current: 2,
+    stale: 1,
+    total: 3,
+  });
+
+  knowledge.createDocumentWithChunks(
+    { namespace: "notes", title: "Many", sourceType: "memory", sourceRef: "many", workspaceId: "default" },
+    Array.from({ length: 201 }, (_, index) => ({ content: `note ${index}` })),
+  );
+  const firstCount = repo.countEmbeddingProfiles({ targetProfileId: target, targetDimensions: 2 });
+  assert.equal(firstCount.total, 200);
+  assert.ok(firstCount.after);
+  const nextCount = repo.countEmbeddingProfiles({
+    targetProfileId: target,
+    targetDimensions: 2,
+    after: firstCount.after,
+  });
+  assert.equal(nextCount.total, 4);
+  assert.equal(nextCount.current + firstCount.current, 2);
+  assert.equal(nextCount.after, undefined);
 });
 
 it("gives a saved learning one vector chunk that recall pages as the learning, never as knowledge", () => {
@@ -179,7 +251,7 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
   const target = "llamacpp:nomic-embed-text-v1.5-q8_0:2:goatcitadel-embedding-v1";
 
   // The re-index fills the vector: the chunk starts missing, under the learning's workspace.
-  const stale = repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks;
+  const stale = repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks;
   assert.deepEqual(
     stale.map((chunk) => [chunk.workspaceId, chunk.content]),
     [["default", "Our puppy is named Biscuit."]],
@@ -202,15 +274,30 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
   assert.deepEqual(repo.listVectorPage(scope).entries, []);
   // A forgotten learning is never re-embedded, so its text is not sent to a newly chosen embedding service.
   const other = "remote:fixture:2:goatcitadel-embedding-v1";
-  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other }).chunks, []);
-  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: other }), { current: 0, stale: 0, total: 0 });
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), false);
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: other, targetDimensions: 2 }), {
+    current: 0,
+    stale: 0,
+    total: 0,
+  });
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
   db.prepare("UPDATE memory_learnings SET status = 'trusted' WHERE learning_id = 'l1'").run();
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: stale[0]!.chunkId }), true);
-  assert.equal(repo.isEmbeddingRepairChunkEligible({ chunkId: "no-such-chunk" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), true);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, workspaceId: "other-workspace" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, content: "outdated text" }), false);
+  assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, chunkId: "no-such-chunk" }), false);
+  db.prepare("UPDATE memory_learnings SET authority = 'agent_proposed' WHERE learning_id = 'l1'").run();
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(stale[0]!, [1, 0], { profileId: other }), false);
+  db.prepare("UPDATE memory_learnings SET authority = 'operator' WHERE learning_id = 'l1'").run();
+  db.prepare("UPDATE memory_learnings SET insight = ? WHERE learning_id = 'l1'").run("Different insight.");
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: other, targetDimensions: 2 }).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(stale[0]!, [1, 0], { profileId: other }), false);
 });
 
-it("never re-embeds a forgotten memory item", () => {
+it("excludes forgotten and expired memory items from embedding repair", () => {
   const db = files.open({ dbPath: files.path("recall-forgotten-item-repair") });
   const knowledge = new KnowledgeRepository(db);
   const insert =
@@ -219,18 +306,54 @@ it("never re-embeds a forgotten memory item", () => {
   insert.run("kept", "Kept", "Still remembered.", "active", now, now);
   insert.run("gone", "Gone", "Forgotten text.", "forgotten", now, now);
   for (const id of ["kept", "gone"]) {
-    knowledge.createDocumentWithChunks(
-      { namespace: "notes", title: id, sourceType: "memory", sourceRef: `memory-item:${id}`, workspaceId: "default" },
-      [{ content: id === "kept" ? "Still remembered." : "Forgotten text." }],
+    const content = id === "kept" ? "Still remembered." : "Forgotten text.";
+    const artifact = knowledge.createDocumentWithChunks(
+      {
+        namespace: "notes",
+        title: id,
+        sourceType: "memory",
+        sourceRef: `memory-item:${id}`,
+        workspaceId: "default",
+        metadata: { memoryItemContentSha256: createHash("sha256").update(content).digest("hex") },
+      },
+      [{ content }],
     );
+    db.prepare(
+      `INSERT INTO memory_item_origins(item_id,workspace_id,source_session_id,source_created_at,
+      source_lifecycle_id,source_incarnation,trust_level,upsert_key,artifact_doc_id)
+      VALUES (?, 'default', 'dm', ?, '', 'test', 'trusted_operator', ?, ?)`,
+    ).run(id, now, id, artifact.document.docId);
   }
   const repo = new MemoryRecallRepository(db);
   const target = "remote:fixture:2:goatcitadel-embedding-v1";
   assert.deepEqual(
-    repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks.map((chunk) => chunk.content),
+    repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks.map((chunk) => chunk.content),
     ["Still remembered."],
   );
-  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: target }), { current: 0, stale: 1, total: 1 });
+  const request = { targetProfileId: target, targetDimensions: 2 };
+  assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 1, total: 1 });
+  const [beforeExpiry] = repo.listEmbeddingRepairPage(request).chunks;
+  assert.ok(beforeExpiry);
+  const tampered = { ...beforeExpiry, content: "different artifact text" };
+  db.prepare("UPDATE knowledge_chunks SET content = ? WHERE chunk_id = ?").run(tampered.content, tampered.chunkId);
+  assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(tampered), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(tampered, [1, 0], { profileId: target }), false);
+  db.prepare("UPDATE knowledge_chunks SET content = ? WHERE chunk_id = ?").run(
+    beforeExpiry.content,
+    beforeExpiry.chunkId,
+  );
+  db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run("Edited canonical text.");
+  assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
+  assert.equal(repo.isEmbeddingRepairChunkEligible(beforeExpiry), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), false);
+  db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run(beforeExpiry.content);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), true);
+  db.prepare("UPDATE memory_items SET expires_at = ? WHERE item_id = 'kept'").run("2000-01-01T00:00:00.000Z");
+  assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
+  assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 0, total: 0 });
+  assert.equal(repo.isEmbeddingRepairChunkEligible(beforeExpiry), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), false);
 });
 
 it("backfills a vector chunk for trusted learnings saved before learnings were searched by meaning", () => {
@@ -243,11 +366,11 @@ it("backfills a vector chunk for trusted learnings saved before learnings were s
   insert.run("old-proposed", "k2", "An unreviewed guess.", "proposed", now, now);
   const repo = new MemoryRecallRepository(db);
   const target = "llamacpp:nomic-embed-text-v1.5-q8_0:2:goatcitadel-embedding-v1";
-  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks, []);
+  assert.deepEqual(repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks, []);
 
   assert.equal(repo.backfillLearningVectorArtifacts({ limit: 50 }), 1);
   assert.deepEqual(
-    repo.listEmbeddingRepairPage({ targetProfileId: target }).chunks.map((chunk) => chunk.content),
+    repo.listEmbeddingRepairPage({ targetProfileId: target, targetDimensions: 2 }).chunks.map((chunk) => chunk.content),
     ["Our puppy is named Biscuit."],
   );
   assert.equal(repo.backfillLearningVectorArtifacts({ limit: 50 }), 0);
@@ -295,6 +418,16 @@ it("preserves carried source trust, scopes vector pages, and invalidates generat
   assert.equal(result.hits[0]?.trustLevel, "untrusted_external");
   assert.equal(result.hits[0]?.documentSourceRef, "explicit-note");
   assert.equal(repo.listVectorPage(input).entries.length, 1);
+  const wideVector = Array.from({ length: 16_384 }, () => 0.1234567890123456);
+  assert.ok(JSON.stringify(wideVector).length > 200_000);
+  const wideProfile = "remote:fixture:16384:goatcitadel-embedding-v1";
+  knowledge.updateChunkEmbedding(owned.chunks[0]!.chunkId, wideVector, { profileId: wideProfile });
+  assert.deepEqual(repo.listVectorPage(input).entries[0]?.vector, wideVector);
+  assert.deepEqual(repo.countEmbeddingProfiles({ targetProfileId: wideProfile, targetDimensions: wideVector.length }), {
+    current: 1,
+    stale: 0,
+    total: 1,
+  });
   const generation = repo.readGeneration();
   db.prepare("UPDATE knowledge_documents SET workspace_id = 'foreign' WHERE doc_id = ?").run(owned.document.docId);
   assert.ok(repo.readGeneration() > generation);

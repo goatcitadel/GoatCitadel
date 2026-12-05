@@ -14,18 +14,20 @@ import { ChatFollowThroughControl } from "./ChatFollowThroughControl";
 export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDockProps }) {
   const fallbackSwitchOn = useFeatureSwitchOn("chatProviderFallbackV1Enabled");
   const subagentsSwitchOn = useFeatureSwitchOn("chatDelegationControlsV1Enabled");
-  const [confirmAutomatic, setConfirmAutomatic] = useState(false);
+  const [confirmationSessionId, setConfirmationSessionId] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const automaticAvailable = Boolean(dock.automaticFanout?.enabled);
+  const confirmAutomatic =
+    automaticAvailable && confirmationSessionId !== undefined && confirmationSessionId === dock.selectedSessionId;
   const busy = pending || dock.sending || Boolean(dock.sessionControlPending);
   const effectivePolicy =
     dock.prefs?.subagentPolicy === "auto_when_useful" && !automaticAvailable
       ? "ask_when_useful"
       : (dock.prefs?.subagentPolicy ?? "ask_when_useful");
   useEffect(() => {
-    if (!automaticAvailable) setConfirmAutomatic(false);
-  }, [automaticAvailable]);
+    if (!confirmAutomatic) setConfirmationSessionId(undefined);
+  }, [confirmAutomatic]);
   const perform = async (action: () => Promise<void>) => {
     if (busy) return;
     setPending(true);
@@ -41,7 +43,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
   const changePolicy = (policy: ChatSubagentPolicy) => {
     if (busy) return;
     if (policy === "auto_when_useful") {
-      if (automaticAvailable) setConfirmAutomatic(true);
+      if (automaticAvailable && dock.selectedSessionId) setConfirmationSessionId(dock.selectedSessionId);
       return;
     }
     void perform(() => dock.onPrefPatch({ subagentPolicy: policy }));
@@ -82,7 +84,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
         <label className="mc-next-context-field">
           <span>Subagents</span>
           <select
-            aria-label="Subagent policy"
+            aria-label="Subagents"
             value={effectivePolicy}
             disabled={busy || (!dock.supervisedDelegationAvailable && !automaticAvailable)}
             onChange={(event) => changePolicy(event.target.value as ChatSubagentPolicy)}
@@ -94,7 +96,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
             </option>
           </select>
         </label>
-        <p role="status">
+        <p>
           {dock.supervisedDelegationAvailable ? (
             "Review each proposed plan before starting its subagents. Automatic delegation requires an active grant for this project."
           ) : subagentsSwitchOn === true ? (
@@ -187,11 +189,11 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
         confirmLabel="Allow auto-delegation"
         cancelLabel="Keep asking"
         danger
-        confirmDisabled={busy || !automaticAvailable}
-        onCancel={() => setConfirmAutomatic(false)}
+        confirmDisabled={busy || !confirmAutomatic}
+        onCancel={() => setConfirmationSessionId(undefined)}
         onConfirm={() => {
-          if (busy || !automaticAvailable) return;
-          setConfirmAutomatic(false);
+          if (busy || !confirmAutomatic) return;
+          setConfirmationSessionId(undefined);
           void perform(() => dock.onPrefPatch({ subagentPolicy: "auto_when_useful" }));
         }}
       />

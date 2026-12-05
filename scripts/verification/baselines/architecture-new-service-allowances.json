@@ -3295,6 +3295,30 @@
       "maxDependencyMemberAccesses": 5
     },
     {
+      "path": "apps/gateway/src/services/desktop-errands/desktop-errand-service.ts",
+      "planStep": "C0",
+      "reason": "F8 Task 8.3 owns desktop admission, scoped consent and the single active lease outside GatewayService.",
+      "evidence": "The focused admission tests cover availability, the owner boundary, and exact turn-scoped consent.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/desktop-errands/desktop-errand-composition.ts",
+      "planStep": "C0",
+      "reason": "F8 Task 8.3 composes the existing errand loop with native inspection, model attribution, and the shared approval gate.",
+      "evidence": "Focused Gateway suites cover the loop, canonical approvals and phone evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/desktop-errands/desktop-surface-client.ts",
+      "planStep": "C0",
+      "reason": "F8 Task 8.3 keeps named-pipe framing, frame validation and one-shot dispatch at the desktop edge.",
+      "evidence": "The focused surface test covers cached approval evidence, one-shot dispatch and ambiguous outcomes.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 8
+    },
+    {
       "path": "apps/gateway/src/services/chat-turn-tool-view.ts",
       "planStep": "C0",
       "reason": "Parity F2 tool search and describe need each Chat turn's view of the registered tools: schemas, a fresh deny-wins policy probe and the frozen capability profile. This owner holds those reads so the discovery service and the capability knowledge wiring stay within their baseline limits.",

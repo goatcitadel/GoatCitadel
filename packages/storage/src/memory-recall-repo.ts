@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import type {
-  MemoryCorpusSearchRequest,
-  MemoryCorpusSearchResult,
-  MemoryRecallSourceType,
-  RecallCoverage,
-  RecallHit,
+import {
+  MAX_MEMORY_EMBEDDINGS_DIMENSIONS,
+  splitMemoryNoteText,
+  type MemoryCorpusSearchRequest,
+  type MemoryCorpusSearchResult,
+  type MemoryRecallSourceType,
+  type RecallCoverage,
+  type RecallHit,
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { buildMemoryWorkspaceScopeSql } from "./memory-maintenance-repo.js";
@@ -25,6 +27,7 @@ const definitions = {
 } as const;
 const sourceTypes = Object.keys(definitions) as MemoryRecallSourceType[];
 type SourceRow = Record<string, unknown>;
+const TRUSTED_LEARNING_AUTHORITIES = "('operator', 'trusted_lifecycle')";
 
 /** Query syntax is generated from bounded Unicode words, never model-supplied FTS operators. */
 export function memoryRecallQueryTokens(query: string): string[] {
@@ -118,7 +121,12 @@ export class MemoryRecallRepository {
     );
     return {
       hits: hits
-        .sort((a, b) => b.lexicalScore - a.lexicalScore || a.sourceRef.localeCompare(b.sourceRef))
+        .sort(
+          (a, b) =>
+            (tokens.length ? b.lexicalScore - a.lexicalScore : b.updatedAt.localeCompare(a.updatedAt)) ||
+            a.sourceRef.localeCompare(b.sourceRef) ||
+            a.sourceType.localeCompare(b.sourceType),
+        )
         .slice(0, limit),
       coverage: {
         generation,
@@ -140,24 +148,33 @@ export class MemoryRecallRepository {
     sources: Array<{ sourceType: MemoryRecallSourceType; sourceRef: string }>;
   }): RecallHit[] {
     if (!this.privateScope(input)) return [];
-    const result: RecallHit[] = [];
-    for (const source of input.sources.slice(0, 300)) {
-      const definition = definitions[source.sourceType];
-      if (!definition) continue;
-      const sql = `SELECT s.*, ${this.documentColumns(source.sourceType)} 0 AS recall_score
-        FROM ${definition.table} s ${this.canonicalJoin(source.sourceType)}
-        WHERE s.${definition.id} = @sourceRef AND ${this.eligibility(source.sourceType)}`;
-      const row = this.db.prepare(sql).get<SourceRow>(
-        bindReferenced(sql, {
-          workspaceId: input.workspaceId,
-          sessionId: input.sessionId,
-          sourceRef: source.sourceRef,
-          now: new Date().toISOString(),
-        }),
-      );
-      if (row) result.push(this.hit(source.sourceType, row, input.workspaceId, []));
+    const requested = input.sources.slice(0, 300);
+    const matches = new Map<MemoryRecallSourceType, Map<string, SourceRow>>();
+    const now = new Date().toISOString();
+    for (const kind of sourceTypes) {
+      const refs = [
+        ...new Set(requested.filter((source) => source.sourceType === kind).map((source) => source.sourceRef)),
+      ];
+      if (!refs.length) continue;
+      const parameters = Object.fromEntries(refs.map((ref, index) => [`sourceRef${index}`, ref]));
+      const placeHolders = Object.keys(parameters)
+        .map((name) => `@${name}`)
+        .join(", ");
+      const definition = definitions[kind];
+      const sql = `SELECT s.*, ${this.documentColumns(kind)} 0 AS recall_score
+        FROM ${definition.table} s ${this.canonicalJoin(kind)}
+        WHERE s.${definition.id} IN (${placeHolders}) AND ${this.eligibility(kind)}`;
+      const rows = this.db
+        .prepare(sql)
+        .all<SourceRow>(
+          bindReferenced(sql, { workspaceId: input.workspaceId, sessionId: input.sessionId, now, ...parameters }),
+        );
+      matches.set(kind, new Map(rows.map((row) => [String(row[definition.id]), row])));
     }
-    return result;
+    return requested.flatMap(({ sourceType, sourceRef }) => {
+      const row = matches.get(sourceType)?.get(sourceRef);
+      return row ? [this.hit(sourceType, row, input.workspaceId, [])] : [];
+    });
   }
 
   /** Default recall reads complete bytes and their hash together, independently of the optional index. */
@@ -175,7 +192,7 @@ export class MemoryRecallRepository {
         bindReferenced(sql, {
           ...input,
           now: new Date().toISOString(),
-          limit: Math.max(1, Math.min(300, input.limit ?? 300)),
+          limit: Math.max(1, Math.min(300, Math.floor(input.limit ?? 300))),
         }),
       )
       .map((row) => ({
@@ -249,15 +266,20 @@ export class MemoryRecallRepository {
     const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 200)));
     const rows = this.db
       .prepare(
-        `SELECT s.chunk_id,s.embedding_json,s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,NULL AS note_content,NULL AS note_metadata FROM knowledge_chunks s
+        `SELECT s.chunk_id,${boundedEmbeddingJson("s")},s.embedding_metadata_json,'knowledge_chunk' AS source_kind,s.chunk_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        NULL AS canonical_content,NULL AS artifact_metadata,s.content AS chunk_content,s.seq AS chunk_sequence FROM knowledge_chunks s
       JOIN knowledge_documents kd ON kd.doc_id = s.doc_id WHERE ${this.eligibility("knowledge_chunk")}
       AND s.chunk_id > @after AND s.embedding_json IS NOT NULL
+      AND kd.doc_id NOT IN (SELECT artifact_doc_id FROM memory_item_origins WHERE artifact_doc_id IS NOT NULL)
       UNION ALL
-      SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,s.content AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_item' AS source_kind,s.item_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        s.content AS canonical_content,kd.metadata_json AS artifact_metadata,c.content AS chunk_content,c.seq AS chunk_sequence
       FROM memory_items s JOIN memory_item_origins o ON o.item_id=s.item_id JOIN knowledge_documents kd ON kd.doc_id=o.artifact_doc_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
-      WHERE ${this.eligibility("memory_item")} AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
+      WHERE ${this.eligibility("memory_item")} AND kd.workspace_id = @workspaceId AND kd.source_type = 'memory'
+        AND kd.source_ref = 'memory-item:' || s.item_id AND LENGTH(s.content)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
       UNION ALL
-      SELECT c.chunk_id,c.embedding_json,c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,s.insight AS note_content,kd.metadata_json AS note_metadata
+      SELECT c.chunk_id,${boundedEmbeddingJson("c")},c.embedding_metadata_json,'memory_learning' AS source_kind,s.learning_id AS source_ref,kd.source_ref AS artifact_source_ref,
+        s.insight AS canonical_content,kd.metadata_json AS artifact_metadata,c.content AS chunk_content,c.seq AS chunk_sequence
       FROM memory_learnings s JOIN knowledge_documents kd ON kd.source_type='memory' AND kd.workspace_id=s.workspace_id
         AND kd.source_ref='${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || s.learning_id JOIN knowledge_chunks c ON c.doc_id=kd.doc_id
       WHERE ${this.eligibility("memory_learning")} AND LENGTH(s.insight)<=65536 AND c.chunk_id>@after AND c.embedding_json IS NOT NULL
@@ -267,9 +289,12 @@ export class MemoryRecallRepository {
         chunk_id: string;
         source_kind: "knowledge_chunk" | "memory_item" | "memory_learning";
         source_ref: string;
-        note_content: string | null;
-        note_metadata: string | null;
-        embedding_json: string;
+        artifact_source_ref: string;
+        canonical_content: string | null;
+        artifact_metadata: string | null;
+        chunk_content: string;
+        chunk_sequence: number | string;
+        embedding_json: string | null;
         embedding_metadata_json: string | null;
       }>({
         workspaceId: input.workspaceId,
@@ -280,23 +305,17 @@ export class MemoryRecallRepository {
       });
     const page = rows.slice(0, limit);
     // A memory item's or learning's vector counts only while its text still matches the text that was embedded.
-    const current = page.filter((row) => {
-      if (row.source_kind === "knowledge_chunk") return true;
-      if (!row.note_metadata || row.note_metadata.length > 200_000) return false;
-      const metadata = safeJsonParse<Record<string, unknown>>(row.note_metadata, {});
-      const digest = createHash("sha256")
-        .update(row.note_content ?? "")
-        .digest("hex");
-      return row.source_kind === "memory_item"
-        ? metadata.memoryItemContentSha256 === digest
-        : metadata.memoryLearningInsightSha256 === digest;
-    });
+    const current = page.filter(
+      (row) =>
+        row.source_kind === "knowledge_chunk" ||
+        matchesCanonicalArtifact({ ...row, source_ref: row.artifact_source_ref }),
+    );
     return {
       entries: current.map((row) => ({
         sourceType: row.source_kind,
         sourceRef: row.source_ref,
         vectorRef: row.chunk_id,
-        vector: row.embedding_json.length <= 200_000 ? safeJsonParse<number[]>(row.embedding_json, []) : [],
+        vector: readStoredVector(row.embedding_json),
         metadata:
           row.embedding_metadata_json && row.embedding_metadata_json.length <= 8000
             ? safeJsonParse<Record<string, unknown>>(row.embedding_metadata_json, {})
@@ -315,7 +334,7 @@ export class MemoryRecallRepository {
    * compared here in TypeScript, as `listVectorPage` does; at most 1,000 rows
    * are scanned per call, so a page may be empty while `hasMore` is true.
    */
-  public listEmbeddingRepairPage(input: { targetProfileId: string; after?: string; limit?: number }): {
+  public listEmbeddingRepairPage(input: EmbeddingRepairTarget & { after?: string; limit?: number }): {
     chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }>;
     hasMore: boolean;
     after?: string;
@@ -324,27 +343,30 @@ export class MemoryRecallRepository {
     const chunks: Array<{ chunkId: string; workspaceId: string; content: string; profileId?: string }> = [];
     let cursor = input.after ?? "";
     let hasMore = false;
+    const now = new Date().toISOString();
     for (let scan = 0; scan < EMBEDDING_REPAIR_MAX_SCANS && chunks.length < limit; scan++) {
       const rows = this.db
         .prepare(
-          `SELECT c.chunk_id, c.content, kd.workspace_id, ${EMBEDDING_REPAIR_COLUMNS}
+          `SELECT c.chunk_id, kd.workspace_id, ${EMBEDDING_REPAIR_BINDING_COLUMNS}, ${EMBEDDING_REPAIR_COLUMNS}
           FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
           WHERE ${EMBEDDING_REPAIR_SCOPE} AND c.chunk_id > @after ORDER BY c.chunk_id LIMIT @limit`,
         )
-        .all<EmbeddingRepairRow & { chunk_id: string; content: string; workspace_id: string }>({
+        .all<EmbeddingRepairRow & { chunk_id: string; workspace_id: string }>({
           after: cursor,
           limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+          now,
         });
       const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
       hasMore = rows.length > EMBEDDING_REPAIR_SCAN_ROWS;
       for (const [index, row] of page.entries()) {
         cursor = row.chunk_id;
-        const profileId = storedEmbeddingProfileId(row);
+        if (!matchesCanonicalArtifact(row)) continue;
+        const profileId = storedEmbeddingProfileId(row, input);
         if (profileId !== input.targetProfileId) {
           chunks.push({
             chunkId: row.chunk_id,
             workspaceId: row.workspace_id,
-            content: String(row.content),
+            content: row.chunk_content,
             ...(profileId ? { profileId } : {}),
           });
         }
@@ -359,29 +381,92 @@ export class MemoryRecallRepository {
   }
 
   /**
-   * Whether a repair chunk is still in the re-index scope: its memory item still active, its learning still trusted.
-   * Checked just before each chunk is embedded, so a record forgotten after its page was read is never sent.
+   * Match the eligible row to the snapshot the re-index intends to dispatch.
+   * Compare both ownership and text so a stale page cannot supply either.
    */
-  public isEmbeddingRepairChunkEligible(input: { chunkId: string }): boolean {
-    const row = this.db
-      .prepare(
-        `SELECT 1 AS eligible FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
-        WHERE c.chunk_id = @chunkId AND ${EMBEDDING_REPAIR_SCOPE}`,
-      )
-      .get<{ eligible: number }>({ chunkId: input.chunkId });
-    return row !== undefined;
+  public isEmbeddingRepairChunkEligible(input: { chunkId: string; workspaceId: string; content: string }): boolean {
+    return this.readEmbeddingRepairBinding(input) !== undefined;
   }
 
-  /** How many re-index candidates already carry the target profile; the same scope and rules as the repair page. */
-  public countEmbeddingProfiles(input: { targetProfileId: string }): { current: number; stale: number; total: number } {
+  private readEmbeddingRepairBinding(input: { chunkId: string; workspaceId: string; content: string }) {
+    const row = this.db
+      .prepare(
+        `SELECT ${EMBEDDING_REPAIR_BINDING_COLUMNS}
+        FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+        WHERE c.chunk_id = @chunkId AND kd.workspace_id = @workspaceId AND c.content = @content
+          AND ${EMBEDDING_REPAIR_SCOPE}`,
+      )
+      .get<EmbeddingRepairBinding>({
+        chunkId: input.chunkId,
+        workspaceId: input.workspaceId,
+        content: input.content,
+        now: new Date().toISOString(),
+      });
+    return row && matchesCanonicalArtifact(row) ? row : undefined;
+  }
+
+  /** Commit the vector only if the original eligible content and workspace still match. */
+  public updateEmbeddingRepairChunk(
+    input: { chunkId: string; workspaceId: string; content: string },
+    embedding: number[],
+    embeddingMetadata: Record<string, unknown>,
+  ): boolean {
+    const binding = this.readEmbeddingRepairBinding(input);
+    if (!binding) return false;
+    const canonicalCondition =
+      binding.canonical_content === null
+        ? ""
+        : `AND kd.metadata_json = @artifactMetadata AND (${EMBEDDING_REPAIR_CANONICAL_TEXT}) = @canonicalContent`;
+    const sql = `UPDATE knowledge_chunks AS c SET embedding_json = @embeddingJson, embedding_metadata_json = @metadataJson
+        WHERE c.chunk_id = @chunkId AND c.content = @content AND c.seq = @chunkSequence AND EXISTS (
+          SELECT 1 FROM knowledge_documents kd WHERE kd.doc_id = c.doc_id AND kd.workspace_id = @workspaceId
+            AND kd.source_ref = @sourceRef AND ${EMBEDDING_REPAIR_SCOPE} ${canonicalCondition}
+        )`;
+    const result = this.db.prepare(sql).run(
+      bindReferenced(sql, {
+        chunkId: input.chunkId,
+        workspaceId: input.workspaceId,
+        content: input.content,
+        embeddingJson: JSON.stringify(embedding),
+        metadataJson: JSON.stringify(embeddingMetadata),
+        now: new Date().toISOString(),
+        sourceRef: binding.source_ref,
+        chunkSequence: binding.chunk_sequence,
+        artifactMetadata: binding.artifact_metadata,
+        canonicalContent: binding.canonical_content,
+      }),
+    );
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /** One bounded page of profile counts, with the same scope and vector validation as the repair page. */
+  public countEmbeddingProfiles(input: EmbeddingRepairTarget & { after?: string }): {
+    current: number;
+    stale: number;
+    total: number;
+    after?: string;
+  } {
     const rows = this.db
       .prepare(
-        `SELECT ${EMBEDDING_REPAIR_COLUMNS} FROM knowledge_chunks c JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
-        WHERE ${EMBEDDING_REPAIR_SCOPE}`,
+        `SELECT c.chunk_id, ${EMBEDDING_REPAIR_BINDING_COLUMNS}, ${EMBEDDING_REPAIR_COLUMNS} FROM knowledge_chunks c
+        JOIN knowledge_documents kd ON kd.doc_id = c.doc_id
+        WHERE ${EMBEDDING_REPAIR_SCOPE} AND c.chunk_id > @after ORDER BY c.chunk_id LIMIT @limit`,
       )
-      .all<EmbeddingRepairRow>();
-    const current = rows.filter((row) => storedEmbeddingProfileId(row) === input.targetProfileId).length;
-    return { current, stale: rows.length - current, total: rows.length };
+      .all<EmbeddingRepairRow & { chunk_id: string }>({
+        after: input.after ?? "",
+        limit: EMBEDDING_REPAIR_SCAN_ROWS + 1,
+        now: new Date().toISOString(),
+      });
+    const page = rows.slice(0, EMBEDDING_REPAIR_SCAN_ROWS);
+    const eligible = page.filter(matchesCanonicalArtifact);
+    const current = eligible.filter((row) => storedEmbeddingProfileId(row, input) === input.targetProfileId).length;
+    const after = rows.length > page.length ? page.at(-1)?.chunk_id : undefined;
+    return {
+      current,
+      stale: eligible.length - current,
+      total: eligible.length,
+      ...(after === undefined ? {} : { after }),
+    };
   }
 
   private privateScope(input: { workspaceId: string; sessionId: string }): boolean {
@@ -420,7 +505,7 @@ export class MemoryRecallRepository {
         SELECT 1 FROM chat_session_meta om WHERE om.session_id=@sessionId AND om.created_at=o.source_created_at AND COALESCE(om.lifecycle_intent_id,'')=o.source_lifecycle_id)))))`;
     if (kind === "knowledge_chunk")
       return `kd.workspace_id = @workspaceId AND kd.source_type = 'memory' AND kd.source_ref NOT LIKE 'memory-item:%' AND kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' AND (kd.session_id IS NULL OR kd.session_id = @sessionId)`;
-    return `s.workspace_id = @workspaceId AND s.status = 'trusted' AND s.authority IN ('operator', 'trusted_lifecycle') AND
+    return `s.workspace_id = @workspaceId AND s.status = 'trusted' AND s.authority IN ${TRUSTED_LEARNING_AUTHORITIES} AND
       (s.claim_scope_kind IS NULL OR (s.claim_scope_kind = 'workspace' AND s.claim_scope_id = @workspaceId)
        OR (s.claim_scope_kind = 'session' AND s.claim_scope_id = @sessionId)
        OR (s.claim_scope_kind = 'project' AND EXISTS (SELECT 1 FROM chat_session_projects a JOIN chat_projects p ON p.project_id = a.project_id
@@ -491,30 +576,94 @@ export class MemoryRecallRepository {
  * learning artifacts). An artifact whose memory item is no longer active, or whose learning is no longer trusted, is
  * left out, so a forgotten record is never sent to an embedding service.
  */
-const EMBEDDING_REPAIR_SCOPE = `kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL
-  AND (kd.source_ref NOT LIKE 'memory-item:%' OR EXISTS (SELECT 1 FROM memory_items ri
-    WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ri.status = 'active'))
-  AND (kd.source_ref NOT LIKE '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}%' OR EXISTS (SELECT 1 FROM memory_learnings rl
-    WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id AND rl.status = 'trusted'))`;
-const EMBEDDING_REPAIR_COLUMNS =
-  "CASE WHEN c.embedding_json IS NULL THEN 1 ELSE 0 END AS embedding_missing, c.embedding_metadata_json";
+const EMBEDDING_REPAIR_SCOPE = "kd.source_type = 'memory' AND kd.workspace_id IS NOT NULL";
+const EMBEDDING_REPAIR_CANONICAL_TEXT = `CASE
+  WHEN substr(kd.source_ref, 1, length('memory-item:')) = 'memory-item:' THEN (
+    SELECT ri.content FROM memory_items ri JOIN memory_item_origins ro ON ro.item_id = ri.item_id
+    WHERE kd.source_ref = 'memory-item:' || ri.item_id AND ro.artifact_doc_id = kd.doc_id
+      AND ri.workspace_id = kd.workspace_id AND ro.workspace_id = kd.workspace_id
+      AND ri.status = 'active' AND (ri.expires_at IS NULL OR ri.expires_at > @now) AND length(ri.content) <= 65536
+  )
+  WHEN substr(kd.source_ref, 1, length('${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}')) = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' THEN (
+    SELECT rl.insight FROM memory_learnings rl
+    WHERE kd.source_ref = '${MEMORY_LEARNING_ARTIFACT_REF_PREFIX}' || rl.learning_id
+      AND rl.workspace_id = kd.workspace_id AND rl.status = 'trusted'
+      AND rl.authority IN ${TRUSTED_LEARNING_AUTHORITIES} AND length(rl.insight) <= 65536
+  )
+  END`;
+const EMBEDDING_REPAIR_BINDING_COLUMNS = `kd.source_ref, c.content AS chunk_content, c.seq AS chunk_sequence,
+  CASE WHEN length(kd.metadata_json) <= 200000 THEN kd.metadata_json END AS artifact_metadata,
+  ${EMBEDDING_REPAIR_CANONICAL_TEXT} AS canonical_content`;
+// Reserve up to 32 JSON characters per finite number, including its separator.
+const MAX_STORED_VECTOR_JSON_LENGTH = MAX_MEMORY_EMBEDDINGS_DIMENSIONS * 32;
+function boundedEmbeddingJson(alias: "c" | "s"): string {
+  return `CASE WHEN length(${alias}.embedding_json) <= ${MAX_STORED_VECTOR_JSON_LENGTH} THEN ${alias}.embedding_json END AS embedding_json`;
+}
+
+const EMBEDDING_REPAIR_COLUMNS = `${boundedEmbeddingJson("c")},
+  CASE WHEN length(c.embedding_metadata_json) <= 8000 THEN c.embedding_metadata_json END AS embedding_metadata_json`;
 const EMBEDDING_REPAIR_SCAN_ROWS = 200;
 const EMBEDDING_REPAIR_MAX_SCANS = 5;
 
-interface EmbeddingRepairRow {
-  embedding_missing: number | string | boolean;
+interface EmbeddingRepairTarget {
+  targetProfileId: string;
+  targetDimensions: number;
+}
+
+interface EmbeddingRepairBinding {
+  source_ref: string;
+  chunk_content: string;
+  chunk_sequence: number | string;
+  artifact_metadata: string | null;
+  canonical_content: string | null;
+}
+
+function matchesCanonicalArtifact(row: EmbeddingRepairBinding): boolean {
+  const key = row.source_ref.startsWith("memory-item:")
+    ? "memoryItemContentSha256"
+    : row.source_ref.startsWith(MEMORY_LEARNING_ARTIFACT_REF_PREFIX)
+      ? "memoryLearningInsightSha256"
+      : undefined;
+  if (!key) return true;
+  if (row.canonical_content === null || !matchesArtifactDigest(row.canonical_content, row.artifact_metadata, key))
+    return false;
+  const index = Number(row.chunk_sequence);
+  return key === "memoryItemContentSha256"
+    ? splitMemoryNoteText(row.canonical_content)[index] === row.chunk_content
+    : index === 0 && row.canonical_content === row.chunk_content;
+}
+
+function matchesArtifactDigest(content: string | null, raw: string | null, key: string): boolean {
+  if (content === null || !raw || raw.length > 200_000) return false;
+  const metadata = safeJsonParse<Record<string, unknown> | null>(raw, null);
+  return metadata?.[key] === createHash("sha256").update(content).digest("hex");
+}
+
+interface EmbeddingRepairRow extends EmbeddingRepairBinding {
+  embedding_json: string | null;
   embedding_metadata_json: string | null;
 }
 
 /** The stored vector's profile id, or `undefined` when the vector or its metadata is missing or unreadable. */
-function storedEmbeddingProfileId(row: EmbeddingRepairRow): string | undefined {
-  if (Number(row.embedding_missing) === 1 || row.embedding_missing === true) return undefined;
+function storedEmbeddingProfileId(row: EmbeddingRepairRow, target: EmbeddingRepairTarget): string | undefined {
   const raw = row.embedding_metadata_json;
   if (!raw || raw.length > 8000) return undefined;
   const metadata = safeJsonParse<unknown>(raw, undefined);
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
   const profileId = (metadata as { profileId?: unknown }).profileId;
-  return typeof profileId === "string" && profileId ? profileId : undefined;
+  if (typeof profileId !== "string" || !profileId) return undefined;
+  const vector = readStoredVector(row.embedding_json);
+  if (!vector.length || (profileId === target.targetProfileId && vector.length !== target.targetDimensions))
+    return undefined;
+  return profileId;
+}
+
+function readStoredVector(raw: string | null): number[] {
+  if (!raw || raw.length > MAX_STORED_VECTOR_JSON_LENGTH) return [];
+  const vector = safeJsonParse<unknown>(raw, undefined);
+  return Array.isArray(vector) && vector.length <= MAX_MEMORY_EMBEDDINGS_DIMENSIONS && vector.every(Number.isFinite)
+    ? vector
+    : [];
 }
 
 function unavailableCoverage(reason: string): RecallCoverage {

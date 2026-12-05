@@ -1,0 +1,80 @@
+import { existsSync } from "node:fs";
+import type { GatewayBrowserErrandInputs } from "../browser-errands/browser-errand-composition.js";
+import {
+  createDesktopErrandApprovalGate,
+  type ErrandApprovalRuntime,
+} from "../browser-errands/errand-approval-gate.js";
+import { runErrandLoop } from "../browser-errands/errand-loop.js";
+import { createErrandOriginDeps } from "../browser-errands/errand-origin.js";
+import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
+import { classifyDesktopErrandAction } from "./desktop-action-classifier.js";
+import { DesktopErrandService, type DesktopErrandHostPort } from "./desktop-errand-service.js";
+
+type DesktopInputs = Pick<
+  GatewayBrowserErrandInputs,
+  "config" | "storage" | "chatCompletions" | "uploadAttachment" | "subscribeRealtime" | "readDiscordPairings"
+> & { approvals: ErrandApprovalRuntime };
+
+export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: DesktopErrandHostPort) {
+  const { config, storage, approvals, chatCompletions, uploadAttachment, subscribeRealtime } = inputs;
+  const docker = process.env.container === "docker" || existsSync("/.dockerenv");
+  const enabled = () => config.assistant.features.desktopErrandsV1Enabled === true;
+  return new DesktopErrandService({
+    host,
+    environment: () => ({
+      enabled: enabled(),
+      platform: process.platform,
+      docker,
+      nativeHost: Boolean(host),
+      profile: config.assistant.deploymentProfile,
+    }),
+    origin: createErrandOriginDeps(inputs),
+    async runSurface({ scope, goal, surface, signal, runId }) {
+      const { sessionId, turnId, workspaceId, toolRunId } = scope;
+      const gate = createDesktopErrandApprovalGate({
+        sessionId,
+        turnId,
+        workspaceId,
+        toolRunId,
+        runId,
+        storage,
+        approvals,
+        signal,
+        now: Date.now,
+        realtime: { subscribeRealtime },
+        attachments: { upload: uploadAttachment },
+      });
+      const outcome = await runErrandLoop(
+        {
+          surface,
+          signal,
+          now: Date.now,
+          onProgress: () => undefined,
+          callModel: (request) =>
+            chatCompletions(
+              request,
+              createUtilityModelUsageAttribution({
+                operationId: toolRunId,
+                utilityKind: "desktop_errand",
+                requestedProviderId: request.providerId,
+                requestedModelId: request.model,
+                lineage: { sessionId, turnId, workspaceId },
+              }),
+            ),
+          inspectAction: async (action, declared) => {
+            if (!enabled()) return { kind: "refuse", reason: "Desktop errands are disabled." };
+            const inspected =
+              action.type === "wait" || action.type === "screenshot" ? undefined : await surface.inspect(action);
+            return classifyDesktopErrandAction(action, inspected, declared);
+          },
+          requestApproval: gate.request,
+          afterApprovedAction: gate.recordAfterScreenshot,
+          waitForHandBack: () => surface.waitForHandBack(signal),
+        },
+        { goal },
+      );
+      // Screenshots and arbitrary app content never become part of the enclosing tool response.
+      return { status: outcome.status, steps: outcome.steps };
+    },
+  });
+}

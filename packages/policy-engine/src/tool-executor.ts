@@ -49,6 +49,7 @@ import { matchesToolPattern } from "./tool-patterns.js";
 import { parseCapabilityDescribeArgs, parseCapabilitySearchArgs } from "./capability-search-args.js";
 import {
   BROWSER_ERRAND_TOOL_NAME,
+  DESKTOP_ERRAND_TOOL_NAME,
   CHANGE_REQUEST_TOOL_NAME,
   CODE_MODE_REQUEST_TOOL_NAME,
   RUNTIME_CONFIGURATION_TARGET_IDS,
@@ -289,6 +290,7 @@ export interface ToolExecutorRuntimeHooks {
    * before risky steps, and returns the errand outcome. Absent means errands are unavailable in this runtime.
    */
   runBrowserErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  runDesktopErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   /** Gateway-owned canonical status projection used by the model-safe `session.status` tool. */
   getChatSessionStatus?: (sessionId: string) => Promise<ChatSessionStatusModelProjection>;
   previewChatReminder?: (request: ToolInvokeRequest) => Promise<import("@goatcitadel/contracts").ChatReminderPreview>;
@@ -472,6 +474,10 @@ export async function executeTool(
       throw new Error("Browser errands are not available here.");
     }
     return finalizeToolResult(await runtimeHooks.runBrowserErrand(request));
+  }
+  if (request.toolName === DESKTOP_ERRAND_TOOL_NAME) {
+    if (!runtimeHooks.runDesktopErrand) throw new Error("Desktop errands require the Gateway's native host.");
+    return finalizeToolResult(await runtimeHooks.runDesktopErrand(request));
   }
   if (isBrowserToolName(request.toolName)) {
     const rawResult = await executeBrowserTool(request.toolName, request.args, writeConfig, {

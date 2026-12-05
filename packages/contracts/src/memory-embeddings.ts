@@ -194,7 +194,7 @@ export interface MemoryEmbeddingsRuntimeOperation {
 
 const MEMORY_EMBEDDINGS_CONFIG_KEYS = ["provider", "url", "model", "dimensions", "remoteOptIn", "apiKeyEnv"] as const;
 const MEMORY_EMBEDDINGS_API_KEY_ENV = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
-const MAX_MEMORY_EMBEDDINGS_DIMENSIONS = 16_384;
+export const MAX_MEMORY_EMBEDDINGS_DIMENSIONS = 16_384;
 
 /** Bounded shape check; an inline key, an unknown field or remote without the opt-in all fail. */
 export function isMemoryEmbeddingsConfig(value: unknown): value is MemoryEmbeddingsConfig {

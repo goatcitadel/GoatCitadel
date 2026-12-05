@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /*
  * Cockpit semantics guard (UI audit 2026-10-14, workstream D). Keeps four fixed problems from coming back:
- * 1. Shared page primitives (EmptyState, Callout) are never live regions by default and never print
- *    "Problem:"-style prefixes.
+ * 1. EmptyState stays silent, Callout respects its announcement control, and neither prints "Problem:"-style prefixes.
  * 2. The number of live regions (role=status/alert, aria-live) in cockpit source only goes down. Static or polled
  *    content must not be announced; lower LIVE_REGION_BUDGET when the count drops.
  * 3. Layer-level stacking (z-40 and above) lives only in the files that own a layer, so menus and tooltips stay
@@ -12,6 +11,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,7 +55,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 909: Settings › Memory search announces why its status read or a model download failed, a checksum or local server
 // failure (one each), the allowlist step's outcome and the re-index progress sentence (+6). Its loading line and
 // polled match-mode line are not announced.
-export const LIVE_REGION_BUDGET = 909;
+// 908: count announcing elements once and exclude explicit aria-live="off".
+// The Subagents capability guidance is static status text and no longer announces.
+export const LIVE_REGION_BUDGET = 907;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;
@@ -73,7 +75,7 @@ export const LAYER_OWNERS = new Set([
   "app/CockpitShell.tsx",
   "app/use-cockpit-shell-switch.tsx",
 ]);
-const LAYER_CLASS = /(?:^|[\s"'`:])z-(40|50|60|70|[89]\d|\d{3,})(?=[\s"'`]|$)/;
+const LAYER_CLASS = /(?:^|[\s"'`:])z-([4-9]\d|\d{3,})(?=[\s"'`]|$)/;
 
 // Files that intercepted link clicks before this guard existed. Remove entries as they adopt isModifiedClick.
 export const MODIFIED_CLICK_BASELINE = new Set([
@@ -91,14 +93,70 @@ export const MODIFIED_CLICK_BASELINE = new Set([
   "ui/ClassicOwnerLink.tsx",
 ]);
 
-/** Live regions, including a Callout left announcing (it is role=status/alert unless announce={false}). */
+function cockpitSource(contents) {
+  return ts.createSourceFile("cockpit.tsx", contents, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+}
+
+function walkSyntax(node, visit) {
+  visit(node);
+  ts.forEachChild(node, (child) => walkSyntax(child, visit));
+}
+
+function jsxAttribute(node, name) {
+  return node.attributes.properties.find(
+    (attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText() === name,
+  );
+}
+
+function attributeValue(attribute) {
+  const value = attribute?.initializer;
+  return value && ts.isJsxExpression(value) ? value.expression : value;
+}
+
+function isLiteral(node, value) {
+  return Boolean(node && ts.isStringLiteralLike(node) && node.text === value);
+}
+
+function unwrapExpression(node) {
+  while (
+    node &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node))
+  )
+    node = node.expression;
+  return node;
+}
+
+function hasAnnouncingRole(expression) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (isLiteral(node, "status") || isLiteral(node, "alert")) return true;
+  if (ts.isConditionalExpression(node)) return hasAnnouncingRole(node.whenTrue) || hasAnnouncingRole(node.whenFalse);
+  if (!ts.isBinaryExpression(node)) return false;
+  const operator = node.operatorToken.kind;
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.CommaToken)
+    return hasAnnouncingRole(node.right);
+  if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+    return hasAnnouncingRole(node.left) || hasAnnouncingRole(node.right);
+  return false;
+}
+
+/** Count an announcing JSX element once. Dynamic aria-live values may announce. */
 export function countLiveRegions(contents) {
-  const explicit = (contents.match(/role="(?:status|alert)"|role=\{[^}]*["'](?:status|alert)["']|aria-live=/g) ?? [])
-    .length;
-  const callouts = [...contents.matchAll(/<Callout\b([^>]*)>/g)].filter(
-    (match) => !/\bannounce=\{false\}/.test(match[1]),
-  ).length;
-  return explicit + callouts;
+  if (!/(?:aria-live|role)\s*=|<Callout\b/.test(contents)) return 0;
+  let count = 0;
+  walkSyntax(cockpitSource(contents), (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    const ariaLive = unwrapExpression(attributeValue(jsxAttribute(node, "aria-live")));
+    if (isLiteral(ariaLive, "off")) return;
+    const role = attributeValue(jsxAttribute(node, "role"));
+    const announces = unwrapExpression(attributeValue(jsxAttribute(node, "announce")));
+    const callout = node.tagName.getText() === "Callout" && announces?.kind !== ts.SyntaxKind.FalseKeyword;
+    if (ariaLive || hasAnnouncingRole(role) || callout) count++;
+  });
+  return count;
 }
 
 /*
@@ -114,7 +172,8 @@ export const SEMANTIC_RATCHETS = {
   "phone-input-size": { budget: 0, help: "use cockpitInputClass, or text-md with sm:text-sm" },
 };
 
-const starts = (label, text) => label.trim().toLowerCase().startsWith(text.trim().toLowerCase());
+const normalizeLabel = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
+const starts = (label, text) => normalizeLabel(label).startsWith(normalizeLabel(text));
 
 export function countSemanticRatchets(relativePath, contents) {
   if (!relativePath.endsWith(".tsx")) return {};
@@ -122,54 +181,166 @@ export function countSemanticRatchets(relativePath, contents) {
   const add = (id, hits) => {
     if (hits) counts[id] = (counts[id] ?? 0) + hits;
   };
-  // A control (button, link, summary, or the shared Button) with an aria-label and literal text as its first child.
-  add(
-    "label-in-name",
-    [
-      ...contents.matchAll(
-        // (?:=>|[^>]) lets an arrow handler (`onClick={() => …}`) sit inside the tag without ending it.
-        /<(?:button|a|summary|Button|NativeOwnerLink)\b(?:=>|[^>])*?\baria-label="([^"]+)"(?:=>|[^>])*>\s*([^<{}\s][^<{}]*)/g,
-      ),
-    ].filter((match) => !starts(match[1], match[2])).length,
-  );
-  // A control inside a <label> whose literal text comes first.
-  add(
-    "label-in-name",
-    [
-      ...contents.matchAll(
-        /<label\b[^>]*>\s*([^<{}\s][^<{}]*?)\s*<(?:select|input|textarea)\b[^>]*?\baria-label="([^"]+)"/g,
-      ),
-    ].filter((match) => !starts(match[2], match[1])).length,
-  );
-  add(
-    "aria-label-no-role",
-    contents.match(/<(?:div|span|p)\b(?!(?:=>|[^>])*\brole=)(?:=>|[^>])*\baria-label=/g)?.length ?? 0,
-  );
-  add(
-    "phone-input-size",
-    // iOS zooms any focused text field under 16px: inputs, selects and text areas.
-    [...contents.matchAll(/<(?:input|select|textarea)\b((?:=>|[^>])*)>/g)].filter((match) => {
-      const attributes = match[1];
-      if (/type=["'](?:checkbox|radio|hidden|file|range|color)["']/.test(attributes)) return false;
-      if (/cockpitInputClass/.test(attributes)) return false;
-      const classes = /className=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(attributes);
-      return Boolean(classes && /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(classes[1] ?? classes[2] ?? ""));
-    }).length,
-  );
+  if (/aria-label|<(?:input|select|textarea)\b/.test(contents)) {
+    walkSyntax(cockpitSource(contents), (node) => {
+      if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+      const tag = node.tagName.getText();
+      if (hasMismatchedLabel(node, tag)) add("label-in-name", 1);
+      if (/^(div|span|p)$/.test(tag) && jsxAttribute(node, "aria-label") && !jsxAttribute(node, "role")) {
+        add("aria-label-no-role", 1);
+      }
+      if (isTextControl(tag) && hasSmallPhoneText(node)) add("phone-input-size", 1);
+    });
+  }
   return counts;
+}
+
+function isTextControl(tag) {
+  return /^(input|select|textarea)$/.test(tag);
+}
+
+function visibleLiteral(child) {
+  if (!child) return undefined;
+  if (ts.isJsxText(child)) return child.text;
+  if (!ts.isJsxExpression(child)) return undefined;
+  const value = unwrapExpression(child.expression);
+  return value && ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+function literalVisibleChildren(children) {
+  return children
+    .map((child) => {
+      if (!ts.isJsxElement(child)) return visibleLiteral(child) ?? "";
+      const opening = child.openingElement;
+      const hidden = unwrapExpression(attributeValue(jsxAttribute(opening, "aria-hidden")));
+      if (
+        isLiteral(hidden, "true") ||
+        hidden?.kind === ts.SyntaxKind.TrueKeyword ||
+        opening.tagName.getText() === "kbd"
+      )
+        return "";
+      return literalVisibleChildren(child.children);
+    })
+    .join("");
+}
+
+function hasMismatchedLabel(node, tag) {
+  const label = unwrapExpression(attributeValue(jsxAttribute(node, "aria-label")));
+  if (!label || !ts.isStringLiteralLike(label)) return false;
+  const element = ts.isJsxOpeningElement(node) ? node.parent : node;
+  let text;
+  if (/^(button|a|summary|Button|NativeOwnerLink)$/.test(tag) && ts.isJsxElement(element)) {
+    text = literalVisibleChildren(element.children);
+  } else if (
+    isTextControl(tag) &&
+    ts.isJsxElement(element.parent) &&
+    element.parent.openingElement.tagName.getText() === "label"
+  ) {
+    const siblings = element.parent.children;
+    const position = siblings.indexOf(element);
+    const before = literalVisibleChildren(siblings.slice(0, position));
+    const after = siblings.slice(position + 1);
+    // Additional elements after an existing label can hold help text. Adjacent text still belongs to the label.
+    text = before + (before.trim() ? after.map(visibleLiteral).join("") : literalVisibleChildren(after));
+  }
+  return Boolean(text?.trim() && !starts(label.text, text));
+}
+
+// iOS zooms focused text controls whose font size is below 16px.
+function hasSmallPhoneText(node) {
+  const type = unwrapExpression(attributeValue(jsxAttribute(node, "type")));
+  if (type && ts.isStringLiteralLike(type) && /^(checkbox|radio|hidden|file|range|color)$/.test(type.text))
+    return false;
+  const classes = unwrapExpression(attributeValue(jsxAttribute(node, "className")));
+  if (!classes || classes.getText().includes("cockpitInputClass")) return false;
+  return classExpressionMatches(classes, (literal) => /(?:^|\s)text-(?:xs|sm)(?=\s|$)/.test(literal));
+}
+
+function alwaysAnnounces(expression, announcingValues) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (ts.isStringLiteralLike(node)) return announcingValues.includes(node.text);
+  return (
+    ts.isConditionalExpression(node) &&
+    alwaysAnnounces(node.whenTrue, announcingValues) &&
+    alwaysAnnounces(node.whenFalse, announcingValues)
+  );
+}
+
+function hasUnconditionalCalloutAnnouncement(contents) {
+  let found = false;
+  walkSyntax(cockpitSource(contents), (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    if (isLiteral(unwrapExpression(attributeValue(jsxAttribute(node, "aria-live"))), "off")) return;
+    found ||=
+      alwaysAnnounces(attributeValue(jsxAttribute(node, "role")), ["alert", "status"]) ||
+      alwaysAnnounces(attributeValue(jsxAttribute(node, "aria-live")), ["polite", "assertive"]);
+  });
+  return found;
+}
+
+function classExpressionMatches(expression, matches) {
+  const node = unwrapExpression(expression);
+  if (!node) return false;
+  if (ts.isStringLiteralLike(node)) return matches(node.text);
+  if (ts.isTemplateExpression(node)) {
+    return (
+      [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => matches(part.text)) ||
+      node.templateSpans.some((span) => classExpressionMatches(span.expression, matches))
+    );
+  }
+  if (ts.isConditionalExpression(node))
+    return classExpressionMatches(node.whenTrue, matches) || classExpressionMatches(node.whenFalse, matches);
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    return (
+      (operator === ts.SyntaxKind.AmpersandAmpersandToken && classExpressionMatches(node.right, matches)) ||
+      ((operator === ts.SyntaxKind.BarBarToken ||
+        operator === ts.SyntaxKind.QuestionQuestionToken ||
+        operator === ts.SyntaxKind.PlusToken) &&
+        (classExpressionMatches(node.left, matches) || classExpressionMatches(node.right, matches)))
+    );
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.some((item) => classExpressionMatches(item, matches));
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.some(
+      (property) =>
+        ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.name) && matches(property.name.text),
+    );
+  }
+  return (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    /^(cn|clsx|classnames)$/.test(node.expression.text) &&
+    node.arguments.some((argument) => classExpressionMatches(argument, matches))
+  );
+}
+
+function layerClassLines(contents) {
+  if (!contents.includes("z-") || !contents.includes("className")) return [];
+  const source = cockpitSource(contents);
+  const lines = [];
+  walkSyntax(source, (node) => {
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    const className = jsxAttribute(node, "className");
+    if (classExpressionMatches(attributeValue(className), (literal) => LAYER_CLASS.test(literal)))
+      lines.push(source.getLineAndCharacterOfPosition(className.getStart(source)).line + 1);
+  });
+  return lines;
 }
 
 export function checkFile(relativePath, contents) {
   const findings = [];
   if (NON_LIVE_PRIMITIVES.includes(relativePath)) {
-    if (relativePath === "ui/EmptyState.tsx" && /role=/.test(contents))
+    if (relativePath === "ui/EmptyState.tsx" && countLiveRegions(contents) > 0)
       findings.push(`${relativePath}: EmptyState must not be a live region`);
+    if (relativePath === "ui/Callout.tsx" && hasUnconditionalCalloutAnnouncement(contents))
+      findings.push(`${relativePath}: Callout must respect its announcement control`);
     if (BANNED_PREFIXES.test(contents)) findings.push(`${relativePath}: no "Problem:"-style prefixes`);
   }
   if (!LAYER_OWNERS.has(relativePath)) {
-    contents.split(/\r?\n/).forEach((line, index) => {
-      if (LAYER_CLASS.test(line)) findings.push(`${relativePath}:${index + 1}: layer z-index outside a layer owner`);
-    });
+    for (const line of layerClassLines(contents))
+      findings.push(`${relativePath}:${line}: layer z-index outside a layer owner`);
   }
   if (!MODIFIED_CLICK_BASELINE.has(relativePath)) {
     for (const line of findUnguardedLinkHandlers(contents))
@@ -178,48 +349,155 @@ export function checkFile(relativePath, contents) {
   return findings;
 }
 
-/** Returns the text between the brace at `open` and its matching close brace (string contents are skipped). */
-function braceBody(source, open) {
-  let depth = 0;
-  let quote = null;
-  for (let index = open; index < source.length; index += 1) {
-    const char = source[index];
-    if (quote) {
-      if (char === "\\") index += 1;
-      else if (char === quote) quote = null;
-    } else if (char === '"' || char === "'" || char === "`") quote = char;
-    else if (char === "{") depth += 1;
-    else if (char === "}" && --depth === 0) return source.slice(open + 1, index);
+function cancelsClick(node, eventName) {
+  if (!node || ts.isFunctionLike(node)) return false;
+  if (ts.isBlock(node)) return cancelsInBlock(node, eventName);
+  if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+    const test = ts.isIfStatement(node) ? node.expression : node.condition;
+    const condition = modifiedClickCondition(test, eventName);
+    if (condition !== undefined) {
+      const thenBranch = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
+      const elseBranch = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
+      return cancelsClick(condition ? thenBranch : elseBranch, eventName);
+    }
   }
-  return "";
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+      const left = modifiedClickCondition(node.left, eventName);
+      if (
+        (operator === ts.SyntaxKind.AmpersandAmpersandToken && left === false) ||
+        (operator === ts.SyntaxKind.BarBarToken && left === true)
+      )
+        return false;
+    }
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === "preventDefault" &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === eventName
+  )
+    return true;
+  return Boolean(ts.forEachChild(node, (child) => cancelsClick(child, eventName) || undefined));
 }
 
-function namedHandlerBody(source, name) {
-  const declaration = new RegExp(`(?:const|let|function)\\s+${name}\\b[^{]*`).exec(source);
-  return declaration ? braceBody(source, declaration.index + declaration[0].length) : "";
+function modifiedClickCondition(condition, eventName) {
+  if (!eventName) return undefined;
+  if (ts.isParenthesizedExpression(condition)) return modifiedClickCondition(condition.expression, eventName);
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = modifiedClickCondition(condition.operand, eventName);
+    return operand === undefined ? undefined : !operand;
+  }
+  if (
+    !ts.isCallExpression(condition) ||
+    !ts.isIdentifier(condition.expression) ||
+    condition.expression.text !== "isModifiedClick" ||
+    condition.arguments[0]?.getText() !== eventName
+  )
+    return undefined;
+  return true;
 }
 
-/**
- * Line numbers of onClick handlers on elements with an href that cancel the click without first leaving modified
- * clicks to the browser. Each handler is checked on its own, inline or named, so one guarded link cannot hide
- * another.
- */
-export function findUnguardedLinkHandlers(contents) {
-  const lines = [];
-  for (const match of contents.matchAll(/onClick=\{/g)) {
-    const expression = braceBody(contents, match.index + "onClick=".length);
-    const tag = contents.slice(contents.lastIndexOf("<", match.index), match.index);
+function leavesModifiedClicks(statement, eventName) {
+  if (!statement) return false;
+  if (ts.isReturnStatement(statement)) return true;
+  if (ts.isBlock(statement)) return statement.statements.some((child) => leavesModifiedClicks(child, eventName));
+  if (!ts.isIfStatement(statement)) return false;
+  const condition = modifiedClickCondition(statement.expression, eventName);
+  if (condition === undefined) return false;
+  return leavesModifiedClicks(condition ? statement.thenStatement : statement.elseStatement, eventName);
+}
+
+function cancelsInBlock(block, eventName) {
+  for (const statement of block.statements) {
+    if (cancelsClick(statement, eventName)) return true;
+    if (leavesModifiedClicks(statement, eventName)) return false;
+  }
+  return false;
+}
+
+function hasUnguardedCancellation(handler) {
+  return cancelsClick(handler.body, handler.parameters[0]?.name.getText());
+}
+
+function bindingScope(declaration) {
+  const functionScoped =
+    ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0;
+  for (let scope = declaration.parent; scope; scope = scope.parent) {
+    if (ts.isSourceFile(scope) || ts.isFunctionLike(scope)) return scope;
     if (
-      !/\bhref=/.test(tag) &&
-      !/\bhref=/.test(contents.slice(match.index, contents.indexOf(">", match.index + 9 + expression.length)))
+      !functionScoped &&
+      (ts.isBlock(scope) ||
+        ts.isForStatement(scope) ||
+        ts.isForOfStatement(scope) ||
+        ts.isForInStatement(scope) ||
+        ts.isCaseBlock(scope))
     )
-      continue;
-    const named = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(expression);
-    const body = named ? namedHandlerBody(contents, named[1]) : expression;
-    if (/preventDefault\(\)/.test(body) && !/isModifiedClick/.test(body))
-      lines.push(contents.slice(0, match.index).split(/\r?\n/).length);
+      return scope;
   }
-  return lines;
+}
+
+function resolveNamedHandler(identifier, bindings) {
+  for (let scope = identifier.parent; scope; scope = scope.parent) {
+    const declarations = bindings.get(scope);
+    if (declarations?.has(identifier.text)) return declarations.get(identifier.text);
+  }
+}
+
+function handlerFunction(expression) {
+  const node = unwrapExpression(expression);
+  if (!node) return undefined;
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node;
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = node.expression;
+  const isCallback = ts.isIdentifier(callee)
+    ? callee.text === "useCallback"
+    : ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === "React" &&
+      callee.name.text === "useCallback";
+  return isCallback ? handlerFunction(node.arguments[0]) : undefined;
+}
+
+/** Inspects actual handler statements, including named and inline click handlers. */
+export function findUnguardedLinkHandlers(contents) {
+  if (!contents.includes("preventDefault") || !contents.includes("onClick")) return [];
+  const source = cockpitSource(contents);
+  const bindings = new Map();
+  const links = [];
+  walkSyntax(source, (node) => {
+    const named = ts.isFunctionDeclaration(node)
+      ? node
+      : ts.isVariableDeclaration(node)
+        ? handlerFunction(node.initializer)
+        : undefined;
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    ) {
+      const scope = bindingScope(node);
+      const declarations = bindings.get(scope) ?? new Map();
+      declarations.set(node.name.text, named);
+      bindings.set(scope, declarations);
+    }
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && jsxAttribute(node, "href")) {
+      const click = jsxAttribute(node, "onClick");
+      if (click) links.push(click);
+    }
+  });
+  return links.flatMap((link) => {
+    const expression = unwrapExpression(attributeValue(link));
+    if (!expression) return [];
+    const handler = ts.isIdentifier(expression)
+      ? resolveNamedHandler(expression, bindings)
+      : handlerFunction(expression);
+    return handler && hasUnguardedCancellation(handler)
+      ? [source.getLineAndCharacterOfPosition(link.getStart(source)).line + 1]
+      : [];
+  });
 }
 
 async function walk(dir) {

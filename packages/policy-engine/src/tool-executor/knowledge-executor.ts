@@ -6,7 +6,7 @@ import type {
   ToolInvokeRequest,
   ToolPolicyConfig,
 } from "@goatcitadel/contracts";
-import { clampInt, redactSecretText, redactStructuredSecrets } from "@goatcitadel/contracts";
+import { clampInt, redactSecretText, redactStructuredSecrets, splitMemoryNoteText } from "@goatcitadel/contracts";
 import type { AsyncStorage, WriteMemoryNoteInput } from "@goatcitadel/storage";
 import { Buffer } from "node:buffer";
 import { mapWithConcurrency } from "../async-utils.js";
@@ -126,7 +126,7 @@ async function memoryWrite(
   if (!deps.writeMemory || !request.memoryWriteBinding)
     throw new Error("The canonical memory lifecycle write owner is unavailable.");
   // Embed outside the lifecycle transaction. The owner checks the frozen scope and exact target again afterwards.
-  const chunks = chunkText(content, 1200, 180, 400);
+  const chunks = splitMemoryNoteText(content);
   const canonicalUsageEventIds = new Set<string>();
   const embeddedChunks = await mapWithConcurrency(chunks, EMBEDDING_CONCURRENCY, async (chunk) => {
     const generated = await generateEmbedding(
@@ -780,21 +780,6 @@ function normalizeEmbeddingProfileRequest(value: unknown): MemoryEmbeddingProfil
     profileId,
     dimensions,
   };
-}
-
-function chunkText(text: string, targetChars: number, overlap: number, maxChunks: number): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  const out: string[] = [];
-  let cursor = 0;
-  while (cursor < trimmed.length && out.length < maxChunks) {
-    const end = Math.min(trimmed.length, cursor + targetChars);
-    const chunk = trimmed.slice(cursor, end).trim();
-    if (chunk) out.push(chunk);
-    if (end >= trimmed.length) break;
-    cursor = Math.max(end - overlap, cursor + 1);
-  }
-  return out;
 }
 
 function cosine(a: number[], b: number[]): number {

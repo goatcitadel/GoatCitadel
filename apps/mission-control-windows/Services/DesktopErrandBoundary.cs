@@ -41,7 +41,7 @@ internal readonly record struct DesktopErrandGeometry(DesktopRect Monitor, Deskt
         (int)((2L * pixel + 1) * 32768 / extent);
 
     private static int Project(int point, int from, int to) =>
-        from <= 1 ? (to - 1) / 2 : (int)Math.Round((long)point * (to - 1) / (double)(from - 1));
+        from <= 1 ? (to - 1) / 2 : (int)Math.Round((double)point * (to - 1) / (from - 1));
 }
 
 internal readonly record struct DesktopErrandLayer(nint Window, DesktopRect Bounds, bool Authorized);

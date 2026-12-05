@@ -85,7 +85,7 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           );
           seededIds = created.chunks.map((chunk) => chunk.chunkId);
         }
-        await worker.knowledge.createDocumentWithChunks(
+        const currentDoc = await worker.knowledge.createDocumentWithChunks(
           {
             namespace: "notes",
             sourceType: "memory",
@@ -93,43 +93,108 @@ for (const lineage of ["fresh", "upgraded"] as const) {
             title: "Current",
             workspaceId: "default",
           },
-          [{ content: "already current", embedding: [1, 0], embeddingMetadata: { profileId: TARGET_PROFILE } }],
+          [{ content: "wrong vector dimensions", embedding: [1, 0], embeddingMetadata: { profileId: TARGET_PROFILE } }],
         );
         await worker.knowledge.createDocumentWithChunks(
           { namespace: "notes", sourceType: "memory", sourceRef: "unowned", title: "Unowned" },
           [{ content: "unowned legacy stays out" }],
         );
-        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
-          current: 1,
-          stale: 2,
-          total: 3,
+        assert.deepEqual(
+          await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE, targetDimensions: 768 }),
+          {
+            current: 0,
+            stale: 3,
+            total: 3,
+          },
+        );
+        const page = await worker.memoryRecall.listEmbeddingRepairPage({
+          targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
+          limit: 32,
         });
-        const page = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 32 });
-        assert.deepEqual(page.chunks.map((chunk) => chunk.chunkId).sort(), [...seededIds].sort());
+        assert.deepEqual(
+          page.chunks.map((chunk) => chunk.chunkId).sort(),
+          [...seededIds, currentDoc.chunks[0]!.chunkId].sort(),
+        );
         assert.ok(page.chunks.every((chunk) => chunk.workspaceId === "default"));
         assert.equal(page.hasMore, false);
-        const first = await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE, limit: 1 });
+        const first = await worker.memoryRecall.listEmbeddingRepairPage({
+          targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
+          limit: 1,
+        });
         assert.equal(first.chunks.length, 1);
         assert.equal(first.hasMore, true);
         const second = await worker.memoryRecall.listEmbeddingRepairPage({
           targetProfileId: TARGET_PROFILE,
+          targetDimensions: 768,
           after: first.after,
           limit: 1,
         });
         assert.notEqual(second.chunks[0]?.chunkId, first.chunks[0]?.chunkId);
+        const targetVector = Array.from({ length: 768 }, (_, index) => (index === 0 ? 1 : 0));
         for (const chunk of page.chunks) {
           const generation = await worker.memoryRecall.readGeneration();
-          await worker.knowledge.updateChunkEmbedding(chunk.chunkId, [1, 0], { profileId: TARGET_PROFILE });
+          const metadata = { profileId: TARGET_PROFILE };
+          assert.equal(
+            await worker.memoryRecall.updateEmbeddingRepairChunk(
+              { ...chunk, content: "stale" },
+              targetVector,
+              metadata,
+            ),
+            false,
+          );
+          assert.equal(await worker.memoryRecall.updateEmbeddingRepairChunk(chunk, targetVector, metadata), true);
           assert.ok((await worker.memoryRecall.readGeneration()) > generation);
         }
-        assert.deepEqual(await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE }), {
-          current: 3,
-          stale: 0,
-          total: 3,
-        });
         assert.deepEqual(
-          (await worker.memoryRecall.listEmbeddingRepairPage({ targetProfileId: TARGET_PROFILE })).chunks,
+          await worker.memoryRecall.countEmbeddingProfiles({ targetProfileId: TARGET_PROFILE, targetDimensions: 768 }),
+          {
+            current: 3,
+            stale: 0,
+            total: 3,
+          },
+        );
+        assert.deepEqual(
+          (
+            await worker.memoryRecall.listEmbeddingRepairPage({
+              targetProfileId: TARGET_PROFILE,
+              targetDimensions: 768,
+            })
+          ).chunks,
           [],
+        );
+        await seed.query(`INSERT INTO memory_learnings
+          (learning_id, workspace_id, learning_key, learning_type, insight, confidence, status, source_refs_json,
+           file_refs_json, authority, created_at, updated_at)
+          VALUES ('managed-learn', 'default', 'managed', 'repo_fact', 'Current insight', 0.9, 'trusted', '[]',
+          '[]', 'operator', '2026-11-01', '2026-11-01')`);
+        assert.equal(await worker.memoryRecall.backfillLearningVectorArtifacts(), 1);
+        const repairTarget = { targetProfileId: TARGET_PROFILE, targetDimensions: 768 };
+        const [managed] = (await worker.memoryRecall.listEmbeddingRepairPage(repairTarget)).chunks;
+        assert.ok(managed);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(managed, targetVector, { profileId: TARGET_PROFILE }),
+          true,
+        );
+        await seed.query("UPDATE knowledge_chunks SET content = 'Different chunk' WHERE chunk_id = $1", [
+          managed.chunkId,
+        ]);
+        const altered = { ...managed, content: "Different chunk" };
+        assert.equal(await worker.memoryRecall.isEmbeddingRepairChunkEligible(altered), false);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(altered, targetVector, { profileId: TARGET_PROFILE }),
+          false,
+        );
+        await seed.query("UPDATE knowledge_chunks SET content = $1 WHERE chunk_id = $2", [
+          managed.content,
+          managed.chunkId,
+        ]);
+        await seed.query("UPDATE memory_learnings SET insight = 'Edited insight' WHERE learning_id = 'managed-learn'");
+        assert.equal(await worker.memoryRecall.isEmbeddingRepairChunkEligible(managed), false);
+        assert.equal(
+          await worker.memoryRecall.updateEmbeddingRepairChunk(managed, targetVector, { profileId: TARGET_PROFILE }),
+          false,
         );
       } finally {
         await worker?.close();

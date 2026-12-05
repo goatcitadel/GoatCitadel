@@ -41,3 +41,16 @@ The owner approved the four-state mockup. Keep composition with the Gateway, the
 The Windows x64 build, 211 native tests and local `verify:desktop` passed. Windows.Graphics.Capture reproduced the test pixels from a task-owned scratch window. Separate native overlay windows rendered active control, the cursor mark and takeover, and confirmed click-through, no activation and display affinity. The overlap and elevation results come from fixtures. A live Notepad errand and end-to-end dispatch through the Gateway are still later gates.
 
 For Task 8.3, start `DesktopErrandHost.RunAsync` from the local UI context after consent. The host takes the authorized window and monitor, the Gateway process identity and a one-use 32-byte bootstrap secret. The pipe uses little-endian length-prefixed JSON. A capture reply's `pngBytes` identifies a binary PNG body of exactly that length. The client must echo the current frame and one-use inspection IDs for input and close on a partial reply. Handback stays local. The native input set currently supports clicks, cursor movement, vertical scroll, plain text and a fixed set of single keys. Desktop action routing must reflect this set until the driver expands it.
+
+## Task 8.3 Gateway service and registration
+
+- [x] Add native transport tests for frame bounds, one-use inspection IDs and disconnect after input. Prove that reading the before image does not invalidate native inspection. Exercise changed bindings through the fake desktop loop.
+- [x] Add service tests for off-by-default and unavailable deployments, owner-only channel origin, and local consent for the exact session, turn and tool run. Verify the runtime hook cannot dispatch from an unbound request.
+- [x] Add approval tests for the desktop kind, safe preview without a browser URL, and the existing phone evidence scope and digest checks.
+- [x] Run the new tests red. Implement the Windows pipe adapter, Gateway service and runtime registration. Keep the preliminary classifier fail-closed until Task 8.4 supplies action-specific rules. Keep local control activation behind the native operator consent owner.
+- [x] Add the desktop kind to the existing self-polled gate, evidence and phone projections. Keep browser approval delivery and behavior unchanged. Do not send desktop screenshots to channels.
+- [x] Run the focused Gateway, contracts, policy and native suites, typecheck, docs and architecture checks. A real Notepad errand stays a later gate.
+
+The Gateway takes a trusted local host adapter as a composition input. The Windows picker must start the native host on its UI context, then supply the matching, one-use ticket through that adapter. The standalone Gateway supplies no adapter and keeps the tool unavailable. Until Task 8.4, the preliminary classifier permits observation and inspected pointer movement only.
+
+Local verification passed for the focused Gateway, policy, contracts, tool labels and approval evidence suites, Gateway typecheck, `verify:desktop`, `verify:architecture:metrics` and `docs:check`. The Windows named-pipe test used a synthetic host to verify the handshake, framing and PNG transfer.

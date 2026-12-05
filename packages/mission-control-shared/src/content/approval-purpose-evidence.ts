@@ -35,11 +35,26 @@ export function buildApprovalRequestReviewEvidenceModel(approval: ApprovalReques
     const skillEvidence = skillStateApprovalEvidence(approval) ?? skillIntegrityReactivationApprovalEvidence(approval);
     if (skillEvidence) return skillEvidence;
   }
+  if (approval.kind === "desktop.errand.action") return desktopErrandActionApprovalEvidence(approval);
   return citadelWardApprovalEvidence(approval) ?? buildApprovalReviewEvidenceModel(approval.preview);
 }
 
 const nonEmptyText = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+function desktopErrandActionApprovalEvidence(approval: ApprovalRequest): ApprovalEvidenceModel | null {
+  const summary = nonEmptyText(approval.preview?.summary);
+  if (!summary || !nonEmptyText(approval.payload?.binding) || approval.linkage?.toolName !== "desktop.errand")
+    return null;
+  return {
+    targets: [summary],
+    targetEntries: [{ label: "Desktop action", value: summary }],
+    commands: [],
+    changes: [],
+    supporting: [],
+    consequence: "Approving allows this action once if the target still matches. Denying stops the errand.",
+  };
+}
 
 /** The hash of a Change Plan's request, as the Gateway stores it: 64 lowercase hex characters. */
 const PLAN_REQUEST_HASH = /^[0-9a-f]{64}$/;
