@@ -210,6 +210,7 @@ export function composeEvolutionControlPlane(
           {
             getSettings: () => gateway.getSettings(),
             listModelsWithSource: (id) => gateway.llmService.listModelsWithSource(id),
+            readSecretStatus: (id) => gateway.llmService.getProviderSecretStatus(id, { useCache: false }),
           },
           providerId,
         ),
