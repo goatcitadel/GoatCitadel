@@ -122,7 +122,9 @@ async function embedCorpus(): Promise<MemoryItemRecord[]> {
     const generated = await generateEmbedding(text, new Date(), undefined, { purpose: "memory_write" });
     if (generated.profile.provider !== "llamacpp") {
       // A pseudo fallback would measure a hash, not the model.
-      throw new Error(`The embedding server did not answer for "${itemId}"; check that it is running.`);
+      throw new Error(
+        `The embedding server did not answer for "${itemId}" (${generated.profile.fallbackReason ?? "no reason"}); check that it is running.`,
+      );
     }
     items.push({
       itemId,

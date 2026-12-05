@@ -427,7 +427,12 @@ export class LlamaCppEmbeddingRuntime {
     if (this.installed === false) {
       return { state: withDownload("not_installed") };
     }
-    if (progress && (progress.status === "queued" || progress.status === "running")) {
+    // Only a download of the configured model makes it missing; fetching another model leaves this one usable.
+    if (
+      progress &&
+      (progress.status === "queued" || progress.status === "running") &&
+      this.download?.modelId === resolved.entry?.id
+    ) {
       return { state: withDownload("model_missing") };
     }
     if (resolved.refusal || !resolved.config || !resolved.entry) {

@@ -308,6 +308,31 @@ describe("LlamaCppEmbeddingRuntime", () => {
     await runtime.close();
   });
 
+  it("downloading another model keeps the configured model usable", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const bge = MEMORY_EMBEDDING_MODEL_CATALOG.get("bge-small-en-v1.5-q8_0")!;
+    const runningBge = vi.fn(() => ({
+      jobId: "job-1",
+      status: "running" as const,
+      stage: "model" as const,
+      repo: bge.repo,
+      alias: bge.id,
+      filename: bge.file,
+      sourceUrl: "https://huggingface.co/x",
+      bytesDownloaded: 1_000,
+      totalBytes: bge.sizeBytes,
+      startedAt: "2026-12-04T00:00:00.000Z",
+      updatedAt: "2026-12-04T00:00:01.000Z",
+    }));
+    const { port } = fakeInnerRuntime({ getHuggingFaceDownloadStatus: runningBge });
+    const runtime = createRuntime({ rootDir, inner: port });
+
+    await runtime.startModelDownload(bge.id);
+    expect(runtime.localServer().state).toMatchObject({ state: "stopped", download: { status: "running" } });
+    await runtime.close();
+  });
+
   it("refuses a download for a model outside the catalog", async () => {
     const rootDir = await makeTempDir();
     const { port } = fakeInnerRuntime();

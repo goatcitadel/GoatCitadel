@@ -548,13 +548,8 @@ async function fetchLlamaCppEmbedding(
     body: { content: applyEmbeddingPrefix(config, text, runtimeOptions) },
   });
   const payload = fetched.payload;
-  // llama.cpp returns `{ embedding: number[] }` or, with newer builds,
-  // `[{ embedding: number[] }]` / `{ data: [{ embedding }] }`.
   return {
-    rawVector:
-      pickEmbeddingArray(payload) ??
-      pickEmbeddingArray(firstArrayItem(payload)) ??
-      pickEmbeddingArray(firstDataItem(payload)),
+    rawVector: pickLlamaCppVector(payload),
     ...extractEmbeddingUsage(payload),
     ...(fetched.attempt ? { attempt: fetched.attempt } : {}),
   };
@@ -987,8 +982,15 @@ function pickEmbeddingArray(value: unknown): unknown {
   return undefined;
 }
 
-function firstArrayItem(value: unknown): unknown {
-  return Array.isArray(value) && value.length > 0 ? value[0] : undefined;
+/**
+ * llama.cpp `/embedding` answers `{ embedding: number[] }` on older builds, and
+ * `[{ index, embedding: [number[]] }]` (one pooled row per input) on current
+ * ones; `{ data: [{ embedding }] }` is the OpenAI-compatible shape.
+ */
+function pickLlamaCppVector(payload: unknown): unknown {
+  const item = Array.isArray(payload) && isRecord(payload[0]) ? payload[0] : (firstDataItem(payload) ?? payload);
+  const embedding = pickEmbeddingArray(item);
+  return Array.isArray(embedding) && Array.isArray(embedding[0]) ? embedding[0] : embedding;
 }
 
 function firstDataItem(value: unknown): unknown {
