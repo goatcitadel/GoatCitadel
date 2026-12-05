@@ -103,7 +103,12 @@ describe("cockpit semantics guard", () => {
     assert.deepEqual(checkFile("ui/EmptyState.tsx", '<section aria-live="polite"/>'), [
       "ui/EmptyState.tsx: EmptyState must not be a live region",
     ]);
-    assert.deepEqual(checkFile("ui/Callout.tsx", '<strong>{"Problem: "}</strong>'), [
+    const prefixed = '<strong>{"Problem: "}</strong>';
+    assert.deepEqual(checkFile("ui/EmptyState.tsx", prefixed), [
+      'ui/EmptyState.tsx: no "Problem:"-style prefixes',
+    ]);
+    assert.deepEqual(checkFile("areas/work/WorkBoard.tsx", prefixed), []);
+    assert.deepEqual(checkFile("ui/Callout.tsx", prefixed), [
       'ui/Callout.tsx: no "Problem:"-style prefixes',
     ]);
     assert.deepEqual(checkFile("ui/Callout.tsx", '<div role={live ? "alert" : undefined}>{children}</div>'), []);
@@ -186,6 +191,29 @@ describe("cockpit semantics guard", () => {
       '}',
     ].join("\n");
     assert.deepEqual(findUnguardedLinkHandlers(source), [7]);
+  });
+
+  it("honors parameter and value shadowing and checks block-local link handlers", () => {
+    const source = [
+      'const open = (event) => event.preventDefault();',
+      'function Parameter(open) {',
+      '  return <a href="/parameter" onClick={open}/>;',
+      '}',
+      'function Value() {',
+      '  const open = undefined;',
+      '  return <a href="/value" onClick={open}/>;',
+      '}',
+      'function Block() {',
+      '  { const open = (event) => { if (isModifiedClick(event)) return; event.preventDefault(); };',
+      '    const link = <a href="/safe-block" onClick={open}/>;',
+      '  }',
+      '  { const open = (event) => event.preventDefault();',
+      '    return <a href="/block" onClick={open}/>;',
+      '  }',
+      '}',
+      '<a href="/outer" onClick={open}/>;',
+    ].join("\n");
+    assert.deepEqual(findUnguardedLinkHandlers(source), [14, 17]);
   });
 
   it("checks only the conditional cancellation path for a modified click", () => {
