@@ -3,6 +3,7 @@ import {
   MEMORY_EMBEDDING_MODEL_DOWNLOADS,
   MEMORY_EMBEDDING_PROFILE_VERSION,
   SMALLER_MEMORY_EMBEDDING_MODEL_ID,
+  isLoopbackEmbeddingsUrl,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsConfigForSetupChoice,
   type ChangePlanRecord,
@@ -142,6 +143,9 @@ export function remoteDraftProblem(draft: MemorySearchDraft): {
       problems.url = "Enter a full address that starts with https:// or http://.";
     } else if (parsed.username || parsed.password || parsed.search || parsed.hash) {
       problems.url = "Leave out sign-in details, ? and #. Name the key's environment variable below instead.";
+    } else if (isLoopbackEmbeddingsUrl(url)) {
+      // The Gateway blocks a remote service on this computer even when the allowlist names it.
+      problems.url = "A remote service cannot run on this computer. Choose On this computer instead.";
     }
   }
   const dimensions = draft.dimensions?.trim();
