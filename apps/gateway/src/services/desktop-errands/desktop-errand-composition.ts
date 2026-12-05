@@ -7,7 +7,7 @@ import {
 import { runErrandLoop } from "../browser-errands/errand-loop.js";
 import { createErrandOriginDeps } from "../browser-errands/errand-origin.js";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
-import { classifyDesktopErrandAction } from "./desktop-action-classifier.js";
+import { classifyDesktopErrandAction, unsupportedDesktopInput } from "./desktop-action-classifier.js";
 import { DesktopErrandService, type DesktopErrandHostPort } from "./desktop-errand-service.js";
 
 type DesktopInputs = Pick<
@@ -63,6 +63,8 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
             ),
           inspectAction: async (action, declared) => {
             if (!enabled()) return { kind: "refuse", reason: "Desktop errands are disabled." };
+            const unsupported = unsupportedDesktopInput(action);
+            if (unsupported) return { kind: "refuse", reason: unsupported };
             const inspected =
               action.type === "wait" || action.type === "screenshot" ? undefined : await surface.inspect(action);
             return classifyDesktopErrandAction(action, inspected, declared);

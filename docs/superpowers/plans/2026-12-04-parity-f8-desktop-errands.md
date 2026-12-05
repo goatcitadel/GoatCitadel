@@ -54,3 +54,13 @@ For Task 8.3, start `DesktopErrandHost.RunAsync` from the local UI context after
 The Gateway takes a trusted local host adapter as a composition input. The Windows picker must start the native host on its UI context, then supply the matching, one-use ticket through that adapter. The standalone Gateway supplies no adapter and keeps the tool unavailable. Until Task 8.4, the preliminary classifier permits observation and inspected pointer movement only.
 
 Local verification passed for the focused Gateway, policy, contracts, tool labels and approval evidence suites, Gateway typecheck, `verify:desktop`, `verify:architecture:metrics` and `docs:check`. The Windows named-pipe test used a synthetic host to verify the handshake, framing and PNG transfer.
+
+## Task 8.4 Desktop action classifier
+
+- [x] Write Gateway fixtures for protected and hidden surfaces, Outlook Send, Explorer Delete, risky controls and keyboard equivalents, blocked key aliases, and hostile labels. Confirm that inspected safe editing can proceed and that an unknown target cannot gain authority from text or model risk.
+- [x] Run the fixtures red. In the native boundary, distinguish known protected input from hidden, denied and otherwise unverifiable targets. Return a handover status without frame bytes, app text or a dispatch token on protected surfaces.
+- [x] Return process identity and only a bounded semantic risk signal from native inspection. Derive risk from exact, conservative control labels, roles and app context. Recheck native target identity and semantics at dispatch, and keep approval bound to the existing one-use inspection.
+- [x] Add an exact keyboard allowlist and classify approved equivalents before dispatch. Reject clipboard actions and unsupported chords. Hand unclassified activations back to the operator.
+- [x] Run the focused Gateway and native fixtures, typecheck and desktop verification. Keep live Notepad acceptance in Task 8.7.
+
+The classifier uses a small app allowlist and exact action or UI Automation signals. It hands unknown effects to the operator. It permits Enter to edit an identified document, and hands over when Enter might submit an unrecognized dialog. Verification covered the classifier and transport fixtures, the x64 WinUI build, the desktop and architecture lanes, and the docs slice of the fast lane. The pre-commit hook now passes `--no-stash` to lint-staged.

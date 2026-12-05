@@ -6,7 +6,6 @@ import {
   desktopErrandAvailability,
   type DesktopErrandHostPort,
 } from "./desktop-errand-service.js";
-import { classifyDesktopErrandAction } from "./desktop-action-classifier.js";
 
 const request: ToolInvokeRequest = {
   toolName: "desktop.errand",
@@ -92,25 +91,5 @@ describe("desktop errand admission", () => {
     }));
     await expect(service.run(request)).rejects.toThrow(/fresh local consent/i);
     expect(secret).toEqual(Buffer.alloc(32));
-  });
-});
-
-describe("pre-classifier desktop restriction", () => {
-  it("refuses unverified targets and effectful input", () => {
-    const click = { type: "click", x: 20, y: 20, button: "left" } as const;
-    const inspection = {
-      status: "inspected",
-      processId: 4,
-      binding: "binding",
-      inspectionId: "inspect",
-      elevated: false,
-      isPassword: false,
-    };
-    expect(classifyDesktopErrandAction(click, inspection, undefined)).toMatchObject({ kind: "refuse" });
-    expect(classifyDesktopErrandAction(click, undefined, "delete")).toMatchObject({ kind: "refuse" });
-    expect(classifyDesktopErrandAction(click, { ...inspection, isPassword: true }, undefined)).toMatchObject({
-      kind: "handover",
-    });
-    expect(classifyDesktopErrandAction({ type: "move", x: 20, y: 20 }, inspection, undefined)).toEqual({ kind: "go" });
   });
 });

@@ -95,6 +95,15 @@ internal static class DesktopErrandInput
                 });
             }
 
+            if (action.Kind == "keypress" && action.Key is "Control+Enter" or "Shift+Delete")
+            {
+                bool send = action.Key == "Control+Enter";
+                ushort modifier = send ? (ushort)0xA2 : (ushort)0xA0;
+                ushort main = send ? Keys["Enter"] : Keys["Delete"];
+                uint extended = send ? 0U : 1U;
+                return new([Keyboard(modifier, 0, 0, marker), Keyboard(main, 0, extended, marker),
+                    Keyboard(main, 0, extended | 2, marker), Keyboard(modifier, 0, 2, marker)]);
+            }
             if (action.Kind == "keypress" && action.Key is not null && Keys.TryGetValue(action.Key, out ushort key))
             {
                 uint extended = key is >= 0x21 and <= 0x2E ? 1U : 0U;

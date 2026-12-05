@@ -10,9 +10,8 @@ internal static partial class DesktopErrandWindows
 {
     private static readonly HashSet<string> DeniedImages = new(StringComparer.OrdinalIgnoreCase)
     {
-        "consent", "credentialuibroker", "logonui", "lockapp", "lsass", "taskmgr", "regedit",
+        "taskmgr", "regedit",
         "cmd", "powershell", "pwsh", "windowsterminal", "openconsole", "conhost", "mmc",
-        "keepass", "keepassxc", "1password", "bitwarden",
     };
 
     internal readonly record struct Identity(int Pid, long Started, bool Elevated, string AppName);
@@ -24,6 +23,7 @@ internal static partial class DesktopErrandWindows
         if (pid <= 0) throw Unavailable();
         using var process = Process.GetProcessById(pid);
         using var host = Process.GetCurrentProcess();
+        if (DesktopErrandBoundary.IsProtectedImage(process.ProcessName)) throw new DesktopErrandProtectedSurfaceException();
         if (process.SessionId != host.SessionId || DeniedImages.Contains(process.ProcessName))
             throw Unavailable();
         bool elevated = UnsafeInputToken(process.Handle);
@@ -52,7 +52,8 @@ internal static partial class DesktopErrandWindows
 
     internal static Scene Observe(nint root, nint monitor, Identity binding)
     {
-        if (!OnDefaultInputDesktop() || binding.Elevated || ReadIdentity(root) != binding || !IsWindowVisible(root) ||
+        RequireUnprotectedForeground();
+        if (binding.Elevated || ReadIdentity(root) != binding || !IsWindowVisible(root) ||
             IsIconic(root) || MonitorFromWindow(root, 0) != monitor)
             throw Unavailable();
 
@@ -98,7 +99,8 @@ internal static partial class DesktopErrandWindows
 
     internal static DesktopErrandTarget Describe(nint window, Identity binding, (int X, int Y)? point)
     {
-        if (!OnDefaultInputDesktop() || ReadIdentity(window) != binding || binding.Elevated)
+        RequireUnprotectedForeground();
+        if (ReadIdentity(window) != binding || binding.Elevated)
             throw Unavailable();
         if (point is { } hit)
         {
@@ -118,11 +120,34 @@ internal static partial class DesktopErrandWindows
             throw Unavailable();
         var identity = element.GetRuntimeId();
         if (identity is null || identity.Length == 0) throw Unavailable();
-        bool password = element.Current.IsPassword;
-        string name = password ? "" : element.Current.Name ?? "";
+        string role = element.Current.ControlType.ProgrammaticName;
+        string name = element.Current.Name ?? "";
+        if (element.Current.IsPassword ||
+            (role is "ControlType.Edit" or "ControlType.Window" && DesktopErrandBoundary.IsCredentialLabel(name)))
+            throw new DesktopErrandProtectedSurfaceException();
+        // Walk only a few local UIA containers to detect a credential dialog even if a button has focus.
+        var parent = element;
+        for (int depth = 0; depth < 6; depth++)
+        {
+            parent = TreeWalker.ControlViewWalker.GetParent(parent);
+            if (parent is null || parent.Current.ProcessId != binding.Pid) break;
+            if (parent.Current.ControlType == ControlType.Window &&
+                DesktopErrandBoundary.IsCredentialLabel(parent.Current.Name ?? ""))
+                throw new DesktopErrandProtectedSurfaceException();
+        }
         if (name.Length > 160) name = name[..160];
-        return new(window, binding.Pid, binding.Started, element.Current.ControlType.ProgrammaticName,
-            name, password, binding.Elevated, string.Join(".", identity));
+        string app = binding.AppName.ToLowerInvariant();
+        return new(window, binding.Pid, binding.Started, role, name, false, binding.Elevated, string.Join(".", identity),
+            app, DesktopErrandBoundary.ActionEffect(app, role, name));
+    }
+
+    private static void RequireUnprotectedForeground()
+    {
+        if (!OnDefaultInputDesktop()) throw new DesktopErrandProtectedSurfaceException();
+        GetWindowThreadProcessId(GetForegroundWindow(), out int pid);
+        if (pid <= 0) throw Unavailable();
+        using var process = Process.GetProcessById(pid);
+        if (DesktopErrandBoundary.IsProtectedImage(process.ProcessName)) throw new DesktopErrandProtectedSurfaceException();
     }
 
     private static string ClassName(nint window)
