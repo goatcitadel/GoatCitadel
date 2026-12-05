@@ -108,3 +108,21 @@ it("carries the pinned flag from memory items for the decay exemption", () => {
     ["u", undefined],
   ]);
 });
+
+it("carries the indexed semantic score of a learning found by meaning", () => {
+  const candidates = collectMemoryCandidates(
+    [
+      {
+        type: "memory_learning",
+        learningId: "l1",
+        sourceHash: "h1",
+        title: "trace.fact.puppy",
+        content: "Our puppy is named Biscuit.",
+        updatedAt: "2026-12-04",
+        indexedSemanticScore: 0.82,
+      },
+    ],
+    { maxTranscriptEvents: 0, maxFileCandidates: 0, maxCharsPerCandidate: 200 },
+  );
+  expect(candidates[0]?.indexedSemanticScore).toBe(0.82);
+});

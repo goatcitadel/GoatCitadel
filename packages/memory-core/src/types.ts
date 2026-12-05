@@ -34,6 +34,8 @@ export interface MemoryLearningSource {
   updatedAt: string;
   sourceHash: string;
   retrievalHints?: string[];
+  /** Cosine from the stored-vector index when the learning was found by meaning. */
+  indexedSemanticScore?: number;
 }
 
 export interface MemoryKnowledgeSource {
