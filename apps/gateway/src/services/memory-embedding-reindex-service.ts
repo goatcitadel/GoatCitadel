@@ -155,11 +155,9 @@ export class MemoryEmbeddingReindexService {
       const notReady = await this.checkpoint(target, controller);
       if (notReady) return notReady;
       // Learnings saved before they were searched by meaning get their (empty) vector chunk first.
-      const recall = this.deps.storage.memoryRecall;
-      while (
-        recall.backfillLearningVectorArtifacts &&
-        (await recall.backfillLearningVectorArtifacts({ limit: 200 })) > 0
-      ) {
+      const recall = this.recall;
+      const backfill = recall.backfillLearningVectorArtifacts?.bind(recall);
+      while (backfill && (await backfill({ limit: 200 })) > 0) {
         const halted = await this.checkpoint(target, controller);
         if (halted) return halted;
       }
@@ -171,7 +169,7 @@ export class MemoryEmbeddingReindexService {
       for (;;) {
         const halted = await this.checkpoint(target, controller);
         if (halted) return halted;
-        const page = await this.deps.storage.memoryRecall.listEmbeddingRepairPage({
+        const page = await recall.listEmbeddingRepairPage({
           targetProfileId,
           ...(after ? { after } : {}),
           limit: MEMORY_EMBEDDING_REINDEX_BATCH_SIZE,
@@ -270,8 +268,12 @@ export class MemoryEmbeddingReindexService {
     return reindexTargetId(this.deps.target());
   }
 
+  private get recall() {
+    return this.deps.storage.memoryRecall;
+  }
+
   private count(targetProfileId: string) {
-    return this.deps.storage.memoryRecall.countEmbeddingProfiles({ targetProfileId });
+    return this.recall.countEmbeddingProfiles({ targetProfileId });
   }
 
   private fail(): void {
