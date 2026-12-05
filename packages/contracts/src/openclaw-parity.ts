@@ -84,7 +84,7 @@ export const OPENCLAW_PARITY_EPICS: OpenclawParityEpicDefinition[] = [
   {
     epicId: "GC-P0-07",
     label: "Canvas / A2UI parity",
-    status: "in_progress",
+    status: "complete",
   },
   {
     epicId: "GC-P1-04",

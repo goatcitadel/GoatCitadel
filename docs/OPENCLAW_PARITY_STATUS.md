@@ -18,7 +18,7 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
 | `GC-P0-03` | Ship Tier-1 planned channels | complete |
 | `GC-P0-05` | Channel action API completeness | complete |
 | `GC-P0-06` | Browser control parity | complete |
-| `GC-P0-07` | Canvas / A2UI parity | in_progress |
+| `GC-P0-07` | Canvas / A2UI parity | complete |
 | `GC-P1-04` | Ship Tier-2 planned channels | complete |
 | `GC-P1-08` | Companion apps / nodes / device surfaces | complete |
 | `GC-P1-09` | Packaging and remote deployment parity | in_progress |
@@ -34,7 +34,8 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
 - `GC-P0-14` is partial rather than complete: the first credential repair path
   exists, but its owner contract still holds broader repair classes and real
   packaged/browser/live-provider proof. It closes under master tranche `M5`.
-- Canvas (`GC-P0-07`) and voice (`GC-P2-12`) are being completed in the 1.0 parity program (F7, F6).
+- Canvas (`GC-P0-07`, F7) passed the [Canvas validation checks](./testing/CANVAS_VALIDATION_CHECKLIST.md).
+- Voice (`GC-P2-12`, F6) is in progress in the 1.0 parity program.
 - `GC-P0-06`, `GC-P1-08`, `GC-P1-10`, and `GC-P2-11` remain completed references.
   `GC-P2-13` remains a deferred product-design reminder.
 - New implementation work updates the relevant owner contract and the master

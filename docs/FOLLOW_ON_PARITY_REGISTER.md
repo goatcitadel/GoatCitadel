@@ -12,7 +12,7 @@ not be used as a competing implementation sequence.
 | Epic | Label | Current status | Master owner |
 |---|---|---|---|
 | `GC-P0-06` | Browser control parity | `complete` | Closed reference only |
-| `GC-P0-07` | Canvas / A2UI parity | `in_progress` | Being completed in the 1.0 parity program (F7) |
+| `GC-P0-07` | Canvas / A2UI parity | `complete` | Verified in the 1.0 parity program (F7). See the [Canvas validation checklist](./testing/CANVAS_VALIDATION_CHECKLIST.md). |
 | `GC-P0-14` | Governed self-configuration and self-repair | `partial` | `M5` |
 | `GC-P1-08` | Companion apps / nodes / device surfaces | `complete` for the original epic; HX-508 proof remains | `M8` |
 | `GC-P1-09` | Packaging and remote deployment parity | `in_progress` | `M9` |

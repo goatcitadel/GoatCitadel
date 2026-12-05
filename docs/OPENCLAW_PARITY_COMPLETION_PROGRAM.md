@@ -14,7 +14,6 @@ completion order below retains the original packaging closeout.
 ## Open Epics
 
 - `GC-P1-09` Packaging and remote deployment parity
-- `GC-P0-07` Canvas / A2UI parity, being completed in the 1.0 parity program (F7).
 - `GC-P2-12` Voice Wake / Talk Mode parity, being completed in the 1.0 parity program (F6).
 
 ## Completion Order
@@ -22,6 +21,8 @@ completion order below retains the original packaging closeout.
 1. `GC-P1-09` Packaging and remote deployment parity — master tranche `M9`
 
 ## Program Notes
+
+- `GC-P0-07` Canvas / A2UI parity closed in F7. See the [Canvas validation checklist](./testing/CANVAS_VALIDATION_CHECKLIST.md).
 
 - Packaging closeout follows the master program's release-bearing dependencies
   so packaging proof is current when they land.
