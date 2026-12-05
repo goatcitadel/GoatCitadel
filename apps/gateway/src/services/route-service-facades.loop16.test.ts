@@ -384,7 +384,7 @@ describe("gateway route service facades", () => {
 
     expect(getLlmConfigForGateway(gateway as never)).toEqual({
       activeProviderId: "openai",
-      options: { includeKeychainForActiveProvider: true, useCache: true },
+      options: { includeKeychainForActiveProvider: true, useCache: true, includeKnownKeychainPresence: true },
     });
     expect(getProviderSecretStatusForGateway(gateway as never, "openai")).toEqual({
       providerId: "openai",
