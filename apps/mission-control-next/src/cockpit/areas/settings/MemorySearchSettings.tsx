@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MemoryEmbeddingsProvider, MemoryEmbeddingsStatus } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -110,6 +110,10 @@ export function MemorySearchSettings() {
   });
   const { ready, draft } = governed;
   const value = decodeMemorySearchDraft(draft.value);
+  const latestDraftValue = useRef(draft.value);
+  useEffect(() => {
+    latestDraftValue.current = draft.value;
+  }, [draft.value]);
   const saved = decodeMemorySearchDraft(governed.current);
   const [remembered, setRemembered] = useState<MemorySearchDraft>();
   const [downloadBusy, setDownloadBusy] = useState(false);
@@ -118,7 +122,7 @@ export function MemorySearchSettings() {
   const allowlist = useOutboundAllowlistStep({
     settings,
     next: "review the memory search change",
-    onAllowlistSaved: setRebaseAfterRevision,
+    onAllowlistApplied: setRebaseAfterRevision,
   });
 
   // A saved change moves the Gateway's status; read it again rather than waiting for the next poll.
@@ -126,11 +130,12 @@ export function MemorySearchSettings() {
   useEffect(() => {
     if (revision !== undefined) void queryClient.invalidateQueries({ queryKey: MEMORY_EMBEDDINGS_STATUS_KEY });
   }, [queryClient, revision]);
-  // The allowlist save bumps the settings revision; carry the memory search draft onto it.
+  // An applied allowlist change bumps the settings revision; carry the memory search draft onto it, but only a draft
+  // that started from the revision the allowlist step read. Any other change stays a conflict to review.
   useEffect(() => {
     if (rebaseAfterRevision === undefined || revision === undefined || revision <= rebaseAfterRevision) return;
     setRebaseAfterRevision(undefined);
-    draft.rebaseToCurrent();
+    if (Number(draft.baseRevision) === rebaseAfterRevision) draft.rebaseToCurrent();
   }, [draft, rebaseAfterRevision, revision]);
 
   const current = status.data;
@@ -163,11 +168,17 @@ export function MemorySearchSettings() {
   async function download(modelId: string) {
     setDownloadBusy(true);
     setDownloadError(undefined);
+    const startedFrom = draft.value;
     try {
       const next = await startMemoryEmbeddingModelDownload(modelId);
       queryClient.setQueryData(MEMORY_EMBEDDINGS_STATUS_KEY, next);
       // The managed server loads the model the setting names, so the smaller file needs the setting to name it too.
-      if (modelId === SMALLER_DOWNLOAD.id && saved.model !== SMALLER_DOWNLOAD.id) {
+      // An edit made while the request was out wins: the model draft is set only on the draft the click started from.
+      if (
+        modelId === SMALLER_DOWNLOAD.id &&
+        saved.model !== SMALLER_DOWNLOAD.id &&
+        latestDraftValue.current === startedFrom
+      ) {
         governed.clearNotice();
         draft.setValue(encodeMemorySearchDraft({ provider: "local", model: SMALLER_DOWNLOAD.id }));
       }
@@ -289,6 +300,7 @@ export function MemorySearchSettings() {
                       model={localModel}
                       busy={downloadBusy}
                       disabled={governed.locked}
+                      awaitsApproval={Boolean(value.model) && value.model !== saved.model}
                       onDownload={(modelId) => void download(modelId)}
                     />
                   ) : null}

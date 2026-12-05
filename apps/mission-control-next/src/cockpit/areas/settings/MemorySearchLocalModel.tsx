@@ -19,12 +19,15 @@ export function MemorySearchLocalModel({
   model,
   busy,
   disabled,
+  awaitsApproval = false,
   onDownload,
 }: {
   phase: MemorySearchPhase;
   model: MemoryEmbeddingModelDownloadSummary;
   busy: boolean;
   disabled: boolean;
+  /** The draft names a different model than the saved setting, so its change still needs review. */
+  awaitsApproval?: boolean;
   onDownload: (modelId: string) => void;
 }) {
   if (phase.kind === "downloading") {
@@ -45,7 +48,9 @@ export function MemorySearchLocalModel({
           Downloading…
         </Button>
         <p className="text-sm text-fg-secondary">
-          You can leave this page. Search by meaning starts on its own once the file is downloaded and checked.
+          {awaitsApproval
+            ? "You can leave this page. Search by meaning with this model starts after the file is downloaded and checked and you review and approve the change below."
+            : "You can leave this page. Search by meaning starts on its own once the file is downloaded and checked."}
         </p>
       </div>
     );

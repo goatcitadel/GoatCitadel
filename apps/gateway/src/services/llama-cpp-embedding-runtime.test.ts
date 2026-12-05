@@ -215,6 +215,11 @@ describe("verifyEmbeddingModelFile", () => {
     const sha = createHash("sha256").update("other bytes").digest("hex");
     await expect(verifyEmbeddingModelFile(filePath, sha.toUpperCase())).resolves.toEqual({ ok: true });
   });
+
+  it("reports a model path it cannot read as unreadable, not missing", async () => {
+    const dir = await makeTempDir();
+    await expect(verifyEmbeddingModelFile(dir, nomic.sha256)).resolves.toEqual({ ok: false, reason: "unreadable" });
+  });
 });
 
 describe("LlamaCppEmbeddingRuntime", () => {
@@ -613,10 +618,10 @@ describe("LlamaCppEmbeddingRuntime failure causes", () => {
     const runtime = createRuntime({
       rootDir,
       inner: port,
-      verifyModelFile: async () => ({ ok: false, reason: "missing" }),
+      verifyModelFile: async () => ({ ok: false, reason: "unreadable" }),
     });
 
-    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/not downloaded/i);
+    await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/could not be read/i);
     expect(runtime.localServer().state).toEqual({ state: "failed", failure: "model_unreadable" });
   });
 

@@ -55,7 +55,12 @@ export const EMBEDDING_RUNTIME_STATE_FILE = "llamacpp-embedding-runtime-state.js
 const EMBEDDING_HOST = "127.0.0.1";
 const DOWNLOAD_POLL_MS = 1_000;
 
-export type EmbeddingModelVerification = { ok: true } | { ok: false; reason: "missing" | "sha_mismatch" };
+export type EmbeddingModelVerification =
+  | { ok: true }
+  | { ok: false; reason: "missing" | "unreadable" | "sha_mismatch" };
+
+/** File errors that mean the model is there but cannot be read (permissions, a folder, a lock). */
+const UNREADABLE_MODEL_CODES = new Set(["EACCES", "EPERM", "EISDIR", "EBUSY"]);
 
 export type LlamaCppEmbeddingRuntimePort = Pick<
   LlamaCppRuntimeService,
@@ -140,7 +145,7 @@ export function buildEmbeddingRuntimeConfig(
   };
 }
 
-/** Streams the file through sha256; a missing file and a different hash are both refusals. */
+/** Streams the file through sha256; a missing file, an unreadable file and a different hash are all refusals. */
 export async function verifyEmbeddingModelFile(
   filePath: string,
   expectedSha256: string,
@@ -151,8 +156,12 @@ export async function verifyEmbeddingModelFile(
       hash.update(chunk as Buffer);
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
       return { ok: false, reason: "missing" };
+    }
+    if (code && UNREADABLE_MODEL_CODES.has(code)) {
+      return { ok: false, reason: "unreadable" };
     }
     throw error;
   }
@@ -385,7 +394,9 @@ export class LlamaCppEmbeddingRuntime {
       throw new Error(
         verification.reason === "missing"
           ? "The local embedding model is not downloaded yet."
-          : "The local embedding model file does not match its pinned sha256, so it was refused.",
+          : verification.reason === "unreadable"
+            ? "The local embedding model file could not be read; check its permissions."
+            : "The local embedding model file does not match its pinned sha256, so it was refused.",
       );
     }
   }

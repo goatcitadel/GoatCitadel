@@ -92,17 +92,28 @@ async function measure(server: ServerUnderTest): Promise<ModelResult> {
     createStorage(items) as never,
     createFailingDistiller() as never,
     createConfig(rootDir) as never,
-    () => undefined,
+    async () => undefined,
   );
   const ranks: Record<string, number | null> = {};
   for (const pair of MEMORY_RECALL_QUALITY_PAIRS) {
-    const pack = await service.compose({
-      scope: "chat",
-      workspaceId: "default",
-      sessionId: "recall-quality",
-      prompt: pair.query,
-      forceRefresh: true,
-    });
+    let queryEmbeddedByModel = false;
+    const pack = await service.compose(
+      {
+        scope: "chat",
+        workspaceId: "default",
+        sessionId: "recall-quality",
+        prompt: pair.query,
+        forceRefresh: true,
+      },
+      undefined,
+      (diagnostics) => {
+        queryEmbeddedByModel = diagnostics.embeddingProviderIsReal;
+      },
+    );
+    if (!queryEmbeddedByModel) {
+      // Without a model query vector the pack ranks by word match; that is not a measurement of the model.
+      throw new Error(`The embedding server did not embed the query for "${pair.id}"; check that it is still running.`);
+    }
     const order = pack.citations.filter((citation) => citation.sourceType === "memory_item");
     const index = order.findIndex((citation) => citation.sourceRef === `${pair.id}:memory`);
     ranks[pair.id] = index >= 0 ? index + 1 : null;

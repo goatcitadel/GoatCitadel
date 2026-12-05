@@ -11,13 +11,16 @@ export function MemorySection(props: SettingsSectionProps) {
   const shellSwitch = useShellHandoff([props.activeCitadelId, props.activeWorkspaceId]);
   return (
     <SettingsGrid>
+      {shellSwitch.dialog}
+      {shellSwitch.error ? <p role="alert">{shellSwitch.error}</p> : null}
+      {shellSwitch.opening ? <p role="status">Opening view…</p> : null}
       <NativeCard
         density="compact"
         className="mc-next-settings-panel"
         title="Memory"
         subtitle="Memory search, by meaning or word match only, is managed in the cockpit layout."
       >
-        <NativeButton variant="outline" onClick={() => shellSwitch.request("cockpit")}>
+        <NativeButton variant="outline" disabled={shellSwitch.opening} onClick={() => shellSwitch.request("cockpit")}>
           Open Memory search in the cockpit
         </NativeButton>
       </NativeCard>

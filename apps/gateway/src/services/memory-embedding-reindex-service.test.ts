@@ -440,6 +440,28 @@ describe("MemoryEmbeddingReindexService", () => {
     expect(fake.writes.map((write) => write.chunkId)).toContain("chunk-9999");
   });
 
+  it("never sends a chunk whose record was forgotten after its page was read", async () => {
+    const fake = createFakeStorage(pseudoChunks(3));
+    const forgotten = new Set<string>();
+    const storage = {
+      ...fake.storage,
+      memoryRecall: {
+        ...fake.storage.memoryRecall,
+        isEmbeddingRepairChunkEligible: vi.fn(async ({ chunkId }: { chunkId: string }) => !forgotten.has(chunkId)),
+      },
+    };
+    const embed = vi.fn(async (input: MemoryEmbeddingReindexEmbedInput) => {
+      // The operator forgets the second record while the first is being embedded.
+      if (input.text === "memory 0") forgotten.add("chunk-0001");
+      return generated(NOMIC);
+    });
+    const { service, settle } = createService({ storage, embed, target: () => NOMIC });
+    service.start();
+    await settle();
+    expect(embed.mock.calls.map(([input]) => input.text)).toEqual(["memory 0", "memory 2"]);
+    expect(fake.writes.map((write) => write.chunkId)).toEqual(["chunk-0000", "chunk-0002"]);
+  });
+
   it("backfills vector chunks for older learnings before counting, then embeds them", async () => {
     const fake = createFakeStorage([]);
     let pending = 2;

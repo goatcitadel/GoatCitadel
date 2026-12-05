@@ -28,16 +28,19 @@ export type AllowlistStepMessage = { tone: "info" | "error"; text: string };
 export function useOutboundAllowlistStep({
   settings,
   next,
-  onAllowlistSaved,
+  onAllowlistApplied,
 }: {
   settings: UseQueryResult<RuntimeSettingsResponse>;
   next: string;
-  /** The allowlist save bumps the settings revision; the control carries its draft onto the newer one. */
-  onAllowlistSaved?: (previousRevision: number) => void;
+  /**
+   * Called only once the allowlist change has applied, with the revision the step read before saving it. The control
+   * may carry a draft that started from that revision onto the newer one; any other revision change is not this step's.
+   */
+  onAllowlistApplied?: (previousRevision: number) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<AllowlistStepMessage>();
-  const [approval, setApproval] = useState<{ approvalId: string; planId: string; host: string }>();
+  const [approval, setApproval] = useState<{ approvalId: string; planId: string; host: string; revision: number }>();
 
   async function add(host: string): Promise<void> {
     setBusy(true);
@@ -48,13 +51,13 @@ export function useOutboundAllowlistStep({
         expectedRevision: latest.revision,
         networkAllowlist: [...latest.networkAllowlist, host],
       });
-      onAllowlistSaved?.(latest.revision);
       const receipt = response.changePlanReceipt;
       const status = receipt?.status;
       const action = receipt?.requiredAction;
+      if (!status || status === "completed") onAllowlistApplied?.(latest.revision);
       setApproval(
         receipt && status === "awaiting_approval" && action?.kind === "approval" && action.approvalId
-          ? { approvalId: action.approvalId, planId: receipt.planId, host }
+          ? { approvalId: action.approvalId, planId: receipt.planId, host, revision: latest.revision }
           : undefined,
       );
       setMessage({
@@ -84,14 +87,27 @@ export function useOutboundAllowlistStep({
     }
     // Approving applies the plan through Gateway reconciliation; read the plan until it settles or the wait ends.
     let plan: ChangePlanRecord | undefined;
+    let readError: unknown;
     for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt += 1) {
-      plan = await fetchChangePlan(pending.planId, { workspaceId: "default" }).catch(() => undefined);
+      try {
+        plan = await fetchChangePlan(pending.planId, { workspaceId: "default" });
+        readError = undefined;
+      } catch (error) {
+        readError = error;
+      }
       if (plan && TERMINAL.has(plan.status)) break;
       await new Promise((resolve) => setTimeout(resolve, SETTLE_DELAY_MS));
     }
     await settings.refetch();
     if (plan?.status === "completed" || plan?.status === "applied") {
+      onAllowlistApplied?.(pending.revision);
       setMessage({ tone: "info", text: `${pending.host} is now in the outbound allowlist. Next, ${next}.` });
+    } else if (!plan && readError !== undefined) {
+      // No read succeeded, so the outcome is unknown; never report it as unfinished.
+      setMessage({
+        tone: "error",
+        text: `Could not check whether ${pending.host} was added to the outbound allowlist. ${describeApiError(readError).summary} Check Inbox before trying again.`,
+      });
     } else if (plan && TERMINAL.has(plan.status)) {
       setMessage({
         tone: "error",

@@ -21,13 +21,19 @@ function inUse(status: MemoryEmbeddingsStatus): string {
   return parts.join(" · ");
 }
 
+/**
+ * Model rows for the saved setting (read from the live status) or for a draft (read from the draft alone, so an
+ * active model's id, dimensions and profile are never shown beside a different draft).
+ */
 function modelRows(
   saved: MemorySearchDraft,
   status: MemoryEmbeddingsStatus,
   phase: MemorySearchPhase,
   runningModel: string | undefined,
+  fromDraft: boolean,
 ): Row[] {
-  if (saved.provider === "off" && status.effectiveProvider === "pseudo") {
+  const live = fromDraft ? undefined : status;
+  if (saved.provider === "off" && (fromDraft || status.effectiveProvider === "pseudo")) {
     return [
       ["Model id", "none"],
       ["Dimensions", "none"],
@@ -36,19 +42,19 @@ function modelRows(
     ];
   }
   const modelId =
-    status.modelId ?? runningModel ?? saved.model ?? (saved.provider === "local" ? DEFAULT_DOWNLOAD.id : undefined);
+    live?.modelId ?? runningModel ?? saved.model ?? (saved.provider === "local" ? DEFAULT_DOWNLOAD.id : undefined);
   const catalog = saved.provider === "local" && !saved.url ? findDownload(modelId) : undefined;
   const dimensions =
-    status.dimensions ?? catalog?.dimensions ?? (saved.dimensions ? Number(saved.dimensions) : undefined);
+    live?.dimensions ?? catalog?.dimensions ?? (saved.dimensions ? Number(saved.dimensions) : undefined);
   const provider =
-    status.effectiveProvider !== "pseudo"
-      ? status.effectiveProvider
+    live && live.effectiveProvider !== "pseudo"
+      ? live.effectiveProvider
       : saved.provider === "local"
         ? "llamacpp"
         : "remote";
-  const active = status.matchMode === "meaning";
+  const active = live?.matchMode === "meaning";
   const profile =
-    status.reindex.targetProfileId ??
+    live?.reindex.targetProfileId ??
     (modelId && dimensions ? memoryEmbeddingProfileId(provider, modelId, dimensions) : undefined);
   const rows: Row[] = [
     [
@@ -59,13 +65,13 @@ function modelRows(
     [
       "Profile id",
       profile
-        ? `${profile}${active ? "" : phase.kind === "checksum_failed" ? " (not active)" : catalog ? " (after download)" : " (after save)"}`
+        ? `${profile}${active ? "" : live && phase.kind === "checksum_failed" ? " (not active)" : catalog ? " (after download)" : " (after save)"}`
         : "none",
     ],
   ];
-  if (catalog && phase.kind === "checksum_failed") {
+  if (live && catalog && phase.kind === "checksum_failed") {
     rows.push(["Expected sha256", catalog.sha256], ["Check result", "sha_mismatch"]);
-  } else if (phase.kind === "failed") {
+  } else if (live && phase.kind === "failed") {
     rows.push(["Server failure", phase.cause ?? "unknown"]);
   } else if (catalog && !active && catalog.id !== SMALLER_DOWNLOAD.id) {
     rows.push([
@@ -108,7 +114,7 @@ export function MemorySearchTechnicalDetails({
   if (dirty) rows.push(["Draft", describeDraft(draft)]);
   // The managed server's model describes the saved setting only; a draft names its own.
   const runningModel = dirty ? undefined : status.server?.modelId;
-  rows.push(["In use", inUse(status)], ...modelRows(dirty ? draft : saved, status, phase, runningModel));
+  rows.push(["In use", inUse(status)], ...modelRows(dirty ? draft : saved, status, phase, runningModel, dirty));
   if (status.reindex.state !== "idle" || status.reindex.total > 0) {
     const { state, current, stale, total, lastError } = status.reindex;
     rows.push([

@@ -49,7 +49,7 @@ export interface MemoryEmbeddingReindexEmbedInput {
 export interface MemoryEmbeddingReindexDeps {
   storage: {
     memoryRecall: Pick<AsyncStorage["memoryRecall"], "listEmbeddingRepairPage" | "countEmbeddingProfiles"> &
-      Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts">>;
+      Partial<Pick<AsyncStorage["memoryRecall"], "backfillLearningVectorArtifacts" | "isEmbeddingRepairChunkEligible">>;
     knowledge: Pick<AsyncStorage["knowledge"], "updateChunkEmbedding">;
   };
   /** One embedding through the shared seam (`generateEmbedding`, purpose `embedding_repair`). */
@@ -97,6 +97,8 @@ export class MemoryEmbeddingReindexService {
     this.requested = true;
     const loop = this.drain().finally(() => {
       if (this.loop === loop) this.loop = undefined;
+      // A nudge that arrived after the last pass checked for one still gets its pass.
+      if (this.requested && !this.closed) this.start();
     });
     this.loop = loop;
     this.deps.registerBackgroundTask?.(loop);
@@ -217,11 +219,13 @@ export class MemoryEmbeddingReindexService {
   private async embedChunk(
     target: MemoryEmbeddingProfile,
     controller: AbortController,
-    chunk: { workspaceId: string; content: string },
+    chunk: { chunkId: string; workspaceId: string; content: string },
   ): Promise<GeneratedEmbedding | PassOutcome | "skip"> {
     for (let attempt = 0; ; attempt += 1) {
       const before = await this.checkpoint(target, controller);
       if (before) return before;
+      // A record forgotten after its page was read is never sent to the embedding service.
+      if ((await this.recall.isEmbeddingRepairChunkEligible?.({ chunkId: chunk.chunkId })) === false) return "skip";
       const generated = await this.deps.embed({
         text: chunk.content,
         workspaceId: chunk.workspaceId,
