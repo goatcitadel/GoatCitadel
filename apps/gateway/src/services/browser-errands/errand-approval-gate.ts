@@ -325,9 +325,14 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   /** Inbox evidence: the operator approved, but the page changed, so the action was not taken. */
-  const recordSuperseded = async (asked: Asked, originChanged: boolean, reasked: boolean): Promise<void> => {
+  const recordSuperseded = async (
+    asked: Asked,
+    originChanged: boolean,
+    reasked: boolean,
+    reason: "page_changed" | "inspection_unavailable" | "evidence_unavailable" = "page_changed",
+  ): Promise<void> => {
     try {
-      await appendSuperseded(asked, originChanged, reasked);
+      await appendSuperseded(asked, originChanged, reasked, reason);
     } catch (error) {
       // Evidence only: the action is still not taken, and the errand carries on with its re-ask or give-up.
       // eslint-disable-next-line no-console -- bounded diagnostic; the approval record itself is already committed.
@@ -338,13 +343,18 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     }
   };
 
-  const appendSuperseded = async (asked: Asked, originChanged: boolean, reasked: boolean): Promise<void> => {
+  const appendSuperseded = async (
+    asked: Asked,
+    originChanged: boolean,
+    reasked: boolean,
+    reason: string,
+  ): Promise<void> => {
     await storage.approvalEvents.append({
       approvalId: asked.approvalId,
       eventType: "superseded",
       actorId: "system:errand",
       payload: {
-        reason: "page_changed",
+        reason,
         actedOn: false,
         originChanged,
         approvedOrigin: asked.origin,
@@ -482,12 +492,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   /** True when the page still shows what the operator approved. */
   const pageUnchanged = async (
     asked: Asked,
-  ): Promise<{
-    unchanged: boolean;
-    originChanged: boolean;
-    target: ErrandTargetInfo | null;
-    dragSource?: ErrandTargetInfo | null;
-  }> => {
+  ): Promise<
+    | {
+        unchanged: boolean;
+        originChanged: boolean;
+        target: ErrandTargetInfo | null;
+        dragSource?: ErrandTargetInfo | null;
+      }
+    | undefined
+  > => {
     if (originOf(requireBrowser().currentUrl()) !== asked.origin) {
       return { unchanged: false, originChanged: true, target: null };
     }
@@ -497,13 +510,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     const targets: Array<ErrandTargetInfo | null> = [];
     // Each read temporarily hides the same overlay; finish restoring it before hiding it for the next target.
     for (const [index, expected] of expectedTargets.entries()) {
-      targets.push(
-        await (
-          index === 0 && asked.input.targetsFocus
-            ? requireBrowser().describeFocusedBeneathOverlay()
-            : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
-        ).catch(() => null),
-      );
+      const target = await (
+        index === 0 && asked.input.targetsFocus
+          ? requireBrowser().describeFocusedBeneathOverlay()
+          : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
+      ).catch(() => undefined);
+      if (target === undefined) return undefined;
+      targets.push(target);
     }
     return {
       unchanged: expectedTargets.every((expected, index) =>
@@ -564,21 +577,32 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         return answer;
       }
       const check = await pageUnchanged(asked);
+      if (!check) {
+        await recordSuperseded(asked, false, false, "inspection_unavailable");
+        lastReason = "GoatCitadel could not verify the approved browser target.";
+        return "denied";
+      }
       if (check.unchanged) {
         lastApproved = asked.approvalId;
         await restoreDriving(drivingBanner, card.shown, input);
         return "approved";
       }
       const giveUp = reasks >= ERRAND_MAX_PAGE_CHANGED_REASKS;
-      await recordSuperseded(asked, check.originChanged, !giveUp);
       if (giveUp) {
+        await recordSuperseded(asked, check.originChanged, false);
         lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
         return "denied";
       }
       const pageUrl = requireBrowser().currentUrl();
       const peopleScreenshotPng = await requireBrowser()
         .captureForPeople()
-        .catch(() => input.peopleScreenshotPng);
+        .catch(() => undefined);
+      if (!peopleScreenshotPng?.length || requireBrowser().currentUrl() !== pageUrl) {
+        await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");
+        lastReason = "GoatCitadel could not capture fresh evidence for the changed page.";
+        return "denied";
+      }
+      await recordSuperseded(asked, check.originChanged, true);
       input = {
         ...input,
         pageUrl,

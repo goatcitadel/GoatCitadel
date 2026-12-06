@@ -103,8 +103,8 @@ describe("SecretStoreService", () => {
       },
     });
     expect(JSON.stringify(options)).not.toContain("fixture-parent-secret");
-    (callback as NativeReadCallback)(null, Buffer.from("秘密 café"), Buffer.alloc(0));
-    await expect(pending).resolves.toBe("秘密 café");
+    (callback as NativeReadCallback)(null, Buffer.from(" 秘密 café \n"), Buffer.alloc(0));
+    await expect(pending).resolves.toBe(" 秘密 café \n");
     expect(spawnSyncMock).not.toHaveBeenCalled();
     expect(execFileMock).toHaveBeenCalledTimes(1);
   });
@@ -133,8 +133,8 @@ describe("SecretStoreService", () => {
         GOATCITADEL_SECRET_ACCOUNT: "test:malformed",
       },
     });
-    (callback as KeychainReadCallback)(null, "fallback fixture\r\n", "");
-    await expect(unavailable).resolves.toBe("fallback fixture");
+    (callback as KeychainReadCallback)(null, " fallback fixture \n\r\n", "");
+    await expect(unavailable).resolves.toBe(" fallback fixture \n");
   });
 
   it("respects explicit keychain disablement even when the packaged pilot is enabled", async () => {
@@ -349,12 +349,20 @@ describe("SecretStoreService", () => {
       .mockReturnValueOnce({ status: 0 } as never)
       .mockReturnValueOnce({ status: 0, stdout: "not-a-custodian", stderr: "" } as never);
     expect(() => service.getCredentialCustodyId()).toThrow("not acknowledged");
-    spawnSyncMock
-      .mockReturnValueOnce({ status: 0 } as never)
-      .mockReturnValueOnce({ status: 4, stdout: "custody_mismatch", stderr: "" } as never);
+    const mismatch = { status: 4, stdout: "custody_mismatch", stderr: "" } as never;
+    spawnSyncMock.mockReturnValueOnce(mismatch);
     expect(() =>
       service.setSecretForCustody("mcp:fixture:environment:version", "private-value", "a".repeat(64)),
     ).toThrow("custody changed");
+    expect(spawnSyncMock).toHaveNthReturnedWith(3, mismatch);
+    expect(spawnSyncMock).toHaveBeenNthCalledWith(
+      3,
+      "powershell",
+      expect.any(Array),
+      expect.objectContaining({
+        env: expect.objectContaining({ GOATCITADEL_SECRET_CUSTODY: "a".repeat(64) }),
+      }),
+    );
   });
 
   it("validates provider/account inputs before calling the host keychain", () => {
@@ -389,7 +397,7 @@ describe("SecretStoreService", () => {
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
-      .mockReturnValueOnce({ status: 0, stdout: "sk-test\n", stderr: "" } as never)
+      .mockReturnValueOnce({ status: 0, stdout: "sk-test", stderr: "" } as never)
       .mockReturnValueOnce({ status: 1, stdout: "", stderr: "" } as never);
 
     service.setProviderApiKey(" OpenAI ", "sk-test");
@@ -477,6 +485,36 @@ describe("SecretStoreService", () => {
     for (const call of spawnSyncMock.mock.calls) {
       expect(call[2]).toEqual(expect.objectContaining({ windowsHide: true }));
     }
+  });
+
+  it.each([
+    ["win32", "  fixture value \n", "\r\n"],
+    ["darwin", "  fixture value  ", "\n"],
+    ["linux", "  fixture value \n", ""],
+  ] as const)("preserves non-receipt credential whitespace on %s", (platform, secret, terminator) => {
+    setPlatform(platform);
+    const service = new SecretStoreService();
+    spawnSyncMock
+      .mockReturnValueOnce({ status: 0 } as never)
+      .mockReturnValueOnce({ status: 0, stdout: "ok\n" } as never)
+      .mockReturnValueOnce({ status: 0, stdout: secret + terminator } as never);
+    service.setSecret("provider:fixture", secret);
+    const [, args, options] = spawnSyncMock.mock.calls[1]!;
+    if (platform === "darwin") expect(args).toContain(secret);
+    else expect(options).toMatchObject({ input: secret });
+    expect(service.getSecret("provider:fixture")).toBe(secret);
+  });
+
+  it.each([
+    { status: 1, stdout: "", stderr: "Windows credential write failed." },
+    { status: 0, stdout: "", stderr: "" },
+  ])("rejects a failed or unacknowledged Windows write", (result) => {
+    setPlatform("win32");
+    spawnSyncMock.mockReturnValueOnce({ status: 0 } as never).mockReturnValueOnce(result as never);
+    expect(() => new SecretStoreService().setSecret("provider:fixture", "synthetic")).toThrow(
+      /write (failed|was not acknowledged)/u,
+    );
+    expect((spawnSyncMock.mock.calls[1]?.[1] as string[]).at(-1)).toContain("$ErrorActionPreference = 'Stop'");
   });
 
   it.runIf(originalPlatform?.value === "win32")(

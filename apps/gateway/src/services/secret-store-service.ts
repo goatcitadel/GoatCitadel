@@ -8,6 +8,7 @@ import {
   WINDOWS_CREDENTIAL_CUSTODY_READ_SCRIPT,
   WINDOWS_CREDENTIAL_CUSTODY_WRITE_SCRIPT,
   WINDOWS_CREDENTIAL_CUSTODY_DELETE_SCRIPT,
+  WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT,
 } from "./windows-credential-custody.js";
 import {
   decodeMcpCredentialReceipt,
@@ -217,7 +218,7 @@ export class SecretStoreService {
         (error, stdout) => {
           if (error?.code === 3) resolve(undefined);
           else if (error) reject(new SecretStoreUnavailableError("Windows credential read failed."));
-          else resolve(stdout.trim() || undefined);
+          else resolve(readWindowsCredentialOutput(stdout));
         },
       );
     });
@@ -381,17 +382,18 @@ export class SecretStoreService {
 
   private setWindowsCredential(account: string, secret: string): void {
     const script = `
-[Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-[Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-$secretInput = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.UTF8Encoding]::new($false), $false)
-try { $secretValue = $secretInput.ReadToEnd() } finally { $secretInput.Dispose() }
-$vault = [Windows.Security.Credentials.PasswordVault]::new()
-try { $existing = $vault.Retrieve($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT); $vault.Remove($existing) } catch { Write-Output "credential_not_found" | Out-Null }
-$credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)
-$vault.Add($credential)
-Write-Output "ok"
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
+  [Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
+  ${WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT}
+  $vault = [Windows.Security.Credentials.PasswordVault]::new()
+  $credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)
+  $null = $vault.Add($credential)
+  Write-Output 'ok'
+} catch { [Console]::Error.WriteLine('Windows credential write failed.'); exit 1 }
 `;
-    runCommand(
+    const result = runCommand(
       "powershell",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
       {
@@ -400,6 +402,8 @@ Write-Output "ok"
       },
       { stdin: secret, timeoutMs: WINDOWS_CREDENTIAL_TIMEOUT_MS },
     );
+    if (result.stdout.trim() !== "ok")
+      throw new SecretStoreUnavailableError("Windows credential write was not acknowledged.");
   }
 
   private getWindowsCredential(account: string): string | undefined {
@@ -410,8 +414,7 @@ Write-Output "ok"
     if (result.status === 3) {
       return undefined;
     }
-    const value = result.stdout.trim();
-    return value || undefined;
+    return readWindowsCredentialOutput(result.stdout);
   }
 
   private windowsCredentialReadEnv(account: string): Record<string, string> {
@@ -469,7 +472,8 @@ Write-Output "ok"
     if (result.status === 44) {
       return undefined;
     }
-    const value = result.stdout.trim();
+    // Apple's security -w appends one LF to its output.
+    const value = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
     return value || undefined;
   }
 
@@ -495,8 +499,8 @@ Write-Output "ok"
     if (result.status === 1) {
       return undefined;
     }
-    const value = result.stdout.trim();
-    return value || undefined;
+    // libsecret writes the password bytes without a delimiter when stdout is piped.
+    return result.stdout || undefined;
   }
 
   private deleteLinuxCredential(account: string): void {
@@ -540,7 +544,7 @@ function readNativeWindowsCredential(helper: string, lookup: Record<string, stri
           resolve({ status: "missing" });
         } else {
           try {
-            const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout).trim();
+            const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout);
             resolve({ status: "found", value: value || undefined });
           } catch {
             resolve({ status: "unavailable" });
@@ -549,6 +553,11 @@ function readNativeWindowsCredential(helper: string, lookup: Record<string, stri
       },
     );
   });
+}
+
+function readWindowsCredentialOutput(stdout: string): string | undefined {
+  // PowerShell Write-Output adds a line terminator. The stored value may end in one too.
+  return stdout.replace(/\r?\n$/u, "") || undefined;
 }
 
 function unwrapCredential(account: string, value: string | undefined): string | undefined {

@@ -49,7 +49,13 @@ try {
 } catch { [Console]::Error.WriteLine('Windows credential custody is unavailable.'); exit 1 }
 `;
 
-export const WINDOWS_CREDENTIAL_CUSTODY_DELETE_SCRIPT = WINDOWS_CREDENTIAL_CUSTODY_GUARD + WINDOWS_CREDENTIAL_DELETE_SCRIPT;
+export const WINDOWS_CREDENTIAL_CUSTODY_DELETE_SCRIPT =
+  WINDOWS_CREDENTIAL_CUSTODY_GUARD + WINDOWS_CREDENTIAL_DELETE_SCRIPT;
+
+export const WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT = String.raw`
+$secretInput = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.UTF8Encoding]::new($false), $false)
+try { $secretValue = $secretInput.ReadToEnd() } finally { $secretInput.Dispose() }
+`;
 
 export const WINDOWS_CREDENTIAL_CUSTODY_WRITE_FUNCTION = String.raw`
 function Add-GoatOwnedCredential($Vault, $Credential, [string]$Secret) {
@@ -68,12 +74,14 @@ function Add-GoatOwnedCredential($Vault, $Credential, [string]$Secret) {
 }
 `;
 
-export const WINDOWS_CREDENTIAL_CUSTODY_WRITE_SCRIPT = WINDOWS_CREDENTIAL_CUSTODY_GUARD + String.raw`
+export const WINDOWS_CREDENTIAL_CUSTODY_WRITE_SCRIPT =
+  WINDOWS_CREDENTIAL_CUSTODY_GUARD +
+  String.raw`
 ${WINDOWS_CREDENTIAL_CUSTODY_WRITE_FUNCTION}
 try {
   [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
   [Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-  $secretValue = [Console]::In.ReadToEnd()
+  ${WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT}
   if ([String]::IsNullOrWhiteSpace($secretValue)) { throw 'Credential value is required.' }
   $vault = [Windows.Security.Credentials.PasswordVault]::new()
   $credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)

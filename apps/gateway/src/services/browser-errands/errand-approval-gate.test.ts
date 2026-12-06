@@ -516,6 +516,35 @@ describe("errand approval gate", () => {
     expect(gate.lastReason).toBeUndefined();
   });
 
+  it.each(["inspection_unavailable", "evidence_unavailable"] as const)(
+    "withholds the browser action when the approval cannot be reverified: %s",
+    async (reason) => {
+      const { db, host, fake, gate, waitForPending, SESSION_ID, attachments } = setup();
+      const answer = gate.request(
+        approvalInput({
+          target: target({ role: "", text: "", backendNodeId: undefined }),
+        }),
+      );
+      const approvalId = await waitForPending();
+      if (reason === "inspection_unavailable") {
+        fake.browser.describeTargetBeneathOverlay.mockRejectedValueOnce(new Error("inspection failed"));
+      } else {
+        fake.state.url = "https://other.example/checkout";
+        fake.browser.captureForPeople.mockRejectedValueOnce(new Error("capture failed"));
+      }
+      await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("denied");
+      expect(await host.storage.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
+      expect(attachments.upload).toHaveBeenCalledTimes(1);
+      expect(db.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+        expect.objectContaining({
+          eventType: "superseded",
+          payload: expect.objectContaining({ reason, reasked: false, actedOn: false }),
+        }),
+      );
+    },
+  );
+
   it("still re-asks when the superseded evidence cannot be recorded", async () => {
     const { db, host, fake, gate, waitForPending, SESSION_ID } = setup({ failSupersededAppend: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
