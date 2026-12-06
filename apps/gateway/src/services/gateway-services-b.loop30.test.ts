@@ -84,11 +84,12 @@ describe("Gateway Services B loop 30 coverage", () => {
   });
 
   it("parses JSON from text-array approval responses and stores configured model metadata", async () => {
+    const maxPayloadChars = 200;
     const ctx = createApprovalHarness({
       config: {
         providerId: "anthropic",
         model: "claude-loop30",
-        maxPayloadChars: 160,
+        maxPayloadChars,
       },
       response: {
         choices: [
@@ -113,11 +114,15 @@ describe("Gateway Services B loop 30 coverage", () => {
 
     await ctx.service.explainApproval({
       ...approval,
-      payload: { value: "safe context".repeat(20) },
+      payload: { value: `safe context ${"x".repeat(240)} past payload limit` },
     });
 
     const request = ctx.chatCompletions.mock.calls[0]?.[0] as ChatCompletionRequest;
-    expect(String(request.messages[1]?.content)).toContain("...");
+    const serialized = String(request.messages[1]?.content).split("\n\n").at(-1) ?? "";
+    expect(serialized).toContain("safe context");
+    expect(serialized.endsWith("...")).toBe(true);
+    expect(serialized.slice(0, -3)).toHaveLength(maxPayloadChars);
+    expect(serialized).not.toContain("past payload limit");
     expect(ctx.setExplanation).toHaveBeenCalledWith(
       "approval-loop30",
       expect.objectContaining({
@@ -258,7 +263,7 @@ describe("Gateway Services B loop 30 coverage", () => {
     expect(ctx.publishRealtime).not.toHaveBeenCalled();
   });
 
-  it("reports keychain status and unavailable status without exposing secret-store failures", () => {
+  it("reports whether the keychain contains a provider credential", () => {
     setPlatform("linux");
     const service = new SecretStoreService();
     spawnSyncMock
@@ -276,6 +281,19 @@ describe("Gateway Services B loop 30 coverage", () => {
       hasSecret: false,
       source: "none",
     });
+  });
+
+  it("returns a safe status when the keychain command is unavailable", () => {
+    setPlatform("linux");
+    spawnSyncMock.mockReturnValueOnce({ status: 1, stdout: "", stderr: "missing secret-tool" } as never);
+    expect(new SecretStoreService().status("openai")).toEqual({
+      providerId: "openai",
+      hasSecret: false,
+      source: "none",
+    });
+  });
+
+  it("recognizes secret-store backend errors", () => {
     expect(isSecretStoreUnavailableLikeError(new SecretStoreUnavailableError("secret store unavailable"))).toBe(true);
     expect(isSecretStoreUnavailableLikeError(new Error("Windows.Security.Credentials failed"))).toBe(true);
     expect(isSecretStoreUnavailableLikeError(new Error("System.Runtime.WindowsRuntime unavailable"))).toBe(true);
