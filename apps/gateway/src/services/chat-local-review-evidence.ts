@@ -65,7 +65,7 @@ function readReviewSignal(text: string): { rating: number; reviewCount: number }
 export function isLocalReviewRankingTurn(content: string, researchListIntent: boolean): boolean {
   return (
     researchListIntent &&
-    /\b(?:best|top|highest|most)\s+(?:(?:customer|online)\s+)?(?:reviewed|rated|reviews?)\b/i.test(content)
+    /\b(?:best|top|highest|most)[\s-]+(?:(?:customer|online)\s+)?(?:reviewed|rated|reviews?)\b/i.test(content)
   );
 }
 

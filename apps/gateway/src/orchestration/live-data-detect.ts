@@ -30,6 +30,11 @@ const LOCAL_RESEARCH_LOCATION_REGEX =
 const LOCAL_RESEARCH_NAMED_LOCATION_REGEX =
   /\b(?:in|around|near)\s+(?:(?:downtown|central|midtown|uptown|greater|north(?:ern)?|south(?:ern)?|east(?:ern)?|west(?:ern)?)\s+)?[A-Z][\p{L}.'-]*(?:\s+[A-Z][\p{L}.'-]*){0,3}(?:,\s*[A-Z]{2})?\b/u;
 
+/** Whether the request names a place, such as "in central Seattle" or "near Portland, OR". */
+export function hasNamedLocalResearchLocation(content: string): boolean {
+  return LOCAL_RESEARCH_NAMED_LOCATION_REGEX.test(content);
+}
+
 const LOCAL_RESEARCH_ENTITY_REGEX =
   /\b(?:stores?|shops?|retailers?|restaurants?|cafes?|coffee\s+shops?|bars?|venues?|locations?|business(?:es)?|clinics?|offices?|dealers?|tabletop|board\s*games?|game\s+stores?|clowns?|entertainers?|performers?)\b/i;
 

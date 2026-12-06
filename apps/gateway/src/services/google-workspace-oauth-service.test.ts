@@ -3,7 +3,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ConflictError, ValidationError, type IntegrationConnection } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  HEARTBEAT_PERMISSION_PROFILE_ID,
+  ValidationError,
+  type IntegrationConnection,
+} from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
 
@@ -210,6 +215,43 @@ describe("Google Workspace sign-in", { timeout: 60_000 }, () => {
     const bound = await ctx.service.normalizeToolRequest(request);
     expect(bound.args).toEqual({ ...request.args, connectionId: connection.connectionId });
     expect(bound.googleReadSignInId).toEqual(expect.any(String));
+  });
+  it("never binds an omitted account to another workspace's or a reauth-needed connection", async () => {
+    const draft = {
+      toolName: "gmail.save_draft",
+      agentId: "assistant",
+      sessionId: "chat-test",
+      turnId: "turn-test",
+      workspaceId: "default",
+      args: { to: ["plumber@example.com"], subject: "Quote", bodyText: "Hello" },
+    };
+    for (const change of [{ workspaceId: "other-workspace" }, { status: "error" as const }]) {
+      const ctx = setup();
+      const connection = await googleConnection();
+      await connect(ctx, connection.connectionId, ["gmail.drafts"], {
+        scope: "https://www.googleapis.com/auth/gmail.compose",
+      });
+      await storage.integrationConnections.update(connection.connectionId, change);
+      await expect(ctx.service.normalizeToolRequest(draft)).rejects.toThrow(/Connect Google and enable/);
+      await storage.integrationConnections.update(connection.connectionId, { status: "disconnected", enabled: false });
+    }
+  });
+  it("tells a scheduled heartbeat read to name its account", async () => {
+    const ctx = setup();
+    const connection = await googleConnection({ calendarRead: true });
+    await connect(ctx, connection.connectionId, ["calendar.read"], { scope: CALENDAR_READONLY });
+    const request = {
+      toolName: "calendar.list",
+      agentId: "assistant",
+      sessionId: "heartbeat",
+      turnId: "turn-heartbeat",
+      workspaceId: "default",
+      policyContext: { permissionProfileId: HEARTBEAT_PERMISSION_PROFILE_ID },
+      args: { fromIso: "2026-11-17T20:00:00-08:00", toIso: "2026-11-17T21:00:00-08:00" },
+    };
+    await expect(ctx.service.normalizeToolRequest(request as never)).rejects.toThrow(
+      /Scheduled runs do not pick a Google account/,
+    );
   });
   it("repairs a Calendar read with legacy date fields and binds it to the only eligible sign-in", async () => {
     const ctx = setup();

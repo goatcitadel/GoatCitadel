@@ -187,6 +187,7 @@ import {
   extractExternalResearchSubject,
   hasExternalResearchIntent,
   hasLiveDataIntent,
+  hasNamedLocalResearchLocation,
   hasPublicAmazonLookupIntent,
   hasResearchListIntent,
 } from "../orchestration/live-data-detect.js";
@@ -11706,7 +11707,7 @@ function buildClarificationPromptIfNeeded(userPrompt: string): string | undefine
     hasResearchListIntent(userPrompt) &&
     /\b(?:near me|nearby)\b/i.test(userPrompt) &&
     !/\b\d{5}(?:-\d{4})?\b/.test(userPrompt) &&
-    !/\b(?:in|around)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\b/.test(userPrompt)
+    !hasNamedLocalResearchLocation(userPrompt)
   ) {
     questions.push(LOCAL_RESEARCH_LOCATION_QUESTION);
   }
