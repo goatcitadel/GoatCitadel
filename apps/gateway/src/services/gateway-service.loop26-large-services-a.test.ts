@@ -90,6 +90,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       },
       lastChatStreamPurgeAt: 0,
       storage: {
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatStreamEvents: {
           append: vi.fn(),
           getLatestSequence: vi.fn(() => 3),
@@ -609,6 +610,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       lastChatStreamPurgeAt: Date.now(),
       recordDevDiagnostic: vi.fn(),
       storage: {
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatMessages: {
           get: vi.fn(() => ({
             messageId: "assistant-1",
@@ -624,6 +626,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
         },
         chatTurnTraces: {
           get: vi.fn(() => trace),
+          getForUpdate: vi.fn(() => trace),
         },
       },
     });

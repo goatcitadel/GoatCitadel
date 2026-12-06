@@ -131,9 +131,7 @@ describe("chat turn dispatch loop 31 execution coverage", () => {
       "chat_thread_turn_appended",
       { mutationLifecycle: undefined, runId: undefined },
     );
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", "run-1", {
-      reservation: true,
-    });
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.streamPersistedChatTurnEvents).toHaveBeenCalledWith("session-1", "turn-1", {
       liveTail: true,
       returnOnDurableInterrupt: true,

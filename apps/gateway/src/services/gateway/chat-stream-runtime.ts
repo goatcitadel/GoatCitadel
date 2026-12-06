@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ChatStreamChunk, ChatStreamChunkDraft, ChatTurnTraceRecord } from "@goatcitadel/contracts";
+import {
+  isChatTurnTerminalStatus,
+  type ChatStreamChunk,
+  type ChatStreamChunkDraft,
+  type ChatTurnTraceRecord,
+} from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ActiveChatTurnStreamExecution, ChatTurnExecutionRegistry } from "../chat-turn-execution-registry.js";
 import type { ChatTurnStreamRegistrationOptions } from "../chat-turn-runtime-collaborators.js";
@@ -36,6 +41,7 @@ export interface GatewayChatStreamRuntimeHost {
   chatTurnExecutionRegistry: ChatTurnExecutionRegistry;
   createHydratedChatTurnTrace(turnId: string, trace: ChatTurnTraceRecord): Promise<ChatTurnTraceRecord>;
   beforeDeliverTerminalChatStreamEvent?(input: { runId: string; sessionId: string; turnId: string }): Promise<boolean>;
+  reportRetentionFailure?(): void;
   persistChatStreamChunk?(
     chunk: PersistableChatStreamChunk,
     runId?: string,
@@ -68,11 +74,9 @@ export class GatewayChatStreamRuntime {
     options?: ChatTurnStreamRegistrationOptions,
   ): Promise<ActiveChatTurnStreamExecution> {
     const latestSequence = await this.host.storage.chatStreamEvents.getLatestSequence(turnId);
-    if (options?.reservation !== true) {
-      this.secretProjector.beginTurn(turnId, {
-        suppressTextUntilTerminal: options?.continuation === true || latestSequence > 1,
-      });
-    }
+    this.secretProjector.beginTurn(turnId, {
+      suppressTextUntilTerminal: options?.continuation === true || latestSequence > 1,
+    });
     return this.host.chatTurnExecutionRegistry.registerActiveStream(sessionId, turnId, latestSequence, runId, {
       onClose: () => this.secretProjector.resetTurn(turnId),
     });
@@ -160,7 +164,15 @@ export class GatewayChatStreamRuntime {
     // Wake any live-tail reader immediately so it doesn't wait out the poll
     // interval before forwarding this chunk to the client (P0-#1).
     this.signalChatStreamEvent(projectedChunk.turnId);
-    await this.purgeExpiredChatStreamEventsIfNeeded();
+    try {
+      await this.purgeExpiredChatStreamEventsIfNeeded();
+    } catch {
+      try {
+        this.host.reportRetentionFailure?.();
+      } catch {
+        // Diagnostics must not change the result of an already-persisted write.
+      }
+    }
     return enriched;
   }
 
@@ -171,7 +183,8 @@ export class GatewayChatStreamRuntime {
     }
     this.lastChatStreamPurgeAt = now;
     const cutoffIso = new Date(now - CHAT_STREAM_EVENT_RETENTION_MS).toISOString();
-    await this.host.storage.chatStreamEvents.purgeBefore(cutoffIso);
+    // Use a savepoint when the append belongs to a larger storage transaction.
+    await this.host.storage.runImmediateTransaction(() => this.host.storage.chatStreamEvents.purgeBefore(cutoffIso));
   }
 
   public async *streamPersistedChatTurnEvents(
@@ -197,7 +210,6 @@ export class GatewayChatStreamRuntime {
         afterSequence = priorPayload?.type === "done" ? Math.max(0, priorEvent.sequence - 1) : priorEvent.sequence;
       } else {
         const terminalFallback = yield* this.streamTurnStateFallback(sessionId, turnId, options.sinceEventId);
-        afterSequence = await storage.chatStreamEvents.getLatestSequence(turnId);
         if (terminalFallback || !options?.liveTail) {
           return;
         }
@@ -441,6 +453,11 @@ export class GatewayChatStreamRuntime {
     if (trace.sessionId !== sessionId) {
       return true;
     }
+    if (!isChatTurnTerminalStatus(trace.status) || this.getActiveChatTurnStream(turnId)?.isActive()) {
+      // A live producer owns the sequence. Replay the retained stream from its
+      // beginning and let the reader skip any sequences it already received.
+      return false;
+    }
     const hydratedTrace = await this.host.createHydratedChatTurnTrace(turnId, trace);
     const terminalRunId = hydratedTrace.durable?.runId;
     const assistantMessage = trace.assistantMessageId
@@ -468,40 +485,66 @@ export class GatewayChatStreamRuntime {
         return true;
       }
     }
-    const persist = this.host.persistChatStreamChunk ?? ((chunk, runId) => this.persistChatStreamChunk(chunk, runId));
-    yield await persist(
-      {
-        type: "trace_update",
-        sessionId,
-        turnId,
-        trace: hydratedTrace,
-      } as PersistableChatStreamChunk,
-      hydratedTrace.durable?.runId,
-    );
-    if (assistantMessage) {
-      yield await persist(
-        {
-          type: "message_done",
-          sessionId,
-          turnId,
-          messageId: assistantMessage.messageId,
-          content: assistantMessage.content,
-          repaired: Boolean(hydratedTrace.completion?.repaired),
-        } as PersistableChatStreamChunk,
-        hydratedTrace.durable?.runId,
-      );
-      yield await persist(
-        {
-          type: "done",
-          sessionId,
-          turnId,
-          messageId: assistantMessage.messageId,
-        } as PersistableChatStreamChunk,
-        hydratedTrace.durable?.runId,
-      );
-      return true;
+    const chunks = await this.host.storage.runImmediateTransaction(async () => {
+      // Concurrent reconnects serialize materialization on the canonical turn
+      // row. Finish the batch before yielding so delivery never holds the lock.
+      const current = await this.host.storage.chatTurnTraces.getForUpdate(turnId);
+      if (current.sessionId !== sessionId) {
+        return [];
+      }
+      if (
+        current.status !== trace.status ||
+        current.assistantMessageId !== trace.assistantMessageId ||
+        current.durable?.runId !== trace.durable?.runId ||
+        this.getActiveChatTurnStream(turnId)?.isActive()
+      ) {
+        return undefined;
+      }
+      const persist = this.host.persistChatStreamChunk ?? ((chunk, runId) => this.persistChatStreamChunk(chunk, runId));
+      const recovered = [
+        await persist(
+          {
+            type: "trace_update",
+            sessionId,
+            turnId,
+            trace: hydratedTrace,
+          },
+          terminalRunId,
+        ),
+      ];
+      if (assistantMessage) {
+        recovered.push(
+          await persist(
+            {
+              type: "message_done",
+              sessionId,
+              turnId,
+              messageId: assistantMessage.messageId,
+              content: assistantMessage.content,
+              repaired: Boolean(hydratedTrace.completion?.repaired),
+            },
+            terminalRunId,
+          ),
+        );
+        recovered.push(
+          await persist(
+            {
+              type: "done",
+              sessionId,
+              turnId,
+              messageId: assistantMessage.messageId,
+            },
+            terminalRunId,
+          ),
+        );
+      }
+      return recovered;
+    });
+    if (!chunks) {
+      return false;
     }
-    return false;
+    yield* chunks;
+    return true;
   }
 }
 

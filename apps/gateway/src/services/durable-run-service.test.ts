@@ -5369,6 +5369,36 @@ describe("DurableRunService", () => {
     expect(runs.get(run.runId)?.status).toBe("completed");
   });
 
+  it("publishes exhausted version conflicts once and preserves the last conflict", async () => {
+    const run = createRun("run-conflict-exhausted", "running");
+    const publishRealtime = vi.fn();
+    const context = createContext(new Map([[run.runId, run]]), [], [], { publishRealtime });
+    const service = new DurableRunService(context as unknown as ServiceContext);
+    const firstConflict = new Error(`Durable run ${run.runId} update conflict on first read`);
+    const lastConflict = new Error(`Durable run ${run.runId} update conflict on final read`);
+    const update = vi
+      .fn()
+      .mockRejectedValueOnce(firstConflict)
+      .mockRejectedValueOnce(firstConflict)
+      .mockRejectedValueOnce(lastConflict);
+
+    await expect(service["retryDurableRunUpdate"](run.runId, update)).rejects.toBe(lastConflict);
+    expect(update).toHaveBeenCalledTimes(3);
+    expect(publishRealtime).toHaveBeenCalledExactlyOnceWith(
+      "durable_run_update_conflict_exhausted",
+      "durable",
+      { runId: run.runId, attempts: 3, error: lastConflict.message },
+      { eventClass: "operational_signal", eventAuthority: "retained_stream", links: { runId: run.runId } },
+    );
+
+    publishRealtime.mockClear();
+    const unrelatedError = new Error("Database unavailable");
+    const unrelatedUpdate = vi.fn().mockRejectedValue(unrelatedError);
+    await expect(service["retryDurableRunUpdate"](run.runId, unrelatedUpdate)).rejects.toBe(unrelatedError);
+    expect(unrelatedUpdate).toHaveBeenCalledOnce();
+    expect(publishRealtime).not.toHaveBeenCalled();
+  });
+
   it("emits a boot resume summary and prunes orphan checkpoints on startWorker", async () => {
     const runs = new Map<string, DurableRunRecord>([
       [
