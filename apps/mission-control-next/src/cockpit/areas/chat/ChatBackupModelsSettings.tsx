@@ -33,11 +33,13 @@ export function ChatBackupModelsSettings({
   switchOn,
   disabled,
   featureOffLink,
+  onSave,
 }: {
   dock: Dock;
   switchOn?: boolean;
   disabled: boolean;
   featureOffLink: ReactNode;
+  onSave: (backups: Backup[]) => Promise<void>;
 }) {
   const singular = dock.prefs?.providerFallback;
   const saved = dock.prefs?.providerFallbacks ?? (singular ? [singular] : []);
@@ -65,7 +67,7 @@ export function ChatBackupModelsSettings({
 
   return (
     <ContextDisclosure summary="Provider fallback">
-      <p role="status">{status}</p>
+      <p>{status}</p>
       <p>
         Choose up to three backup models. Chat tries them in order if the initial response fails before any tool runs.
       </p>
@@ -74,9 +76,10 @@ export function ChatBackupModelsSettings({
         dock={dock}
         saved={saved}
         disabled={disabled}
+        onSave={onSave}
       />
       {routing?.fallbackUsed ? (
-        <p role="status">
+        <p>
           Selected turn switched from {routing.primaryProviderId ?? "unknown provider"} /{" "}
           {routing.primaryModel ?? "unknown model"} to{" "}
           {routing.effectiveProviderId ?? routing.fallbackProviderId ?? "unknown provider"} /{" "}
@@ -87,11 +90,21 @@ export function ChatBackupModelsSettings({
   );
 }
 
-function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock; saved: Backup[]; disabled: boolean }) {
+function BackupEditor({
+  dock,
+  saved,
+  disabled: controlsDisabled,
+  onSave,
+}: {
+  dock: Dock;
+  saved: Backup[];
+  disabled: boolean;
+  onSave: (backups: Backup[]) => Promise<void>;
+}) {
   const nextId = useRef(saved.length);
   const [rows, setRows] = useState<BackupRow[]>(() => saved.map((backup, id) => ({ ...backup, id })));
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+  const validationId = useId();
   const busy = saving || controlsDisabled || !dock.prefs;
   const backups = rows.map(({ providerId, model, allowLocalToCloud }) => ({
     providerId,
@@ -120,15 +133,11 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
         !savedKeys.has(targetKey(backup)),
     ),
   );
-  const disabled = busy || incomplete || unavailable || repeated || matchesPrimary || sameBackups(backups, saved);
-
-  function updateRows(update: (current: BackupRow[]) => BackupRow[]) {
-    setSaveError(false);
-    setRows(update);
-  }
+  const invalid = repeated || matchesPrimary || unavailable;
+  const disabled = busy || incomplete || invalid || sameBackups(backups, saved);
 
   function move(index: number, by: -1 | 1) {
-    updateRows((current) => {
+    setRows((current) => {
       const row = current[index];
       const neighbor = current[index + by];
       if (!row || !neighbor) return current;
@@ -142,11 +151,8 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
   async function save() {
     if (disabled) return;
     setSaving(true);
-    setSaveError(false);
     try {
-      await dock.onPrefPatch({ providerFallbacks: backups });
-    } catch {
-      setSaveError(true);
+      await onSave(backups);
     } finally {
       setSaving(false);
     }
@@ -155,7 +161,7 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
   return (
     <>
       {rows.length > 0 ? (
-        <ol className="cockpit-chat-backup-list">
+        <ol className="cockpit-chat-backup-list" aria-describedby={invalid ? validationId : undefined}>
           {rows.map((row, index) => (
             <BackupFields
               key={row.id}
@@ -166,17 +172,21 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
               first={index === 0}
               last={index === rows.length - 1}
               onChange={(backup) =>
-                updateRows((current) => current.map((item) => (item.id === row.id ? { ...backup, id: row.id } : item)))
+                setRows((current) => current.map((item) => (item.id === row.id ? { ...backup, id: row.id } : item)))
               }
               onMove={(by) => move(index, by)}
-              onRemove={() => updateRows((current) => current.filter((item) => item.id !== row.id))}
+              onRemove={() => setRows((current) => current.filter((item) => item.id !== row.id))}
             />
           ))}
         </ol>
       ) : null}
-      {repeated ? <p role="alert">Choose a different provider or model for each backup.</p> : null}
-      {matchesPrimary ? <p role="alert">Choose a backup model different from the primary route.</p> : null}
-      {unavailable ? <p role="alert">Choose an available provider or remove that backup.</p> : null}
+      {invalid ? (
+        <div id={validationId}>
+          {repeated ? <p>Choose a different provider or model for each backup.</p> : null}
+          {matchesPrimary ? <p>Choose a backup model different from the primary route.</p> : null}
+          {unavailable ? <p>Choose an available provider or remove that backup.</p> : null}
+        </div>
+      ) : null}
       <div className="cockpit-chat-backup-actions">
         <button
           type="button"
@@ -184,7 +194,7 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
           disabled={busy || rows.length >= MAX_BACKUPS}
           onClick={() => {
             const id = nextId.current++;
-            updateRows((current) => [...current, { ...EMPTY_BACKUP, id }]);
+            setRows((current) => [...current, { ...EMPTY_BACKUP, id }]);
           }}
         >
           Add backup
@@ -193,7 +203,6 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
           {saving ? "Saving backups…" : "Save backups"}
         </button>
       </div>
-      {saveError ? <p role="alert">Could not save the backups. Check the conversation and try again.</p> : null}
     </>
   );
 }

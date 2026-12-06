@@ -16,7 +16,8 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
   const subagentsSwitchOn = useFeatureSwitchOn("chatDelegationControlsV1Enabled");
   const [confirmationSessionId, setConfirmationSessionId] = useState<string>();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<{ sessionId: string | null; message: string }>();
+  const error = failure?.sessionId === dock.selectedSessionId ? failure.message : undefined;
   const automaticAvailable = Boolean(dock.automaticFanout?.enabled);
   const confirmAutomatic =
     automaticAvailable && confirmationSessionId !== undefined && confirmationSessionId === dock.selectedSessionId;
@@ -28,14 +29,17 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
   useEffect(() => {
     if (!confirmAutomatic) setConfirmationSessionId(undefined);
   }, [confirmAutomatic]);
-  const perform = async (action: () => Promise<void>) => {
+  const perform = async (
+    action: () => Promise<void>,
+    message = "Could not apply this change. Check the conversation and its current permissions, then try again.",
+  ) => {
     if (busy) return;
     setPending(true);
-    setError(undefined);
+    setFailure(undefined);
     try {
       await action();
     } catch {
-      setError("Could not apply this change. Check the conversation and its current permissions, then try again.");
+      setFailure({ sessionId: dock.selectedSessionId, message });
     } finally {
       setPending(false);
     }
@@ -78,6 +82,12 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
           disabled={busy}
           switchOn={fallbackSwitchOn}
           featureOffLink={<FeatureOffLink flag="chatProviderFallbackV1Enabled" />}
+          onSave={(providerFallbacks) =>
+            perform(
+              () => dock.onPrefPatch({ providerFallbacks }),
+              "Could not save the backups. Check the conversation and try again.",
+            )
+          }
         />
       </fieldset>
       <ContextDisclosure summary="Subagents and coding delegates">
