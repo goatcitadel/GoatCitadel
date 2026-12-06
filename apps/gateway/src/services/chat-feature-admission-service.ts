@@ -165,8 +165,12 @@ export async function resolveChatFeatureAdmission(
   ) {
     const primary = { providerId: route.effectiveProviderId, model: route.effectiveModel };
     const enabled = await isEnabled("chatProviderFallbackV1Enabled");
-    const fallbacks = enabled ? route.providerFallbacks : undefined;
-    const fallback = enabled && !fallbacks ? route.providerFallback : undefined;
+    // A preview can include a listed model without a verifiable context window.
+    // Bind only verifiable routes while retaining the hash of the entire saved list.
+    const candidates = enabled ? route.providerFallbacks : undefined;
+    const verified = candidates?.filter((target) => host.routeFingerprint(target));
+    const fallbacks = verified?.length ? verified : undefined;
+    const fallback = enabled && !candidates ? route.providerFallback : undefined;
     const fallbackPreferenceSha256 = fallbacks ? route.fallbackPreferenceSha256 : undefined;
     const fingerprint = host.routeFingerprint(primary, fallbacks ?? fallback, fallbackPreferenceSha256);
     if (fingerprint) {

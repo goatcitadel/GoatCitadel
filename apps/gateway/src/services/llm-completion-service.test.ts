@@ -1,5 +1,6 @@
 import {
   attachChatProviderFallbackAuthorization,
+  ChatProviderFallbackTargetSkip,
   issueChatProviderFallbackAuthorization,
   markChatProviderFallbackRequired,
 } from "./chat-provider-fallback-authority.js";
@@ -149,15 +150,15 @@ function authorizeTestRequest(
   host: LlmCompletionHost,
   request: ChatCompletionRequest = createRequest(),
   options?: {
-    revalidate?: () => Promise<void>;
-    guard?: () => Promise<void>;
+    revalidate?: (request: ChatCompletionRequest) => Promise<void>;
+    guard?: (input: LlmDispatchGuardInput) => Promise<void>;
     fallbacks?: Array<{ providerId: string; model: string; allowLocalToCloud: boolean }>;
   },
 ) {
   let currentFallback: ChatCompletionRequest | undefined;
   const revalidate = vi.fn(async (effective: ChatCompletionRequest) => {
     currentFallback = effective;
-    await options?.revalidate?.();
+    await options?.revalidate?.(effective);
   });
   const guard = vi.fn(options?.guard ?? (async () => {}));
   const input = {
@@ -2409,6 +2410,49 @@ describe("admitted Chat provider fallback", () => {
     expect(input.revalidate).toHaveBeenCalledTimes(2);
     expect(input.guard).toHaveBeenCalledTimes(2);
     expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["response", "preparation"],
+    ["response", "dispatch"],
+    ["stream", "preparation"],
+    ["stream", "dispatch"],
+  ])("continues the %s fallback chain after a target-specific refusal at %s", async (mode, stage) => {
+    const dispatched: string[] = [];
+    const complete = (request: ChatCompletionRequest) => {
+      dispatched.push(request.model!);
+      if (request.providerId === "primary") throw new Error("primary offline");
+      return { model: request.model, choices: [{ message: { role: "assistant", content: "recovered" } }] };
+    };
+    const host =
+      mode === "response"
+        ? createCompletionHost({ completion: async (request) => complete(request) })
+        : createHost(async function* (request) {
+            complete(request);
+            yield { model: request.model, choices: [{ delta: { content: "recovered" } }] };
+          });
+    const rejectUndersized = async (model: string | undefined) => {
+      if (model === "undersized")
+        throw new ChatProviderFallbackTargetSkip("The request exceeds this model's context budget.");
+    };
+    const { request } = authorizeTestRequest(host, createRequest(), {
+      fallbacks: [
+        { providerId: "backup", model: "undersized", allowLocalToCloud: false },
+        { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+      ],
+      revalidate: async (effective) => {
+        if (stage === "preparation") await rejectUndersized(effective.model);
+      },
+      guard: async (dispatch) => {
+        if (stage === "dispatch") await rejectUndersized(dispatch.route.modelId);
+      },
+    });
+    if (mode === "response") {
+      await expect(createChatCompletion(host, request)).resolves.toMatchObject({ model: "backup-model" });
+    } else {
+      expect((await collectStream(createChatCompletionStream(host, request))).error).toBeUndefined();
+    }
+    expect(dispatched).toEqual(["primary-model", "backup-model"]);
   });
 
   it.each([false, true])(

@@ -15,6 +15,14 @@ const AUTHORIZATION = Symbol("chat-provider-fallback-authorization");
 const REQUIRED = Symbol("chat-provider-fallback-required");
 const issued = new WeakMap<ChatProviderFallbackAuthorization, AuthorityState>();
 
+/** A single admitted target cannot accept this attempt before transport starts. */
+export class ChatProviderFallbackTargetSkip extends LlmDispatchGuardRejectedError {
+  constructor(message: string) {
+    super(new Error(message));
+    this.name = "ChatProviderFallbackTargetSkip";
+  }
+}
+
 export interface ChatProviderFallbackAuthorization {
   readonly kind: "server_chat_provider_fallback";
 }

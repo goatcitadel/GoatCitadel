@@ -14,6 +14,7 @@ import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 import {
+  ChatProviderFallbackTargetSkip,
   isLocalChatProviderUrl,
   issueChatProviderFallbackAuthorization,
   type ChatProviderFallbackAuthorization,
@@ -232,24 +233,27 @@ export async function authorizeAdmittedChatProviderFallback(
       // Backup capacity must not prevent a healthy primary from answering. It
       // becomes mandatory immediately before the backup's first dispatch.
       if (!checkFallbackCapacity) return;
+      const admittedOutputCap = outputCapFor(target);
+      const outputTokens = effective.max_tokens ?? admittedOutputCap;
+      if (
+        typeof outputTokens !== "number" ||
+        !Number.isSafeInteger(outputTokens) ||
+        outputTokens < 1 ||
+        outputTokens > admittedOutputCap
+      ) {
+        reject("Chat fallback exceeds its admitted output budget.");
+      }
       const availability = llmService.getCachedModelAvailability(target.providerId, target.model);
       if (availability === "unavailable" || availability === "stale_unavailable")
-        reject("The selected fallback model is unavailable.");
+        throw new ChatProviderFallbackTargetSkip("The selected fallback model is unavailable.");
       const window = llmService.getModelContextWindow(target.providerId, target.model);
       const promptTokens = estimateTokensFromText(
         canonicalJsonString({ messages: effective.messages, tools: effective.tools ?? [] }),
       );
-      const admittedOutputCap = outputCapFor(target);
-      const outputTokens = effective.max_tokens ?? admittedOutputCap;
-      if (
-        !window ||
-        typeof outputTokens !== "number" ||
-        !Number.isSafeInteger(outputTokens) ||
-        outputTokens < 1 ||
-        outputTokens > admittedOutputCap ||
-        promptTokens + outputTokens + 512 > window
-      ) {
-        reject("The admitted request does not fit the fallback model context budget.");
+      if (!window || promptTokens + outputTokens + 512 > window) {
+        throw new ChatProviderFallbackTargetSkip(
+          "The admitted request does not fit the fallback model context budget.",
+        );
       }
     });
   };
@@ -262,7 +266,6 @@ export async function authorizeAdmittedChatProviderFallback(
     fallbacks: targets,
     revalidateBeforeFallback: (effective, target) => assertCurrent(effective, target),
     dispatchGuard: async (dispatch, effective, target) => {
-      await assertCurrent(effective, target);
       if (
         dispatch.attribution.sessionId !== input.sessionId ||
         dispatch.attribution.turnId !== input.turnId ||
@@ -279,6 +282,7 @@ export async function authorizeAdmittedChatProviderFallback(
       ) {
         reject("Chat fallback network dispatch exceeds its admitted output budget.");
       }
+      await assertCurrent(effective, target);
     },
   });
 }

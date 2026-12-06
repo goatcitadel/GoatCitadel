@@ -18,6 +18,7 @@ import type {
 import { dispatchAdmittedChatCompletion, streamAdmittedChatCompletion } from "./chat-feature-dispatch-authority.js";
 import {
   assertChatProviderFallbackPrimaryRoute,
+  ChatProviderFallbackTargetSkip,
   prepareCurrentChatProviderFallbackDispatch,
   readAuthorizedChatProviderFallbacks,
 } from "./chat-provider-fallback-authority.js";
@@ -547,7 +548,10 @@ export async function createChatCompletion(
           routing.effectiveApiStyle = routing.fallbackApiStyle;
           break;
         } catch (error) {
-          if (error instanceof ChatProviderFallbackCooldownSkip) {
+          if (
+            !hookableRequest.signal?.aborted &&
+            (error instanceof ChatProviderFallbackCooldownSkip || error instanceof ChatProviderFallbackTargetSkip)
+          ) {
             lastAttemptTarget = previousAttemptTarget;
             continue fallbackLoop;
           }
@@ -1250,7 +1254,11 @@ export async function* createChatCompletionStream(
           routing.effectiveApiStyle = routing.fallbackApiStyle;
           break;
         } catch (error) {
-          if (!attemptStreamed && error instanceof ChatProviderFallbackCooldownSkip) {
+          if (
+            !attemptStreamed &&
+            !withContext.signal?.aborted &&
+            (error instanceof ChatProviderFallbackCooldownSkip || error instanceof ChatProviderFallbackTargetSkip)
+          ) {
             lastAttemptTarget = previousAttemptTarget;
             continue fallbackLoop;
           }

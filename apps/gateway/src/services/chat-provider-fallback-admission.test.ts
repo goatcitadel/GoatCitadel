@@ -190,6 +190,40 @@ describe("admitted Chat provider fallback", () => {
     ).rejects.toThrow(/preference changed/);
   });
 
+  it.each(["preparation", "dispatch"])(
+    "skips an undersized target at %s and admits the next ordinal",
+    async (stage) => {
+      const f = fixture(true);
+      const handle = await authorizeAdmittedChatProviderFallback(f.host, f.input, f.completion);
+      const bound = attachChatProviderFallbackAuthorization(f.completion, handle!);
+      const first = { ...bound, providerId: "hosted", model: "hosted-model" };
+      const expected = {
+        name: "ChatProviderFallbackTargetSkip",
+        message: "The admitted request does not fit the fallback model context budget.",
+      };
+      if (stage === "preparation") {
+        f.llm.getModelContextWindow.mockReturnValueOnce(100);
+        await expect(prepareChatProviderFallbackDispatch(bound, first, f.providers)).rejects.toMatchObject(expected);
+      } else {
+        const guard = await prepareChatProviderFallbackDispatch(bound, first, f.providers);
+        f.llm.getModelContextWindow.mockReturnValueOnce(100);
+        await expect(guard!(f.dispatch)).rejects.toMatchObject(expected);
+      }
+      await expect(prepareChatProviderFallbackDispatch(bound, first, f.providers)).rejects.toThrow(/consumed/);
+      const next = await prepareChatProviderFallbackDispatch(
+        bound,
+        { ...bound, providerId: f.localBackup.providerId, model: f.localBackup.model },
+        f.providers,
+      );
+      await expect(
+        next!({
+          ...f.dispatch,
+          route: { ...f.dispatch.route, providerId: f.localBackup.providerId, modelId: f.localBackup.model },
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
+
   it("refuses the next backup after a tool has run", async () => {
     const f = fixture(true);
     const handle = await authorizeAdmittedChatProviderFallback(f.host, f.input, f.completion);
@@ -257,7 +291,12 @@ describe("admitted Chat provider fallback", () => {
       if (drift === "tool") f.storage.chatToolRuns.hasByTurn.mockResolvedValue(true);
       if (drift === "context") f.llm.getModelContextWindow.mockReturnValue(100);
       if (drift === "unavailable") f.llm.getCachedModelAvailability.mockReturnValue("unavailable");
-      await expect(guard!(f.dispatch)).rejects.toThrow();
+      await expect(guard!(f.dispatch)).rejects.toMatchObject({
+        name:
+          drift === "context" || drift === "unavailable"
+            ? "ChatProviderFallbackTargetSkip"
+            : "LlmDispatchGuardRejectedError",
+      });
     },
   );
 

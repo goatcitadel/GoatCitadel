@@ -18,6 +18,7 @@ import {
   type ChatFeatureAdmissionHost,
 } from "./chat-feature-admission-service.js";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
+import { fingerprintChatProviderFallbackRoute } from "./chat-provider-fallback-admission.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -136,6 +137,44 @@ function request(id = "admission", providerId = "local") {
     route: { effectiveProviderId: providerId, effectiveModel: "fixture" } as never,
   };
 }
+
+describe("fresh Chat provider route admission", () => {
+  it.each([true, false])(
+    "keeps the usable backup and full saved hash when explicit context is %s",
+    async (explicitContextRequested) => {
+      const { host } = await harness();
+      const first = { providerId: "hosted", model: "known", allowLocalToCloud: true };
+      const missing = { providerId: "hosted", model: "unknown-capacity", allowLocalToCloud: true };
+      const savedPreferenceHash = "f".repeat(64);
+      const llm = {
+        getProviderRouteConfigFingerprint: (providerId: string, model: string) =>
+          model === missing.model ? undefined : `${providerId}:${model}:config`,
+      };
+      host.isFeatureEnabled = async (flag) => flag === "chatProviderFallbackV1Enabled";
+      host.routeFingerprint = (primary, fallback, preferenceSha256) =>
+        fingerprintChatProviderFallbackRoute(llm, primary, fallback, preferenceSha256);
+      const input = request();
+      const binding = await resolveChatFeatureAdmission(host, {
+        ...input,
+        explicitContextRequested,
+        route: {
+          effectiveProviderId: "local",
+          effectiveModel: "fixture",
+          providerFallback: first,
+          providerFallbacks: [first, missing],
+          fallbackPreferenceSha256: savedPreferenceHash,
+        } as typeof input.route,
+      });
+      const primary = { providerId: "local", model: "fixture" };
+      expect(binding?.references.providerRoute).toEqual({
+        primary,
+        fallbacks: [first],
+        fallbackPreferenceSha256: savedPreferenceHash,
+        fingerprint: host.routeFingerprint(primary, [first], savedPreferenceHash),
+      });
+    },
+  );
+});
 
 describe("fresh Chat feature skill admission", () => {
   it.each(["local", "hosted"])(
