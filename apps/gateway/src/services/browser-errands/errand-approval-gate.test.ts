@@ -768,6 +768,13 @@ describe("errand approval gate", () => {
           state.focused = { ...field, backendNodeId: undefined };
         },
       },
+      ...[null, target({ role: "", text: "", backendNodeId: undefined })].map((focused) => ({
+        name: focused ? "the focused node remained unreadable without an identity" : "the unreadable focus was missing",
+        input: { target: target({ role: "", text: "", backendNodeId: undefined }), targetsFocus: true },
+        arrange: (state: { focused: ErrandTargetInfo | null }) => {
+          state.focused = focused;
+        },
+      })),
     ];
     for (const { name, input, arrange } of cases) {
       it(name, async () => {

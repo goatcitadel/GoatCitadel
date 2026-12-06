@@ -140,16 +140,15 @@ function becameSensitive(expected: ErrandTargetInfo, actual: ErrandTargetInfo): 
 }
 
 function sameTarget(expected: ErrandTargetInfo, actual: ErrandTargetInfo | null, targetsFocus: boolean): boolean {
+  // A key press requires the approved node's identity even if it has no readable label.
+  if (targetsFocus && expected.backendNodeId === undefined) {
+    return false;
+  }
   if (!isReadable(expected) && expected.backendNodeId === undefined) {
     // Nothing readable was approved: it is the same only while nothing readable or sensitive has appeared there.
     return actual === null || (!isReadable(actual) && !becameSensitive(expected, actual));
   }
   if (!actual || actual.text !== expected.text || actual.role !== expected.role || becameSensitive(expected, actual)) {
-    return false;
-  }
-  // A key press lands on whatever has focus, and only node identity tells two identical fields apart: without it,
-  // the focused field cannot be shown to be the approved one.
-  if (targetsFocus && expected.backendNodeId === undefined) {
     return false;
   }
   // Another element with the same text, role and box (a second, identical field) is still a different target.

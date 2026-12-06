@@ -383,6 +383,8 @@ describe("SecretStoreService", () => {
 
   it("stores, reads, and deletes Linux secrets through secret-tool", () => {
     setPlatform("linux");
+    vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+    vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/1000");
     const service = new SecretStoreService();
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
@@ -412,6 +414,12 @@ describe("SecretStoreService", () => {
       ["clear", "service", "goatcitadel", "account", "provider:openai"],
       expect.any(Object),
     );
+    for (const [, , options] of spawnSyncMock.mock.calls.slice(1)) {
+      expect(options?.env).toMatchObject({
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+      });
+    }
   });
 
   it("returns empty status instead of leaking keychain backend failures", () => {
@@ -470,6 +478,36 @@ describe("SecretStoreService", () => {
       expect(call[2]).toEqual(expect.objectContaining({ windowsHide: true }));
     }
   });
+
+  it.runIf(originalPlatform?.value === "win32")(
+    "round-trips Unicode through the Windows write helper's stdin reader",
+    async () => {
+      spawnSyncMock
+        .mockReturnValueOnce({ status: 0 } as never)
+        .mockReturnValueOnce({ status: 0, stdout: "ok" } as never);
+      const fixture = "caf\u00e9-\u5bc6\u78bc-\ud83d\udd11";
+      new SecretStoreService().setSecret("provider:fixture", fixture);
+      const [, args, options] = spawnSyncMock.mock.calls[1]!;
+      const lines = (args as string[])
+        .at(-1)!
+        .split("\n")
+        .filter((line) => line.includes("$secretInput"));
+      expect(lines).toHaveLength(2);
+      const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+      const result = actual.spawnSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          [...lines, "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($secretValue))"].join("\n"),
+        ],
+        { ...options, encoding: "utf8" },
+      );
+      expect(result.status).toBe(0);
+      expect(Buffer.from(result.stdout.trim(), "base64").toString("utf8")).toBe(fixture);
+    },
+  );
 
   it.each(["absent", "ok"])("accepts only explicit Windows credential deletion receipts: %s", (receipt) => {
     setPlatform("win32");

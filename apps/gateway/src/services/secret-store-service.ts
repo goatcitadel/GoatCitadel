@@ -383,7 +383,8 @@ export class SecretStoreService {
     const script = `
 [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
 [Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-$secretValue = [Console]::In.ReadToEnd()
+$secretInput = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.UTF8Encoding]::new($false), $false)
+try { $secretValue = $secretInput.ReadToEnd() } finally { $secretInput.Dispose() }
 $vault = [Windows.Security.Credentials.PasswordVault]::new()
 try { $existing = $vault.Retrieve($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT); $vault.Remove($existing) } catch { Write-Output "credential_not_found" | Out-Null }
 $credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)
@@ -619,7 +620,7 @@ export function runCommand(
     // run (PowerShell on Windows, `security` on macOS, `secret-tool` on Linux),
     // plus explicit non-secret per-call locator overrides. Raw values use stdin.
     env: {
-      ...minimalHelperEnv(),
+      ...minimalHelperEnv(command),
       ...(envOverrides ?? {}),
     },
     input: options.stdin,
@@ -646,8 +647,8 @@ export function runCommand(
 // Minimal allowlist of OS environment variables the keychain helpers need to be
 // located and to run. Windows resolves `powershell` via PATH/PATHEXT and needs
 // SystemRoot/windir/ComSpec; macOS `security` and Linux `secret-tool` need
-// PATH/HOME. Anything not on this list (provider keys, auth/mesh tokens, …) is
-// deliberately withheld so it never reaches the helper subprocess.
+// PATH/HOME. The Linux secret-tool also needs the user's session bus locators.
+// The helper receives only these allowlisted variables and explicit overrides.
 const HELPER_ENV_ALLOWLIST: readonly string[] = [
   "PATH",
   "Path",
@@ -665,9 +666,13 @@ const HELPER_ENV_ALLOWLIST: readonly string[] = [
   "ComSpec",
 ];
 
-function minimalHelperEnv(): Record<string, string> {
+function minimalHelperEnv(command?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of HELPER_ENV_ALLOWLIST) {
+  const keys =
+    command === "secret-tool" && process.platform === "linux"
+      ? [...HELPER_ENV_ALLOWLIST, "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
+      : HELPER_ENV_ALLOWLIST;
+  for (const key of keys) {
     const value = process.env[key];
     if (value !== undefined) {
       env[key] = value;

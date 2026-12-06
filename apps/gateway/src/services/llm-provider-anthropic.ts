@@ -449,8 +449,8 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
             observeProviderUsageWithTrustedEstimate(accounting, normalizeAnthropicUsage(usage), finalChunk.usage);
             await accounting?.succeed();
             terminal = true;
-            emittedVisibleChunk = true;
             yield withUsageEvent(finalChunk, accounting, priorModelUsageEventIds);
+            return;
           }
         }
         if (!terminal) throw new Error("Anthropic stream ended before message_stop");

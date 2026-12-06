@@ -544,6 +544,37 @@ describe("anthropicProviderAdapter", () => {
     expect(chunks.some((chunk) => JSON.stringify(chunk).includes('"reasoning_content":"cipher"'))).toBe(false);
   });
 
+  it("completes at message_stop even when the provider leaves the SSE connection open", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        const events = [
+          { type: "message_start", message: { id: "msg_terminal", model: "claude-test" } },
+          { type: "message_delta", delta: { stop_reason: "end_turn" } },
+          { type: "message_stop" },
+        ];
+        controller.enqueue(
+          new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+        );
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(body, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const chunks: Array<Record<string, unknown>> = [];
+    for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+      { messages: [{ role: "user", content: "hello" }] },
+      resolved,
+      "claude-test",
+      host,
+    )) {
+      chunks.push(chunk);
+    }
+    expect(chunks.at(-1)).toMatchObject({ choices: [{ finish_reason: "stop" }] });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("does not retry an output cap error once a thinking delta has been emitted", async () => {
     const events = [
       { type: "message_start", message: { id: "msg_t", model: "claude-test" } },
