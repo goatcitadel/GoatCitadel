@@ -75,9 +75,106 @@ describe("Cockpit execution settings", () => {
     const select = tree.root.findByProps({ "aria-label": "Subagents" });
     expect(select.props.value).toBe("ask_when_useful");
     expect(select.props.disabled).toBe(true);
-    expect(tree.root.findByProps({ "aria-label": "Fallback provider" }).props.value).toBe("");
+    expect(tree.root.findAllByProps({ "aria-label": "Backup 1 provider" })).toHaveLength(0);
     expect(dock.onPrefPatch).not.toHaveBeenCalled();
   });
+
+  const localBackup = { providerId: "local", model: "local-backup", allowLocalToCloud: false };
+  const hostedBackup = { providerId: "hosted", model: "hosted-backup", allowLocalToCloud: true };
+
+  function backupFixture() {
+    const dock = fixture();
+    dock.selectedProviderId = "local";
+    dock.selectedModel = "local-primary";
+    dock.providerFallbackAvailable = true;
+    dock.providerOptions = [
+      { providerId: "local", label: "Local", models: ["local-primary", "local-backup"], isLocalRuntime: true },
+      { providerId: "hosted", label: "Hosted", models: ["hosted-backup"], defaultModel: "hosted-backup" },
+      { providerId: "other", label: "Other", models: ["other-backup"], defaultModel: "other-backup" },
+    ];
+    return dock;
+  }
+
+  const button = (name: string) =>
+    tree.root.findAllByType("button").find((item) => (item.props["aria-label"] ?? item.children.join("")) === name)!;
+  const clickBackup = async (name: string) =>
+    act(async () => {
+      const control = button(name);
+      expect(control.props.disabled).toBe(false);
+      await control.props.onClick();
+    });
+  const changeBackup = async (name: string, value: string) =>
+    act(async () => tree.root.findByProps({ "aria-label": name }).props.onChange({ target: { value } }));
+
+  it("adds up to three distinct backups, keeping same-provider models and consent in order", async () => {
+    const dock = backupFixture();
+    await render(dock);
+    await clickBackup("Add backup");
+    expect(button("Save backups").props.disabled).toBe(true);
+    await changeBackup("Backup 1 provider", "local");
+    await changeBackup("Backup 1 model", "local-primary");
+    expect(button("Save backups").props.disabled).toBe(true);
+    await changeBackup("Backup 1 model", "local-backup");
+    await clickBackup("Add backup");
+    await changeBackup("Backup 2 provider", "local");
+    await changeBackup("Backup 2 model", " local-backup ");
+    expect(button("Save backups").props.disabled).toBe(true);
+    await changeBackup("Backup 2 provider", "hosted");
+    const consent = tree.root.findByProps({ "aria-label": "Allow local-to-hosted fallback for backup 2" });
+    expect(consent.props.checked).toBe(false);
+    await act(async () => consent.props.onChange({ target: { checked: true } }));
+    await clickBackup("Add backup");
+    await changeBackup("Backup 3 provider", "other");
+    expect(button("Add backup").props.disabled).toBe(true);
+    expect(button("Move backup 1 up").props.disabled).toBe(true);
+    expect(button("Move backup 3 down").props.disabled).toBe(true);
+    await clickBackup("Move backup 2 up");
+    await clickBackup("Move backup 2 down");
+    await clickBackup("Save backups");
+    expect(dock.onPrefPatch).toHaveBeenCalledWith({
+      providerFallbacks: [
+        hostedBackup,
+        { providerId: "other", model: "other-backup", allowLocalToCloud: false },
+        localBackup,
+      ],
+    });
+  });
+
+  it("shows the Gateway's ordered preview and removes saved backups including the last one", async () => {
+    const dock = backupFixture();
+    dock.prefs = { ...dock.prefs!, providerFallback: localBackup, providerFallbacks: [localBackup, hostedBackup] };
+    dock.routePreflight = {
+      fallbackPolicy: "armed",
+      fallbackTargets: [hostedBackup, localBackup],
+    } as unknown as MissionThreadedContextDockProps["routePreflight"];
+    await render(dock);
+    expect(JSON.stringify(tree.toJSON())).toContain("Available in order: Hosted / hosted-backup, Local / local-backup");
+    await clickBackup("Remove backup 1");
+    expect(tree.root.findByProps({ "aria-label": "Backup 1 model" }).props.value).toBe("hosted-backup");
+    await clickBackup("Remove backup 1");
+    await clickBackup("Save backups");
+    expect(dock.onPrefPatch).toHaveBeenCalledWith({ providerFallbacks: [] });
+  });
+
+  it("reads a legacy backup, preserves a failed save draft and clears it on a chat switch", async () => {
+    const dock = backupFixture();
+    dock.prefs = { ...dock.prefs!, providerFallback: hostedBackup };
+    dock.onPrefPatch = vi.fn(async () => {
+      throw new Error("write failed");
+    });
+    await render(dock);
+    expect(tree.root.findByProps({ "aria-label": "Backup 1 model" }).props.value).toBe("hosted-backup");
+    await changeBackup("Backup 1 model", "manual-id");
+    await clickBackup("Save backups");
+    expect(JSON.stringify(tree.toJSON())).toContain("Could not save the backups");
+    expect(tree.root.findByProps({ "aria-label": "Backup 1 model" }).props.value).toBe("manual-id");
+    await act(async () =>
+      tree.update(<ChatFeatureSettings dock={{ ...backupFixture(), selectedSessionId: "session-2" }} />),
+    );
+    expect(tree.root.findAllByProps({ "aria-label": "Backup 1 model" })).toHaveLength(0);
+    expect(JSON.stringify(tree.toJSON())).not.toContain("Could not save the backups");
+  });
+
   it("requires explicit confirmation and cancels it when the project grant becomes unavailable", async () => {
     const dock = fixture();
     dock.automaticFanout = { enabled: true };

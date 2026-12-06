@@ -65,6 +65,42 @@
   accent-color: var(--cockpit-accent);
 }
 
+.cockpit-chat-backup-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.cockpit-chat-backup-row {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  border-block-start: 1px solid var(--cockpit-border);
+  padding-block-start: 0.75rem;
+}
+
+.cockpit-chat-backup-actions,
+.cockpit-chat-backup-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.cockpit-chat-backup-fields .mc-next-context-field {
+  max-width: 100%;
+}
+
+.cockpit-chat-backup-fields .mc-next-context-field:last-child {
+  flex: 1 1 12rem;
+}
+
+.cockpit-chat-feature-settings .cockpit-chat-backup-fields select {
+  width: auto;
+  max-width: 100%;
+  justify-self: start;
+}
+
 .cockpit-chat-feature-settings .mc-next-context-actions {
   display: grid;
   gap: 0.5rem;

@@ -38,7 +38,7 @@ import {
   assertAdmittedExplicitContextCurrent,
   type ChatExplicitContextAdmissionHost,
 } from "./chat-explicit-context-admission.js";
-import { fingerprintChatProviderFallbackRoute } from "./chat-provider-fallback-admission.js";
+import { fingerprintAdmittedChatProviderRoute } from "./chat-provider-fallback-admission.js";
 import {
   createMcpRequesterAdmissionTurnContext,
   type McpRequesterAdmissionTurnContextHandle,
@@ -564,10 +564,7 @@ export function createRemoteWorkerChatAdmissionAuthorityHost(
       };
       await assertChatFeatureBindingCurrent(host.storage, featureInput);
       const route = features.providerRoute;
-      if (
-        !route ||
-        fingerprintChatProviderFallbackRoute(host.llmService, route.primary, route.fallback) !== route.fingerprint
-      )
+      if (!route || fingerprintAdmittedChatProviderRoute(host.llmService, route) !== route.fingerprint)
         throw new Error("Remote worker admitted provider route configuration changed.");
       if (features.childWork || features.scheduledOccurrence || features.heartbeatOccurrence)
         throw new Error("Remote worker placement cannot assume a local orchestration owner.");

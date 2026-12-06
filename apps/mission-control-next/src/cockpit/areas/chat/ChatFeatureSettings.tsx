@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ChatSubagentPolicy } from "@goatcitadel/contracts";
 import type { MissionThreadedContextDockProps } from "@goatcitadel/threaded-surface-core";
 import { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
-import { ChatProviderFallbackSettings } from "../../../features/threaded-surface/ChatProviderFallbackSettings";
+import { ChatBackupModelsSettings } from "./ChatBackupModelsSettings";
 import { ContextDisclosure } from "../../../features/threaded-surface/ThreadedContextDisclosure";
 import { FeatureOffLink } from "../settings/FeatureOffLink";
 import { useFeatureSwitchOn } from "../settings/feature-switches";
@@ -73,9 +73,9 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
           : "Applies to this conversation only. Tool policy and approvals still decide each call."}
       </p>
       <fieldset disabled={busy} className="min-w-0 border-0 p-0">
-        <ChatProviderFallbackSettings
-          {...dock}
-          sending={busy}
+        <ChatBackupModelsSettings
+          dock={dock}
+          disabled={busy}
           switchOn={fallbackSwitchOn}
           featureOffLink={<FeatureOffLink flag="chatProviderFallbackV1Enabled" />}
         />

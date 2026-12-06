@@ -23,6 +23,17 @@ type Props = Pick<
 };
 
 export function ChatProviderFallbackSettings(props: Props) {
+  if ((props.prefs?.providerFallbacks?.length ?? 0) > 1) {
+    return (
+      <ContextDisclosure summary="Provider fallback">
+        <p>Edit ordered backups in Cockpit.</p>
+      </ContextDisclosure>
+    );
+  }
+  return <SingleBackupSettings {...props} />;
+}
+
+function SingleBackupSettings(props: Props) {
   const { loadModelsForProvider } = props;
   const saved = props.prefs?.providerFallback;
   const [providerId, setProviderId] = useState(saved?.providerId ?? "");

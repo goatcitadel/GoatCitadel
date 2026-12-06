@@ -171,6 +171,35 @@ describe("chat session service", () => {
     }
   });
 
+  it("persists ordered backup models through the aggregate session preferences service", async () => {
+    const { storage, cleanup } = createStorage();
+    try {
+      const deps = createDeps(storage);
+      const { sessionId } = await createChatSession(deps, { workspaceId: "default", title: "Backups" });
+      const initial = await getChatSessionPrefs(deps, sessionId);
+      const first = { providerId: "openai", model: "backup-a", allowLocalToCloud: false };
+      const second = { ...first, model: "backup-b", allowLocalToCloud: true };
+      const providerFallbacks = [first, second];
+      const saved = await updateChatSessionPrefs(deps, sessionId, { providerFallbacks }, initial.revision);
+      expect(saved.revision).toBe(initial.revision + 1);
+      await expect(getChatSessionPrefs(deps, sessionId)).resolves.toMatchObject({
+        providerFallbacks,
+        providerFallback: first,
+      });
+      const edited = await updateChatSessionPrefs(deps, sessionId, { memoryMode: "off" }, saved.revision);
+      await expect(
+        updateChatSessionPrefs(deps, sessionId, { providerFallbacks: [] }, initial.revision),
+      ).rejects.toThrow(ConflictError);
+      await expect(getChatSessionPrefs(deps, sessionId)).resolves.toMatchObject({
+        revision: edited.revision,
+        providerFallbacks,
+        providerFallback: first,
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
   it("rejects stale two-client writes across the chat-session aggregate and rolls back project side effects", async () => {
     const { storage, cleanup } = createStorage();
     try {

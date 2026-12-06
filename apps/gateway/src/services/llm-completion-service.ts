@@ -19,8 +19,12 @@ import { dispatchAdmittedChatCompletion, streamAdmittedChatCompletion } from "./
 import {
   assertChatProviderFallbackPrimaryRoute,
   prepareCurrentChatProviderFallbackDispatch,
-  readAuthorizedChatProviderFallback,
+  readAuthorizedChatProviderFallbacks,
 } from "./chat-provider-fallback-authority.js";
+import {
+  ChatProviderFallbackCooldownSkip,
+  reserveChatProviderFallbackAttempt,
+} from "./chat-provider-fallback-cooldown.js";
 import { shouldAllowCrossProviderFallback } from "./chat-session-utils.js";
 import {
   filterWardAdmittedFallbackTargets,
@@ -300,8 +304,8 @@ export async function createChatCompletion(
     requestedReasoningLevel: hookableRequest.reasoning?.effort,
   });
   assertChatProviderFallbackPrimaryRoute(hookableRequest, { providerId: primaryProviderId, model: primaryModel });
-  const authorizedFallback = readAuthorizedChatProviderFallback(hookableRequest);
-  const fallbackAttemptLimit = authorizedFallback ? 1 : CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT;
+  const authorizedFallbacks = readAuthorizedChatProviderFallbacks(hookableRequest);
+  const fallbackAttemptLimit = authorizedFallbacks ? 1 : CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT;
   const allowCrossProviderFallback = shouldAllowCrossProviderFallback(hookableRequest);
   const routing: ChatTurnTraceRecord["routing"] = {
     primaryProviderId,
@@ -460,13 +464,13 @@ export async function createChatCompletion(
         wardActions: attributionInput.wardActions,
       },
       filterCrossProviderFallbackTargets(
-        authorizedFallback
-          ? [authorizedFallback]
-          : host.resolveFallbackTargets(runtime, primaryProviderId, primaryModel),
+        authorizedFallbacks ?? host.resolveFallbackTargets(runtime, primaryProviderId, primaryModel),
         primaryProviderId,
+        authorizedFallbacks ? primaryModel : undefined,
       ),
     );
     fallbackLoop: for (const [fallbackOrdinal, fallback] of fallbacks.entries()) {
+      const fallbackIndex = (authorizedFallbacks?.indexOf(fallback) ?? fallbackOrdinal) + 1;
       if (
         !(await delayChatCompletionRetry(
           completionDeadline,
@@ -479,6 +483,12 @@ export async function createChatCompletion(
         break;
       }
       for (let transientRetryIndex = 0; transientRetryIndex < fallbackAttemptLimit; transientRetryIndex += 1) {
+        const cooldown =
+          authorizedFallbacks && memoryInput?.sessionId
+            ? reserveChatProviderFallbackAttempt(host.llmService, memoryInput.sessionId, fallback)
+            : null;
+        if (cooldown === undefined) continue fallbackLoop;
+        const previousAttemptTarget = lastAttemptTarget;
         try {
           throwIfChatCompletionRequestAborted(hookableRequest.signal, memoryInput?.turnId);
           const fallbackRequest = fallbackRequiresToolProtocolNormalization
@@ -503,18 +513,19 @@ export async function createChatCompletion(
             dispatchRequest,
             usageAttribution.next({
               callKind: "chat_fallback",
-              fallbackIndex: fallbackOrdinal + 1,
+              fallbackIndex,
               repairIndex: fallbackRequiresToolProtocolNormalization ? TOOL_PROTOCOL_RETRY_MINIMAL_THINKING : 0,
               dispatchedReasoningEffort: fallbackRequest.reasoning?.effort,
             }),
-            guard,
+            guard && cooldown ? cooldown.trackDispatch(guard) : guard,
           );
           throwIfChatCompletionRequestAborted(hookableRequest.signal, memoryInput?.turnId);
+          cooldown?.settle("success");
           host.recordDevDiagnostic({
             level: "info",
             category: "chat",
             event: "chat.completion.fallback_applied",
-            message: "Applied cross-provider fallback",
+            message: "Applied backup model fallback",
             sessionId: request.memory?.sessionId,
             taskId: request.memory?.taskId,
             providerId: fallback.providerId,
@@ -536,12 +547,18 @@ export async function createChatCompletion(
           routing.effectiveApiStyle = routing.fallbackApiStyle;
           break;
         } catch (error) {
+          if (error instanceof ChatProviderFallbackCooldownSkip) {
+            lastAttemptTarget = previousAttemptTarget;
+            continue fallbackLoop;
+          }
           lastError =
             resolveChatCompletionRequestAbortError(hookableRequest.signal, memoryInput?.turnId) ??
             normalizeChatCompletionAttemptError(error, hookableRequest.timeoutMs);
+          if (cooldown && classifyProviderFailure(lastError) === "rate_limited") cooldown.settle("rate_limited");
           if (isAuthoritativeChatDispatchError(lastError)) {
             break fallbackLoop;
           }
+          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) break fallbackLoop;
           if (transientRetryIndex < fallbackAttemptLimit - 1 && shouldRetryTransientProviderError(lastError)) {
             if (
               await delayChatCompletionRetry(
@@ -559,6 +576,8 @@ export async function createChatCompletion(
             break fallbackLoop;
           }
           break;
+        } finally {
+          cooldown?.settle("other");
         }
       }
       if (response) {
@@ -844,8 +863,8 @@ export async function* createChatCompletionStream(
     requestedReasoningLevel: withContext.reasoning?.effort,
   });
   assertChatProviderFallbackPrimaryRoute(withContext, { providerId: primaryProviderId, model: primaryModel });
-  const authorizedFallback = readAuthorizedChatProviderFallback(withContext);
-  const fallbackAttemptLimit = authorizedFallback ? 1 : CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT;
+  const authorizedFallbacks = readAuthorizedChatProviderFallbacks(withContext);
+  const fallbackAttemptLimit = authorizedFallbacks ? 1 : CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT;
   const allowCrossProviderFallback = shouldAllowCrossProviderFallback(withContext);
   const routing: ChatTurnTraceRecord["routing"] = {
     primaryProviderId,
@@ -1118,13 +1137,13 @@ export async function* createChatCompletionStream(
         wardActions: attributionInput.wardActions,
       },
       filterCrossProviderFallbackTargets(
-        authorizedFallback
-          ? [authorizedFallback]
-          : host.resolveFallbackTargets(runtime, primaryProviderId, primaryModel),
+        authorizedFallbacks ?? host.resolveFallbackTargets(runtime, primaryProviderId, primaryModel),
         primaryProviderId,
+        authorizedFallbacks ? primaryModel : undefined,
       ),
     );
     fallbackLoop: for (const [fallbackOrdinal, fallback] of fallbacks.entries()) {
+      const fallbackIndex = (authorizedFallbacks?.indexOf(fallback) ?? fallbackOrdinal) + 1;
       if (
         !(await delayChatCompletionRetry(
           completionDeadline,
@@ -1137,6 +1156,12 @@ export async function* createChatCompletionStream(
         break;
       }
       for (let transientRetryIndex = 0; transientRetryIndex < fallbackAttemptLimit; transientRetryIndex += 1) {
+        const cooldown =
+          authorizedFallbacks && memoryInput?.sessionId
+            ? reserveChatProviderFallbackAttempt(host.llmService, memoryInput.sessionId, fallback)
+            : null;
+        if (cooldown === undefined) continue fallbackLoop;
+        const previousAttemptTarget = lastAttemptTarget;
         let attemptStreamed = false;
         try {
           throwIfChatCompletionRequestAborted(withContext.signal, memoryInput?.turnId);
@@ -1171,11 +1196,11 @@ export async function* createChatCompletionStream(
             },
             usageAttribution.next({
               callKind: "chat_fallback",
-              fallbackIndex: fallbackOrdinal + 1,
+              fallbackIndex,
               repairIndex: fallbackRequiresToolProtocolNormalization ? TOOL_PROTOCOL_RETRY_MINIMAL_THINKING : 0,
               dispatchedReasoningEffort: fallbackRetryRequest.reasoning?.effort,
             }),
-            guard,
+            guard && cooldown ? cooldown.trackDispatch(guard) : guard,
           );
           const fallbackStream = idleWatchdogDisabled
             ? fallbackProviderStream
@@ -1214,6 +1239,7 @@ export async function* createChatCompletionStream(
             }
           }
           throwIfChatCompletionRequestAborted(withContext.signal, memoryInput?.turnId);
+          if (attemptStreamed) cooldown?.settle("success");
           routing.fallbackUsed = true;
           routing.fallbackProviderId = fallback.providerId;
           routing.fallbackModel = returnedModel ?? fallback.model;
@@ -1224,9 +1250,14 @@ export async function* createChatCompletionStream(
           routing.effectiveApiStyle = routing.fallbackApiStyle;
           break;
         } catch (error) {
+          if (!attemptStreamed && error instanceof ChatProviderFallbackCooldownSkip) {
+            lastAttemptTarget = previousAttemptTarget;
+            continue fallbackLoop;
+          }
           lastError =
             resolveChatCompletionRequestAbortError(withContext.signal, memoryInput?.turnId) ??
             normalizeChatCompletionAttemptError(error, withContext.timeoutMs);
+          if (cooldown && classifyProviderFailure(lastError) === "rate_limited") cooldown.settle("rate_limited");
           host.recordDevDiagnostic({
             level: "warn",
             category: "chat",
@@ -1263,6 +1294,7 @@ export async function* createChatCompletionStream(
             streamFailedAfterEmit = true;
             break;
           }
+          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) break fallbackLoop;
           if (transientRetryIndex < fallbackAttemptLimit - 1 && shouldRetryTransientProviderError(lastError)) {
             if (
               await delayChatCompletionRetry(
@@ -1279,6 +1311,8 @@ export async function* createChatCompletionStream(
             break fallbackLoop;
           }
           break;
+        } finally {
+          cooldown?.settle("other");
         }
       }
       if (streamed) {
@@ -1650,8 +1684,12 @@ function assertRequiredRuntimeTarget(original: ChatCompletionRequest, dispatched
 }
 
 function filterCrossProviderFallbackTargets(
-  fallbacks: Array<{ providerId: string; model: string }>,
+  fallbacks: readonly { providerId: string; model: string }[],
   primaryProviderId: string,
+  primaryModel?: string,
 ): Array<{ providerId: string; model: string }> {
-  return fallbacks.filter((fallback) => fallback.providerId !== primaryProviderId);
+  return fallbacks.filter(
+    (fallback) =>
+      fallback.providerId !== primaryProviderId || (primaryModel !== undefined && fallback.model !== primaryModel),
+  );
 }

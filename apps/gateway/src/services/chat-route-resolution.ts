@@ -1,6 +1,7 @@
 import { resolveOptedInFallback } from "./chat-provider-fallback-preview.js";
 import {
   applyChatModePresetToPatch,
+  canonicalJsonString,
   describeClaudeCodeCliLoginGuidance,
   inferProviderForModelId,
   providerAllowsForeignModelIds,
@@ -77,6 +78,8 @@ export interface ResolvedChatRouteDescriptor {
   runtimeProvider?: RuntimeProvider;
   fallbackTarget?: { providerId: string; model: string };
   providerFallback?: ChatProviderFallbackPreference;
+  providerFallbacks?: ChatProviderFallbackPreference[];
+  fallbackPreferenceSha256?: string;
   wardReasonCode?: RoutingWardReasonCode;
   wardCitadelId?: string;
   /** Set only when the route's provider cannot call tools: configured, credentialed providers that can. */
@@ -121,6 +124,7 @@ export function buildPreviewPrefs(
       prefsOverride.providerFallback === null
         ? undefined
         : (prefsOverride.providerFallback ?? sessionPrefs.providerFallback),
+    providerFallbacks: prefsOverride.providerFallback === undefined ? sessionPrefs.providerFallbacks : undefined,
   };
 }
 
@@ -389,17 +393,33 @@ async function resolveUnwardedChatRouteDescriptor(
   }
   const effectiveProviderId = requestedProvider.providerId;
   const effectiveModel = effectiveModelResolution.model;
-  const providerFallback =
-    !effectiveModelResolution.blockedReason && effectiveModel
-      ? await resolveOptedInFallback(
-          deps,
-          runtime,
-          requestedProvider,
-          previewPrefs.providerFallback,
-          getModelAvailability,
-          resolveEffectiveModel,
-        )
-      : undefined;
+  const preferences =
+    previewPrefs.providerFallbacks ?? (previewPrefs.providerFallback ? [previewPrefs.providerFallback] : []);
+  const fallbacks: ChatProviderFallbackPreference[] = [];
+  if (
+    !effectiveModelResolution.blockedReason &&
+    effectiveModel &&
+    preferences.length &&
+    (await deps.isFeatureEnabled?.("chatProviderFallbackV1Enabled")) === true
+  ) {
+    for (const preference of preferences) {
+      const target = resolveOptedInFallback(
+        runtime,
+        requestedProvider,
+        effectiveModel,
+        preference,
+        getModelAvailability,
+        resolveEffectiveModel,
+      );
+      if (
+        target &&
+        !fallbacks.some(({ providerId, model }) => providerId === target.providerId && model === target.model)
+      ) {
+        fallbacks.push(target);
+      }
+    }
+  }
+  const providerFallback = fallbacks[0];
   const fallbackRuntimeClass = providerFallback
     ? classifyRuntime(runtime.providers.find((provider) => provider.providerId === providerFallback.providerId))
     : undefined;
@@ -434,6 +454,12 @@ async function resolveUnwardedChatRouteDescriptor(
       ? { providerId: providerFallback.providerId, model: providerFallback.model }
       : undefined,
     providerFallback,
+    ...(previewPrefs.providerFallbacks && fallbacks.length
+      ? {
+          providerFallbacks: fallbacks,
+          fallbackPreferenceSha256: createHash("sha256").update(canonicalJsonString(preferences)).digest("hex"),
+        }
+      : {}),
   });
 }
 
@@ -478,6 +504,10 @@ export async function preflightChatRoute(
     fallbackPolicy: descriptor.fallbackPolicy,
     fallbackResult: descriptor.fallbackResult,
     providerFallback: descriptor.providerFallback,
+    fallbackTargets: (
+      descriptor.providerFallbacks ?? (descriptor.providerFallback ? [descriptor.providerFallback] : undefined)
+    )?.map(({ providerId, model }) => ({ providerId, model })),
+    fallbackPreferenceSha256: descriptor.fallbackPreferenceSha256,
     runtimeReachability,
     runtimeClass: descriptor.runtimeClass,
     blockedReason,
@@ -531,6 +561,8 @@ export function createRoutingDecisionSnapshot(
     selectionSource: result.selectionSource,
     normalizationReason: result.normalizationReason,
     providerFallback: result.providerFallback,
+    fallbackTargets: result.fallbackTargets,
+    fallbackPreferenceSha256: result.fallbackPreferenceSha256,
     fallbackPolicy: result.fallbackPolicy,
     fallbackResult: result.fallbackResult,
     runtimeReachability: result.runtimeReachability,
@@ -567,6 +599,8 @@ export function createRoutingDecisionFingerprint(
     selectionSource: input.selectionSource,
     normalizationReason: input.normalizationReason,
     providerFallback: input.providerFallback,
+    fallbackTargets: input.fallbackTargets,
+    fallbackPreferenceSha256: input.fallbackPreferenceSha256,
     fallbackPolicy: input.fallbackPolicy,
     fallbackResult: input.fallbackResult,
     runtimeReachability: input.runtimeReachability,
