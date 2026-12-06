@@ -45,4 +45,4 @@ not be used as a competing implementation sequence.
 
 | Workstream | Label | Current status | Evidence |
 | --- | --- | --- | --- |
-| `F8` | Governed Windows desktop errands | `partial` | Local Windows consent, physical handback, and approved Notepad discard were verified on the x64 source build. Both private approval screenshots passed SHA-256 replay. Live denial, focus-change refusal, and Esc stop remain unverified. See [Desktop automation safety](./DESKTOP_AUTOMATION_SAFETY.md#live-notepad-acceptance). |
+| `F8` | Governed Windows desktop errands | `complete` | The Windows x64 source build passed live consent, physical handback, approved Notepad discard, denial, focus-change withdrawal, and physical Esc stop. Both private screenshots of the approved discard passed SHA-256 replay. See [Desktop automation safety](./DESKTOP_AUTOMATION_SAFETY.md#live-notepad-acceptance). |

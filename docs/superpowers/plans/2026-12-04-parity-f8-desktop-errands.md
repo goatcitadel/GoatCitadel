@@ -92,7 +92,7 @@ The default-off desktop choice lives in the first-run opt-in catalog so adding i
 - [x] Add a read-only loopback Notepad verifier for the tool catalog, approval replay, and attachment bytes. Use an operator-driven disposable session for live input and consent.
 - [x] Describe the desktop safety boundary and Notepad proof procedure. Record the live prerequisite in the parity register without claiming live acceptance.
 - [x] Run focused evidence, transport and Cockpit tests, typecheck, the x64 WinUI build, architecture and docs checks, and desktop verification.
-- [ ] Complete the live Notepad run, including masking, operator consent and takeover, approval and denial, and both attachment hashes.
+- [x] Complete the live Notepad run, including masking, operator consent and takeover, approval and denial, and both attachment hashes.
 
 The loopback catalog preflight reached the running Gateway and received HTTP 401. Source inspection found no trusted desktop consent host in the stock launch path. The verification script checks read-only, fail-closed behavior and can verify actual approval replay after a local operator runs the Notepad procedure. Keep parity partial until live acceptance.
 
@@ -120,3 +120,11 @@ tab closed, the companion tab remained, and the original file bytes were unchang
 Gateway verifier passed both attachment hashes and the dispatch receipt. This run and the earlier
 physical handback run provide the requested live discard and handback evidence separately. The
 remaining live denial, focus-change refusal, and Esc stop cases keep the broader matrix open.
+
+The follow-up Windows x64 source-build runs closed the live Notepad matrix. The explicit denial
+left the draft open. A focus change to **Cancel** withdrew a pending discard approval. Physical
+Esc withdrew a separate pending approval, stopped the errand, and closed the native capture pipe.
+All three approval replays verified their before image and showed zero discard dispatch receipts.
+The scratch file hash was unchanged and the draft stayed unsaved. Earlier handback and approved-discard
+runs provide the physical handback and before/after dispatch evidence. The paired-phone approval
+and packaged installer paths remain outside this evidence.

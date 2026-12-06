@@ -111,3 +111,19 @@ frame and the surrounding desktop was masked.
 
 Live denial, focus change during approval, Esc stop, packaged installation, and a paired-phone
 approval were outside this run. The combined handback-to-discard sequence remained intermittent.
+
+The follow-up live checks used the same Windows x64 source build and the two-tab Notepad fixture.
+
+- Rejecting the inspected **Don't save** approval left the modified tab and its companion open.
+  Approval replay matched the private before image by SHA-256 and contained no dispatch receipt.
+- Moving keyboard focus from **Don't save** to **Cancel** while approval was pending made the old
+  inspection unavailable. The Gateway withdrew the approval as system-stopped and replay contained
+  no dispatch receipt. Both tabs stayed open.
+- Pressing physical Esc while a discard approval was pending withdrew the approval, reported the
+  errand stopped, and closed the native capture pipe. Notepad dismissed its confirmation and left
+  the unsaved tab open. Replay matched the before image and contained no discard dispatch receipt.
+  An earlier Esc during takeover also released native control. The Gateway labeled that paused-path
+  exit as failed.
+
+The original scratch file SHA-256 stayed unchanged across all three runs. Packaged installation
+and approval from a paired phone were outside the live Windows source-build verification.
