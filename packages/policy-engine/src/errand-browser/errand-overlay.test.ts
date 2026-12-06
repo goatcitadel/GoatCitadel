@@ -10,6 +10,7 @@ import { launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
 import {
   ErrandOverlayError,
   parseOverlayEvent,
+  type ErrandOverlayController,
   type ErrandOverlayEvent,
   type ErrandOverlayRect,
   type ErrandOverlayState,
@@ -287,6 +288,7 @@ describe("errand overlay", () => {
       button.focus();
     });
     await browser.overlay.render(approvalState());
+    await expect(browser.describeFocusedBeneathOverlay()).resolves.toMatchObject({ text: "Keyboard fixture" });
     await page.keyboard.press("Enter");
     await page.keyboard.press("Space");
     expect(await page.locator("#keyboard-fixture").textContent()).toBe("Keyboard fixture");
@@ -314,11 +316,14 @@ describe("errand overlay", () => {
   it("shows the Chat decision instruction on a narrow viewport without in-page decisions", async () => {
     const { browser, events } = await openErrand();
     const page = browser.page();
-    await browser.overlay.render({
-      ...approvalState(),
-      body: "Read this step before deciding.\n".repeat(80),
-    });
     await page.setViewportSize({ width: 320, height: 400 });
+    const overlay = browser.overlay as ErrandOverlayController;
+    await overlay.withOverlayHidden(() =>
+      overlay.render({
+        ...approvalState(),
+        body: "Read this step before deciding.\n".repeat(80),
+      }),
+    );
     await expect.poll(async () => (await browser.overlay.snapshot()).notice).toBe(ERRAND_OVERLAY_COPY.useChat);
     const snapshot = await browser.overlay.snapshot();
     expect(snapshot.mode).toBe("approval");
@@ -328,6 +333,32 @@ describe("errand overlay", () => {
       const dialog = nodes.find((node) => node.role?.value === "dialog");
       expect(dialog?.name?.value).toBe("Place your order");
       expect(dialog?.description?.value).toContain(ERRAND_OVERLAY_COPY.useChat);
+      const { model } = await session.send("DOM.getBoxModel", { backendNodeId: dialog?.backendDOMNodeId });
+      const [left, top, right, , , bottom] = model.border.map(Math.round);
+      expect(left).toBeGreaterThanOrEqual(6);
+      expect(top).toBeGreaterThanOrEqual(6);
+      expect(right).toBeLessThanOrEqual(314);
+      expect(bottom).toBeLessThanOrEqual(394);
+      const focused = (node: (typeof nodes)[number]) =>
+        node.role?.value !== "RootWebArea" &&
+        node.properties?.some((property) => property.name === "focused" && property.value.value === true);
+      const text = nodes.find(focused);
+      expect(text?.role?.value).toBe("paragraph");
+      const { object } = await session.send("DOM.resolveNode", { backendNodeId: text?.backendDOMNodeId });
+      await page.keyboard.press("PageDown");
+      await expect
+        .poll(async () => {
+          const { result } = await session.send("Runtime.callFunctionOn", {
+            objectId: object.objectId,
+            functionDeclaration: "function () { return this.scrollTop; }",
+            returnByValue: true,
+          });
+          return Number(result.value);
+        })
+        .toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
+      const { nodes: afterTab } = await session.send("Accessibility.getFullAXTree");
+      expect(afterTab.find(focused)?.name?.value).toBe(ERRAND_OVERLAY_COPY.stop);
     } finally {
       await session.detach();
     }
