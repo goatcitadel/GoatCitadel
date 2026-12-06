@@ -192,6 +192,25 @@ describe("Google Workspace sign-in", { timeout: 60_000 }, () => {
       }),
     ).rejects.toThrow(/Google sign-in changed/);
   });
+  it("binds a Chat action that names no account to the only eligible connection", async () => {
+    // The action schemas leave connectionId optional, so the model may omit it.
+    const ctx = setup();
+    const connection = await googleConnection();
+    await connect(ctx, connection.connectionId, ["gmail.drafts"], {
+      scope: "https://www.googleapis.com/auth/gmail.compose",
+    });
+    const request = {
+      toolName: "gmail.save_draft",
+      agentId: "assistant",
+      sessionId: "chat-test",
+      turnId: "turn-test",
+      workspaceId: "default",
+      args: { to: ["plumber@example.com"], subject: "Quote", bodyText: "Hello" },
+    };
+    const bound = await ctx.service.normalizeToolRequest(request);
+    expect(bound.args).toEqual({ ...request.args, connectionId: connection.connectionId });
+    expect(bound.googleReadSignInId).toEqual(expect.any(String));
+  });
   it("repairs a Calendar read with legacy date fields and binds it to the only eligible sign-in", async () => {
     const ctx = setup();
     const connection = await googleConnection({ calendarRead: true });

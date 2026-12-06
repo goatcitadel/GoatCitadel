@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CapabilityCatalogEntry } from "@goatcitadel/contracts";
 import {
+  CAPABILITY_DISCOVERY_LOAD_HINT,
   discoveredToolNamesFromResult,
+  projectCapabilityDiscoveryResult,
   rankCallableCapabilities,
   searchCallableCapabilities,
 } from "./callable-capability-discovery.js";
@@ -78,6 +80,22 @@ describe("callable capability discovery", () => {
       "tool.3",
       "tool.4",
     ]);
+  });
+
+  it("marks exactly the nominated tools as loaded and tells the model how to load the rest", () => {
+    const catalog = [
+      entry("skill.top", { kind: "skill", toolName: undefined, skillId: "skill.top" }),
+      ...Array.from({ length: 7 }, (_, index) => entry(`tool.${index}`)),
+    ];
+    const result = projectCapabilityDiscoveryResult(catalog);
+    const nominated = new Set(discoveredToolNamesFromResult(result));
+    const tools = (result.capabilities as Array<{ toolName?: string; loaded?: boolean }>).filter(
+      (item) => item.toolName,
+    );
+    expect(tools.map((item) => item.loaded)).toEqual(tools.map((item) => nominated.has(item.toolName!)));
+    expect(tools.filter((item) => item.loaded)).toHaveLength(5);
+    expect(result.loadHint).toBe(CAPABILITY_DISCOVERY_LOAD_HINT);
+    expect(projectCapabilityDiscoveryResult(catalog.slice(0, 4)).loadHint).toBeUndefined();
   });
 
   it("bm25 ranks parameter-text matches", () => {

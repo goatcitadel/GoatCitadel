@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NATIVE_GOOGLE_ACTIONS } from "./google-workspace-actions.js";
 import {
   googleWorkspaceCapabilityForTool,
   googleWorkspaceCapabilitiesForTool,
@@ -93,5 +94,18 @@ describe("summarizeGmailMessage", () => {
     expect(summarizeGmailMessage({ snippet: "no id" })).toBeUndefined();
     expect(summarizeGmailMessage("nope")).toBeUndefined();
     expect(summarizeGmailMessage({ id: "m1", payload: { headers: "bad" }, snippet: 5 })).toEqual({ id: "m1" });
+  });
+});
+
+describe("native Google action schemas", () => {
+  it("let the model leave the account out, since the Gateway binds the only eligible one", () => {
+    for (const action of NATIVE_GOOGLE_ACTIONS) {
+      const schema = action.argSchema as {
+        required: string[];
+        properties: { connectionId?: { description?: string } };
+      };
+      expect(schema.required, action.name).not.toContain("connectionId");
+      expect(schema.properties.connectionId?.description, action.name).toMatch(/If omitted, GoatCitadel uses the only/);
+    }
   });
 });

@@ -219,7 +219,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     deterministic: true,
     codeModeAllowed: false,
     description:
-      "Find currently callable tools or skills by task. Use additionalQueries for up to four more phrasings or sub-tasks in the same call. Results are discovery only; tool execution still requires current policy and approvals.",
+      "Find currently callable tools or skills by task. You see only some tools at first: before telling the user you can't do something (web search, email, calendar, files, reminders), search here. Use additionalQueries for up to four more phrasings or sub-tasks in the same call. Results are discovery only; tool execution still requires current policy and approvals.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {

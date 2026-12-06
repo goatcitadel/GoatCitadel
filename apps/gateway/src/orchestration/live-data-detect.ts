@@ -26,8 +26,9 @@ export function hasPublicAmazonLookupIntent(objective: string): boolean {
 const LOCAL_RESEARCH_LOCATION_REGEX =
   /\b(?:near\s+me|nearby|within\s+\d+(?:\.\d+)?\s*(?:mi|mile|miles|km|kilometers?)|around\s+(?:zip\s+)?\d{5}(?:-\d{4})?|(?:zip|postal)\s+code\s+\d{5}(?:-\d{4})?|\b\d{5}(?:-\d{4})?\b)\b/i;
 
+// "near downtown Portland": a lowercase part-of-town word may sit before the capitalised place name.
 const LOCAL_RESEARCH_NAMED_LOCATION_REGEX =
-  /\b(?:in|around|near)\s+[A-Z][\p{L}.'-]*(?:\s+[A-Z][\p{L}.'-]*){0,3}(?:,\s*[A-Z]{2})?\b/u;
+  /\b(?:in|around|near)\s+(?:(?:downtown|central|midtown|uptown|greater|north(?:ern)?|south(?:ern)?|east(?:ern)?|west(?:ern)?)\s+)?[A-Z][\p{L}.'-]*(?:\s+[A-Z][\p{L}.'-]*){0,3}(?:,\s*[A-Z]{2})?\b/u;
 
 const LOCAL_RESEARCH_ENTITY_REGEX =
   /\b(?:stores?|shops?|retailers?|restaurants?|cafes?|coffee\s+shops?|bars?|venues?|locations?|business(?:es)?|clinics?|offices?|dealers?|tabletop|board\s*games?|game\s+stores?|clowns?|entertainers?|performers?)\b/i;
@@ -38,7 +39,8 @@ const LOCAL_RESEARCH_DETAIL_REGEX =
 const LOCAL_RESEARCH_LIST_REGEX =
   /\b(?:find|list|directory|put\s+(?:a\s+)?list\s+together|near|nearby|within|around|closest|local)\b/i;
 
-const LOCAL_RESEARCH_REVIEW_REGEX = /\b(?:best|top|highest|most)\s+(?:reviewed|rated)|\b(?:reviews?|ratings?)\b/i;
+const LOCAL_RESEARCH_REVIEW_REGEX =
+  /\b(?:best|top|highest|most|well|highly)[\s-]+(?:reviewed|rated)\b|\b(?:reviews?|ratings?)\b/i;
 
 // Temporal phrases like "this week" only indicate live-data intent when
 // paired with event/schedule context — "events this weekend" should match,

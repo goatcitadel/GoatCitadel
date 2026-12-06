@@ -72,6 +72,16 @@ describe("live data detection", () => {
     expect(hasResearchListIntent("Explain how review ratings work.")).toBe(false);
   });
 
+  it("reads everyday review wording and a qualified city as local research", () => {
+    expect(hasResearchListIntent("Find three well-reviewed Thai restaurants near downtown Portland.")).toBe(true);
+    expect(hasResearchListIntent("Highly rated coffee shops in central Seattle")).toBe(true);
+    expect(hasResearchListIntent("Restaurants with good reviews in Denver")).toBe(true);
+    expect(hasLiveDataKeywords("Find three well-reviewed Thai restaurants near downtown Portland.")).toBe(true);
+    // Past experiences and advice are not lookups.
+    expect(hasResearchListIntent("I ate at restaurants in Paris last summer.")).toBe(false);
+    expect(hasResearchListIntent("Write a well-reviewed essay about downtown design.")).toBe(false);
+  });
+
   it("detects delegated Cowork prompts from parent and current-step objectives", () => {
     expect(
       hasLiveDataIntent(
