@@ -2212,7 +2212,6 @@ describe("LlmService", () => {
       effort: "low",
       format: {
         type: "json_schema",
-        name: "answer",
         schema: { type: "object" },
       },
     });

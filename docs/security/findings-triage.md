@@ -272,6 +272,8 @@ On `2d9409689`, Code Quality reported 54 calls to unmanaged code and 38 unmanage
 
 Also retain #3661 and #3662 in `DesktopErrandWindowCapture.cs`. The frame callback forwards exceptions into the capture task, where the caller can handle failure and retire the session. Bitmap scrubbing is best effort during teardown, and the `finally` still disposes the bitmap if scrubbing itself fails. Narrowing either catch would let an unexpected Windows or interop failure escape its intended boundary.
 
+On `474aaa371`, the open Standard queue had 71 Win32 calls, 41 unmanaged declarations, the two capture catches above, and two empty catches (#3923 and #3924). The native findings remain intentional, including process and window identity checks, input hooks and dispatch, and the named pipe peer boundary. The two empty catches were actionable. The consent bridge now handles cancellation and peer loss explicitly, and the local hand-back path records a bounded diagnostic when it cannot restore control.
+
 ## 8. Code Quality — AI findings
 
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a

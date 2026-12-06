@@ -534,6 +534,16 @@ describe("SecretStoreService", () => {
 });
 
 describe("runCommand env allowlist", () => {
+  it.each([
+    { status: null, error: new Error("helper command not found") },
+    { status: null, signal: "SIGTERM" },
+  ])("distinguishes helper execution failure from an allowed exit code", (result) => {
+    spawnSyncMock.mockReturnValueOnce(result as never);
+    expect(() => runCommand("secret-tool", [], undefined, { allowExitCodes: [1] })).toThrow(
+      "failed to run to completion",
+    );
+  });
+
   it("does not leak unrelated process.env secrets into keychain-helper subprocesses", () => {
     const hadPath = process.env.PATH !== undefined;
     process.env.UNRELATED_FAKE_SECRET = "sk-should-not-leak";

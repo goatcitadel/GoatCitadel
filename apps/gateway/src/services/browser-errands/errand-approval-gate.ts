@@ -227,14 +227,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       wakers.add(done);
     });
 
-  const withdraw = async (approvalId: string, actorId: string): Promise<void> => {
+  const withdraw = async (approvalId: string, actorId: string): Promise<boolean> => {
     try {
       await deps.approvals.withdrawApproval(approvalId, actorId);
+      return true;
     } catch (error) {
-      // Already decided elsewhere; the errand does not act on it either way.
       if (!(error instanceof ConflictError)) {
         throw error;
       }
+      return false;
     }
   };
 
@@ -242,10 +243,14 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const waitForDecision = async (
     approvalId: string,
     isCurrent?: () => Promise<boolean>,
+    onWithheldApproval?: (approval: ApprovalRequest) => Promise<void>,
   ): Promise<ApprovalRequest | undefined> => {
     for (;;) {
       if (signal.aborted) {
-        await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
+        if (!(await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID)) && onWithheldApproval) {
+          const decided = await storage.approvals.get(approvalId);
+          if (decided.status === "approved") await onWithheldApproval(decided);
+        }
         return undefined;
       }
       const current = await storage.approvals.get(approvalId);
@@ -602,7 +607,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       pendingId = approval.approvalId;
       const stopListening = listen(pendingId);
       try {
-        const decision = await waitForDecision(pendingId, input.isCurrent);
+        const decision = await waitForDecision(pendingId, input.isCurrent, async (withheld) => {
+          desktopApproved = { approvalId: withheld.approvalId, frame };
+          await recordDispatch("refused");
+        });
         const answer = decision ? answerFor(decision) : "stopped";
         if (answer === "approved") desktopApproved = { approvalId: pendingId, frame };
         return answer;

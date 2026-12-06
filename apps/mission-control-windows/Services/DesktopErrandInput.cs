@@ -122,7 +122,45 @@ internal static class DesktopErrandInput
             return new(text.SelectMany(character => new[] { Keyboard(0, character, 4, marker), Keyboard(0, character, 6, marker) }).ToArray());
         }
 
-        internal bool Send() => SendInput((uint)_events.Length, _events, Marshal.SizeOf<Input>()) == _events.Length;
+        internal bool Send() => Send(events => SendInput((uint)events.Length, events, Marshal.SizeOf<Input>()));
+
+        internal bool Send(Func<Input[], uint> send)
+        {
+            uint inserted = send(_events);
+            if (inserted == _events.Length) return true;
+
+            // Prepared inputs contain nested key pairs or consecutive pointer pairs.
+            // Release only inputs left down by the inserted prefix, in reverse order.
+            var releases = new Stack<Input>();
+            for (int i = 0; i < inserted; i++)
+            {
+                Input entry = _events[i];
+                if (entry.Kind == 1)
+                {
+                    var key = entry.Payload.Keyboard;
+                    if ((key.Flags & 2) == 0)
+                        releases.Push(Keyboard(key.Key, key.Scan, key.Flags | 2, key.Extra));
+                    else
+                        releases.Pop();
+                }
+                else
+                {
+                    var mouse = entry.Payload.Mouse;
+                    switch (mouse.Flags)
+                    {
+                        case 2 or 8 or 32:
+                            releases.Push(Mouse(mouse.Flags << 1, mouse.Extra));
+                            break;
+                        case 4 or 16 or 64:
+                            releases.Pop();
+                            break;
+                    }
+                }
+            }
+            if (releases.Count > 0 && send(releases.ToArray()) != releases.Count)
+                System.Diagnostics.Trace.TraceWarning("Windows did not confirm desktop input cleanup.");
+            return false;
+        }
     }
 
     internal static bool HasHeldKeys() => Enumerable.Range(1, 254).Any(key => GetAsyncKeyState(key) < 0);
@@ -133,14 +171,14 @@ internal static class DesktopErrandInput
     private static Input Keyboard(ushort key, ushort scan, uint flags, nuint marker) =>
         new() { Kind = 1, Payload = new() { Keyboard = new() { Key = key, Scan = scan, Flags = flags, Extra = marker } } };
 
-    [StructLayout(LayoutKind.Sequential)] private struct Input { internal uint Kind; internal InputPayload Payload; }
-    [StructLayout(LayoutKind.Explicit)] private struct InputPayload
+    [StructLayout(LayoutKind.Sequential)] internal struct Input { internal uint Kind; internal InputPayload Payload; }
+    [StructLayout(LayoutKind.Explicit)] internal struct InputPayload
     {
         [FieldOffset(0)] internal MouseInput Mouse;
         [FieldOffset(0)] internal KeyboardInput Keyboard;
     }
-    [StructLayout(LayoutKind.Sequential)] private struct MouseInput { internal int X, Y; internal uint Data, Flags, Time; internal nuint Extra; }
-    [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { internal ushort Key, Scan; internal uint Flags, Time; internal nuint Extra; }
+    [StructLayout(LayoutKind.Sequential)] internal struct MouseInput { internal int X, Y; internal uint Data, Flags, Time; internal nuint Extra; }
+    [StructLayout(LayoutKind.Sequential)] internal struct KeyboardInput { internal ushort Key, Scan; internal uint Flags, Time; internal nuint Extra; }
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] events, int size);
 }

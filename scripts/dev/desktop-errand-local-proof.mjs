@@ -86,7 +86,9 @@ async function verify() {
   assert(approval.linkage.workspaceId && approval.linkage.sessionId && approval.linkage.turnId, "Missing Chat scope.");
   assert.equal(approval.payload.app, "notepad");
   assert.equal(approval.payload.category, "delete");
-  assert(approval.resolvedAt && approval.resolvedBy, "Operator decision and timestamp are required.");
+  assert(approval.resolvedAt && approval.resolvedBy?.trim(), "Operator decision and timestamp are required.");
+  assert(!/^system(?::|$)/iu.test(approval.resolvedBy.trim()), "A system actor cannot prove operator consent.");
+  assert.equal(approval.resolutionOutcome, expected === "denied" ? "denied" : "approved");
   assert.equal(approval.status, expected === "denied" ? "rejected" : "approved");
   const before = approval.payload.frame;
   assert(

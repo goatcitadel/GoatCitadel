@@ -205,7 +205,10 @@ internal sealed class DesktopErrandDriver : IDisposable
         if (_disposed || _stopped || !_human) return;
         try { HandBackLocally(); }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or
-            System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException) { }
+            System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Desktop errand hand-back was refused ({0}).", error.GetType().Name);
+        }
     }, null);
 
     // Only physical input on the selected foreground window can hand back control.

@@ -327,6 +327,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
             if (event.delta.type === "thinking_delta") {
               const thinkingText = String(event.delta.thinking ?? "");
               if (thinkingText) {
+                emittedVisibleChunk = true;
                 yield withUsageEvent(
                   {
                     id: messageId ?? "message",
@@ -534,12 +535,13 @@ export function anthropicModelRejectsSamplingControls(model: string): boolean {
 
 export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, model: string): Record<string, unknown> {
   const built = buildAnthropicMessagesInput(request.messages);
+  const anthropicTools = mapAnthropicTools(request.tools);
   // Prompt caching is always on for Anthropic: it is strictly an optimization
   // (a cache hit is cheaper, a miss costs nothing extra) and the provider-call
   // adapter has no feature-flag access without widening LlmProviderAdapterHost
   // across every provider. The umbrella kill switch (coworkRuntimeQualityV1Disabled)
   // is enforced upstream where the base prompt is assembled, not here.
-  const { system, messages } = applyAnthropicCacheBreakpoints(built.system, built.messages);
+  const { system, messages } = applyAnthropicCacheBreakpoints(built.system, built.messages, anthropicTools ?? []);
   const thinkingMode = resolveAnthropicThinkingMode(model);
   const reasoningEffort =
     request.reasoning?.effort ??
@@ -579,14 +581,13 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
   }
   payload.max_tokens = maxTokens;
   if (request.stop !== undefined) payload.stop_sequences = Array.isArray(request.stop) ? request.stop : [request.stop];
-  const anthropicTools = mapAnthropicTools(request.tools);
   if (anthropicTools !== undefined) payload.tools = anthropicTools;
   const anthropicToolChoice = mapAnthropicToolChoice(request.tool_choice);
   if (anthropicToolChoice !== undefined) {
     payload.tool_choice =
       thinkingEnabled && isAnthropicForcedToolChoice(anthropicToolChoice) ? { type: "auto" } : anthropicToolChoice;
   }
-  if (request.parallel_tool_calls === false) {
+  if (request.parallel_tool_calls === false && anthropicToolChoice?.type !== "none") {
     const currentToolChoice = payload.tool_choice as Record<string, unknown> | undefined;
     if (currentToolChoice) {
       payload.tool_choice = {
@@ -600,7 +601,8 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
       };
     }
   }
-  if (request.response_format !== undefined) payload.output_config = { format: request.response_format };
+  const format = mapAnthropicResponseFormat(request.response_format);
+  if (format) payload.output_config = { format };
   if (request.metadata !== undefined) payload.metadata = request.metadata;
   if (anthropicEffort) {
     if (thinkingMode !== "manual") {
@@ -697,7 +699,7 @@ function mapAnthropicToolChoice(toolChoice: ChatCompletionRequest["tool_choice"]
   }
   if (typeof toolChoice === "string") {
     if (toolChoice === "none") {
-      return undefined;
+      return { type: "none" };
     }
     if (toolChoice === "required") {
       return { type: "any" };
@@ -715,21 +717,30 @@ function mapAnthropicToolChoice(toolChoice: ChatCompletionRequest["tool_choice"]
   return toolChoice;
 }
 
+function mapAnthropicResponseFormat(
+  format: ChatCompletionRequest["response_format"],
+): Record<string, unknown> | undefined {
+  if (format === undefined || format.type === "text") return undefined;
+  if (format.type === "json_schema") {
+    const schema = isRecord(format.json_schema) ? format.json_schema.schema : format.schema;
+    if (isRecord(schema)) return { type: "json_schema", schema };
+  }
+  throw new Error("Anthropic structured output requires a valid json_schema response format.");
+}
+
 function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]): {
   system?: string | Array<Record<string, unknown>>;
   messages: Array<Record<string, unknown>>;
 } {
-  const systemStrings: string[] = [];
   const systemBlocks: Array<Record<string, unknown>> = [];
+  let hasStructuredSystem = false;
   const normalizedMessages: Array<Record<string, unknown>> = [];
 
   for (const message of messages) {
     if (message.role === "system" || message.role === "developer") {
-      if (typeof message.content === "string") {
-        systemStrings.push(message.content);
-      } else if (Array.isArray(message.content)) {
-        systemBlocks.push(...message.content.map((block) => mapAnthropicContentBlock(block)).filter(isRecord));
-      }
+      const blocks = mapAnthropicMessageContent(message.content);
+      if (Array.isArray(message.content) && blocks.length > 0) hasStructuredSystem = true;
+      systemBlocks.push(...blocks);
       continue;
     }
 
@@ -780,11 +791,11 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
   }
 
   const system =
-    systemBlocks.length > 0
-      ? [...systemBlocks, ...systemStrings.filter(Boolean).map((text) => ({ type: "text", text }))]
-      : systemStrings.filter(Boolean).length > 0
-        ? systemStrings.filter(Boolean).join("\n\n")
-        : undefined;
+    systemBlocks.length === 0
+      ? undefined
+      : hasStructuredSystem
+        ? systemBlocks
+        : systemBlocks.map((block) => String(block.text)).join("\n\n");
 
   return { system, messages: normalizedMessages };
 }
@@ -810,18 +821,23 @@ const ANTHROPIC_EPHEMERAL_CACHE_CONTROL = { type: "ephemeral" } as const;
 function applyAnthropicCacheBreakpoints(
   system: string | Array<Record<string, unknown>> | undefined,
   messages: Array<Record<string, unknown>>,
+  tools: Array<Record<string, unknown>>,
 ): {
   system?: string | Array<Record<string, unknown>>;
   messages: Array<Record<string, unknown>>;
 } {
-  let remainingBreakpoints = ANTHROPIC_MAX_CACHE_BREAKPOINTS;
+  const existingBreakpoints = countCacheControls(system) + countCacheControls(messages) + countCacheControls(tools);
+  let remainingBreakpoints = ANTHROPIC_MAX_CACHE_BREAKPOINTS - existingBreakpoints;
+  if (remainingBreakpoints < 0) {
+    throw new Error("Anthropic requests support at most four prompt cache breakpoints.");
+  }
 
   // System block first: it is the longest stable prefix, so it earns a
   // breakpoint ahead of the recent messages.
   let cachedSystem = system;
   if (system !== undefined && remainingBreakpoints > 0) {
     const systemBlocks = toSystemBlocks(system);
-    if (systemBlocks.length > 0) {
+    if (systemBlocks.length > 0 && systemBlocks[0]?.cache_control == null) {
       cachedSystem = attachCacheControlToFirstBlock(systemBlocks);
       remainingBreakpoints -= 1;
     }
@@ -851,6 +867,12 @@ function applyAnthropicCacheBreakpoints(
   }
 
   return { system: cachedSystem, messages: cachedMessages };
+}
+
+function countCacheControls(value: unknown): number {
+  if (Array.isArray(value)) return value.reduce<number>((count, block) => count + countCacheControls(block), 0);
+  if (!isRecord(value)) return 0;
+  return (value.cache_control != null ? 1 : 0) + countCacheControls(value.content);
 }
 
 function toSystemBlocks(system: string | Array<Record<string, unknown>>): Array<Record<string, unknown>> {
@@ -896,6 +918,15 @@ function attachCacheControlToMessage(message: Record<string, unknown>): Record<s
     };
   }
   if (Array.isArray(content) && content.length > 0) {
+    const last: unknown = content.at(-1);
+    if (
+      !isRecord(last) ||
+      last.cache_control != null ||
+      last.type === "thinking" ||
+      last.type === "redacted_thinking"
+    ) {
+      return undefined;
+    }
     const blocks = content.map((block) => (isRecord(block) ? { ...block } : block)) as Array<Record<string, unknown>>;
     return { ...message, content: attachCacheControlToLastBlock(blocks) };
   }
@@ -966,7 +997,12 @@ function parseImageDataUrl(url: string): { mediaType: string; data: string } | u
 }
 
 function anthropicContentValue(content: Array<Record<string, unknown>>): string | Array<Record<string, unknown>> {
-  if (content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string") {
+  if (
+    content.length === 1 &&
+    content[0]?.type === "text" &&
+    typeof content[0].text === "string" &&
+    content[0].cache_control == null
+  ) {
     return String(content[0].text);
   }
   return content;

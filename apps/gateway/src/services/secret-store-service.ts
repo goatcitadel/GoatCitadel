@@ -626,7 +626,10 @@ export function runCommand(
     input: options.stdin,
     ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs, maxBuffer: 64 * 1024 }),
   });
-  const status = result.status ?? 1;
+  if (result.error || result.status === null) {
+    throw new Error(`${command} failed to run to completion.`);
+  }
+  const status = result.status;
   const allowed = new Set([0, ...(options.allowExitCodes ?? [])]);
   if (!allowed.has(status)) {
     const stderr = (result.stderr ?? "").trim();

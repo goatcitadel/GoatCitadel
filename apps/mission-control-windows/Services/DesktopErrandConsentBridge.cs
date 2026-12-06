@@ -74,7 +74,13 @@ internal sealed class DesktopErrandConsentBridge
     private static async Task CancelOnPeerCloseAsync(NamedPipeServerStream pipe, CancellationTokenSource pending)
     {
         try { await pipe.ReadExactlyAsync(new byte[1], pending.Token); }
-        catch (Exception error) when (error is IOException or OperationCanceledException) { }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { return; }
+        catch (IOException)
+        {
+            // EOF or a pipe failure means the peer can no longer receive a ticket.
+            pending.Cancel();
+            return;
+        }
         pending.Cancel();
     }
 
