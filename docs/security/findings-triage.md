@@ -280,6 +280,8 @@ On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the B
 
 On `10b235971`, the AI queue flagged the overlay renderer's two-second automation flag expiry. The controller rejects all overlay events while a browser automation dispatch is active and briefly after it ends. The renderer expiry lets controls recover if a clear is lost. The headed overlay test sends Escape after the renderer expiry during an active dispatch and verifies that the controller drops it.
 
+On `5463c31ba`, the AI queue noted that a page-owned modal can cover the in-page Errands overlay. Chromium's top layer takes precedence over that DOM surface. GoatCitadel Chat retains its own Stop and approval controls. The headed browser test verifies that Escape also reaches the errand Stop event while a page dialog owns focus. Pointer controls that remain visible over page modals would require browser-owned UI.
+
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a
 pre-built diff with an "Open pull request" button.
 

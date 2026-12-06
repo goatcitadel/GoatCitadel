@@ -181,6 +181,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
   let renderedRevision = 0;
   let suspended = false;
   let pageFocus: HTMLElement | SVGElement | undefined;
+  let approvalFocus: HTMLElement = cardBody;
   let cursorAt: Point | undefined;
   let cursorTarget: Point | undefined;
   let automation = false;
@@ -191,14 +192,22 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     (automation && performance.now() - automationSetAt < c.automationExpiryMs) ||
     performance.now() - automationEndedAt < c.automationGraceMs;
 
-  const focusApproval = (): void => {
+  for (const element of [cardBody, stop]) {
+    element.addEventListener("focus", () => {
+      approvalFocus = element;
+    });
+  }
+
+  const focusApproval = (reattached = false): void => {
     if (document.activeElement === host) return;
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement) {
       active = active.shadowRoot.activeElement;
     }
-    pageFocus = active instanceof HTMLElement || active instanceof SVGElement ? active : undefined;
-    cardBody.focus({ preventScroll: true });
+    if (!reattached || (active && active !== document.body && active !== document.documentElement)) {
+      pageFocus = active instanceof HTMLElement || active instanceof SVGElement ? active : undefined;
+    }
+    (reattached ? approvalFocus : cardBody).focus({ preventScroll: true });
   };
 
   const restorePageFocus = (): void => {
@@ -278,7 +287,8 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     if (!documentRoot) {
       return;
     }
-    if (host.parentNode !== documentRoot) {
+    const reattached = host.parentNode !== documentRoot;
+    if (reattached) {
       documentRoot.appendChild(host);
     }
     if (observedRoot !== documentRoot) {
@@ -287,6 +297,10 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
       rootObserver.observe(documentRoot, { childList: true });
     }
     applyHostStyle();
+    if (reattached && !suspended && state.mode === "approval" && !card.hidden) {
+      layoutApproval();
+      focusApproval(true);
+    }
   };
   const onMutation = throttled(() => ensureAttached());
   const rootObserver = new MutationObserver(onMutation);
@@ -434,11 +448,11 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     card.style.top = `${Math.round(chosen.y)}px`;
   };
 
-  const layoutApproval = (): void => {
+  function layoutApproval(): void {
     if (!suspended && state.mode === "approval" && !card.hidden && state.targetRect && state.cursor) {
       placeCard(state.targetRect, state.cursor);
     }
-  };
+  }
 
   const render = ({ state: next, revision }: { state: OverlayState; revision: number }): void => {
     if (revision < renderedRevision) return;

@@ -188,15 +188,17 @@ describe("errand overlay", () => {
   });
 
   it.each(["overlay host", "document root"] as const)(
-    "reattaches the overlay after removal of the %s",
+    "reattaches and refocuses an approval after removal of the %s",
     async (removedNode) => {
       const { browser } = await openErrand();
-      await browser.overlay.render(drivingState());
+      const page = browser.page();
+      await page.locator("#buy").focus();
+      await browser.overlay.render(approvalState());
       await waitFor(
         () => browser.overlay.snapshot(),
         (value) => value.bannerText === BANNER,
       );
-      const removed = await browser.page().evaluate((node) => {
+      const removed = await page.evaluate((node) => {
         const root = document.documentElement;
         const host = Array.from(root.children).find(
           (element) => element !== document.head && element !== document.body,
@@ -221,6 +223,17 @@ describe("errand overlay", () => {
       expect(Date.now() - started).toBeLessThanOrEqual(700);
       expect(snapshot.connected).toBe(true);
       expect(snapshot.bannerText).toBe(BANNER);
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const active = document.activeElement;
+            return active?.parentElement === document.documentElement && active !== document.body;
+          }),
+        )
+        .toBe(true);
+      if (removedNode === "overlay host") {
+        await expect(browser.describeFocusedBeneathOverlay()).resolves.toMatchObject({ text: "Place your order" });
+      }
     },
     60_000,
   );
@@ -296,6 +309,22 @@ describe("errand overlay", () => {
       (count) => count > 0,
     );
     expect(events).toEqual([{ type: "stop" }]);
+  }, 60_000);
+
+  it("Esc still stops the errand while a page modal owns focus", async () => {
+    const { browser, events } = await openErrand();
+    await browser.overlay.render(approvalState());
+    const page = browser.page();
+    await page.evaluate(() => {
+      const dialog = document.createElement("dialog");
+      dialog.id = "page-modal";
+      dialog.textContent = "Page modal fixture";
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("page-modal");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => events.slice()).toEqual([{ type: "stop" }]);
   }, 60_000);
 
   it("blocks page keyboard input while the preview is open and restores it when driving resumes", async () => {
