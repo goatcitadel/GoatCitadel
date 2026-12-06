@@ -71,6 +71,22 @@ describe("Chat fallback preference", () => {
     await act(async () => tree.unmount());
   });
 
+  it("protects an ordered backup list from the Classic single-backup editor", async () => {
+    const backup = { providerId: "hosted", model: "hosted-model", allowLocalToCloud: false };
+    const props = {
+      ...fixture(),
+      prefs: {
+        providerFallback: backup,
+        providerFallbacks: [backup, { ...backup, model: "other-model" }],
+      } as never,
+    };
+    const tree = await render(props);
+    expect(JSON.stringify(tree.toJSON())).toContain("Edit ordered backups in Cockpit");
+    expect(tree.root.findAllByType("button")).toHaveLength(0);
+    expect(props.onPrefPatch).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
+
   it("starts off, never defaults to hosted consent, and saves one exact target", async () => {
     const props = fixture();
     const tree = await render(props);

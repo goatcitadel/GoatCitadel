@@ -1,6 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { providerFallbackPreferenceSchema } from "./chat.provider-fallback-schema.js";
+import {
+  providerFallbackPreferenceSchema,
+  providerFallbackPreferencesSchema,
+} from "./chat.provider-fallback-schema.js";
 import { rejectUnboundChatPolicyScope, sessionParamsSchema } from "./chat.shared.js";
 import { sendRouteError } from "./_error-handler.js";
 
@@ -9,7 +12,7 @@ const resolveActorId = (request: { authActorId?: string; ip?: string }) =>
 
 const chatOnlyModeSchema = z.enum(["chat", "cowork", "code"]).transform(() => "chat" as const);
 
-const prefsPatchSchema = z.object({
+const prefsPatchFields = {
   expectedRevision: z.number().int().positive(),
   mode: chatOnlyModeSchema.optional(),
   providerId: z.string().optional(),
@@ -29,6 +32,7 @@ const prefsPatchSchema = z.object({
   imageModel: z.string().optional(),
   visionFallbackModel: z.string().optional(),
   providerFallback: providerFallbackPreferenceSchema.nullable().optional(),
+  providerFallbacks: providerFallbackPreferencesSchema.optional(),
   orchestrationEnabled: z.boolean().optional(),
   orchestrationIntensity: z.enum(["minimal", "balanced", "deep"]).optional(),
   orchestrationVisibility: z.enum(["hidden", "summarized", "expandable", "explicit"]).optional(),
@@ -46,7 +50,14 @@ const prefsPatchSchema = z.object({
     .optional(),
   retrievalMode: z.enum(["standard", "layered"]).optional(),
   reflectionMode: z.enum(["off", "on"]).optional(),
-});
+};
+
+const prefsPatchSchema = z
+  .object(prefsPatchFields)
+  .refine((input) => input.providerFallback === undefined || input.providerFallbacks === undefined, {
+    message: "Supply only one Chat provider fallback field",
+    path: ["providerFallbacks"],
+  });
 
 const commandParseSchema = z.object({
   commandText: z.string().min(1),

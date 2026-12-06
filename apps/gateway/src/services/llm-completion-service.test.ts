@@ -1,5 +1,6 @@
 import {
   attachChatProviderFallbackAuthorization,
+  ChatProviderFallbackTargetSkip,
   issueChatProviderFallbackAuthorization,
   markChatProviderFallbackRequired,
 } from "./chat-provider-fallback-authority.js";
@@ -149,11 +150,16 @@ function authorizeTestRequest(
   host: LlmCompletionHost,
   request: ChatCompletionRequest = createRequest(),
   options?: {
-    revalidate?: () => Promise<void>;
-    guard?: () => Promise<void>;
+    revalidate?: (request: ChatCompletionRequest) => Promise<void>;
+    guard?: (input: LlmDispatchGuardInput) => Promise<void>;
+    fallbacks?: Array<{ providerId: string; model: string; allowLocalToCloud: boolean }>;
   },
 ) {
-  const revalidate = vi.fn(options?.revalidate ?? (async () => {}));
+  let currentFallback: ChatCompletionRequest | undefined;
+  const revalidate = vi.fn(async (effective: ChatCompletionRequest) => {
+    currentFallback = effective;
+    await options?.revalidate?.(effective);
+  });
   const guard = vi.fn(options?.guard ?? (async () => {}));
   const input = {
     ...request,
@@ -174,14 +180,15 @@ function authorizeTestRequest(
       baseUrl: "https://" + provider.providerId + ".example.test/v1",
     })),
   });
-  const dispatched = { route: { providerId: "backup", modelId: "backup-model" } } as LlmDispatchGuardInput;
+  const dispatched = () =>
+    ({ route: { providerId: currentFallback?.providerId, modelId: currentFallback?.model } }) as LlmDispatchGuardInput;
   host.llmService.runWithDispatchGuard = async (dispatchGuard, operation) => {
-    await dispatchGuard(dispatched);
+    await dispatchGuard(dispatched());
     return operation();
   };
   host.llmService.streamWithDispatchGuard = (dispatchGuard, operation) =>
     (async function* () {
-      await dispatchGuard(dispatched);
+      await dispatchGuard(dispatched());
       yield* operation();
     })() as never;
   return {
@@ -194,8 +201,9 @@ function authorizeTestRequest(
         turnId: input.memory.turnId,
         runId: input.memory.runId,
         primary: { providerId: "primary", model: "primary-model" },
-        fallback: { providerId: "backup", model: "backup-model" },
-        allowLocalToCloud: false,
+        ...(options?.fallbacks
+          ? { fallbacks: options.fallbacks }
+          : { fallback: { providerId: "backup", model: "backup-model" }, allowLocalToCloud: false }),
         revalidateBeforeFallback: revalidate,
         dispatchGuard: guard,
       }),
@@ -2371,6 +2379,151 @@ describe("admitted Chat provider fallback", () => {
     expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
     expect(host.llmService.chatCompletions).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["response", "stream"])("tries backups in order and stops on success for %s", async (mode) => {
+    const calls: string[] = [];
+    const complete = (request: ChatCompletionRequest) => {
+      calls.push(`${request.providerId}:${request.model}`);
+      if (request.model !== "backup-model") throw new Error("provider offline");
+      return { model: "backup-model", choices: [{ message: { role: "assistant", content: "recovered" } }] };
+    };
+    const host =
+      mode === "response"
+        ? createCompletionHost({ completion: async (request) => complete(request) })
+        : createHost(async function* (request) {
+            complete(request);
+            yield { model: "backup-model", choices: [{ delta: { content: "recovered" } }] };
+          });
+    const input = authorizeTestRequest(host, createRequest(), {
+      fallbacks: [
+        { providerId: "primary", model: "same-provider-backup", allowLocalToCloud: false },
+        { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+        { providerId: "backup", model: "unused-model", allowLocalToCloud: false },
+      ],
+    });
+    if (mode === "response") {
+      await expect(createChatCompletion(host, input.request)).resolves.toMatchObject({ model: "backup-model" });
+    } else {
+      expect((await collectStream(createChatCompletionStream(host, input.request))).error).toBeUndefined();
+    }
+    expect(calls).toEqual(["primary:primary-model", "primary:same-provider-backup", "backup:backup-model"]);
+    expect(input.revalidate).toHaveBeenCalledTimes(2);
+    expect(input.guard).toHaveBeenCalledTimes(2);
+    expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["response", "preparation"],
+    ["response", "dispatch"],
+    ["stream", "preparation"],
+    ["stream", "dispatch"],
+  ])("continues the %s fallback chain after a target-specific refusal at %s", async (mode, stage) => {
+    const dispatched: string[] = [];
+    const complete = (request: ChatCompletionRequest) => {
+      dispatched.push(request.model!);
+      if (request.providerId === "primary") throw new Error("primary offline");
+      return { model: request.model, choices: [{ message: { role: "assistant", content: "recovered" } }] };
+    };
+    const host =
+      mode === "response"
+        ? createCompletionHost({ completion: async (request) => complete(request) })
+        : createHost(async function* (request) {
+            complete(request);
+            yield { model: request.model, choices: [{ delta: { content: "recovered" } }] };
+          });
+    const rejectUndersized = async (model: string | undefined) => {
+      if (model === "undersized")
+        throw new ChatProviderFallbackTargetSkip("The request exceeds this model's context budget.");
+    };
+    const { request } = authorizeTestRequest(host, createRequest(), {
+      fallbacks: [
+        { providerId: "backup", model: "undersized", allowLocalToCloud: false },
+        { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+      ],
+      revalidate: async (effective) => {
+        if (stage === "preparation") await rejectUndersized(effective.model);
+      },
+      guard: async (dispatch) => {
+        if (stage === "dispatch") await rejectUndersized(dispatch.route.modelId);
+      },
+    });
+    if (mode === "response") {
+      await expect(createChatCompletion(host, request)).resolves.toMatchObject({ model: "backup-model" });
+    } else {
+      expect((await collectStream(createChatCompletionStream(host, request))).error).toBeUndefined();
+    }
+    expect(dispatched).toEqual(["primary-model", "backup-model"]);
+  });
+
+  it.each([false, true])(
+    "skips a rate-limited backup and spaces recovery probes (stream first: %s)",
+    async (streamFirst) => {
+      const start = Date.now();
+      let now = start;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const calls: string[] = [];
+      let backupFailure: Error | undefined = new Error("Too many requests (429)");
+      const complete = (request: ChatCompletionRequest) => {
+        calls.push(request.model!);
+        if (request.model === "primary-model") throw new Error("primary offline");
+        if (request.model === "backup-model" && backupFailure) throw backupFailure;
+        return { model: request.model, choices: [{ message: { role: "assistant", content: "recovered" } }] };
+      };
+      const host = createCompletionHost({ completion: async (request) => complete(request) });
+      host.llmService.chatCompletionsStream = vi.fn(async function* (request: ChatCompletionRequest) {
+        complete(request);
+        yield { model: request.model, choices: [{ delta: { content: "recovered" } }] };
+      }) as never;
+      const fallbacks = [
+        { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+        { providerId: "backup", model: "secondary-model", allowLocalToCloud: false },
+      ];
+      let turn = 0;
+      const invoke = async (sessionId: string, streaming: boolean, expectedAttempts: string[]) => {
+        calls.length = 0;
+        const id = String(++turn);
+        const input = authorizeTestRequest(
+          host,
+          {
+            ...createRequest(),
+            memory: { sessionId, turnId: id, runId: id },
+          },
+          { fallbacks },
+        );
+        if (streaming) {
+          expect((await collectStream(createChatCompletionStream(host, input.request))).error).toBeUndefined();
+        } else {
+          await createChatCompletion(host, input.request);
+        }
+        expect(calls).toEqual(["primary-model", ...expectedAttempts]);
+      };
+      try {
+        await invoke("cooled", streamFirst, ["backup-model", "secondary-model"]);
+        backupFailure = undefined;
+        await invoke("other-session", !streamFirst, ["backup-model"]);
+
+        now = start + 119_999;
+        await invoke("cooled", !streamFirst, ["secondary-model"]);
+        now = start + 120_000;
+        backupFailure = new Error("backup offline");
+        await invoke("cooled", streamFirst, ["backup-model", "secondary-model"]);
+
+        now += 29_999;
+        await invoke("cooled", !streamFirst, ["secondary-model"]);
+        now += 1;
+        backupFailure = new Error("Too many requests (429)");
+        await invoke("cooled", !streamFirst, ["backup-model", "secondary-model"]);
+        now += 119_999;
+        backupFailure = undefined;
+        await invoke("cooled", streamFirst, ["secondary-model"]);
+        now += 1;
+        await invoke("cooled", !streamFirst, ["backup-model"]);
+        await invoke("cooled", streamFirst, ["backup-model"]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   it("uses exactly the admitted target once and invokes both live guards", async () => {
     const calls: string[] = [];

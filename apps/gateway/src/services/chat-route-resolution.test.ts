@@ -769,6 +769,35 @@ describe("opt-in provider fallback preflight", () => {
   function enabledHost() {
     return { ...createHost(), isFeatureEnabled: vi.fn(async () => true) };
   }
+  it("preserves the order of eligible backups and skips local-to-cloud targets without consent", async () => {
+    const host = {
+      ...createHost({ runtime: { activeProviderId: "ollama", activeModel: "llama3.2" } }),
+      isFeatureEnabled: async () => true,
+    };
+    const blocked = { providerId: "openai", model: "gpt-5.4", allowLocalToCloud: false };
+    const local = { providerId: "ollama", model: "llama3.1", allowLocalToCloud: false };
+    const allowed = { providerId: "openai", model: "gpt-5.4-mini", allowLocalToCloud: true };
+    const prefs = host.storage.chatSessionPrefs.ensure();
+    host.storage.chatSessionPrefs.ensure.mockReturnValue({
+      ...prefs,
+      providerFallbacks: [blocked, local, allowed],
+      providerFallback: blocked,
+    } as never);
+    const result = await preflightChatRoute(host as never, "session-1", { action: "send" });
+    expect(result.fallbackTargets).toEqual([
+      { providerId: local.providerId, model: local.model },
+      { providerId: allowed.providerId, model: allowed.model },
+    ]);
+    expect(result.providerFallback).toEqual(local);
+    host.storage.chatSessionPrefs.ensure.mockReturnValue({
+      ...prefs,
+      providerFallbacks: [blocked, allowed, local],
+      providerFallback: blocked,
+    } as never);
+    const reordered = await preflightChatRoute(host as never, "session-1", { action: "send" });
+    expect(reordered.decision.fingerprint).not.toBe(result.decision.fingerprint);
+  });
+
   it("arms only one operator-selected target and fingerprints target plus consent", async () => {
     const host = enabledHost();
     const preference = { providerId: "ollama", model: "llama3.2", allowLocalToCloud: false };
@@ -947,6 +976,28 @@ describe("chat-route-resolution citadel ward route_local", () => {
       fallbackPolicy: "off",
       fallbackResult: "not_applicable",
       providerFallback: undefined,
+    });
+  });
+
+  it("keeps later local backups when a Ward excludes a consented cloud backup", async () => {
+    const host = { ...wardHost("route_local"), isFeatureEnabled: async () => true };
+    const cloud = { providerId: "openai", model: "gpt-5.4-mini", allowLocalToCloud: true };
+    const local = { providerId: "ollama", model: "llama3.1", allowLocalToCloud: false };
+    host.storage.chatSessionPrefs.ensure.mockReturnValue({
+      ...host.storage.chatSessionPrefs.ensure(),
+      providerFallback: cloud,
+      providerFallbacks: [cloud, local],
+    } as never);
+    const result = await preflightChatRoute(host as never, "session-1", {
+      action: "send",
+      providerId: "ollama",
+      model: "llama3.2",
+    });
+    expect(result).toMatchObject({
+      fallbackTargets: [{ providerId: local.providerId, model: local.model }],
+      providerFallback: local,
+      fallbackResult: "same_boundary",
+      wardReasonCode: "citadel_ward_route_local",
     });
   });
 

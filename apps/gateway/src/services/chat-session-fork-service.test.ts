@@ -121,6 +121,11 @@ describe("forkChatSessionFromTurn", () => {
       finishedAt: "2026-07-27T20:00:01.000Z",
     });
 
+    const providerFallbacks = [
+      { providerId: "openai", model: "backup-a", allowLocalToCloud: false },
+      { providerId: "openai", model: "backup-b", allowLocalToCloud: true },
+    ];
+    storage.chatSessionPrefs.patch(source.sessionId, { providerFallbacks });
     const result = await forkChatSessionFromTurn(
       deps,
       source.sessionId,
@@ -128,6 +133,10 @@ describe("forkChatSessionFromTurn", () => {
       { expectedRevision: (await requireSession(source.sessionId)).revision },
       "operator",
     );
+    expect(storage.chatSessionPrefs.get(result.session.sessionId)).toMatchObject({
+      providerFallbacks,
+      providerFallback: providerFallbacks[0],
+    });
     const copiedTrace = storage.chatTurnTraces.listBySession(result.session.sessionId)[0]!;
     const copiedAttachment = storage.chatAttachments.listBySession(result.session.sessionId)[0]!;
     expect(copiedTrace.durable).toBeUndefined();

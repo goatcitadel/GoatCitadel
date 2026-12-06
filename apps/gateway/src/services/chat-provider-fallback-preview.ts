@@ -1,15 +1,14 @@
 import type { ChatProviderFallbackPreference } from "@goatcitadel/contracts";
 import type { LlmService } from "./llm-service.js";
-import type { ChatRouteResolutionDependencies } from "./chat-route-resolution.js";
 import { isLocalChatProviderUrl } from "./chat-provider-fallback-authority.js";
 type LlmRuntimeConfig = ReturnType<LlmService["getRuntimeConfig"]>;
 type RuntimeProvider = LlmRuntimeConfig["providers"][number];
 /** Preview only: the admission owner must issue runtime authority separately. */
-export async function resolveOptedInFallback(
-  host: Pick<ChatRouteResolutionDependencies, "isFeatureEnabled">,
+export function resolveOptedInFallback(
   runtime: LlmRuntimeConfig,
   primary: RuntimeProvider,
-  preference: ChatProviderFallbackPreference | undefined,
+  primaryModel: string,
+  preference: ChatProviderFallbackPreference,
   getModelAvailability:
     | ((providerId: string, model: string) => ReturnType<LlmService["getCachedModelAvailability"]>)
     | undefined,
@@ -19,15 +18,8 @@ export async function resolveOptedInFallback(
     requestedModel?: string;
     getModelAvailability?: (providerId: string, model: string) => ReturnType<LlmService["getCachedModelAvailability"]>;
   }) => { model?: string; blockedReason?: string; normalizationReason?: string },
-): Promise<ChatProviderFallbackPreference | undefined> {
-  if ((await host.isFeatureEnabled?.("chatProviderFallbackV1Enabled")) !== true) return undefined;
-  if (
-    !preference ||
-    !preference.providerId?.trim() ||
-    !preference.model?.trim() ||
-    typeof preference.allowLocalToCloud !== "boolean" ||
-    preference.providerId === primary.providerId
-  )
+): ChatProviderFallbackPreference | undefined {
+  if (!preference.providerId?.trim() || !preference.model?.trim() || typeof preference.allowLocalToCloud !== "boolean")
     return undefined;
   const target = runtime.providers.find((provider) => provider.providerId === preference.providerId);
   if (!target || (!target.hasApiKey && classifyRuntime(target) !== "local")) return undefined;
@@ -40,7 +32,13 @@ export async function resolveOptedInFallback(
     getModelAvailability,
   });
   // Never silently replace the operator's fallback model with a default model.
-  if (model.blockedReason || model.normalizationReason || !model.model) return undefined;
+  if (
+    model.blockedReason ||
+    model.normalizationReason ||
+    !model.model ||
+    (target.providerId === primary.providerId && model.model === primaryModel)
+  )
+    return undefined;
   return { providerId: target.providerId, model: model.model, allowLocalToCloud: preference.allowLocalToCloud };
 }
 

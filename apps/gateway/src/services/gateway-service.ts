@@ -143,6 +143,7 @@ import {
 } from "./scheduled-chat-authority.js";
 import {
   authorizeAdmittedChatProviderFallback,
+  fingerprintAdmittedChatProviderRoute,
   fingerprintChatProviderFallbackRoute,
 } from "./chat-provider-fallback-admission.js";
 import type {
@@ -1926,8 +1927,7 @@ export class GatewayService {
         const admittedRoute = input.featureAdmission?.references.providerRoute;
         if (
           admittedRoute &&
-          fingerprintChatProviderFallbackRoute(this.llmService, admittedRoute.primary, admittedRoute.fallback) !==
-            admittedRoute.fingerprint
+          fingerprintAdmittedChatProviderRoute(this.llmService, admittedRoute) !== admittedRoute.fingerprint
         ) {
           throw new ConflictError({
             message: "The admitted provider route configuration changed. Start a fresh Chat turn.",
@@ -7698,7 +7698,8 @@ export class GatewayService {
       contextDocs: (workspaceId) => this.createWorkspaceSkillContextDocReader(workspaceId),
       listLoadedSkills: (workspaceId) => this.workspaceTurnSkills.listSkills(workspaceId),
       getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
-      routeFingerprint: (primary, fallback) => fingerprintChatProviderFallbackRoute(this.llmService, primary, fallback),
+      routeFingerprint: (primary, fallback, preferenceSha256) =>
+        fingerprintChatProviderFallbackRoute(this.llmService, primary, fallback, preferenceSha256),
       resolveRemotePlacement: (input) => this.selectRemoteWorkerAdmission(input),
       captureWorkspaceSnapshot: (input) => this.chatWorkspaceSnapshotService.capture(input),
       classifyWorkPassport: (workspaceId, content) => this.workPassportService.classify(workspaceId, content),

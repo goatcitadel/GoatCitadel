@@ -123,10 +123,11 @@ describe("Chat provider fallback authority", () => {
   it("revalidates before dispatch and consumes at most one fallback attempt", async () => {
     const f = fixture();
     const guard = await prepareChatProviderFallbackDispatch(f.request, f.effective, providers);
-    expect(f.revalidateBeforeFallback).toHaveBeenCalledExactlyOnceWith(f.effective);
+    const target = { providerId: "backup", model: "model-b", allowLocalToCloud: true };
+    expect(f.revalidateBeforeFallback).toHaveBeenCalledExactlyOnceWith(f.effective, target);
     expect(f.dispatchGuard).not.toHaveBeenCalled();
     await guard!(dispatch);
-    expect(f.dispatchGuard).toHaveBeenCalledExactlyOnceWith(dispatch);
+    expect(f.dispatchGuard).toHaveBeenCalledExactlyOnceWith(dispatch, f.effective, target);
     await expect(guard!(dispatch)).rejects.toThrow(/network attempt has already been consumed/);
     await expect(prepareChatProviderFallbackDispatch(f.request, f.effective, providers)).rejects.toThrow(
       /already been consumed/,

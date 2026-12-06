@@ -793,6 +793,12 @@ export interface ChatProviderFallbackPreference {
   allowLocalToCloud: boolean;
 }
 
+export const MAX_CHAT_PROVIDER_FALLBACKS = 3;
+
+export function hasDistinctChatProviderFallbackTargets(targets: readonly ChatProviderFallbackPreference[]): boolean {
+  return new Set(targets.map(({ providerId, model }) => JSON.stringify([providerId, model]))).size === targets.length;
+}
+
 export interface ChatSessionPrefsRecord {
   sessionId: string;
   revision: number;
@@ -801,6 +807,7 @@ export interface ChatSessionPrefsRecord {
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference;
+  providerFallbacks?: ChatProviderFallbackPreference[];
   imageProviderId?: string;
   imageModel?: string;
   webMode: ChatWebMode;
@@ -838,6 +845,7 @@ export interface ChatSessionPrefsPatch {
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference | null;
+  providerFallbacks?: ChatProviderFallbackPreference[];
   imageProviderId?: string;
   imageModel?: string;
   webMode?: ChatWebMode;
@@ -2287,6 +2295,8 @@ export interface RoutingDecisionSnapshot {
   selectionSource: RoutingPreflightSelectionSource;
   normalizationReason?: string;
   providerFallback?: ChatProviderFallbackPreference;
+  fallbackTargets?: Array<{ providerId: string; model: string }>;
+  fallbackPreferenceSha256?: string;
   fallbackPolicy: RoutingPreflightFallbackPolicy;
   fallbackResult: RoutingPreflightFallbackResult;
   runtimeReachability: RoutingPreflightRuntimeReachability;
@@ -2310,6 +2320,8 @@ export interface RoutingPreflightResult {
   selectionSource: RoutingPreflightSelectionSource;
   normalizationReason?: string;
   providerFallback?: ChatProviderFallbackPreference;
+  fallbackTargets?: Array<{ providerId: string; model: string }>;
+  fallbackPreferenceSha256?: string;
   fallbackPolicy: RoutingPreflightFallbackPolicy;
   fallbackResult: RoutingPreflightFallbackResult;
   runtimeReachability: RoutingPreflightRuntimeReachability;

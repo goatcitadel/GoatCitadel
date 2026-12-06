@@ -1564,6 +1564,39 @@ describe("chat routes additional coverage", () => {
     });
   });
 
+  it("validates and forwards ordered backup model preferences", async () => {
+    const updateChatSessionPrefs = vi.fn(async (_sessionId: string, patch: unknown) => patch);
+    app = Fastify();
+    app.decorate("requireOperatorAuth", async () => undefined);
+    app.decorate("services", { chatSupport: { updateChatSessionPrefs } } as never);
+    await app.register(chatRoutes);
+
+    const url = "/api/v1/chat/sessions/sess-1/prefs";
+    const first = { providerId: "openai", model: "backup-a", allowLocalToCloud: false };
+    const second = { ...first, model: "backup-b", allowLocalToCloud: true };
+    const patch = (payload: Record<string, unknown>) => app.inject({ method: "PATCH", url, payload });
+    for (const payload of [
+      { expectedRevision: 1, providerFallbacks: [first, second] },
+      { expectedRevision: 1, providerFallback: first },
+      { expectedRevision: 1, providerFallback: null },
+      { expectedRevision: 1, providerFallbacks: [] },
+    ]) {
+      expect((await patch(payload)).statusCode).toBe(200);
+      expect(updateChatSessionPrefs).toHaveBeenLastCalledWith("sess-1", payload);
+    }
+
+    updateChatSessionPrefs.mockClear();
+    for (const payload of [
+      { providerFallbacks: [first, second, { ...first, model: "backup-c" }, { ...first, model: "backup-d" }] },
+      { providerFallbacks: [first, { ...first, model: " backup-a ", allowLocalToCloud: true }] },
+      { providerFallbacks: [{ providerId: "openai", model: "backup-a" }] },
+      { providerFallbacks: [], providerFallback: null },
+    ]) {
+      expect((await patch({ expectedRevision: 1, ...payload })).statusCode).toBe(400);
+    }
+    expect(updateChatSessionPrefs).not.toHaveBeenCalled();
+  });
+
   it("wires thread routes and planning-mode prefs through the gateway", async () => {
     const getChatThread = vi.fn(async () => ({
       sessionId: "sess-1",

@@ -142,6 +142,15 @@ const routeDecisionSchema = z.object({
   effectiveModel: z.string().optional(),
   selectionSource: z.enum(["manual", "session", "global", "citadel_ward_route_local"]),
   normalizationReason: z.string().optional(),
+  providerFallback: providerFallbackPreferenceSchema.optional(),
+  fallbackTargets: z
+    .array(z.object({ providerId: z.string(), model: z.string() }).strict())
+    .max(3)
+    .optional(),
+  fallbackPreferenceSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   fallbackPolicy: z.enum(["off", "armed"]),
   fallbackResult: z.enum(["not_applicable", "same_boundary", "local_to_cloud", "cloud_to_local"]),
   runtimeReachability: z.enum(["not_checked", "reachable", "unreachable", "models_unavailable"]),

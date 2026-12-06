@@ -217,3 +217,7 @@ When claims conflict, resolve them in this order:
 4. [docs/ENGINEERING_HANDBOOK.md](./ENGINEERING_HANDBOOK.md) for broader subsystem orientation
 
 - Cockpit Chat Canvas renders structured reports and separately framed interactive HTML widgets. Canvas and HTML have separate operator switches. The browser policy blocks ordinary network requests, and WebRTC egress remains a browser residual. [Canvas verification](./testing/CANVAS_VALIDATION_CHECKLIST.md)
+
+## Ordered Chat backup models
+
+A Cockpit conversation can save up to three distinct provider/model backups and set their attempt order. Another model from the primary provider is allowed. The Gateway revalidates each attempt, uses the original turn budget and deadline, requires explicit per-backup consent for a local-to-hosted route, and stops on the first success. The running Gateway tracks a two-minute cooldown for a rate-limited backup in that conversation, with recovery probes at least 30 seconds apart. Fallback is suppressed after tool execution, partial output, cancellation, or uncertain effects. Older single-backup preferences remain readable.

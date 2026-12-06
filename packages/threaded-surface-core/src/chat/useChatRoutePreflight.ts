@@ -56,9 +56,10 @@ function buildPreflightRequest(input: {
     turnId: input.turnId ?? undefined,
     content: input.content?.trim() || undefined,
     workspaceSnapshot: input.workspaceSnapshot,
-    // Include saved consent in the preview identity so preference changes do not
-    // reuse a cached armed/off result for the previous target.
-    providerFallback: input.prefs?.providerFallback ?? null,
+    // A singular override would replace the Gateway's saved backup chain.
+    ...(input.prefs?.providerFallbacks === undefined
+      ? { providerFallback: input.prefs?.providerFallback ?? null }
+      : {}),
     prefsOverride,
     ...(fullWebAccess === undefined ? {} : { fullWebAccess }),
   };
@@ -105,20 +106,25 @@ export function useChatRoutePreflight(input: {
         : null,
     [content, displayAction, displayTurnId, fullWebAccess, prefs, sessionId, surfaceMode, workspaceSnapshot],
   );
+  const savedBackupsKey = stableHash(prefs?.providerFallbacks ?? null);
+  const preflightKey = useCallback(
+    (targetSessionId: string, request: RoutingPreflightRequest) =>
+      `${targetSessionId}:${savedBackupsKey}:${stableHash(request)}`,
+    [savedBackupsKey],
+  );
   const displayScope = useMemo(
-    () =>
-      sessionId && displayRequest ? `${sessionId}:${stableHash({ ...displayRequest, content: undefined })}` : null,
-    [displayRequest, sessionId],
+    () => (sessionId && displayRequest ? preflightKey(sessionId, { ...displayRequest, content: undefined }) : null),
+    [displayRequest, preflightKey, sessionId],
   );
   const displayKey = useMemo(
-    () => (sessionId && displayRequest ? `${sessionId}:${stableHash(displayRequest)}` : null),
-    [displayRequest, sessionId],
+    () => (sessionId && displayRequest ? preflightKey(sessionId, displayRequest) : null),
+    [displayRequest, preflightKey, sessionId],
   );
 
   const fetchPreflight = useCallback(
     async (request: RoutingPreflightRequest, options: { force?: boolean; sessionId: string }) => {
       const targetSessionId = options.sessionId;
-      const cacheKey = `${targetSessionId}:${stableHash(request)}`;
+      const cacheKey = preflightKey(targetSessionId, request);
       const cached = cacheRef.current.get(cacheKey);
       if (!options?.force && cached && Date.now() - cached.fetchedAt < PREFLIGHT_TTL_MS) {
         return cached.result;
@@ -130,7 +136,7 @@ export function useChatRoutePreflight(input: {
       rememberPreflight(cacheRef.current, cacheKey, { fetchedAt: now, result: next }, now, PREFLIGHT_TTL_MS);
       return next;
     },
-    [],
+    [preflightKey],
   );
 
   useEffect(() => {
@@ -204,7 +210,7 @@ export function useChatRoutePreflight(input: {
         requestPrefs: override.requestPrefs,
         workspaceSnapshot: override.workspaceSnapshot ?? (override.action === "send" ? workspaceSnapshot : undefined),
       });
-      const cacheKey = `${targetSessionId}:${stableHash(request)}`;
+      const cacheKey = preflightKey(targetSessionId, request);
       const cached = cacheRef.current.get(cacheKey);
       const stale = !cached || Date.now() - cached.fetchedAt >= PREFLIGHT_TTL_MS;
       const next = await fetchPreflight(request, { force: override.force || stale, sessionId: targetSessionId });
@@ -214,7 +220,17 @@ export function useChatRoutePreflight(input: {
       }
       return next;
     },
-    [displayKey, displayScope, fetchPreflight, fullWebAccess, prefs, sessionId, surfaceMode, workspaceSnapshot],
+    [
+      displayKey,
+      displayScope,
+      fetchPreflight,
+      fullWebAccess,
+      preflightKey,
+      prefs,
+      sessionId,
+      surfaceMode,
+      workspaceSnapshot,
+    ],
   );
 
   // What the held result was read for: the session and everything in the request except the draft text.
