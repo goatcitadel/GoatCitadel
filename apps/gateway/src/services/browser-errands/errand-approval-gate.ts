@@ -426,28 +426,29 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     input: ErrandApprovalInput,
     title: string,
   ): { shown: Promise<void>; cancel: () => void } => {
-    let cancelled = false;
+    const card = new AbortController();
     const shown = drivingBanner.then(async () => {
-      if (cancelled) {
+      if (card.signal.aborted) {
         return;
       }
       await requireBrowser()
-        .overlay.render({
-          mode: "approval",
-          bannerText: APPROVAL_BANNER_TEXT,
-          cursor: { x: input.target.x, y: input.target.y },
-          requestId: approvalId,
-          title,
-          body: input.body,
-          targetRect: input.target.rect,
-        })
+        .overlay.render(
+          {
+            mode: "approval",
+            bannerText: APPROVAL_BANNER_TEXT,
+            cursor: { x: input.target.x, y: input.target.y },
+            requestId: approvalId,
+            title,
+            body: input.body,
+            targetRect: input.target.rect,
+          },
+          card.signal,
+        )
         .catch(() => undefined);
     });
     return {
       shown,
-      cancel: () => {
-        cancelled = true;
-      },
+      cancel: () => card.abort(),
     };
   };
 

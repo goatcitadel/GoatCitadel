@@ -177,6 +177,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
 
   // ---- State -----------------------------------------------------------------------------------------------------
   let state: OverlayState = { mode: "hidden" };
+  let renderedRevision = 0;
   let suspended = false;
   let cursorAt: Point | undefined;
   let cursorTarget: Point | undefined;
@@ -403,7 +404,9 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     card.style.top = `${Math.round(chosen.y)}px`;
   };
 
-  const render = (next: OverlayState): void => {
+  const render = ({ state: next, revision }: { state: OverlayState; revision: number }): void => {
+    if (revision < renderedRevision) return;
+    renderedRevision = revision;
     const previous = state;
     state = next;
     applyHostStyle();

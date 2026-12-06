@@ -718,6 +718,7 @@ describe("errand approval gate", () => {
     await vi.waitFor(() =>
       expect(fake.browser.overlay.render).toHaveBeenCalledWith(
         expect.objectContaining({ mode: "approval", requestId: approvalId, title: 'Click "Place order"' }),
+        expect.any(AbortSignal),
       ),
     );
     expect(db.approvals.get(approvalId).status).toBe("pending");
@@ -974,7 +975,10 @@ describe("errand approval gate", () => {
       const answer = gate.request(approvalInput());
       const approvalId = await waitForPending();
       await vi.waitFor(() =>
-        expect(fake.browser.overlay.render).toHaveBeenCalledWith(expect.objectContaining({ mode: "approval" })),
+        expect(fake.browser.overlay.render).toHaveBeenCalledWith(
+          expect.objectContaining({ mode: "approval" }),
+          expect.any(AbortSignal),
+        ),
       );
       if (ending === "denied") {
         await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });

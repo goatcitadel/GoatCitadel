@@ -3,8 +3,9 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import type { CDPSession } from "playwright";
 import sharp from "sharp";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
 import {
   ErrandOverlayError,
@@ -91,6 +92,58 @@ describe("errand overlay", () => {
     }
     return last;
   }
+
+  it("keeps the cancelled approval card hidden when its render command arrives late", async () => {
+    const { browser } = await openErrand();
+    await browser.overlay.render(drivingState());
+    const page = browser.page();
+    const probe = await page.context().newCDPSession(page);
+    const session = Object.getPrototypeOf(probe) as Pick<CDPSession, "send">;
+    await probe.detach();
+    const send = session.send;
+    let markQueued = (): void => undefined;
+    const queued = new Promise<void>((resolve) => {
+      markQueued = resolve;
+    });
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stalled = vi.spyOn(session, "send").mockImplementation(async function (this: CDPSession, method, params) {
+      if (
+        method === "Runtime.evaluate" &&
+        params &&
+        "expression" in params &&
+        params.expression.includes("late-approval-card")
+      ) {
+        markQueued();
+        await held;
+      }
+      return send.call(this, method, params);
+    });
+    const controller = new AbortController();
+    const rendering = browser.overlay.render(approvalState("late-approval-card"), controller.signal);
+    try {
+      await queued;
+      controller.abort();
+      await expect(
+        waitFor(
+          () => browser.overlay.snapshot(),
+          (view) => view.mode === "hidden",
+        ),
+      ).resolves.toMatchObject({
+        mode: "hidden",
+        displayed: false,
+      });
+      release();
+      await rendering;
+      await expect(browser.overlay.snapshot()).resolves.toMatchObject({ mode: "hidden", displayed: false });
+    } finally {
+      release();
+      await rendering.catch(() => undefined);
+      stalled.mockRestore();
+    }
+  });
 
   it("overlay is invisible to page script", async () => {
     const { browser } = await openErrand();
