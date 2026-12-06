@@ -8,7 +8,10 @@ export interface ErrandSurfaceGeometry {
   dpi: number;
 }
 
-export type ErrandActionDecision = "proceed" | "halt" | { approvedNavigationRevision: number };
+export type ErrandActionDecision =
+  | "proceed"
+  | "halt"
+  | { approvedNavigationRevision?: number; canDispatch?: () => boolean };
 
 /** The driver owns the transport and must honor the pre-dispatch decision for every action. */
 export interface ErrandSurfaceSession<Target = ErrandTargetInfo> {

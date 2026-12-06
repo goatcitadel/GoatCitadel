@@ -54,7 +54,7 @@ describe("BrowserErrandService", () => {
     expect(createGate).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();
     expect(actions).not.toHaveBeenCalled();
-    expect(browser.close).not.toHaveBeenCalled();
+    expect(browser.close).toHaveBeenCalledOnce();
   });
 
   it("refuses a reused browser after its network protection stops", async () => {
@@ -363,6 +363,29 @@ describe("BrowserErrandService", () => {
     browser.fireOverlay({ type: "hand_back" });
     await expect(running).resolves.toMatchObject({ outcome: "done", summary: "ran 0" });
     expect(dispatched).toEqual([]);
+    await service.dispose();
+  });
+
+  it.each(["stop", "take_over"] as const)("revokes input authority after the approval callback on %s", async (type) => {
+    const dispatch = vi.fn();
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        await deps.browser.runActions([{ type: "wait" }], async () => "proceed");
+        return outcome("done");
+      },
+    });
+    browser.runActions = async ([action], beforeAction) => {
+      const decision = await beforeAction(action!, 0);
+      expect(typeof decision).toBe("object");
+      if (typeof decision !== "object") return { ran: 0, halted: true };
+      expect(decision.canDispatch?.()).toBe(true);
+      browser.fireOverlay({ type });
+      if (type === "take_over") browser.fireOverlay({ type: "hand_back" });
+      if (decision.canDispatch?.()) dispatch();
+      return { ran: dispatch.mock.calls.length, halted: true };
+    };
+    await service.run(errandRequest());
+    expect(dispatch).not.toHaveBeenCalled();
     await service.dispose();
   });
 

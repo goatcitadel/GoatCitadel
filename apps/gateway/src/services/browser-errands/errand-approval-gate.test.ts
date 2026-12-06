@@ -478,6 +478,28 @@ describe("errand approval gate", () => {
     );
   });
 
+  it("withholds input if the approved target identity changes while restoring the driving overlay", async () => {
+    const { db, host, fake, gate, waitForPending } = setup();
+    const approved = target({ backendNodeId: 41 });
+    fake.state.target = approved;
+    fake.browser.overlay.render.mockImplementation(async (...args: unknown[]) => {
+      const [state] = args as [{ mode?: string } | undefined];
+      if (state?.mode === "driving") fake.state.target = { ...approved, backendNodeId: 42 };
+      return undefined;
+    });
+    const answer = gate.request(approvalInput({ target: approved }));
+    const id = await waitForPending();
+    await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("denied");
+    expect(gate.approvedNavigationRevision()).toBeUndefined();
+    expect(db.approvalEvents.listByApprovalId(id)).toContainEqual(
+      expect.objectContaining({
+        eventType: "superseded",
+        payload: expect.objectContaining({ actedOn: false, reasked: false }),
+      }),
+    );
+  });
+
   it("still works in Chat when the window card cannot be drawn", async () => {
     const { host, fake, gate, waitForPending } = setup();
     fake.browser.overlay.render.mockRejectedValue(new Error("overlay timed out"));

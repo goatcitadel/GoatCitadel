@@ -510,6 +510,26 @@ describe("errand browser launcher", () => {
     60_000,
   );
 
+  it("checks the dispatch fence after an awaited cursor update", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => window.addEventListener("click", () => localStorage.setItem("clicked", "yes")));
+    await page.goto(baseUrl);
+    await browser.overlay.render({ mode: "driving", bannerText: "Driving", cursor: { x: 0, y: 0 } });
+    let active = true;
+    const render = browser.overlay.render.bind(browser.overlay);
+    vi.spyOn(browser.overlay, "render").mockImplementationOnce(async (state) => {
+      await render(state);
+      active = false;
+    });
+    const result = await browser.runActions([{ type: "click", x: 320, y: 140, button: "left" }], async () => ({
+      canDispatch: () => active,
+    }));
+    expect(active).toBe(false);
+    expect(result).toMatchObject({ halted: true, ran: 0 });
+    expect(await page.evaluate(() => localStorage.getItem("clicked"))).toBeNull();
+  }, 60_000);
+
   it("follows a new web tab, and falls back to a web page when the followed tab leaves the web", async () => {
     const browser = await launch(makeProfileDir());
     const first = browser.page();

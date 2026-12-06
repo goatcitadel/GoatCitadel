@@ -430,7 +430,8 @@ async function createErrandBrowser(
         if (decision === "halt") {
           return await settle(ran, true);
         }
-        const approvedRevision = decision === "proceed" ? originalRevision : decision.approvedNavigationRevision;
+        const authority = typeof decision === "object" ? decision : undefined;
+        const approvedRevision = authority?.approvedNavigationRevision ?? originalRevision;
         if (navigationRevision !== approvedRevision) {
           return await settle(ran, true, "The browser page changed during action approval.");
         }
@@ -443,11 +444,14 @@ async function createErrandBrowser(
         try {
           const dispatched = await overlay.withAutomationInput(async () => {
             if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
-            if (navigationRevision !== approvedRevision) return false;
+            if (navigationRevision !== approvedRevision) return "navigation_changed";
+            if (authority?.canDispatch?.() === false) return "operator_pause";
             await dispatchComputerAction(requireActivePage(), action);
-            return true;
+            return "sent";
           });
-          if (!dispatched) return await settle(ran, true, "The browser page changed before input.");
+          if (dispatched === "operator_pause") return await settle(ran, true);
+          if (dispatched === "navigation_changed")
+            return await settle(ran, true, "The browser page changed before input.");
         } catch (error) {
           const detail = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() ?? "";
           return await settle(ran, false, `action ${index + 1} (${action.type}) failed: ${detail}`);

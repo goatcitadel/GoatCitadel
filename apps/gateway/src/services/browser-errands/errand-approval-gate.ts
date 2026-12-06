@@ -602,9 +602,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       }
       if (check.unchanged) {
         await restoreDriving(drivingBanner, card.shown, input);
-        if (!remainsOnApprovedPage(asked)) {
-          await recordSuperseded(asked, pageChange(asked).originChanged, false);
-          lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
+        const restored = await pageUnchanged(asked);
+        if (!restored?.unchanged) {
+          await recordSuperseded(
+            asked,
+            restored?.originChanged ?? false,
+            false,
+            restored ? "page_changed" : "inspection_unavailable",
+          );
+          lastReason = "GoatCitadel could not confirm the approved browser target after restoring the controls.";
           return "denied";
         }
         lastApproved = asked.approvalId;

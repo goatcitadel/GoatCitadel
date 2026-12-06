@@ -483,7 +483,12 @@ export class BrowserErrandService {
       await launched.close().catch(() => undefined);
       throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
     }
-    this.assertGatewayEgress(launched);
+    try {
+      this.assertGatewayEgress(launched);
+    } catch (error) {
+      await launched.close().catch(() => undefined);
+      throw error;
+    }
     this.browser = launched;
     return launched;
   }
@@ -695,7 +700,16 @@ export class BrowserErrandService {
             await untilHandedBack();
             return "halt";
           }
-          return decision;
+          if (decision === "halt") return decision;
+          return {
+            ...(typeof decision === "object" ? decision : {}),
+            canDispatch: () =>
+              !errand.stopping &&
+              !errand.controller.signal.aborted &&
+              errand.takeovers === takeoversBefore &&
+              errand.takenOverSince === undefined &&
+              (typeof decision !== "object" || decision.canDispatch?.() !== false),
+          };
         });
       },
     };
