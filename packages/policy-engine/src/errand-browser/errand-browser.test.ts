@@ -106,7 +106,8 @@ describe("errand browser launcher", () => {
       await browser.close().catch(() => undefined);
     }
     for (const dir of profileDirs.splice(0)) {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      // Chromium helpers can still be writing to the profile after close() resolves; give them time to exit.
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   });
 
