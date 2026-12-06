@@ -62,7 +62,7 @@ describe("errand target inspection across frames", () => {
   };
 
   it("reads a same-origin frame listed after a cross-origin sibling", async () => {
-    expect(await pointIn("cart")).toMatchObject({ tagName: "div", isOpaque: false });
+    expect(await pointIn("cart")).toMatchObject({ tagName: "div", isOpaque: false, backendNodeId: 3 });
   });
 
   it("still treats a frame inside a cross-origin branch as opaque", async () => {

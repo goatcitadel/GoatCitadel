@@ -113,7 +113,7 @@ export async function describePointOverCdp(
           returnByValue: true,
         });
         if (!described.exceptionDetails && described.result.value) {
-          return described.result.value as ErrandTargetInfo;
+          return { ...(described.result.value as ErrandTargetInfo), backendNodeId };
         }
       }
     } catch {

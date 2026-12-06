@@ -3,9 +3,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Page } from "playwright";
 import { startBrowserEgressProxy } from "../browser-egress-proxy.js";
+import * as playwrightRuntime from "../playwright-runtime.js";
 import {
   hasGatewayErrandEgress,
   isErrandFollowablePageUrl,
@@ -398,6 +399,37 @@ describe("errand browser launcher", () => {
     expect(browser.isClosed()).toBe(false);
   }, 60_000);
 
+  it("rejects launch when cancellation occurs while loading Playwright", async () => {
+    const controller = new AbortController();
+    const realLoad = playwrightRuntime.loadPlaywright;
+    const loading = vi.spyOn(playwrightRuntime, "loadPlaywright").mockImplementationOnce(async () => {
+      controller.abort();
+      return realLoad();
+    });
+    try {
+      await expect(
+        launchErrandBrowser({
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1"],
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ code: "launch_failed", message: "The errand browser launch was aborted." });
+    } finally {
+      loading.mockRestore();
+    }
+  });
+
+  it("permits only one concurrent launcher to take a stale profile marker", async () => {
+    const profileDir = makeProfileDir();
+    fs.writeFileSync(path.join(profileDir, ".goatcitadel-errand.lock"), "");
+    const results = await Promise.allSettled([launch(profileDir), launch(profileDir)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toMatchObject([
+      { reason: { code: "profile_locked" } },
+    ]);
+  }, 60_000);
+
   it("allows an immediate relaunch after close", async () => {
     const profileDir = makeProfileDir();
     const first = await launch(profileDir);
@@ -447,6 +479,17 @@ describe("errand browser launcher", () => {
     expect(browser.currentUrl()).toBe(baseUrl);
     const png = await browser.captureForModel();
     expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+  }, 60_000);
+
+  it("stops when navigation leaves no eligible tab for browser errands", async () => {
+    const browser = await launch(makeProfileDir());
+    await browser
+      .page()
+      .goto("data:text/html,<p>not a web page</p>")
+      .catch(() => undefined);
+    await expect.poll(() => browser.isClosed()).toBe(true);
+    expect(browser.currentUrl()).toBe("");
+    await expect(browser.captureForPeople()).rejects.toThrow("no active web page");
   }, 60_000);
 
   it.skipIf(HEADLESS)(
