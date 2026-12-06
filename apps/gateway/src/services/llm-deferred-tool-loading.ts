@@ -2,6 +2,16 @@ import type { ChatCompletionMessage, ChatCompletionRequest } from "@goatcitadel/
 
 type ToolDefinition = NonNullable<ChatCompletionRequest["tools"]>[number];
 
+// Tool search (defer_loading, tool_reference): Opus and Sonnet 4.5 and later, Haiku 5 and later, Fable and Mythos.
+// An unknown or older model gets the stripped request instead of a 400.
+const TOOL_SEARCH_MODEL_REGEX =
+  /^claude-(?:(?:opus|sonnet)-(?:4-(?:[5-9]|\d{2,})|(?:[5-9]|\d{2,})(?:-\d{1,2})?)|haiku-(?:[5-9]|\d{2,})(?:-\d{1,2})?|fable(?:-\d+)*|mythos(?:-\d+)*)(?=$|[-@[])/iu;
+
+/** Whether an Anthropic model accepts deferred tools and tool_reference blocks. */
+export function modelSupportsDeferredToolLoading(model: string): boolean {
+  return TOOL_SEARCH_MODEL_REGEX.test(model.trim());
+}
+
 function toolDefinitionName(tool: ToolDefinition): string | undefined {
   const fn = (tool as { function?: { name?: unknown } }).function;
   const name = fn?.name ?? (tool as { name?: unknown }).name;

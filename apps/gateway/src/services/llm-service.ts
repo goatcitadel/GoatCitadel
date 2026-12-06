@@ -22,7 +22,7 @@ import {
 } from "./bounded-response-reader.js";
 import { parseProviderJsonResponse } from "./llm-response-parsing.js";
 import { fetchLlmProvider } from "./llm-provider-fetch.js";
-import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
+import { modelSupportsDeferredToolLoading, stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import { attachRetryAfter } from "./provider-retry-after.js";
 import { streamSsePayloads } from "./provider-sse-frames.js";
 import {
@@ -2442,6 +2442,7 @@ export class LlmService {
   /** Native Anthropic Messages on api.anthropic.com only; proxies and other styles get a stripped request. */
   private providerSupportsDeferredToolLoading(provider: LlmProviderConfig, model: string): boolean {
     if (!isAnthropicApiKeyProvider(provider) && !isClaudeCodeOAuthProvider(provider)) return false;
+    if (!modelSupportsDeferredToolLoading(model)) return false;
     try {
       if (resolveProviderExecutionApiStyle(provider, model) !== "anthropic-messages") return false;
       return new URL(provider.baseUrl).hostname.toLowerCase() === "api.anthropic.com";

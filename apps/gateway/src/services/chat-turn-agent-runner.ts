@@ -1481,11 +1481,7 @@ export class ChatTurnAgentRunner {
     const routed = await this.filterRoutedContextCapabilityToolSchema(input, rebuilt);
     const filtered = await this.filterSystemHeartbeatCapabilityToolSchema(input, routed);
     // Deferred mode: the tool list sent to the provider never changes mid-turn, so the prompt cache holds.
-    // Only the allow map widens; a nominated tool the fresh policy pass refused stays deferred and uncallable.
-    Object.assign(
-      schema,
-      schema.deferredLoading ? { ...filtered, tools: schema.tools, deferredLoading: schema.deferredLoading } : filtered,
-    );
+    Object.assign(schema, schema.deferredLoading ? refreshDeferredAllowMap(schema, filtered, names) : filtered);
   }
 
   private async filterSystemHeartbeatCapabilityToolSchema(
@@ -11182,6 +11178,36 @@ function tokenizeToolSelectionText(value: string): string[] {
         .filter((token) => token.length >= 3),
     ),
   ];
+}
+
+/**
+ * Deferred-mode refresh. The pinned tool list keeps its step-one names, so the allow map is rebuilt from those
+ * names, not from a fresh budgeted selection (which would push loaded tools out to make room for nominations):
+ * every tool already callable plus each nominated deferred tool, kept only while the fresh catalog, policy and
+ * filter pass still offers that exact name for that exact tool.
+ */
+function refreshDeferredAllowMap(
+  current: ResolvedChatTurnToolSchema,
+  fresh: ResolvedChatTurnToolSchema,
+  nominations: readonly string[],
+): ResolvedChatTurnToolSchema {
+  const deferred = current.deferredLoading!.modelToCanonical;
+  const eligible = new Map([...fresh.modelToCanonical, ...(fresh.deferredLoading?.modelToCanonical ?? [])]);
+  const nominated = new Set(nominations);
+  const candidates = [
+    ...current.modelToCanonical,
+    ...[...deferred].filter(([, canonicalName]) => nominated.has(canonicalName)),
+  ];
+  const modelToCanonical = new Map(
+    candidates.filter(([modelName, canonicalName]) => eligible.get(modelName) === canonicalName),
+  );
+  return {
+    ...fresh,
+    tools: current.tools,
+    deferredLoading: current.deferredLoading,
+    modelToCanonical,
+    canonicalToModel: new Map([...modelToCanonical].map(([modelName, canonicalName]) => [canonicalName, modelName])),
+  };
 }
 
 /** Remember a settled search/describe run's nominations under the tool message that carries its result. */

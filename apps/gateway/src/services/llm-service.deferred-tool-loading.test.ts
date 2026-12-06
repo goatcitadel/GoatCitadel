@@ -40,6 +40,30 @@ describe("LlmService.supportsDeferredToolLoading", () => {
     expect(service.supportsDeferredToolLoading("claude-code", "claude-sonnet-5-5")).toBe(true);
   });
 
+  it("only models with tool search support defer", () => {
+    const service = serviceWith(anthropic);
+    for (const model of [
+      "claude-opus-5-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-5-20250929",
+      "claude-opus-4-8",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
+      "claude-sonnet-5-5[1m]",
+    ]) {
+      expect(service.supportsDeferredToolLoading("anthropic", model), model).toBe(true);
+    }
+    for (const model of [
+      "claude-opus-4-1",
+      "claude-sonnet-4-0",
+      "claude-3-5-haiku-latest",
+      "claude-3-7-sonnet",
+      "gpt-5",
+    ]) {
+      expect(service.supportsDeferredToolLoading("anthropic", model), model).toBe(false);
+    }
+  });
+
   it("custom anthropic-messages provider on another host does not", () => {
     const service = serviceWith(anthropic, {
       providerId: "my-proxy",

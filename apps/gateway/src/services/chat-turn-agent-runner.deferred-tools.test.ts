@@ -65,11 +65,15 @@ function harness(options: {
   denied?: string[];
   deferred?: boolean;
   storage?: ReturnType<typeof createMockStorage>;
+  deniedWhen?: (toolName: string) => boolean;
+  onFirstCompletion?: () => void;
 }) {
-  const denied = new Set(options.denied ?? []);
+  const staticDenied = new Set(options.denied ?? []);
+  const isDenied = (name: string) => staticDenied.has(name) || options.deniedWhen?.(name) === true;
   const requests: ChatCompletionRequest[] = [];
   const createChatCompletion = vi.fn(async (request: ChatCompletionRequest) => {
     requests.push(structuredClone({ ...request, signal: undefined }));
+    if (requests.length === 1) options.onFirstCompletion?.();
     return options.steps[requests.length - 1] ?? finalAnswer;
   });
   const invokeTool = vi.fn(
@@ -85,9 +89,9 @@ function harness(options: {
     listToolCatalog: () => [...CORE, ...FIXTURES].map(tool),
     boundedToolExposureV1Enabled: async () => true,
     inspectToolAccess: async ({ toolName }: { toolName: string }) => ({
-      allowed: !denied.has(toolName),
+      allowed: !isDenied(toolName),
       requiresApproval: false,
-      reasonCodes: denied.has(toolName) ? ["explicit_deny"] : [],
+      reasonCodes: isDenied(toolName) ? ["explicit_deny"] : [],
     }),
     deferredToolLoading: () => options.deferred ?? true,
     createChatCompletion,
@@ -163,6 +167,42 @@ describe("deferred tool loading on native Anthropic", () => {
     // The JSON text the model already read stays the first block.
     expect(Array.isArray(message?.content) && message.content[0]).toMatchObject({ type: "text" });
     expect(JSON.stringify(requests[1]!.tools)).not.toContain("fixture_tool_13");
+  });
+
+  it("a tool loaded on step one stays callable after search nominates several deferred tools", async () => {
+    const { runner, requests, invokeTool } = harness({
+      nominated: ["fixture.tool_12", "fixture.tool_13", "fixture.tool_14", "fixture.tool_15"],
+      steps: [
+        namedToolCallCompletion("capabilities.search", { query: "anything" }),
+        namedToolCallCompletion("fixture.tool_04", {}),
+        finalAnswer,
+      ],
+    });
+    await runner.run(turnInput("Help me choose a suitable capability"));
+
+    const loadedOnStepOne = requests[0]!.tools!.filter((definition) => definition.defer_loading !== true).map(toolName);
+    expect(loadedOnStepOne).toContain("fixture_tool_04");
+    expect(invokeTool).toHaveBeenCalledWith(expect.objectContaining({ toolName: "fixture.tool_04" }));
+  });
+
+  it("a nominated tool that policy denies after step one gets no reference and cannot run", async () => {
+    let denyLater = false;
+    const { runner, requests, invokeTool } = harness({
+      nominated: ["fixture.tool_15"],
+      deniedWhen: (name) => denyLater && name === "fixture.tool_15",
+      onFirstCompletion: () => {
+        denyLater = true;
+      },
+      steps: [
+        namedToolCallCompletion("capabilities.search", { query: "anything" }),
+        namedToolCallCompletion("fixture.tool_15", {}),
+        finalAnswer,
+      ],
+    });
+    await runner.run(turnInput("Help me choose a suitable capability"));
+
+    expect(references(toolMessage(requests[1]!, "call-capabilities-search-1"))).toEqual([]);
+    expect(invokeTool).not.toHaveBeenCalledWith(expect.objectContaining({ toolName: "fixture.tool_15" }));
   });
 
   it("a deferred tool not yet referenced cannot be called", async () => {
