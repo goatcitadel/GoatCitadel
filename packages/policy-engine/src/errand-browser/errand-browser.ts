@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { BrowserContext, CDPSession, Page } from "playwright";
 import { installBrowserRequestGuards, buildPlaywrightContextOptions } from "../browser-tools.js";
 import { startBrowserEgressProxy, type BrowserEgressProxy } from "../browser-egress-proxy.js";
@@ -103,7 +103,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
     if (proxyLifetime.signal.aborted) {
       throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
     }
-    releaseLock = await acquireProfileLock(options.profileDir);
+    releaseLock = acquireProfileLock(options.profileDir);
     egress = await startBrowserEgressProxy({
       allowlist: options.networkAllowlist,
       signal: proxyLifetime.signal,
@@ -140,6 +140,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
 }
 
 const PROFILE_LOCK_FILE = ".goatcitadel-errand.lock";
+const PROFILE_LOCK_DATABASE = ".goatcitadel-errand-lock.sqlite";
 const LOCK_HEARTBEAT_MS = 3_000;
 const LOCK_STALE_AFTER_MS = 15_000;
 
@@ -152,37 +153,29 @@ function isFollowableErrandPage(page: Page): boolean {
   return !page.isClosed() && isErrandFollowablePageUrl(page.url());
 }
 
-/** A kernel endpoint serializes acquisition and stale-marker recovery among current launchers. */
-async function acquireProfileLock(profileDir: string): Promise<() => void> {
+/** SQLite holds an OS file lock for this profile until close or process exit. It stores no records. */
+function acquireProfileLock(profileDir: string): () => void {
   fs.mkdirSync(profileDir, { recursive: true });
-  const resolved = fs.realpathSync.native(profileDir);
-  const canonicalPath = process.platform === "win32" ? resolved.toLowerCase() : resolved;
-  const key = createHash("sha256").update(canonicalPath).digest("hex");
-  const endpoint: net.ListenOptions =
-    process.platform === "win32"
-      ? { path: `\\\\.\\pipe\\goatcitadel-errand-${key}` }
-      : process.platform === "linux"
-        ? { path: `\0goatcitadel-errand-${key}` }
-        : // A filesystem socket survives a crash on macOS. A loopback listener is released by the kernel.
-          { host: "127.0.0.1", port: 20000 + (Number.parseInt(key.slice(0, 8), 16) % 16384) };
-  const lock = net.createServer((socket) => socket.destroy());
-  await new Promise<void>((resolve, reject) => {
-    lock.on("error", reject);
-    lock.listen({ ...endpoint, exclusive: true }, resolve);
-  }).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+  const lock = new DatabaseSync(path.join(profileDir, PROFILE_LOCK_DATABASE), { timeout: 0 });
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    lock.close();
+    if ((error as { errcode?: number }).errcode === 5) {
       throw new ErrandBrowserLaunchError("profile_locked", "The errand browser profile lock is already in use.");
     }
     throw error;
-  });
-  lock.unref();
+  }
   try {
     const releaseMarker = acquireProfileMarker(profileDir);
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       try {
         releaseMarker();
       } finally {
-        if (lock.listening) lock.close();
+        lock.close();
       }
     };
   } catch (error) {
@@ -436,10 +429,13 @@ async function createErrandBrowser(
     async runActions(actions, beforeAction) {
       let ran = 0;
       for (const [index, action] of actions.entries()) {
+        const approvedRevision = navigationRevision;
         if ((await beforeAction(action, index)) === "halt") {
           return await settle(ran, true);
         }
-        const approvedRevision = navigationRevision;
+        if (navigationRevision !== approvedRevision) {
+          return await settle(ran, false, "The browser page changed during action approval.");
+        }
         const point = pointOf(action);
         if (point) {
           await moveCursor(point);
