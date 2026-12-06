@@ -270,14 +270,14 @@ describe("Gateway Services B loop 30 coverage", () => {
     expect(isSecretStoreUnavailableLikeError(new Error("System.Runtime.WindowsRuntime unavailable"))).toBe(true);
   });
 
-  it("normalizes blank host-keychain reads and tolerates macOS delete misses", () => {
+  it("preserves whitespace in host-keychain reads and tolerates missing credentials", () => {
     const service = new SecretStoreService();
 
     setPlatform("win32");
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
       .mockReturnValueOnce({ status: 0, stdout: "   \n", stderr: "" } as never);
-    expect(service.getSecret("provider:openai")).toBeUndefined();
+    expect(service.getSecret("provider:openai")).toBe("   ");
 
     setPlatform("darwin");
     spawnSyncMock
@@ -285,7 +285,7 @@ describe("Gateway Services B loop 30 coverage", () => {
       .mockReturnValueOnce({ status: 0, stdout: "   \n", stderr: "" } as never)
       // The "which security" probe is cached per process, so delete goes straight to security.
       .mockReturnValueOnce({ status: 44, stdout: "", stderr: "" } as never);
-    expect(service.getSecret("provider:anthropic")).toBeUndefined();
+    expect(service.getSecret("provider:anthropic")).toBe("   ");
     service.deleteSecret("provider:anthropic");
 
     setPlatform("linux");
