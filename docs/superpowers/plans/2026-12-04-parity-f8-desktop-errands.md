@@ -84,3 +84,39 @@ The 120 focused Gateway tests, x64 WinUI build, typecheck, lint, desktop and arc
 - [x] Check typecheck, focused tests and the rendered control at desktop and phone widths in both themes. Keep the installed Windows picker and live Notepad acceptance for the next task.
 
 The default-off desktop choice lives in the first-run opt-in catalog so adding it to Computer use cannot switch it on by default. Gateway and Cockpit typecheck, 141 focused tests, lint, architecture metrics, the docs slice of the fast lane, and desktop verification passed. The desktop lane passed with one Rust test thread after a launcher deadline failure. A headless Edge fixture exercised the settings state, keyboard toggle, exact save request, approval dialog and disclosure, missing flag, and error recovery at 1440px and 390px in light and dark themes. It used fixture API data. The installed Windows consent picker and live Notepad run remain pending.
+
+## Task 8.7 Desktop approval evidence and Notepad proof
+
+- [x] Add gate fixtures that requires native frame and lease identity on before/after approval evidence. Cover missing after images and refusal after approval without persisting raw input.
+- [x] Carry frame identity from the capture reply, record the dispatch outcome independently of approval, and store a SHA-256-bound after image only in the same control lease. Preserve the existing private phone and text-only channel boundaries.
+- [x] Add a read-only loopback Notepad verifier for the tool catalog, approval replay, and attachment bytes. Use an operator-driven disposable session for live input and consent.
+- [x] Describe the desktop safety boundary and Notepad proof procedure. Record the live prerequisite in the parity register without claiming live acceptance.
+- [x] Run focused evidence, transport and Cockpit tests, typecheck, the x64 WinUI build, architecture and docs checks, and desktop verification.
+- [ ] Complete the live Notepad run, including masking, operator consent and takeover, approval and denial, and both attachment hashes.
+
+The loopback catalog preflight reached the running Gateway and received HTTP 401. Source inspection found no trusted desktop consent host in the stock launch path. The verification script checks read-only, fail-closed behavior and can verify actual approval replay after a local operator runs the Notepad procedure. Keep parity partial until live acceptance.
+
+Local proof covered 140 focused tests, Gateway and Cockpit typechecks, the x64 WinUI build, the desktop and architecture lanes, and the docs slice of the fast lane. The read-only verifier passed five disposable HTTP fixtures. A rendered Cockpit fixture exercised sent, refused, unknown, and absent receipts in both history views at 1440px and 390px in light and dark themes.
+
+### Windows consent registration
+
+- The WinUI launcher provisions a per-launch bridge for its local Gateway. The two sides authenticate the
+  Windows named pipe, then the native picker obtains operator consent for one app window and its monitor.
+  Windows verifies the process identity before granting or using the input ticket.
+- Physical takeover invalidates the frame. Ctrl+Alt+F12 hands control back only when the authorized app or
+  its own popup has focus. The Gateway cannot send the handback chord.
+- The Gateway and actual C# listener exchanged a scoped ticket in a noninteractive Windows pipe fixture.
+  The live Notepad run is still required for foreground selection, masking, discard, and physical handback.
+
+The Dec 5 live attempt used a source-built WinUI app and Gateway, an isolated launcher profile, and a local model fixture. The operator selected the disposable Notepad window, Windows opened the authorized input connection, and the Gateway delivered the first scoped frame. The marker and discard did not complete. The attempt exposed a modifier-release race in handback. The fix waits for all shortcut keys to release and passed 29 focused Windows tests, the x64 WinUI build, and the desktop, architecture, and docs lanes. Live physical handback and approved discard with attachment hashes are still pending.
+
+The follow-up live run verified physical handback after the shortcut release fix. The native trace recorded `handover human_has_control` followed by `status active`. A separate live run captured the scratch Notepad Save Changes dialog, with the rest of the monitor masked. Physical input paused the lease before the discard inspection. No discard approval was produced and no input was dispatched. The subsequent retry remained paused awaiting a fresh physical handback. The parity register and PR remain gated on approved discard and before/after attachment verification.
+
+The retry also fixed a WinUI crash when the picker expired and added up to two fresh capture retries when focus changes during capture. Rejected frame buffers are discarded and the existing capture deadline and dispatch checks still apply. The clean x64 build and desktop, architecture and docs lanes passed.
+
+The direct discard run passed on the local Windows x64 source build. After native consent, the
+driver inspected the focused Notepad **Don't save** button and sent one approved Enter. The scratch
+tab closed, the companion tab remained, and the original file bytes were unchanged. The read-only
+Gateway verifier passed both attachment hashes and the dispatch receipt. This run and the earlier
+physical handback run provide the requested live discard and handback evidence separately. The
+remaining live denial, focus-change refusal, and Esc stop cases keep the broader matrix open.

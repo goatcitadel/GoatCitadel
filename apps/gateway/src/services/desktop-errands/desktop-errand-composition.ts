@@ -72,7 +72,7 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
             return classifyDesktopErrandAction(action, inspected, declared);
           },
           requestApproval: gate.request,
-          afterApprovedAction: gate.recordAfterScreenshot,
+          afterDesktopDispatch: gate.recordDispatch,
           waitForHandBack: () => surface.waitForHandBack(signal),
         },
         { goal },

@@ -173,3 +173,34 @@ internal sealed class DesktopErrandPipeAdmission : IDisposable
         CryptographicOperations.ZeroMemory(_secret);
     }
 }
+
+/// <summary>Completes a physical handback only after the entire chord has been released.</summary>
+internal sealed class DesktopErrandHandBackChord
+{
+    private readonly HashSet<uint> _modifiers = new();
+    private bool _f12Held, _requested;
+
+    internal (bool Consume, bool HandBack) Observe(uint key, bool down)
+    {
+        bool modifier = key is 0xA2 or 0xA3 or 0xA4 or 0xA5;
+        if (modifier)
+        {
+            if (down) _modifiers.Add(key);
+            else _modifiers.Remove(key);
+        }
+
+        bool chordHeld = (_modifiers.Contains(0xA2) || _modifiers.Contains(0xA3)) &&
+            (_modifiers.Contains(0xA4) || _modifiers.Contains(0xA5));
+        bool consume = key == 0x7B && (_f12Held || down && chordHeld);
+        if (consume)
+        {
+            _f12Held = down;
+            if (down) _requested = true;
+        }
+        else if (!modifier) _requested = false;
+
+        bool handBack = _requested && !_f12Held && _modifiers.Count == 0;
+        if (handBack) _requested = false;
+        return (consume, handBack);
+    }
+}

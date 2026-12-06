@@ -153,4 +153,30 @@ public sealed class DesktopErrandBoundaryTests
         Assert.IsFalse(admission.Accept(Guid.NewGuid(), 2));
         Assert.IsTrue(admission.Accept(session, 2));
     }
+
+    [TestMethod]
+    public void HandbackWaitsForF12AndBothModifiersToBeReleased()
+    {
+        var chord = new DesktopErrandHandBackChord();
+        Assert.AreEqual((false, false), chord.Observe(0xA2, true));  // Left Ctrl
+        Assert.AreEqual((false, false), chord.Observe(0xA4, true));  // Left Alt
+        Assert.AreEqual((true, false), chord.Observe(0x7B, true));   // F12
+        Assert.AreEqual((true, false), chord.Observe(0x7B, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA2, false));
+        Assert.AreEqual((false, true), chord.Observe(0xA4, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA4, false));
+    }
+
+    [TestMethod]
+    public void HandbackWaitsForF12WhenModifiersAreReleasedFirst()
+    {
+        var chord = new DesktopErrandHandBackChord();
+        chord.Observe(0xA3, true); // Right Ctrl
+        chord.Observe(0xA5, true); // Right Alt
+        chord.Observe(0x7B, true);
+        Assert.AreEqual((false, false), chord.Observe(0xA5, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA3, false));
+        Assert.AreEqual((true, true), chord.Observe(0x7B, false));
+    }
+
 }

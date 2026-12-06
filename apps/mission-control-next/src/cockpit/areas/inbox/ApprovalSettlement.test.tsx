@@ -85,6 +85,43 @@ async function refresh(next: FollowOnState) {
   await waitForRefresh(false);
 }
 
+it("shows a desktop dispatch receipt separately from the approval decision", async () => {
+  const desktopApproval = { ...approval, kind: "desktop.errand.action" } satisfies ApprovalRequest;
+  mocks.read.mockResolvedValue({
+    replay: {
+      approval: desktopApproval,
+      effects: [],
+      events: [
+        {
+          eventId: "decision",
+          eventType: "resolved",
+          timestamp: "2026-12-05T21:00:00Z",
+        },
+        {
+          eventId: "dispatch",
+          eventType: "errand_desktop_dispatch",
+          timestamp: "2026-12-05T21:00:01Z",
+          payload: { dispatch: "refused", afterImage: "not_applicable" },
+        },
+      ],
+    },
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ApprovalSettlement approval={desktopApproval} workspaceId="default" />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(container.querySelector("summary")?.textContent).toBe("Decision history"));
+  container.querySelector("summary")?.click();
+  const details = container.querySelector("details");
+  expect(details?.textContent).toContain("Decision recorded");
+  expect(details?.textContent).toContain("Desktop input withheld");
+  expect(details?.textContent).not.toContain("Screenshot after the action");
+  expect(container.textContent).not.toContain("so nothing ran");
+});
+
 it("notifies Chat when a slow effect or linked run changes, without refreshing on identical polls", async () => {
   mocks.read.mockResolvedValue(state("running", "waiting"));
   const notify = vi.fn();

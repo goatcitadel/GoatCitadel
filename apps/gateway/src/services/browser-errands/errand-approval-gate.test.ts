@@ -269,6 +269,8 @@ describe("errand approval gate", () => {
       reason: "Close without saving",
       binding: "native-binding",
       peopleScreenshotPng: BEFORE_PNG,
+      app: "notepad",
+      frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
       isCurrent,
       action: { type: "click", x: 5, y: 5, button: "left" },
     });
@@ -284,19 +286,23 @@ describe("errand approval gate", () => {
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
     const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();
     const gate = createDesktopErrandApprovalGate(deps);
+    const before = { frameId: "frame-before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+    const after = { ...before, frameId: "frame-after" };
     const answer = gate.request({
       category: "delete",
       title: "Discard draft",
       reason: "Close without saving",
       binding: "native-binding",
       peopleScreenshotPng: BEFORE_PNG,
+      frame: before,
+      app: "notepad",
       action: { type: "click", x: 5, y: 5, button: "left" },
     });
     const approvalId = await waitForPending();
     const approval = db.approvals.get(approvalId);
     expect(approval).toMatchObject({
       kind: "desktop.errand.action",
-      payload: { category: "delete", binding: "native-binding" },
+      payload: { category: "delete", binding: "native-binding", frame: before, app: "notepad" },
       preview: { screenshotSha256: createHash("sha256").update(BEFORE_PNG).digest("hex") },
       linkage: { sessionId: SESSION_ID, turnId: TURN_ID, toolName: "desktop.errand" },
     });
@@ -305,17 +311,53 @@ describe("errand approval gate", () => {
     await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("approved");
     expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
-    await gate.recordAfterScreenshot(AFTER_PNG);
+    await gate.recordDispatch("sent", { frame: after, png: AFTER_PNG });
     expect(await host.storage.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
       expect.objectContaining({
-        eventType: "errand_after_screenshot",
+        eventType: "errand_desktop_dispatch",
         payload: {
           screenshotAttachmentId: "attachment-2",
           screenshotSha256: createHash("sha256").update(AFTER_PNG).digest("hex"),
+          frame: after,
+          dispatch: "sent",
         },
       }),
     );
   }, 20_000);
+
+  it.each([
+    ["sent", "missing"],
+    ["unknown", "missing"],
+    ["refused", "not_applicable"],
+  ] as const)(
+    "records %s independently of approval without a fresh after image",
+    async (dispatch, afterImage) => {
+      const { deps, host, waitForPending, attachments } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const frame = { frameId: "original", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        app: "notepad",
+        frame,
+        peopleScreenshotPng: BEFORE_PNG,
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const approvalId = await waitForPending();
+      await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("approved");
+      await gate.recordDispatch(dispatch, { frame: { ...frame, frameId: "new", leaseEpoch: 8 }, png: AFTER_PNG });
+      await gate.recordDispatch("sent", { frame: { ...frame, frameId: "new" }, png: AFTER_PNG });
+      const events = await host.storage.approvalEvents.listByApprovalId(approvalId);
+      expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
+        expect.objectContaining({ payload: { dispatch, afterImage } }),
+      ]);
+      expect(attachments.upload).toHaveBeenCalledTimes(1);
+    },
+    20_000,
+  );
 
   it("creates a caution approval with the screenshot attachment", async () => {
     const { db, gate, nowMs, waitForPending, attachments, controller, SESSION_ID, TURN_ID } = setup();
