@@ -10,6 +10,7 @@ import type { ErrandBrowserSession, ErrandOverlayPoint, ErrandTargetInfo } from 
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ApprovalCreateCommitHook } from "../approval-lifecycle-service.js";
 import { withCanonicalApprovalOutcome } from "../approval-canonical-outcome.js";
+import { withTimeout } from "../improvement-common.js";
 import {
   DESKTOP_ERRAND_APPROVAL_KIND,
   ERRAND_APPROVAL_KIND,
@@ -33,6 +34,7 @@ export const ERRAND_STOPPED_ACTOR_ID = "system:errand-stopped";
 export const ERRAND_PAGE_CHANGED_TITLE = "The page changed. Approve again?";
 /** How often the gate re-reads the approval record; realtime events only wake it sooner. */
 export const ERRAND_APPROVAL_POLL_MS = 500;
+export const ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS = 5_000;
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -246,7 +248,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const withdraw = async (approvalId: string, actorId: string): Promise<boolean> => {
     try {
-      await deps.approvals.withdrawApproval(approvalId, actorId);
+      await withTimeout(
+        deps.approvals.withdrawApproval(approvalId, actorId),
+        ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS,
+        "Errand approval withdrawal timed out.",
+      );
       return true;
     } catch (error) {
       if (!(error instanceof ConflictError)) {

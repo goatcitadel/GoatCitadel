@@ -22,6 +22,8 @@ import {
   createErrandApprovalGate,
   errandLoopApprovalHooks,
   ERRAND_APPROVAL_IN_FLIGHT_MESSAGE,
+  ERRAND_APPROVAL_POLL_MS,
+  ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS,
   ERRAND_MAX_PAGE_CHANGED_REASKS,
   ERRAND_PAGE_CHANGED_TITLE,
   ERRAND_PAGE_KEPT_CHANGING_REASON,
@@ -286,7 +288,7 @@ function setup(
 
 describe("errand approval gate", () => {
   it.each(["browser", "desktop"] as const)(
-    "retains a committed %s approval for cleanup after two storage failures",
+    "retains a committed %s approval when its decision read and withdrawal fail",
     async (surface) => {
       let failRead = false;
       const { deps, db, gate, waitForPending } = setup({ failDecisionRead: () => failRead });
@@ -304,9 +306,30 @@ describe("errand approval gate", () => {
           })
         : gate.request(approvalInput());
       const id = await waitForPending();
-      const withdraw = vi.spyOn(deps.approvals, "withdrawApproval").mockRejectedValueOnce(new Error("storage offline"));
-      failRead = true;
-      await expect(answer).rejects.toThrow("decision read failed");
+      const withdraw = vi.spyOn(deps.approvals, "withdrawApproval");
+      const failure = expect(answer).rejects.toThrow("decision read failed");
+      if (desktop) {
+        const started = new Promise<void>((resolve) => {
+          withdraw.mockImplementationOnce(() => {
+            resolve();
+            return new Promise<void>(() => undefined);
+          });
+        });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          failRead = true;
+          await vi.advanceTimersByTimeAsync(ERRAND_APPROVAL_POLL_MS);
+          await started;
+          await vi.advanceTimersByTimeAsync(ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS);
+          await failure;
+        } finally {
+          vi.useRealTimers();
+        }
+      } else {
+        withdraw.mockRejectedValueOnce(new Error("storage offline"));
+        failRead = true;
+        await failure;
+      }
       expect(db.approvals.get(id).status).toBe("pending");
       expect(gate.pendingApprovalId()).toBeUndefined();
       await (desktop ?? gate).withdrawPending("operator:retry");
