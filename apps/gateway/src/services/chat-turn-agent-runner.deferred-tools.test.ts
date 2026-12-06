@@ -42,6 +42,7 @@ function turnInput(content: string, overrides: Partial<ChatTurnAgentRunnerInput>
     memoryMode: "off",
     thinkingLevel: "off",
     toolAutonomy: "safe_auto",
+    retrievalMode: "standard",
     historyMessages: [{ role: "user", content }],
     ...overrides,
   };

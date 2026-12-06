@@ -279,4 +279,86 @@ describe("deferred tool loading on the wire", () => {
     expect(serialized).not.toContain("fixture_unloaded");
     expect(serialized).toContain("fixture_loaded");
   });
+
+  function captureStream(events: unknown[]): { body: () => Record<string, unknown> } {
+    let body: Record<string, unknown> = {};
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const frames = [...events.map((event) => `data: ${JSON.stringify(event)}`), "data: [DONE]"];
+      const text = frames.map((frame) => `${frame}\n\n`).join("");
+      return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+    return { body: () => body };
+  }
+
+  async function drain(stream: AsyncGenerator<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
+    const chunks: Array<Record<string, unknown>> = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return chunks;
+  }
+
+  it("streaming anthropic payload keeps defer_loading and references-only tool_result", async () => {
+    const service = new LlmService(
+      { activeProviderId: "anthropic", providers: [{ ...anthropic, apiKeyEnv: "ANTHROPIC_API_KEY" }] },
+      { ANTHROPIC_API_KEY: "sk-ant-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureStream([
+      {
+        type: "message_start",
+        message: { id: "msg_1", model: "claude-sonnet-5-5", usage: { input_tokens: 7, output_tokens: 0 } },
+      },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+      { type: "message_stop" },
+    ]);
+    const chunks = await drain(service.chatCompletionsStream({ ...deferredRequest("anthropic"), stream: true }));
+    const body = wire.body();
+    const tools = body.tools as Array<Record<string, unknown>>;
+    expect(tools.filter((tool) => tool.defer_loading === true).map((tool) => tool.name)).toEqual([
+      "fixture_loaded",
+      "fixture_unloaded",
+    ]);
+    const toolResult = (body.messages as Array<{ content: unknown }>)
+      .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+      .find((block: { type?: string }) => block.type === "tool_result") as { content: unknown };
+    expect(toolResult.content).toEqual([{ type: "tool_reference", tool_name: "fixture_loaded" }]);
+    expect(JSON.stringify(chunks)).toContain("ok");
+    expect(chunks.some((chunk) => chunk.usage !== undefined && chunk.usage !== null)).toBe(true);
+  });
+
+  it("streaming openai payload never contains them", async () => {
+    const service = new LlmService(
+      {
+        activeProviderId: "openai",
+        providers: [
+          {
+            providerId: "openai",
+            label: "OpenAI",
+            baseUrl: "https://api.openai.com/v1",
+            apiStyle: "openai-chat-completions",
+            defaultModel: "gpt-5.4",
+            apiKeyEnv: "OPENAI_API_KEY",
+          },
+        ],
+      },
+      { OPENAI_API_KEY: "sk-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureStream([
+      { id: "c1", choices: [{ index: 0, delta: { role: "assistant", content: "ok" } }] },
+      { id: "c1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+      { id: "c1", choices: [], usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 } },
+    ]);
+    const chunks = await drain(service.chatCompletionsStream({ ...deferredRequest("openai"), stream: true }));
+    const serialized = JSON.stringify(wire.body());
+    expect(serialized).not.toContain("defer_loading");
+    expect(serialized).not.toContain("tool_reference");
+    expect(serialized).not.toContain("fixture_unloaded");
+    expect(serialized).toContain("fixture_loaded");
+    expect(JSON.stringify(chunks)).toContain("ok");
+    expect(chunks.some((chunk) => chunk.usage !== undefined && chunk.usage !== null)).toBe(true);
+  });
 });
