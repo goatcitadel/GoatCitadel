@@ -129,12 +129,7 @@ export const CAPABILITY_DISCOVERY_LOAD_HINT =
  * rule as discoveredToolNamesFromResult. A listed tool the model cannot call must never look callable.
  */
 export function projectCapabilityDiscoveryResult(entries: readonly CapabilityCatalogEntry[]): Record<string, unknown> {
-  const loaded = new Set(
-    [...new Set(entries.flatMap((entry) => (entry.kind === "tool" && entry.toolName ? [entry.toolName] : [])))].slice(
-      0,
-      CAPABILITY_DISCOVERY_LIMITS.nominationsPerSearch,
-    ),
-  );
+  const loaded = new Set(discoveredToolNamesFromResult({ discoveryOnly: true, capabilities: entries }));
   const capabilities = entries.map((entry) => ({
     kind: entry.kind,
     capabilityId: entry.capabilityId,
