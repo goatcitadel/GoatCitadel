@@ -40,9 +40,3 @@ not be used as a competing implementation sequence.
   degraded proof lane. Its broader repair classes, delegated continuation,
   remote custody, packaged restart, browser secure-input, and live-provider
   evidence remain open under `M5`.
-
-## 1.0 program follow-on
-
-| Workstream | Capability | Evidence scope |
-|---|---|---|
-| `F3` | Up to three ordered backup models per Cockpit conversation | Ordered preference and legacy readback, per-attempt Gateway policy and consent, cooldown, and Cockpit editor coverage. See [Ordered Chat backup models](./1_0_CONTRACT.md#ordered-chat-backup-models). |

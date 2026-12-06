@@ -396,3 +396,9 @@ This table records historical tranche results. The phase tables above carry the 
 | Architect / Security | HX-506 remote artifact CAS, trusted verification, and canonical external-effect correlation boundary | `complete` architecture / runtime `HOLD` - the production-dark packet freezes 27 exact owner files, a nine-table remote-only schema, bounded part/manifest paths, crash-convergent CAS, worker-claim non-authority, Gateway-trusted verification, generation-fenced intent-before-delivery, HX-305/HX-306 truth, and no automatic replay after ambiguous dispatch. No migration number or runtime authority is allocated. |
 | Product / Architect / QA | HX-507 operator-only Ops registry/detail and one-Chat worker activity | `complete` architecture / runtime `HOLD` - the no-migration packet freezes server-authored authority labels, stable cursors, bounded redacted events, idempotent revision-bound controls, retained-event gap recovery, responsive/accessibility requirements, an exact implementation allowlist, and explicit unavailable semantics. Coding waits for live HX-501 and HX-502/HX-504 composition. |
 | QA | Independent review of `HX-101`, `HX-102`, `HX-103`, and the signed-webhook slice | `complete` |
+
+## 1.0 program follow-on
+
+| Workstream | Capability | Evidence scope |
+|---|---|---|
+| `F3` | Up to three ordered backup models per Cockpit conversation | Ordered preference and legacy readback, per-attempt Gateway policy and consent, cooldown, and Cockpit editor coverage. See [Ordered Chat backup models](./1_0_CONTRACT.md#ordered-chat-backup-models). |
