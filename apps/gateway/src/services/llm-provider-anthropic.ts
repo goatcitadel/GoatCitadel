@@ -736,8 +736,20 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
   const systemBlocks: Array<Record<string, unknown>> = [];
   let hasStructuredSystem = false;
   const normalizedMessages: Array<Record<string, unknown>> = [];
+  // Text split off tool_results that carry tool_reference blocks, held until the run of tool results ends.
+  let deferredToolText: Array<Record<string, unknown>> = [];
+  const flushDeferredToolText = () => {
+    if (deferredToolText.length === 0) return;
+    const last = normalizedMessages[normalizedMessages.length - 1]!;
+    normalizedMessages[normalizedMessages.length - 1] = {
+      ...last,
+      content: [...(last.content as Array<Record<string, unknown>>), ...deferredToolText],
+    };
+    deferredToolText = [];
+  };
 
   for (const message of messages) {
+    if (message.role !== "tool") flushDeferredToolText();
     if (message.role === "system" || message.role === "developer") {
       const blocks = mapAnthropicMessageContent(message.content);
       if (Array.isArray(message.content) && blocks.length > 0) hasStructuredSystem = true;
@@ -746,6 +758,19 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
     }
 
     if (message.role === "tool") {
+      const split = splitToolReferences(message.content);
+      if (split) {
+        // A tool_result that loads deferred tools may hold only tool_reference blocks; its text goes after every
+        // tool result in the turn, labelled with the call it belongs to.
+        normalizedMessages.push({
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: message.tool_call_id, content: split.references }],
+        });
+        if (split.text) {
+          deferredToolText.push({ type: "text", text: `Result of tool call ${message.tool_call_id}:\n${split.text}` });
+        }
+        continue;
+      }
       normalizedMessages.push({
         role: "user",
         content: [
@@ -790,6 +815,7 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
       content: anthropicContentValue(mapAnthropicMessageContent(message.content)),
     });
   }
+  flushDeferredToolText();
 
   const system =
     systemBlocks.length === 0
@@ -1021,6 +1047,24 @@ function anthropicContentValue(content: Array<Record<string, unknown>>): string 
     return String(content[0].text);
   }
   return content;
+}
+
+/** Separate a tool message's tool_reference blocks from its text; undefined when it carries none. */
+function splitToolReferences(
+  content: ChatCompletionRequest["messages"][number]["content"],
+): { references: Array<Record<string, unknown>>; text: string } | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const references: Array<Record<string, unknown>> = [];
+  const text: string[] = [];
+  for (const block of content as unknown[]) {
+    if (!isRecord(block)) continue;
+    if (block.type === "tool_reference" && typeof block.tool_name === "string") {
+      references.push({ type: "tool_reference", tool_name: block.tool_name });
+    } else if (block.type === "text" && typeof block.text === "string") {
+      text.push(block.text);
+    }
+  }
+  return references.length > 0 ? { references, text: text.join("\n") } : undefined;
 }
 
 function normalizeAnthropicToolResultContent(

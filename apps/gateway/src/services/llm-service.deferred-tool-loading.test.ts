@@ -160,6 +160,50 @@ describe("deferred tool loading on the wire", () => {
     expect(JSON.stringify(body.messages)).toContain('"type":"tool_reference","tool_name":"fixture_loaded"');
   });
 
+  it("a tool_result with references holds only references; its text follows every tool result", async () => {
+    const service = new LlmService(
+      { activeProviderId: "anthropic", providers: [{ ...anthropic, apiKeyEnv: "ANTHROPIC_API_KEY" }] },
+      { ANTHROPIC_API_KEY: "sk-ant-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureBody({
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-5-5",
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const base = deferredRequest("anthropic");
+    const [user, , referenced] = base.messages;
+    await service.chatCompletions({
+      ...base,
+      messages: [
+        user!,
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            { id: "search-1", type: "function", function: { name: "capabilities_search", arguments: "{}" } },
+            { id: "other-1", type: "function", function: { name: "capabilities_search", arguments: "{}" } },
+          ],
+        } as never,
+        referenced!,
+        { role: "tool", tool_call_id: "other-1", content: "plain result" },
+      ],
+    });
+    const messages = wire.body().messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
+    const toolTurns = messages.slice(2);
+    expect(toolTurns[0]!.content).toHaveLength(1);
+    expect(toolTurns[0]!.content[0]).toMatchObject({ type: "tool_result", tool_use_id: "search-1" });
+    expect(toolTurns[0]!.content[0]!.content).toEqual([{ type: "tool_reference", tool_name: "fixture_loaded" }]);
+    expect(toolTurns[1]!.content.map((block) => block.type)).toEqual(["tool_result", "text"]);
+    expect(toolTurns[1]!.content[0]).toMatchObject({ tool_use_id: "other-1", content: "plain result" });
+    expect(String(toolTurns[1]!.content[1]!.text)).toContain("search-1");
+    expect(String(toolTurns[1]!.content[1]!.text)).toContain('{"discoveryOnly":true}');
+  });
+
   it("no cache_control on a deferred tool", async () => {
     const service = new LlmService(
       { activeProviderId: "anthropic", providers: [{ ...anthropic, apiKeyEnv: "ANTHROPIC_API_KEY" }] },
