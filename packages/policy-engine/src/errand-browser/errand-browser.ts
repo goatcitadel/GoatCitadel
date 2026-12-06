@@ -46,12 +46,12 @@ export interface ErrandBrowserSession extends ErrandSurfaceSession {
   navigationRevision(): number;
   /**
    * Like describeTarget, but with GoatCitadel's overlay verified hidden for the read, so an approval card covering the
-   * page is not mistaken for the target. Null when the overlay could not be hidden or the point could not be inspected.
+   * page is not mistaken for the target. An inspection failure rejects; null means the inspection found no target.
    */
   describeTargetBeneathOverlay(x: number, y: number): Promise<ErrandTargetInfo | null>;
   /**
    * Like describeFocused, but with GoatCitadel's overlay verified hidden for the read, the way an approval re-check reads
-   * the page. Null when the overlay could not be hidden or nothing focused could be inspected.
+   * the page. An inspection failure rejects; null means nothing was focused.
    */
   describeFocusedBeneathOverlay(): Promise<ErrandTargetInfo | null>;
 }
@@ -372,16 +372,10 @@ async function createErrandBrowser(
     overlay,
     describeTarget: (x, y) => describePointOverCdp(context, activePage, x, y),
     describeTargetBeneathOverlay: (x, y) =>
-      overlay
-        .withOverlayHidden((page) => describePointOverCdp(context, page, x, y))
-        // Fallback: an overlay that cannot be hidden leaves the target unknown, which callers never treat as safe.
-        .catch(() => null),
+      overlay.withOverlayHidden((page) => describePointOverCdp(context, page, x, y, { rejectOnFailure: true })),
     describeFocused: () => describeFocusedOverCdp(context, activePage),
     describeFocusedBeneathOverlay: () =>
-      overlay
-        .withOverlayHidden((page) => describeFocusedOverCdp(context, page))
-        // Fallback: an overlay that cannot be hidden leaves the focused element unknown, which callers never treat as safe.
-        .catch(() => null),
+      overlay.withOverlayHidden((page) => describeFocusedOverCdp(context, page, { rejectOnFailure: true })),
     async runActions(actions, beforeAction) {
       let ran = 0;
       for (const [index, action] of actions.entries()) {

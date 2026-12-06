@@ -86,6 +86,33 @@ describe("errand target inspection fault handling", () => {
     expect(await describeFocusedOverCdp(context, page)).toBeNull();
   });
 
+  it("distinguishes a failed approval inspection from a successful empty one", async () => {
+    const options = { rejectOnFailure: true };
+    const unavailable = fakeContext(["Page.getFrameTree"], COMMON);
+    await expect(describePointOverCdp(unavailable.context, unavailable.page, 5, 5, options)).rejects.toThrow(
+      "Page.getFrameTree failed",
+    );
+    await expect(describeFocusedOverCdp(unavailable.context, unavailable.page, options)).rejects.toThrow(
+      "Page.getFrameTree failed",
+    );
+    const empty = fakeContext(["DOM.getNodeForLocation"], {
+      ...COMMON,
+      "Runtime.evaluate": { result: { type: "object", subtype: "null", value: null } },
+    });
+    await expect(describePointOverCdp(empty.context, empty.page, 5, 5, options)).resolves.toBeNull();
+    await expect(describeFocusedOverCdp(empty.context, empty.page, options)).resolves.toBeNull();
+    const invalid = fakeContext(["DOM.getNodeForLocation"], {
+      ...COMMON,
+      "Runtime.evaluate": { result: { type: "undefined" }, exceptionDetails: {} },
+    });
+    await expect(describePointOverCdp(invalid.context, invalid.page, 5, 5, options)).rejects.toThrow(
+      "could not be inspected",
+    );
+    await expect(describeFocusedOverCdp(invalid.context, invalid.page, options)).rejects.toThrow(
+      "could not be inspected",
+    );
+  });
+
   it("flags a focused host as opaque when its shadow content cannot be read", async () => {
     const { context, page } = fakeContext(["DOM.describeNode"], {
       ...COMMON,

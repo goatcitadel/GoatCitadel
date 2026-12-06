@@ -575,6 +575,20 @@ describe("anthropicProviderAdapter", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("reports a truncated stream when EOF arrives before message_stop", async () => {
+    const start = JSON.stringify({ type: "message_start", message: { id: "msg_truncated", model: "claude-test" } });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(`data: ${start}\n\n`, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const stream = anthropicProviderAdapter.chatCompletionsStream(
+      { messages: [{ role: "user", content: "hello" }] },
+      resolved,
+      "claude-test",
+      host,
+    );
+    await expect(stream.next()).rejects.toThrow("Anthropic stream ended before message_stop");
+  });
+
   it("does not retry an output cap error once a thinking delta has been emitted", async () => {
     const events = [
       { type: "message_start", message: { id: "msg_t", model: "claude-test" } },

@@ -22,6 +22,10 @@ interface FrameTreeNode {
   childFrames?: FrameTreeNode[];
 }
 
+interface InspectionOptions {
+  rejectOnFailure?: boolean;
+}
+
 /**
  * Runs `work` in a GoatCitadel-only isolated world of the page's main frame, so page script can neither intercept nor
  * spoof the inspection. CDP can also see into closed shadow roots, which the page's own JS cannot.
@@ -29,6 +33,7 @@ interface FrameTreeNode {
 async function withInspectorWorld<T>(
   context: BrowserContext,
   page: Page,
+  options: InspectionOptions | undefined,
   work: (world: InspectorWorld) => Promise<T>,
 ): Promise<T | null> {
   let session: CDPSession | undefined;
@@ -42,7 +47,8 @@ async function withInspectorWorld<T>(
       grantUniveralAccess: false,
     });
     return await work({ session, contextId: executionContextId, frameId, frameTree });
-  } catch {
+  } catch (error) {
+    if (options?.rejectOnFailure) throw error;
     return null;
   } finally {
     await session?.detach().catch(() => undefined);
@@ -55,7 +61,10 @@ async function evaluateByValue(world: InspectorWorld, expression: string): Promi
     expression,
     returnByValue: true,
   });
-  return response.exceptionDetails ? undefined : response.result.value;
+  if (response.exceptionDetails || response.result.value === undefined) {
+    throw new Error("The browser target could not be inspected.");
+  }
+  return response.result.value;
 }
 
 /**
@@ -67,8 +76,9 @@ export async function describePointOverCdp(
   page: Page,
   x: number,
   y: number,
+  options?: InspectionOptions,
 ): Promise<ErrandTargetInfo | null> {
-  const result = await withInspectorWorld(context, page, async (world) => {
+  const result = await withInspectorWorld(context, page, options, async (world) => {
     try {
       await world.session.send("DOM.enable");
       const { backendNodeId, frameId } = await world.session.send("DOM.getNodeForLocation", {
@@ -92,7 +102,10 @@ export async function describePointOverCdp(
           })
         ).executionContextId;
       }
-      const { object } = await world.session.send("DOM.resolveNode", { backendNodeId, executionContextId: contextId });
+      const { object } = await world.session.send("DOM.resolveNode", {
+        backendNodeId,
+        executionContextId: contextId,
+      });
       if (object.objectId) {
         const described = await world.session.send("Runtime.callFunctionOn", {
           objectId: object.objectId,
@@ -106,10 +119,7 @@ export async function describePointOverCdp(
     } catch {
       // Fall through to the flagged world-side answer.
     }
-    const fallback = (await evaluateByValue(world, buildDescribePointExpression(x, y))) as
-      | ErrandTargetInfo
-      | null
-      | undefined;
+    const fallback = (await evaluateByValue(world, buildDescribePointExpression(x, y))) as ErrandTargetInfo | null;
     return fallback ? { ...fallback, isOpaque: true } : null;
   });
   return result ?? null;
@@ -140,26 +150,28 @@ function isSameOriginChain(root: FrameTreeNode, frameId: string): boolean {
 }
 
 /** Describes the focused element; a focused host with a (possibly closed) shadow root is also checked for password and code fields. */
-export async function describeFocusedOverCdp(context: BrowserContext, page: Page): Promise<ErrandTargetInfo | null> {
-  const result = await withInspectorWorld(context, page, async (world) => {
+export async function describeFocusedOverCdp(
+  context: BrowserContext,
+  page: Page,
+  options?: InspectionOptions,
+): Promise<ErrandTargetInfo | null> {
+  const result = await withInspectorWorld(context, page, options, async (world) => {
     const holder = await world.session.send("Runtime.evaluate", {
       contextId: world.contextId,
       expression: buildDescribeFocusedExpression(),
       returnByValue: false,
     });
     const holderId = holder.result.objectId;
-    if (holder.exceptionDetails || !holderId) {
-      return null;
-    }
+    if (holder.exceptionDetails) throw new Error("The browser focus could not be inspected.");
+    if (holder.result.subtype === "null") return null;
+    if (!holderId) throw new Error("The browser returned no focus inspection result.");
     const infoResponse = await world.session.send("Runtime.callFunctionOn", {
       objectId: holderId,
       functionDeclaration: "function () { return this.info; }",
       returnByValue: true,
     });
     const info = infoResponse.result.value as ErrandTargetInfo | undefined;
-    if (!info) {
-      return null;
-    }
+    if (infoResponse.exceptionDetails || !info) throw new Error("The browser returned no focused element description.");
     const formControl = FORM_CONTROL_TAGS.has(info.tagName);
     try {
       const element = await world.session.send("Runtime.callFunctionOn", {

@@ -153,7 +153,8 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
     attemptLoop: while (true) {
       const accounting = dispatched.usage;
       const priorModelUsageEventIds = dispatched.priorModelUsageEventIds ?? [];
-      let terminal = false;
+      // A consumer can return while the generator is paused at any yield.
+      const attempt = { settled: false };
       let emittedVisibleChunk = false;
 
       try {
@@ -197,7 +198,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
                 })
               : undefined;
             if (recovered) {
-              terminal = true;
+              attempt.settled = true;
               dispatched = recovered;
               continue attemptLoop;
             }
@@ -211,7 +212,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
           observeProviderUsageWithTrustedEstimate(accounting, providerCompletion.usage, completion.usage);
           accounting?.observeNormalized({ effectiveModelId: completion.model });
           await accounting?.succeed();
-          terminal = true;
+          attempt.settled = true;
           yield withUsageEvent(completion, accounting, priorModelUsageEventIds);
           return;
         }
@@ -273,7 +274,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
                   })
                 : undefined;
             if (recovered) {
-              terminal = true;
+              attempt.settled = true;
               dispatched = recovered;
               continue attemptLoop;
             }
@@ -448,19 +449,18 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
             );
             observeProviderUsageWithTrustedEstimate(accounting, normalizeAnthropicUsage(usage), finalChunk.usage);
             await accounting?.succeed();
-            terminal = true;
+            attempt.settled = true;
             yield withUsageEvent(finalChunk, accounting, priorModelUsageEventIds);
             return;
           }
         }
-        if (!terminal) throw new Error("Anthropic stream ended before message_stop");
-        return;
+        throw new Error("Anthropic stream ended before message_stop");
       } catch (error) {
         await accounting?.fail(error);
-        terminal = true;
+        attempt.settled = true;
         throw error;
       } finally {
-        if (!terminal) await accounting?.cancel(new Error("stream consumer cancelled"));
+        if (!attempt.settled) await accounting?.cancel(new Error("stream consumer cancelled"));
       }
     }
   },
