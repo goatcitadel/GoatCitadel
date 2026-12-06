@@ -16,7 +16,12 @@ import {
   ERRAND_APPROVAL_TTL_MS,
   ERRAND_ESCALATE_AFTER_MS,
 } from "./errand-constants.js";
-import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
+import type {
+  DesktopDispatchOutcome,
+  DesktopErrandLoopDeps,
+  DesktopEvidenceCapture,
+  DesktopEvidenceFrame,
+} from "./errand-desktop-action.js";
 import { persistableUrl, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
 import type { ErrandOrigin } from "./errand-origin.js";
 import type { ErrandEscalationStage } from "./errand-escalation.js";
@@ -179,8 +184,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
 
 export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
-  const { requestDesktop, recordAfterScreenshot } = createGate(deps);
-  return { request: requestDesktop, recordAfterScreenshot };
+  const { requestDesktop, recordDispatch } = createGate(deps);
+  return { request: requestDesktop, recordDispatch };
 }
 
 function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {
@@ -191,6 +196,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
   let pendingId: string | undefined;
   let lastApproved: string | undefined;
+  let desktopApproved: { approvalId: string; frame: DesktopEvidenceFrame } | undefined;
   const wakers = new Set<() => void>();
   const wakeAll = (): void => {
     for (const wake of [...wakers]) {
@@ -583,13 +589,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     if (signal.aborted) return "stopped";
     inFlight = true;
     try {
-      const { title, reason, category, binding, peopleScreenshotPng } = input;
+      const { title, reason, category, binding, peopleScreenshotPng, frame, app } = input;
       const approval = await createActionApproval(
         {
           category,
           body: reason,
           peopleScreenshotPng,
-          payload: { binding },
+          payload: { binding, frame, app },
         },
         title,
       );
@@ -598,7 +604,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       try {
         const decision = await waitForDecision(pendingId, input.isCurrent);
         const answer = decision ? answerFor(decision) : "stopped";
-        if (answer === "approved") lastApproved = pendingId;
+        if (answer === "approved") desktopApproved = { approvalId: pendingId, frame };
         return answer;
       } finally {
         stopListening();
@@ -642,6 +648,45 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     });
   };
 
+  const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
+    const approved = desktopApproved;
+    desktopApproved = undefined;
+    if (!approved) return;
+    const before = approved.frame;
+    const after = evidence?.frame;
+    const sameLease =
+      after &&
+      before.frameId !== after.frameId &&
+      before.monitorId === after.monitorId &&
+      before.leaseEpoch === after.leaseEpoch &&
+      before.dpi === after.dpi;
+    const screenshot =
+      dispatch === "sent" && evidence && sameLease
+        ? await deps.attachments
+            .upload({
+              sessionId,
+              fileName: "errand-after.png",
+              mimeType: "image/png",
+              bytes: evidence.png,
+              analysis: "skip",
+            })
+            .catch(() => undefined)
+        : undefined;
+    await storage.approvalEvents.append({
+      approvalId: approved.approvalId,
+      eventType: "errand_desktop_dispatch",
+      actorId: "system:errand",
+      payload: screenshot
+        ? {
+            dispatch,
+            frame: after,
+            screenshotAttachmentId: screenshot.attachmentId,
+            screenshotSha256: screenshot.sha256,
+          }
+        : { dispatch, afterImage: dispatch === "refused" ? "not_applicable" : "missing" },
+    });
+  };
+
   const isPending = async (approvalId: string): Promise<boolean> =>
     await storage.approvals.get(approvalId).then(
       (approval) => approval.status === "pending",
@@ -651,6 +696,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   return {
     request,
     requestDesktop,
+    recordDispatch,
     withdrawPending,
     recordAfterScreenshot,
     isPending,

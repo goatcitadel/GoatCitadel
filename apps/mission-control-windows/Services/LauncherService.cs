@@ -47,6 +47,7 @@ public sealed class LauncherService
     private static readonly char[] UnsafeWindowsShellArgChars = { '"', '%', '\r', '\n', '\0' };
 
     private readonly LauncherEnvironment _environment;
+    internal string? DesktopErrandLaunchValue { get; set; }
 
     public LauncherService(LauncherEnvironment? environment = null)
     {
@@ -133,8 +134,12 @@ public sealed class LauncherService
     public async Task<string> RunAsync(IEnumerable<string> args, CancellationToken cancellationToken = default)
     {
         var launcher = ResolveLauncher();
-        var commandArgs = LauncherCommandArgs(launcher, args);
+        var requestedArgs = args.ToArray();
+        var commandArgs = LauncherCommandArgs(launcher, requestedArgs);
         var startInfo = BuildStartInfo(launcher, commandArgs);
+        startInfo.Environment.Remove("GOATCITADEL_WINDOWS_ERRAND_BRIDGE");
+        if (requestedArgs.FirstOrDefault() == "launch" && DesktopErrandLaunchValue is { } bridge)
+            startInfo.Environment["GOATCITADEL_WINDOWS_ERRAND_BRIDGE"] = bridge;
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start GoatCitadel launcher.");
         string stdoutValue;
         string stderrValue;

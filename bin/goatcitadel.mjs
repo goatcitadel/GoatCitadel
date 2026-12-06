@@ -146,6 +146,9 @@ const runtimeProcessEnv = {
   ...verboseEnv,
   GOATCITADEL_TERMINAL_TASK: taskTitle,
 };
+const windowsErrandBridge = process.env.GOATCITADEL_WINDOWS_ERRAND_BRIDGE;
+delete process.env.GOATCITADEL_WINDOWS_ERRAND_BRIDGE;
+delete runtimeProcessEnv.GOATCITADEL_WINDOWS_ERRAND_BRIDGE;
 let jsonStdoutMode = false;
 
 async function main() {
@@ -2245,6 +2248,7 @@ function startPackagedGateway(nodeExecutable, gatewayUrl, expectedFingerprint) {
     cwd: packagedGatewayDir,
     env: {
       ...runtimeProcessEnv,
+      GOATCITADEL_WINDOWS_ERRAND_BRIDGE: windowsErrandBridge,
       GOATCITADEL_APP_DIR: appDir,
       GOATCITADEL_ROOT_DIR: packagedRuntimeRoot,
       GOATCITADEL_WINDOWS_PROFILE_RESOURCE: profileId ? desktopCredentialResource(baseDir, profileId) : "",
@@ -2302,6 +2306,7 @@ function startSourceGateway(gatewayUrl, expectedFingerprint) {
     env: {
       ...runtimeProcessEnv,
       ...resolveSourceEvolutionRuntimeEnv(gatewayUrl),
+      GOATCITADEL_WINDOWS_ERRAND_BRIDGE: windowsErrandBridge,
       GATEWAY_HOST: "127.0.0.1",
       GATEWAY_PORT: port,
       [GATEWAY_STARTUP_FAILURE_ENV]: startupFailurePath,

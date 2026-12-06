@@ -630,8 +630,12 @@ export async function runErrandLoop(
     };
 
     const result = await surface.runActions(actions, beforeAction);
-    // A dispatch that failed was still attempted and may have acted on the page, so it keeps its "after" evidence.
-    await flushAfter(result.ran + (result.error && !result.halted ? 1 : 0));
+    if (desktop && approvedIndex !== undefined) {
+      await desktop.recordDispatch(result);
+    } else {
+      // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
+      await flushAfter(result.ran + (result.error && !result.halted ? 1 : 0));
+    }
     if (terminal) {
       throw terminal;
     }

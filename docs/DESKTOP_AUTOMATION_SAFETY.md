@@ -18,7 +18,7 @@ Clipboard reads, credential form filling, admin prompts, arbitrary coordinate au
 
 ## Browser errands
 
-Browser errands are a narrow, operator-approved form of automation: GoatCitadel drives its own browser window on the operator's PC to do a task the operator asked for in Chat. They are not general desktop control. Arbitrary coordinate automation of other applications is still not an acceptable default; that stays with the separate desktop-automation project.
+Browser errands are a narrow, operator-approved form of automation: GoatCitadel drives its own browser window on the operator's PC to do a task the operator asked for in Chat. They are not general desktop control. Selected Windows apps have a separate consent and approval flow, described under [Desktop errands](#desktop-errands).
 
 Errands are off until the operator turns on the "Browser errands" switch in Settings › Tools. They also need Chat's Web access on.
 
@@ -51,3 +51,79 @@ Browser errands let GoatCitadel use its own Chrome window on this PC, with your 
 - **Phone approvals.** Until the phone app update ships, the phone can see errand approvals and deny them (which ends the errand), but it cannot approve them. Approving happens in Chat or in an authorized channel. When the phone loads a waiting errand approval it gets the same plain line as a channel ("GoatCitadel wants to: ...") and a URL plus digest for the spotlight screenshot. The companion fetches that PNG separately; approval reads no longer inline base64. The image read rechecks the approval, its Chat session, PNG type, SHA256 and 4 MiB bound, with private, no-store responses. The Gateway side of signed phone approvals is built but switched off in shipped builds: once it is on, a phone approve or edit counts only with a signature from that phone's own approval key over that exact approval and decision (and, for an edit, the exact edited details; an approve can carry none), made within five minutes of the Gateway's clock, and each signed decision works once, even across a restart. Device access requests are never approved from the phone, and a phone reject cannot change the request or carry a note longer than 500 characters. Turning it on is a separate, small change that waits for the phone app release that passes its device proof.
 
 The ordinary paired phone cannot start Chat turns or browser errands. The separately provisioned external session-control client has its own restricted send authority and is not a phone origin. A phone running Mission Control with operator credentials uses operator authority; a channel message sent from a handset remains a channel origin. Adding paired-phone initiation requires a separately reviewed authority contract and matching mobile-app work.
+
+## Desktop errands
+
+Desktop errands are off until the operator enables them in the setup wizard or Settings › Tools.
+A run requires a supported local Windows deployment and a trusted native consent host. The operator
+at the PC selects an app window and monitor for that run. The non-elevated helper admits the selected
+window and its own menus and dialogs after verifying their process identity. Windows from other
+processes stay masked, including when they overlap the selected app. An overlay indicates active
+control. Physical input pauses the errand and invalidates the frame. Handing back control requires a
+fresh frame. Monitor, geometry, or DPI changes can require a new errand. Esc stops the run.
+
+The helper uses SendInput for a single classified action per model step and rechecks foreground
+ownership and the inspected target. The approval gate asks before risky actions such as discarding a
+draft, sending, buying, or changing settings. A refusal or stale target cannot authorize replacement
+input. UAC, secure desktop, password fields, credential UI, and the lock screen require local
+takeover. Clipboard access and blocked key combinations remain unavailable. Windows state can change
+during dispatch, so desktop errands require a supervised, locally trusted session.
+
+The approval record stores the app identifier, a classifier-generated action label and reason, Chat
+linkage, and the before frame ID, monitor, DPI, and control lease. The decision records the operator
+and timestamp. An approved step has a separate dispatch receipt for sent, refused, or unknown input.
+The gateway attaches an after PNG only for a fresh frame on the same monitor and lease at the same DPI.
+The receipt captures when that image is missing or inapplicable. App completion still needs its own
+observation. Both PNGs use existing session-scoped attachments and store their SHA-256 digests. Channel
+evidence is text-only. The paired phone uses the existing evidence permission for private screenshots.
+Audit fields exclude typed strings, clipboard contents, and arbitrary window text.
+
+### Live Notepad acceptance
+
+Run the following in a throwaway Windows session and Gateway profile. Start the Gateway through the
+Windows app so its launcher can register the local consent host. Use a paired owner phone or a separate
+operator device to decide approvals while the Windows machine retains the selected app in focus.
+
+1. Enable Desktop computer use in Settings and use a vision-capable Chat provider. Leave two disposable
+   Notepad tabs unsaved. Run `node scripts/dev/desktop-errand-local-proof.mjs --gateway http://127.0.0.1:8787`
+   against the scratch profile's loopback port. Set `GOATCITADEL_AUTH_TOKEN` in the environment if needed.
+2. In Chat, ask for a desktop errand that types a synthetic marker in one scratch tab and discards only
+   that tab. Select Notepad and the monitor locally. Verify typing runs without a step approval. Use
+   handover to open the tab's discard dialog if prompted. With Notepad in front, press Ctrl+Alt+F12
+   to hand back control. Verify the Notepad
+   menu or dialog is visible and an overlapping window from another process stays masked.
+3. Deny the discard and verify the tab stays open. Run the verifier with `--approval <id> --expect denied`.
+   Repeat and approve the exact discard. Verify only that tab closes, then run the verifier with
+   `--approval <id> --expect sent`. It checks both attachment hashes, Chat scope, and frame identities.
+4. In separate runs, change focus during approval, take over using physical input, and stop with Esc.
+   Verify the pending input does not replay. Where an approved step has a receipt, validate it with
+   `--expect refused` or `--expect missing` as appropriate. Record overlay, handback, and stop
+   observations alongside the attachment proof.
+
+On December 5, 2026, an isolated Windows x64 source build and local model fixture verified physical
+handback and received a fresh frame in one run. A separate run used the native picker with Notepad's
+confirmation already open. The desktop driver inspected the focused **Don't save** button, the
+Gateway requested approval for that exact action, and Windows sent one Enter after approval.
+Only the disposable tab closed. A blank companion tab stayed open and the original file's SHA-256
+stayed unchanged. The verifier replayed the action and matched the bytes of both private PNG
+attachments to their recorded SHA-256 hashes. The selected app and its dialog were visible in the
+frame and the surrounding desktop was masked.
+
+Live denial, focus change during approval, Esc stop, packaged installation, and a paired-phone
+approval were outside this run. The combined handback-to-discard sequence remained intermittent.
+
+The follow-up live checks used the same Windows x64 source build and the two-tab Notepad fixture.
+
+- Rejecting the inspected **Don't save** approval left the modified tab and its companion open.
+  Approval replay matched the private before image by SHA-256 and contained no dispatch receipt.
+- Moving keyboard focus from **Don't save** to **Cancel** while approval was pending made the old
+  inspection unavailable. The Gateway withdrew the approval as system-stopped and replay contained
+  no dispatch receipt. Both tabs stayed open.
+- Pressing physical Esc while a discard approval was pending withdrew the approval, reported the
+  errand stopped, and closed the native capture pipe. Notepad dismissed its confirmation and left
+  the unsaved tab open. Replay matched the before image and contained no discard dispatch receipt.
+  An earlier Esc during takeover also released native control. The Gateway labeled that paused-path
+  exit as failed.
+
+The original scratch file SHA-256 stayed unchanged across all three runs. Packaged installation
+and approval from a paired phone were outside the live Windows source-build verification.

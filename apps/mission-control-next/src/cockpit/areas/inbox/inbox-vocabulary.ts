@@ -37,9 +37,23 @@ export const approvalEventLabels: Readonly<Record<ApprovalReplayEvent["eventType
   cancellation_lineage_skipped: "Skipped during cancellation (invalid lineage)",
   errand_after_screenshot: "Screenshot after the action",
   superseded: "Approved, but the page changed, so it was not acted on",
+  errand_desktop_dispatch: "Desktop input receipt",
 };
 
-export function presentApprovalEvent(value: ApprovalReplayEvent["eventType"]): string {
+export function presentApprovalEvent(
+  value: ApprovalReplayEvent["eventType"],
+  payload?: ApprovalReplayEvent["payload"],
+): string {
+  if (value === "errand_desktop_dispatch") {
+    switch (payload?.dispatch) {
+      case "sent":
+        return "Desktop input sent";
+      case "refused":
+        return "Desktop input withheld";
+      case "unknown":
+        return "Desktop input outcome unknown";
+    }
+  }
   return approvalEventLabels[value] ?? "Recorded event";
 }
 

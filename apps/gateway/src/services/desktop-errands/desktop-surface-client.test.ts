@@ -16,7 +16,7 @@ png.writeUInt32BE(360, 20);
 function fixture() {
   const request = vi.fn(async (operation: string) => {
     if (operation === "capture")
-      return { status: "captured", frameId, monitorId, width: 640, height: 360, dpi: 144, png };
+      return { status: "captured", frameId, monitorId, width: 640, height: 360, dpi: 144, leaseEpoch: 7, png };
     if (operation === "inspect")
       return {
         status: "inspected",
@@ -75,7 +75,16 @@ describe("desktop surface client", () => {
         const json = Buffer.from(
           JSON.stringify(
             capture
-              ? { status: "captured", frameId, monitorId, width: 640, height: 360, dpi: 144, pngBytes: png.length }
+              ? {
+                  status: "captured",
+                  frameId,
+                  monitorId,
+                  width: 640,
+                  height: 360,
+                  dpi: 144,
+                  leaseEpoch: 7,
+                  pngBytes: png.length,
+                }
               : { status: "active" },
           ),
         );
@@ -112,9 +121,9 @@ describe("desktop surface client", () => {
     const action = { type: "click", x: 7, y: 9, button: "left" } as const;
     await surface.captureObservation();
     await surface.inspect(action, frameId);
-    expect(await surface.captureForPeople()).toEqual(png);
+    expect(await surface.captureEvidence()).toEqual({ frame: { frameId, monitorId, dpi: 144, leaseEpoch: 7 }, png });
     expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(1);
-    expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 1 });
+    expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 1, dispatch: "sent" });
     expect(native.request).toHaveBeenCalledWith("input", {
       frameId,
       inspectionId,
@@ -131,7 +140,12 @@ describe("desktop surface client", () => {
     await surface.inspect({ ...action, keys: [...action.keys] }, frameId);
     native.request.mockRejectedValueOnce(new Error("connection lost"));
     const response = await surface.runActions([{ ...action, keys: [...action.keys] }], async () => "proceed");
-    expect(response).toMatchObject({ ran: 0, halted: true, error: expect.stringContaining("unknown") });
+    expect(response).toMatchObject({
+      ran: 0,
+      halted: true,
+      dispatch: "unknown",
+      error: expect.stringContaining("unknown"),
+    });
     expect(native.close).toHaveBeenCalledTimes(1);
     expect(native.request.mock.calls.filter(([operation]) => operation === "input")).toHaveLength(1);
 
@@ -143,6 +157,7 @@ describe("desktop surface client", () => {
       width: 3000,
       height: 360,
       dpi: 144,
+      leaseEpoch: 7,
       png,
     });
     await expect(DesktopSurfaceClient.open(invalid)).rejects.toThrow();
@@ -153,12 +168,12 @@ describe("desktop surface client", () => {
     const surface = await DesktopSurfaceClient.open(native);
     expect(surface.geometry.monitorId).toBe(monitorId);
     expect(await surface.captureObservation()).toEqual({ id: frameId, png });
-    const unchanged = { status: "unchanged", frameId, monitorId, width: 640, height: 360, dpi: 144 };
+    const unchanged = { status: "unchanged", frameId, monitorId, width: 640, height: 360, dpi: 144, leaseEpoch: 7 };
     native.request.mockResolvedValueOnce(unchanged);
     expect(await surface.captureObservation()).toEqual({ id: frameId });
     expect(native.request).toHaveBeenLastCalledWith("capture", { frameId });
     expect(await surface.captureForPeople()).toEqual(png);
-    native.request.mockResolvedValueOnce({ ...unchanged, monitorId: randomUUID() });
+    native.request.mockResolvedValueOnce({ ...unchanged, leaseEpoch: 8 });
     await expect(surface.captureObservation()).rejects.toThrow();
   });
 
@@ -177,6 +192,7 @@ describe("desktop surface client", () => {
       width: 640,
       height: 360,
       dpi: 192,
+      leaseEpoch: 7,
       png,
     });
     await expect(surface.captureObservation()).rejects.toThrow(/geometry changed/i);

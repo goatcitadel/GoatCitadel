@@ -8,15 +8,23 @@ internal sealed class DesktopErrandInputHooks : IDisposable
     private readonly Hook _mouse;
     private nint _keyboardHandle, _mouseHandle;
 
-    internal DesktopErrandInputHooks(nuint marker, Action<DesktopErrandInputEffect> signal)
+    internal DesktopErrandInputHooks(nuint marker, Action<DesktopErrandInputEffect> signal, Action handBack)
     {
+        var chord = new DesktopErrandHandBackChord();
         _keyboard = (code, message, data) =>
         {
             if (code >= 0)
             {
                 var info = Marshal.PtrToStructure<KeyboardEvent>(data);
                 bool down = message is 0x100 or 0x104;
-                signal(DesktopErrandBoundary.InputEffect((info.Flags & 0x12) != 0, info.Extra == marker,
+                bool physical = (info.Flags & 0x12) == 0 && info.Extra != marker;
+                if (physical)
+                {
+                    var (consume, resume) = chord.Observe(info.Key, down);
+                    if (resume) handBack();
+                    if (consume) return 1;
+                }
+                signal(DesktopErrandBoundary.InputEffect(!physical, info.Extra == marker,
                     down ? (int)info.Key : null));
             }
             return CallNextHookEx(0, code, message, data);
