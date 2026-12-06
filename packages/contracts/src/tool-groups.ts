@@ -2,7 +2,7 @@
  * Built-in tool groups. The operator can switch every group except Core off in Capabilities › Tools; the switch
  * saves through the Settings save.
  */
-import { NATIVE_GOOGLE_ACTIONS } from "./google-workspace-actions.js";
+import { NATIVE_GOOGLE_ACTION_NAMES } from "./google-workspace-action-names.js";
 export type ToolGroupId =
   | "core"
   | "files"
@@ -180,7 +180,7 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
       "calendar.list",
       "calendar.create_event",
       "calendar.respond_event",
-      ...NATIVE_GOOGLE_ACTIONS.map((action) => action.name),
+      ...NATIVE_GOOGLE_ACTION_NAMES,
     ],
   },
   {
