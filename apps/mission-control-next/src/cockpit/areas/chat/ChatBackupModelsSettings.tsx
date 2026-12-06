@@ -46,9 +46,9 @@ export function ChatBackupModelsSettings({
   const targets = preflight?.fallbackTargets ?? (legacyTarget ? [legacyTarget] : []);
   const routing = dock.selectedTurn?.trace.routing;
   const providerLabel = (id: string) =>
-    dock.providerOptions.find((provider) => provider.providerId === id)?.label ?? id;
+    dock.providerOptions?.find((provider) => provider.providerId === id)?.label ?? id;
   let status: ReactNode = saved.length
-    ? "Saved backups are inactive for the current route or Gateway configuration."
+    ? "Your saved backups are unavailable with the current route or settings."
     : "No backups configured.";
   if (!dock.providerFallbackAvailable) {
     status =
@@ -101,7 +101,7 @@ function BackupEditor({ dock, saved, disabled: controlsDisabled }: { dock: Dock;
   const keys = backups.map(targetKey);
   const savedKeys = new Set(saved.map(targetKey));
   const availableProviders = new Set(
-    dock.providerOptions.filter((option) => !option.disabled).map((option) => option.providerId),
+    dock.providerOptions?.filter((option) => !option.disabled).map((option) => option.providerId),
   );
   const primaryProvider = dock.routePreflight?.effectiveProviderId ?? dock.selectedProviderId ?? dock.prefs?.providerId;
   const primaryModel = dock.routePreflight?.effectiveModel ?? dock.selectedModel ?? dock.prefs?.model;
@@ -219,7 +219,7 @@ function BackupFields({
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
-  const { loadModelsForProvider, providerOptions } = dock;
+  const { loadModelsForProvider, providerOptions = [] } = dock;
   const { providerId } = row;
   const provider = providerOptions.find((option) => option.providerId === providerId);
   const modelListId = useId();
