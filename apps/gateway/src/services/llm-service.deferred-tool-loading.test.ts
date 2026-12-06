@@ -50,12 +50,16 @@ describe("LlmService.supportsDeferredToolLoading", () => {
       "claude-haiku-5-5",
       "claude-fable-5-2",
       "claude-sonnet-5-5[1m]",
+      "claude-sonnet-5-20260801",
     ]) {
       expect(service.supportsDeferredToolLoading("anthropic", model), model).toBe(true);
     }
     for (const model of [
       "claude-opus-4-1",
       "claude-sonnet-4-0",
+      "claude-sonnet-4-20250514",
+      "claude-opus-4-20250514",
+      "claude-opus-4-1-20250805",
       "claude-3-5-haiku-latest",
       "claude-3-7-sonnet",
       "gpt-5",

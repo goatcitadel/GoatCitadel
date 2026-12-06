@@ -5,7 +5,8 @@ type ToolDefinition = NonNullable<ChatCompletionRequest["tools"]>[number];
 // Tool search (defer_loading, tool_reference): Opus and Sonnet 4.5 and later, Haiku 5 and later, Fable and Mythos.
 // An unknown or older model gets the stripped request instead of a 400.
 const TOOL_SEARCH_MODEL_REGEX =
-  /^claude-(?:(?:opus|sonnet)-(?:4-(?:[5-9]|\d{2,})|(?:[5-9]|\d{2,})(?:-\d{1,2})?)|haiku-(?:[5-9]|\d{2,})(?:-\d{1,2})?|fable(?:-\d+)*|mythos(?:-\d+)*)(?=$|[-@[])/iu;
+  // Versions are one or two digits, so a dated snapshot suffix (-20250514) is never read as a version.
+  /^claude-(?:(?:opus|sonnet)-(?:4-(?:[5-9]|[1-9]\d)|(?:[5-9]|[1-9]\d)(?:-\d{1,2})?)|haiku-(?:[5-9]|[1-9]\d)(?:-\d{1,2})?|fable(?:-\d{1,2})*|mythos(?:-\d{1,2})*)(?=$|[-@[])/iu;
 
 /** Whether an Anthropic model accepts deferred tools and tool_reference blocks. */
 export function modelSupportsDeferredToolLoading(model: string): boolean {

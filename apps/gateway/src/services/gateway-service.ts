@@ -7807,7 +7807,10 @@ export class GatewayService {
   private async readExplicitContextToolDefinitions(
     input: import("./chat-turn-agent-runner.js").ChatTurnAgentRunnerInput,
   ) {
-    return (await this.turnRuntime.resolveCapabilityToolSchema(input)).tools;
+    // Only definitions loaded up front enter the model context; deferred ones load later by reference.
+    return (await this.turnRuntime.resolveCapabilityToolSchema(input)).tools.filter(
+      (tool) => tool.defer_loading !== true,
+    );
   }
 
   public async revalidateChatRoutedContextSnapshot(
