@@ -283,33 +283,40 @@ describe("errand approval gate", () => {
     expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
   }, 20_000);
 
-  it("records withheld desktop input when approval wins the cancellation race", async () => {
-    const { deps, host, controller, waitForPending } = setup();
-    const gate = createDesktopErrandApprovalGate(deps);
-    const withdraw = deps.approvals.withdrawApproval.bind(deps.approvals);
-    vi.spyOn(deps.approvals, "withdrawApproval").mockImplementationOnce(async (id, actor) => {
-      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
-      await withdraw(id, actor);
-    });
-    const answer = gate.request({
-      category: "delete",
-      title: "Discard draft",
-      reason: "Close without saving",
-      binding: "native-binding",
-      peopleScreenshotPng: BEFORE_PNG,
-      frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
-      app: "notepad",
-      action: { type: "click", x: 5, y: 5, button: "left" },
-    });
-    const id = await waitForPending();
-    controller.abort();
-    await expect(answer).resolves.toBe("stopped");
-    await gate.recordDispatch("refused");
-    const events = await host.storage.approvalEvents.listByApprovalId(id);
-    expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
-      expect.objectContaining({ payload: { dispatch: "refused", afterImage: "not_applicable" } }),
-    ]);
-  }, 20_000);
+  it.each(["cancellation", "stale frame"])(
+    "records withheld desktop input when approval wins the %s race",
+    async (reason) => {
+      const { deps, host, controller, waitForPending } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const withdraw = deps.approvals.withdrawApproval.bind(deps.approvals);
+      let currentFrame = true;
+      vi.spyOn(deps.approvals, "withdrawApproval").mockImplementationOnce(async (id, actor) => {
+        await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+        await withdraw(id, actor);
+      });
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        isCurrent: async () => currentFrame,
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      if (reason === "cancellation") controller.abort();
+      else currentFrame = false;
+      await expect(answer).resolves.toBe("stopped");
+      await gate.recordDispatch("refused");
+      const events = await host.storage.approvalEvents.listByApprovalId(id);
+      expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
+        expect.objectContaining({ payload: { dispatch: "refused", afterImage: "not_applicable" } }),
+      ]);
+    },
+    20_000,
+  );
 
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
     const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();

@@ -530,6 +530,7 @@ describe("SecretStoreService", () => {
     expect(thrown).toBeDefined();
     expect(thrown?.message).not.toContain("sk-leak-me");
     expect(thrown?.message).toContain("[redacted]");
+    expect(thrown).not.toHaveProperty("cause");
   });
 });
 

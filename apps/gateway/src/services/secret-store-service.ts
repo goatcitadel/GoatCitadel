@@ -450,12 +450,11 @@ Write-Output "ok"
     try {
       runCommand("security", ["add-generic-password", "-a", account, "-s", SECRET_SERVICE, "-w", secret, "-U"]);
     } catch (error) {
-      // `security` only fails with diagnostics built from its stderr/stdout, which
-      // never contains the `-w` argv value — but redact defensively so the surfaced
-      // message (the value that reaches logs/serialization) can never carry the
-      // secret. The caught error is preserved unmodified as `cause`; `runCommand`
-      // builds it from stderr/stdout only, so it cannot leak the secret either.
-      throw new Error(redactSecretFromMessage((error as Error).message, secret), { cause: error });
+      // The helper may echo its arguments, including the value passed to -w.
+      // Keep only the redacted message so error inspection cannot expose the original.
+      const message = error instanceof Error ? error.message : "macOS credential write failed.";
+      // eslint-disable-next-line preserve-caught-error -- The original helper error may contain the credential.
+      throw new Error(redactSecretFromMessage(message, secret));
     }
   }
 

@@ -245,21 +245,23 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     isCurrent?: () => Promise<boolean>,
     onWithheldApproval?: (approval: ApprovalRequest) => Promise<void>,
   ): Promise<ApprovalRequest | undefined> => {
+    const stopWaiting = async (): Promise<undefined> => {
+      if (!(await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID)) && onWithheldApproval) {
+        const decided = await storage.approvals.get(approvalId);
+        if (decided.status === "approved") await onWithheldApproval(decided);
+      }
+      return undefined;
+    };
     for (;;) {
       if (signal.aborted) {
-        if (!(await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID)) && onWithheldApproval) {
-          const decided = await storage.approvals.get(approvalId);
-          if (decided.status === "approved") await onWithheldApproval(decided);
-        }
-        return undefined;
+        return stopWaiting();
       }
       const current = await storage.approvals.get(approvalId);
       if (current.status !== "pending") {
         return withCanonicalApprovalOutcome(storage, current);
       }
       if (isCurrent && !(await isCurrent().catch(() => false))) {
-        await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
-        return undefined;
+        return stopWaiting();
       }
       await sleep();
     }

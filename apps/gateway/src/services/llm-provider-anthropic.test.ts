@@ -625,9 +625,12 @@ describe("anthropicProviderAdapter", () => {
     };
     const payload = buildAnthropicMessagesPayload(request, "claude-test");
     expect(countCacheBreakpoints(payload)).toBe(4);
-    expect(payload.system).toContainEqual(cachedText("Instructions"));
+    expect(payload.system).toEqual([{ type: "text", text: "Base prompt" }, cachedText("Instructions")]);
     expect(payload.messages).toContainEqual({ role: "user", content: [cachedText("Question")] });
-    expect(payload.messages).toContainEqual({ role: "user", content: "Follow-up" });
+    expect(payload.messages).toContainEqual({
+      role: "user",
+      content: [{ type: "text", text: "Follow-up", cache_control: { type: "ephemeral" } }],
+    });
     expect(() =>
       buildAnthropicMessagesPayload(
         {

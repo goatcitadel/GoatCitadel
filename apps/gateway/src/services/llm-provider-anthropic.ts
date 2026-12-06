@@ -536,8 +536,8 @@ export function anthropicModelRejectsSamplingControls(model: string): boolean {
 export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, model: string): Record<string, unknown> {
   const built = buildAnthropicMessagesInput(request.messages);
   const anthropicTools = mapAnthropicTools(request.tools);
-  // Prompt caching is always on for Anthropic: it is strictly an optimization
-  // (a cache hit is cheaper, a miss costs nothing extra) and the provider-call
+  // Prompt caching is always on for Anthropic. Cache writes cost more than
+  // uncached input, while later cache reads cost less. The provider-call
   // adapter has no feature-flag access without widening LlmProviderAdapterHost
   // across every provider. The umbrella kill switch (coworkRuntimeQualityV1Disabled)
   // is enforced upstream where the base prompt is assembled, not here.
@@ -831,11 +831,23 @@ function applyAnthropicCacheBreakpoints(
   if (remainingBreakpoints < 0) {
     throw new Error("Anthropic requests support at most four prompt cache breakpoints.");
   }
+  // Anthropic requires one-hour controls to precede five-minute controls in
+  // prompt order. Automatic five-minute controls can follow the last caller
+  // one-hour control, including one inside the same message.
+  let lastLongCacheMessage = messages.length - 1;
+  while (lastLongCacheMessage >= 0 && !countCacheControls(messages[lastLongCacheMessage], "1h")) {
+    lastLongCacheMessage -= 1;
+  }
 
   // System block first: it is the longest stable prefix, so it earns a
   // breakpoint ahead of the recent messages.
   let cachedSystem = system;
-  if (system !== undefined && remainingBreakpoints > 0) {
+  if (
+    system !== undefined &&
+    remainingBreakpoints > 0 &&
+    lastLongCacheMessage < 0 &&
+    !countCacheControls(system, "1h")
+  ) {
     const systemBlocks = toSystemBlocks(system);
     if (systemBlocks.length > 0 && systemBlocks[0]?.cache_control == null) {
       cachedSystem = attachCacheControlToFirstBlock(systemBlocks);
@@ -852,7 +864,7 @@ function applyAnthropicCacheBreakpoints(
     targetIndices.push(index);
   }
   for (const index of targetIndices) {
-    if (remainingBreakpoints <= 0) {
+    if (remainingBreakpoints <= 0 || index < lastLongCacheMessage) {
       break;
     }
     const target = cachedMessages[index];
@@ -869,10 +881,12 @@ function applyAnthropicCacheBreakpoints(
   return { system: cachedSystem, messages: cachedMessages };
 }
 
-function countCacheControls(value: unknown): number {
-  if (Array.isArray(value)) return value.reduce<number>((count, block) => count + countCacheControls(block), 0);
+function countCacheControls(value: unknown, ttl?: "1h"): number {
+  if (Array.isArray(value)) return value.reduce<number>((count, block) => count + countCacheControls(block, ttl), 0);
   if (!isRecord(value)) return 0;
-  return (value.cache_control != null ? 1 : 0) + countCacheControls(value.content);
+  const control = value.cache_control;
+  const matches = ttl === undefined ? control != null : isRecord(control) && control.ttl === ttl;
+  return (matches ? 1 : 0) + countCacheControls(value.content, ttl);
 }
 
 function toSystemBlocks(system: string | Array<Record<string, unknown>>): Array<Record<string, unknown>> {
