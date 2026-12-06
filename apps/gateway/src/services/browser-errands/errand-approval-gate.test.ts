@@ -192,7 +192,7 @@ function setup(
     failSupersededAppend?: boolean;
     failDecisionRead?: () => boolean;
     beforeDecisionRead?: () => Promise<void>;
-    beforeReceiptAppend?: () => void;
+    beforeReceiptAppend?: () => void | Promise<void>;
     afterReceiptAppend?: () => void;
   } = {},
 ) {
@@ -239,7 +239,7 @@ function setup(
                 if (event.eventType === "superseded" && options.failSupersededAppend) throw new Error("disk full");
                 const receipt =
                   event.eventType === "errand_desktop_dispatch" || event.eventType === "errand_after_screenshot";
-                if (receipt) options.beforeReceiptAppend?.();
+                if (receipt && options.beforeReceiptAppend) await options.beforeReceiptAppend();
                 const saved = await host.storage.approvalEvents.append(event);
                 if (receipt) options.afterReceiptAppend?.();
                 return saved;
@@ -516,6 +516,52 @@ describe("errand approval gate", () => {
       ]);
     },
   );
+
+  it("stops while a withheld desktop receipt stalls and keeps the refused receipt for retry", async () => {
+    const firstAppend = Promise.withResolvers<void>();
+    let attempts = 0;
+    const { controller, db, deps, host, waitForPending } = setup({
+      beforeReceiptAppend: () => {
+        attempts += 1;
+        return attempts === 1 ? firstAppend.promise : undefined;
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const gate = createDesktopErrandApprovalGate(deps);
+      const requestState: { id?: string } = {};
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        action: { type: "click", x: 5, y: 5, button: "left" },
+        isCurrent: async () => {
+          if (requestState.id && db.approvals.get(requestState.id).status === "approved") controller.abort();
+          return true;
+        },
+      });
+      const approvedId = await waitForPending();
+      requestState.id = approvedId;
+      await resolveApproval(host, approvedId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("stopped");
+      expect(attempts).toBe(1);
+      const waiting = gate.recordDispatch("unknown");
+      firstAppend.reject(new Error("late storage failure"));
+      await expect(waiting).rejects.toThrow("late storage failure");
+      await gate.recordDispatch("unknown");
+      const receipts = db.approvalEvents
+        .listByApprovalId(approvedId)
+        .filter(({ eventType }) => eventType === "errand_desktop_dispatch");
+      expect(receipts.map(({ payload }) => payload)).toEqual([{ dispatch: "refused", afterImage: "not_applicable" }]);
+    } finally {
+      firstAppend.resolve();
+      warn.mockRestore();
+    }
+  }, 12_000);
 
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
     const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();

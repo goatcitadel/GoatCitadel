@@ -39,6 +39,10 @@ const ERRAND_APPROVAL_READ_TIMEOUT_MS = 5_000;
 const ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE = "Errand approval decision read timed out.";
 const ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE = "Errand browser approval verification timed out.";
 const ERRAND_APPROVAL_CREATION_TIMEOUT_MESSAGE = "Errand approval creation timed out.";
+const ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE = "Errand approval receipt write timed out.";
+
+const waitForReceipt = (writing: Promise<void>) =>
+  withTimeout(writing, ERRAND_APPROVAL_READ_TIMEOUT_MS, ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE);
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -862,7 +866,17 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       try {
         const decision = await waitForDecision(pendingId, input.isCurrent, async (withheld) => {
           desktopApproved = { approvalId: withheld.approvalId, frame };
-          await recordDispatch("refused").catch(() => recordDispatch("refused"));
+          try {
+            await recordDispatch("refused").catch((error: unknown) => {
+              if (desktopApproved?.writing) throw error;
+              return recordDispatch("refused");
+            });
+          } catch {
+            // eslint-disable-next-line no-console -- keep the receipt available for a retry.
+            console.warn("[goatcitadel] withheld desktop errand receipt could not be recorded", {
+              approvalId: withheld.approvalId,
+            });
+          }
         });
         const answer = decision ? answerFor(decision) : "stopped";
         if (answer === "approved") desktopApproved = { approvalId: pendingId, frame };
@@ -887,7 +901,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const recordAfterScreenshot = async (png: Buffer): Promise<void> => {
     const approved = browserApproved;
     if (!approved) return;
-    await persistApprovalReceipt(approvalEvents, approved, async () => {
+    const writing = persistApprovalReceipt(approvalEvents, approved, async () => {
       const pageUrl = (approved.afterPageUrl ??= persistableUrl(requireBrowser().currentUrl()));
       const screenshot = await uploadEvidence("errand-after.png", png);
       return {
@@ -901,6 +915,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         },
       };
     });
+    await waitForReceipt(writing);
   };
 
   const buildDispatchReceipt = async (
@@ -938,8 +953,12 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
     const approved = desktopApproved;
     if (!approved) return;
-    await persistApprovalReceipt(approvalEvents, approved, () => buildDispatchReceipt(approved, dispatch, evidence));
-    if (desktopApproved === approved) desktopApproved = undefined;
+    const writing = persistApprovalReceipt(approvalEvents, approved, () =>
+      buildDispatchReceipt(approved, dispatch, evidence),
+    ).then(() => {
+      if (desktopApproved === approved) desktopApproved = undefined;
+    });
+    await waitForReceipt(writing);
   };
 
   const isPending = async (approvalId: string): Promise<boolean> =>
