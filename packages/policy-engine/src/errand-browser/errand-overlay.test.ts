@@ -151,7 +151,10 @@ describe("errand overlay", () => {
       await expect(browser.overlay.snapshot()).resolves.toMatchObject({ mode: "hidden", displayed: false });
     } finally {
       clearTimeout(deadline);
+      controller.abort();
       release();
+      // The ready overlay bounds its CDP calls; let the released command settle before browser teardown.
+      await rendering.catch(() => undefined);
       stalled.mockRestore();
     }
   });
