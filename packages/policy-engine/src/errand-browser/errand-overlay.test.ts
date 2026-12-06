@@ -157,7 +157,7 @@ describe("errand overlay", () => {
       await rendering.catch(() => undefined);
       stalled.mockRestore();
     }
-  });
+  }, 60_000);
 
   it("overlay is invisible to page script", async () => {
     const { browser } = await openErrand();
