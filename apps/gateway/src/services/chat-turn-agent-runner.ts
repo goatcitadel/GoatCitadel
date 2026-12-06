@@ -191,6 +191,7 @@ import {
   hasResearchListIntent,
 } from "../orchestration/live-data-detect.js";
 import { extractExplicitWebUrl } from "../orchestration/web-url-detect.js";
+import { hasEmailDraftIntent } from "../orchestration/email-draft-detect.js";
 import type { McpBrowserFallbackTarget } from "./mcp-runtime.js";
 import {
   looksLikePromptLabPromptPackMarkdownImportPrompt,
@@ -7704,6 +7705,8 @@ export class ChatTurnAgentRunner {
     if (!quickWebProfile) essentialToolNames.push("capabilities.explain");
     if (reminderPreviewEligible && /\b(?:remind|reminder|timer)\b/iu.test(input.content))
       essentialToolNames.push("chat.reminder.preview");
+    // Only offered when policy already left the tool in this turn's catalog.
+    if (!quickWebProfile && hasEmailDraftIntent(input.content)) essentialToolNames.push("gmail.save_draft");
     if (boundedExposure) {
       essentialToolNames.push(...CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES);
       const essentials = new Set(essentialToolNames);

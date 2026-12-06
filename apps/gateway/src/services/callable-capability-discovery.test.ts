@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CapabilityCatalogEntry } from "@goatcitadel/contracts";
+import { NATIVE_GOOGLE_ACTIONS, type CapabilityCatalogEntry } from "@goatcitadel/contracts";
+import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
 import {
   CAPABILITY_DISCOVERY_LOAD_HINT,
   discoveredToolNamesFromResult,
@@ -151,5 +152,25 @@ describe("callable capability discovery", () => {
     );
     expect(ids(searchCallableCapabilities({ queries: ["calendar"], callableCatalog }))).toHaveLength(8);
     expect(ids(searchCallableCapabilities({ queries: ["calendar"], limit: 20, callableCatalog }))).toHaveLength(20);
+  });
+
+  it("finds the calendar listing tool when the model searches to move an appointment", () => {
+    const builtins = createDefaultToolRegistry()
+      .list()
+      .map((tool) => ({ name: tool.name, description: tool.description }));
+    const callableCatalog = [...builtins, ...NATIVE_GOOGLE_ACTIONS]
+      // Both sources define some Calendar tools; the live catalog lists each once.
+      .filter(
+        (tool, index, all) =>
+          tool.name.startsWith("calendar.") && all.findIndex((other) => other.name === tool.name) === index,
+      )
+      .map((tool) => entry(tool.name, { summary: tool.description }));
+    // The queries Claude Sonnet 5.5 sent for "Move my dentist appointment to next Tuesday at 10am."
+    const result = searchCallableCapabilities({
+      queries: ["reschedule calendar appointment", "calendar event update"],
+      limit: 5,
+      callableCatalog,
+    });
+    expect(ids(result)).toContain("calendar.list");
   });
 });

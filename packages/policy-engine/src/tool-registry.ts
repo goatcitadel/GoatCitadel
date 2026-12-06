@@ -2730,7 +2730,8 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "comms",
     riskLevel: "safe",
     requiresApproval: false,
-    description: "List Google Calendar events in a time window through the connection's Google sign-in.",
+    description:
+      "List Google Calendar events in a time window through the connection's Google sign-in. Use it to find an existing event, such as a meeting or appointment, and its ID before you move, reschedule, change or cancel it.",
     pack: "comms",
     readOnly: true,
     argSchema: {
