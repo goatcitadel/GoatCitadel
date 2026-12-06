@@ -278,6 +278,8 @@ On `474aaa371`, the open Standard queue had 71 Win32 calls, 41 unmanaged declara
 
 On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the Browser Errands overlay. The overlay displays the target and directs the operator to Chat. Its event parser deliberately accepts only Stop, Take over, and Hand back, and the overlay tests reject approval events. Browser page input must never resolve an operator approval.
 
+On `10b235971`, the AI queue flagged the overlay renderer's two-second automation flag expiry. The controller rejects all overlay events while a browser automation dispatch is active and briefly after it ends. The renderer expiry lets controls recover if a clear is lost. The headed overlay test sends Escape after the renderer expiry during an active dispatch and verifies that the controller drops it.
+
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a
 pre-built diff with an "Open pull request" button.
 

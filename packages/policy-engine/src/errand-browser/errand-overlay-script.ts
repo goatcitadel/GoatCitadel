@@ -36,7 +36,7 @@ const ERRAND_OVERLAY_CONSTANTS = {
   zIndex: 2147483647,
   /** Input this soon after GoatCitadel's own automation input ends is still treated as automation's. */
   automationGraceMs: 150,
-  /** The automation flag clears itself this long after it was last set, so a lost clear cannot leave controls dead. */
+  /** The renderer flag recovers from a lost clear. The controller filters all events until its active dispatch ends. */
   automationExpiryMs: 2_000,
   /** Re-attaching the host is limited so a hostile page cannot ping-pong it forever; then it backs off. */
   reattach: { budget: 20, windowMs: 1_000, backoffMinMs: 250, backoffMaxMs: 2_000 },

@@ -234,8 +234,16 @@ describe("errand overlay", () => {
     await sleep(600);
     const forPeople = await browser.captureForPeople();
     const forModel = await browser.captureForModel();
-    expect(await differingRatio(reference, forPeople), "the overlay should be drawn for people").toBeGreaterThan(0.002);
-    expect(await differingRatio(reference, forModel)).toBeLessThanOrEqual(0.005);
+    const [peopleDifference, modelDifference, captureDifference] = await Promise.all([
+      differingRatio(reference, forPeople),
+      differingRatio(reference, forModel),
+      differingRatio(forPeople, forModel),
+    ]);
+    expect(peopleDifference, "the overlay should be drawn for people").toBeGreaterThan(0.002);
+    expect(captureDifference, "the two captures should show different content").toBeGreaterThan(peopleDifference / 2);
+    expect(modelDifference, "the model capture should match the overlay-free reference").toBeLessThan(
+      Math.min(0.005, peopleDifference / 4),
+    );
     expect((await browser.overlay.snapshot()).displayed, "the overlay is restored after the capture").toBe(true);
   }, 60_000);
 
@@ -269,11 +277,16 @@ describe("errand overlay", () => {
     );
     expect(events).toEqual([{ type: "stop" }]);
   }, 60_000);
-  it("automation input cannot stop; the operator's Esc still stops", async () => {
+  it("automation input cannot stop even after the renderer flag expires", async () => {
     const { browser, events } = await openErrand();
     await browser.overlay.render(approvalState("r3"));
     await browser.overlay.withAutomationInput(async () => {
       await browser.page().keyboard.press("Escape");
+      // The renderer recovers from a lost clear after 2 seconds. The controller still holds the dispatch.
+      await sleep(2_200);
+      await browser.page().keyboard.press("Escape");
+      await sleep(100);
+      expect(events).toEqual([]);
     });
     await sleep(300);
     expect(events).toEqual([]);
