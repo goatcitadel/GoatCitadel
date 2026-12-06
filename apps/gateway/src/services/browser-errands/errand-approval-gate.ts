@@ -523,21 +523,23 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.
     const targets: Array<ErrandTargetInfo | null> = [];
+    let unchanged = true;
     // Each read temporarily hides the same overlay; finish restoring it before hiding it for the next target.
     for (const [index, expected] of expectedTargets.entries()) {
+      const wantsFocus = index === 0 && asked.input.targetsFocus === true;
       const target = await (
-        index === 0 && asked.input.targetsFocus
+        wantsFocus
           ? requireBrowser().describeFocusedBeneathOverlay()
           : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
       ).catch(() => undefined);
       if (!remainsOnApprovedPage(asked)) return pageChange(asked);
+      // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
       if (target === undefined) return undefined;
       targets.push(target);
+      unchanged = unchanged && sameTarget(expected, target, wantsFocus);
     }
     return {
-      unchanged: expectedTargets.every((expected, index) =>
-        sameTarget(expected, targets[index] ?? null, index === 0 && asked.input.targetsFocus === true),
-      ),
+      unchanged,
       originChanged: false,
       target: targets[0] ?? null,
       ...(asked.input.dragSource ? { dragSource: targets[1] ?? null } : {}),

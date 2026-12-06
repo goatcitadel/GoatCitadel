@@ -158,7 +158,9 @@ describe("errand browser launcher", () => {
 
   it("blocks a private LAN address", async () => {
     const browser = await launch(makeProfileDir());
-    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow();
+    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow(
+      /net::ERR_BLOCKED_BY_CLIENT/u,
+    );
   }, 60_000);
 
   it("blocks private addresses by policy even with a wildcard allowlist", async () => {
@@ -415,6 +417,22 @@ describe("errand browser launcher", () => {
           signal: controller.signal,
         }),
       ).rejects.toMatchObject({ code: "launch_failed", message: "The errand browser launch was aborted." });
+    } finally {
+      loading.mockRestore();
+    }
+  });
+
+  it("classifies a failed Playwright import as a browser launch error", async () => {
+    const loaderFailure = new Error("Playwright fixture failed");
+    const loading = vi.spyOn(playwrightRuntime, "loadPlaywright").mockRejectedValueOnce(loaderFailure);
+    try {
+      await expect(
+        launchErrandBrowser({
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1"],
+        }),
+      ).rejects.toMatchObject({ name: "ErrandBrowserLaunchError", code: "launch_failed", cause: loaderFailure });
     } finally {
       loading.mockRestore();
     }

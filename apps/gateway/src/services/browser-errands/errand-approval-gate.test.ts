@@ -779,7 +779,7 @@ describe("errand approval gate", () => {
     await resolveApproval(host, second.approvalId, { decision: "reject", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("denied");
   });
-  it("treats the same origin as enough for a target it could not read", async () => {
+  it("accepts a successfully inspected empty point for an approved unreadable pointer target", async () => {
     const { host, fake, gate, waitForPending } = setup();
     const unknown = target({ role: "", text: "", tagName: "", rect: { x: 0, y: 0, width: 0, height: 0 } });
     const answer = gate.request(approvalInput({ target: unknown }));

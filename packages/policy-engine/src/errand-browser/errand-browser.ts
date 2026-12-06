@@ -85,11 +85,6 @@ export function hasGatewayErrandEgress(browser: ErrandBrowserSession): boolean {
 }
 
 export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): Promise<ErrandBrowser> {
-  if (options.signal?.aborted) {
-    throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
-  }
-  const playwright = await loadPlaywright<typeof import("playwright")>();
-
   // The proxy lives as long as the browser, which outlives the errand that launched it (the next errand reuses the
   // window). The launch signal only aborts a launch still in progress; once launched, close() ends the proxy.
   const proxyLifetime = new AbortController();
@@ -100,9 +95,9 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
   let egress: BrowserEgressProxy | undefined;
   let context: BrowserContext | undefined;
   try {
-    if (proxyLifetime.signal.aborted) {
-      throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
-    }
+    proxyLifetime.signal.throwIfAborted();
+    const playwright = await loadPlaywright<typeof import("playwright")>();
+    proxyLifetime.signal.throwIfAborted();
     releaseLock = acquireProfileLock(options.profileDir);
     egress = await startBrowserEgressProxy({
       allowlist: options.networkAllowlist,
@@ -121,9 +116,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
     await installBrowserRequestGuards(context, [options.networkAllowlist]);
     const firstPage = context.pages().find(isFollowableErrandPage) ?? (await context.newPage());
     const browser = await createErrandBrowser(context, firstPage, egress, releaseLock);
-    if (proxyLifetime.signal.aborted) {
-      throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
-    }
+    proxyLifetime.signal.throwIfAborted();
     if (!egress.isListening()) {
       throw new ErrandBrowserLaunchError("launch_failed", "The Browser Errands network proxy is unavailable.");
     }
@@ -133,6 +126,9 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
     await context?.close().catch(() => undefined);
     await egress?.close().catch(() => undefined);
     releaseLock?.();
+    if (proxyLifetime.signal.aborted) {
+      throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.", { cause: error });
+    }
     throw classifyLaunchError(error, options.channel);
   } finally {
     options.signal?.removeEventListener("abort", abortLaunch);
