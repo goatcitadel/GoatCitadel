@@ -9,7 +9,11 @@ import {
   summarizeVirtualizedToolResult,
   type PersistedToolArtifactSummary,
 } from "./chat-agent-tool-result-compaction.js";
-import { discoveredToolNamesFromResult } from "./callable-capability-discovery.js";
+import {
+  CAPABILITY_DISCOVERY_LOAD_HINT,
+  discoveredToolNamesFromResult,
+  projectCapabilityDiscoveryResult,
+} from "./callable-capability-discovery.js";
 
 describe("chat-agent-tool-result-compaction", () => {
   it("keeps a large describe result's nominations through structured compaction", () => {
@@ -44,6 +48,34 @@ describe("chat-agent-tool-result-compaction", () => {
     expect(discoveredToolNamesFromResult(compacted)).toEqual(["presentations.create"]);
     expect(compacted.capabilities).toEqual([{ kind: "tool", toolName: "presentations.create" }]);
     expect(JSON.stringify(compacted)).not.toContain("x".repeat(100));
+  });
+
+  it("keeps loaded markers and the load hint through structured compaction", () => {
+    const entries = Array.from({ length: 7 }, (_, index) => ({
+      kind: "tool" as const,
+      capabilityId: `tool:fixture.tool_${index}`,
+      title: `Fixture ${index}`,
+      summary: "s".repeat(500),
+      toolName: `fixture.tool_${index}`,
+    }));
+    const search = projectCapabilityDiscoveryResult(entries as never);
+    expect(search.loadHint).toBe(CAPABILITY_DISCOVERY_LOAD_HINT);
+    const compacted = compactToolResultForTurn(search, {
+      artifactId: "artifact-search",
+      storageRelPath: "tool-artifacts/artifact-search.json",
+      byteLength: JSON.stringify(search).length,
+      compactMode: "structured",
+      snippet: "preview",
+      summary: "Search result",
+      virtualized: true,
+    } as PersistedToolArtifactSummary);
+    expect(compacted.loadHint).toBe(CAPABILITY_DISCOVERY_LOAD_HINT);
+    const loaded = (compacted.capabilities as Array<{ toolName: string; loaded?: boolean }>).map((entry) => [
+      entry.toolName,
+      entry.loaded,
+    ]);
+    expect(loaded).toEqual(entries.map((entry, index) => [entry.toolName, index < 5]));
+    expect(discoveredToolNamesFromResult(compacted)).toEqual(entries.slice(0, 5).map((entry) => entry.toolName));
   });
 
   it("keeps small textual results inline", () => {

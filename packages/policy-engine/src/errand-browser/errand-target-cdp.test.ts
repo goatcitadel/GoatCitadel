@@ -62,7 +62,7 @@ describe("errand target inspection across frames", () => {
   };
 
   it("reads a same-origin frame listed after a cross-origin sibling", async () => {
-    expect(await pointIn("cart")).toMatchObject({ tagName: "div", isOpaque: false });
+    expect(await pointIn("cart")).toMatchObject({ tagName: "div", isOpaque: false, backendNodeId: 3 });
   });
 
   it("still treats a frame inside a cross-origin branch as opaque", async () => {
@@ -84,6 +84,33 @@ describe("errand target inspection fault handling", () => {
     const { context, page } = fakeContext(["Page.getFrameTree"], COMMON);
     expect(await describePointOverCdp(context, page, 5, 5)).toBeNull();
     expect(await describeFocusedOverCdp(context, page)).toBeNull();
+  });
+
+  it("distinguishes a failed approval inspection from a successful empty one", async () => {
+    const options = { rejectOnFailure: true };
+    const unavailable = fakeContext(["Page.getFrameTree"], COMMON);
+    await expect(describePointOverCdp(unavailable.context, unavailable.page, 5, 5, options)).rejects.toThrow(
+      "Page.getFrameTree failed",
+    );
+    await expect(describeFocusedOverCdp(unavailable.context, unavailable.page, options)).rejects.toThrow(
+      "Page.getFrameTree failed",
+    );
+    const empty = fakeContext(["DOM.getNodeForLocation"], {
+      ...COMMON,
+      "Runtime.evaluate": { result: { type: "object", subtype: "null", value: null } },
+    });
+    await expect(describePointOverCdp(empty.context, empty.page, 5, 5, options)).resolves.toBeNull();
+    await expect(describeFocusedOverCdp(empty.context, empty.page, options)).resolves.toBeNull();
+    const invalid = fakeContext(["DOM.getNodeForLocation"], {
+      ...COMMON,
+      "Runtime.evaluate": { result: { type: "undefined" }, exceptionDetails: {} },
+    });
+    await expect(describePointOverCdp(invalid.context, invalid.page, 5, 5, options)).rejects.toThrow(
+      "could not be inspected",
+    );
+    await expect(describeFocusedOverCdp(invalid.context, invalid.page, options)).rejects.toThrow(
+      "could not be inspected",
+    );
   });
 
   it("flags a focused host as opaque when its shadow content cannot be read", async () => {

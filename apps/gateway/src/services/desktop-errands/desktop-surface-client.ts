@@ -1,3 +1,4 @@
+import type { DesktopEvidenceCapture } from "../browser-errands/errand-desktop-action.js";
 import { createConnection, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +17,7 @@ export interface DesktopNativeReply {
   width?: number;
   height?: number;
   dpi?: number;
+  leaseEpoch?: number;
   png?: Buffer;
   inspectionId?: string;
   binding?: string;
@@ -156,7 +158,15 @@ function openDesktopPipe(pipe: Socket, session: string, stopping: AbortSignal): 
   };
 }
 
-type Frame = { id: string; monitorId: string; width: number; height: number; dpi: number; png: Buffer };
+type Frame = {
+  id: string;
+  monitorId: string;
+  width: number;
+  height: number;
+  dpi: number;
+  leaseEpoch: number;
+  png: Buffer;
+};
 
 function requiresHandBack(status: string): boolean {
   return status === "protected_surface" || status === "human_has_control";
@@ -185,6 +195,7 @@ async function captureModelFrame(port: DesktopNativePort, signal: AbortSignal, r
         reply.width !== retained.width ||
         reply.height !== retained.height ||
         reply.dpi !== retained.dpi ||
+        reply.leaseEpoch !== retained.leaseEpoch ||
         reply.png !== undefined
       )
         throw new Error("The native desktop returned an invalid retained frame.");
@@ -201,7 +212,7 @@ async function captureModelFrame(port: DesktopNativePort, signal: AbortSignal, r
 }
 
 function parseFrame(reply: DesktopNativeReply): Frame {
-  const { frameId, monitorId, width, height, dpi, png } = reply;
+  const { frameId, monitorId, width, height, dpi, leaseEpoch, png } = reply;
   if (
     reply.status !== "captured" ||
     typeof frameId !== "string" ||
@@ -220,6 +231,9 @@ function parseFrame(reply: DesktopNativeReply): Frame {
     !Number.isInteger(dpi) ||
     dpi < 1 ||
     dpi > 1000 ||
+    typeof leaseEpoch !== "number" ||
+    !Number.isSafeInteger(leaseEpoch) ||
+    leaseEpoch < 0 ||
     !Buffer.isBuffer(png) ||
     png.length < 33 ||
     png.length > MAX_PNG_BYTES ||
@@ -228,7 +242,7 @@ function parseFrame(reply: DesktopNativeReply): Frame {
     png.readUInt32BE(20) !== height
   )
     throw new Error("The desktop host did not provide a valid frame.");
-  return { id: frameId, monitorId, width, height, dpi, png };
+  return { id: frameId, monitorId, width, height, dpi, leaseEpoch, png };
 }
 
 function encodeAction(action: ComputerAction): Record<string, unknown> {
@@ -296,7 +310,12 @@ export class DesktopSurfaceClient {
 
   async captureForPeople(): Promise<Buffer> {
     // A before screenshot is evidence of the inspected frame. Taking another invalidates inspection in Windows.
-    return (this.frame ?? (await this.capture())).png;
+    return (await this.captureEvidence()).png;
+  }
+
+  async captureEvidence(): Promise<DesktopEvidenceCapture> {
+    const { id: frameId, monitorId, leaseEpoch, dpi, png } = this.frame ?? (await this.capture());
+    return { frame: { frameId, monitorId, leaseEpoch, dpi }, png };
   }
 
   async inspect(action: ComputerAction, frameId: string): Promise<DesktopNativeReply> {
@@ -344,7 +363,7 @@ export class DesktopSurfaceClient {
         inspectionId: inspected.id,
         action: encodeAction(action),
       });
-      if (result.status === "sent") return { ran: 1, halted: false };
+      if (result.status === "sent") return { ran: 1, halted: false, dispatch: "sent" as const };
       if (requiresHandBack(result.status))
         return {
           ran: 0,
@@ -357,7 +376,12 @@ export class DesktopSurfaceClient {
       // Fall through to the terminal result because a disconnect after the write is ambiguous.
     }
     this.close();
-    return { ran: 0, halted: true, error: "The desktop input outcome is unknown. It was not retried." };
+    return {
+      ran: 0,
+      halted: true,
+      dispatch: "unknown" as const,
+      error: "The desktop input outcome is unknown. It was not retried.",
+    };
   }
 
   async waitForHandBack(signal: AbortSignal): Promise<"resumed" | "stopped"> {

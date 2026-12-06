@@ -203,6 +203,7 @@ describe("Chat read-only capability discovery owner", () => {
           title: "calendar.write",
           summary: "Create calendar events",
           toolName: "calendar.write",
+          loaded: true,
         },
       ],
     });

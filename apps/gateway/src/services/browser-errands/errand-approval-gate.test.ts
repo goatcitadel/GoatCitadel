@@ -22,6 +22,8 @@ import {
   createErrandApprovalGate,
   errandLoopApprovalHooks,
   ERRAND_APPROVAL_IN_FLIGHT_MESSAGE,
+  ERRAND_APPROVAL_POLL_MS,
+  ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS,
   ERRAND_MAX_PAGE_CHANGED_REASKS,
   ERRAND_PAGE_CHANGED_TITLE,
   ERRAND_PAGE_KEPT_CHANGING_REASON,
@@ -154,12 +156,18 @@ function createHost(db: Storage) {
 }
 
 function createFakeBrowser(url = "https://shop.example/checkout") {
-  const state = { url, target: target() as ErrandTargetInfo | null, focused: null as ErrandTargetInfo | null };
+  const state = {
+    url,
+    revision: 0,
+    target: target() as ErrandTargetInfo | null,
+    focused: null as ErrandTargetInfo | null,
+  };
   const browser = {
     currentUrl: vi.fn(() => state.url),
+    navigationRevision: () => state.revision,
     describeTargetBeneathOverlay: vi.fn(async (_x: number, _y: number) => state.target),
     describeFocusedBeneathOverlay: vi.fn(async () => state.focused),
-    captureForPeople: vi.fn(async () => BEFORE_PNG),
+    captureForModel: vi.fn(async () => AFTER_PNG),
     overlay: {
       render: vi.fn(async () => undefined),
       snapshot: vi.fn(async () => ({
@@ -178,7 +186,16 @@ function createFakeBrowser(url = "https://shop.example/checkout") {
   return { browser, state };
 }
 
-function setup(options: { now?: () => number; failSupersededAppend?: boolean } = {}) {
+function setup(
+  options: {
+    now?: () => number;
+    failSupersededAppend?: boolean;
+    failDecisionRead?: () => boolean;
+    beforeDecisionRead?: () => Promise<void>;
+    beforeReceiptAppend?: () => void | Promise<void>;
+    afterReceiptAppend?: () => void;
+  } = {},
+) {
   const { db, SESSION_ID, TURN_ID } = openStorage();
   const host = createHost(db);
   const runtime = new ApprovalRuntimeService(host as never);
@@ -202,19 +219,35 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
     toolRunId: "tool-run-1",
     browser: fake.browser as unknown as ErrandApprovalGateDeps["browser"],
     approvals: runtime,
-    storage: options.failSupersededAppend
-      ? ({
-          approvals: host.storage.approvals,
-          chatInlineApprovals: host.storage.chatInlineApprovals,
-          approvalEvents: {
-            append: async (event: Parameters<typeof host.storage.approvalEvents.append>[0]) => {
-              if (event.eventType === "superseded") throw new Error("disk full");
-              return host.storage.approvalEvents.append(event);
+    storage:
+      options.failSupersededAppend ||
+      options.failDecisionRead ||
+      options.beforeDecisionRead ||
+      options.beforeReceiptAppend ||
+      options.afterReceiptAppend
+        ? ({
+            approvals: {
+              get: async (approvalId: string) => {
+                if (options.failDecisionRead?.()) throw new Error("decision read failed");
+                if (options.beforeDecisionRead) await options.beforeDecisionRead();
+                return host.storage.approvals.get(approvalId);
+              },
             },
-            listByApprovalId: (approvalId: string) => host.storage.approvalEvents.listByApprovalId(approvalId),
-          },
-        } as unknown as ErrandApprovalGateDeps["storage"])
-      : host.storage,
+            chatInlineApprovals: host.storage.chatInlineApprovals,
+            approvalEvents: {
+              append: async (event: Parameters<typeof host.storage.approvalEvents.append>[0]) => {
+                if (event.eventType === "superseded" && options.failSupersededAppend) throw new Error("disk full");
+                const receipt =
+                  event.eventType === "errand_desktop_dispatch" || event.eventType === "errand_after_screenshot";
+                if (receipt && options.beforeReceiptAppend) await options.beforeReceiptAppend();
+                const saved = await host.storage.approvalEvents.append(event);
+                if (receipt) options.afterReceiptAppend?.();
+                return saved;
+              },
+              listByApprovalId: (approvalId: string) => host.storage.approvalEvents.listByApprovalId(approvalId),
+            },
+          } as unknown as ErrandApprovalGateDeps["storage"])
+        : host.storage,
     attachments,
     realtime: {
       subscribeRealtime: (listener) => {
@@ -259,6 +292,91 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
 }
 
 describe("errand approval gate", () => {
+  it("stops while the approval evidence upload stalls without creating an approval", async () => {
+    const { attachments, controller, db, gate, SESSION_ID } = setup();
+    const started = Promise.withResolvers<void>();
+    attachments.upload.mockImplementationOnce(() => {
+      started.resolve();
+      return new Promise<never>(() => undefined);
+    });
+    const answer = gate.request(approvalInput());
+    await started.promise;
+    controller.abort();
+    await expect(answer).resolves.toBe("stopped");
+    expect(db.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
+  });
+
+  it("withdraws a committed approval while its creation response is still in flight", async () => {
+    const { controller, db, deps, gate, waitForPending } = setup();
+    const release = Promise.withResolvers<void>();
+    const create = deps.approvals.createApproval.bind(deps.approvals);
+    vi.spyOn(deps.approvals, "createApproval").mockImplementationOnce(async (input, onCreated) => {
+      const approval = await create(input, onCreated);
+      await release.promise;
+      return approval;
+    });
+    try {
+      const answer = gate.request(approvalInput());
+      const id = await waitForPending();
+      controller.abort();
+      await expect(answer).resolves.toBe("stopped");
+      expect(db.approvals.get(id).status).toBe("rejected");
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it.each(["browser", "desktop"] as const)(
+    "retains a committed %s approval when its decision read and withdrawal fail",
+    async (surface) => {
+      let failRead = false;
+      const { deps, db, gate, waitForPending } = setup({ failDecisionRead: () => failRead });
+      const desktop = surface === "desktop" ? createDesktopErrandApprovalGate(deps) : undefined;
+      const answer = desktop
+        ? desktop.request({
+            category: "delete",
+            title: "Discard draft",
+            reason: "Close without saving",
+            binding: "native-binding",
+            app: "notepad",
+            peopleScreenshotPng: BEFORE_PNG,
+            frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+            action: { type: "click", x: 5, y: 5, button: "left" },
+          })
+        : gate.request(approvalInput());
+      const id = await waitForPending();
+      const withdraw = vi.spyOn(deps.approvals, "withdrawApproval");
+      const failure = expect(answer).rejects.toThrow("decision read failed");
+      if (desktop) {
+        const started = new Promise<void>((resolve) => {
+          withdraw.mockImplementationOnce(() => {
+            resolve();
+            return new Promise<void>(() => undefined);
+          });
+        });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          failRead = true;
+          await vi.advanceTimersByTimeAsync(ERRAND_APPROVAL_POLL_MS);
+          await started;
+          await vi.advanceTimersByTimeAsync(ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS);
+          await failure;
+        } finally {
+          vi.useRealTimers();
+        }
+      } else {
+        withdraw.mockRejectedValueOnce(new Error("storage offline"));
+        failRead = true;
+        await failure;
+      }
+      expect(db.approvals.get(id).status).toBe("pending");
+      expect(gate.pendingApprovalId()).toBeUndefined();
+      await (desktop ?? gate).withdrawPending("operator:retry");
+      expect(withdraw).toHaveBeenNthCalledWith(2, id, "operator:retry");
+      expect(db.approvals.get(id).status).toBe("rejected");
+    },
+  );
+
   it("withdraws a desktop approval when its native frame becomes stale", async () => {
     const { deps, db, waitForPending, host } = setup();
     const gate = createDesktopErrandApprovalGate(deps);
@@ -269,6 +387,8 @@ describe("errand approval gate", () => {
       reason: "Close without saving",
       binding: "native-binding",
       peopleScreenshotPng: BEFORE_PNG,
+      app: "notepad",
+      frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
       isCurrent,
       action: { type: "click", x: 5, y: 5, button: "left" },
     });
@@ -281,22 +401,188 @@ describe("errand approval gate", () => {
     expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
   }, 20_000);
 
+  it.each(["cancellation", "stale frame"])(
+    "records withheld desktop input when approval wins the %s race",
+    async (reason) => {
+      const { deps, host, controller, waitForPending } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const withdraw = deps.approvals.withdrawApproval.bind(deps.approvals);
+      let currentFrame = true;
+      vi.spyOn(deps.approvals, "withdrawApproval").mockImplementationOnce(async (id, actor) => {
+        await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+        await withdraw(id, actor);
+      });
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        isCurrent: async () => currentFrame,
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      if (reason === "cancellation") controller.abort();
+      else currentFrame = false;
+      await expect(answer).resolves.toBe("stopped");
+      await gate.recordDispatch("refused");
+      const events = await host.storage.approvalEvents.listByApprovalId(id);
+      expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
+        expect.objectContaining({ payload: { dispatch: "refused", afterImage: "not_applicable" } }),
+      ]);
+    },
+    20_000,
+  );
+
+  it.each(["stale frame", "cancelled"] as const)(
+    "withholds an already approved desktop action when %s",
+    async (reason) => {
+      const { deps, host, db, controller, waitForPending } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const requestState: { id?: string } = {};
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        isCurrent: async () => {
+          if (!requestState.id || db.approvals.get(requestState.id).status !== "approved") return true;
+          if (reason === "cancelled") controller.abort();
+          return reason === "cancelled";
+        },
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      requestState.id = id;
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("stopped");
+      expect(db.approvalEvents.listByApprovalId(id)).toContainEqual(
+        expect.objectContaining({
+          eventType: "errand_desktop_dispatch",
+          payload: { dispatch: "refused", afterImage: "not_applicable" },
+        }),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "retries a desktop receipt without duplicating evidence (first append committed: %s)",
+    async (committed) => {
+      let attempts = 0;
+      const { deps, host, db, attachments, waitForPending } = setup({
+        beforeReceiptAppend: () => {
+          attempts += 1;
+          if (!committed && attempts === 1) throw new Error("temporary append failure");
+        },
+        afterReceiptAppend: () => {
+          if (committed && attempts === 1) throw new Error("response lost after append");
+        },
+      });
+      const gate = createDesktopErrandApprovalGate(deps);
+      const frame = { frameId: "before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame,
+        app: "notepad",
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("approved");
+      const results = await Promise.allSettled([
+        gate.recordDispatch("sent", { frame: { ...frame, frameId: "after" }, png: AFTER_PNG }),
+        gate.recordDispatch("unknown"),
+      ]);
+      expect(results.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+      expect(attempts).toBe(1);
+      await gate.recordDispatch("unknown");
+      expect(attempts).toBe(committed ? 1 : 2);
+      expect(attachments.upload).toHaveBeenCalledTimes(2);
+      expect(
+        db.approvalEvents.listByApprovalId(id).filter(({ eventType }) => eventType === "errand_desktop_dispatch"),
+      ).toEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({ dispatch: "sent", screenshotAttachmentId: "attachment-2" }),
+        }),
+      ]);
+    },
+  );
+
+  it("stops while a withheld desktop receipt stalls and keeps the refused receipt for retry", async () => {
+    const firstAppend = Promise.withResolvers<void>();
+    let attempts = 0;
+    const { controller, db, deps, host, waitForPending } = setup({
+      beforeReceiptAppend: () => {
+        attempts += 1;
+        return attempts === 1 ? firstAppend.promise : undefined;
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const gate = createDesktopErrandApprovalGate(deps);
+      const requestState: { id?: string } = {};
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        action: { type: "click", x: 5, y: 5, button: "left" },
+        isCurrent: async () => {
+          if (requestState.id && db.approvals.get(requestState.id).status === "approved") controller.abort();
+          return true;
+        },
+      });
+      const approvedId = await waitForPending();
+      requestState.id = approvedId;
+      await resolveApproval(host, approvedId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("stopped");
+      expect(attempts).toBe(1);
+      const waiting = gate.recordDispatch("unknown");
+      firstAppend.reject(new Error("late storage failure"));
+      await expect(waiting).rejects.toThrow("late storage failure");
+      await gate.recordDispatch("unknown");
+      const receipts = db.approvalEvents
+        .listByApprovalId(approvedId)
+        .filter(({ eventType }) => eventType === "errand_desktop_dispatch");
+      expect(receipts.map(({ payload }) => payload)).toEqual([{ dispatch: "refused", afterImage: "not_applicable" }]);
+    } finally {
+      firstAppend.resolve();
+      warn.mockRestore();
+    }
+  }, 12_000);
+
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {
     const { deps, host, db, waitForPending, SESSION_ID, TURN_ID } = setup();
     const gate = createDesktopErrandApprovalGate(deps);
+    const before = { frameId: "frame-before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+    const after = { ...before, frameId: "frame-after" };
     const answer = gate.request({
       category: "delete",
       title: "Discard draft",
       reason: "Close without saving",
       binding: "native-binding",
       peopleScreenshotPng: BEFORE_PNG,
+      frame: before,
+      app: "notepad",
       action: { type: "click", x: 5, y: 5, button: "left" },
     });
     const approvalId = await waitForPending();
     const approval = db.approvals.get(approvalId);
     expect(approval).toMatchObject({
       kind: "desktop.errand.action",
-      payload: { category: "delete", binding: "native-binding" },
+      payload: { category: "delete", binding: "native-binding", frame: before, app: "notepad" },
       preview: { screenshotSha256: createHash("sha256").update(BEFORE_PNG).digest("hex") },
       linkage: { sessionId: SESSION_ID, turnId: TURN_ID, toolName: "desktop.errand" },
     });
@@ -305,17 +591,57 @@ describe("errand approval gate", () => {
     await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("approved");
     expect(host.policyEngine.executeApprovedAction).not.toHaveBeenCalled();
-    await gate.recordAfterScreenshot(AFTER_PNG);
+    await gate.recordDispatch("sent", { frame: after, png: AFTER_PNG });
     expect(await host.storage.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
       expect.objectContaining({
-        eventType: "errand_after_screenshot",
+        eventType: "errand_desktop_dispatch",
         payload: {
           screenshotAttachmentId: "attachment-2",
           screenshotSha256: createHash("sha256").update(AFTER_PNG).digest("hex"),
+          frame: after,
+          dispatch: "sent",
         },
       }),
     );
   }, 20_000);
+
+  it.each([
+    ["sent", "missing", "stale frame"],
+    ["unknown", "missing", "stale frame"],
+    ["refused", "not_applicable", "stale frame"],
+    ["sent", "missing", "stalled upload"],
+  ] as const)(
+    "records %s with after image %s when evidence has a %s",
+    async (dispatch, afterImage, failure) => {
+      const { deps, host, waitForPending, attachments } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const frame = { frameId: "original", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        app: "notepad",
+        frame,
+        peopleScreenshotPng: BEFORE_PNG,
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const approvalId = await waitForPending();
+      await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("approved");
+      const uploadStalls = failure === "stalled upload";
+      if (uploadStalls) attachments.upload.mockImplementationOnce(() => new Promise<never>(() => undefined));
+      const afterFrame = { ...frame, frameId: "new", leaseEpoch: uploadStalls ? frame.leaseEpoch : 8 };
+      await gate.recordDispatch(dispatch, { frame: afterFrame, png: AFTER_PNG });
+      await gate.recordDispatch("sent", { frame: { ...frame, frameId: "new" }, png: AFTER_PNG });
+      const events = await host.storage.approvalEvents.listByApprovalId(approvalId);
+      expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
+        expect.objectContaining({ payload: { dispatch, afterImage } }),
+      ]);
+      expect(attachments.upload).toHaveBeenCalledTimes(uploadStalls ? 2 : 1);
+    },
+    20_000,
+  );
 
   it("creates a caution approval with the screenshot attachment", async () => {
     const { db, gate, nowMs, waitForPending, attachments, controller, SESSION_ID, TURN_ID } = setup();
@@ -360,20 +686,29 @@ describe("errand approval gate", () => {
 
   it("wakes on the realtime hint before the poll", async () => {
     const { host, gate, waitForPending, realtimeListeners } = setup();
-    const answer = gate.request(approvalInput());
-    const approvalId = await waitForPending();
-    await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });
-    for (const listener of realtimeListeners) {
-      listener({
-        eventId: "event-1",
-        sequence: 1,
-        eventType: "approval_resolved",
-        source: "approvals",
-        timestamp: new Date().toISOString(),
-        payload: { approvalId },
-      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const answer = gate.request(approvalInput());
+      const approvalId = await waitForPending();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), ERRAND_APPROVAL_POLL_MS);
+      await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });
+      for (const listener of realtimeListeners) {
+        listener({
+          eventId: "event-1",
+          sequence: 1,
+          eventType: "approval_resolved",
+          source: "approvals",
+          timestamp: new Date().toISOString(),
+          payload: { approvalId },
+        });
+      }
+      await expect(answer).resolves.toBe("denied");
+    } finally {
+      timers.mockRestore();
+      vi.useRealTimers();
     }
-    await expect(answer).resolves.toBe("denied");
   });
 
   it("restores the driving banner after the Chat decision", async () => {
@@ -383,6 +718,7 @@ describe("errand approval gate", () => {
     await vi.waitFor(() =>
       expect(fake.browser.overlay.render).toHaveBeenCalledWith(
         expect.objectContaining({ mode: "approval", requestId: approvalId, title: 'Click "Place order"' }),
+        expect.any(AbortSignal),
       ),
     );
     expect(db.approvals.get(approvalId).status).toBe("pending");
@@ -394,6 +730,61 @@ describe("errand approval gate", () => {
       expect.objectContaining({ mode: "driving", bannerText: "GoatCitadel is working" }),
     );
   });
+
+  it("withholds input if the approved target identity changes while restoring the driving overlay", async () => {
+    const { db, host, fake, gate, waitForPending } = setup();
+    const approved = target({ backendNodeId: 41 });
+    fake.state.target = approved;
+    fake.browser.overlay.render.mockImplementation(async (...args: unknown[]) => {
+      const [state] = args as [{ mode?: string } | undefined];
+      if (state?.mode === "driving") fake.state.target = { ...approved, backendNodeId: 42 };
+      return undefined;
+    });
+    const answer = gate.request(approvalInput({ target: approved }));
+    const id = await waitForPending();
+    await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("denied");
+    expect(gate.approvedNavigationRevision()).toBeUndefined();
+    expect(db.approvalEvents.listByApprovalId(id)).toContainEqual(
+      expect.objectContaining({
+        eventType: "superseded",
+        payload: expect.objectContaining({ actedOn: false, reasked: false }),
+      }),
+    );
+  });
+
+  it.each(["inspection", "restoration", "replacement capture"] as const)(
+    "withholds an approved browser action cancelled during stalled %s",
+    async (stage) => {
+      const { controller, db, fake, gate, host, waitForPending } = setup();
+      const abortAndStall = () => {
+        controller.abort();
+        return new Promise<never>(() => undefined);
+      };
+      if (stage === "inspection") {
+        fake.browser.describeTargetBeneathOverlay.mockImplementationOnce(abortAndStall);
+      } else if (stage === "restoration") {
+        fake.browser.overlay.render.mockImplementation(async (...args: unknown[]) => {
+          const [state] = args as [{ mode?: string } | undefined];
+          return state?.mode === "driving" ? abortAndStall() : undefined;
+        });
+      } else {
+        fake.state.target = target({ text: "Review total" });
+        fake.browser.captureForModel.mockImplementationOnce(abortAndStall);
+      }
+      const answer = gate.request(approvalInput());
+      const id = await waitForPending();
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("stopped");
+      expect(gate.approvedNavigationRevision()).toBeUndefined();
+      expect(db.approvalEvents.listByApprovalId(id)).toContainEqual(
+        expect.objectContaining({
+          eventType: "superseded",
+          payload: expect.objectContaining({ reason: "cancelled", actedOn: false, reasked: false }),
+        }),
+      );
+    },
+  );
 
   it("still works in Chat when the window card cannot be drawn", async () => {
     const { host, fake, gate, waitForPending } = setup();
@@ -409,6 +800,8 @@ describe("errand approval gate", () => {
     const answer = gate.request(approvalInput());
     const first = await waitForPending();
     fake.state.url = "https://evil.example/checkout";
+    fake.state.revision += 1;
+    fake.state.target = target({ text: "Confirm order", backendNodeId: 41 });
     await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
     await vi.waitFor(
       async () => {
@@ -421,8 +814,11 @@ describe("errand approval gate", () => {
     const second = (await host.storage.approvals.listPendingBySession(SESSION_ID))[0]!;
     expect(second.preview.title).toBe(ERRAND_PAGE_CHANGED_TITLE);
     expect(second.payload.pageOrigin).toBe("https://evil.example");
+    expect(second.payload.targetText).toBe("Confirm order");
+    expect(second.preview.screenshotSha256).toBe(createHash("sha256").update(AFTER_PNG).digest("hex"));
     await resolveApproval(host, second.approvalId, { decision: "approve", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("approved");
+    expect(gate.approvedNavigationRevision()).toBe(fake.state.revision);
     expect(db.approvals.get(first).status).toBe("approved");
     const superseded = db.approvalEvents.listByApprovalId(first).filter((event) => event.eventType === "superseded");
     expect(superseded).toHaveLength(1);
@@ -438,6 +834,63 @@ describe("errand approval gate", () => {
     ).toBe(false);
     expect(gate.lastReason).toBeUndefined();
   });
+
+  it.each(["inspection_unavailable", "evidence_unavailable"] as const)(
+    "withholds the browser action when the approval cannot be reverified: %s",
+    async (reason) => {
+      const { db, host, fake, gate, waitForPending, SESSION_ID, attachments } = setup();
+      const answer = gate.request(
+        approvalInput({
+          target: target({ role: "", text: "", backendNodeId: undefined }),
+        }),
+      );
+      const approvalId = await waitForPending();
+      if (reason === "inspection_unavailable") {
+        fake.browser.describeTargetBeneathOverlay.mockRejectedValueOnce(new Error("inspection failed"));
+      } else {
+        fake.state.url = "https://other.example/checkout";
+        fake.browser.captureForModel.mockRejectedValueOnce(new Error("capture failed"));
+      }
+      await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("denied");
+      expect(await host.storage.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
+      expect(attachments.upload).toHaveBeenCalledTimes(1);
+      expect(db.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+        expect.objectContaining({
+          eventType: "superseded",
+          payload: expect.objectContaining({ reason, reasked: false, actedOn: false }),
+        }),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "requires fresh approval when the page navigates during inspection (cross-origin: %s)",
+    async (crossOrigin) => {
+      const { db, host, fake, gate, waitForPending, SESSION_ID } = setup();
+      const answer = gate.request(approvalInput());
+      const first = await waitForPending();
+      fake.browser.describeTargetBeneathOverlay.mockImplementationOnce(async () => {
+        if (crossOrigin) fake.state.url = "https://other.example/checkout";
+        fake.state.revision += 1;
+        return fake.state.target;
+      });
+      await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
+      await vi.waitFor(async () => {
+        expect(await host.storage.approvals.listPendingBySession(SESSION_ID)).toHaveLength(1);
+      });
+      const [second] = await host.storage.approvals.listPendingBySession(SESSION_ID);
+      expect(second?.approvalId).not.toBe(first);
+      expect(db.approvalEvents.listByApprovalId(first)).toContainEqual(
+        expect.objectContaining({
+          eventType: "superseded",
+          payload: expect.objectContaining({ originChanged: crossOrigin, reasked: true, actedOn: false }),
+        }),
+      );
+      await resolveApproval(host, second!.approvalId, { decision: "reject", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("denied");
+    },
+  );
 
   it("still re-asks when the superseded evidence cannot be recorded", async () => {
     const { db, host, fake, gate, waitForPending, SESSION_ID } = setup({ failSupersededAppend: true });
@@ -522,7 +975,10 @@ describe("errand approval gate", () => {
       const answer = gate.request(approvalInput());
       const approvalId = await waitForPending();
       await vi.waitFor(() =>
-        expect(fake.browser.overlay.render).toHaveBeenCalledWith(expect.objectContaining({ mode: "approval" })),
+        expect(fake.browser.overlay.render).toHaveBeenCalledWith(
+          expect.objectContaining({ mode: "approval" }),
+          expect.any(AbortSignal),
+        ),
       );
       if (ending === "denied") {
         await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });
@@ -639,7 +1095,7 @@ describe("errand approval gate", () => {
     await resolveApproval(host, second.approvalId, { decision: "reject", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("denied");
   });
-  it("treats the same origin as enough for a target it could not read", async () => {
+  it("accepts a successfully inspected empty point for an approved unreadable pointer target", async () => {
     const { host, fake, gate, waitForPending } = setup();
     const unknown = target({ role: "", text: "", tagName: "", rect: { x: 0, y: 0, width: 0, height: 0 } });
     const answer = gate.request(approvalInput({ target: unknown }));
@@ -691,6 +1147,13 @@ describe("errand approval gate", () => {
           state.focused = { ...field, backendNodeId: undefined };
         },
       },
+      ...[null, target({ role: "", text: "", backendNodeId: undefined })].map((focused) => ({
+        name: focused ? "the focused node remained unreadable without an identity" : "the unreadable focus was missing",
+        input: { target: target({ role: "", text: "", backendNodeId: undefined }), targetsFocus: true },
+        arrange: (state: { focused: ErrandTargetInfo | null }) => {
+          state.focused = focused;
+        },
+      })),
     ];
     for (const { name, input, arrange } of cases) {
       it(name, async () => {
@@ -748,6 +1211,56 @@ describe("errand approval gate", () => {
     controller.abort();
     await expect(gate.request(approvalInput())).resolves.toBe("stopped");
     expect(db.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
+  });
+
+  it.each(["cancelled", "timed out"] as const)(
+    "withdraws the pending approval when a stalled decision read is %s",
+    async (mode) => {
+      const started = Promise.withResolvers<void>();
+      const stalled = Promise.withResolvers<void>();
+      const { db, gate, controller, waitForPending } = setup({
+        beforeDecisionRead: () => {
+          started.resolve();
+          return stalled.promise;
+        },
+      });
+      try {
+        const answer = gate.request(approvalInput());
+        const result =
+          mode === "cancelled"
+            ? expect(answer).resolves.toBe("stopped")
+            : expect(answer).rejects.toThrow("Errand approval decision read timed out.");
+        const approvalId = await waitForPending();
+        await started.promise;
+        if (mode === "cancelled") controller.abort();
+        await result;
+        expect(db.approvals.get(approvalId).status).toBe("rejected");
+      } finally {
+        stalled.resolve();
+      }
+    },
+    12_000,
+  );
+
+  it("records a browser approval as withheld when it wins the cancellation withdrawal race", async () => {
+    const { db, deps, host, fake, gate, controller, waitForPending } = setup();
+    const answer = gate.request(approvalInput());
+    const approvalId = await waitForPending();
+    const withdraw = deps.approvals.withdrawApproval.bind(deps.approvals);
+    vi.spyOn(deps.approvals, "withdrawApproval").mockImplementationOnce(async (id, actor) => {
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await withdraw(id, actor);
+    });
+    controller.abort();
+    await expect(answer).resolves.toBe("stopped");
+    expect(db.approvals.get(approvalId).status).toBe("approved");
+    expect(fake.browser.describeTargetBeneathOverlay).not.toHaveBeenCalled();
+    expect(db.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+      expect.objectContaining({
+        eventType: "superseded",
+        payload: expect.objectContaining({ reason: "cancelled", actedOn: false, reasked: false }),
+      }),
+    );
   });
 
   it("withdrawPending withdraws the waiting approval", async () => {
@@ -819,28 +1332,42 @@ describe("errand approval gate", () => {
     expect(stored).not.toMatch(/secret|pw@/);
   });
 
-  it("records the after screenshot against the approved request", async () => {
-    const { db, host, gate, attachments, waitForPending } = setup();
-    const hooks = errandLoopApprovalHooks(gate);
-    const answer = hooks.requestApproval(approvalInput());
-    const approvalId = await waitForPending();
-    await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
-    await expect(answer).resolves.toBe("approved");
-    await hooks.afterApprovedAction(AFTER_PNG);
-    expect(attachments.upload).toHaveBeenLastCalledWith(
-      expect.objectContaining({ fileName: "errand-after.png", bytes: AFTER_PNG, mimeType: "image/png" }),
-    );
-    const after = db.approvalEvents
-      .listByApprovalId(approvalId)
-      .find((event) => event.eventType === "errand_after_screenshot");
-    expect(after?.payload).toMatchObject({
-      screenshotAttachmentId: "attachment-2",
-      screenshotSha256: createHash("sha256").update(AFTER_PNG).digest("hex"),
-    });
-    // Only once per approval.
-    await hooks.afterApprovedAction(AFTER_PNG);
-    expect(attachments.upload).toHaveBeenCalledTimes(2);
-  });
+  it.each([false, true])(
+    "records the after screenshot once after an append error (committed: %s)",
+    async (committed) => {
+      let attempts = 0;
+      const { db, host, gate, attachments, waitForPending } = setup({
+        beforeReceiptAppend: () => {
+          attempts += 1;
+          if (!committed && attempts === 1) throw new Error("temporary append failure");
+        },
+        afterReceiptAppend: () => {
+          if (committed && attempts === 1) throw new Error("response lost after append");
+        },
+      });
+      const hooks = errandLoopApprovalHooks(gate);
+      const answer = hooks.requestApproval(approvalInput());
+      const approvalId = await waitForPending();
+      await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("approved");
+      await Promise.all([hooks.afterApprovedAction(AFTER_PNG), hooks.afterApprovedAction(AFTER_PNG)]);
+      expect(attempts).toBe(committed ? 1 : 2);
+      expect(attachments.upload).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fileName: "errand-after.png", bytes: AFTER_PNG, mimeType: "image/png" }),
+      );
+      const after = db.approvalEvents
+        .listByApprovalId(approvalId)
+        .filter((event) => event.eventType === "errand_after_screenshot");
+      expect(after).toHaveLength(1);
+      expect(after[0]?.payload).toMatchObject({
+        screenshotAttachmentId: "attachment-2",
+        screenshotSha256: createHash("sha256").update(AFTER_PNG).digest("hex"),
+      });
+      // Only once per approval.
+      await hooks.afterApprovedAction(AFTER_PNG);
+      expect(attachments.upload).toHaveBeenCalledTimes(2);
+    },
+  );
 });
 
 describe("browser errand drag approval binding", () => {

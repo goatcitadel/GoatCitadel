@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NATIVE_GOOGLE_ACTION_NAMES } from "./google-workspace-action-names.js";
 import { NATIVE_GOOGLE_ACTIONS } from "./google-workspace-actions.js";
 import {
   ESSENTIAL_TOOL_GROUP_IDS,
@@ -103,5 +104,11 @@ describe("tool group change contract", () => {
     expect(isToolGroupChange(null)).toBe(false);
     expect(isToolGroupChange(["files", false])).toBe(false);
     expect(isToolGroupChange("files")).toBe(false);
+  });
+});
+
+describe("native Google action names", () => {
+  it("list every native Google action, in catalog order", () => {
+    expect([...NATIVE_GOOGLE_ACTION_NAMES]).toEqual(NATIVE_GOOGLE_ACTIONS.map((action) => action.name));
   });
 });

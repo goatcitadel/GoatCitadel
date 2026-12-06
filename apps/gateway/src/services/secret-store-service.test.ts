@@ -103,8 +103,8 @@ describe("SecretStoreService", () => {
       },
     });
     expect(JSON.stringify(options)).not.toContain("fixture-parent-secret");
-    (callback as NativeReadCallback)(null, Buffer.from("秘密 café"), Buffer.alloc(0));
-    await expect(pending).resolves.toBe("秘密 café");
+    (callback as NativeReadCallback)(null, Buffer.from(" 秘密 café \n"), Buffer.alloc(0));
+    await expect(pending).resolves.toBe(" 秘密 café \n");
     expect(spawnSyncMock).not.toHaveBeenCalled();
     expect(execFileMock).toHaveBeenCalledTimes(1);
   });
@@ -133,8 +133,8 @@ describe("SecretStoreService", () => {
         GOATCITADEL_SECRET_ACCOUNT: "test:malformed",
       },
     });
-    (callback as KeychainReadCallback)(null, "fallback fixture\r\n", "");
-    await expect(unavailable).resolves.toBe("fallback fixture");
+    (callback as KeychainReadCallback)(null, " fallback fixture \n\r\n", "");
+    await expect(unavailable).resolves.toBe(" fallback fixture \n");
   });
 
   it("respects explicit keychain disablement even when the packaged pilot is enabled", async () => {
@@ -349,12 +349,20 @@ describe("SecretStoreService", () => {
       .mockReturnValueOnce({ status: 0 } as never)
       .mockReturnValueOnce({ status: 0, stdout: "not-a-custodian", stderr: "" } as never);
     expect(() => service.getCredentialCustodyId()).toThrow("not acknowledged");
-    spawnSyncMock
-      .mockReturnValueOnce({ status: 0 } as never)
-      .mockReturnValueOnce({ status: 4, stdout: "custody_mismatch", stderr: "" } as never);
+    const mismatch = { status: 4, stdout: "custody_mismatch", stderr: "" } as never;
+    spawnSyncMock.mockReturnValueOnce(mismatch);
     expect(() =>
       service.setSecretForCustody("mcp:fixture:environment:version", "private-value", "a".repeat(64)),
     ).toThrow("custody changed");
+    expect(spawnSyncMock).toHaveNthReturnedWith(3, mismatch);
+    expect(spawnSyncMock).toHaveBeenNthCalledWith(
+      3,
+      "powershell",
+      expect.any(Array),
+      expect.objectContaining({
+        env: expect.objectContaining({ GOATCITADEL_SECRET_CUSTODY: "a".repeat(64) }),
+      }),
+    );
   });
 
   it("validates provider/account inputs before calling the host keychain", () => {
@@ -383,11 +391,13 @@ describe("SecretStoreService", () => {
 
   it("stores, reads, and deletes Linux secrets through secret-tool", () => {
     setPlatform("linux");
+    vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+    vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/1000");
     const service = new SecretStoreService();
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
-      .mockReturnValueOnce({ status: 0, stdout: "sk-test\n", stderr: "" } as never)
+      .mockReturnValueOnce({ status: 0, stdout: "sk-test", stderr: "" } as never)
       .mockReturnValueOnce({ status: 1, stdout: "", stderr: "" } as never);
 
     service.setProviderApiKey(" OpenAI ", "sk-test");
@@ -412,6 +422,12 @@ describe("SecretStoreService", () => {
       ["clear", "service", "goatcitadel", "account", "provider:openai"],
       expect.any(Object),
     );
+    for (const [, , options] of spawnSyncMock.mock.calls.slice(1)) {
+      expect(options?.env).toMatchObject({
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+      });
+    }
   });
 
   it("returns empty status instead of leaking keychain backend failures", () => {
@@ -470,6 +486,66 @@ describe("SecretStoreService", () => {
       expect(call[2]).toEqual(expect.objectContaining({ windowsHide: true }));
     }
   });
+
+  it.each([
+    ["win32", "  fixture value \n", "\r\n"],
+    ["darwin", "  fixture value  ", "\n"],
+    ["linux", "  fixture value \n", ""],
+  ] as const)("preserves non-receipt credential whitespace on %s", (platform, secret, terminator) => {
+    setPlatform(platform);
+    const service = new SecretStoreService();
+    spawnSyncMock
+      .mockReturnValueOnce({ status: 0 } as never)
+      .mockReturnValueOnce({ status: 0, stdout: "ok\n" } as never)
+      .mockReturnValueOnce({ status: 0, stdout: secret + terminator } as never);
+    service.setSecret("provider:fixture", secret);
+    const [, args, options] = spawnSyncMock.mock.calls[1]!;
+    if (platform === "darwin") expect(args).toContain(secret);
+    else expect(options).toMatchObject({ input: secret });
+    expect(service.getSecret("provider:fixture")).toBe(secret);
+  });
+
+  it.each([
+    { status: 1, stdout: "", stderr: "Windows credential write failed." },
+    { status: 0, stdout: "", stderr: "" },
+  ])("rejects a failed or unacknowledged Windows write", (result) => {
+    setPlatform("win32");
+    spawnSyncMock.mockReturnValueOnce({ status: 0 } as never).mockReturnValueOnce(result as never);
+    expect(() => new SecretStoreService().setSecret("provider:fixture", "synthetic")).toThrow(
+      /write (failed|was not acknowledged)/u,
+    );
+    expect((spawnSyncMock.mock.calls[1]?.[1] as string[]).at(-1)).toContain("$ErrorActionPreference = 'Stop'");
+  });
+
+  it.runIf(originalPlatform?.value === "win32")(
+    "round-trips Unicode through the Windows write helper's stdin reader",
+    async () => {
+      spawnSyncMock
+        .mockReturnValueOnce({ status: 0 } as never)
+        .mockReturnValueOnce({ status: 0, stdout: "ok" } as never);
+      const fixture = "caf\u00e9-\u5bc6\u78bc-\ud83d\udd11";
+      new SecretStoreService().setSecret("provider:fixture", fixture);
+      const [, args, options] = spawnSyncMock.mock.calls[1]!;
+      const lines = (args as string[])
+        .at(-1)!
+        .split("\n")
+        .filter((line) => line.includes("$secretInput"));
+      expect(lines).toHaveLength(2);
+      const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+      const result = actual.spawnSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          [...lines, "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($secretValue))"].join("\n"),
+        ],
+        { ...options, encoding: "utf8" },
+      );
+      expect(result.status).toBe(0);
+      expect(Buffer.from(result.stdout.trim(), "base64").toString("utf8")).toBe(fixture);
+    },
+  );
 
   it.each(["absent", "ok"])("accepts only explicit Windows credential deletion receipts: %s", (receipt) => {
     setPlatform("win32");
@@ -530,10 +606,21 @@ describe("SecretStoreService", () => {
     expect(thrown).toBeDefined();
     expect(thrown?.message).not.toContain("sk-leak-me");
     expect(thrown?.message).toContain("[redacted]");
+    expect(thrown).not.toHaveProperty("cause");
   });
 });
 
 describe("runCommand env allowlist", () => {
+  it.each([
+    { status: null, error: new Error("helper command not found") },
+    { status: null, signal: "SIGTERM" },
+  ])("distinguishes helper execution failure from an allowed exit code", (result) => {
+    spawnSyncMock.mockReturnValueOnce(result as never);
+    expect(() => runCommand("secret-tool", [], undefined, { allowExitCodes: [1] })).toThrow(
+      "failed to run to completion",
+    );
+  });
+
   it("does not leak unrelated process.env secrets into keychain-helper subprocesses", () => {
     const hadPath = process.env.PATH !== undefined;
     process.env.UNRELATED_FAKE_SECRET = "sk-should-not-leak";

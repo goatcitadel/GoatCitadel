@@ -1,5 +1,6 @@
 import fp from "fastify-plugin";
 import path from "node:path";
+import { takeWindowsDesktopErrandHost } from "../services/desktop-errands/windows-desktop-consent.js";
 import { setBootCheckpoint } from "../boot-tracker.js";
 import { ensureBundledPostgresRuntime, startInstalledNativePostgresRecovery } from "../bundled-postgres-runtime.js";
 import { repoHasConfigMarker } from "../config-files.js";
@@ -34,6 +35,7 @@ declare module "fastify" {
 export type GatewayPluginOptions = Pick<GatewayRuntimeFactoryOptions, "mcpRequesterResolvers">;
 
 export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) => {
+  const desktopErrandHost = takeWindowsDesktopErrandHost();
   const startupPhases = getStartupPhaseRecorder();
   setBootCheckpoint("storage-plugin:detectRootDir");
   const rootDir = detectRootDir();
@@ -203,6 +205,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
   try {
     gateway = createGatewayRuntime(config, {
       sharedHostLifecycle: fastify.sharedHostLifecycle,
+      ...(desktopErrandHost ? { desktopErrandHost } : {}),
       ...(options.mcpRequesterResolvers ? { mcpRequesterResolvers: options.mcpRequesterResolvers } : {}),
     });
     createRuntimePhase.close();

@@ -105,7 +105,7 @@ export interface GatewayRuntimeFactoryOptions {
   sharedHostLifecycle?: SharedHostLifecycleAdmissionPort;
   /** Trusted composition input only; the stock application registers no resolvers. */
   mcpRequesterResolvers?: McpRequesterResolverRegistryInput;
-  /** Trusted local composition only. No native host is supplied by the stock Gateway. */
+  /** Local launcher composition only. Standalone gateways supply no Windows host. */
   desktopErrandHost?: DesktopErrandHostPort;
 }
 

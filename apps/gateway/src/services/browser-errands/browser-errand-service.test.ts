@@ -54,7 +54,7 @@ describe("BrowserErrandService", () => {
     expect(createGate).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();
     expect(actions).not.toHaveBeenCalled();
-    expect(browser.close).not.toHaveBeenCalled();
+    expect(browser.close).toHaveBeenCalledOnce();
   });
 
   it("refuses a reused browser after its network protection stops", async () => {
@@ -366,6 +366,29 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it.each(["stop", "take_over"] as const)("revokes input authority after the approval callback on %s", async (type) => {
+    const dispatch = vi.fn();
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        await deps.browser.runActions([{ type: "wait" }], async () => "proceed");
+        return outcome("done");
+      },
+    });
+    browser.runActions = async ([action], beforeAction) => {
+      const decision = await beforeAction(action!, 0);
+      expect(typeof decision).toBe("object");
+      if (typeof decision !== "object") return { ran: 0, halted: true };
+      expect(decision.canDispatch?.()).toBe(true);
+      browser.fireOverlay({ type });
+      if (type === "take_over") browser.fireOverlay({ type: "hand_back" });
+      if (decision.canDispatch?.()) dispatch();
+      return { ran: dispatch.mock.calls.length, halted: true };
+    };
+    await service.run(errandRequest());
+    expect(dispatch).not.toHaveBeenCalled();
+    await service.dispose();
+  });
+
   it("halts the rest of an action batch on Take over and waits for Hand back", async () => {
     const wait: ComputerAction = { type: "wait" };
     const asked: number[] = [];
@@ -398,6 +421,33 @@ describe("BrowserErrandService", () => {
     expect(settled).toBe(false);
     browser.fireOverlay({ type: "hand_back" });
     await expect(running).resolves.toMatchObject({ outcome: "done", summary: "ran 1" });
+    expect(asked).toEqual([0]);
+    await service.dispose();
+  });
+
+  it("invalidates the batch when Take over and Hand back both occur between actions", async () => {
+    const asked: number[] = [];
+    const wait: ComputerAction = { type: "wait" };
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        const result = await deps.browser.runActions([wait, wait], async (_action, index) => {
+          asked.push(index);
+          return "proceed";
+        });
+        return outcome("done", { summary: `ran ${result.ran}` });
+      },
+    });
+    browser.runActions = async (actions, beforeAction) => {
+      let ran = 0;
+      for (const [index, action] of actions.entries()) {
+        if ((await beforeAction(action, index)) === "halt") return { ran, halted: true };
+        ran += 1;
+        browser.fireOverlay({ type: "take_over" });
+        browser.fireOverlay({ type: "hand_back" });
+      }
+      return { ran, halted: false };
+    };
+    await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done", summary: "ran 1" });
     expect(asked).toEqual([0]);
     await service.dispose();
   });
@@ -472,6 +522,37 @@ describe("BrowserErrandService", () => {
       thumbnailAttachmentId: "att-3",
       finalAttachmentId: "att-4",
       stepCount: 7,
+    });
+    await service.dispose();
+  });
+
+  it("keeps the newest successfully uploaded thumbnail when an older upload finishes last", async () => {
+    let finishOldThumbnail!: () => void;
+    const oldThumbnail = new Promise<{ attachmentId: string; sha256: string }>((resolve) => {
+      finishOldThumbnail = () => resolve({ attachmentId: "old-thumbnail", sha256: "old" });
+    });
+    const { service } = buildService(vi.fn, {
+      gate: {
+        approvals: {} as never,
+        storage: {} as never,
+        realtime: { subscribeRealtime: () => () => undefined },
+        attachments: {
+          upload: async ({ bytes }) =>
+            bytes.toString() === "older" ? oldThumbnail : { attachmentId: "new-thumbnail", sha256: "new" },
+        },
+      },
+      runLoop: async (deps) => {
+        deps.onProgress({ step: 1, text: "first", modelScreenshotPng: Buffer.from("older") });
+        deps.onProgress({ step: 4, text: "latest", modelScreenshotPng: Buffer.from("newer") });
+        await vi.waitFor(() => expect(service.getStatus("tool-run-1")?.thumbnailAttachmentId).toBe("new-thumbnail"));
+        finishOldThumbnail();
+        return outcome("done", { steps: 4 });
+      },
+    });
+    await service.run(errandRequest());
+    expect(service.getStatus("tool-run-1")).toMatchObject({
+      state: "finished",
+      thumbnailAttachmentId: "new-thumbnail",
     });
     await service.dispose();
   });
@@ -600,6 +681,33 @@ describe("BrowserErrandService stop", () => {
 });
 
 describe("BrowserErrandService dispose", () => {
+  it.each(["stop", "dispose"] as const)("%s aborts the errand even when approval withdrawal stalls", async (mode) => {
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = fakeGate(vi.fn, { withdrawPending: vi.fn(() => new Promise<void>(() => undefined)) });
+    const { service, browser } = buildService(vi.fn, {
+      createGate: () => gate,
+      disposeSettleMs: 20,
+      runLoop: async (deps) => {
+        started();
+        return await untilAborted(deps);
+      },
+    });
+    const errand = service.run(errandRequest());
+    await running;
+    if (mode === "stop") {
+      const id = service.getStatus("tool-run-1")!.errandId;
+      await expect(service.stop(id, "operator")).resolves.toBe(true);
+      await expect(errand).resolves.toMatchObject({ outcome: "stopped" });
+    }
+    await service.dispose();
+    expect(gate.withdrawPending).toHaveBeenCalledOnce();
+    expect(browser.close).toHaveBeenCalledOnce();
+    await expect(errand).resolves.toMatchObject({ outcome: "stopped" });
+  });
+
   it("withdraws a pending approval before dispose resolves, then closes the window", async () => {
     const order: string[] = [];
     let asked!: () => void;
@@ -689,7 +797,7 @@ describe("BrowserErrandService channel deliveries", () => {
       await running;
       await built.service.dispose();
     };
-    return { service: built.service, errandId, finish };
+    return { service: built.service, gate, errandId, finish };
   }
 
   /** A delivery whose provider send completed at `at` (default: when it is recorded). */
@@ -741,6 +849,31 @@ describe("BrowserErrandService channel deliveries", () => {
     });
     await expect(service.pendingDeliveryFor("conn-1", "chat-1")).resolves.toBeUndefined();
     warn.mockRestore();
+    await finish();
+  });
+
+  it("refuses a reply if Stop starts while its pending approval read is in flight", async () => {
+    const state = { current: "approval-1" as string | undefined, pending: new Set(["approval-1"]) };
+    const { service, gate, errandId, finish } = await runningErrand(state);
+    service.recordDelivery(sent("approval-1", "conn-1", "chat-1"));
+    let started!: () => void;
+    let release!: (pending: boolean) => void;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    vi.spyOn(gate, "isPending").mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve;
+          started();
+        }),
+    );
+    const delivery = service.pendingDeliveryFor("conn-1", "chat-1");
+    await reading;
+    const stopping = service.stop(errandId, "operator");
+    release(true);
+    await expect(delivery).resolves.toBeUndefined();
+    await stopping;
     await finish();
   });
 

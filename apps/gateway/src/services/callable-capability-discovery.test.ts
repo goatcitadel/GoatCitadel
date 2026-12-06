@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { CapabilityCatalogEntry } from "@goatcitadel/contracts";
+import { NATIVE_GOOGLE_ACTIONS, type CapabilityCatalogEntry } from "@goatcitadel/contracts";
+import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
 import {
+  CAPABILITY_DISCOVERY_LOAD_HINT,
   discoveredToolNamesFromResult,
+  projectCapabilityDiscoveryResult,
   rankCallableCapabilities,
   searchCallableCapabilities,
 } from "./callable-capability-discovery.js";
@@ -80,6 +83,22 @@ describe("callable capability discovery", () => {
     ]);
   });
 
+  it("marks exactly the nominated tools as loaded and tells the model how to load the rest", () => {
+    const catalog = [
+      entry("skill.top", { kind: "skill", toolName: undefined, skillId: "skill.top" }),
+      ...Array.from({ length: 7 }, (_, index) => entry(`tool.${index}`)),
+    ];
+    const result = projectCapabilityDiscoveryResult(catalog);
+    const nominated = new Set(discoveredToolNamesFromResult(result));
+    const tools = (result.capabilities as Array<{ toolName?: string; loaded?: boolean }>).filter(
+      (item) => item.toolName,
+    );
+    expect(tools.map((item) => item.loaded)).toEqual(tools.map((item) => nominated.has(item.toolName!)));
+    expect(tools.filter((item) => item.loaded)).toHaveLength(5);
+    expect(result.loadHint).toBe(CAPABILITY_DISCOVERY_LOAD_HINT);
+    expect(projectCapabilityDiscoveryResult(catalog.slice(0, 4)).loadHint).toBeUndefined();
+  });
+
   it("bm25 ranks parameter-text matches", () => {
     const callableCatalog = [
       entry("time.now", { summary: "Read the current time" }),
@@ -133,5 +152,40 @@ describe("callable capability discovery", () => {
     );
     expect(ids(searchCallableCapabilities({ queries: ["calendar"], callableCatalog }))).toHaveLength(8);
     expect(ids(searchCallableCapabilities({ queries: ["calendar"], limit: 20, callableCatalog }))).toHaveLength(20);
+  });
+
+  it("finds the calendar listing tool when the model searches to move an appointment", () => {
+    const builtins = createDefaultToolRegistry()
+      .list()
+      .map((tool) => ({ name: tool.name, description: tool.description }));
+    const callableCatalog = [...builtins, ...NATIVE_GOOGLE_ACTIONS]
+      // Both sources define some Calendar tools; the live catalog lists each once.
+      .filter(
+        (tool, index, all) =>
+          tool.name.startsWith("calendar.") && all.findIndex((other) => other.name === tool.name) === index,
+      )
+      .map((tool) => entry(tool.name, { summary: tool.description }));
+    // The queries Claude Sonnet 5.5 sent for "Move my dentist appointment to next Tuesday at 10am."
+    const result = searchCallableCapabilities({
+      queries: ["reschedule calendar appointment", "calendar event update"],
+      limit: 5,
+      callableCatalog,
+    });
+    expect(ids(result)).toContain("calendar.list");
+  });
+});
+
+describe("projectCapabilityDiscoveryResult loaded markers", () => {
+  it("marks loaded with the same rule as discoveredToolNamesFromResult", () => {
+    const long = `fixture.${"x".repeat(300)}`;
+    const projected = projectCapabilityDiscoveryResult([
+      { kind: "tool", capabilityId: "tool:long", title: "Long", summary: "s", toolName: long },
+      { kind: "tool", capabilityId: "tool:short", title: "Short", summary: "s", toolName: "fixture.short" },
+    ] as never);
+    const marked = (projected.capabilities as Array<{ toolName: string; loaded: boolean }>)
+      .filter((entry) => entry.loaded)
+      .map((entry) => entry.toolName);
+    expect(marked).toEqual(discoveredToolNamesFromResult(projected));
+    expect(marked).toEqual(["fixture.short"]);
   });
 });

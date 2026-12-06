@@ -102,7 +102,10 @@ describe("anthropicProviderAdapter", () => {
         },
       ],
       tool_choice: { type: "function", function: { name: "lookup" } } as never,
-      response_format: { type: "json_object" },
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: "answer", strict: true, schema: { type: "object", additionalProperties: false } },
+      },
       metadata: { route: "anthropic-test" },
       top_p: 0.95,
       max_tokens: 9_000,
@@ -129,13 +132,13 @@ describe("anthropicProviderAdapter", () => {
       top_p: 0.95,
       stop_sequences: ["STOP"],
       metadata: { route: "anthropic-test" },
-      output_config: { format: { type: "json_object" } },
+      output_config: { format: { type: "json_schema", schema: { type: "object", additionalProperties: false } } },
       tool_choice: { type: "auto" },
       thinking: { type: "enabled", budget_tokens: 8192 },
     });
     expect(payload.system).toEqual([
-      { type: "text", text: "Use tools only when needed.", cache_control: { type: "ephemeral" } },
-      { type: "text", text: "Be exact." },
+      { type: "text", text: "Be exact.", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "Use tools only when needed." },
     ]);
     expect(payload.tools).toEqual([
       {
@@ -407,6 +410,96 @@ describe("anthropicProviderAdapter", () => {
     expect(chunks).toEqual([]);
   });
 
+  // Claude Sonnet 5.5 hides thinking by default and then sends thinking blocks with no `thinking` field at all,
+  // but rejects a replayed block without one ("thinking.thinking: Field required"), failing the next tool step.
+  describe("thinking blocks whose text the model hid", () => {
+    const hidden = { type: "thinking", signature: "sig-hidden" };
+
+    it("keeps an empty thinking text on a reply's hidden thinking block", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            id: "msg_h",
+            model: "claude-test",
+            stop_reason: "tool_use",
+            content: [hidden, { type: "tool_use", id: "tool_h", name: "lookup", input: {} }],
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      const response = await anthropicProviderAdapter.chatCompletions(
+        { messages: [{ role: "user", content: "go" }], max_tokens: 64 },
+        resolved,
+        "claude-test",
+        host,
+      );
+      expect(response.choices[0]?.message.provider_native_content).toEqual([
+        { type: "thinking", thinking: "", signature: "sig-hidden" },
+      ]);
+    });
+
+    it("keeps an empty thinking text on a streamed hidden thinking block", async () => {
+      const events = [
+        { type: "message_start", message: { id: "msg_hs", model: "claude-test", usage: { input_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+        { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig-hidden" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+        { type: "message_stop" },
+      ];
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          events
+            .map(
+              (event) => `data: ${JSON.stringify(event)}
+
+`,
+            )
+            .join(""),
+          {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          },
+        ),
+      );
+      const native: unknown[] = [];
+      for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+        { messages: [{ role: "user", content: "go" }], max_tokens: 64 },
+        resolved,
+        "claude-test",
+        host,
+      )) {
+        const delta = (chunk.choices as Array<{ delta?: Record<string, unknown> }> | undefined)?.[0]?.delta;
+        if (Array.isArray(delta?.provider_native_content)) native.push(...delta.provider_native_content);
+      }
+      expect(native).toEqual([{ type: "thinking", thinking: "", signature: "sig-hidden" }]);
+    });
+
+    it("replays a saved hidden thinking block with an empty thinking text", () => {
+      const payload = buildAnthropicMessagesPayload(
+        {
+          messages: [
+            { role: "user", content: "go" },
+            {
+              role: "assistant",
+              content: "",
+              provider_native_content: [hidden],
+              tool_calls: [{ id: "call_h", type: "function", function: { name: "lookup", arguments: "{}" } }],
+            } as never,
+            { role: "tool", tool_call_id: "call_h", content: "done" },
+          ],
+          max_tokens: 64,
+        },
+        "claude-test",
+      );
+      const assistant = (payload.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>).find(
+        (message) => message.role === "assistant",
+      );
+      expect(assistant?.content[0]).toEqual({ type: "thinking", thinking: "", signature: "sig-hidden" });
+    });
+  });
+
   it("streams partial thinking deltas before the block completes and never streams redacted thinking", async () => {
     const events = [
       { type: "message_start", message: { id: "msg_t", model: "claude-test", usage: { input_tokens: 3 } } },
@@ -449,6 +542,149 @@ describe("anthropicProviderAdapter", () => {
     expect(firstReasoningIndex).toBeLessThan(nativeIndex);
     expect(JSON.stringify(chunks)).toContain('"signature":"sig-t"');
     expect(chunks.some((chunk) => JSON.stringify(chunk).includes('"reasoning_content":"cipher"'))).toBe(false);
+  });
+
+  it("completes at message_stop even when the provider leaves the SSE connection open", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        const events = [
+          { type: "message_start", message: { id: "msg_terminal", model: "claude-test" } },
+          { type: "message_delta", delta: { stop_reason: "end_turn" } },
+          { type: "message_stop" },
+        ];
+        controller.enqueue(
+          new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+        );
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(body, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const chunks: Array<Record<string, unknown>> = [];
+    for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+      { messages: [{ role: "user", content: "hello" }] },
+      resolved,
+      "claude-test",
+      host,
+    )) {
+      chunks.push(chunk);
+    }
+    expect(chunks.at(-1)).toMatchObject({ choices: [{ finish_reason: "stop" }] });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("reports a truncated stream when EOF arrives before message_stop", async () => {
+    const start = JSON.stringify({ type: "message_start", message: { id: "msg_truncated", model: "claude-test" } });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(`data: ${start}\n\n`, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const stream = anthropicProviderAdapter.chatCompletionsStream(
+      { messages: [{ role: "user", content: "hello" }] },
+      resolved,
+      "claude-test",
+      host,
+    );
+    await expect(stream.next()).rejects.toThrow("Anthropic stream ended before message_stop");
+  });
+
+  it("does not retry an output cap error once a thinking delta has been emitted", async () => {
+    const events = [
+      { type: "message_start", message: { id: "msg_t", model: "claude-test" } },
+      { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Partial reasoning" } },
+      {
+        type: "error",
+        error: {
+          message:
+            "This model's maximum context length is 65536 tokens. However, you requested 65536 output tokens and your prompt contains 77409 characters.",
+        },
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+    const retryOutputCapFailure = vi.fn(async () => undefined);
+    const chunks: Array<Record<string, unknown>> = [];
+    await expect(
+      (async () => {
+        for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+          { messages: [{ role: "user", content: "think" }] },
+          resolved,
+          "claude-test",
+          { ...host, retryOutputCapFailure },
+        )) {
+          chunks.push(chunk);
+        }
+      })(),
+    ).rejects.toThrow();
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        choices: [{ index: 0, delta: { reasoning_content: "Partial reasoning" } }],
+      }),
+    );
+    expect(retryOutputCapFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not re-enable tools when parallel calls are disabled", () => {
+    const payload = buildAnthropicMessagesPayload(
+      {
+        messages: [{ role: "user", content: "hello" }],
+        tools: [{ type: "function", function: { name: "lookup" } }],
+        tool_choice: "none",
+        parallel_tool_calls: false,
+      },
+      "claude-test",
+    );
+    expect(payload.tools).toHaveLength(1);
+    expect(payload.tool_choice).toEqual({ type: "none" });
+  });
+
+  it("rejects an unsupported JSON object format before dispatch", () => {
+    expect(() =>
+      buildAnthropicMessagesPayload(
+        {
+          messages: [{ role: "user", content: "hello" }],
+          response_format: { type: "json_object" },
+        },
+        "claude-test",
+      ),
+    ).toThrow("requires a valid json_schema");
+  });
+
+  it("reserves breakpoint slots for caller-controlled blocks and tools", () => {
+    const cache_control = { type: "ephemeral", ttl: "1h" };
+    const cachedText = (text: string) => ({ type: "text", text, cache_control });
+    const request: ChatCompletionRequest = {
+      tools: [{ name: "lookup", input_schema: { type: "object" }, cache_control }],
+      messages: [
+        { role: "system", content: "Base prompt" },
+        { role: "developer", content: [cachedText("Instructions")] as never },
+        { role: "user", content: [cachedText("Question")] as never },
+        { role: "assistant", content: "Answer" },
+        { role: "user", content: "Follow-up" },
+      ],
+    };
+    const payload = buildAnthropicMessagesPayload(request, "claude-test");
+    expect(countCacheBreakpoints(payload)).toBe(4);
+    expect(payload.system).toEqual([{ type: "text", text: "Base prompt" }, cachedText("Instructions")]);
+    expect(payload.messages).toContainEqual({ role: "user", content: [cachedText("Question")] });
+    expect(payload.messages).toContainEqual({
+      role: "user",
+      content: [{ type: "text", text: "Follow-up", cache_control: { type: "ephemeral" } }],
+    });
+    expect(() =>
+      buildAnthropicMessagesPayload(
+        {
+          ...request,
+          messages: [...request.messages, { role: "user", content: [cachedText("One"), cachedText("Two")] as never }],
+        },
+        "claude-test",
+      ),
+    ).toThrow("at most four");
   });
 
   it("preserves streamed thinking signatures and treats empty tool_use input as pending json", async () => {
@@ -1027,6 +1263,7 @@ function countCacheBreakpoints(payload: Record<string, unknown>): number {
   };
   visit(payload.system);
   visit(payload.messages);
+  visit(payload.tools);
   return count;
 }
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { GatewayBrowserErrandInputs } from "../browser-errands/browser-errand-composition.js";
 import {
   createDesktopErrandApprovalGate,
+  ERRAND_STOPPED_ACTOR_ID,
   type ErrandApprovalRuntime,
 } from "../browser-errands/errand-approval-gate.js";
 import { runErrandLoop } from "../browser-errands/errand-loop.js";
@@ -71,8 +72,17 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
                 : await surface.inspect(action, frameId);
             return classifyDesktopErrandAction(action, inspected, declared);
           },
-          requestApproval: gate.request,
-          afterApprovedAction: gate.recordAfterScreenshot,
+          requestApproval: async (input: Parameters<typeof gate.request>[0]) => {
+            try {
+              return await gate.request(input);
+            } catch (error) {
+              // The gate bounds the storage wait and keeps timed-out withdrawals eligible for cleanup.
+              await gate.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+              throw error;
+            }
+          },
+          afterDesktopDispatch: (...receipt: Parameters<typeof gate.recordDispatch>) =>
+            gate.recordDispatch(...receipt).catch(() => gate.recordDispatch(...receipt)),
           waitForHandBack: () => surface.waitForHandBack(signal),
         },
         { goal },

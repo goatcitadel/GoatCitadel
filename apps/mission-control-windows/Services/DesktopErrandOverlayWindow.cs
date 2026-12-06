@@ -81,7 +81,7 @@ internal sealed class DesktopErrandOverlayWindow : Form
     {
         if (!IsCaptureExcluded) throw new InvalidOperationException("The desktop status window could not be excluded from capture.");
         string target = appName is { Length: > 30 } ? appName[..30] : appName ?? "the app";
-        _status.Text = humanHasControl ? "You have control" : $"GoatCitadel is controlling {target}   ·   Esc to stop";
+        _status.Text = humanHasControl ? "You have control   ·   Ctrl+Alt+F12 to hand back" : $"GoatCitadel is controlling {target}   ·   Esc to stop";
         int width = _status.PreferredWidth + 48;
         Bounds = new Rectangle(monitor.Left + Math.Max(0, (monitor.Width - width) / 2),
             monitor.Top + 8, Math.Min(width, monitor.Width), _status.PreferredHeight + 16);

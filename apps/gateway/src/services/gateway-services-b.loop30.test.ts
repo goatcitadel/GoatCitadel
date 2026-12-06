@@ -57,14 +57,21 @@ describe("Gateway Services B loop 30 coverage", () => {
     for (const ctx of [
       createApprovalHarness({ config: { enabled: false } }),
       createApprovalHarness({ config: { mode: "sync" } }),
-      createApprovalHarness(),
     ]) {
-      expect(ctx.service.shouldExplain({ ...approval, explanationStatus: "pending" })).toBe(false);
-      expect(ctx.service.shouldExplain({ ...approval, explanationStatus: "completed" })).toBe(false);
-      await ctx.service.explainApproval({ ...approval, explanationStatus: "completed" });
+      expect(ctx.service.shouldExplain(approval)).toBe(false);
+      await ctx.service.explainApproval(approval);
       expect(ctx.markExplanationPending).not.toHaveBeenCalled();
       expect(ctx.chatCompletions).not.toHaveBeenCalled();
     }
+
+    const enabled = createApprovalHarness();
+    for (const explanationStatus of ["pending", "completed"] as const) {
+      const started = { ...approval, explanationStatus };
+      expect(enabled.service.shouldExplain(started)).toBe(false);
+      await enabled.service.explainApproval(started);
+    }
+    expect(enabled.markExplanationPending).not.toHaveBeenCalled();
+    expect(enabled.chatCompletions).not.toHaveBeenCalled();
 
     const nuclearOnly = createApprovalHarness({ config: { minRiskLevel: "nuclear" } });
     expect(nuclearOnly.service.shouldExplain({ ...approval, riskLevel: "nuclear" })).toBe(true);
@@ -77,11 +84,12 @@ describe("Gateway Services B loop 30 coverage", () => {
   });
 
   it("parses JSON from text-array approval responses and stores configured model metadata", async () => {
+    const maxPayloadChars = 200;
     const ctx = createApprovalHarness({
       config: {
         providerId: "anthropic",
         model: "claude-loop30",
-        maxPayloadChars: 160,
+        maxPayloadChars,
       },
       response: {
         choices: [
@@ -106,19 +114,15 @@ describe("Gateway Services B loop 30 coverage", () => {
 
     await ctx.service.explainApproval({
       ...approval,
-      payload: {
-        nested: [
-          {
-            token: "SECRET_TOKEN",
-            value: "safe context".repeat(20),
-          },
-        ],
-      },
+      payload: { value: `safe context ${"x".repeat(240)} past payload limit` },
     });
 
     const request = ctx.chatCompletions.mock.calls[0]?.[0] as ChatCompletionRequest;
-    expect(String(request.messages[1]?.content)).not.toContain("SECRET_TOKEN");
-    expect(String(request.messages[1]?.content)).toContain("...");
+    const serialized = String(request.messages[1]?.content).split("\n\n").at(-1) ?? "";
+    expect(serialized).toContain("safe context");
+    expect(serialized.endsWith("...")).toBe(true);
+    expect(serialized.slice(0, -3)).toHaveLength(maxPayloadChars);
+    expect(serialized).not.toContain("past payload limit");
     expect(ctx.setExplanation).toHaveBeenCalledWith(
       "approval-loop30",
       expect.objectContaining({
@@ -132,6 +136,18 @@ describe("Gateway Services B loop 30 coverage", () => {
     expect(ctx.publishRealtime).toHaveBeenCalledWith(
       expect.objectContaining({ status: "completed", providerId: "anthropic", model: "claude-loop30" }),
     );
+  });
+
+  it("redacts credentials from short approval prompts while preserving safe context", async () => {
+    const ctx = createApprovalHarness({ config: { maxPayloadChars: 4_096 } });
+    await ctx.service.explainApproval({
+      ...approval,
+      payload: { nested: [{ token: "SECRET_TOKEN", value: "safe context" }] },
+    });
+    const prompt = String(ctx.chatCompletions.mock.calls[0]?.[0].messages[1]?.content);
+    expect(prompt).toContain("safe context");
+    expect(prompt).not.toContain("SECRET_TOKEN");
+    expect(prompt).not.toContain("...");
   });
 
   it("marks malformed and empty approval explanations as failed", async () => {
@@ -247,7 +263,7 @@ describe("Gateway Services B loop 30 coverage", () => {
     expect(ctx.publishRealtime).not.toHaveBeenCalled();
   });
 
-  it("reports keychain status and unavailable status without exposing secret-store failures", () => {
+  it("reports whether the keychain contains a provider credential", () => {
     setPlatform("linux");
     const service = new SecretStoreService();
     spawnSyncMock
@@ -265,19 +281,32 @@ describe("Gateway Services B loop 30 coverage", () => {
       hasSecret: false,
       source: "none",
     });
+  });
+
+  it("returns a safe status when the keychain command is unavailable", () => {
+    setPlatform("linux");
+    spawnSyncMock.mockReturnValueOnce({ status: 1, stdout: "", stderr: "missing secret-tool" } as never);
+    expect(new SecretStoreService().status("openai")).toEqual({
+      providerId: "openai",
+      hasSecret: false,
+      source: "none",
+    });
+  });
+
+  it("recognizes secret-store backend errors", () => {
     expect(isSecretStoreUnavailableLikeError(new SecretStoreUnavailableError("secret store unavailable"))).toBe(true);
     expect(isSecretStoreUnavailableLikeError(new Error("Windows.Security.Credentials failed"))).toBe(true);
     expect(isSecretStoreUnavailableLikeError(new Error("System.Runtime.WindowsRuntime unavailable"))).toBe(true);
   });
 
-  it("normalizes blank host-keychain reads and tolerates macOS delete misses", () => {
+  it("preserves whitespace in host-keychain reads and tolerates missing credentials", () => {
     const service = new SecretStoreService();
 
     setPlatform("win32");
     spawnSyncMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" } as never)
       .mockReturnValueOnce({ status: 0, stdout: "   \n", stderr: "" } as never);
-    expect(service.getSecret("provider:openai")).toBeUndefined();
+    expect(service.getSecret("provider:openai")).toBe("   ");
 
     setPlatform("darwin");
     spawnSyncMock
@@ -285,7 +314,7 @@ describe("Gateway Services B loop 30 coverage", () => {
       .mockReturnValueOnce({ status: 0, stdout: "   \n", stderr: "" } as never)
       // The "which security" probe is cached per process, so delete goes straight to security.
       .mockReturnValueOnce({ status: 44, stdout: "", stderr: "" } as never);
-    expect(service.getSecret("provider:anthropic")).toBeUndefined();
+    expect(service.getSecret("provider:anthropic")).toBe("   ");
     service.deleteSecret("provider:anthropic");
 
     setPlatform("linux");

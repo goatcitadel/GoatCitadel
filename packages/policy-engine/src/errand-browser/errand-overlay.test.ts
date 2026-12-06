@@ -3,12 +3,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import type { CDPSession } from "playwright";
 import sharp from "sharp";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
 import {
   ErrandOverlayError,
   parseOverlayEvent,
+  type ErrandOverlayController,
   type ErrandOverlayEvent,
   type ErrandOverlayRect,
   type ErrandOverlayState,
@@ -92,6 +94,71 @@ describe("errand overlay", () => {
     return last;
   }
 
+  it("keeps the cancelled approval card hidden when its render command arrives late", async () => {
+    const { browser } = await openErrand();
+    await browser.overlay.render(drivingState());
+    const page = browser.page();
+    const probe = await page.context().newCDPSession(page);
+    const session = Object.getPrototypeOf(probe) as Pick<CDPSession, "send">;
+    await probe.detach();
+    const send = session.send;
+    let markQueued = (): void => undefined;
+    const queued = new Promise<void>((resolve) => {
+      markQueued = resolve;
+    });
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stalled = vi.spyOn(session, "send").mockImplementation(async function (this: CDPSession, method, params) {
+      if (
+        method === "Runtime.evaluate" &&
+        params &&
+        "expression" in params &&
+        params.expression.includes("late-approval-card")
+      ) {
+        markQueued();
+        await held;
+      }
+      return send.call(this, method, params);
+    });
+    const controller = new AbortController();
+    const rendering = browser.overlay.render(approvalState("late-approval-card"), controller.signal);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        queued,
+        rendering.then(() => {
+          throw new Error("The approval render did not reach the interception.");
+        }),
+        new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(() => reject(new Error("The approval render was never intercepted.")), 2_000);
+        }),
+      ]);
+      clearTimeout(deadline);
+      controller.abort();
+      await expect(
+        waitFor(
+          () => browser.overlay.snapshot(),
+          (view) => view.mode === "hidden",
+        ),
+      ).resolves.toMatchObject({
+        mode: "hidden",
+        displayed: false,
+      });
+      release();
+      await rendering;
+      await expect(browser.overlay.snapshot()).resolves.toMatchObject({ mode: "hidden", displayed: false });
+    } finally {
+      clearTimeout(deadline);
+      controller.abort();
+      release();
+      // The ready overlay bounds its CDP calls; let the released command settle before browser teardown.
+      await rendering.catch(() => undefined);
+      stalled.mockRestore();
+    }
+  }, 60_000);
+
   it("overlay is invisible to page script", async () => {
     const { browser } = await openErrand();
     await browser.overlay.render(drivingState());
@@ -133,32 +200,56 @@ describe("errand overlay", () => {
     }
   });
 
-  it("page removing the host does not remove the overlay", async () => {
-    const { browser } = await openErrand();
-    await browser.overlay.render(drivingState());
-    await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.bannerText === BANNER,
-    );
-    const removed = await browser.page().evaluate(() => {
-      const host = Array.from(document.documentElement.children).find(
-        (element) => element !== document.head && element !== document.body,
+  it.each(["overlay host", "document root"] as const)(
+    "reattaches and refocuses an approval after removal of the %s",
+    async (removedNode) => {
+      const { browser } = await openErrand();
+      const page = browser.page();
+      await page.locator("#buy").focus();
+      await browser.overlay.render(approvalState());
+      await waitFor(
+        () => browser.overlay.snapshot(),
+        (value) => value.bannerText === BANNER,
       );
-      const parent = host?.parentElement;
-      parent?.remove();
-      return Boolean(parent);
-    });
-    expect(removed).toBe(true);
-    const started = Date.now();
-    const snapshot = await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.connected && value.bannerText === BANNER,
-      500,
-    );
-    expect(Date.now() - started).toBeLessThanOrEqual(700);
-    expect(snapshot.connected).toBe(true);
-    expect(snapshot.bannerText).toBe(BANNER);
-  }, 60_000);
+      const removed = await page.evaluate((node) => {
+        const root = document.documentElement;
+        const host = Array.from(root.children).find(
+          (element) => element !== document.head && element !== document.body,
+        );
+        if (!host) return false;
+        if (node === "overlay host") {
+          host.remove();
+          return !host.isConnected && document.documentElement === root;
+        }
+        const replacement = document.createElement("html");
+        replacement.append(document.createElement("head"), document.createElement("body"));
+        root.replaceWith(replacement);
+        return !root.isConnected && document.documentElement === replacement;
+      }, removedNode);
+      expect(removed).toBe(true);
+      const started = Date.now();
+      const snapshot = await waitFor(
+        () => browser.overlay.snapshot(),
+        (value) => value.connected && value.bannerText === BANNER,
+        500,
+      );
+      expect(Date.now() - started).toBeLessThanOrEqual(700);
+      expect(snapshot.connected).toBe(true);
+      expect(snapshot.bannerText).toBe(BANNER);
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const active = document.activeElement;
+            return active?.parentElement === document.documentElement && active !== document.body;
+          }),
+        )
+        .toBe(true);
+      if (removedNode === "overlay host") {
+        await expect(browser.describeFocusedBeneathOverlay()).resolves.toMatchObject({ text: "Place your order" });
+      }
+    },
+    60_000,
+  );
 
   it("model capture omits the overlay", async () => {
     const { browser } = await openErrand();
@@ -169,8 +260,16 @@ describe("errand overlay", () => {
     await sleep(600);
     const forPeople = await browser.captureForPeople();
     const forModel = await browser.captureForModel();
-    expect(await differingRatio(reference, forPeople), "the overlay should be drawn for people").toBeGreaterThan(0.002);
-    expect(await differingRatio(reference, forModel)).toBeLessThanOrEqual(0.005);
+    const [peopleDifference, modelDifference, captureDifference] = await Promise.all([
+      differingRatio(reference, forPeople),
+      differingRatio(reference, forModel),
+      differingRatio(forPeople, forModel),
+    ]);
+    expect(peopleDifference, "the overlay should be drawn for people").toBeGreaterThan(0.002);
+    expect(captureDifference, "the two captures should show different content").toBeGreaterThan(peopleDifference / 2);
+    expect(modelDifference, "the model capture should match the overlay-free reference").toBeLessThan(
+      Math.min(0.005, peopleDifference / 4),
+    );
     expect((await browser.overlay.snapshot()).displayed, "the overlay is restored after the capture").toBe(true);
   }, 60_000);
 
@@ -204,11 +303,16 @@ describe("errand overlay", () => {
     );
     expect(events).toEqual([{ type: "stop" }]);
   }, 60_000);
-  it("automation input cannot stop; the operator's Esc still stops", async () => {
+  it("automation input cannot stop even after the renderer flag expires", async () => {
     const { browser, events } = await openErrand();
     await browser.overlay.render(approvalState("r3"));
     await browser.overlay.withAutomationInput(async () => {
       await browser.page().keyboard.press("Escape");
+      // The renderer recovers from a lost clear after 2 seconds. The controller still holds the dispatch.
+      await sleep(2_200);
+      await browser.page().keyboard.press("Escape");
+      await sleep(100);
+      expect(events).toEqual([]);
     });
     await sleep(300);
     expect(events).toEqual([]);
@@ -218,6 +322,22 @@ describe("errand overlay", () => {
       (count) => count > 0,
     );
     expect(events).toEqual([{ type: "stop" }]);
+  }, 60_000);
+
+  it("Esc still stops the errand while a page modal owns focus", async () => {
+    const { browser, events } = await openErrand();
+    await browser.overlay.render(approvalState());
+    const page = browser.page();
+    await page.evaluate(() => {
+      const dialog = document.createElement("dialog");
+      dialog.id = "page-modal";
+      dialog.textContent = "Page modal fixture";
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("page-modal");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => events.slice()).toEqual([{ type: "stop" }]);
   }, 60_000);
 
   it("blocks page keyboard input while the preview is open and restores it when driving resumes", async () => {
@@ -234,6 +354,7 @@ describe("errand overlay", () => {
       button.focus();
     });
     await browser.overlay.render(approvalState());
+    await expect(browser.describeFocusedBeneathOverlay()).resolves.toMatchObject({ text: "Keyboard fixture" });
     await page.keyboard.press("Enter");
     await page.keyboard.press("Space");
     expect(await page.locator("#keyboard-fixture").textContent()).toBe("Keyboard fixture");
@@ -261,11 +382,14 @@ describe("errand overlay", () => {
   it("shows the Chat decision instruction on a narrow viewport without in-page decisions", async () => {
     const { browser, events } = await openErrand();
     const page = browser.page();
-    await browser.overlay.render({
-      ...approvalState(),
-      body: "Read this step before deciding.\n".repeat(80),
-    });
     await page.setViewportSize({ width: 320, height: 400 });
+    const overlay = browser.overlay as ErrandOverlayController;
+    await overlay.withOverlayHidden(() =>
+      overlay.render({
+        ...approvalState(),
+        body: "Read this step before deciding.\n".repeat(80),
+      }),
+    );
     await expect.poll(async () => (await browser.overlay.snapshot()).notice).toBe(ERRAND_OVERLAY_COPY.useChat);
     const snapshot = await browser.overlay.snapshot();
     expect(snapshot.mode).toBe("approval");
@@ -275,6 +399,32 @@ describe("errand overlay", () => {
       const dialog = nodes.find((node) => node.role?.value === "dialog");
       expect(dialog?.name?.value).toBe("Place your order");
       expect(dialog?.description?.value).toContain(ERRAND_OVERLAY_COPY.useChat);
+      const { model } = await session.send("DOM.getBoxModel", { backendNodeId: dialog?.backendDOMNodeId });
+      const [left, top, right, , , bottom] = model.border.map(Math.round);
+      expect(left).toBeGreaterThanOrEqual(6);
+      expect(top).toBeGreaterThanOrEqual(6);
+      expect(right).toBeLessThanOrEqual(314);
+      expect(bottom).toBeLessThanOrEqual(394);
+      const focused = (node: (typeof nodes)[number]) =>
+        node.role?.value !== "RootWebArea" &&
+        node.properties?.some((property) => property.name === "focused" && property.value.value === true);
+      const text = nodes.find(focused);
+      expect(text?.role?.value).toBe("paragraph");
+      const { object } = await session.send("DOM.resolveNode", { backendNodeId: text?.backendDOMNodeId });
+      await page.keyboard.press("PageDown");
+      await expect
+        .poll(async () => {
+          const { result } = await session.send("Runtime.callFunctionOn", {
+            objectId: object.objectId,
+            functionDeclaration: "function () { return this.scrollTop; }",
+            returnByValue: true,
+          });
+          return Number(result.value);
+        })
+        .toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
+      const { nodes: afterTab } = await session.send("Accessibility.getFullAXTree");
+      expect(afterTab.find(focused)?.name?.value).toBe(ERRAND_OVERLAY_COPY.stop);
     } finally {
       await session.detach();
     }
@@ -336,28 +486,48 @@ describe("errand overlay", () => {
   it("automation input is cleared on a page opened during dispatch", async () => {
     const { browser, events } = await openErrand();
     const context = browser.page().context();
-    const second = await browser.overlay.withAutomationInput(async () => {
-      const page = await context.newPage();
-      await page.goto(baseUrl);
-      await sleep(200);
-      return page;
+    type SessionTarget = Parameters<typeof context.newCDPSession>[0];
+    const flags = new Map<SessionTarget, boolean[]>();
+    const createSession = context.newCDPSession.bind(context);
+    const restore: Array<() => void> = [];
+    const sessions = vi.spyOn(context, "newCDPSession").mockImplementation(async (target) => {
+      const session = await createSession(target);
+      const observed: boolean[] = [];
+      flags.set(target, observed);
+      const sendCommand = session.send.bind(session);
+      const send = vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+        const response = await sendCommand(method, params);
+        if (
+          method === "Runtime.evaluate" &&
+          params &&
+          "expression" in params &&
+          params.expression.includes(".setAutomationInput(")
+        ) {
+          const value = (response as { result?: { value?: { automation?: boolean } } }).result?.value?.automation;
+          if (typeof value === "boolean") observed.push(value);
+        }
+        return response;
+      });
+      restore.push(() => send.mockRestore());
+      return session;
     });
-    const resolvedAt = Date.now();
-    expect(browser.page()).toBe(second);
-    await browser.overlay.render(drivingState());
-    await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.bannerText === BANNER,
-    );
-    await sleep(200);
-    await second.keyboard.press("Escape");
-    await waitFor(
-      async () => events.length,
-      (count) => count > 0,
-    );
-    expect(events).toEqual([{ type: "stop" }]);
-    // Well inside the world-side self-expiry, so this proves the explicit clear reached the new page.
-    expect(Date.now() - resolvedAt).toBeLessThan(1_500);
+    try {
+      const second = await browser.overlay.withAutomationInput(async () => {
+        const page = await context.newPage();
+        await page.goto(baseUrl);
+        await expect.poll(() => flags.get(page)?.includes(true)).toBe(true);
+        return page;
+      });
+      expect(browser.page()).toBe(second);
+      expect(flags.get(second)?.at(-1)).toBe(false);
+      await browser.overlay.render(drivingState());
+      await sleep(200);
+      await second.keyboard.press("Escape");
+      await expect.poll(() => events.slice()).toEqual([{ type: "stop" }]);
+    } finally {
+      sessions.mockRestore();
+      for (const callback of restore) callback();
+    }
   }, 60_000);
 });
 

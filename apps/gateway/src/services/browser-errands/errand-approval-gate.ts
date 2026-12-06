@@ -1,4 +1,4 @@
-import { ConflictError } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import type {
   ApprovalCreateInput,
   ApprovalRequest,
@@ -10,14 +10,20 @@ import type { ErrandBrowserSession, ErrandOverlayPoint, ErrandTargetInfo } from 
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ApprovalCreateCommitHook } from "../approval-lifecycle-service.js";
 import { withCanonicalApprovalOutcome } from "../approval-canonical-outcome.js";
+import { withTimeout } from "../improvement-common.js";
 import {
   DESKTOP_ERRAND_APPROVAL_KIND,
   ERRAND_APPROVAL_KIND,
   ERRAND_APPROVAL_TTL_MS,
   ERRAND_ESCALATE_AFTER_MS,
 } from "./errand-constants.js";
-import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
-import { persistableUrl, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
+import type {
+  DesktopDispatchOutcome,
+  DesktopErrandLoopDeps,
+  DesktopEvidenceCapture,
+  DesktopEvidenceFrame,
+} from "./errand-desktop-action.js";
+import { persistableUrl, unknownTarget, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
 import type { ErrandOrigin } from "./errand-origin.js";
 import type { ErrandEscalationStage } from "./errand-escalation.js";
 
@@ -28,6 +34,20 @@ export const ERRAND_STOPPED_ACTOR_ID = "system:errand-stopped";
 export const ERRAND_PAGE_CHANGED_TITLE = "The page changed. Approve again?";
 /** How often the gate re-reads the approval record; realtime events only wake it sooner. */
 export const ERRAND_APPROVAL_POLL_MS = 500;
+export const ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS = 5_000;
+const ERRAND_APPROVAL_READ_TIMEOUT_MS = 5_000;
+const ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE = "Errand approval decision read timed out.";
+const ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE = "Errand browser approval verification timed out.";
+const ERRAND_APPROVAL_CREATION_TIMEOUT_MESSAGE = "Errand approval creation timed out.";
+const ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE = "Errand approval receipt write timed out.";
+const ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS = 3_000;
+
+const waitForReceipt = (writing: Promise<void>) =>
+  withTimeout(
+    writing,
+    ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS + ERRAND_APPROVAL_READ_TIMEOUT_MS,
+    ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE,
+  );
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -68,7 +88,12 @@ export interface ErrandApprovalGateDeps {
   workspaceId?: string;
   browser: Pick<
     ErrandBrowserSession,
-    "overlay" | "describeTargetBeneathOverlay" | "describeFocusedBeneathOverlay" | "currentUrl" | "captureForPeople"
+    | "overlay"
+    | "describeTargetBeneathOverlay"
+    | "describeFocusedBeneathOverlay"
+    | "currentUrl"
+    | "navigationRevision"
+    | "captureForModel"
   >;
   approvals: ErrandApprovalRuntime;
   /** The authority for decisions (`approvals.get`), plus the event log and Chat's inline approval rows. */
@@ -104,6 +129,7 @@ export interface ErrandApprovalGate {
   pendingApprovalId(): string | undefined;
   /** Why the last `request` returned "denied" without an operator deny, for the errand summary; else undefined. */
   readonly lastReason: string | undefined;
+  approvedNavigationRevision(): number | undefined;
 }
 
 interface Asked {
@@ -111,6 +137,7 @@ interface Asked {
   approvalId: string;
   input: ErrandApprovalInput;
   origin: string;
+  navigationRevision: number;
 }
 
 function originOf(url: string): string {
@@ -135,16 +162,15 @@ function becameSensitive(expected: ErrandTargetInfo, actual: ErrandTargetInfo): 
 }
 
 function sameTarget(expected: ErrandTargetInfo, actual: ErrandTargetInfo | null, targetsFocus: boolean): boolean {
+  // A key press requires the approved node's identity even if it has no readable label.
+  if (targetsFocus && expected.backendNodeId === undefined) {
+    return false;
+  }
   if (!isReadable(expected) && expected.backendNodeId === undefined) {
     // Nothing readable was approved: it is the same only while nothing readable or sensitive has appeared there.
     return actual === null || (!isReadable(actual) && !becameSensitive(expected, actual));
   }
   if (!actual || actual.text !== expected.text || actual.role !== expected.role || becameSensitive(expected, actual)) {
-    return false;
-  }
-  // A key press lands on whatever has focus, and only node identity tells two identical fields apart: without it,
-  // the focused field cannot be shown to be the approved one.
-  if (targetsFocus && expected.backendNodeId === undefined) {
     return false;
   }
   // Another element with the same text, role and box (a second, identical field) is still a different target.
@@ -177,20 +203,75 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 }
 
 type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
+type ApprovalEventInput = Parameters<AsyncStorage["approvalEvents"]["append"]>[0];
+
+interface ErrandApprovalReceipt {
+  approvalId: string;
+  receipt?: ApprovalEventInput;
+  writing?: Promise<void>;
+}
+
+interface DesktopApprovedAction extends ErrandApprovalReceipt {
+  frame: DesktopEvidenceFrame;
+}
+
+interface BrowserApprovedAction extends ErrandApprovalReceipt {
+  afterPageUrl?: string;
+}
+
+async function persistApprovalReceipt(
+  approvalEvents: AsyncStorage["approvalEvents"],
+  approval: ErrandApprovalReceipt,
+  build: () => Promise<ApprovalEventInput>,
+): Promise<void> {
+  if (approval.writing) return approval.writing;
+  const persist = async () => {
+    const receipt = approval.receipt;
+    if (receipt) {
+      const events = await withTimeout(
+        approvalEvents.listByApprovalId(approval.approvalId),
+        ERRAND_APPROVAL_READ_TIMEOUT_MS,
+        "Errand approval receipt lookup timed out.",
+      );
+      if (events.some(({ eventType }) => eventType === receipt.eventType)) return;
+    }
+    approval.receipt = receipt ?? (await build());
+    await approvalEvents.append(approval.receipt);
+  };
+  approval.writing = persist().catch((error: unknown) => {
+    approval.writing = undefined;
+    throw error;
+  });
+  return approval.writing;
+}
 
 export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
-  const { requestDesktop, recordAfterScreenshot } = createGate(deps);
-  return { request: requestDesktop, recordAfterScreenshot };
+  const { requestDesktop, recordDispatch, withdrawPending } = createGate(deps);
+  return { request: requestDesktop, recordDispatch, withdrawPending };
 }
 
 function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {
   const { storage, signal, sessionId, origin: errandOrigin, escalate } = deps;
+  const { approvalEvents } = storage;
+  const errandCancelled = () => signal.aborted;
+  const uploadEvidence = (fileName: "errand-before.png" | "errand-after.png", bytes: Buffer) =>
+    deps.attachments.upload({ sessionId, fileName, mimeType: "image/png", bytes, analysis: "skip" });
+  const uploadAfterEvidence = (png: Buffer) =>
+    withTimeout(
+      uploadEvidence("errand-after.png", png),
+      ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS,
+      "Errand after-image upload timed out.",
+    );
   const requireBrowser = () => {
     if (!browser) throw new Error("This approval requires a browser surface.");
     return browser;
   };
   let pendingId: string | undefined;
-  let lastApproved: string | undefined;
+  let pendingCleanupId: string | undefined;
+  let approvalCreation: Promise<ApprovalRequest> | undefined;
+  let browserApproved: BrowserApprovedAction | undefined;
+  let approvedNavigationRevision: number | undefined;
+  let desktopApproved: DesktopApprovedAction | undefined;
   const wakers = new Set<() => void>();
   const wakeAll = (): void => {
     for (const wake of [...wakers]) {
@@ -212,6 +293,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const sleep = (): Promise<void> =>
     new Promise((resolve) => {
+      if (errandCancelled()) {
+        resolve();
+        return;
+      }
       const done = (): void => {
         clearTimeout(timer);
         wakers.delete(done);
@@ -221,14 +306,57 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       wakers.add(done);
     });
 
-  const withdraw = async (approvalId: string, actorId: string): Promise<void> => {
+  const withdraw = async (approvalId: string, actorId: string): Promise<boolean> => {
     try {
-      await deps.approvals.withdrawApproval(approvalId, actorId);
+      await withTimeout(
+        deps.approvals.withdrawApproval(approvalId, actorId),
+        ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS,
+        "Errand approval withdrawal timed out.",
+      );
+      return true;
     } catch (error) {
-      // Already decided elsewhere; the errand does not act on it either way.
       if (!(error instanceof ConflictError)) {
         throw error;
       }
+      return false;
+    }
+  };
+
+  const withdrawAndClearCleanup = async (approvalId: string, actorId: string): Promise<void> => {
+    await withdraw(approvalId, actorId);
+    if (pendingCleanupId === approvalId) pendingCleanupId = undefined;
+  };
+
+  const retireAbandonedApproval = async (approvalId: string, settled: boolean): Promise<boolean> => {
+    pendingCleanupId = approvalId;
+    try {
+      await withdrawAndClearCleanup(approvalId, ERRAND_STOPPED_ACTOR_ID);
+      return true;
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        if (settled && pendingCleanupId === approvalId) pendingCleanupId = undefined;
+      } else {
+        // eslint-disable-next-line no-console -- failed withdrawal remains eligible for retry.
+        console.warn("[goatcitadel] abandoned errand approval could not be withdrawn", { approvalId });
+      }
+      return false;
+    }
+  };
+
+  const waitWhileActive = async <T>(
+    operation: () => Promise<T>,
+    timeoutMessage = ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
+  ): Promise<T | undefined> => {
+    if (errandCancelled()) return undefined;
+    let onAbort = (): void => undefined;
+    const cancelled = new Promise<undefined>((resolve) => {
+      onAbort = () => resolve(undefined);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await withTimeout(Promise.race([operation(), cancelled]), ERRAND_APPROVAL_READ_TIMEOUT_MS, timeoutMessage);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
   };
 
@@ -236,21 +364,48 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const waitForDecision = async (
     approvalId: string,
     isCurrent?: () => Promise<boolean>,
+    onWithheldApproval?: (approval: ApprovalRequest) => Promise<void>,
   ): Promise<ApprovalRequest | undefined> => {
-    for (;;) {
-      if (signal.aborted) {
-        await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
-        return undefined;
+    const readApproval = () => storage.approvals.get(approvalId);
+    const stopWaiting = async (): Promise<undefined> => {
+      if (!(await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID)) && onWithheldApproval) {
+        const decided = await withTimeout(
+          readApproval(),
+          ERRAND_APPROVAL_READ_TIMEOUT_MS,
+          ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
+        );
+        if (decided.status === "approved") await onWithheldApproval(decided);
       }
-      const current = await storage.approvals.get(approvalId);
-      if (current.status !== "pending") {
-        return withCanonicalApprovalOutcome(storage, current);
+      return undefined;
+    };
+    try {
+      for (;;) {
+        const decided = await waitWhileActive(async () => {
+          const current = await readApproval();
+          if (errandCancelled()) return undefined;
+          return withCanonicalApprovalOutcome(storage, current);
+        });
+        if (!decided) return await stopWaiting();
+        if (decided.status !== "pending") {
+          if (onWithheldApproval && decided.status === "approved") {
+            const currentFrame = !isCurrent || (await waitWhileActive(isCurrent).catch(() => false));
+            if (errandCancelled() || !currentFrame) {
+              await onWithheldApproval(decided);
+              return undefined;
+            }
+          }
+          return decided;
+        }
+        if (isCurrent && !(await waitWhileActive(isCurrent).catch(() => false))) {
+          return await stopWaiting();
+        }
+        await sleep();
       }
-      if (isCurrent && !(await isCurrent().catch(() => false))) {
-        await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID);
-        return undefined;
-      }
-      await sleep();
+    } catch (error) {
+      pendingCleanupId = approvalId;
+      // Preserve the decision-read failure. If storage is still unavailable, Stop or shutdown can retry withdrawal.
+      await withdrawAndClearCleanup(approvalId, ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+      throw error;
     }
   };
 
@@ -271,28 +426,29 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     input: ErrandApprovalInput,
     title: string,
   ): { shown: Promise<void>; cancel: () => void } => {
-    let cancelled = false;
+    const card = new AbortController();
     const shown = drivingBanner.then(async () => {
-      if (cancelled) {
+      if (card.signal.aborted) {
         return;
       }
       await requireBrowser()
-        .overlay.render({
-          mode: "approval",
-          bannerText: APPROVAL_BANNER_TEXT,
-          cursor: { x: input.target.x, y: input.target.y },
-          requestId: approvalId,
-          title,
-          body: input.body,
-          targetRect: input.target.rect,
-        })
+        .overlay.render(
+          {
+            mode: "approval",
+            bannerText: APPROVAL_BANNER_TEXT,
+            cursor: { x: input.target.x, y: input.target.y },
+            requestId: approvalId,
+            title,
+            body: input.body,
+            targetRect: input.target.rect,
+          },
+          card.signal,
+        )
         .catch(() => undefined);
     });
     return {
       shown,
-      cancel: () => {
-        cancelled = true;
-      },
+      cancel: () => card.abort(),
     };
   };
 
@@ -302,20 +458,35 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     shown: Promise<void>,
     input: ErrandApprovalInput,
   ): Promise<void> => {
-    await shown;
-    const bannerText = await drivingBanner;
-    if (bannerText !== null) {
+    const bannerText = await waitWhileActive(async () => {
+      await shown;
+      return drivingBanner;
+    }, ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE);
+    if (bannerText != null) {
       const cursor: ErrandOverlayPoint = { x: input.target.x, y: input.target.y };
-      await requireBrowser()
-        .overlay.render({ mode: "driving", bannerText, cursor })
-        .catch(() => undefined);
+      await waitWhileActive(
+        () =>
+          requireBrowser()
+            .overlay.render({ mode: "driving", bannerText, cursor })
+            .catch(() => undefined),
+        ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE,
+      );
     }
   };
 
-  /** Inbox evidence: the operator approved, but the page changed, so the action was not taken. */
-  const recordSuperseded = async (asked: Asked, originChanged: boolean, reasked: boolean): Promise<void> => {
+  /** Inbox evidence that the approved action was withheld. */
+  const recordSuperseded = async (
+    asked: Asked,
+    originChanged: boolean,
+    reasked: boolean,
+    reason: "page_changed" | "inspection_unavailable" | "evidence_unavailable" | "cancelled" = "page_changed",
+  ): Promise<void> => {
     try {
-      await appendSuperseded(asked, originChanged, reasked);
+      await withTimeout(
+        appendSuperseded(asked, originChanged, reasked, reason),
+        ERRAND_APPROVAL_READ_TIMEOUT_MS,
+        "Errand withheld-action evidence write timed out.",
+      );
     } catch (error) {
       // Evidence only: the action is still not taken, and the errand carries on with its re-ask or give-up.
       // eslint-disable-next-line no-console -- bounded diagnostic; the approval record itself is already committed.
@@ -326,13 +497,23 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     }
   };
 
-  const appendSuperseded = async (asked: Asked, originChanged: boolean, reasked: boolean): Promise<void> => {
+  const recordCancelled = async (asked: Asked): Promise<"stopped"> => {
+    await recordSuperseded(asked, false, false, "cancelled");
+    return "stopped";
+  };
+
+  const appendSuperseded = async (
+    asked: Asked,
+    originChanged: boolean,
+    reasked: boolean,
+    reason: string,
+  ): Promise<void> => {
     await storage.approvalEvents.append({
       approvalId: asked.approvalId,
       eventType: "superseded",
       actorId: "system:errand",
       payload: {
-        reason: "page_changed",
+        reason,
         actedOn: false,
         originChanged,
         approvedOrigin: asked.origin,
@@ -351,20 +532,24 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       payload: Record<string, unknown>;
     },
     title: string,
-  ): Promise<ApprovalRequest> => {
+  ): Promise<ApprovalRequest | undefined> => {
     const kind = browser ? ERRAND_APPROVAL_KIND : DESKTOP_ERRAND_APPROVAL_KIND;
     const toolName = browser ? ERRAND_TOOL_NAME : "desktop.errand";
     const page = input.pageUrl === undefined ? {} : { pageUrl: persistableUrl(input.pageUrl) };
-    const screenshot = await deps.attachments.upload({
-      sessionId,
-      fileName: "errand-before.png",
-      mimeType: "image/png",
-      bytes: input.peopleScreenshotPng,
-      analysis: "skip",
-    });
+    const screenshot = await waitWhileActive(
+      () => uploadEvidence("errand-before.png", input.peopleScreenshotPng),
+      "Errand approval evidence upload timed out.",
+    );
+    if (!screenshot || errandCancelled()) return undefined;
     const summary = `${title} — ${input.body}`;
     const expiresAt = new Date(deps.now() + ERRAND_APPROVAL_TTL_MS).toISOString();
+    let createdId: string | undefined;
+    let abandoned = false;
+    const assertCreationActive = (): void => {
+      if (abandoned || errandCancelled()) throw new Error("The errand stopped before approval creation.");
+    };
     const onCreated: ApprovalCreateCommitHook = async (approval) => {
+      assertCreationActive();
       await storage.chatInlineApprovals.upsert({
         approvalId: approval.approvalId,
         sessionId,
@@ -385,9 +570,16 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         },
         createdAt: approval.createdAt,
       });
-      return undefined;
+      assertCreationActive();
+      createdId = approval.approvalId;
+      return {
+        finalize: () => {
+          assertCreationActive();
+          return undefined;
+        },
+      };
     };
-    return deps.approvals.createApproval(
+    const creation = deps.approvals.createApproval(
       {
         kind,
         riskLevel: "caution",
@@ -416,10 +608,39 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       },
       onCreated,
     );
+    approvalCreation = creation;
+    let accepted = false;
+    try {
+      const approval = await waitWhileActive(() => creation, ERRAND_APPROVAL_CREATION_TIMEOUT_MESSAGE);
+      if (!approval || errandCancelled()) return undefined;
+      accepted = true;
+      return approval;
+    } finally {
+      if (accepted) {
+        approvalCreation = undefined;
+      } else {
+        abandoned = true;
+        const immediate = createdId ? retireAbandonedApproval(createdId, false) : undefined;
+        // The transactional create can become visible after the bounded wait has ended.
+        void creation
+          .then(
+            (approval) => approval.approvalId,
+            () => createdId,
+          )
+          .then(async (approvalId) => {
+            if (approvalId && !(await immediate)) await retireAbandonedApproval(approvalId, true);
+          })
+          .finally(() => {
+            approvalCreation = undefined;
+          });
+        await immediate;
+      }
+    }
   };
 
-  const ask = async (input: ErrandApprovalInput, title: string): Promise<Asked> => {
+  const ask = async (input: ErrandApprovalInput, title: string): Promise<Asked | undefined> => {
     const origin = originOf(input.pageUrl);
+    const navigationRevision = requireBrowser().navigationRevision();
     const approval = await createActionApproval(
       {
         ...input,
@@ -432,7 +653,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       },
       title,
     );
-    return { approval, approvalId: approval.approvalId, input, origin };
+    return approval && { approval, approvalId: approval.approvalId, input, origin, navigationRevision };
   };
 
   /**
@@ -468,46 +689,60 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   /** True when the page still shows what the operator approved. */
-  const pageUnchanged = async (
-    asked: Asked,
-  ): Promise<{
-    unchanged: boolean;
-    originChanged: boolean;
-    target: ErrandTargetInfo | null;
-    dragSource?: ErrandTargetInfo | null;
-  }> => {
-    if (originOf(requireBrowser().currentUrl()) !== asked.origin) {
-      return { unchanged: false, originChanged: true, target: null };
-    }
-    const expectedTargets = [asked.input.target, ...(asked.input.dragSource ? [asked.input.dragSource] : [])];
+  const remainsOnApprovedPage = (asked: Asked): boolean =>
+    requireBrowser().navigationRevision() === asked.navigationRevision &&
+    requireBrowser().currentUrl() === asked.input.pageUrl;
+
+  const pageChange = (asked: Asked) => ({
+    unchanged: false,
+    originChanged: originOf(requireBrowser().currentUrl()) !== asked.origin,
+  });
+
+  const inspectApprovalTargets = async (input: ErrandApprovalInput, remainsCurrent: () => boolean) => {
+    const expectedTargets = [input.target, ...(input.dragSource ? [input.dragSource] : [])];
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.
     const targets: Array<ErrandTargetInfo | null> = [];
+    let unchanged = true;
     // Each read temporarily hides the same overlay; finish restoring it before hiding it for the next target.
     for (const [index, expected] of expectedTargets.entries()) {
-      targets.push(
-        await (
-          index === 0 && asked.input.targetsFocus
+      const wantsFocus = index === 0 && input.targetsFocus === true;
+      const target = await waitWhileActive(
+        () =>
+          wantsFocus
             ? requireBrowser().describeFocusedBeneathOverlay()
-            : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
-        ).catch(() => null),
-      );
+            : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y),
+        ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE,
+      ).catch(() => undefined);
+      if (errandCancelled() || !remainsCurrent()) return undefined;
+      // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
+      if (target === undefined) return undefined;
+      targets.push(target);
+      unchanged = unchanged && sameTarget(expected, target, wantsFocus);
     }
     return {
-      unchanged: expectedTargets.every((expected, index) =>
-        sameTarget(expected, targets[index] ?? null, index === 0 && asked.input.targetsFocus === true),
-      ),
-      originChanged: false,
+      unchanged,
       target: targets[0] ?? null,
-      ...(asked.input.dragSource ? { dragSource: targets[1] ?? null } : {}),
+      ...(input.dragSource ? { dragSource: targets[1] ?? null } : {}),
     };
+  };
+
+  const pageUnchanged = async (asked: Asked) => {
+    if (errandCancelled()) return undefined;
+    const current = () => remainsOnApprovedPage(asked);
+    if (!current()) return pageChange(asked);
+    const inspection = await inspectApprovalTargets(asked.input, current);
+    if (errandCancelled()) return undefined;
+    if (!current()) return pageChange(asked);
+    if (inspection) return { unchanged: inspection.unchanged, originChanged: false };
+    return undefined;
   };
 
   let lastReason: string | undefined;
   let inFlight = false;
 
   const request = async (initial: ErrandApprovalInput): Promise<ErrandApprovalAnswer> => {
-    if (inFlight) {
+    if (inFlight || approvalCreation || pendingCleanupId) {
       throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
     }
     inFlight = true;
@@ -520,14 +755,17 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const requestOnce = async (initial: ErrandApprovalInput): Promise<ErrandApprovalAnswer> => {
     lastReason = undefined;
+    browserApproved = undefined;
+    approvedNavigationRevision = undefined;
     let input = initial;
     let title = initial.title;
     let drivingBanner: Promise<string | null> | undefined;
     for (let reasks = 0; ; reasks += 1) {
-      if (signal.aborted) {
+      if (errandCancelled()) {
         return "stopped";
       }
       const asked = await ask(input, title);
+      if (!asked) return "stopped";
       pendingId = asked.approvalId;
       const stopListening = listen(asked.approvalId);
       drivingBanner ??= readDrivingBanner();
@@ -535,7 +773,9 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       const stopEscalation = scheduleEscalation(asked.approval);
       let decided: ApprovalRequest | undefined;
       try {
-        decided = await waitForDecision(asked.approvalId);
+        decided = await waitForDecision(asked.approvalId, undefined, async () => {
+          await recordCancelled(asked);
+        });
       } finally {
         pendingId = undefined;
         stopListening();
@@ -552,53 +792,110 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         return answer;
       }
       const check = await pageUnchanged(asked);
+      if (errandCancelled()) return recordCancelled(asked);
+      if (!check) {
+        await recordSuperseded(asked, false, false, "inspection_unavailable");
+        lastReason = "GoatCitadel could not verify the approved browser target.";
+        return "denied";
+      }
       if (check.unchanged) {
-        lastApproved = asked.approvalId;
-        await restoreDriving(drivingBanner, card.shown, input);
+        const restored = await restoreDriving(drivingBanner, card.shown, input).then(
+          () => pageUnchanged(asked),
+          () => undefined,
+        );
+        if (errandCancelled()) return recordCancelled(asked);
+        if (!restored?.unchanged) {
+          await recordSuperseded(
+            asked,
+            restored?.originChanged ?? false,
+            false,
+            restored ? "page_changed" : "inspection_unavailable",
+          );
+          lastReason = "GoatCitadel could not confirm the approved browser target after restoring the controls.";
+          return "denied";
+        }
+        browserApproved = { approvalId: asked.approvalId };
+        approvedNavigationRevision = asked.navigationRevision;
         return "approved";
       }
       const giveUp = reasks >= ERRAND_MAX_PAGE_CHANGED_REASKS;
-      await recordSuperseded(asked, check.originChanged, !giveUp);
       if (giveUp) {
+        await recordSuperseded(asked, check.originChanged, false);
         lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
         return "denied";
       }
       const pageUrl = requireBrowser().currentUrl();
-      const peopleScreenshotPng = await requireBrowser()
-        .captureForPeople()
-        .catch(() => input.peopleScreenshotPng);
+      const captureRevision = requireBrowser().navigationRevision();
+      const current = () =>
+        requireBrowser().currentUrl() === pageUrl && requireBrowser().navigationRevision() === captureRevision;
+      const replacement = await inspectApprovalTargets(input, current);
+      // Like model screenshots, replacement evidence is captured with the superseded card hidden.
+      const screenshot =
+        replacement &&
+        (await waitWhileActive(() => requireBrowser().captureForModel(), ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE).catch(
+          () => undefined,
+        ));
+      if (errandCancelled()) return recordCancelled(asked);
+      if (!replacement || !screenshot?.length || !current()) {
+        await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");
+        lastReason = "GoatCitadel could not capture fresh evidence for the changed page.";
+        return "denied";
+      }
+      await recordSuperseded(asked, check.originChanged, true);
+      if (!current()) {
+        lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
+        return "denied";
+      }
       input = {
         ...input,
         pageUrl,
-        peopleScreenshotPng,
-        target: check.target ?? input.target,
-        ...(input.dragSource ? { dragSource: check.dragSource ?? input.dragSource } : {}),
+        body: "Review the current page and target before approving.",
+        peopleScreenshotPng: screenshot,
+        target: replacement.target ?? unknownTarget(input.target.x, input.target.y),
+        ...(input.dragSource
+          ? { dragSource: replacement.dragSource ?? unknownTarget(input.dragSource.x, input.dragSource.y) }
+          : {}),
       };
       title = ERRAND_PAGE_CHANGED_TITLE;
     }
   };
 
   const requestDesktop = async (input: DesktopApprovalInput): Promise<ErrandApprovalAnswer> => {
-    if (inFlight) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
+    if (inFlight || approvalCreation || pendingCleanupId) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
     if (signal.aborted) return "stopped";
+    if (desktopApproved) throw new Error("The previous desktop dispatch receipt is still pending.");
     inFlight = true;
     try {
-      const { title, reason, category, binding, peopleScreenshotPng } = input;
+      const { title, reason, category, binding, peopleScreenshotPng, frame, app } = input;
       const approval = await createActionApproval(
         {
           category,
           body: reason,
           peopleScreenshotPng,
-          payload: { binding },
+          payload: { binding, frame, app },
         },
         title,
       );
+      if (!approval) return "stopped";
       pendingId = approval.approvalId;
       const stopListening = listen(pendingId);
       try {
-        const decision = await waitForDecision(pendingId, input.isCurrent);
+        const decision = await waitForDecision(pendingId, input.isCurrent, async (withheld) => {
+          desktopApproved = { approvalId: withheld.approvalId, frame };
+          try {
+            await recordDispatch("refused").catch((error: unknown) => {
+              if (desktopApproved?.writing) throw error;
+              return recordDispatch("refused");
+            });
+          } catch {
+            // eslint-disable-next-line no-console -- keep the receipt available for a retry.
+            console.warn("[goatcitadel] withheld desktop errand receipt could not be recorded", {
+              approvalId: withheld.approvalId,
+            });
+          }
+        });
         const answer = decision ? answerFor(decision) : "stopped";
-        if (answer === "approved") lastApproved = pendingId;
+        if (answer === "approved") desktopApproved = { approvalId: pendingId, frame };
         return answer;
       } finally {
         stopListening();
@@ -610,36 +907,74 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   const withdrawPending = async (actorId: string): Promise<void> => {
-    const approvalId = pendingId;
+    const approvalId = pendingId ?? pendingCleanupId;
     if (approvalId) {
-      await withdraw(approvalId, actorId);
+      await withdrawAndClearCleanup(approvalId, actorId);
       wakeAll();
     }
   };
 
   const recordAfterScreenshot = async (png: Buffer): Promise<void> => {
-    const approved = lastApproved;
-    if (!approved) {
-      return;
-    }
-    lastApproved = undefined;
-    const screenshot = await deps.attachments.upload({
-      sessionId,
-      fileName: "errand-after.png",
-      mimeType: "image/png",
-      bytes: png,
-      analysis: "skip",
+    const approved = browserApproved;
+    if (!approved) return;
+    const writing = persistApprovalReceipt(approvalEvents, approved, async () => {
+      const pageUrl = (approved.afterPageUrl ??= persistableUrl(requireBrowser().currentUrl()));
+      const screenshot = await uploadAfterEvidence(png);
+      return {
+        approvalId: approved.approvalId,
+        eventType: "errand_after_screenshot",
+        actorId: "system:errand",
+        payload: {
+          screenshotAttachmentId: screenshot.attachmentId,
+          screenshotSha256: screenshot.sha256,
+          pageUrl,
+        },
+      };
     });
-    await storage.approvalEvents.append({
-      approvalId: approved,
-      eventType: "errand_after_screenshot",
+    await waitForReceipt(writing);
+  };
+
+  const buildDispatchReceipt = async (
+    approved: DesktopApprovedAction,
+    dispatch: DesktopDispatchOutcome,
+    evidence?: DesktopEvidenceCapture,
+  ): Promise<ApprovalEventInput> => {
+    const before = approved.frame;
+    const after = evidence?.frame;
+    const sameLease =
+      after &&
+      before.frameId !== after.frameId &&
+      before.monitorId === after.monitorId &&
+      before.leaseEpoch === after.leaseEpoch &&
+      before.dpi === after.dpi;
+    const screenshot =
+      dispatch === "sent" && evidence && sameLease
+        ? await uploadAfterEvidence(evidence.png).catch(() => undefined)
+        : undefined;
+    return {
+      approvalId: approved.approvalId,
+      eventType: "errand_desktop_dispatch",
       actorId: "system:errand",
-      payload: {
-        screenshotAttachmentId: screenshot.attachmentId,
-        screenshotSha256: screenshot.sha256,
-        ...(browser ? { pageUrl: persistableUrl(browser.currentUrl()) } : {}),
-      },
+      payload: screenshot
+        ? {
+            dispatch,
+            frame: after,
+            screenshotAttachmentId: screenshot.attachmentId,
+            screenshotSha256: screenshot.sha256,
+          }
+        : { dispatch, afterImage: dispatch === "refused" ? "not_applicable" : "missing" },
+    };
+  };
+
+  const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
+    const approved = desktopApproved;
+    if (!approved) return;
+    const writing = persistApprovalReceipt(approvalEvents, approved, () =>
+      buildDispatchReceipt(approved, dispatch, evidence),
+    ).then(() => {
+      if (desktopApproved === approved) desktopApproved = undefined;
     });
+    await waitForReceipt(writing);
   };
 
   const isPending = async (approvalId: string): Promise<boolean> =>
@@ -651,10 +986,12 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   return {
     request,
     requestDesktop,
+    recordDispatch,
     withdrawPending,
     recordAfterScreenshot,
     isPending,
     pendingApprovalId: () => pendingId,
+    approvedNavigationRevision: () => approvedNavigationRevision,
     get lastReason() {
       return lastReason;
     },
@@ -664,10 +1001,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 /** Wires a gate into the errand loop's approval hooks. */
 export function errandLoopApprovalHooks(
   gate: ErrandApprovalGate,
-): Required<Pick<ErrandLoopDeps, "requestApproval" | "afterApprovedAction" | "lastDenialReason">> {
+): Required<
+  Pick<ErrandLoopDeps, "requestApproval" | "afterApprovedAction" | "lastDenialReason" | "approvedNavigationRevision">
+> {
   return {
     requestApproval: (input) => gate.request(input),
-    afterApprovedAction: (png) => gate.recordAfterScreenshot(png),
+    afterApprovedAction: (png) => gate.recordAfterScreenshot(png).catch(() => gate.recordAfterScreenshot(png)),
     lastDenialReason: () => gate.lastReason,
+    approvedNavigationRevision: () => gate.approvedNavigationRevision(),
   };
 }
