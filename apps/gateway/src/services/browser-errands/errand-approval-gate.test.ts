@@ -184,7 +184,7 @@ function createFakeBrowser(url = "https://shop.example/checkout") {
   return { browser, state };
 }
 
-function setup(options: { now?: () => number; failSupersededAppend?: boolean } = {}) {
+function setup(options: { now?: () => number; failSupersededAppend?: boolean; failDecisionRead?: () => boolean } = {}) {
   const { db, SESSION_ID, TURN_ID } = openStorage();
   const host = createHost(db);
   const runtime = new ApprovalRuntimeService(host as never);
@@ -208,19 +208,25 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
     toolRunId: "tool-run-1",
     browser: fake.browser as unknown as ErrandApprovalGateDeps["browser"],
     approvals: runtime,
-    storage: options.failSupersededAppend
-      ? ({
-          approvals: host.storage.approvals,
-          chatInlineApprovals: host.storage.chatInlineApprovals,
-          approvalEvents: {
-            append: async (event: Parameters<typeof host.storage.approvalEvents.append>[0]) => {
-              if (event.eventType === "superseded") throw new Error("disk full");
-              return host.storage.approvalEvents.append(event);
+    storage:
+      options.failSupersededAppend || options.failDecisionRead
+        ? ({
+            approvals: {
+              get: async (approvalId: string) => {
+                if (options.failDecisionRead?.()) throw new Error("decision read failed");
+                return host.storage.approvals.get(approvalId);
+              },
             },
-            listByApprovalId: (approvalId: string) => host.storage.approvalEvents.listByApprovalId(approvalId),
-          },
-        } as unknown as ErrandApprovalGateDeps["storage"])
-      : host.storage,
+            chatInlineApprovals: host.storage.chatInlineApprovals,
+            approvalEvents: {
+              append: async (event: Parameters<typeof host.storage.approvalEvents.append>[0]) => {
+                if (event.eventType === "superseded") throw new Error("disk full");
+                return host.storage.approvalEvents.append(event);
+              },
+              listByApprovalId: (approvalId: string) => host.storage.approvalEvents.listByApprovalId(approvalId),
+            },
+          } as unknown as ErrandApprovalGateDeps["storage"])
+        : host.storage,
     attachments,
     realtime: {
       subscribeRealtime: (listener) => {
@@ -265,6 +271,21 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean } =
 }
 
 describe("errand approval gate", () => {
+  it("retains a committed approval for cleanup when reading its decision and the first withdrawal fail", async () => {
+    let failRead = false;
+    const { deps, db, gate, waitForPending } = setup({ failDecisionRead: () => failRead });
+    const answer = gate.request(approvalInput());
+    const id = await waitForPending();
+    const withdraw = vi.spyOn(deps.approvals, "withdrawApproval").mockRejectedValueOnce(new Error("storage offline"));
+    failRead = true;
+    await expect(answer).rejects.toThrow("decision read failed");
+    expect(db.approvals.get(id).status).toBe("pending");
+    expect(gate.pendingApprovalId()).toBeUndefined();
+    await gate.withdrawPending("operator:retry");
+    expect(withdraw).toHaveBeenNthCalledWith(2, id, "operator:retry");
+    expect(db.approvals.get(id).status).toBe("rejected");
+  });
+
   it("withdraws a desktop approval when its native frame becomes stale", async () => {
     const { deps, db, waitForPending, host } = setup();
     const gate = createDesktopErrandApprovalGate(deps);

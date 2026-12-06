@@ -179,6 +179,7 @@ export class BrowserErrandService {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Map<string, ErrandStatusView>();
   private readonly gateDependencies: GateDeps;
+  private readonly disposeSettleMs: number;
   private disposed = false;
 
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
@@ -186,6 +187,7 @@ export class BrowserErrandService {
 
   public constructor(private readonly deps: BrowserErrandServiceDeps) {
     this.gateDependencies = deps.gate;
+    this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;
     this.channelReplies = deps.channelReplies?.(this);
   }
 
@@ -337,11 +339,16 @@ export class BrowserErrandService {
     const errand = this.active;
     if (errand) {
       errand.stopping = true;
+      const settleMs = this.disposeSettleMs;
+      const deadline = performance.now() + settleMs;
       // Withdraw while storage is still open, so no approval is left pending after shutdown.
-      await errand.gate?.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+      await this.settleWithin(
+        errand.gate?.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined),
+        settleMs,
+      );
       errand.controller.abort();
       this.resolveHandBack(errand, "stopped");
-      await this.settleWithin(errand.settled, this.deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS);
+      await this.settleWithin(errand.settled, deadline - performance.now());
     }
     const browser = this.browser;
     this.browser = undefined;
@@ -524,6 +531,7 @@ export class BrowserErrandService {
     const hooks = errandLoopApprovalHooks(gate);
     const uploads: Array<Promise<void>> = [];
     let lastThumbnailStep = -ERRAND_THUMBNAIL_EVERY_STEPS;
+    let lastPublishedThumbnailStep = Number.NEGATIVE_INFINITY;
     const upload = async (fileName: string, png: Buffer): Promise<string> =>
       (
         await this.gateDependencies.attachments.upload({
@@ -555,6 +563,10 @@ export class BrowserErrandService {
         } catch (error) {
           // The approval could not be recorded or withdrawn; the errand must not act without one.
           stopApprovalUnrecorded(errand, error);
+          await this.settleWithin(
+            gate.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined),
+            this.disposeSettleMs,
+          );
           return "stopped";
         } finally {
           this.settleState(errand);
@@ -579,11 +591,15 @@ export class BrowserErrandService {
         errand.view.stepCount = progress.step;
         errand.view.stepText = progress.text;
         if (progress.modelScreenshotPng && progress.step - lastThumbnailStep >= ERRAND_THUMBNAIL_EVERY_STEPS) {
-          lastThumbnailStep = progress.step;
+          const thumbnailStep = progress.step;
+          lastThumbnailStep = thumbnailStep;
           uploads.push(
             upload("errand-step.png", progress.modelScreenshotPng)
               .then((attachmentId) => {
-                errand.view.thumbnailAttachmentId = attachmentId;
+                if (thumbnailStep > lastPublishedThumbnailStep) {
+                  lastPublishedThumbnailStep = thumbnailStep;
+                  errand.view.thumbnailAttachmentId = attachmentId;
+                }
               })
               .catch(() => undefined),
           );
@@ -755,9 +771,6 @@ export class BrowserErrandService {
         errand.view.state = "running";
         void this.renderDriving(browser, ERRAND_BANNER_TEXT).catch(() => undefined);
         return;
-      default:
-        // Approve and Not now belong to the approval gate.
-        return;
     }
   }
 
@@ -867,14 +880,17 @@ export class BrowserErrandService {
   }
 
   private async settleWithin(settled: Promise<void> | undefined, ms: number): Promise<void> {
-    if (!settled) return;
+    if (!settled || ms <= 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, ms);
       timer.unref?.();
     });
-    await Promise.race([settled, bound]);
-    clearTimeout(timer);
+    try {
+      await Promise.race([settled, bound]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private clearIdleTimer(): void {

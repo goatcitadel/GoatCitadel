@@ -201,6 +201,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     return browser;
   };
   let pendingId: string | undefined;
+  let pendingCleanupId: string | undefined;
   let lastApproved: string | undefined;
   let approvedNavigationRevision: number | undefined;
   let desktopApproved: { approvalId: string; frame: DesktopEvidenceFrame } | undefined;
@@ -246,6 +247,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     }
   };
 
+  const withdrawAndClearCleanup = async (approvalId: string, actorId: string): Promise<void> => {
+    await withdraw(approvalId, actorId);
+    if (pendingCleanupId === approvalId) pendingCleanupId = undefined;
+  };
+
   /** Waits for a decision; undefined means the errand was stopped (the approval is withdrawn). */
   const waitForDecision = async (
     approvalId: string,
@@ -259,18 +265,25 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       }
       return undefined;
     };
-    for (;;) {
-      if (signal.aborted) {
-        return stopWaiting();
+    try {
+      for (;;) {
+        if (signal.aborted) {
+          return await stopWaiting();
+        }
+        const current = await storage.approvals.get(approvalId);
+        if (current.status !== "pending") {
+          return await withCanonicalApprovalOutcome(storage, current);
+        }
+        if (isCurrent && !(await isCurrent().catch(() => false))) {
+          return await stopWaiting();
+        }
+        await sleep();
       }
-      const current = await storage.approvals.get(approvalId);
-      if (current.status !== "pending") {
-        return withCanonicalApprovalOutcome(storage, current);
-      }
-      if (isCurrent && !(await isCurrent().catch(() => false))) {
-        return stopWaiting();
-      }
-      await sleep();
+    } catch (error) {
+      pendingCleanupId = approvalId;
+      // Preserve the decision-read failure. If storage is still unavailable, Stop or shutdown can retry withdrawal.
+      await withdrawAndClearCleanup(approvalId, ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+      throw error;
     }
   };
 
@@ -548,7 +561,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   let inFlight = false;
 
   const request = async (initial: ErrandApprovalInput): Promise<ErrandApprovalAnswer> => {
-    if (inFlight) {
+    if (inFlight || pendingCleanupId) {
       throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
     }
     inFlight = true;
@@ -659,7 +672,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   const requestDesktop = async (input: DesktopApprovalInput): Promise<ErrandApprovalAnswer> => {
-    if (inFlight) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
+    if (inFlight || pendingCleanupId) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
     if (signal.aborted) return "stopped";
     inFlight = true;
     try {
@@ -693,9 +706,9 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   const withdrawPending = async (actorId: string): Promise<void> => {
-    const approvalId = pendingId;
+    const approvalId = pendingId ?? pendingCleanupId;
     if (approvalId) {
-      await withdraw(approvalId, actorId);
+      await withdrawAndClearCleanup(approvalId, actorId);
       wakeAll();
     }
   };

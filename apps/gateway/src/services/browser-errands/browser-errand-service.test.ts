@@ -499,6 +499,37 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it("keeps the newest successfully uploaded thumbnail when an older upload finishes last", async () => {
+    let finishOldThumbnail!: () => void;
+    const oldThumbnail = new Promise<{ attachmentId: string; sha256: string }>((resolve) => {
+      finishOldThumbnail = () => resolve({ attachmentId: "old-thumbnail", sha256: "old" });
+    });
+    const { service } = buildService(vi.fn, {
+      gate: {
+        approvals: {} as never,
+        storage: {} as never,
+        realtime: { subscribeRealtime: () => () => undefined },
+        attachments: {
+          upload: async ({ bytes }) =>
+            bytes.toString() === "older" ? oldThumbnail : { attachmentId: "new-thumbnail", sha256: "new" },
+        },
+      },
+      runLoop: async (deps) => {
+        deps.onProgress({ step: 1, text: "first", modelScreenshotPng: Buffer.from("older") });
+        deps.onProgress({ step: 4, text: "latest", modelScreenshotPng: Buffer.from("newer") });
+        await vi.waitFor(() => expect(service.getStatus("tool-run-1")?.thumbnailAttachmentId).toBe("new-thumbnail"));
+        finishOldThumbnail();
+        return outcome("done", { steps: 4 });
+      },
+    });
+    await service.run(errandRequest());
+    expect(service.getStatus("tool-run-1")).toMatchObject({
+      state: "finished",
+      thumbnailAttachmentId: "new-thumbnail",
+    });
+    await service.dispose();
+  });
+
   it("pauses on Take over, resumes on Hand back, and stops from the window", async () => {
     let captures = 0;
     const { service, browser } = buildService(vi.fn, {
@@ -623,6 +654,28 @@ describe("BrowserErrandService stop", () => {
 });
 
 describe("BrowserErrandService dispose", () => {
+  it("aborts the errand and closes Chrome even when approval withdrawal stalls", async () => {
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = fakeGate(vi.fn, { withdrawPending: vi.fn(() => new Promise<void>(() => undefined)) });
+    const { service, browser } = buildService(vi.fn, {
+      createGate: () => gate,
+      disposeSettleMs: 20,
+      runLoop: async (deps) => {
+        started();
+        return await untilAborted(deps);
+      },
+    });
+    const errand = service.run(errandRequest());
+    await running;
+    await service.dispose();
+    expect(gate.withdrawPending).toHaveBeenCalledOnce();
+    expect(browser.close).toHaveBeenCalledOnce();
+    await expect(errand).resolves.toMatchObject({ outcome: "stopped" });
+  });
+
   it("withdraws a pending approval before dispose resolves, then closes the window", async () => {
     const order: string[] = [];
     let asked!: () => void;

@@ -276,6 +276,8 @@ On `474aaa371`, the open Standard queue had 71 Win32 calls, 41 unmanaged declara
 
 ## 8. Code Quality — AI findings
 
+On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the Browser Errands overlay. The overlay displays the target and directs the operator to Chat. Its event parser deliberately accepts only Stop, Take over, and Hand back, and the overlay tests reject approval events. Browser page input must never resolve an operator approval.
+
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a
 pre-built diff with an "Open pull request" button.
 
