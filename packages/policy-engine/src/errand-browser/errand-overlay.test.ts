@@ -483,28 +483,48 @@ describe("errand overlay", () => {
   it("automation input is cleared on a page opened during dispatch", async () => {
     const { browser, events } = await openErrand();
     const context = browser.page().context();
-    const second = await browser.overlay.withAutomationInput(async () => {
-      const page = await context.newPage();
-      await page.goto(baseUrl);
-      await sleep(200);
-      return page;
+    type SessionTarget = Parameters<typeof context.newCDPSession>[0];
+    const flags = new Map<SessionTarget, boolean[]>();
+    const createSession = context.newCDPSession.bind(context);
+    const restore: Array<() => void> = [];
+    const sessions = vi.spyOn(context, "newCDPSession").mockImplementation(async (target) => {
+      const session = await createSession(target);
+      const observed: boolean[] = [];
+      flags.set(target, observed);
+      const sendCommand = session.send.bind(session);
+      const send = vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+        const response = await sendCommand(method, params);
+        if (
+          method === "Runtime.evaluate" &&
+          params &&
+          "expression" in params &&
+          params.expression.includes(".setAutomationInput(")
+        ) {
+          const value = (response as { result?: { value?: { automation?: boolean } } }).result?.value?.automation;
+          if (typeof value === "boolean") observed.push(value);
+        }
+        return response;
+      });
+      restore.push(() => send.mockRestore());
+      return session;
     });
-    const resolvedAt = Date.now();
-    expect(browser.page()).toBe(second);
-    await browser.overlay.render(drivingState());
-    await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.bannerText === BANNER,
-    );
-    await sleep(200);
-    await second.keyboard.press("Escape");
-    await waitFor(
-      async () => events.length,
-      (count) => count > 0,
-    );
-    expect(events).toEqual([{ type: "stop" }]);
-    // Well inside the world-side self-expiry, so this proves the explicit clear reached the new page.
-    expect(Date.now() - resolvedAt).toBeLessThan(1_500);
+    try {
+      const second = await browser.overlay.withAutomationInput(async () => {
+        const page = await context.newPage();
+        await page.goto(baseUrl);
+        await expect.poll(() => flags.get(page)?.includes(true)).toBe(true);
+        return page;
+      });
+      expect(browser.page()).toBe(second);
+      expect(flags.get(second)?.at(-1)).toBe(false);
+      await browser.overlay.render(drivingState());
+      await sleep(200);
+      await second.keyboard.press("Escape");
+      await expect.poll(() => events.slice()).toEqual([{ type: "stop" }]);
+    } finally {
+      sessions.mockRestore();
+      for (const callback of restore) callback();
+    }
   }, 60_000);
 });
 
