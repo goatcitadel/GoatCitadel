@@ -292,6 +292,40 @@ function setup(
 }
 
 describe("errand approval gate", () => {
+  it("stops while the approval evidence upload stalls without creating an approval", async () => {
+    const { attachments, controller, db, gate, SESSION_ID } = setup();
+    const started = Promise.withResolvers<void>();
+    attachments.upload.mockImplementationOnce(() => {
+      started.resolve();
+      return new Promise<never>(() => undefined);
+    });
+    const answer = gate.request(approvalInput());
+    await started.promise;
+    controller.abort();
+    await expect(answer).resolves.toBe("stopped");
+    expect(db.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
+  });
+
+  it("withdraws a committed approval while its creation response is still in flight", async () => {
+    const { controller, db, deps, gate, waitForPending } = setup();
+    const release = Promise.withResolvers<void>();
+    const create = deps.approvals.createApproval.bind(deps.approvals);
+    vi.spyOn(deps.approvals, "createApproval").mockImplementationOnce(async (input, onCreated) => {
+      const approval = await create(input, onCreated);
+      await release.promise;
+      return approval;
+    });
+    try {
+      const answer = gate.request(approvalInput());
+      const id = await waitForPending();
+      controller.abort();
+      await expect(answer).resolves.toBe("stopped");
+      expect(db.approvals.get(id).status).toBe("rejected");
+    } finally {
+      release.resolve();
+    }
+  });
+
   it.each(["browser", "desktop"] as const)(
     "retains a committed %s approval when its decision read and withdrawal fail",
     async (surface) => {
