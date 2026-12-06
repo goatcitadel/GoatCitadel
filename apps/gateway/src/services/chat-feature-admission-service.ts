@@ -57,7 +57,8 @@ export interface ChatFeatureAdmissionHost {
   getModelContextWindow(providerId: string, model: string): number | undefined;
   routeFingerprint(
     primary: { providerId: string; model: string },
-    fallback?: ChatProviderFallbackPreference,
+    fallback?: ChatProviderFallbackPreference | readonly ChatProviderFallbackPreference[],
+    fallbackPreferenceSha256?: string,
   ): string | undefined;
   resolveRequesterConnections?(input: {
     admission: ActiveTurnAdmission;
@@ -158,13 +159,24 @@ export async function resolveChatFeatureAdmission(
   if (
     route?.effectiveProviderId &&
     route.effectiveModel &&
-    (input.explicitContextRequested || (route.providerFallback && (await isEnabled("chatProviderFallbackV1Enabled"))))
+    (input.explicitContextRequested ||
+      ((route.providerFallback || route.providerFallbacks?.length) &&
+        (await isEnabled("chatProviderFallbackV1Enabled"))))
   ) {
     const primary = { providerId: route.effectiveProviderId, model: route.effectiveModel };
-    const fallback = (await isEnabled("chatProviderFallbackV1Enabled")) ? route.providerFallback : undefined;
-    const fingerprint = host.routeFingerprint(primary, fallback);
-    if (fingerprint) references.providerRoute = { primary, ...(fallback ? { fallback } : {}), fingerprint };
-    else if (input.explicitContextRequested)
+    const enabled = await isEnabled("chatProviderFallbackV1Enabled");
+    const fallbacks = enabled ? route.providerFallbacks : undefined;
+    const fallback = enabled && !fallbacks ? route.providerFallback : undefined;
+    const fallbackPreferenceSha256 = fallbacks ? route.fallbackPreferenceSha256 : undefined;
+    const fingerprint = host.routeFingerprint(primary, fallbacks ?? fallback, fallbackPreferenceSha256);
+    if (fingerprint) {
+      references.providerRoute = {
+        primary,
+        ...(fallback ? { fallback } : {}),
+        ...(fallbacks ? { fallbacks, fallbackPreferenceSha256 } : {}),
+        fingerprint,
+      };
+    } else if (input.explicitContextRequested)
       throw new ConflictError({ message: "Explicit context requires a verifiable provider route." });
   }
   if (

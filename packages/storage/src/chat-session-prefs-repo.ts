@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
-import { NotFoundError } from "@goatcitadel/contracts";
+import {
+  hasDistinctChatProviderFallbackTargets,
+  MAX_CHAT_PROVIDER_FALLBACKS,
+  NotFoundError,
+} from "@goatcitadel/contracts";
 import { ChatSessionRevisionRepository } from "./chat-session-revision-repo.js";
 import type {
   ChatApprovalMode,
@@ -55,6 +59,7 @@ export interface ChatSessionPrefsPatchInput {
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference | null;
+  providerFallbacks?: ChatProviderFallbackPreference[];
   imageProviderId?: string;
   imageModel?: string;
   webMode?: ChatWebMode;
@@ -358,13 +363,18 @@ export class ChatSessionPrefsRepository {
         : (current.imageProviderId ?? null);
     const imageProviderChanged =
       input.imageProviderId !== undefined && nextImageProviderId !== (current.imageProviderId ?? null);
+    let providerFallbacks = input.providerFallbacks;
+    if (input.providerFallback !== undefined) {
+      if (providerFallbacks !== undefined) throw new TypeError("Supply only one Chat provider fallback field");
+      providerFallbacks = input.providerFallback === null ? [] : [input.providerFallback];
+    }
     const next = {
       sessionId,
       mode: "chat",
       planningMode: input.planningMode ?? current.planningMode,
       providerId: nextProviderId,
-      providerFallbackJson: encodeProviderFallback(
-        input.providerFallback === undefined ? current.providerFallback : input.providerFallback,
+      providerFallbackJson: encodeProviderFallbacks(
+        providerFallbacks === undefined ? current.providerFallbacks : providerFallbacks,
       ),
       model:
         input.model !== undefined ? normalizeOptional(input.model) : providerChanged ? null : (current.model ?? null),
@@ -449,6 +459,7 @@ export class ChatSessionPrefsRepository {
 }
 
 function mapRow(row: ChatSessionPrefsRow): ChatSessionPrefsRecord {
+  const providerFallbacks = decodeProviderFallbacks(row.provider_fallback_json);
   return {
     sessionId: row.session_id,
     revision: normalizeAggregateRevision(row.aggregate_revision),
@@ -456,7 +467,8 @@ function mapRow(row: ChatSessionPrefsRow): ChatSessionPrefsRecord {
     planningMode: row.planning_mode,
     providerId: row.provider_id ?? undefined,
     model: row.model ?? undefined,
-    providerFallback: decodeProviderFallback(row.provider_fallback_json),
+    providerFallback: providerFallbacks?.[0],
+    providerFallbacks,
     imageProviderId: row.image_provider_id ?? undefined,
     imageModel: row.image_model ?? undefined,
     webMode: row.web_mode,
@@ -485,13 +497,28 @@ function normalizeOptional(value: string): string | null {
 
 // Stored preferences express consent and a target, never runtime authority.
 // Malformed persisted data fails closed instead of widening fallback routing.
-function decodeProviderFallback(value: string | null | undefined): ChatProviderFallbackPreference | undefined {
+function decodeProviderFallbacks(value: string | null | undefined): ChatProviderFallbackPreference[] | undefined {
   if (value == null) return undefined;
-  return validateProviderFallback(JSON.parse(value) as unknown);
+  const parsed: unknown = JSON.parse(value);
+  return validateProviderFallbacks(Array.isArray(parsed) ? parsed : [parsed]);
 }
 
-function encodeProviderFallback(value: ChatProviderFallbackPreference | null | undefined): string | null {
-  return value == null ? null : JSON.stringify(validateProviderFallback(value));
+function encodeProviderFallbacks(value: ChatProviderFallbackPreference[] | undefined): string | null {
+  if (value === undefined) return null;
+  const fallbacks = validateProviderFallbacks(value);
+  return fallbacks ? JSON.stringify(fallbacks) : null;
+}
+
+function validateProviderFallbacks(value: unknown): ChatProviderFallbackPreference[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_CHAT_PROVIDER_FALLBACKS) {
+    throw new TypeError("Invalid Chat provider fallback list");
+  }
+  if (value.length === 0) return undefined;
+  const fallbacks = value.map(validateProviderFallback);
+  if (!hasDistinctChatProviderFallbackTargets(fallbacks)) {
+    throw new TypeError("Duplicate Chat provider fallback target");
+  }
+  return fallbacks;
 }
 
 function validateProviderFallback(value: unknown): ChatProviderFallbackPreference {
@@ -551,7 +578,7 @@ function isSemanticNoop(
     next.planningMode === current.planningMode &&
     next.providerId === (current.providerId ?? null) &&
     next.model === (current.model ?? null) &&
-    next.providerFallbackJson === encodeProviderFallback(current.providerFallback) &&
+    next.providerFallbackJson === encodeProviderFallbacks(current.providerFallbacks) &&
     next.imageProviderId === (current.imageProviderId ?? null) &&
     next.imageModel === (current.imageModel ?? null) &&
     next.webMode === current.webMode &&

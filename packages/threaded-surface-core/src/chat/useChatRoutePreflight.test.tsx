@@ -139,6 +139,38 @@ describe("useChatRoutePreflight", () => {
     act(() => renderer.unmount());
   });
 
+  it("previews the stored backup chain again when only a later backup changes", async () => {
+    const first = { providerId: "hosted", model: "first-backup", allowLocalToCloud: true };
+    const tail = { providerId: "hosted", model: "second-backup", allowLocalToCloud: true };
+    let latest: ReturnType<typeof useChatRoutePreflight>;
+    const prefsFor = (model: string) => ({
+      ...CHAT_PREFS,
+      providerFallback: first,
+      providerFallbacks: [first, { ...tail, model }],
+    });
+    function Harness({ prefs }: { prefs: typeof CHAT_PREFS }) {
+      latest = useChatRoutePreflight({
+        sessionId: "session-1",
+        prefs,
+        displayAction: "send",
+      });
+      return null;
+    }
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness prefs={prefsFor(tail.model)} />);
+    });
+    expect(preflightChatRoute.mock.calls[0]?.[1].providerFallback).toBeUndefined();
+    await act(async () => renderer.update(<Harness prefs={prefsFor("updated-backup")} />));
+    expect(preflightChatRoute).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await latest.ensureFreshPreflight({ action: "send" });
+    });
+    expect(preflightChatRoute).toHaveBeenCalledTimes(2);
+    await act(async () => renderer.unmount());
+  });
+
   it("keeps the last result while a changed draft is checked, and drops it when the check fails", async () => {
     vi.useFakeTimers();
     let latest: ReturnType<typeof useChatRoutePreflight> | null = null;

@@ -12,7 +12,7 @@ import { verifyChatRoutedContextSnapshot, type AsyncStorage } from "@goatcitadel
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
-import { fingerprintChatProviderFallbackRoute } from "./chat-provider-fallback-admission.js";
+import { fingerprintAdmittedChatProviderRoute } from "./chat-provider-fallback-admission.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import { buildChatRoutedContextSnapshot } from "./chat-routed-context-service.js";
 import { projectMcpAdmissionContextBudgetTools } from "./mcp-admission-context-budget.js";
@@ -193,8 +193,8 @@ export async function prepareAdmittedExplicitContextRequest(
       const route = features.references.providerRoute;
       if (
         !route ||
-        fingerprintChatProviderFallbackRoute(host.llmService, route.primary, route.fallback) !== route.fingerprint ||
-        ![route.primary, route.fallback].some(
+        fingerprintAdmittedChatProviderRoute(host.llmService, route) !== route.fingerprint ||
+        ![route.primary, ...(route.fallbacks ?? [route.fallback])].some(
           (target) => target && target.providerId === effective.providerId && target.model === effective.model,
         )
       ) {
@@ -389,10 +389,7 @@ export interface ExplicitContextPreparationPort {
   prepare(input: ExplicitContextPreparationInput): ReturnType<typeof prepareRoutedContextAdmission>;
 }
 /** Compatibility hosts may supply the original narrow callbacks; Gateway supplies its dedicated internal port. */
-export function prepareChatRoutedContextAdmission(
-  host: ChatTurnPrepHost,
-  input: ExplicitContextPreparationInput,
-) {
+export function prepareChatRoutedContextAdmission(host: ChatTurnPrepHost, input: ExplicitContextPreparationInput) {
   if (host.explicitContextPreparation) return host.explicitContextPreparation.prepare(input);
   return prepareRoutedContextAdmission(host, input);
 }

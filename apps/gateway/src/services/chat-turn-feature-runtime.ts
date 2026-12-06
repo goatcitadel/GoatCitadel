@@ -101,7 +101,12 @@ export async function bindFeatureContextRequest(
     sessionId: input.sessionId,
     turnId: input.turnId,
     ...(providerRoute
-      ? { allowedRoutes: [providerRoute.primary, ...(providerRoute.fallback ? [providerRoute.fallback] : [])] }
+      ? {
+          allowedRoutes: [
+            providerRoute.primary,
+            ...(providerRoute.fallbacks ?? (providerRoute.fallback ? [providerRoute.fallback] : [])),
+          ],
+        }
       : {}),
     runId: input.canonicalDurableRunId ?? input.policyRunId ?? "",
     check: () => assertFeatureTurnExternalDispatch(host, input),

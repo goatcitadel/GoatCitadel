@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasDistinctChatProviderFallbackTargets, MAX_CHAT_PROVIDER_FALLBACKS } from "./chat.js";
 import { assertWorkPassportRecord, type WorkPassportRecord } from "./work-passport.js";
 
 const identifier = z
@@ -338,9 +339,21 @@ export const chatTurnFeatureReferencesSchema = z
       .object({
         primary: routeTarget,
         fallback: routeTarget.extend({ allowLocalToCloud: z.boolean() }).strict().optional(),
+        fallbacks: z
+          .array(routeTarget.extend({ allowLocalToCloud: z.boolean() }).strict())
+          .min(1)
+          .max(MAX_CHAT_PROVIDER_FALLBACKS)
+          .refine(hasDistinctChatProviderFallbackTargets)
+          .optional(),
+        fallbackPreferenceSha256: digest.optional(),
         fingerprint: digest,
       })
       .strict()
+      .refine((route) =>
+        route.fallbacks
+          ? !route.fallback && Boolean(route.fallbackPreferenceSha256)
+          : route.fallbackPreferenceSha256 === undefined,
+      )
       .optional(),
     selectedSkills: z
       .object({

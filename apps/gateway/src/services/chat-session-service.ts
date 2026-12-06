@@ -377,6 +377,7 @@ export async function forkChatSessionFromTurn(
         revision: _revision,
         createdAt: _createdAt,
         updatedAt: _updatedAt,
+        providerFallback: _providerFallback,
         ...prefs
       } = sourcePrefs;
       await deps.storage.chatSessionPrefs.patch(created.sessionId, prefs, createdAt);

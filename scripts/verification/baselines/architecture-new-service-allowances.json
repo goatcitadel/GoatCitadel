@@ -3325,6 +3325,14 @@
       "evidence": "chat-capability-discovery-service.test.ts covers denied, inactive, probe-failure and frozen-profile filtering and describe answering a denied tool like an unknown one. The collector measures five dependency accesses and three host callbacks; the discovery service drops to 5/5 and the knowledge wiring to 9.",
       "maxHostCallbacks": 3,
       "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/chat-provider-fallback-cooldown.ts",
+      "planStep": "C0",
+      "reason": "F3 Task 3.3 shares rate-limit cooldown and probe reservations between the two completion paths.",
+      "evidence": "Focused tests cover Chat and model isolation, cooldown and probe timing, and concurrent recovery.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

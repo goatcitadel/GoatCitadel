@@ -382,6 +382,8 @@ function withoutFallback(descriptor: ResolvedChatRouteDescriptor): ResolvedChatR
     fallbackResult: "not_applicable",
     fallbackTarget: undefined,
     providerFallback: undefined,
+    providerFallbacks: undefined,
+    fallbackPreferenceSha256: undefined,
   };
 }
 
@@ -390,6 +392,25 @@ function keepLocalDescriptor(
   descriptor: ResolvedChatRouteDescriptor,
   citadelId: string,
 ): ResolvedChatRouteDescriptor {
+  if (descriptor.providerFallbacks) {
+    const providerFallbacks = descriptor.providerFallbacks.filter((target) =>
+      runtime.providers.some((provider) => provider.providerId === target.providerId && isRouteLocalProvider(provider)),
+    );
+    const providerFallback = providerFallbacks[0];
+    return {
+      ...(providerFallback
+        ? {
+            ...descriptor,
+            providerFallbacks,
+            providerFallback,
+            fallbackTarget: { providerId: providerFallback.providerId, model: providerFallback.model },
+            fallbackResult: "same_boundary" as const,
+          }
+        : withoutFallback(descriptor)),
+      wardReasonCode: "citadel_ward_route_local",
+      wardCitadelId: citadelId,
+    };
+  }
   const fallbackProvider = descriptor.providerFallback
     ? runtime.providers.find((provider) => provider.providerId === descriptor.providerFallback?.providerId)
     : undefined;

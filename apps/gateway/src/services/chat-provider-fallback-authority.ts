@@ -1,6 +1,15 @@
-import type { ChatCompletionRequest } from "@goatcitadel/contracts";
+import {
+  hasDistinctChatProviderFallbackTargets,
+  MAX_CHAT_PROVIDER_FALLBACKS,
+  type ChatCompletionRequest,
+  type ChatProviderFallbackPreference,
+} from "@goatcitadel/contracts";
 import type { LlmService } from "./llm-service.js";
-import { LlmDispatchGuardRejectedError, type LlmDispatchGuard } from "./llm-dispatch-guard.js";
+import {
+  LlmDispatchGuardRejectedError,
+  type LlmDispatchGuard,
+  type LlmDispatchGuardInput,
+} from "./llm-dispatch-guard.js";
 
 const AUTHORIZATION = Symbol("chat-provider-fallback-authorization");
 const REQUIRED = Symbol("chat-provider-fallback-required");
@@ -19,11 +28,17 @@ interface AuthorityState {
   turnId: string;
   runId: string;
   primary: Readonly<Route>;
-  fallback: Readonly<Route>;
-  allowLocalToCloud: boolean;
-  revalidateBeforeFallback: (request: ChatCompletionRequest) => Promise<void>;
-  dispatchGuard: LlmDispatchGuard;
-  claimed: boolean;
+  fallbacks: readonly Readonly<ChatProviderFallbackPreference>[];
+  revalidateBeforeFallback: (
+    request: ChatCompletionRequest,
+    target: Readonly<ChatProviderFallbackPreference>,
+  ) => Promise<void>;
+  dispatchGuard: (
+    input: LlmDispatchGuardInput,
+    request: ChatCompletionRequest,
+    target: Readonly<ChatProviderFallbackPreference>,
+  ) => Promise<void>;
+  claimed: Set<number>;
 }
 
 type BoundRequest = ChatCompletionRequest & {
@@ -34,34 +49,38 @@ type BoundRequest = ChatCompletionRequest & {
 /** Only the canonical admission owner may issue this process-local handle after
  * validating the durable route receipt. JSON cannot manufacture or retain it. */
 export function issueChatProviderFallbackAuthorization(
-  input: Omit<AuthorityState, "claimed">,
+  input: Omit<AuthorityState, "claimed" | "fallbacks"> &
+    ({ fallback: Route; allowLocalToCloud: boolean } | { fallbacks: readonly ChatProviderFallbackPreference[] }),
 ): ChatProviderFallbackAuthorization {
+  const fallbacks =
+    "fallbacks" in input ? input.fallbacks : [{ ...input.fallback, allowLocalToCloud: input.allowLocalToCloud }];
   for (const value of [
     input.sessionId,
     input.turnId,
     input.runId,
     input.primary.providerId,
     input.primary.model,
-    input.fallback.providerId,
-    input.fallback.model,
+    ...fallbacks.flatMap(({ providerId, model }) => [providerId, model]),
   ]) {
     if (typeof value !== "string" || !value.trim() || value.length > 512)
       reject("Invalid fallback authority identity.");
   }
   if (
-    input.primary.providerId === input.fallback.providerId ||
-    typeof input.allowLocalToCloud !== "boolean" ||
+    fallbacks.length === 0 ||
+    fallbacks.length > MAX_CHAT_PROVIDER_FALLBACKS ||
+    !hasDistinctChatProviderFallbackTargets(fallbacks) ||
+    fallbacks.some((target) => sameRoute(input.primary, target) || typeof target.allowLocalToCloud !== "boolean") ||
     typeof input.revalidateBeforeFallback !== "function" ||
     typeof input.dispatchGuard !== "function"
   ) {
-    reject("Fallback requires one different provider and both live authority guards.");
+    reject("Fallback requires distinct backup models and both live authority guards.");
   }
   const handle = Object.freeze({ kind: "server_chat_provider_fallback" as const });
   issued.set(handle, {
     ...input,
     primary: Object.freeze({ ...input.primary }),
-    fallback: Object.freeze({ ...input.fallback }),
-    claimed: false,
+    fallbacks: Object.freeze(fallbacks.map((target) => Object.freeze({ ...target }))),
+    claimed: new Set(),
   });
   return handle;
 }
@@ -86,7 +105,18 @@ export function requiresChatProviderFallbackAuthorization(request: Partial<ChatC
 }
 
 export function readAuthorizedChatProviderFallback(request: ChatCompletionRequest): Readonly<Route> | undefined {
-  return readState(request)?.fallback;
+  const first = readAuthorizedChatProviderFallbacks(request)?.[0];
+  return first && { providerId: first.providerId, model: first.model };
+}
+
+export function readAuthorizedChatProviderFallbacks(
+  request: ChatCompletionRequest,
+): readonly Readonly<Route>[] | undefined {
+  return readState(request)?.fallbacks;
+}
+
+function sameRoute(left: Route, right: Route): boolean {
+  return left.providerId === right.providerId && left.model === right.model;
 }
 
 export function assertChatProviderFallbackPrimaryRoute(request: ChatCompletionRequest, route: Route): void {
@@ -117,25 +147,27 @@ export async function prepareChatProviderFallbackDispatch(
 ): Promise<LlmDispatchGuard | undefined> {
   const state = readState(original);
   if (!state) return undefined;
-  if (state.claimed) reject("The admitted fallback attempt has already been consumed.");
-  state.claimed = true;
   if (original.requiredRuntimeTarget) reject("A pinned runtime target cannot use cross-provider fallback.");
-  if (effective.providerId !== state.fallback.providerId || effective.model !== state.fallback.model) {
-    reject("The fallback target does not match its admitted route.");
-  }
+  const ordinal = state.fallbacks.findIndex(
+    (target) => target.providerId === effective.providerId && target.model === effective.model,
+  );
+  const target = state.fallbacks[ordinal];
+  if (!target) reject("The fallback target does not match its admitted route.");
+  if (state.claimed.has(ordinal)) reject("The admitted fallback attempt has already been consumed.");
+  state.claimed.add(ordinal);
   const primary = providers.find((provider) => provider.providerId === state.primary.providerId);
-  const fallback = providers.find((provider) => provider.providerId === state.fallback.providerId);
+  const fallback = providers.find((provider) => provider.providerId === target.providerId);
   if (!primary || !fallback || !primary.baseUrl || !fallback.baseUrl)
     reject("The fallback provider route is unavailable.");
   if (
     isLocalChatProviderUrl(primary.baseUrl) &&
     !isLocalChatProviderUrl(fallback.baseUrl) &&
-    !state.allowLocalToCloud
+    !target.allowLocalToCloud
   ) {
     reject("Local-to-cloud fallback requires explicit operator consent.");
   }
   try {
-    await state.revalidateBeforeFallback(effective);
+    await state.revalidateBeforeFallback(effective, target);
   } catch (error) {
     throw error instanceof LlmDispatchGuardRejectedError ? error : new LlmDispatchGuardRejectedError(error);
   }
@@ -143,10 +175,10 @@ export async function prepareChatProviderFallbackDispatch(
   return async (input) => {
     if (dispatched) reject("The admitted fallback network attempt has already been consumed.");
     dispatched = true;
-    if (input.route.providerId !== state.fallback.providerId || input.route.modelId !== state.fallback.model) {
+    if (input.route.providerId !== target.providerId || input.route.modelId !== target.model) {
       reject("The fallback route changed before network dispatch.");
     }
-    await state.dispatchGuard(input);
+    await state.dispatchGuard(input, effective, target);
   };
 }
 

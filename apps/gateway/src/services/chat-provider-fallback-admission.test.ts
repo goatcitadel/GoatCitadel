@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   canonicalJsonString,
   type ChatCompletionRequest,
+  type ChatProviderFallbackPreference,
   type ChatTurnFeatureReferences,
 } from "@goatcitadel/contracts";
 import {
@@ -18,9 +19,13 @@ import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import type { LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalJsonString(value)).digest("hex");
-function fixture() {
+function fixture(withChain = false) {
   const primary = { providerId: "local", model: "local-model" };
   const fallback = { providerId: "hosted", model: "hosted-model", allowLocalToCloud: true };
+  const localBackup = { ...primary, model: "local-backup", allowLocalToCloud: false };
+  const denied = { ...fallback, model: "other-hosted", allowLocalToCloud: false };
+  const configured = [fallback, denied, localBackup];
+  const eligible = [fallback, localBackup];
   const providers = [
     { ...primary, baseUrl: "http://localhost:8080/v1", hasApiKey: false },
     { ...fallback, baseUrl: "https://api.example.test/v1", hasApiKey: true },
@@ -34,11 +39,14 @@ function fixture() {
   };
   const references: ChatTurnFeatureReferences = {
     version: "chat.turn.feature-references.v1",
-    providerRoute: {
-      primary,
-      fallback,
-      fingerprint: fingerprintChatProviderFallbackRoute(llm as never, primary, fallback)!,
-    },
+    providerRoute: withChain
+      ? {
+          primary,
+          fallbacks: eligible,
+          fallbackPreferenceSha256: hash(configured),
+          fingerprint: fingerprintChatProviderFallbackRoute(llm as never, primary, eligible, hash(configured))!,
+        }
+      : { primary, fallback, fingerprint: fingerprintChatProviderFallbackRoute(llm as never, primary, fallback)! },
   };
   const featureAdmission = { references, referenceSha256: hash(references) };
   const request = { content: "Hello" };
@@ -78,7 +86,14 @@ function fixture() {
       get: vi.fn(async () => admission),
       findFeatureReferences: vi.fn(async () => featureAdmission),
     },
-    chatSessionPrefs: { get: vi.fn(async () => ({ providerFallback: fallback })) },
+    chatSessionPrefs: {
+      get: vi.fn(
+        async (): Promise<{
+          providerFallback: ChatProviderFallbackPreference;
+          providerFallbacks?: ChatProviderFallbackPreference[];
+        }> => ({ providerFallback: fallback, ...(withChain ? { providerFallbacks: configured } : {}) }),
+      ),
+    },
     chatToolRuns: { hasByTurn: vi.fn(async () => false) },
   };
   const isFeatureEnabled = vi.fn(async () => true);
@@ -122,6 +137,8 @@ function fixture() {
     dispatch,
     fence,
     isFeatureEnabled,
+    configured,
+    localBackup,
   };
 }
 
@@ -144,6 +161,53 @@ describe("admitted Chat provider fallback", () => {
     await guard!(f.dispatch);
     expect(f.storage.sessionMutationAdmissions.findFeatureReferences).toHaveBeenCalledTimes(3);
     expect(f.fence).toHaveBeenCalledTimes(3);
+  });
+
+  it("binds the full configured chain and revalidates each ordinal before dispatch", async () => {
+    const f = fixture(true);
+    const handle = await authorizeAdmittedChatProviderFallback(f.host, f.input, f.completion);
+    const bound = attachChatProviderFallbackAuthorization(f.completion, handle!);
+    const firstRequest = { ...bound, providerId: "hosted", model: "hosted-model" };
+    const first = await prepareChatProviderFallbackDispatch(bound, firstRequest, f.providers);
+    await first!(f.dispatch);
+    await expect(prepareChatProviderFallbackDispatch(bound, firstRequest, f.providers)).rejects.toThrow(/consumed/);
+
+    const deniedRequest = { ...bound, providerId: "hosted", model: "other-hosted" };
+    await expect(prepareChatProviderFallbackDispatch(bound, deniedRequest, f.providers)).rejects.toThrow(
+      /admitted route/,
+    );
+    const secondRequest = { ...bound, providerId: f.localBackup.providerId, model: f.localBackup.model };
+    const second = await prepareChatProviderFallbackDispatch(bound, secondRequest, f.providers);
+    f.storage.chatSessionPrefs.get.mockResolvedValue({
+      providerFallback: f.configured[0]!,
+      providerFallbacks: [f.configured[0]!, f.configured[2]!, f.configured[1]!],
+    });
+    await expect(
+      second!({
+        ...f.dispatch,
+        route: { ...f.dispatch.route, providerId: f.localBackup.providerId, modelId: f.localBackup.model },
+      }),
+    ).rejects.toThrow(/preference changed/);
+  });
+
+  it("refuses the next backup after a tool has run", async () => {
+    const f = fixture(true);
+    const handle = await authorizeAdmittedChatProviderFallback(f.host, f.input, f.completion);
+    const bound = attachChatProviderFallbackAuthorization(f.completion, handle!);
+    const first = await prepareChatProviderFallbackDispatch(
+      bound,
+      { ...bound, providerId: "hosted", model: "hosted-model" },
+      f.providers,
+    );
+    await first!(f.dispatch);
+    f.storage.chatToolRuns.hasByTurn.mockResolvedValue(true);
+    await expect(
+      prepareChatProviderFallbackDispatch(
+        bound,
+        { ...bound, providerId: f.localBackup.providerId, model: f.localBackup.model },
+        f.providers,
+      ),
+    ).rejects.toThrow(/tool execution/);
   });
 
   it("keeps disabled, historical and unbound paths off", async () => {
