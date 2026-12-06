@@ -282,6 +282,8 @@ On `10b235971`, the AI queue flagged the overlay renderer's two-second automatio
 
 On `5463c31ba`, the AI queue noted that a page-owned modal can cover the in-page Errands overlay. Chromium's top layer takes precedence over that DOM surface. GoatCitadel Chat retains its own Stop and approval controls. The headed browser test verifies that Escape also reaches the errand Stop event while a page dialog owns focus. Pointer controls that remain visible over page modals would require browser-owned UI.
 
+On `89ef4df99`, the AI queue flagged iframe focus during an approval. A headed Chromium reproduction confirmed that Escape in the focused iframe did not reach the top-document overlay. GoatCitadel Chat retains Stop and the approval decision. A frame-aware guard needs to account for both same-process and out-of-process frames before it can claim browser-wide keyboard coverage.
+
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a
 pre-built diff with an "Open pull request" button.
 

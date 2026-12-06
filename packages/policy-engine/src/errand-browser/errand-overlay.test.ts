@@ -124,8 +124,18 @@ describe("errand overlay", () => {
     });
     const controller = new AbortController();
     const rendering = browser.overlay.render(approvalState("late-approval-card"), controller.signal);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
-      await queued;
+      await Promise.race([
+        queued,
+        rendering.then(() => {
+          throw new Error("The approval render did not reach the interception.");
+        }),
+        new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(() => reject(new Error("The approval render was never intercepted.")), 2_000);
+        }),
+      ]);
+      clearTimeout(deadline);
       controller.abort();
       await expect(
         waitFor(
@@ -140,8 +150,8 @@ describe("errand overlay", () => {
       await rendering;
       await expect(browser.overlay.snapshot()).resolves.toMatchObject({ mode: "hidden", displayed: false });
     } finally {
+      clearTimeout(deadline);
       release();
-      await rendering.catch(() => undefined);
       stalled.mockRestore();
     }
   });
