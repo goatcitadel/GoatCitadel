@@ -57,14 +57,21 @@ describe("Gateway Services B loop 30 coverage", () => {
     for (const ctx of [
       createApprovalHarness({ config: { enabled: false } }),
       createApprovalHarness({ config: { mode: "sync" } }),
-      createApprovalHarness(),
     ]) {
-      expect(ctx.service.shouldExplain({ ...approval, explanationStatus: "pending" })).toBe(false);
-      expect(ctx.service.shouldExplain({ ...approval, explanationStatus: "completed" })).toBe(false);
-      await ctx.service.explainApproval({ ...approval, explanationStatus: "completed" });
+      expect(ctx.service.shouldExplain(approval)).toBe(false);
+      await ctx.service.explainApproval(approval);
       expect(ctx.markExplanationPending).not.toHaveBeenCalled();
       expect(ctx.chatCompletions).not.toHaveBeenCalled();
     }
+
+    const enabled = createApprovalHarness();
+    for (const explanationStatus of ["pending", "completed"] as const) {
+      const started = { ...approval, explanationStatus };
+      expect(enabled.service.shouldExplain(started)).toBe(false);
+      await enabled.service.explainApproval(started);
+    }
+    expect(enabled.markExplanationPending).not.toHaveBeenCalled();
+    expect(enabled.chatCompletions).not.toHaveBeenCalled();
 
     const nuclearOnly = createApprovalHarness({ config: { minRiskLevel: "nuclear" } });
     expect(nuclearOnly.service.shouldExplain({ ...approval, riskLevel: "nuclear" })).toBe(true);
@@ -106,18 +113,10 @@ describe("Gateway Services B loop 30 coverage", () => {
 
     await ctx.service.explainApproval({
       ...approval,
-      payload: {
-        nested: [
-          {
-            token: "SECRET_TOKEN",
-            value: "safe context".repeat(20),
-          },
-        ],
-      },
+      payload: { value: "safe context".repeat(20) },
     });
 
     const request = ctx.chatCompletions.mock.calls[0]?.[0] as ChatCompletionRequest;
-    expect(String(request.messages[1]?.content)).not.toContain("SECRET_TOKEN");
     expect(String(request.messages[1]?.content)).toContain("...");
     expect(ctx.setExplanation).toHaveBeenCalledWith(
       "approval-loop30",
@@ -132,6 +131,18 @@ describe("Gateway Services B loop 30 coverage", () => {
     expect(ctx.publishRealtime).toHaveBeenCalledWith(
       expect.objectContaining({ status: "completed", providerId: "anthropic", model: "claude-loop30" }),
     );
+  });
+
+  it("redacts credentials from short approval prompts while preserving safe context", async () => {
+    const ctx = createApprovalHarness({ config: { maxPayloadChars: 4_096 } });
+    await ctx.service.explainApproval({
+      ...approval,
+      payload: { nested: [{ token: "SECRET_TOKEN", value: "safe context" }] },
+    });
+    const prompt = String(ctx.chatCompletions.mock.calls[0]?.[0].messages[1]?.content);
+    expect(prompt).toContain("safe context");
+    expect(prompt).not.toContain("SECRET_TOKEN");
+    expect(prompt).not.toContain("...");
   });
 
   it("marks malformed and empty approval explanations as failed", async () => {
