@@ -106,8 +106,9 @@ describe("errand browser launcher", () => {
       await browser.close().catch(() => undefined);
     }
     for (const dir of profileDirs.splice(0)) {
-      // Chromium helpers can still be writing to the profile after close() resolves; give them time to exit.
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // Chromium can write to the profile after close() resolves. On Node 22, rmSync retries only the final rmdir, so a
+      // late file fails every retry; the async rm deletes the contents again each time.
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
