@@ -35,6 +35,8 @@ export const ERRAND_PAGE_CHANGED_TITLE = "The page changed. Approve again?";
 /** How often the gate re-reads the approval record; realtime events only wake it sooner. */
 export const ERRAND_APPROVAL_POLL_MS = 500;
 export const ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS = 5_000;
+const ERRAND_APPROVAL_READ_TIMEOUT_MS = 5_000;
+const ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE = "Errand approval decision read timed out.";
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -269,6 +271,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const sleep = (): Promise<void> =>
     new Promise((resolve) => {
+      if (errandCancelled()) {
+        resolve();
+        return;
+      }
       const done = (): void => {
         clearTimeout(timer);
         wakers.delete(done);
@@ -299,37 +305,61 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     if (pendingCleanupId === approvalId) pendingCleanupId = undefined;
   };
 
+  const readWhileActive = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
+    if (errandCancelled()) return undefined;
+    let onAbort = (): void => undefined;
+    const cancelled = new Promise<undefined>((resolve) => {
+      onAbort = () => resolve(undefined);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await withTimeout(
+        Promise.race([read(), cancelled]),
+        ERRAND_APPROVAL_READ_TIMEOUT_MS,
+        ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
+      );
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  };
+
   /** Waits for a decision; undefined means the errand was stopped (the approval is withdrawn). */
   const waitForDecision = async (
     approvalId: string,
     isCurrent?: () => Promise<boolean>,
     onWithheldApproval?: (approval: ApprovalRequest) => Promise<void>,
   ): Promise<ApprovalRequest | undefined> => {
+    const readApproval = () => storage.approvals.get(approvalId);
     const stopWaiting = async (): Promise<undefined> => {
       if (!(await withdraw(approvalId, ERRAND_STOPPED_ACTOR_ID)) && onWithheldApproval) {
-        const decided = await storage.approvals.get(approvalId);
+        const decided = await withTimeout(
+          readApproval(),
+          ERRAND_APPROVAL_READ_TIMEOUT_MS,
+          ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
+        );
         if (decided.status === "approved") await onWithheldApproval(decided);
       }
       return undefined;
     };
     try {
       for (;;) {
-        if (signal.aborted) {
-          return await stopWaiting();
-        }
-        const current = await storage.approvals.get(approvalId);
-        if (current.status !== "pending") {
-          const decided = await withCanonicalApprovalOutcome(storage, current);
+        const decided = await readWhileActive(async () => {
+          const current = await readApproval();
+          if (errandCancelled()) return undefined;
+          return withCanonicalApprovalOutcome(storage, current);
+        });
+        if (!decided) return await stopWaiting();
+        if (decided.status !== "pending") {
           if (onWithheldApproval && decided.status === "approved") {
-            const currentFrame = !isCurrent || (await isCurrent().catch(() => false));
-            if (signal.aborted || !currentFrame) {
+            const currentFrame = !isCurrent || (await readWhileActive(isCurrent).catch(() => false));
+            if (errandCancelled() || !currentFrame) {
               await onWithheldApproval(decided);
               return undefined;
             }
           }
           return decided;
         }
-        if (isCurrent && !(await isCurrent().catch(() => false))) {
+        if (isCurrent && !(await readWhileActive(isCurrent).catch(() => false))) {
           return await stopWaiting();
         }
         await sleep();

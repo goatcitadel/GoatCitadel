@@ -191,6 +191,7 @@ function setup(
     now?: () => number;
     failSupersededAppend?: boolean;
     failDecisionRead?: () => boolean;
+    beforeDecisionRead?: () => Promise<void>;
     beforeReceiptAppend?: () => void;
     afterReceiptAppend?: () => void;
   } = {},
@@ -221,12 +222,14 @@ function setup(
     storage:
       options.failSupersededAppend ||
       options.failDecisionRead ||
+      options.beforeDecisionRead ||
       options.beforeReceiptAppend ||
       options.afterReceiptAppend
         ? ({
             approvals: {
               get: async (approvalId: string) => {
                 if (options.failDecisionRead?.()) throw new Error("decision read failed");
+                if (options.beforeDecisionRead) await options.beforeDecisionRead();
                 return host.storage.approvals.get(approvalId);
               },
             },
@@ -1109,6 +1112,35 @@ describe("errand approval gate", () => {
     await expect(gate.request(approvalInput())).resolves.toBe("stopped");
     expect(db.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
   });
+
+  it.each(["cancelled", "timed out"] as const)(
+    "withdraws the pending approval when a stalled decision read is %s",
+    async (mode) => {
+      const started = Promise.withResolvers<void>();
+      const stalled = Promise.withResolvers<void>();
+      const { db, gate, controller, waitForPending } = setup({
+        beforeDecisionRead: () => {
+          started.resolve();
+          return stalled.promise;
+        },
+      });
+      try {
+        const answer = gate.request(approvalInput());
+        const result =
+          mode === "cancelled"
+            ? expect(answer).resolves.toBe("stopped")
+            : expect(answer).rejects.toThrow("Errand approval decision read timed out.");
+        const approvalId = await waitForPending();
+        await started.promise;
+        if (mode === "cancelled") controller.abort();
+        await result;
+        expect(db.approvals.get(approvalId).status).toBe("rejected");
+      } finally {
+        stalled.resolve();
+      }
+    },
+    12_000,
+  );
 
   it("records a browser approval as withheld when it wins the cancellation withdrawal race", async () => {
     const { db, deps, host, fake, gate, controller, waitForPending } = setup();
