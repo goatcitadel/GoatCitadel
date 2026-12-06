@@ -8,6 +8,9 @@ export interface NativeGoogleAction {
 }
 const str = (maxLength = 1024) => ({ type: "string", minLength: 1, maxLength });
 const list = (maxItems = 100) => ({ type: "array", items: str(), maxItems });
+// Optional for the model: in an interactive Chat turn the Gateway binds the only eligible connected account before
+// review; scheduled heartbeat runs must name the account.
+// No description here: this schema ships in Mission Control's startup bundle, which has no byte room left.
 const connection = { connectionId: str(160) };
 const calendar = { ...connection, calendarId: str(512) };
 const page = { pageToken: str(8192), maxResults: { type: "integer", minimum: 1, maximum: 100 } };
@@ -79,7 +82,7 @@ function action(
     description,
     capabilities,
     readOnly,
-    argSchema: { type: "object", properties, required: ["connectionId", ...required], additionalProperties: false },
+    argSchema: { type: "object", properties, required, additionalProperties: false },
   };
 }
 export const NATIVE_GOOGLE_ACTIONS: readonly NativeGoogleAction[] = [

@@ -11,6 +11,15 @@ describe("tool registry", () => {
     }
   });
 
+  it("tells the model to search for a tool before saying it can't do something", () => {
+    // Claude, shown only a few tools, answered "I can't browse the web" without searching (F2 eval).
+    const tool = createDefaultToolRegistry()
+      .toCatalog()
+      .find((item) => item.toolName === "capabilities.search");
+    expect(tool?.description).toMatch(/only some tools/i);
+    expect(tool?.description).toMatch(/before telling the user you can't do something/i);
+  });
+
   it("describes the restricted runners as package-script runs that take no command (#494)", () => {
     // The model saw an empty schema and "Run restricted test commands", passed
     // command: "python fibonacci.txt", and the runner silently ran `pnpm run test`.

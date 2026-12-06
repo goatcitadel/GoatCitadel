@@ -119,19 +119,27 @@ export function rankCallableCapabilities(input: {
     .map(({ entry }) => entry);
 }
 
-/** The model-facing discovery result: bounded metadata only, never source paths or declared tools. */
+/** Tells the model how to reach a listed tool that this search did not make callable. */
+export const CAPABILITY_DISCOVERY_LOAD_HINT =
+  "Tools marked loaded: false are listed but not callable on your next step. To use one, call capabilities.describe with its toolName.";
+
+/**
+ * The model-facing discovery result: bounded metadata only, never source paths or declared tools.
+ * Tool entries carry `loaded`: whether this result nominates them for the next model call, using the same
+ * rule as discoveredToolNamesFromResult. A listed tool the model cannot call must never look callable.
+ */
 export function projectCapabilityDiscoveryResult(entries: readonly CapabilityCatalogEntry[]): Record<string, unknown> {
-  return {
-    discoveryOnly: true,
-    capabilities: entries.map((entry) => ({
-      kind: entry.kind,
-      capabilityId: entry.capabilityId,
-      title: entry.title.slice(0, 256),
-      summary: entry.summary.slice(0, 512),
-      ...(entry.toolName ? { toolName: entry.toolName } : {}),
-      ...(entry.skillId ? { skillId: entry.skillId } : {}),
-    })),
-  };
+  const loaded = new Set(discoveredToolNamesFromResult({ discoveryOnly: true, capabilities: entries }));
+  const capabilities = entries.map((entry) => ({
+    kind: entry.kind,
+    capabilityId: entry.capabilityId,
+    title: entry.title.slice(0, 256),
+    summary: entry.summary.slice(0, 512),
+    ...(entry.toolName ? { toolName: entry.toolName, loaded: loaded.has(entry.toolName) } : {}),
+    ...(entry.skillId ? { skillId: entry.skillId } : {}),
+  }));
+  const unloaded = capabilities.some((entry) => "loaded" in entry && entry.loaded === false);
+  return { discoveryOnly: true, capabilities, ...(unloaded ? { loadHint: CAPABILITY_DISCOVERY_LOAD_HINT } : {}) };
 }
 
 /** Ranked, unfiltered search. The Chat discovery service filters the ranked list by the turn's policy first. */

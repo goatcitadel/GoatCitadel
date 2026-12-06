@@ -219,7 +219,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     deterministic: true,
     codeModeAllowed: false,
     description:
-      "Find currently callable tools or skills by task. Use additionalQueries for up to four more phrasings or sub-tasks in the same call. Results are discovery only; tool execution still requires current policy and approvals.",
+      "Find currently callable tools or skills by task. You see only some tools at first: before telling the user you can't do something (web search, email, calendar, files, reminders), search here. Use additionalQueries for up to four more phrasings or sub-tasks in the same call. Results are discovery only; tool execution still requires current policy and approvals.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {
@@ -2730,7 +2730,8 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "comms",
     riskLevel: "safe",
     requiresApproval: false,
-    description: "List Google Calendar events in a time window through the connection's Google sign-in.",
+    description:
+      "List Google Calendar events in a time window through the connection's Google sign-in. Use it to find an existing event, such as a meeting or appointment, and its ID before you move, reschedule, change or cancel it.",
     pack: "comms",
     readOnly: true,
     argSchema: {

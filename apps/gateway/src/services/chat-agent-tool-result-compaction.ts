@@ -594,10 +594,13 @@ function preservedDiscoveryNominations(result: Record<string, unknown>): Record<
         {
           kind: entry.kind,
           ...(typeof entry.toolName === "string" ? { toolName: entry.toolName.slice(0, toolIdLength) } : {}),
+          ...(typeof entry.loaded === "boolean" ? { loaded: entry.loaded } : {}),
           ...(typeof entry.skillId === "string" ? { skillId: entry.skillId.slice(0, toolIdLength) } : {}),
         },
       ];
     }),
+    // Without the hint a compacted search would list unloaded tools as if they were callable.
+    ...(typeof result.loadHint === "string" ? { loadHint: result.loadHint.slice(0, 512) } : {}),
   };
 }
 

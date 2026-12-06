@@ -442,6 +442,11 @@ export function buildBaseAgentSystemPrompt(input: BuildBaseAgentSystemPromptInpu
         " The preview schedules nothing. Do not claim a timer was created until its saved result confirms it. The Gateway must be running to deliver the reminder and processes overdue timers when it resumes. The notice appears in this Chat. The operator can choose from ready notification rules at confirmation. Do not promise external delivery without delivery evidence. Keep any separate requested action in view. Reminding the operator about someone else does not authorize contacting them.",
     );
   }
+  if (toolsCallable && toolset.toolNames.includes("gmail.save_draft")) {
+    tailSections.push(
+      "## Email drafts\nWhen asked to draft an email, save it with gmail.save_draft unless the user only wants the text here, and show what you saved. Saving never sends. A missing recipient or detail can be filled in later.",
+    );
+  }
   if (toolsCallable && toolset.toolNames.includes("code_mode.request")) {
     tailSections.push(CODE_MODE_REQUEST_PROMPT_SECTION);
   }

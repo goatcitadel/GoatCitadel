@@ -160,6 +160,15 @@ describe("buildBaseAgentSystemPrompt", () => {
     expect(tail).toMatch(/a specific call can still be blocked or need approval because of its arguments/i);
   });
 
+  it("tells the model to save a requested email draft only when the save-draft tool is offered", () => {
+    const withDraft = buildBaseAgentSystemPrompt(
+      input({ toolset: { toolNames: ["fs.read", "gmail.save_draft"], skills: [] } }),
+    ).volatileTail;
+    expect(withDraft).toContain("## Email drafts\nWhen asked to draft an email, save it with gmail.save_draft");
+    expect(withDraft).toContain("Saving never sends.");
+    expect(buildBaseAgentSystemPrompt(input()).volatileTail).not.toContain("## Email drafts");
+  });
+
   it("groups the tools by whether they ask first, when only some need approval", () => {
     const tail = buildBaseAgentSystemPrompt(
       input({
