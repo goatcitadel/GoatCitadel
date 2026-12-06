@@ -108,6 +108,7 @@ import {
   resolveAdmittedDelegatedResultContract,
 } from "./chat-delegated-result-contract.js";
 import { selectBoundedProviderSchemas, type ToolSchemaSelectionDiagnostics } from "./chat-tool-schema-budget.js";
+import { attachToolReferences } from "./chat-tool-references.js";
 import { assertChatCapabilityBindingsCurrent } from "./chat-capability-current-binding.js";
 import { assertNativeMcpChatToolSchema, type NativeMcpChatToolSchema } from "./gateway/native-mcp-chat-catalog.js";
 import { assertMeshChatToolSchema, type MeshChatToolSchema } from "./gateway/mesh-chat-catalog.js";
@@ -847,6 +848,11 @@ function buildChatTurnContextUsageAttribution(
 export interface ResolvedChatTurnToolSchema {
   selectionDiagnostics?: ToolSchemaSelectionDiagnostics;
   tools: Array<Record<string, unknown>>;
+  /**
+   * Native Anthropic only: the tools sent with `defer_loading`, by provider name. `tools` stays fixed for the
+   * turn; a discovery result loads a deferred tool with a tool_reference block. The allow map still decides what runs.
+   */
+  deferredLoading?: { modelToCanonical: ReadonlyMap<string, string> };
   modelToCanonical: Map<string, string>;
   canonicalToModel: Map<string, string>;
   policyDecisions: Array<{
@@ -1014,6 +1020,8 @@ export interface ChatTurnAgentRunnerDeps {
   /** Whether Code Mode can run now, or why not. Absent means `code_mode.request` is never offered. */
   getCodeModeReadiness?: () => Promise<CodeModeReadiness>;
   observeToolSchemaSelection?: (diagnostics: Readonly<ToolSchemaSelectionDiagnostics>) => void;
+  /** Whether the turn's provider takes deferred tools and tool_reference blocks (native Anthropic only). Absent means never. */
+  deferredToolLoading?: (providerId: string, model?: string) => boolean;
   assertFeatureReferencesCurrent?(
     input: Pick<
       ChatTurnAgentRunnerInput,
@@ -1471,7 +1479,12 @@ export class ChatTurnAgentRunner {
     const rebuilt = await this.resolveCapabilityToolSchema(input, [], [], names);
     const routed = await this.filterRoutedContextCapabilityToolSchema(input, rebuilt);
     const filtered = await this.filterSystemHeartbeatCapabilityToolSchema(input, routed);
-    Object.assign(schema, filtered);
+    // Deferred mode: the tool list sent to the provider never changes mid-turn, so the prompt cache holds.
+    // Only the allow map widens; a nominated tool the fresh policy pass refused stays deferred and uncallable.
+    Object.assign(
+      schema,
+      schema.deferredLoading ? { ...filtered, tools: schema.tools, deferredLoading: schema.deferredLoading } : filtered,
+    );
   }
 
   private async filterSystemHeartbeatCapabilityToolSchema(
@@ -2478,6 +2491,8 @@ export class ChatTurnAgentRunner {
       return;
     }
     const conversationMessages = projectHistoryMessagesForModel(input.historyMessages);
+    // Deferred tool loading: each settled search/describe tool message's nominations, keyed by its tool_call_id.
+    const discoveryReferenceSources = new Map<string, readonly string[]>();
     // Plan first runs nothing: no delegation is offered or started for it, the model just writes the plan.
     const confirmedDelegation = planFirstNoTools ? undefined : await this.deps.resolveConfirmedDelegation?.(input);
     if (confirmedDelegation) {
@@ -2802,6 +2817,7 @@ export class ChatTurnAgentRunner {
         tool_call_id: toolCallId,
         content: serializeToolResultForModel(persistedContinuationResult),
       } as ChatCompletionMessage);
+      recordDiscoveryReferenceSource(discoveryReferenceSources, toolCallId, persistedRun, input);
       rememberToolLoopHistory(loopGuardState, persistedRun);
       for (const citation of inferCitationsFromToolResult(persistedRun)) {
         if (!citations.some((candidate) => candidate.citationId === citation.citationId)) {
@@ -4793,7 +4809,12 @@ export class ChatTurnAgentRunner {
                       },
                     }
                   : {}),
-                messages: conversationMessages,
+                messages: withDeferredToolReferences(
+                  conversationMessages,
+                  toolSchema,
+                  toolsForCompletion,
+                  discoveryReferenceSources,
+                ),
                 stream: false,
                 max_tokens: executionBudget.maxTokens,
                 timeoutMs: completionTimeoutMs,
@@ -6288,6 +6309,7 @@ export class ChatTurnAgentRunner {
                 projectArtifactToolResultForModel(executed.record.toolName, toolResultPayload, workspaceFileRootDir),
               ),
             } as ChatCompletionMessage);
+            recordDiscoveryReferenceSource(discoveryReferenceSources, toolCall.id, executed.record, input);
             if (requestResearchPresentationCorrection) {
               conversationMessages.push({
                 role: "system",
@@ -7285,6 +7307,8 @@ export class ChatTurnAgentRunner {
     input: Pick<
       ChatTurnAgentRunnerInput,
       | "sessionId"
+      | "providerId"
+      | "model"
       | "workspaceId"
       | "turnId"
       | "webMode"
@@ -7753,13 +7777,16 @@ export class ChatTurnAgentRunner {
       } catch {
         // Ignore an optional diagnostic observer failure; preserve the governed tool selection.
       }
-      return {
-        tools: selected.map((entry) => entry.definition),
+      const allowMaps = {
         modelToCanonical: new Map(selected.map((entry) => [entry.modelName, entry.canonicalName])),
         canonicalToModel: new Map(selected.map((entry) => [entry.canonicalName, entry.modelName])),
         policyDecisions,
         selectionDiagnostics: diagnostics,
       };
+      if (this.deps.deferredToolLoading?.(input.providerId ?? "", input.model) === true) {
+        return { ...allowMaps, ...buildDeferredToolList(selected, definitions) };
+      }
+      return { tools: selected.map((entry) => entry.definition), ...allowMaps };
     }
     const toolTokenEstimateCache = new Map<string, number>();
     function cachedEstimateToolTokens(toolJson: string, toolName: string): number {
@@ -11154,6 +11181,73 @@ function tokenizeToolSelectionText(value: string): string[] {
         .filter((token) => token.length >= 3),
     ),
   ];
+}
+
+/** Remember a settled search/describe run's nominations under the tool message that carries its result. */
+function recordDiscoveryReferenceSource(
+  sources: Map<string, readonly string[]>,
+  toolCallId: string,
+  run: ChatToolRunRecord,
+  input: Pick<ChatTurnAgentRunnerInput, "sessionId" | "turnId">,
+): void {
+  if (
+    run.status !== "executed" ||
+    !CAPABILITY_DISCOVERY_TOOL_NAMES.has(run.toolName) ||
+    run.sessionId !== input.sessionId ||
+    run.turnId !== input.turnId
+  )
+    return;
+  sources.set(toolCallId, discoveredToolNamesFromResult(run.result));
+}
+
+/**
+ * In deferred mode, load each discovery result's nominated tools with tool_reference blocks; otherwise unchanged.
+ * A reference may only name a deferred tool this very request declares: a synthesis pass that sends no tools, or a
+ * filtered list, gets none for the missing ones (Anthropic rejects a reference to an undeclared tool).
+ */
+function withDeferredToolReferences(
+  messages: ChatCompletionMessage[],
+  schema: ResolvedChatTurnToolSchema,
+  requestTools: ReadonlyArray<Record<string, unknown>>,
+  sources: ReadonlyMap<string, readonly string[]>,
+): ChatCompletionMessage[] {
+  const deferred = schema.deferredLoading?.modelToCanonical;
+  if (!deferred || sources.size === 0 || requestTools.length === 0) return messages;
+  const declared = new Set<string>();
+  for (const definition of requestTools) {
+    const modelName = definition.defer_loading === true ? extractProviderToolName(definition) : undefined;
+    const canonicalName = modelName ? deferred.get(modelName) : undefined;
+    if (canonicalName) declared.add(canonicalName);
+  }
+  return attachToolReferences(messages, sources, {
+    canonicalToModel: schema.canonicalToModel,
+    deferredCanonicalNames: declared,
+  });
+}
+
+/**
+ * Deferred tool list for native Anthropic: the bounded selection's own picks load up front, every other allowed
+ * tool is sent with `defer_loading: true`, all sorted by canonical name. Discovered tools stay deferred: a
+ * tool_reference loads them, so the list is the same on every step of the turn.
+ */
+function buildDeferredToolList(
+  selected: ReadonlyArray<{ canonicalName: string; requiredReason?: string }>,
+  definitions: ReadonlyMap<string, { modelName: string; definition: Record<string, unknown> }>,
+): Pick<ResolvedChatTurnToolSchema, "tools" | "deferredLoading"> {
+  const loaded = new Set(
+    selected.filter((entry) => entry.requiredReason !== "discovered").map((entry) => entry.canonicalName),
+  );
+  const deferred = new Map<string, string>();
+  const tools = [...definitions.keys()]
+    // Code-unit order, not locale order: the list must serialize identically on every step.
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .map((canonicalName) => {
+      const { modelName, definition } = definitions.get(canonicalName)!;
+      if (loaded.has(canonicalName)) return definition;
+      deferred.set(modelName, canonicalName);
+      return { ...definition, defer_loading: true };
+    });
+  return { tools, deferredLoading: { modelToCanonical: deferred } };
 }
 
 export function buildBuiltinChatToolProviderDefinition(

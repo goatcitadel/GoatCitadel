@@ -1,0 +1,210 @@
+import type { ChatCompletionRequest, LlmConfigFile } from "@goatcitadel/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createNoopSecretStore } from "../test/llm-fixtures.js";
+import { LlmService } from "./llm-service.js";
+
+vi.mock("./llm-provider-fetch.js", () => ({
+  fetchLlmProvider: (url: string, init: RequestInit) => globalThis.fetch(url, init),
+}));
+
+type ProviderEntry = LlmConfigFile["providers"][number];
+
+function serviceWith(...providers: ProviderEntry[]): LlmService {
+  return new LlmService(
+    { activeProviderId: providers[0]!.providerId, activeModel: "claude-sonnet-5-5", providers },
+    {},
+    { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+  );
+}
+
+const anthropic: ProviderEntry = {
+  providerId: "anthropic",
+  label: "Anthropic",
+  baseUrl: "https://api.anthropic.com/v1",
+  apiStyle: "anthropic-messages",
+  defaultModel: "claude-sonnet-5-5",
+};
+
+describe("LlmService.supportsDeferredToolLoading", () => {
+  it("anthropic api-key provider supports deferred loading", () => {
+    const service = serviceWith(anthropic, {
+      providerId: "claude-code",
+      label: "Claude Code",
+      baseUrl: "https://api.anthropic.com/v1",
+      apiStyle: "anthropic-messages",
+      defaultModel: "claude-sonnet-5-5",
+      authMode: "claude-code-oauth",
+    });
+    expect(service.supportsDeferredToolLoading("anthropic", "claude-sonnet-5-5")).toBe(true);
+    expect(service.supportsDeferredToolLoading("anthropic")).toBe(true);
+    expect(service.supportsDeferredToolLoading("claude-code", "claude-sonnet-5-5")).toBe(true);
+  });
+
+  it("custom anthropic-messages provider on another host does not", () => {
+    const service = serviceWith(anthropic, {
+      providerId: "my-proxy",
+      label: "Anthropic-compatible proxy",
+      baseUrl: "https://llm-proxy.example.com/v1",
+      apiStyle: "anthropic-messages",
+      defaultModel: "claude-sonnet-5-5",
+    });
+    expect(service.supportsDeferredToolLoading("my-proxy", "claude-sonnet-5-5")).toBe(false);
+    // The built-in id on a swapped host is a proxy too.
+    const swapped = serviceWith({ ...anthropic, baseUrl: "https://llm-proxy.example.com/v1" });
+    expect(swapped.supportsDeferredToolLoading("anthropic", "claude-sonnet-5-5")).toBe(false);
+  });
+
+  it("openai, bedrock and claude-code-cli providers do not", () => {
+    const service = serviceWith(
+      anthropic,
+      {
+        providerId: "openai",
+        label: "OpenAI",
+        baseUrl: "https://api.openai.com/v1",
+        apiStyle: "openai-responses",
+        defaultModel: "gpt-5.5",
+      },
+      {
+        providerId: "bedrock",
+        label: "Bedrock",
+        baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+        apiStyle: "bedrock-messages",
+        defaultModel: "anthropic.claude-sonnet-5-5",
+      },
+      {
+        providerId: "claude-code-cli",
+        label: "Claude Code CLI",
+        baseUrl: "https://api.anthropic.com/v1",
+        apiStyle: "claude-code-cli",
+        defaultModel: "claude-sonnet-5-5",
+      },
+    );
+    expect(service.supportsDeferredToolLoading("openai", "gpt-5.5")).toBe(false);
+    expect(service.supportsDeferredToolLoading("bedrock")).toBe(false);
+    expect(service.supportsDeferredToolLoading("claude-code-cli", "claude-sonnet-5-5")).toBe(false);
+    expect(service.supportsDeferredToolLoading("unknown-provider")).toBe(false);
+  });
+});
+
+describe("deferred tool loading on the wire", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  function captureBody(response: Record<string, unknown>): { body: () => Record<string, unknown> } {
+    let body: Record<string, unknown> = {};
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify(response), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    return { body: () => body };
+  }
+
+  const deferredRequest = (providerId: string): ChatCompletionRequest => ({
+    providerId,
+    tools: [
+      { type: "function", function: { name: "capabilities_search", parameters: { type: "object", properties: {} } } },
+      {
+        type: "function",
+        function: { name: "fixture_loaded", parameters: { type: "object", properties: {} } },
+        defer_loading: true,
+      },
+      {
+        type: "function",
+        function: { name: "fixture_unloaded", parameters: { type: "object", properties: {} } },
+        defer_loading: true,
+      },
+    ],
+    messages: [
+      { role: "user", content: "find a tool" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "search-1", type: "function", function: { name: "capabilities_search", arguments: "{}" } }],
+      } as never,
+      {
+        role: "tool",
+        tool_call_id: "search-1",
+        content: [
+          { type: "text", text: '{"discoveryOnly":true}' },
+          { type: "tool_reference", tool_name: "fixture_loaded" },
+        ],
+      },
+    ],
+  });
+
+  it("anthropic payload keeps defer_loading and tool_reference", async () => {
+    const service = new LlmService(
+      { activeProviderId: "anthropic", providers: [{ ...anthropic, apiKeyEnv: "ANTHROPIC_API_KEY" }] },
+      { ANTHROPIC_API_KEY: "sk-ant-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureBody({
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-5-5",
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await service.chatCompletions(deferredRequest("anthropic"));
+    const body = wire.body();
+    const tools = body.tools as Array<Record<string, unknown>>;
+    expect(tools.map((tool) => [tool.name, tool.defer_loading === true])).toEqual([
+      ["capabilities_search", false],
+      ["fixture_loaded", true],
+      ["fixture_unloaded", true],
+    ]);
+    expect(JSON.stringify(body.messages)).toContain('"type":"tool_reference","tool_name":"fixture_loaded"');
+  });
+
+  it("no cache_control on a deferred tool", async () => {
+    const service = new LlmService(
+      { activeProviderId: "anthropic", providers: [{ ...anthropic, apiKeyEnv: "ANTHROPIC_API_KEY" }] },
+      { ANTHROPIC_API_KEY: "sk-ant-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureBody({
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-5-5",
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await service.chatCompletions(deferredRequest("anthropic"));
+    for (const tool of wire.body().tools as Array<Record<string, unknown>>) {
+      if (tool.defer_loading === true) expect(tool.cache_control, String(tool.name)).toBeUndefined();
+    }
+  });
+
+  it("openai payload never contains them", async () => {
+    const service = new LlmService(
+      {
+        activeProviderId: "openai",
+        providers: [
+          {
+            providerId: "openai",
+            label: "OpenAI",
+            baseUrl: "https://api.openai.com/v1",
+            apiStyle: "openai-chat-completions",
+            defaultModel: "gpt-5.4",
+            apiKeyEnv: "OPENAI_API_KEY",
+          },
+        ],
+      },
+      { OPENAI_API_KEY: "sk-test" },
+      { secretStore: createNoopSecretStore(), enforceNetworkAllowlist: false },
+    );
+    const wire = captureBody({ id: "c1", choices: [{ index: 0, message: { role: "assistant", content: "ok" } }] });
+    await service.chatCompletions(deferredRequest("openai"));
+    const serialized = JSON.stringify(wire.body());
+    expect(serialized).not.toContain("defer_loading");
+    expect(serialized).not.toContain("tool_reference");
+    expect(serialized).not.toContain("fixture_unloaded");
+    expect(serialized).toContain("fixture_loaded");
+  });
+});

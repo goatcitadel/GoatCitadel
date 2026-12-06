@@ -22,6 +22,7 @@ import {
 } from "./bounded-response-reader.js";
 import { parseProviderJsonResponse } from "./llm-response-parsing.js";
 import { fetchLlmProvider } from "./llm-provider-fetch.js";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import { attachRetryAfter } from "./provider-retry-after.js";
 import { streamSsePayloads } from "./provider-sse-frames.js";
 import {
@@ -2153,7 +2154,14 @@ export class LlmService {
     try {
       const model = this.resolveRequestModel(resolved.provider, sanitizedRequest.model);
       this.assertFastModeAvailable(resolved.provider, model, sanitizedRequest);
-      const reasoning = this.resolveDispatchReasoningProfile(sanitizedRequest, resolved.provider, model, attribution);
+      const reasoning = this.resolveDispatchReasoningProfile(
+        this.providerSupportsDeferredToolLoading(resolved.provider, model)
+          ? sanitizedRequest
+          : stripDeferredToolLoading(sanitizedRequest),
+        resolved.provider,
+        model,
+        attribution,
+      );
       const apiStyle = resolveProviderExecutionApiStyle(resolved.provider, model);
       const providerAdapter = this.providerAdapters.get(apiStyle);
       let completion: ChatCompletionResponse;
@@ -2359,7 +2367,14 @@ export class LlmService {
     try {
       const model = this.resolveRequestModel(resolved.provider, sanitizedRequest.model);
       this.assertFastModeAvailable(resolved.provider, model, sanitizedRequest);
-      const reasoning = this.resolveDispatchReasoningProfile(sanitizedRequest, resolved.provider, model, attribution);
+      const reasoning = this.resolveDispatchReasoningProfile(
+        this.providerSupportsDeferredToolLoading(resolved.provider, model)
+          ? sanitizedRequest
+          : stripDeferredToolLoading(sanitizedRequest),
+        resolved.provider,
+        model,
+        attribution,
+      );
       const apiStyle = resolveProviderExecutionApiStyle(resolved.provider, model);
       const providerAdapter = this.providerAdapters.get(apiStyle);
       let stream: AsyncGenerator<Record<string, unknown>>;
@@ -2406,6 +2421,33 @@ export class LlmService {
     }
     const resolvedModel = this.resolveRequestModel(provider, model);
     return resolveProviderExecutionApiStyle(provider, resolvedModel);
+  }
+
+  /**
+   * Whether a Chat turn may send deferred tools (`defer_loading`) and `tool_reference` blocks.
+   * Only the native Anthropic Messages API understands them: the built-in API-key provider or a
+   * Claude Code OAuth provider, talking to api.anthropic.com. Proxies, Bedrock and the CLI never do.
+   */
+  public supportsDeferredToolLoading(providerId: string, model?: string): boolean {
+    const selectedId = normalizeConfiguredProviderId(providerId);
+    const provider = selectedId ? this.providers.get(selectedId) : undefined;
+    if (!provider) return false;
+    try {
+      return this.providerSupportsDeferredToolLoading(provider, this.resolveRequestModel(provider, model));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Native Anthropic Messages on api.anthropic.com only; proxies and other styles get a stripped request. */
+  private providerSupportsDeferredToolLoading(provider: LlmProviderConfig, model: string): boolean {
+    if (!isAnthropicApiKeyProvider(provider) && !isClaudeCodeOAuthProvider(provider)) return false;
+    try {
+      if (resolveProviderExecutionApiStyle(provider, model) !== "anthropic-messages") return false;
+      return new URL(provider.baseUrl).hostname.toLowerCase() === "api.anthropic.com";
+    } catch {
+      return false;
+    }
   }
 
   private async executeChatCompletions(

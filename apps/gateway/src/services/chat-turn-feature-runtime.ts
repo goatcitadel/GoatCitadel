@@ -72,13 +72,22 @@ export async function filterFeatureContextToolSchema(
   const modelToCanonical = new Map(
     [...schema.modelToCanonical].filter(([, canonicalName]) => !contextToolNames.has(canonicalName)),
   );
+  // Deferred tools are not in the allow map yet; keep them unless they are routed-context tools.
+  const deferred = schema.deferredLoading
+    ? new Map(
+        [...schema.deferredLoading.modelToCanonical].filter(
+          ([, canonicalName]) => !contextToolNames.has(canonicalName),
+        ),
+      )
+    : undefined;
   return {
     tools: schema.tools.filter((tool) => {
       const modelName = extractProviderToolName(tool);
-      return Boolean(modelName && modelToCanonical.has(modelName));
+      return Boolean(modelName && (modelToCanonical.has(modelName) || deferred?.has(modelName)));
     }),
     modelToCanonical,
     canonicalToModel,
+    ...(deferred ? { deferredLoading: { modelToCanonical: deferred } } : {}),
     policyDecisions: schema.policyDecisions.filter((decision) => !contextToolNames.has(decision.toolName)),
     // Keep the bounded-selection record: discovery hydration and turn gating key off it.
     ...(schema.selectionDiagnostics ? { selectionDiagnostics: schema.selectionDiagnostics } : {}),

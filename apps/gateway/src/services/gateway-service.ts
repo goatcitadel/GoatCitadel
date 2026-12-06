@@ -2013,6 +2013,7 @@ export class GatewayService {
       boundedToolExposureV1Enabled: async () => await this.isFeatureEnabled("boundedToolExposureV1Enabled"),
       getCodeModeReadiness: async () => await this.capabilitySystemService.getCodeModeReadiness(),
       observeToolSchemaSelection: (diagnostics) => log.debug("Chat tool schema selection metrics", diagnostics),
+      deferredToolLoading: (providerId, model) => this.llmService.supportsDeferredToolLoading(providerId, model),
       parallelToolExecutionV1Disabled: async () => await this.isFeatureEnabled("parallelToolExecutionV1Disabled"),
       promptContextBudgetReceiptEnabled: () => process.env.GOATCITADEL_DEBUG_PROMPT_CONTEXT_BUDGET_RECEIPTS === "1",
       chatContextBudgetVisibilityV1Enabled: async () =>

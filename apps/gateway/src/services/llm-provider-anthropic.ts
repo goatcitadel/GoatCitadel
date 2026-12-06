@@ -686,6 +686,7 @@ function mapAnthropicTools(tools: ChatCompletionRequest["tools"]): Array<Record<
         name,
         description: typeof fn.description === "string" ? fn.description : undefined,
         input_schema: isRecord(fn.parameters) ? fn.parameters : { type: "object", properties: {} },
+        ...(tool.defer_loading === true ? { defer_loading: true } : {}),
       };
     })
     .filter((tool): tool is Record<string, unknown> => Boolean(tool));
