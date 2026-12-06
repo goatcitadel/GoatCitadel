@@ -37,6 +37,7 @@ export const ERRAND_APPROVAL_POLL_MS = 500;
 export const ERRAND_APPROVAL_WITHDRAW_TIMEOUT_MS = 5_000;
 const ERRAND_APPROVAL_READ_TIMEOUT_MS = 5_000;
 const ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE = "Errand approval decision read timed out.";
+const ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE = "Errand browser approval verification timed out.";
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -305,7 +306,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     if (pendingCleanupId === approvalId) pendingCleanupId = undefined;
   };
 
-  const readWhileActive = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
+  const waitWhileActive = async <T>(
+    operation: () => Promise<T>,
+    timeoutMessage = ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
+  ): Promise<T | undefined> => {
     if (errandCancelled()) return undefined;
     let onAbort = (): void => undefined;
     const cancelled = new Promise<undefined>((resolve) => {
@@ -313,11 +317,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      return await withTimeout(
-        Promise.race([read(), cancelled]),
-        ERRAND_APPROVAL_READ_TIMEOUT_MS,
-        ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE,
-      );
+      return await withTimeout(Promise.race([operation(), cancelled]), ERRAND_APPROVAL_READ_TIMEOUT_MS, timeoutMessage);
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
@@ -343,7 +343,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     };
     try {
       for (;;) {
-        const decided = await readWhileActive(async () => {
+        const decided = await waitWhileActive(async () => {
           const current = await readApproval();
           if (errandCancelled()) return undefined;
           return withCanonicalApprovalOutcome(storage, current);
@@ -351,7 +351,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         if (!decided) return await stopWaiting();
         if (decided.status !== "pending") {
           if (onWithheldApproval && decided.status === "approved") {
-            const currentFrame = !isCurrent || (await readWhileActive(isCurrent).catch(() => false));
+            const currentFrame = !isCurrent || (await waitWhileActive(isCurrent).catch(() => false));
             if (errandCancelled() || !currentFrame) {
               await onWithheldApproval(decided);
               return undefined;
@@ -359,7 +359,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
           }
           return decided;
         }
-        if (isCurrent && !(await readWhileActive(isCurrent).catch(() => false))) {
+        if (isCurrent && !(await waitWhileActive(isCurrent).catch(() => false))) {
           return await stopWaiting();
         }
         await sleep();
@@ -420,13 +420,19 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     shown: Promise<void>,
     input: ErrandApprovalInput,
   ): Promise<void> => {
-    await shown;
-    const bannerText = await drivingBanner;
-    if (bannerText !== null) {
+    const bannerText = await waitWhileActive(async () => {
+      await shown;
+      return drivingBanner;
+    }, ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE);
+    if (bannerText != null) {
       const cursor: ErrandOverlayPoint = { x: input.target.x, y: input.target.y };
-      await requireBrowser()
-        .overlay.render({ mode: "driving", bannerText, cursor })
-        .catch(() => undefined);
+      await waitWhileActive(
+        () =>
+          requireBrowser()
+            .overlay.render({ mode: "driving", bannerText, cursor })
+            .catch(() => undefined),
+        ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE,
+      );
     }
   };
 
@@ -614,12 +620,14 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     // Each read temporarily hides the same overlay; finish restoring it before hiding it for the next target.
     for (const [index, expected] of expectedTargets.entries()) {
       const wantsFocus = index === 0 && input.targetsFocus === true;
-      const target = await (
-        wantsFocus
-          ? requireBrowser().describeFocusedBeneathOverlay()
-          : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
+      const target = await waitWhileActive(
+        () =>
+          wantsFocus
+            ? requireBrowser().describeFocusedBeneathOverlay()
+            : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y),
+        ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE,
       ).catch(() => undefined);
-      if (!remainsCurrent()) return undefined;
+      if (errandCancelled() || !remainsCurrent()) return undefined;
       // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
       if (target === undefined) return undefined;
       targets.push(target);
@@ -633,9 +641,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   const pageUnchanged = async (asked: Asked) => {
+    if (errandCancelled()) return undefined;
     const current = () => remainsOnApprovedPage(asked);
     if (!current()) return pageChange(asked);
     const inspection = await inspectApprovalTargets(asked.input, current);
+    if (errandCancelled()) return undefined;
     if (!current()) return pageChange(asked);
     if (inspection) return { unchanged: inspection.unchanged, originChanged: false };
     return undefined;
@@ -693,7 +703,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         // Leave the overlay to the loop: it hides or ends it for a stopped, denied or expired errand.
         return answer;
       }
-      const check = errandCancelled() ? undefined : await pageUnchanged(asked);
+      const check = await pageUnchanged(asked);
       if (errandCancelled()) return recordCancelled(asked);
       if (!check) {
         await recordSuperseded(asked, false, false, "inspection_unavailable");
@@ -701,8 +711,10 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         return "denied";
       }
       if (check.unchanged) {
-        await restoreDriving(drivingBanner, card.shown, input);
-        const restored = errandCancelled() ? undefined : await pageUnchanged(asked);
+        const restored = await restoreDriving(drivingBanner, card.shown, input).then(
+          () => pageUnchanged(asked),
+          () => undefined,
+        );
         if (errandCancelled()) return recordCancelled(asked);
         if (!restored?.unchanged) {
           await recordSuperseded(
@@ -732,9 +744,9 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       // Like model screenshots, replacement evidence is captured with the superseded card hidden.
       const screenshot =
         replacement &&
-        (await requireBrowser()
-          .captureForModel()
-          .catch(() => undefined));
+        (await waitWhileActive(() => requireBrowser().captureForModel(), ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE).catch(
+          () => undefined,
+        ));
       if (errandCancelled()) return recordCancelled(asked);
       if (!replacement || !screenshot?.length || !current()) {
         await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");

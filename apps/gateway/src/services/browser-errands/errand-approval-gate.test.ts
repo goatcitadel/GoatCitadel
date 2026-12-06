@@ -602,20 +602,29 @@ describe("errand approval gate", () => {
 
   it("wakes on the realtime hint before the poll", async () => {
     const { host, gate, waitForPending, realtimeListeners } = setup();
-    const answer = gate.request(approvalInput());
-    const approvalId = await waitForPending();
-    await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });
-    for (const listener of realtimeListeners) {
-      listener({
-        eventId: "event-1",
-        sequence: 1,
-        eventType: "approval_resolved",
-        source: "approvals",
-        timestamp: new Date().toISOString(),
-        payload: { approvalId },
-      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const answer = gate.request(approvalInput());
+      const approvalId = await waitForPending();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), ERRAND_APPROVAL_POLL_MS);
+      await resolveApproval(host, approvalId, { decision: "reject", resolvedBy: "operator" });
+      for (const listener of realtimeListeners) {
+        listener({
+          eventId: "event-1",
+          sequence: 1,
+          eventType: "approval_resolved",
+          source: "approvals",
+          timestamp: new Date().toISOString(),
+          payload: { approvalId },
+        });
+      }
+      await expect(answer).resolves.toBe("denied");
+    } finally {
+      timers.mockRestore();
+      vi.useRealTimers();
     }
-    await expect(answer).resolves.toBe("denied");
   });
 
   it("restores the driving banner after the Chat decision", async () => {
@@ -659,21 +668,24 @@ describe("errand approval gate", () => {
     );
   });
 
-  it.each(["inspection", "restoration"] as const)(
-    "withholds an approved browser action cancelled during %s",
+  it.each(["inspection", "restoration", "replacement capture"] as const)(
+    "withholds an approved browser action cancelled during stalled %s",
     async (stage) => {
       const { controller, db, fake, gate, host, waitForPending } = setup();
+      const abortAndStall = () => {
+        controller.abort();
+        return new Promise<never>(() => undefined);
+      };
       if (stage === "inspection") {
-        fake.browser.describeTargetBeneathOverlay.mockImplementationOnce(async () => {
-          controller.abort();
-          return fake.state.target;
-        });
-      } else {
+        fake.browser.describeTargetBeneathOverlay.mockImplementationOnce(abortAndStall);
+      } else if (stage === "restoration") {
         fake.browser.overlay.render.mockImplementation(async (...args: unknown[]) => {
           const [state] = args as [{ mode?: string } | undefined];
-          if (state?.mode === "driving") controller.abort();
-          return undefined;
+          return state?.mode === "driving" ? abortAndStall() : undefined;
         });
+      } else {
+        fake.state.target = target({ text: "Review total" });
+        fake.browser.captureForModel.mockImplementationOnce(abortAndStall);
       }
       const answer = gate.request(approvalInput());
       const id = await waitForPending();
