@@ -187,32 +187,43 @@ describe("errand overlay", () => {
     }
   });
 
-  it("page removing the host does not remove the overlay", async () => {
-    const { browser } = await openErrand();
-    await browser.overlay.render(drivingState());
-    await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.bannerText === BANNER,
-    );
-    const removed = await browser.page().evaluate(() => {
-      const host = Array.from(document.documentElement.children).find(
-        (element) => element !== document.head && element !== document.body,
+  it.each(["overlay host", "document root"] as const)(
+    "reattaches the overlay after removal of the %s",
+    async (removedNode) => {
+      const { browser } = await openErrand();
+      await browser.overlay.render(drivingState());
+      await waitFor(
+        () => browser.overlay.snapshot(),
+        (value) => value.bannerText === BANNER,
       );
-      const parent = host?.parentElement;
-      parent?.remove();
-      return Boolean(parent);
-    });
-    expect(removed).toBe(true);
-    const started = Date.now();
-    const snapshot = await waitFor(
-      () => browser.overlay.snapshot(),
-      (value) => value.connected && value.bannerText === BANNER,
-      500,
-    );
-    expect(Date.now() - started).toBeLessThanOrEqual(700);
-    expect(snapshot.connected).toBe(true);
-    expect(snapshot.bannerText).toBe(BANNER);
-  }, 60_000);
+      const removed = await browser.page().evaluate((node) => {
+        const root = document.documentElement;
+        const host = Array.from(root.children).find(
+          (element) => element !== document.head && element !== document.body,
+        );
+        if (!host) return false;
+        if (node === "overlay host") {
+          host.remove();
+          return !host.isConnected && document.documentElement === root;
+        }
+        const replacement = document.createElement("html");
+        replacement.append(document.createElement("head"), document.createElement("body"));
+        root.replaceWith(replacement);
+        return !root.isConnected && document.documentElement === replacement;
+      }, removedNode);
+      expect(removed).toBe(true);
+      const started = Date.now();
+      const snapshot = await waitFor(
+        () => browser.overlay.snapshot(),
+        (value) => value.connected && value.bannerText === BANNER,
+        500,
+      );
+      expect(Date.now() - started).toBeLessThanOrEqual(700);
+      expect(snapshot.connected).toBe(true);
+      expect(snapshot.bannerText).toBe(BANNER);
+    },
+    60_000,
+  );
 
   it("model capture omits the overlay", async () => {
     const { browser } = await openErrand();

@@ -14,7 +14,7 @@ export const ERRAND_OVERLAY_WORLD = "goatcitadel-errand";
 export const ERRAND_OVERLAY_BINDING = "__gcErrandOverlayEvent";
 export const ERRAND_OVERLAY_API = "__gcErrandOverlay";
 
-/** Every literal the overlay draws with lives here: copy, colors and motion timings. */
+/** User-facing labels and instructions shown in the browser overlay. */
 export const ERRAND_OVERLAY_COPY = {
   banner: "GoatCitadel is using this browser",
   takeOver: "Take over",
@@ -282,6 +282,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
       documentRoot.appendChild(host);
     }
     if (observedRoot !== documentRoot) {
+      rootObserver.disconnect();
       observedRoot = documentRoot;
       rootObserver.observe(documentRoot, { childList: true });
     }
