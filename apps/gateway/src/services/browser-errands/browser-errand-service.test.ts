@@ -654,7 +654,7 @@ describe("BrowserErrandService stop", () => {
 });
 
 describe("BrowserErrandService dispose", () => {
-  it("aborts the errand and closes Chrome even when approval withdrawal stalls", async () => {
+  it.each(["stop", "dispose"] as const)("%s aborts the errand even when approval withdrawal stalls", async (mode) => {
     let started!: () => void;
     const running = new Promise<void>((resolve) => {
       started = resolve;
@@ -670,6 +670,11 @@ describe("BrowserErrandService dispose", () => {
     });
     const errand = service.run(errandRequest());
     await running;
+    if (mode === "stop") {
+      const id = service.getStatus("tool-run-1")!.errandId;
+      await expect(service.stop(id, "operator")).resolves.toBe(true);
+      await expect(errand).resolves.toMatchObject({ outcome: "stopped" });
+    }
     await service.dispose();
     expect(gate.withdrawPending).toHaveBeenCalledOnce();
     expect(browser.close).toHaveBeenCalledOnce();
@@ -765,7 +770,7 @@ describe("BrowserErrandService channel deliveries", () => {
       await running;
       await built.service.dispose();
     };
-    return { service: built.service, errandId, finish };
+    return { service: built.service, gate, errandId, finish };
   }
 
   /** A delivery whose provider send completed at `at` (default: when it is recorded). */
@@ -817,6 +822,31 @@ describe("BrowserErrandService channel deliveries", () => {
     });
     await expect(service.pendingDeliveryFor("conn-1", "chat-1")).resolves.toBeUndefined();
     warn.mockRestore();
+    await finish();
+  });
+
+  it("refuses a reply if Stop starts while its pending approval read is in flight", async () => {
+    const state = { current: "approval-1" as string | undefined, pending: new Set(["approval-1"]) };
+    const { service, gate, errandId, finish } = await runningErrand(state);
+    service.recordDelivery(sent("approval-1", "conn-1", "chat-1"));
+    let started!: () => void;
+    let release!: (pending: boolean) => void;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    vi.spyOn(gate, "isPending").mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve;
+          started();
+        }),
+    );
+    const delivery = service.pendingDeliveryFor("conn-1", "chat-1");
+    await reading;
+    const stopping = service.stop(errandId, "operator");
+    release(true);
+    await expect(delivery).resolves.toBeUndefined();
+    await stopping;
     await finish();
   });
 

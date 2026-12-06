@@ -190,8 +190,8 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
 
 export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
-  const { requestDesktop, recordDispatch } = createGate(deps);
-  return { request: requestDesktop, recordDispatch };
+  const { requestDesktop, recordDispatch, withdrawPending } = createGate(deps);
+  return { request: requestDesktop, recordDispatch, withdrawPending };
 }
 
 function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {

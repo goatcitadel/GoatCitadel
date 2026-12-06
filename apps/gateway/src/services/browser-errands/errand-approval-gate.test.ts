@@ -271,20 +271,35 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean; fa
 }
 
 describe("errand approval gate", () => {
-  it("retains a committed approval for cleanup when reading its decision and the first withdrawal fail", async () => {
-    let failRead = false;
-    const { deps, db, gate, waitForPending } = setup({ failDecisionRead: () => failRead });
-    const answer = gate.request(approvalInput());
-    const id = await waitForPending();
-    const withdraw = vi.spyOn(deps.approvals, "withdrawApproval").mockRejectedValueOnce(new Error("storage offline"));
-    failRead = true;
-    await expect(answer).rejects.toThrow("decision read failed");
-    expect(db.approvals.get(id).status).toBe("pending");
-    expect(gate.pendingApprovalId()).toBeUndefined();
-    await gate.withdrawPending("operator:retry");
-    expect(withdraw).toHaveBeenNthCalledWith(2, id, "operator:retry");
-    expect(db.approvals.get(id).status).toBe("rejected");
-  });
+  it.each(["browser", "desktop"] as const)(
+    "retains a committed %s approval for cleanup after two storage failures",
+    async (surface) => {
+      let failRead = false;
+      const { deps, db, gate, waitForPending } = setup({ failDecisionRead: () => failRead });
+      const desktop = surface === "desktop" ? createDesktopErrandApprovalGate(deps) : undefined;
+      const answer = desktop
+        ? desktop.request({
+            category: "delete",
+            title: "Discard draft",
+            reason: "Close without saving",
+            binding: "native-binding",
+            app: "notepad",
+            peopleScreenshotPng: BEFORE_PNG,
+            frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+            action: { type: "click", x: 5, y: 5, button: "left" },
+          })
+        : gate.request(approvalInput());
+      const id = await waitForPending();
+      const withdraw = vi.spyOn(deps.approvals, "withdrawApproval").mockRejectedValueOnce(new Error("storage offline"));
+      failRead = true;
+      await expect(answer).rejects.toThrow("decision read failed");
+      expect(db.approvals.get(id).status).toBe("pending");
+      expect(gate.pendingApprovalId()).toBeUndefined();
+      await (desktop ?? gate).withdrawPending("operator:retry");
+      expect(withdraw).toHaveBeenNthCalledWith(2, id, "operator:retry");
+      expect(db.approvals.get(id).status).toBe("rejected");
+    },
+  );
 
   it("withdraws a desktop approval when its native frame becomes stale", async () => {
     const { deps, db, waitForPending, host } = setup();

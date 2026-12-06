@@ -293,7 +293,7 @@ export class BrowserErrandService {
     const errand = this.active;
     const gate = errand?.gate;
     const approvalId = gate?.pendingApprovalId();
-    if (!errand || !gate || !approvalId || errand.stopping) {
+    if (!errand || !gate || !approvalId || errand.stopping || errand.controller.signal.aborted) {
       return undefined;
     }
     let delivered = false;
@@ -308,6 +308,14 @@ export class BrowserErrandService {
       }
     }
     if (!delivered || !(await gate.isPending(approvalId))) {
+      return undefined;
+    }
+    if (
+      this.active !== errand ||
+      errand.stopping ||
+      errand.controller.signal.aborted ||
+      gate.pendingApprovalId() !== approvalId
+    ) {
       return undefined;
     }
     return { approvalId, errandId: errand.view.errandId };
@@ -326,7 +334,10 @@ export class BrowserErrandService {
     // Fence first, synchronously: an approval decided while the withdrawal below is in flight must not be acted on.
     errand.stopping = true;
     // Withdraw under the stopping actor before the abort lets the gate withdraw it as a system stop.
-    await errand.gate?.withdrawPending(actorId).catch(() => undefined);
+    await this.settleWithin(
+      errand.gate?.withdrawPending(actorId).catch(() => undefined),
+      this.disposeSettleMs,
+    );
     errand.controller.abort();
     this.resolveHandBack(errand, "stopped");
     return true;

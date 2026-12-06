@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { GatewayBrowserErrandInputs } from "../browser-errands/browser-errand-composition.js";
 import {
   createDesktopErrandApprovalGate,
+  ERRAND_STOPPED_ACTOR_ID,
   type ErrandApprovalRuntime,
 } from "../browser-errands/errand-approval-gate.js";
 import { runErrandLoop } from "../browser-errands/errand-loop.js";
@@ -71,7 +72,14 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
                 : await surface.inspect(action, frameId);
             return classifyDesktopErrandAction(action, inspected, declared);
           },
-          requestApproval: gate.request,
+          requestApproval: async (input: Parameters<typeof gate.request>[0]) => {
+            try {
+              return await gate.request(input);
+            } catch (error) {
+              await gate.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+              throw error;
+            }
+          },
           afterDesktopDispatch: gate.recordDispatch,
           waitForHandBack: () => surface.waitForHandBack(signal),
         },
