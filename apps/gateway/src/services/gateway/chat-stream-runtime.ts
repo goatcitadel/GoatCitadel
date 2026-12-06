@@ -184,7 +184,8 @@ export class GatewayChatStreamRuntime {
     this.lastChatStreamPurgeAt = now;
     const cutoffIso = new Date(now - CHAT_STREAM_EVENT_RETENTION_MS).toISOString();
     // Use a savepoint when the append belongs to a larger storage transaction.
-    await this.host.storage.runImmediateTransaction(() => this.host.storage.chatStreamEvents.purgeBefore(cutoffIso));
+    const storage = this.host.storage;
+    await storage.runImmediateTransaction(() => storage.chatStreamEvents.purgeBefore(cutoffIso));
   }
 
   public async *streamPersistedChatTurnEvents(
@@ -449,7 +450,8 @@ export class GatewayChatStreamRuntime {
     turnId: string,
     recoveryEventId?: string,
   ): AsyncGenerator<ChatStreamChunk, boolean> {
-    const trace = await this.host.storage.chatTurnTraces.get(turnId);
+    const storage = this.host.storage;
+    const trace = await storage.chatTurnTraces.get(turnId);
     if (trace.sessionId !== sessionId) {
       return true;
     }
@@ -461,7 +463,7 @@ export class GatewayChatStreamRuntime {
     const hydratedTrace = await this.host.createHydratedChatTurnTrace(turnId, trace);
     const terminalRunId = hydratedTrace.durable?.runId;
     const assistantMessage = trace.assistantMessageId
-      ? await this.host.storage.chatMessages.get(trace.assistantMessageId)
+      ? await storage.chatMessages.get(trace.assistantMessageId)
       : undefined;
     if (assistantMessage && terminalRunId) {
       const released = await this.host.beforeDeliverTerminalChatStreamEvent?.({
@@ -476,7 +478,7 @@ export class GatewayChatStreamRuntime {
         yield {
           type: "error",
           eventId: recoveryEventId ?? "",
-          sequence: await this.host.storage.chatStreamEvents.getLatestSequence(turnId),
+          sequence: await storage.chatStreamEvents.getLatestSequence(turnId),
           sessionId,
           turnId,
           error:
@@ -485,10 +487,10 @@ export class GatewayChatStreamRuntime {
         return true;
       }
     }
-    const chunks = await this.host.storage.runImmediateTransaction(async () => {
+    const chunks = await storage.runImmediateTransaction(async () => {
       // Concurrent reconnects serialize materialization on the canonical turn
       // row. Finish the batch before yielding so delivery never holds the lock.
-      const current = await this.host.storage.chatTurnTraces.getForUpdate(turnId);
+      const current = await storage.chatTurnTraces.getForUpdate(turnId);
       if (current.sessionId !== sessionId) {
         return [];
       }
