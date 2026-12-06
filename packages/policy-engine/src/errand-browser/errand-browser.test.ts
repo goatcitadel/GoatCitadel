@@ -491,18 +491,24 @@ describe("errand browser launcher", () => {
     expect(forPeople.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
   }, 60_000);
 
-  it("withholds input when the same URL reloads during the approval callback", async () => {
-    const browser = await launch(makeProfileDir());
-    const page = browser.page();
-    await page.addInitScript(() => window.addEventListener("click", () => localStorage.setItem("clicked", "yes")));
-    await page.goto(baseUrl);
-    const result = await browser.runActions([{ type: "click", x: 320, y: 140, button: "left" }], async () => {
-      await page.reload();
-      return "proceed";
-    });
-    expect(result).toMatchObject({ ran: 0, error: "The browser page changed during action approval." });
-    expect(await page.evaluate(() => localStorage.getItem("clicked"))).toBeNull();
-  }, 60_000);
+  it.each([false, true])(
+    "requires the re-approved revision after a reload (fresh approval: %s)",
+    async (reapproved) => {
+      const browser = await launch(makeProfileDir());
+      const page = browser.page();
+      await page.addInitScript(() => window.addEventListener("click", () => localStorage.setItem("clicked", "yes")));
+      await page.goto(baseUrl);
+      const result = await browser.runActions([{ type: "click", x: 320, y: 140, button: "left" }], async () => {
+        await page.reload();
+        return reapproved ? { approvedNavigationRevision: browser.navigationRevision() } : "proceed";
+      });
+      expect(result.ran).toBe(reapproved ? 1 : 0);
+      if (!reapproved)
+        expect(result).toMatchObject({ halted: true, error: "The browser page changed during action approval." });
+      expect(await page.evaluate(() => localStorage.getItem("clicked"))).toBe(reapproved ? "yes" : null);
+    },
+    60_000,
+  );
 
   it("follows a new web tab, and falls back to a web page when the followed tab leaves the web", async () => {
     const browser = await launch(makeProfileDir());

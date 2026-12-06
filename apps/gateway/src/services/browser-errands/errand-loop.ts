@@ -4,6 +4,7 @@ import {
   ErrandOverlayError,
   normalizeComputerActions,
   type ComputerAction,
+  type ErrandActionDecision,
   type ErrandBrowserSession,
   type ErrandTargetInfo,
 } from "@goatcitadel/policy-engine";
@@ -80,6 +81,7 @@ export interface ErrandLoopDeps {
   afterApprovedAction?(png: Buffer): Promise<void>;
   /** Why the last "denied" answer came without an operator deny (for example the page kept changing); else undefined. */
   lastDenialReason?(): string | undefined;
+  approvedNavigationRevision?(): number | undefined;
   onProgress(progress: ErrandProgress): void;
   now(): number;
   signal: AbortSignal;
@@ -161,7 +163,7 @@ function hostOf(url: string): string {
   }
 }
 
-function unknownTarget(x: number, y: number): ErrandTargetInfo {
+export function unknownTarget(x: number, y: number): ErrandTargetInfo {
   return {
     x,
     y,
@@ -532,7 +534,7 @@ export async function runErrandLoop(
       return terminal === null;
     };
 
-    const beforeAction = async (action: ComputerAction, index: number): Promise<"proceed" | "halt"> => {
+    const beforeAction = async (action: ComputerAction, index: number): Promise<ErrandActionDecision> => {
       // Asked before action `index`: every earlier action was dispatched.
       await flushAfter(index);
       if (signal.aborted) {
@@ -611,6 +613,7 @@ export async function runErrandLoop(
           }),
         );
         if (!approved) return "halt";
+        const approvedNavigationRevision = deps.approvedNavigationRevision?.();
         // The decision took time: classify the target as it is now. A field that became a sign-in field is handed
         // over, and one that now needs a different kind of approval is not acted on.
         const recheck = (await inspect()).verdict;
@@ -625,6 +628,7 @@ export async function runErrandLoop(
           declared = undefined;
         }
         approvedIndex = index;
+        if (approvedNavigationRevision !== undefined) return { approvedNavigationRevision };
       }
       return "proceed";
     };

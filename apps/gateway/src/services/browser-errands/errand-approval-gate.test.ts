@@ -165,7 +165,7 @@ function createFakeBrowser(url = "https://shop.example/checkout") {
     navigationRevision: () => state.revision,
     describeTargetBeneathOverlay: vi.fn(async (_x: number, _y: number) => state.target),
     describeFocusedBeneathOverlay: vi.fn(async () => state.focused),
-    captureForPeople: vi.fn(async () => BEFORE_PNG),
+    captureForModel: vi.fn(async () => AFTER_PNG),
     overlay: {
       render: vi.fn(async () => undefined),
       snapshot: vi.fn(async () => ({
@@ -492,6 +492,8 @@ describe("errand approval gate", () => {
     const answer = gate.request(approvalInput());
     const first = await waitForPending();
     fake.state.url = "https://evil.example/checkout";
+    fake.state.revision += 1;
+    fake.state.target = target({ text: "Confirm order", backendNodeId: 41 });
     await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
     await vi.waitFor(
       async () => {
@@ -504,8 +506,11 @@ describe("errand approval gate", () => {
     const second = (await host.storage.approvals.listPendingBySession(SESSION_ID))[0]!;
     expect(second.preview.title).toBe(ERRAND_PAGE_CHANGED_TITLE);
     expect(second.payload.pageOrigin).toBe("https://evil.example");
+    expect(second.payload.targetText).toBe("Confirm order");
+    expect(second.preview.screenshotSha256).toBe(createHash("sha256").update(AFTER_PNG).digest("hex"));
     await resolveApproval(host, second.approvalId, { decision: "approve", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("approved");
+    expect(gate.approvedNavigationRevision()).toBe(fake.state.revision);
     expect(db.approvals.get(first).status).toBe("approved");
     const superseded = db.approvalEvents.listByApprovalId(first).filter((event) => event.eventType === "superseded");
     expect(superseded).toHaveLength(1);
@@ -536,7 +541,7 @@ describe("errand approval gate", () => {
         fake.browser.describeTargetBeneathOverlay.mockRejectedValueOnce(new Error("inspection failed"));
       } else {
         fake.state.url = "https://other.example/checkout";
-        fake.browser.captureForPeople.mockRejectedValueOnce(new Error("capture failed"));
+        fake.browser.captureForModel.mockRejectedValueOnce(new Error("capture failed"));
       }
       await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
       await expect(answer).resolves.toBe("denied");

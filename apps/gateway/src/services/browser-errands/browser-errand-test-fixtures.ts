@@ -71,6 +71,7 @@ export function fakeGate(spy: Spy, overrides: Partial<ErrandApprovalGate> = {}):
     isPending: spy(async () => true),
     pendingApprovalId: spy(() => undefined),
     lastReason: undefined,
+    approvedNavigationRevision: () => undefined,
     ...overrides,
   };
 }

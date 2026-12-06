@@ -425,12 +425,14 @@ async function createErrandBrowser(
     async runActions(actions, beforeAction) {
       let ran = 0;
       for (const [index, action] of actions.entries()) {
-        const approvedRevision = navigationRevision;
-        if ((await beforeAction(action, index)) === "halt") {
+        const originalRevision = navigationRevision;
+        const decision = await beforeAction(action, index);
+        if (decision === "halt") {
           return await settle(ran, true);
         }
+        const approvedRevision = decision === "proceed" ? originalRevision : decision.approvedNavigationRevision;
         if (navigationRevision !== approvedRevision) {
-          return await settle(ran, false, "The browser page changed during action approval.");
+          return await settle(ran, true, "The browser page changed during action approval.");
         }
         const point = pointOf(action);
         if (point) {
@@ -439,11 +441,13 @@ async function createErrandBrowser(
         // Every mouse and keyboard action goes through the overlay's automation guard so Esc and the overlay's own
         // controls never mistake it for the operator.
         try {
-          await overlay.withAutomationInput(() => {
+          const dispatched = await overlay.withAutomationInput(async () => {
             if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
-            if (navigationRevision !== approvedRevision) throw new Error("The browser page changed before input.");
-            return dispatchComputerAction(requireActivePage(), action);
+            if (navigationRevision !== approvedRevision) return false;
+            await dispatchComputerAction(requireActivePage(), action);
+            return true;
           });
+          if (!dispatched) return await settle(ran, true, "The browser page changed before input.");
         } catch (error) {
           const detail = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() ?? "";
           return await settle(ran, false, `action ${index + 1} (${action.type}) failed: ${detail}`);

@@ -568,6 +568,7 @@ export class BrowserErrandService {
         }
       },
       lastDenialReason: hooks.lastDenialReason,
+      approvedNavigationRevision: hooks.approvedNavigationRevision,
       waitForHandBack: (reason) => this.waitForHandBack(errand, browser, reason),
       onProgress: (progress: ErrandProgress) => {
         errand.view.stepCount = progress.step;

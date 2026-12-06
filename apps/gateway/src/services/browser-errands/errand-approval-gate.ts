@@ -22,7 +22,7 @@ import type {
   DesktopEvidenceCapture,
   DesktopEvidenceFrame,
 } from "./errand-desktop-action.js";
-import { persistableUrl, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
+import { persistableUrl, unknownTarget, type ErrandApprovalInput, type ErrandLoopDeps } from "./errand-loop.js";
 import type { ErrandOrigin } from "./errand-origin.js";
 import type { ErrandEscalationStage } from "./errand-escalation.js";
 
@@ -78,7 +78,7 @@ export interface ErrandApprovalGateDeps {
     | "describeFocusedBeneathOverlay"
     | "currentUrl"
     | "navigationRevision"
-    | "captureForPeople"
+    | "captureForModel"
   >;
   approvals: ErrandApprovalRuntime;
   /** The authority for decisions (`approvals.get`), plus the event log and Chat's inline approval rows. */
@@ -114,6 +114,7 @@ export interface ErrandApprovalGate {
   pendingApprovalId(): string | undefined;
   /** Why the last `request` returned "denied" without an operator deny, for the errand summary; else undefined. */
   readonly lastReason: string | undefined;
+  approvedNavigationRevision(): number | undefined;
 }
 
 interface Asked {
@@ -201,6 +202,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
   let pendingId: string | undefined;
   let lastApproved: string | undefined;
+  let approvedNavigationRevision: number | undefined;
   let desktopApproved: { approvalId: string; frame: DesktopEvidenceFrame } | undefined;
   const wakers = new Set<() => void>();
   const wakeAll = (): void => {
@@ -504,35 +506,23 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const pageChange = (asked: Asked) => ({
     unchanged: false,
     originChanged: originOf(requireBrowser().currentUrl()) !== asked.origin,
-    target: null,
   });
 
-  const pageUnchanged = async (
-    asked: Asked,
-  ): Promise<
-    | {
-        unchanged: boolean;
-        originChanged: boolean;
-        target: ErrandTargetInfo | null;
-        dragSource?: ErrandTargetInfo | null;
-      }
-    | undefined
-  > => {
-    if (!remainsOnApprovedPage(asked)) return pageChange(asked);
-    const expectedTargets = [asked.input.target, ...(asked.input.dragSource ? [asked.input.dragSource] : [])];
+  const inspectApprovalTargets = async (input: ErrandApprovalInput, remainsCurrent: () => boolean) => {
+    const expectedTargets = [input.target, ...(input.dragSource ? [input.dragSource] : [])];
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.
     const targets: Array<ErrandTargetInfo | null> = [];
     let unchanged = true;
     // Each read temporarily hides the same overlay; finish restoring it before hiding it for the next target.
     for (const [index, expected] of expectedTargets.entries()) {
-      const wantsFocus = index === 0 && asked.input.targetsFocus === true;
+      const wantsFocus = index === 0 && input.targetsFocus === true;
       const target = await (
         wantsFocus
           ? requireBrowser().describeFocusedBeneathOverlay()
           : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
       ).catch(() => undefined);
-      if (!remainsOnApprovedPage(asked)) return pageChange(asked);
+      if (!remainsCurrent()) return undefined;
       // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
       if (target === undefined) return undefined;
       targets.push(target);
@@ -540,10 +530,18 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     }
     return {
       unchanged,
-      originChanged: false,
       target: targets[0] ?? null,
-      ...(asked.input.dragSource ? { dragSource: targets[1] ?? null } : {}),
+      ...(input.dragSource ? { dragSource: targets[1] ?? null } : {}),
     };
+  };
+
+  const pageUnchanged = async (asked: Asked) => {
+    const current = () => remainsOnApprovedPage(asked);
+    if (!current()) return pageChange(asked);
+    const inspection = await inspectApprovalTargets(asked.input, current);
+    if (!current()) return pageChange(asked);
+    if (inspection) return { unchanged: inspection.unchanged, originChanged: false };
+    return undefined;
   };
 
   let lastReason: string | undefined;
@@ -563,6 +561,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const requestOnce = async (initial: ErrandApprovalInput): Promise<ErrandApprovalAnswer> => {
     lastReason = undefined;
+    lastApproved = undefined;
+    approvedNavigationRevision = undefined;
     let input = initial;
     let title = initial.title;
     let drivingBanner: Promise<string | null> | undefined;
@@ -608,6 +608,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
           return "denied";
         }
         lastApproved = asked.approvalId;
+        approvedNavigationRevision = asked.navigationRevision;
         return "approved";
       }
       const giveUp = reasks >= ERRAND_MAX_PAGE_CHANGED_REASKS;
@@ -618,25 +619,34 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       }
       const pageUrl = requireBrowser().currentUrl();
       const captureRevision = requireBrowser().navigationRevision();
-      const peopleScreenshotPng = await requireBrowser()
-        .captureForPeople()
-        .catch(() => undefined);
-      if (
-        !peopleScreenshotPng?.length ||
-        requireBrowser().currentUrl() !== pageUrl ||
-        requireBrowser().navigationRevision() !== captureRevision
-      ) {
+      const current = () =>
+        requireBrowser().currentUrl() === pageUrl && requireBrowser().navigationRevision() === captureRevision;
+      const replacement = await inspectApprovalTargets(input, current);
+      // Like model screenshots, replacement evidence is captured with the superseded card hidden.
+      const screenshot =
+        replacement &&
+        (await requireBrowser()
+          .captureForModel()
+          .catch(() => undefined));
+      if (!replacement || !screenshot?.length || !current()) {
         await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");
         lastReason = "GoatCitadel could not capture fresh evidence for the changed page.";
         return "denied";
       }
       await recordSuperseded(asked, check.originChanged, true);
+      if (!current()) {
+        lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
+        return "denied";
+      }
       input = {
         ...input,
         pageUrl,
-        peopleScreenshotPng,
-        target: check.target ?? input.target,
-        ...(input.dragSource ? { dragSource: check.dragSource ?? input.dragSource } : {}),
+        body: "Review the current page and target before approving.",
+        peopleScreenshotPng: screenshot,
+        target: replacement.target ?? unknownTarget(input.target.x, input.target.y),
+        ...(input.dragSource
+          ? { dragSource: replacement.dragSource ?? unknownTarget(input.dragSource.x, input.dragSource.y) }
+          : {}),
       };
       title = ERRAND_PAGE_CHANGED_TITLE;
     }
@@ -762,6 +772,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     recordAfterScreenshot,
     isPending,
     pendingApprovalId: () => pendingId,
+    approvedNavigationRevision: () => approvedNavigationRevision,
     get lastReason() {
       return lastReason;
     },
@@ -771,10 +782,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 /** Wires a gate into the errand loop's approval hooks. */
 export function errandLoopApprovalHooks(
   gate: ErrandApprovalGate,
-): Required<Pick<ErrandLoopDeps, "requestApproval" | "afterApprovedAction" | "lastDenialReason">> {
+): Required<
+  Pick<ErrandLoopDeps, "requestApproval" | "afterApprovedAction" | "lastDenialReason" | "approvedNavigationRevision">
+> {
   return {
     requestApproval: (input) => gate.request(input),
     afterApprovedAction: (png) => gate.recordAfterScreenshot(png),
     lastDenialReason: () => gate.lastReason,
+    approvedNavigationRevision: () => gate.approvedNavigationRevision(),
   };
 }

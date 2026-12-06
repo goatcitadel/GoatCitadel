@@ -8,6 +8,8 @@ export interface ErrandSurfaceGeometry {
   dpi: number;
 }
 
+export type ErrandActionDecision = "proceed" | "halt" | { approvedNavigationRevision: number };
+
 /** The driver owns the transport and must honor the pre-dispatch decision for every action. */
 export interface ErrandSurfaceSession<Target = ErrandTargetInfo> {
   readonly geometry: ErrandSurfaceGeometry;
@@ -22,6 +24,6 @@ export interface ErrandSurfaceSession<Target = ErrandTargetInfo> {
   describeFocused(): Promise<Target | null>;
   runActions(
     actions: ComputerAction[],
-    beforeAction: (action: ComputerAction, index: number) => Promise<"proceed" | "halt">,
+    beforeAction: (action: ComputerAction, index: number) => Promise<ErrandActionDecision>,
   ): Promise<{ ran: number; halted: boolean; error?: string }>;
 }
