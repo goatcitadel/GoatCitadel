@@ -192,11 +192,40 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
 type ApprovalEventInput = Parameters<AsyncStorage["approvalEvents"]["append"]>[0];
 
-interface DesktopApprovedAction {
+interface ErrandApprovalReceipt {
   approvalId: string;
-  frame: DesktopEvidenceFrame;
   receipt?: ApprovalEventInput;
   writing?: Promise<void>;
+}
+
+interface DesktopApprovedAction extends ErrandApprovalReceipt {
+  frame: DesktopEvidenceFrame;
+}
+
+interface BrowserApprovedAction extends ErrandApprovalReceipt {
+  afterPageUrl?: string;
+}
+
+async function persistApprovalReceipt(
+  approvalEvents: AsyncStorage["approvalEvents"],
+  approval: ErrandApprovalReceipt,
+  build: () => Promise<ApprovalEventInput>,
+): Promise<void> {
+  if (approval.writing) return approval.writing;
+  const persist = async () => {
+    const receipt = approval.receipt;
+    if (receipt) {
+      const events = await approvalEvents.listByApprovalId(approval.approvalId);
+      if (events.some(({ eventType }) => eventType === receipt.eventType)) return;
+    }
+    approval.receipt = receipt ?? (await build());
+    await approvalEvents.append(approval.receipt);
+  };
+  approval.writing = persist().catch((error: unknown) => {
+    approval.writing = undefined;
+    throw error;
+  });
+  return approval.writing;
 }
 
 export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
@@ -207,13 +236,16 @@ export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDep
 function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {
   const { storage, signal, sessionId, origin: errandOrigin, escalate } = deps;
   const { approvalEvents } = storage;
+  const errandCancelled = () => signal.aborted;
+  const uploadEvidence = (fileName: "errand-before.png" | "errand-after.png", bytes: Buffer) =>
+    deps.attachments.upload({ sessionId, fileName, mimeType: "image/png", bytes, analysis: "skip" });
   const requireBrowser = () => {
     if (!browser) throw new Error("This approval requires a browser surface.");
     return browser;
   };
   let pendingId: string | undefined;
   let pendingCleanupId: string | undefined;
-  let lastApproved: string | undefined;
+  let browserApproved: BrowserApprovedAction | undefined;
   let approvedNavigationRevision: number | undefined;
   let desktopApproved: DesktopApprovedAction | undefined;
   const wakers = new Set<() => void>();
@@ -368,12 +400,12 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     }
   };
 
-  /** Inbox evidence: the operator approved, but the page changed, so the action was not taken. */
+  /** Inbox evidence that the approved action was withheld. */
   const recordSuperseded = async (
     asked: Asked,
     originChanged: boolean,
     reasked: boolean,
-    reason: "page_changed" | "inspection_unavailable" | "evidence_unavailable" = "page_changed",
+    reason: "page_changed" | "inspection_unavailable" | "evidence_unavailable" | "cancelled" = "page_changed",
   ): Promise<void> => {
     try {
       await appendSuperseded(asked, originChanged, reasked, reason);
@@ -385,6 +417,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  };
+
+  const recordCancelled = async (asked: Asked): Promise<"stopped"> => {
+    await recordSuperseded(asked, false, false, "cancelled");
+    return "stopped";
   };
 
   const appendSuperseded = async (
@@ -421,13 +458,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     const kind = browser ? ERRAND_APPROVAL_KIND : DESKTOP_ERRAND_APPROVAL_KIND;
     const toolName = browser ? ERRAND_TOOL_NAME : "desktop.errand";
     const page = input.pageUrl === undefined ? {} : { pageUrl: persistableUrl(input.pageUrl) };
-    const screenshot = await deps.attachments.upload({
-      sessionId,
-      fileName: "errand-before.png",
-      mimeType: "image/png",
-      bytes: input.peopleScreenshotPng,
-      analysis: "skip",
-    });
+    const screenshot = await uploadEvidence("errand-before.png", input.peopleScreenshotPng);
     const summary = `${title} — ${input.body}`;
     const expiresAt = new Date(deps.now() + ERRAND_APPROVAL_TTL_MS).toISOString();
     const onCreated: ApprovalCreateCommitHook = async (approval) => {
@@ -597,13 +628,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const requestOnce = async (initial: ErrandApprovalInput): Promise<ErrandApprovalAnswer> => {
     lastReason = undefined;
-    lastApproved = undefined;
+    browserApproved = undefined;
     approvedNavigationRevision = undefined;
     let input = initial;
     let title = initial.title;
     let drivingBanner: Promise<string | null> | undefined;
     for (let reasks = 0; ; reasks += 1) {
-      if (signal.aborted) {
+      if (errandCancelled()) {
         return "stopped";
       }
       const asked = await ask(input, title);
@@ -630,7 +661,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         // Leave the overlay to the loop: it hides or ends it for a stopped, denied or expired errand.
         return answer;
       }
-      const check = await pageUnchanged(asked);
+      const check = errandCancelled() ? undefined : await pageUnchanged(asked);
+      if (errandCancelled()) return recordCancelled(asked);
       if (!check) {
         await recordSuperseded(asked, false, false, "inspection_unavailable");
         lastReason = "GoatCitadel could not verify the approved browser target.";
@@ -638,7 +670,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       }
       if (check.unchanged) {
         await restoreDriving(drivingBanner, card.shown, input);
-        const restored = await pageUnchanged(asked);
+        const restored = errandCancelled() ? undefined : await pageUnchanged(asked);
+        if (errandCancelled()) return recordCancelled(asked);
         if (!restored?.unchanged) {
           await recordSuperseded(
             asked,
@@ -649,7 +682,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
           lastReason = "GoatCitadel could not confirm the approved browser target after restoring the controls.";
           return "denied";
         }
-        lastApproved = asked.approvalId;
+        browserApproved = { approvalId: asked.approvalId };
         approvedNavigationRevision = asked.navigationRevision;
         return "approved";
       }
@@ -670,6 +703,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         (await requireBrowser()
           .captureForModel()
           .catch(() => undefined));
+      if (errandCancelled()) return recordCancelled(asked);
       if (!replacement || !screenshot?.length || !current()) {
         await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");
         lastReason = "GoatCitadel could not capture fresh evidence for the changed page.";
@@ -738,27 +772,21 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   const recordAfterScreenshot = async (png: Buffer): Promise<void> => {
-    const approved = lastApproved;
-    if (!approved) {
-      return;
-    }
-    lastApproved = undefined;
-    const screenshot = await deps.attachments.upload({
-      sessionId,
-      fileName: "errand-after.png",
-      mimeType: "image/png",
-      bytes: png,
-      analysis: "skip",
-    });
-    await storage.approvalEvents.append({
-      approvalId: approved,
-      eventType: "errand_after_screenshot",
-      actorId: "system:errand",
-      payload: {
-        screenshotAttachmentId: screenshot.attachmentId,
-        screenshotSha256: screenshot.sha256,
-        ...(browser ? { pageUrl: persistableUrl(browser.currentUrl()) } : {}),
-      },
+    const approved = browserApproved;
+    if (!approved) return;
+    await persistApprovalReceipt(approvalEvents, approved, async () => {
+      const pageUrl = (approved.afterPageUrl ??= persistableUrl(requireBrowser().currentUrl()));
+      const screenshot = await uploadEvidence("errand-after.png", png);
+      return {
+        approvalId: approved.approvalId,
+        eventType: "errand_after_screenshot",
+        actorId: "system:errand",
+        payload: {
+          screenshotAttachmentId: screenshot.attachmentId,
+          screenshotSha256: screenshot.sha256,
+          pageUrl,
+        },
+      };
     });
   };
 
@@ -777,15 +805,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       before.dpi === after.dpi;
     const screenshot =
       dispatch === "sent" && evidence && sameLease
-        ? await deps.attachments
-            .upload({
-              sessionId,
-              fileName: "errand-after.png",
-              mimeType: "image/png",
-              bytes: evidence.png,
-              analysis: "skip",
-            })
-            .catch(() => undefined)
+        ? await uploadEvidence("errand-after.png", evidence.png).catch(() => undefined)
         : undefined;
     return {
       approvalId: approved.approvalId,
@@ -805,24 +825,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
     const approved = desktopApproved;
     if (!approved) return;
-    if (approved.writing) return approved.writing;
-    const persist = async (): Promise<void> => {
-      if (approved.receipt) {
-        const events = await approvalEvents.listByApprovalId(approved.approvalId);
-        if (events.some(({ eventType }) => eventType === "errand_desktop_dispatch")) {
-          desktopApproved = undefined;
-          return;
-        }
-      } else {
-        approved.receipt = await buildDispatchReceipt(approved, dispatch, evidence);
-      }
-      await approvalEvents.append(approved.receipt);
-      desktopApproved = undefined;
-    };
-    approved.writing = persist().finally(() => {
-      approved.writing = undefined;
-    });
-    return approved.writing;
+    await persistApprovalReceipt(approvalEvents, approved, () => buildDispatchReceipt(approved, dispatch, evidence));
+    if (desktopApproved === approved) desktopApproved = undefined;
   };
 
   const isPending = async (approvalId: string): Promise<boolean> =>
@@ -854,7 +858,7 @@ export function errandLoopApprovalHooks(
 > {
   return {
     requestApproval: (input) => gate.request(input),
-    afterApprovedAction: (png) => gate.recordAfterScreenshot(png),
+    afterApprovedAction: (png) => gate.recordAfterScreenshot(png).catch(() => gate.recordAfterScreenshot(png)),
     lastDenialReason: () => gate.lastReason,
     approvedNavigationRevision: () => gate.approvedNavigationRevision(),
   };
