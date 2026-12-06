@@ -40,9 +40,14 @@ const ERRAND_APPROVAL_READ_TIMEOUT_MESSAGE = "Errand approval decision read time
 const ERRAND_APPROVAL_BROWSER_TIMEOUT_MESSAGE = "Errand browser approval verification timed out.";
 const ERRAND_APPROVAL_CREATION_TIMEOUT_MESSAGE = "Errand approval creation timed out.";
 const ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE = "Errand approval receipt write timed out.";
+const ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS = 3_000;
 
 const waitForReceipt = (writing: Promise<void>) =>
-  withTimeout(writing, ERRAND_APPROVAL_READ_TIMEOUT_MS, ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE);
+  withTimeout(
+    writing,
+    ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS + ERRAND_APPROVAL_READ_TIMEOUT_MS,
+    ERRAND_APPROVAL_RECEIPT_TIMEOUT_MESSAGE,
+  );
 /** How far the target's box may move between the request and the decision and still count as the same target. */
 export const ERRAND_TARGET_RECT_TOLERANCE_PX = 24;
 const APPROVAL_BANNER_TEXT = "Waiting for your OK";
@@ -223,7 +228,11 @@ async function persistApprovalReceipt(
   const persist = async () => {
     const receipt = approval.receipt;
     if (receipt) {
-      const events = await approvalEvents.listByApprovalId(approval.approvalId);
+      const events = await withTimeout(
+        approvalEvents.listByApprovalId(approval.approvalId),
+        ERRAND_APPROVAL_READ_TIMEOUT_MS,
+        "Errand approval receipt lookup timed out.",
+      );
       if (events.some(({ eventType }) => eventType === receipt.eventType)) return;
     }
     approval.receipt = receipt ?? (await build());
@@ -247,6 +256,12 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const errandCancelled = () => signal.aborted;
   const uploadEvidence = (fileName: "errand-before.png" | "errand-after.png", bytes: Buffer) =>
     deps.attachments.upload({ sessionId, fileName, mimeType: "image/png", bytes, analysis: "skip" });
+  const uploadAfterEvidence = (png: Buffer) =>
+    withTimeout(
+      uploadEvidence("errand-after.png", png),
+      ERRAND_AFTER_EVIDENCE_UPLOAD_TIMEOUT_MS,
+      "Errand after-image upload timed out.",
+    );
   const requireBrowser = () => {
     if (!browser) throw new Error("This approval requires a browser surface.");
     return browser;
@@ -903,7 +918,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     if (!approved) return;
     const writing = persistApprovalReceipt(approvalEvents, approved, async () => {
       const pageUrl = (approved.afterPageUrl ??= persistableUrl(requireBrowser().currentUrl()));
-      const screenshot = await uploadEvidence("errand-after.png", png);
+      const screenshot = await uploadAfterEvidence(png);
       return {
         approvalId: approved.approvalId,
         eventType: "errand_after_screenshot",
@@ -933,7 +948,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       before.dpi === after.dpi;
     const screenshot =
       dispatch === "sent" && evidence && sameLease
-        ? await uploadEvidence("errand-after.png", evidence.png).catch(() => undefined)
+        ? await uploadAfterEvidence(evidence.png).catch(() => undefined)
         : undefined;
     return {
       approvalId: approved.approvalId,

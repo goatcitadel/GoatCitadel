@@ -606,12 +606,13 @@ describe("errand approval gate", () => {
   }, 20_000);
 
   it.each([
-    ["sent", "missing"],
-    ["unknown", "missing"],
-    ["refused", "not_applicable"],
+    ["sent", "missing", "stale frame"],
+    ["unknown", "missing", "stale frame"],
+    ["refused", "not_applicable", "stale frame"],
+    ["sent", "missing", "stalled upload"],
   ] as const)(
-    "records %s independently of approval without a fresh after image",
-    async (dispatch, afterImage) => {
+    "records %s with after image %s when evidence has a %s",
+    async (dispatch, afterImage, failure) => {
       const { deps, host, waitForPending, attachments } = setup();
       const gate = createDesktopErrandApprovalGate(deps);
       const frame = { frameId: "original", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
@@ -628,13 +629,16 @@ describe("errand approval gate", () => {
       const approvalId = await waitForPending();
       await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
       await expect(answer).resolves.toBe("approved");
-      await gate.recordDispatch(dispatch, { frame: { ...frame, frameId: "new", leaseEpoch: 8 }, png: AFTER_PNG });
+      const uploadStalls = failure === "stalled upload";
+      if (uploadStalls) attachments.upload.mockImplementationOnce(() => new Promise<never>(() => undefined));
+      const afterFrame = { ...frame, frameId: "new", leaseEpoch: uploadStalls ? frame.leaseEpoch : 8 };
+      await gate.recordDispatch(dispatch, { frame: afterFrame, png: AFTER_PNG });
       await gate.recordDispatch("sent", { frame: { ...frame, frameId: "new" }, png: AFTER_PNG });
       const events = await host.storage.approvalEvents.listByApprovalId(approvalId);
       expect(events.filter(({ eventType }) => eventType === "errand_desktop_dispatch")).toEqual([
         expect.objectContaining({ payload: { dispatch, afterImage } }),
       ]);
-      expect(attachments.upload).toHaveBeenCalledTimes(1);
+      expect(attachments.upload).toHaveBeenCalledTimes(uploadStalls ? 2 : 1);
     },
     20_000,
   );
