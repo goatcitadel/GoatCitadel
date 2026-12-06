@@ -184,7 +184,15 @@ function createFakeBrowser(url = "https://shop.example/checkout") {
   return { browser, state };
 }
 
-function setup(options: { now?: () => number; failSupersededAppend?: boolean; failDecisionRead?: () => boolean } = {}) {
+function setup(
+  options: {
+    now?: () => number;
+    failSupersededAppend?: boolean;
+    failDecisionRead?: () => boolean;
+    onDesktopDispatchAppend?: () => void;
+    afterDesktopDispatchAppend?: () => void;
+  } = {},
+) {
   const { db, SESSION_ID, TURN_ID } = openStorage();
   const host = createHost(db);
   const runtime = new ApprovalRuntimeService(host as never);
@@ -209,7 +217,10 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean; fa
     browser: fake.browser as unknown as ErrandApprovalGateDeps["browser"],
     approvals: runtime,
     storage:
-      options.failSupersededAppend || options.failDecisionRead
+      options.failSupersededAppend ||
+      options.failDecisionRead ||
+      options.onDesktopDispatchAppend ||
+      options.afterDesktopDispatchAppend
         ? ({
             approvals: {
               get: async (approvalId: string) => {
@@ -220,8 +231,11 @@ function setup(options: { now?: () => number; failSupersededAppend?: boolean; fa
             chatInlineApprovals: host.storage.chatInlineApprovals,
             approvalEvents: {
               append: async (event: Parameters<typeof host.storage.approvalEvents.append>[0]) => {
-                if (event.eventType === "superseded") throw new Error("disk full");
-                return host.storage.approvalEvents.append(event);
+                if (event.eventType === "superseded" && options.failSupersededAppend) throw new Error("disk full");
+                if (event.eventType === "errand_desktop_dispatch") options.onDesktopDispatchAppend?.();
+                const saved = await host.storage.approvalEvents.append(event);
+                if (event.eventType === "errand_desktop_dispatch") options.afterDesktopDispatchAppend?.();
+                return saved;
               },
               listByApprovalId: (approvalId: string) => host.storage.approvalEvents.listByApprovalId(approvalId),
             },
@@ -358,6 +372,87 @@ describe("errand approval gate", () => {
       ]);
     },
     20_000,
+  );
+
+  it.each(["stale frame", "cancelled"] as const)(
+    "withholds an already approved desktop action when %s",
+    async (reason) => {
+      const { deps, host, db, controller, waitForPending } = setup();
+      const gate = createDesktopErrandApprovalGate(deps);
+      const requestState: { id?: string } = {};
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame: { frameId: "old", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 },
+        app: "notepad",
+        isCurrent: async () => {
+          if (!requestState.id || db.approvals.get(requestState.id).status !== "approved") return true;
+          if (reason === "cancelled") controller.abort();
+          return reason === "cancelled";
+        },
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      requestState.id = id;
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("stopped");
+      expect(db.approvalEvents.listByApprovalId(id)).toContainEqual(
+        expect.objectContaining({
+          eventType: "errand_desktop_dispatch",
+          payload: { dispatch: "refused", afterImage: "not_applicable" },
+        }),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "retries a desktop receipt without duplicating evidence (first append committed: %s)",
+    async (committed) => {
+      let attempts = 0;
+      const { deps, host, db, attachments, waitForPending } = setup({
+        onDesktopDispatchAppend: () => {
+          attempts += 1;
+          if (!committed && attempts === 1) throw new Error("temporary append failure");
+        },
+        afterDesktopDispatchAppend: () => {
+          if (committed && attempts === 1) throw new Error("response lost after append");
+        },
+      });
+      const gate = createDesktopErrandApprovalGate(deps);
+      const frame = { frameId: "before", monitorId: "monitor-one", leaseEpoch: 7, dpi: 144 };
+      const answer = gate.request({
+        category: "delete",
+        title: "Discard draft",
+        reason: "Close without saving",
+        binding: "native-binding",
+        peopleScreenshotPng: BEFORE_PNG,
+        frame,
+        app: "notepad",
+        action: { type: "click", x: 5, y: 5, button: "left" },
+      });
+      const id = await waitForPending();
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("approved");
+      const results = await Promise.allSettled([
+        gate.recordDispatch("sent", { frame: { ...frame, frameId: "after" }, png: AFTER_PNG }),
+        gate.recordDispatch("unknown"),
+      ]);
+      expect(results.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+      expect(attempts).toBe(1);
+      await gate.recordDispatch("unknown");
+      expect(attempts).toBe(committed ? 1 : 2);
+      expect(attachments.upload).toHaveBeenCalledTimes(2);
+      expect(
+        db.approvalEvents.listByApprovalId(id).filter(({ eventType }) => eventType === "errand_desktop_dispatch"),
+      ).toEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({ dispatch: "sent", screenshotAttachmentId: "attachment-2" }),
+        }),
+      ]);
+    },
   );
 
   it("stores scoped desktop approval and separate before/after evidence without replaying the action", async () => {

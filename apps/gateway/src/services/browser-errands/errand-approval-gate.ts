@@ -188,6 +188,14 @@ export function createErrandApprovalGate(deps: ErrandApprovalGateDeps): ErrandAp
 }
 
 type DesktopApprovalInput = Parameters<DesktopErrandLoopDeps["requestApproval"]>[0];
+type ApprovalEventInput = Parameters<AsyncStorage["approvalEvents"]["append"]>[0];
+
+interface DesktopApprovedAction {
+  approvalId: string;
+  frame: DesktopEvidenceFrame;
+  receipt?: ApprovalEventInput;
+  writing?: Promise<void>;
+}
 
 export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDeps, "browser" | "escalate">) {
   const { requestDesktop, recordDispatch, withdrawPending } = createGate(deps);
@@ -196,6 +204,7 @@ export function createDesktopErrandApprovalGate(deps: Omit<ErrandApprovalGateDep
 
 function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: ErrandApprovalGateDeps["browser"]) {
   const { storage, signal, sessionId, origin: errandOrigin, escalate } = deps;
+  const { approvalEvents } = storage;
   const requireBrowser = () => {
     if (!browser) throw new Error("This approval requires a browser surface.");
     return browser;
@@ -204,7 +213,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   let pendingCleanupId: string | undefined;
   let lastApproved: string | undefined;
   let approvedNavigationRevision: number | undefined;
-  let desktopApproved: { approvalId: string; frame: DesktopEvidenceFrame } | undefined;
+  let desktopApproved: DesktopApprovedAction | undefined;
   const wakers = new Set<() => void>();
   const wakeAll = (): void => {
     for (const wake of [...wakers]) {
@@ -272,7 +281,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         }
         const current = await storage.approvals.get(approvalId);
         if (current.status !== "pending") {
-          return await withCanonicalApprovalOutcome(storage, current);
+          const decided = await withCanonicalApprovalOutcome(storage, current);
+          if (onWithheldApproval && decided.status === "approved") {
+            const currentFrame = !isCurrent || (await isCurrent().catch(() => false));
+            if (signal.aborted || !currentFrame) {
+              await onWithheldApproval(decided);
+              return undefined;
+            }
+          }
+          return decided;
         }
         if (isCurrent && !(await isCurrent().catch(() => false))) {
           return await stopWaiting();
@@ -674,6 +691,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   const requestDesktop = async (input: DesktopApprovalInput): Promise<ErrandApprovalAnswer> => {
     if (inFlight || pendingCleanupId) throw new Error(ERRAND_APPROVAL_IN_FLIGHT_MESSAGE);
     if (signal.aborted) return "stopped";
+    if (desktopApproved) throw new Error("The previous desktop dispatch receipt is still pending.");
     inFlight = true;
     try {
       const { title, reason, category, binding, peopleScreenshotPng, frame, app } = input;
@@ -691,7 +709,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       try {
         const decision = await waitForDecision(pendingId, input.isCurrent, async (withheld) => {
           desktopApproved = { approvalId: withheld.approvalId, frame };
-          await recordDispatch("refused");
+          await recordDispatch("refused").catch(() => recordDispatch("refused"));
         });
         const answer = decision ? answerFor(decision) : "stopped";
         if (answer === "approved") desktopApproved = { approvalId: pendingId, frame };
@@ -738,10 +756,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
     });
   };
 
-  const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
-    const approved = desktopApproved;
-    desktopApproved = undefined;
-    if (!approved) return;
+  const buildDispatchReceipt = async (
+    approved: DesktopApprovedAction,
+    dispatch: DesktopDispatchOutcome,
+    evidence?: DesktopEvidenceCapture,
+  ): Promise<ApprovalEventInput> => {
     const before = approved.frame;
     const after = evidence?.frame;
     const sameLease =
@@ -762,7 +781,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
             })
             .catch(() => undefined)
         : undefined;
-    await storage.approvalEvents.append({
+    return {
       approvalId: approved.approvalId,
       eventType: "errand_desktop_dispatch",
       actorId: "system:errand",
@@ -774,7 +793,30 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
             screenshotSha256: screenshot.sha256,
           }
         : { dispatch, afterImage: dispatch === "refused" ? "not_applicable" : "missing" },
+    };
+  };
+
+  const recordDispatch = async (dispatch: DesktopDispatchOutcome, evidence?: DesktopEvidenceCapture): Promise<void> => {
+    const approved = desktopApproved;
+    if (!approved) return;
+    if (approved.writing) return approved.writing;
+    const persist = async (): Promise<void> => {
+      if (approved.receipt) {
+        const events = await approvalEvents.listByApprovalId(approved.approvalId);
+        if (events.some(({ eventType }) => eventType === "errand_desktop_dispatch")) {
+          desktopApproved = undefined;
+          return;
+        }
+      } else {
+        approved.receipt = await buildDispatchReceipt(approved, dispatch, evidence);
+      }
+      await approvalEvents.append(approved.receipt);
+      desktopApproved = undefined;
+    };
+    approved.writing = persist().finally(() => {
+      approved.writing = undefined;
     });
+    return approved.writing;
   };
 
   const isPending = async (approvalId: string): Promise<boolean> =>

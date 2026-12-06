@@ -425,6 +425,33 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it("invalidates the batch when Take over and Hand back both occur between actions", async () => {
+    const asked: number[] = [];
+    const wait: ComputerAction = { type: "wait" };
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        const result = await deps.browser.runActions([wait, wait], async (_action, index) => {
+          asked.push(index);
+          return "proceed";
+        });
+        return outcome("done", { summary: `ran ${result.ran}` });
+      },
+    });
+    browser.runActions = async (actions, beforeAction) => {
+      let ran = 0;
+      for (const [index, action] of actions.entries()) {
+        if ((await beforeAction(action, index)) === "halt") return { ran, halted: true };
+        ran += 1;
+        browser.fireOverlay({ type: "take_over" });
+        browser.fireOverlay({ type: "hand_back" });
+      }
+      return { ran, halted: false };
+    };
+    await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done", summary: "ran 1" });
+    expect(asked).toEqual([0]);
+    await service.dispose();
+  });
+
   it("still stops a hand-back wait when Stop lands while its banner is being drawn", async () => {
     let releaseRender!: () => void;
     const rendering = new Promise<void>((resolve) => (releaseRender = resolve));

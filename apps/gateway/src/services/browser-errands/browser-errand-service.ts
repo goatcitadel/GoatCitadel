@@ -700,7 +700,8 @@ export class BrowserErrandService {
       runActions: async (actions, beforeAction) => {
         await untilHandedBack();
         this.assertGatewayEgress(browser);
-        if (errand.takeovers !== errand.takeoversAtCapture) {
+        const batchTakeovers = errand.takeovers;
+        if (batchTakeovers !== errand.takeoversAtCapture) {
           // The operator took over after the screenshot this batch was planned from, so the page may have changed:
           // none of it runs, and the loop looks again before the next plan.
           return { ran: 0, halted: true, error: ERRAND_PLANNED_BEFORE_TAKEOVER_MESSAGE };
@@ -711,17 +712,16 @@ export class BrowserErrandService {
             await untilHandedBack();
             return "halt";
           }
-          if (errand.stopping) {
+          if (errand.stopping || errand.takeovers !== batchTakeovers) {
             return "halt";
           }
-          const takeoversBefore = errand.takeovers;
           const decision = await beforeAction(action, index);
           this.assertGatewayEgress(browser);
           // Re-checked after the (possibly long) approval wait, right before the action is dispatched.
           if (errand.stopping) {
             return "halt";
           }
-          if (errand.takeovers !== takeoversBefore || errand.takenOverSince !== undefined) {
+          if (errand.takeovers !== batchTakeovers || errand.takenOverSince !== undefined) {
             // The operator took over while the approval was prepared or awaited: the page may have changed, so the
             // action is not dispatched; wait for Hand back and let the model look again.
             await untilHandedBack();
@@ -733,7 +733,7 @@ export class BrowserErrandService {
             canDispatch: () =>
               !errand.stopping &&
               !errand.controller.signal.aborted &&
-              errand.takeovers === takeoversBefore &&
+              errand.takeovers === batchTakeovers &&
               errand.takenOverSince === undefined &&
               (typeof decision !== "object" || decision.canDispatch?.() !== false),
           };

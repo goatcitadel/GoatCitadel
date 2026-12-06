@@ -80,7 +80,8 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
               throw error;
             }
           },
-          afterDesktopDispatch: gate.recordDispatch,
+          afterDesktopDispatch: (...receipt: Parameters<typeof gate.recordDispatch>) =>
+            gate.recordDispatch(...receipt).catch(() => gate.recordDispatch(...receipt)),
           waitForHandBack: () => surface.waitForHandBack(signal),
         },
         { goal },
