@@ -297,7 +297,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
               nextToolCallIndex += 1;
             }
             if (isAnthropicReplayContentBlock(block)) {
-              nativeContentBuffers.set(event.index, { ...block });
+              nativeContentBuffers.set(event.index, withAnthropicThinkingText(block));
             }
             continue;
           }
@@ -928,7 +928,8 @@ function mapAnthropicContentBlock(block: unknown): Record<string, unknown> | und
   if (block.type === "image_url") {
     return mapAnthropicImageBlock(block) ?? undefined;
   }
-  return block;
+  // Repairs blocks saved before replies were normalized.
+  return block.type === "thinking" ? withAnthropicThinkingText(block) : block;
 }
 
 function mapAnthropicImageBlock(block: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -999,7 +1000,7 @@ function adaptAnthropicMessageResponse(json: Record<string, unknown>): ChatCompl
         },
       })),
   );
-  const providerNativeContent = content.filter(isAnthropicReplayContentBlock).map((block) => ({ ...block }));
+  const providerNativeContent = content.filter(isAnthropicReplayContentBlock).map(withAnthropicThinkingText);
 
   return {
     id: typeof json.id === "string" ? json.id : undefined,
@@ -1019,6 +1020,15 @@ function adaptAnthropicMessageResponse(json: Record<string, unknown>): ChatCompl
     ],
     usage: normalizeAnthropicUsage(isRecord(json.usage) ? json.usage : undefined),
   };
+}
+
+/**
+ * A model that hides its thinking (display "omitted", the Claude 5 default) can send a thinking block with no
+ * `thinking` field, yet the API requires the field when the block is replayed. The signature carries the content;
+ * the text is empty either way. Returns a copy.
+ */
+function withAnthropicThinkingText(block: Record<string, unknown>): Record<string, unknown> {
+  return block.type === "thinking" && typeof block.thinking !== "string" ? { ...block, thinking: "" } : { ...block };
 }
 
 function isAnthropicReplayContentBlock(block: Record<string, unknown>): boolean {

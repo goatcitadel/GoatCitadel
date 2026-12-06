@@ -407,6 +407,96 @@ describe("anthropicProviderAdapter", () => {
     expect(chunks).toEqual([]);
   });
 
+  // Claude Sonnet 5.5 hides thinking by default and then sends thinking blocks with no `thinking` field at all,
+  // but rejects a replayed block without one ("thinking.thinking: Field required"), failing the next tool step.
+  describe("thinking blocks whose text the model hid", () => {
+    const hidden = { type: "thinking", signature: "sig-hidden" };
+
+    it("keeps an empty thinking text on a reply's hidden thinking block", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            id: "msg_h",
+            model: "claude-test",
+            stop_reason: "tool_use",
+            content: [hidden, { type: "tool_use", id: "tool_h", name: "lookup", input: {} }],
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      const response = await anthropicProviderAdapter.chatCompletions(
+        { messages: [{ role: "user", content: "go" }], max_tokens: 64 },
+        resolved,
+        "claude-test",
+        host,
+      );
+      expect(response.choices[0]?.message.provider_native_content).toEqual([
+        { type: "thinking", thinking: "", signature: "sig-hidden" },
+      ]);
+    });
+
+    it("keeps an empty thinking text on a streamed hidden thinking block", async () => {
+      const events = [
+        { type: "message_start", message: { id: "msg_hs", model: "claude-test", usage: { input_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+        { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig-hidden" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+        { type: "message_stop" },
+      ];
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          events
+            .map(
+              (event) => `data: ${JSON.stringify(event)}
+
+`,
+            )
+            .join(""),
+          {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          },
+        ),
+      );
+      const native: unknown[] = [];
+      for await (const chunk of anthropicProviderAdapter.chatCompletionsStream(
+        { messages: [{ role: "user", content: "go" }], max_tokens: 64 },
+        resolved,
+        "claude-test",
+        host,
+      )) {
+        const delta = (chunk.choices as Array<{ delta?: Record<string, unknown> }> | undefined)?.[0]?.delta;
+        if (Array.isArray(delta?.provider_native_content)) native.push(...delta.provider_native_content);
+      }
+      expect(native).toEqual([{ type: "thinking", thinking: "", signature: "sig-hidden" }]);
+    });
+
+    it("replays a saved hidden thinking block with an empty thinking text", () => {
+      const payload = buildAnthropicMessagesPayload(
+        {
+          messages: [
+            { role: "user", content: "go" },
+            {
+              role: "assistant",
+              content: "",
+              provider_native_content: [hidden],
+              tool_calls: [{ id: "call_h", type: "function", function: { name: "lookup", arguments: "{}" } }],
+            } as never,
+            { role: "tool", tool_call_id: "call_h", content: "done" },
+          ],
+          max_tokens: 64,
+        },
+        "claude-test",
+      );
+      const assistant = (payload.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>).find(
+        (message) => message.role === "assistant",
+      );
+      expect(assistant?.content[0]).toEqual({ type: "thinking", thinking: "", signature: "sig-hidden" });
+    });
+  });
+
   it("streams partial thinking deltas before the block completes and never streams redacted thinking", async () => {
     const events = [
       { type: "message_start", message: { id: "msg_t", model: "claude-test", usage: { input_tokens: 3 } } },
