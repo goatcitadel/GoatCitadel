@@ -1110,6 +1110,27 @@ describe("errand approval gate", () => {
     expect(db.approvals.listPendingBySession(SESSION_ID)).toHaveLength(0);
   });
 
+  it("records a browser approval as withheld when it wins the cancellation withdrawal race", async () => {
+    const { db, deps, host, fake, gate, controller, waitForPending } = setup();
+    const answer = gate.request(approvalInput());
+    const approvalId = await waitForPending();
+    const withdraw = deps.approvals.withdrawApproval.bind(deps.approvals);
+    vi.spyOn(deps.approvals, "withdrawApproval").mockImplementationOnce(async (id, actor) => {
+      await resolveApproval(host, id, { decision: "approve", resolvedBy: "operator" });
+      await withdraw(id, actor);
+    });
+    controller.abort();
+    await expect(answer).resolves.toBe("stopped");
+    expect(db.approvals.get(approvalId).status).toBe("approved");
+    expect(fake.browser.describeTargetBeneathOverlay).not.toHaveBeenCalled();
+    expect(db.approvalEvents.listByApprovalId(approvalId)).toContainEqual(
+      expect.objectContaining({
+        eventType: "superseded",
+        payload: expect.objectContaining({ reason: "cancelled", actedOn: false, reasked: false }),
+      }),
+    );
+  });
+
   it("withdrawPending withdraws the waiting approval", async () => {
     const { db, gate, waitForPending } = setup();
     const answer = gate.request(approvalInput());

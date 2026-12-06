@@ -76,6 +76,7 @@ export function createGatewayDesktopErrandService(inputs: DesktopInputs, host?: 
             try {
               return await gate.request(input);
             } catch (error) {
+              // The gate bounds the storage wait and keeps timed-out withdrawals eligible for cleanup.
               await gate.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
               throw error;
             }

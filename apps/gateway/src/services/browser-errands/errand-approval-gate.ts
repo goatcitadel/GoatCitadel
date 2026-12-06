@@ -645,7 +645,9 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       const stopEscalation = scheduleEscalation(asked.approval);
       let decided: ApprovalRequest | undefined;
       try {
-        decided = await waitForDecision(asked.approvalId);
+        decided = await waitForDecision(asked.approvalId, undefined, async () => {
+          await recordCancelled(asked);
+        });
       } finally {
         pendingId = undefined;
         stopListening();
