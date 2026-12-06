@@ -9,13 +9,8 @@ export interface NativeGoogleAction {
 const str = (maxLength = 1024) => ({ type: "string", minLength: 1, maxLength });
 const list = (maxItems = 100) => ({ type: "array", items: str(), maxItems });
 // Optional for the model: the Gateway binds the only eligible connected account before review.
-const connection = {
-  connectionId: {
-    ...str(160),
-    description:
-      "Saved Google connection ID. If omitted, GoatCitadel uses the only connected account that can do this.",
-  },
-};
+// No description here: this schema ships in Mission Control's startup bundle, which has no byte room left.
+const connection = { connectionId: str(160) };
 const calendar = { ...connection, calendarId: str(512) };
 const page = { pageToken: str(8192), maxResults: { type: "integer", minimum: 1, maximum: 100 } };
 const attachment = {

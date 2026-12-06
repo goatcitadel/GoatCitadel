@@ -102,10 +102,10 @@ describe("native Google action schemas", () => {
     for (const action of NATIVE_GOOGLE_ACTIONS) {
       const schema = action.argSchema as {
         required: string[];
-        properties: { connectionId?: { description?: string } };
+        properties: { connectionId?: { type?: string } };
       };
       expect(schema.required, action.name).not.toContain("connectionId");
-      expect(schema.properties.connectionId?.description, action.name).toMatch(/If omitted, GoatCitadel uses the only/);
+      expect(schema.properties.connectionId?.type, action.name).toBe("string");
     }
   });
 });
