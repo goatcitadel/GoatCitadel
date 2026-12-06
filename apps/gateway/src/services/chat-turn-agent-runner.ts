@@ -8955,7 +8955,8 @@ export class ChatTurnAgentRunner {
         onAuxiliaryEffectDispatch: markExecutorDispatchStarted,
       });
     const invokeEffectAwareBrowserFallbackMcp = (request: McpInvokeRequest): Promise<McpInvokeResponse> => {
-      if (!this.deps.invokeMcpTool) {
+      const invokeMcpTool = this.deps.invokeMcpTool;
+      if (!invokeMcpTool) {
         return Promise.resolve({ ok: false, error: "MCP browser fallback is unavailable." });
       }
       // HX-415: originate the branded requester turn context from the frozen
@@ -8963,7 +8964,7 @@ export class ChatTurnAgentRunner {
       // source of requester authority. Absent/none-actor profiles produce no
       // context, so a requester-scoped server stays fail-closed downstream.
       const mcpRequesterTurnContext = this.buildTurnMcpRequesterContext(input.input);
-      return this.deps.invokeMcpTool(request, {
+      return invokeMcpTool(request, {
         executionFence: markMainExecutorDispatchStarted,
         ...(mcpRequesterTurnContext ? { mcpRequesterTurnContext } : {}),
       });
