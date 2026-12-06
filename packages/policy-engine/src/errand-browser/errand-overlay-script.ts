@@ -14,7 +14,7 @@ export const ERRAND_OVERLAY_WORLD = "goatcitadel-errand";
 export const ERRAND_OVERLAY_BINDING = "__gcErrandOverlayEvent";
 export const ERRAND_OVERLAY_API = "__gcErrandOverlay";
 
-/** Every literal the overlay draws with lives here: copy, colors and motion timings. */
+/** User-facing labels and instructions shown in the browser overlay. */
 export const ERRAND_OVERLAY_COPY = {
   banner: "GoatCitadel is using this browser",
   takeOver: "Take over",
@@ -36,7 +36,7 @@ const ERRAND_OVERLAY_CONSTANTS = {
   zIndex: 2147483647,
   /** Input this soon after GoatCitadel's own automation input ends is still treated as automation's. */
   automationGraceMs: 150,
-  /** The automation flag clears itself this long after it was last set, so a lost clear cannot leave controls dead. */
+  /** The renderer flag recovers from a lost clear. The controller filters all events until its active dispatch ends. */
   automationExpiryMs: 2_000,
   /** Re-attaching the host is limited so a hostile page cannot ping-pong it forever; then it backs off. */
   reattach: { budget: 20, windowMs: 1_000, backoffMinMs: 250, backoffMaxMs: 2_000 },
@@ -122,11 +122,11 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
       border-radius: 12px; background: ${c.colors.navy}; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
       pointer-events: auto; display: flex; flex-direction: column; overflow: auto; overflow-wrap: anywhere; }
     .card .title { color: ${c.colors.accent}; font-size: 15px; font-weight: 600; margin: 0 0 6px; }
-    .card .body { margin: 0 0 12px; white-space: pre-wrap; min-height: 0; overflow: auto; }
+    .card .body { margin: 0 0 12px; white-space: pre-wrap; min-height: 0; overflow: auto; overscroll-behavior: contain; }
     .card .notice { margin: 10px 0 0; color: ${c.colors.accent}; }
     button { pointer-events: auto; font: inherit; border-radius: 8px; padding: 6px 12px; cursor: pointer;
       border: 1px solid ${c.colors.accent}; background: transparent; color: ${c.colors.accent}; }
-    button:focus-visible { outline: 2px solid ${c.colors.text}; outline-offset: 2px; }
+    button:focus-visible, .card .body:focus-visible { outline: 2px solid ${c.colors.text}; outline-offset: 2px; }
     [hidden] { display: none !important; }
   `;
   const layer = document.createElement("div");
@@ -161,6 +161,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
   const cardNotice = make("p", "notice", c.copy.useChat);
   cardTitle.id = "errand-approval-title";
   cardBody.id = "errand-approval-description";
+  cardBody.tabIndex = 0;
   cardNotice.id = "errand-approval-instruction";
   card.setAttribute("aria-labelledby", cardTitle.id);
   card.setAttribute("aria-describedby", `${cardBody.id} ${cardNotice.id}`);
@@ -177,7 +178,10 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
 
   // ---- State -----------------------------------------------------------------------------------------------------
   let state: OverlayState = { mode: "hidden" };
+  let renderedRevision = 0;
   let suspended = false;
+  let pageFocus: HTMLElement | SVGElement | undefined;
+  let approvalFocus: HTMLElement = cardBody;
   let cursorAt: Point | undefined;
   let cursorTarget: Point | undefined;
   let automation = false;
@@ -187,6 +191,36 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     suspended ||
     (automation && performance.now() - automationSetAt < c.automationExpiryMs) ||
     performance.now() - automationEndedAt < c.automationGraceMs;
+
+  for (const element of [cardBody, stop]) {
+    element.addEventListener("focus", () => {
+      approvalFocus = element;
+    });
+  }
+
+  const focusApproval = (reattached = false): void => {
+    if (document.activeElement === host) return;
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    if (!reattached || (active && active !== document.body && active !== document.documentElement)) {
+      pageFocus = active instanceof HTMLElement || active instanceof SVGElement ? active : undefined;
+    }
+    (reattached ? approvalFocus : cardBody).focus({ preventScroll: true });
+  };
+
+  const restorePageFocus = (): void => {
+    const previous = pageFocus;
+    pageFocus = undefined;
+    if (document.activeElement !== host) return;
+    if (previous?.isConnected) {
+      previous.focus({ preventScroll: true });
+    }
+    if (document.activeElement === host && root.activeElement instanceof HTMLElement) {
+      root.activeElement.blur();
+    }
+  };
 
   const hostStyle = (): string =>
     [
@@ -253,14 +287,20 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     if (!documentRoot) {
       return;
     }
-    if (host.parentNode !== documentRoot) {
+    const reattached = host.parentNode !== documentRoot;
+    if (reattached) {
       documentRoot.appendChild(host);
     }
     if (observedRoot !== documentRoot) {
+      rootObserver.disconnect();
       observedRoot = documentRoot;
       rootObserver.observe(documentRoot, { childList: true });
     }
     applyHostStyle();
+    if (reattached && !suspended && state.mode === "approval" && !card.hidden) {
+      layoutApproval();
+      focusApproval(true);
+    }
   };
   const onMutation = throttled(() => ensureAttached());
   const rootObserver = new MutationObserver(onMutation);
@@ -286,11 +326,16 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     if (event.type === "keydown" && event.key === "Escape" && state.mode !== "hidden" && !inputBlocked()) {
       report({ type: "stop" });
     }
-    // The approval overlay already blocks page pointer input. Suppress keyboard defaults
-    // and page handlers too, including when a page element had focus before approval.
-    if (state.mode === "approval" && (event.key === "Escape" || !event.composedPath().includes(host))) {
+    if (state.mode !== "approval") return;
+    // Page handlers receive no approval keystrokes. Native scrolling and the Stop button still work inside the overlay.
+    event.stopImmediatePropagation();
+    if (event.key === "Tab" && !inputBlocked() && !card.hidden) {
       event.preventDefault();
-      event.stopImmediatePropagation();
+      if (event.type === "keydown") {
+        (root.activeElement === cardBody ? stop : cardBody).focus({ preventScroll: true });
+      }
+    } else if (event.key === "Escape" || !event.composedPath().includes(host)) {
+      event.preventDefault();
     }
   };
   window.addEventListener("keydown", onKey, true);
@@ -403,8 +448,17 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     card.style.top = `${Math.round(chosen.y)}px`;
   };
 
-  const render = (next: OverlayState): void => {
+  function layoutApproval(): void {
+    if (!suspended && state.mode === "approval" && !card.hidden && state.targetRect && state.cursor) {
+      placeCard(state.targetRect, state.cursor);
+    }
+  }
+
+  const render = ({ state: next, revision }: { state: OverlayState; revision: number }): void => {
+    if (revision < renderedRevision) return;
+    renderedRevision = revision;
     const previous = state;
+    if (previous.mode === "approval" && next.mode !== "approval") restorePageFocus();
     state = next;
     applyHostStyle();
     if (next.mode === "hidden") {
@@ -442,15 +496,14 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
         cardBody.textContent = next.body ?? "";
         cardBody.scrollTop = 0;
       }
-      placeCard(rect, next.cursor);
+      layoutApproval();
+      if (!suspended && (cardWasHidden || previous.mode !== "approval" || previous.requestId !== next.requestId)) {
+        focusApproval();
+      }
     }
   };
 
-  window.addEventListener("resize", () => {
-    if (state.mode === "approval" && !card.hidden && state.targetRect && state.cursor) {
-      placeCard(state.targetRect, state.cursor);
-    }
-  });
+  window.addEventListener("resize", layoutApproval);
 
   const controlRect = (element: HTMLElement) => {
     if (host.style.display === "none" || element.hidden || element.closest("[hidden]")) {
@@ -464,8 +517,13 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     render,
     /** Resolves after the change is painted (or on a timer, if no frames come) with the actual host state. */
     setSuspended(value: boolean): Promise<{ installed: true; displayed: boolean }> {
+      if (value && !suspended) restorePageFocus();
       suspended = value;
       ensureAttached();
+      if (!suspended && state.mode === "approval" && !card.hidden) {
+        layoutApproval();
+        focusApproval();
+      }
       const actual = () => ({
         installed: true as const,
         displayed: host.isConnected && window.getComputedStyle(host).display !== "none",

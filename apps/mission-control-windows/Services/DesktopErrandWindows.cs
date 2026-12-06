@@ -17,6 +17,44 @@ internal static partial class DesktopErrandWindows
     internal readonly record struct Identity(int Pid, long Started, bool Elevated, string AppName);
     internal sealed record Scene(DesktopErrandGeometry Geometry, uint WindowDpi, DesktopErrandLayer[] Layers);
 
+    internal sealed record ConsentTarget(nint Window, nint Monitor, Identity Process, string Label);
+
+    internal static IEnumerable<ConsentTarget> SelectableTargets()
+    {
+        int ownPid = Environment.ProcessId;
+        var seen = new HashSet<nint>();
+        for (nint window = GetTopWindow(0); window != 0 && seen.Count < 1024 && seen.Add(window); window = GetWindow(window, 2))
+        {
+            if (!IsWindowVisible(window) || IsIconic(window) || GetAncestor(window, 3) != window ||
+                DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                continue;
+            GetWindowThreadProcessId(window, out int pid);
+            if (pid == ownPid || pid <= 0) continue;
+            var caption = new StringBuilder(128);
+            if (GetWindowText(window, caption, caption.Capacity) == 0) continue;
+            Identity process;
+            try { process = ReadIdentity(window); }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException or
+                System.ComponentModel.Win32Exception or DesktopErrandProtectedSurfaceException) { continue; }
+            nint monitor = MonitorFromWindow(window, 0);
+            if (process.Elevated || monitor == 0) continue;
+            string title = new(caption.ToString().Where(character => !char.IsControl(character) &&
+                char.GetUnicodeCategory(character) != System.Globalization.UnicodeCategory.Format).Take(80).ToArray());
+            if (string.IsNullOrWhiteSpace(title)) continue;
+            var screen = System.Windows.Forms.Screen.FromHandle(window);
+            var device = screen.DeviceName.Replace(@"\\.\", "", StringComparison.Ordinal);
+            yield return new(window, monitor, process, $"{title} · {process.AppName} · {device}");
+        }
+    }
+
+    internal static bool IsStillSelectable(ConsentTarget target) =>
+        IsWindowVisible(target.Window) && !IsIconic(target.Window) &&
+        MonitorFromWindow(target.Window, 0) == target.Monitor && ReadIdentity(target.Window) == target.Process;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint window, StringBuilder text, int length);
+
+
     internal static Identity ReadIdentity(nint window)
     {
         GetWindowThreadProcessId(window, out int pid);

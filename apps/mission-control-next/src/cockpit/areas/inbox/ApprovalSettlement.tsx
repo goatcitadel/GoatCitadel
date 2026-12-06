@@ -49,6 +49,7 @@ export function noRunLine(approval: ApprovalRequest, effectCount: number): strin
   if (effectCount > 0) return "No original run is linked. The follow-on steps above show what this decision did.";
   const decided = approval.status === "approved" || approval.status === "edited";
   if (!decided) return "Nothing was waiting on this decision.";
+  if (approval.kind === "desktop.errand.action") return "Check Decision history for the desktop input outcome.";
   switch (approval.actionOutcome) {
     case "executed":
       return "Approved. The approved action ran.";
@@ -154,7 +155,7 @@ export function ApprovalSettlement({
           <ol className="space-y-2 pt-2">
             {state.replay.events.map((event) => (
               <li key={event.eventId}>
-                {presentApprovalEvent(event.eventType)} · <TimeText value={event.timestamp} />
+                {presentApprovalEvent(event.eventType, event.payload)} · <TimeText value={event.timestamp} />
               </li>
             ))}
           </ol>

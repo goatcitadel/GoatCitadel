@@ -3,9 +3,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Page } from "playwright";
 import { startBrowserEgressProxy } from "../browser-egress-proxy.js";
+import * as playwrightRuntime from "../playwright-runtime.js";
 import {
   hasGatewayErrandEgress,
   isErrandFollowablePageUrl,
@@ -157,7 +158,9 @@ describe("errand browser launcher", () => {
 
   it("blocks a private LAN address", async () => {
     const browser = await launch(makeProfileDir());
-    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow();
+    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow(
+      /net::ERR_BLOCKED_BY_CLIENT/u,
+    );
   }, 60_000);
 
   it("blocks private addresses by policy even with a wildcard allowlist", async () => {
@@ -398,6 +401,59 @@ describe("errand browser launcher", () => {
     expect(browser.isClosed()).toBe(false);
   }, 60_000);
 
+  it("rejects launch when cancellation occurs while loading Playwright", async () => {
+    const controller = new AbortController();
+    const realLoad = playwrightRuntime.loadPlaywright;
+    const loading = vi.spyOn(playwrightRuntime, "loadPlaywright").mockImplementationOnce(async () => {
+      controller.abort();
+      return realLoad();
+    });
+    try {
+      await expect(
+        launchErrandBrowser({
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1"],
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ code: "launch_failed", message: "The errand browser launch was aborted." });
+    } finally {
+      loading.mockRestore();
+    }
+  });
+
+  it("classifies a failed Playwright import as a browser launch error", async () => {
+    const loaderFailure = new Error("Playwright fixture failed");
+    const loading = vi.spyOn(playwrightRuntime, "loadPlaywright").mockRejectedValueOnce(loaderFailure);
+    try {
+      await expect(
+        launchErrandBrowser({
+          profileDir: makeProfileDir(),
+          headless: HEADLESS,
+          networkAllowlist: ["127.0.0.1"],
+        }),
+      ).rejects.toMatchObject({ name: "ErrandBrowserLaunchError", code: "launch_failed", cause: loaderFailure });
+    } finally {
+      loading.mockRestore();
+    }
+  });
+
+  it("permits only one concurrent launcher to take a stale profile marker", async () => {
+    const profileDir = makeProfileDir();
+    fs.writeFileSync(path.join(profileDir, ".goatcitadel-errand.lock"), "");
+    const results = await Promise.allSettled([launch(profileDir), launch(profileDir)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toMatchObject([
+      { reason: { code: "profile_locked" } },
+    ]);
+  }, 60_000);
+
+  it("keeps separate browser profiles open independently", async () => {
+    const [first, second] = await Promise.all([launch(makeProfileDir()), launch(makeProfileDir())]);
+    expect(first.isClosed()).toBe(false);
+    expect(second.isClosed()).toBe(false);
+  }, 60_000);
+
   it("allows an immediate relaunch after close", async () => {
     const profileDir = makeProfileDir();
     const first = await launch(profileDir);
@@ -435,6 +491,45 @@ describe("errand browser launcher", () => {
     expect(forPeople.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
   }, 60_000);
 
+  it.each([false, true])(
+    "requires the re-approved revision after a reload (fresh approval: %s)",
+    async (reapproved) => {
+      const browser = await launch(makeProfileDir());
+      const page = browser.page();
+      await page.addInitScript(() => window.addEventListener("click", () => localStorage.setItem("clicked", "yes")));
+      await page.goto(baseUrl);
+      const result = await browser.runActions([{ type: "click", x: 320, y: 140, button: "left" }], async () => {
+        await page.reload();
+        return reapproved ? { approvedNavigationRevision: browser.navigationRevision() } : "proceed";
+      });
+      expect(result.ran).toBe(reapproved ? 1 : 0);
+      if (!reapproved)
+        expect(result).toMatchObject({ halted: true, error: "The browser page changed during action approval." });
+      expect(await page.evaluate(() => localStorage.getItem("clicked"))).toBe(reapproved ? "yes" : null);
+    },
+    60_000,
+  );
+
+  it("checks the dispatch fence after an awaited cursor update", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => window.addEventListener("click", () => localStorage.setItem("clicked", "yes")));
+    await page.goto(baseUrl);
+    await browser.overlay.render({ mode: "driving", bannerText: "Driving", cursor: { x: 0, y: 0 } });
+    let active = true;
+    const render = browser.overlay.render.bind(browser.overlay);
+    vi.spyOn(browser.overlay, "render").mockImplementationOnce(async (state) => {
+      await render(state);
+      active = false;
+    });
+    const result = await browser.runActions([{ type: "click", x: 320, y: 140, button: "left" }], async () => ({
+      canDispatch: () => active,
+    }));
+    expect(active).toBe(false);
+    expect(result).toMatchObject({ halted: true, ran: 0 });
+    expect(await page.evaluate(() => localStorage.getItem("clicked"))).toBeNull();
+  }, 60_000);
+
   it("follows a new web tab, and falls back to a web page when the followed tab leaves the web", async () => {
     const browser = await launch(makeProfileDir());
     const first = browser.page();
@@ -447,6 +542,17 @@ describe("errand browser launcher", () => {
     expect(browser.currentUrl()).toBe(baseUrl);
     const png = await browser.captureForModel();
     expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+  }, 60_000);
+
+  it("stops when navigation leaves no eligible tab for browser errands", async () => {
+    const browser = await launch(makeProfileDir());
+    await browser
+      .page()
+      .goto("data:text/html,<p>not a web page</p>")
+      .catch(() => undefined);
+    await expect.poll(() => browser.isClosed()).toBe(true);
+    expect(browser.currentUrl()).toBe("");
+    await expect(browser.captureForPeople()).rejects.toThrow("no active web page");
   }, 60_000);
 
   it.skipIf(HEADLESS)(

@@ -4,6 +4,7 @@ import {
   hasExternalResearchIntent,
   hasLiveDataIntent,
   hasLiveDataKeywords,
+  hasNamedLocalResearchLocation,
   hasResearchListIntent,
 } from "./live-data-detect.js";
 
@@ -153,5 +154,13 @@ describe("live data detection", () => {
     expect(extractExternalResearchSubject("Research how to put the dishes into a dishwasher")).toBe(
       "how to put the dishes into a dishwasher",
     );
+  });
+});
+
+describe("named local research location", () => {
+  it("accepts a place name with a part-of-town word and ignores near me alone", () => {
+    expect(hasNamedLocalResearchLocation("Find well-reviewed plumbers near me in central Seattle")).toBe(true);
+    expect(hasNamedLocalResearchLocation("best tacos around Portland")).toBe(true);
+    expect(hasNamedLocalResearchLocation("Find well-reviewed plumbers near me")).toBe(false);
   });
 });

@@ -80,5 +80,7 @@ describe("local review evidence", () => {
     expect(isLocalReviewRankingTurn("best reviewed clowns near 91303", true)).toBe(true);
     expect(isLocalReviewRankingTurn("find clown reviews near 91303", true)).toBe(false);
     expect(isLocalReviewRankingTurn("best reviewed testing libraries", false)).toBe(false);
+    expect(isLocalReviewRankingTurn("Find the best-rated restaurants in Seattle", true)).toBe(true);
+    expect(isLocalReviewRankingTurn("top-reviewed plumbers near 98101", true)).toBe(true);
   });
 });

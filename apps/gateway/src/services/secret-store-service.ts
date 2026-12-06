@@ -8,6 +8,8 @@ import {
   WINDOWS_CREDENTIAL_CUSTODY_READ_SCRIPT,
   WINDOWS_CREDENTIAL_CUSTODY_WRITE_SCRIPT,
   WINDOWS_CREDENTIAL_CUSTODY_DELETE_SCRIPT,
+  WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT,
+  WINDOWS_DESKTOP_CREDENTIAL_RESOURCE,
 } from "./windows-credential-custody.js";
 import {
   decodeMcpCredentialReceipt,
@@ -30,15 +32,23 @@ const WINDOWS_CREDENTIAL_READ_ARGS = [
   "Bypass",
   "-Command",
   `
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
 $vault = [Windows.Security.Credentials.PasswordVault]::new()
 try {
   $credential = $vault.Retrieve($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT)
+} catch {
+  if ($_.Exception.GetBaseException().HResult -eq -2147023728) { exit 3 }
+  [Console]::Error.WriteLine('Windows credential read failed.')
+  exit 1
+}
+try {
   $credential.RetrievePassword()
   Write-Output $credential.Password
 } catch {
-  exit 3
+  [Console]::Error.WriteLine('Windows credential read failed.')
+  exit 1
 }
 `,
 ];
@@ -217,7 +227,7 @@ export class SecretStoreService {
         (error, stdout) => {
           if (error?.code === 3) resolve(undefined);
           else if (error) reject(new SecretStoreUnavailableError("Windows credential read failed."));
-          else resolve(stdout.trim() || undefined);
+          else resolve(readWindowsCredentialOutput(stdout));
         },
       );
     });
@@ -381,16 +391,18 @@ export class SecretStoreService {
 
   private setWindowsCredential(account: string, secret: string): void {
     const script = `
-[Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-[Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
-$secretValue = [Console]::In.ReadToEnd()
-$vault = [Windows.Security.Credentials.PasswordVault]::new()
-try { $existing = $vault.Retrieve($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT); $vault.Remove($existing) } catch { Write-Output "credential_not_found" | Out-Null }
-$credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)
-$vault.Add($credential)
-Write-Output "ok"
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
+  [Windows.Security.Credentials.PasswordCredential,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
+  ${WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT}
+  $vault = [Windows.Security.Credentials.PasswordVault]::new()
+  $credential = [Windows.Security.Credentials.PasswordCredential]::new($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT, $secretValue)
+  $null = $vault.Add($credential)
+  Write-Output 'ok'
+} catch { [Console]::Error.WriteLine('Windows credential write failed.'); exit 1 }
 `;
-    runCommand(
+    const result = runCommand(
       "powershell",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
       {
@@ -399,6 +411,8 @@ Write-Output "ok"
       },
       { stdin: secret, timeoutMs: WINDOWS_CREDENTIAL_TIMEOUT_MS },
     );
+    if (result.stdout.trim() !== "ok")
+      throw new SecretStoreUnavailableError("Windows credential write was not acknowledged.");
   }
 
   private getWindowsCredential(account: string): string | undefined {
@@ -409,8 +423,7 @@ Write-Output "ok"
     if (result.status === 3) {
       return undefined;
     }
-    const value = result.stdout.trim();
-    return value || undefined;
+    return readWindowsCredentialOutput(result.stdout);
   }
 
   private windowsCredentialReadEnv(account: string): Record<string, string> {
@@ -450,12 +463,11 @@ Write-Output "ok"
     try {
       runCommand("security", ["add-generic-password", "-a", account, "-s", SECRET_SERVICE, "-w", secret, "-U"]);
     } catch (error) {
-      // `security` only fails with diagnostics built from its stderr/stdout, which
-      // never contains the `-w` argv value — but redact defensively so the surfaced
-      // message (the value that reaches logs/serialization) can never carry the
-      // secret. The caught error is preserved unmodified as `cause`; `runCommand`
-      // builds it from stderr/stdout only, so it cannot leak the secret either.
-      throw new Error(redactSecretFromMessage((error as Error).message, secret), { cause: error });
+      // The helper may echo its arguments, including the value passed to -w.
+      // Keep only the redacted message so error inspection cannot expose the original.
+      const message = error instanceof Error ? error.message : "macOS credential write failed.";
+      // eslint-disable-next-line preserve-caught-error -- The original helper error may contain the credential.
+      throw new Error(redactSecretFromMessage(message, secret));
     }
   }
 
@@ -469,7 +481,8 @@ Write-Output "ok"
     if (result.status === 44) {
       return undefined;
     }
-    const value = result.stdout.trim();
+    // Apple's security -w appends one LF to its output.
+    const value = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
     return value || undefined;
   }
 
@@ -495,8 +508,8 @@ Write-Output "ok"
     if (result.status === 1) {
       return undefined;
     }
-    const value = result.stdout.trim();
-    return value || undefined;
+    // libsecret writes the password bytes without a delimiter when stdout is piped.
+    return result.stdout || undefined;
   }
 
   private deleteLinuxCredential(account: string): void {
@@ -540,7 +553,7 @@ function readNativeWindowsCredential(helper: string, lookup: Record<string, stri
           resolve({ status: "missing" });
         } else {
           try {
-            const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout).trim();
+            const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout);
             resolve({ status: "found", value: value || undefined });
           } catch {
             resolve({ status: "unavailable" });
@@ -549,6 +562,11 @@ function readNativeWindowsCredential(helper: string, lookup: Record<string, stri
       },
     );
   });
+}
+
+function readWindowsCredentialOutput(stdout: string): string | undefined {
+  // PowerShell Write-Output adds a line terminator. The stored value may end in one too.
+  return stdout.replace(/\r?\n$/u, "") || undefined;
 }
 
 function unwrapCredential(account: string, value: string | undefined): string | undefined {
@@ -620,13 +638,16 @@ export function runCommand(
     // run (PowerShell on Windows, `security` on macOS, `secret-tool` on Linux),
     // plus explicit non-secret per-call locator overrides. Raw values use stdin.
     env: {
-      ...minimalHelperEnv(),
+      ...minimalHelperEnv(command),
       ...(envOverrides ?? {}),
     },
     input: options.stdin,
     ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs, maxBuffer: 64 * 1024 }),
   });
-  const status = result.status ?? 1;
+  if (result.error || result.status === null) {
+    throw new Error(`${command} failed to run to completion.`);
+  }
+  const status = result.status;
   const allowed = new Set([0, ...(options.allowExitCodes ?? [])]);
   if (!allowed.has(status)) {
     const stderr = (result.stderr ?? "").trim();
@@ -644,8 +665,8 @@ export function runCommand(
 // Minimal allowlist of OS environment variables the keychain helpers need to be
 // located and to run. Windows resolves `powershell` via PATH/PATHEXT and needs
 // SystemRoot/windir/ComSpec; macOS `security` and Linux `secret-tool` need
-// PATH/HOME. Anything not on this list (provider keys, auth/mesh tokens, …) is
-// deliberately withheld so it never reaches the helper subprocess.
+// PATH/HOME. The Linux secret-tool also needs the user's session bus locators.
+// The helper receives only these allowlisted variables and explicit overrides.
 const HELPER_ENV_ALLOWLIST: readonly string[] = [
   "PATH",
   "Path",
@@ -663,9 +684,13 @@ const HELPER_ENV_ALLOWLIST: readonly string[] = [
   "ComSpec",
 ];
 
-function minimalHelperEnv(): Record<string, string> {
+function minimalHelperEnv(command?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of HELPER_ENV_ALLOWLIST) {
+  const keys =
+    command === "secret-tool" && process.platform === "linux"
+      ? [...HELPER_ENV_ALLOWLIST, "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
+      : HELPER_ENV_ALLOWLIST;
+  for (const key of keys) {
     const value = process.env[key];
     if (value !== undefined) {
       env[key] = value;
@@ -679,11 +704,7 @@ function minimalHelperEnv(): Record<string, string> {
 function windowsSecretResource(): string {
   const resource = process.platform === "win32" ? process.env.GOATCITADEL_WINDOWS_PROFILE_RESOURCE : undefined;
   if (!resource) return SECRET_SERVICE;
-  if (
-    !/^goatcitadel\.desktop\.[a-f0-9]{64}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
-      resource,
-    )
-  ) {
+  if (!WINDOWS_DESKTOP_CREDENTIAL_RESOURCE.test(resource)) {
     throw new SecretStoreUnavailableError("The installed Windows credential profile is invalid.");
   }
   return resource;

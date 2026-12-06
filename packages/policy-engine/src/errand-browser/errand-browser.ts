@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { BrowserContext, CDPSession, Page } from "playwright";
 import { installBrowserRequestGuards, buildPlaywrightContextOptions } from "../browser-tools.js";
 import { startBrowserEgressProxy, type BrowserEgressProxy } from "../browser-egress-proxy.js";
@@ -42,14 +43,16 @@ export interface ErrandBrowserLaunchOptions {
 /** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
 export interface ErrandBrowserSession extends ErrandSurfaceSession {
   currentUrl(): string;
+  /** Changes when the active page or any document in it navigates. */
+  navigationRevision(): number;
   /**
    * Like describeTarget, but with GoatCitadel's overlay verified hidden for the read, so an approval card covering the
-   * page is not mistaken for the target. Null when the overlay could not be hidden or the point could not be inspected.
+   * page is not mistaken for the target. An inspection failure rejects; null means the inspection found no target.
    */
   describeTargetBeneathOverlay(x: number, y: number): Promise<ErrandTargetInfo | null>;
   /**
    * Like describeFocused, but with GoatCitadel's overlay verified hidden for the read, the way an approval re-check reads
-   * the page. Null when the overlay could not be hidden or nothing focused could be inspected.
+   * the page. An inspection failure rejects; null means nothing was focused.
    */
   describeFocusedBeneathOverlay(): Promise<ErrandTargetInfo | null>;
 }
@@ -82,20 +85,20 @@ export function hasGatewayErrandEgress(browser: ErrandBrowserSession): boolean {
 }
 
 export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): Promise<ErrandBrowser> {
-  if (options.signal?.aborted) {
-    throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
-  }
-  const playwright = await loadPlaywright<typeof import("playwright")>();
-
-  const releaseLock = acquireProfileLock(options.profileDir);
   // The proxy lives as long as the browser, which outlives the errand that launched it (the next errand reuses the
   // window). The launch signal only aborts a launch still in progress; once launched, close() ends the proxy.
   const proxyLifetime = new AbortController();
   const abortLaunch = (): void => proxyLifetime.abort();
   options.signal?.addEventListener("abort", abortLaunch, { once: true });
+  if (options.signal?.aborted) abortLaunch();
+  let releaseLock: (() => void) | undefined;
   let egress: BrowserEgressProxy | undefined;
   let context: BrowserContext | undefined;
   try {
+    proxyLifetime.signal.throwIfAborted();
+    const playwright = await loadPlaywright<typeof import("playwright")>();
+    proxyLifetime.signal.throwIfAborted();
+    releaseLock = acquireProfileLock(options.profileDir);
     egress = await startBrowserEgressProxy({
       allowlist: options.networkAllowlist,
       signal: proxyLifetime.signal,
@@ -111,11 +114,9 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
       serviceWorkers,
     });
     await installBrowserRequestGuards(context, [options.networkAllowlist]);
-    const firstPage = context.pages()[0] ?? (await context.newPage());
+    const firstPage = context.pages().find(isFollowableErrandPage) ?? (await context.newPage());
     const browser = await createErrandBrowser(context, firstPage, egress, releaseLock);
-    if (proxyLifetime.signal.aborted) {
-      throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.");
-    }
+    proxyLifetime.signal.throwIfAborted();
     if (!egress.isListening()) {
       throw new ErrandBrowserLaunchError("launch_failed", "The Browser Errands network proxy is unavailable.");
     }
@@ -124,7 +125,10 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
   } catch (error) {
     await context?.close().catch(() => undefined);
     await egress?.close().catch(() => undefined);
-    releaseLock();
+    releaseLock?.();
+    if (proxyLifetime.signal.aborted) {
+      throw new ErrandBrowserLaunchError("launch_failed", "The errand browser launch was aborted.", { cause: error });
+    }
     throw classifyLaunchError(error, options.channel);
   } finally {
     options.signal?.removeEventListener("abort", abortLaunch);
@@ -132,6 +136,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
 }
 
 const PROFILE_LOCK_FILE = ".goatcitadel-errand.lock";
+const PROFILE_LOCK_DATABASE = ".goatcitadel-errand-lock.sqlite";
 const LOCK_HEARTBEAT_MS = 3_000;
 const LOCK_STALE_AFTER_MS = 15_000;
 
@@ -140,14 +145,46 @@ interface ProfileLockRecord {
   token: string;
 }
 
-/**
- * Chrome only guards a profile while a headed process holds it, and the bundled headless shell does not guard it at
- * all, so the launcher keeps its own lock beside the profile. The lock names the owner's pid and a random token, and
- * the owner touches the file while it lives. A lock is live only when its pid exists AND it was touched recently, so a
- * recycled pid after a crash or reboot never keeps a dead lock alive. Anything unconfirmed is treated as stale.
- */
+function isFollowableErrandPage(page: Page): boolean {
+  return !page.isClosed() && isErrandFollowablePageUrl(page.url());
+}
+
+/** SQLite holds an OS file lock for this profile until close or process exit. It stores no records. */
 function acquireProfileLock(profileDir: string): () => void {
   fs.mkdirSync(profileDir, { recursive: true });
+  const lock = new DatabaseSync(path.join(profileDir, PROFILE_LOCK_DATABASE), { timeout: 0 });
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    lock.close();
+    if ((error as { errcode?: number }).errcode === 5) {
+      throw new ErrandBrowserLaunchError("profile_locked", "The errand browser profile lock is already in use.");
+    }
+    throw error;
+  }
+  try {
+    const releaseMarker = acquireProfileMarker(profileDir);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      try {
+        releaseMarker();
+      } finally {
+        lock.close();
+      }
+    };
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+/**
+ * Keep the marker understood by older launchers. Among current launchers, the kernel lock
+ * guarantees only one process can recover a stale marker or create a new one.
+ */
+function acquireProfileMarker(profileDir: string): () => void {
   const lockPath = path.join(profileDir, PROFILE_LOCK_FILE);
   const record: ProfileLockRecord = { pid: process.pid, token: randomUUID() };
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -254,8 +291,16 @@ async function createErrandBrowser(
   releaseLock: () => void,
 ): Promise<ErrandBrowser> {
   let activePage = firstPage;
-  const overlay = createErrandOverlay(() => activePage);
+  let navigationRevision = 0;
+  let closing = false;
   let closed = false;
+  const requireActivePage = (): Page => {
+    if (closing || closed || !isFollowableErrandPage(activePage)) {
+      throw new Error("The errand browser has no active web page.");
+    }
+    return activePage;
+  };
+  const overlay = createErrandOverlay(requireActivePage);
   const listeners = new Set<() => void>();
 
   const finalize = (): void => {
@@ -277,42 +322,50 @@ async function createErrandBrowser(
 
   context.on("close", finalize);
   context.on("page", (page) => {
-    if (isErrandFollowablePageUrl(page.url())) {
+    watchPage(page);
+    if (!closing && isFollowableErrandPage(page)) {
       activePage = page;
+      navigationRevision += 1;
+      void overlay.attach(page).catch(() => undefined);
     }
   });
-  context.on("page", (page) => {
+  for (const page of context.pages()) {
     watchPage(page);
-    void overlay.attach(page).catch(() => undefined);
-  });
-  watchPage(firstPage);
+    if (page !== firstPage && isFollowableErrandPage(page)) {
+      void overlay.attach(page).catch(() => undefined);
+    }
+  }
 
   function watchPage(page: Page): void {
     page.on("close", () => onPageClosed(page));
     page.on("framenavigated", (frame) => {
+      if (activePage !== page) return;
+      navigationRevision += 1;
       // A followed page that turns into an extension or browser page hands the errand back to a web page.
-      if (frame === page.mainFrame() && activePage === page && !isErrandFollowablePageUrl(page.url())) {
-        activePage = pickActivePage(page) ?? page;
+      if (frame === page.mainFrame() && !isErrandFollowablePageUrl(page.url())) {
+        selectAnotherPage(page);
       }
     });
   }
 
-  /** The most recent open web page other than `excluded`, if any. */
-  function pickActivePage(excluded: Page): Page | undefined {
-    const open = context.pages().filter((candidate) => candidate !== excluded && !candidate.isClosed());
-    return open.filter((candidate) => isErrandFollowablePageUrl(candidate.url())).at(-1);
+  function selectAnotherPage(page: Page): void {
+    if (closing || closed) return;
+    const fallback = context
+      .pages()
+      .filter((candidate) => candidate !== page && isFollowableErrandPage(candidate))
+      .at(-1);
+    if (fallback) {
+      activePage = fallback;
+      navigationRevision += 1;
+      void overlay.attach(fallback).catch(() => undefined);
+    } else {
+      closing = true;
+      void context.close().catch(() => undefined);
+    }
   }
 
   function onPageClosed(page: Page): void {
-    const remaining = context.pages().filter((candidate) => candidate !== page && !candidate.isClosed());
-    if (remaining.length === 0) {
-      // Closing the only page ends the errand session; the lock and proxy are released once the context is gone.
-      void context.close().catch(() => undefined);
-      return;
-    }
-    if (activePage === page) {
-      activePage = pickActivePage(page) ?? remaining[remaining.length - 1]!;
-    }
+    if (activePage === page) selectAnotherPage(page);
   }
 
   async function ensureWindowVisible(page: Page): Promise<void> {
@@ -332,7 +385,7 @@ async function createErrandBrowser(
   }
 
   async function screenshot(): Promise<Buffer> {
-    const page = activePage;
+    const page = requireActivePage();
     await ensureWindowVisible(page);
     return page.screenshot({ type: "png" });
   }
@@ -363,23 +416,24 @@ async function createErrandBrowser(
   return {
     geometry: { ...VIEWPORT, monitorId: null, dpi: 96 },
     overlay,
-    describeTarget: (x, y) => describePointOverCdp(context, activePage, x, y),
+    describeTarget: async (x, y) => describePointOverCdp(context, requireActivePage(), x, y),
     describeTargetBeneathOverlay: (x, y) =>
-      overlay
-        .withOverlayHidden((page) => describePointOverCdp(context, page, x, y))
-        // Fallback: an overlay that cannot be hidden leaves the target unknown, which callers never treat as safe.
-        .catch(() => null),
-    describeFocused: () => describeFocusedOverCdp(context, activePage),
+      overlay.withOverlayHidden((page) => describePointOverCdp(context, page, x, y, { rejectOnFailure: true })),
+    describeFocused: async () => describeFocusedOverCdp(context, requireActivePage()),
     describeFocusedBeneathOverlay: () =>
-      overlay
-        .withOverlayHidden((page) => describeFocusedOverCdp(context, page))
-        // Fallback: an overlay that cannot be hidden leaves the focused element unknown, which callers never treat as safe.
-        .catch(() => null),
+      overlay.withOverlayHidden((page) => describeFocusedOverCdp(context, page, { rejectOnFailure: true })),
     async runActions(actions, beforeAction) {
       let ran = 0;
       for (const [index, action] of actions.entries()) {
-        if ((await beforeAction(action, index)) === "halt") {
+        const originalRevision = navigationRevision;
+        const decision = await beforeAction(action, index);
+        if (decision === "halt") {
           return await settle(ran, true);
+        }
+        const authority = typeof decision === "object" ? decision : undefined;
+        const approvedRevision = authority?.approvedNavigationRevision ?? originalRevision;
+        if (navigationRevision !== approvedRevision) {
+          return await settle(ran, true, "The browser page changed during action approval.");
         }
         const point = pointOf(action);
         if (point) {
@@ -388,10 +442,16 @@ async function createErrandBrowser(
         // Every mouse and keyboard action goes through the overlay's automation guard so Esc and the overlay's own
         // controls never mistake it for the operator.
         try {
-          await overlay.withAutomationInput(() => {
+          const dispatched = await overlay.withAutomationInput(async () => {
             if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
-            return dispatchComputerAction(activePage, action);
+            if (navigationRevision !== approvedRevision) return "navigation_changed";
+            if (authority?.canDispatch?.() === false) return "operator_pause";
+            await dispatchComputerAction(requireActivePage(), action);
+            return "sent";
           });
+          if (dispatched === "operator_pause") return await settle(ran, true);
+          if (dispatched === "navigation_changed")
+            return await settle(ran, true, "The browser page changed before input.");
         } catch (error) {
           const detail = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() ?? "";
           return await settle(ran, false, `action ${index + 1} (${action.type}) failed: ${detail}`);
@@ -401,7 +461,8 @@ async function createErrandBrowser(
       return await settle(ran, false);
     },
     page: () => activePage,
-    currentUrl: () => (activePage.isClosed() ? "" : activePage.url()),
+    currentUrl: () => (closing || closed || !isFollowableErrandPage(activePage) ? "" : activePage.url()),
+    navigationRevision: () => navigationRevision,
     async captureForModel() {
       // The overlay is hidden on, and the screenshot taken of, the same page, even if another tab opens meanwhile.
       return overlay.withOverlayHidden(async (page) => {
@@ -410,7 +471,7 @@ async function createErrandBrowser(
       });
     },
     captureForPeople: () => screenshot(),
-    isClosed: () => closed,
+    isClosed: () => closing || closed,
     onClosed(listener) {
       listeners.add(listener);
       return () => {
@@ -418,6 +479,7 @@ async function createErrandBrowser(
       };
     },
     async close() {
+      closing = true;
       await context.close().catch(() => undefined);
       finalize();
     },

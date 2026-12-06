@@ -40,3 +40,9 @@ not be used as a competing implementation sequence.
   degraded proof lane. Its broader repair classes, delegated continuation,
   remote custody, packaged restart, browser secure-input, and live-provider
   evidence remain open under `M5`.
+
+## Desktop errand parity
+
+| Workstream | Label | Current status | Evidence |
+| --- | --- | --- | --- |
+| `F8` | Governed Windows desktop errands | `complete` | The Windows x64 source build passed live consent, physical handback, approved Notepad discard, denial, focus-change withdrawal, and physical Esc stop. Both private screenshots of the approved discard passed SHA-256 replay. See [Desktop automation safety](./DESKTOP_AUTOMATION_SAFETY.md#live-notepad-acceptance). |

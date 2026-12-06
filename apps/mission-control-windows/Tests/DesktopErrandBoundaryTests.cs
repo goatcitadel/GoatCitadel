@@ -8,6 +8,53 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 public sealed class DesktopErrandBoundaryTests
 {
     [DataTestMethod]
+    [DataRow(0, 0)]
+    [DataRow(1, 1)]
+    [DataRow(2, 2)]
+    [DataRow(3, 1)]
+    [DataRow(4, 0)]
+    public void ReleasesOnlyUnpairedKeysAfterPartialWindowsInsertion(int inserted, int releaseCount)
+    {
+        var action = new DesktopErrandAction("keypress", null, null, null, "Control+Enter");
+        var input = DesktopErrandInput.PreparedInput.Prepare(action, null, 17);
+        List<DesktopErrandInput.Input[]> calls = [];
+        bool sent = input.Send(events =>
+        {
+            calls.Add(events);
+            return calls.Count == 1 ? (uint)inserted : (uint)events.Length;
+        });
+        Assert.AreEqual(inserted == 4, sent);
+        Assert.AreEqual(releaseCount > 0 ? 2 : 1, calls.Count);
+        if (releaseCount == 0) return;
+        var releases = calls[1].Select(entry =>
+        {
+            Assert.AreEqual(1U, entry.Kind);
+            Assert.AreEqual(2U, entry.Payload.Keyboard.Flags);
+            Assert.AreEqual((nuint)17, entry.Payload.Keyboard.Extra);
+            return entry.Payload.Keyboard.Key;
+        }).ToArray();
+        CollectionAssert.AreEqual(releaseCount == 2 ? new ushort[] { 0x0D, 0xA2 } : new ushort[] { 0xA2 }, releases);
+    }
+
+    [TestMethod]
+    public void ReleasesOnlyTheInsertedMouseButtonWithoutResendingMovement()
+    {
+        var action = new DesktopErrandAction("click", 30, 40, null, null, Button: "right");
+        var input = DesktopErrandInput.PreparedInput.Prepare(action, (30, 40), 17);
+        List<DesktopErrandInput.Input[]> calls = [];
+        Assert.IsFalse(input.Send(events =>
+        {
+            calls.Add(events);
+            return calls.Count == 1 ? 2U : (uint)events.Length;
+        }));
+        Assert.AreEqual(2, calls.Count);
+        var release = calls[1].Single();
+        Assert.AreEqual(0U, release.Kind);
+        Assert.AreEqual(16U, release.Payload.Mouse.Flags);
+        Assert.AreEqual((nuint)17, release.Payload.Mouse.Extra);
+    }
+
+    [DataTestMethod]
     [DataRow(96)]
     [DataRow(144)]
     [DataRow(192)]
@@ -153,4 +200,30 @@ public sealed class DesktopErrandBoundaryTests
         Assert.IsFalse(admission.Accept(Guid.NewGuid(), 2));
         Assert.IsTrue(admission.Accept(session, 2));
     }
+
+    [TestMethod]
+    public void HandbackWaitsForF12AndBothModifiersToBeReleased()
+    {
+        var chord = new DesktopErrandHandBackChord();
+        Assert.AreEqual((false, false), chord.Observe(0xA2, true));  // Left Ctrl
+        Assert.AreEqual((false, false), chord.Observe(0xA4, true));  // Left Alt
+        Assert.AreEqual((true, false), chord.Observe(0x7B, true));   // F12
+        Assert.AreEqual((true, false), chord.Observe(0x7B, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA2, false));
+        Assert.AreEqual((false, true), chord.Observe(0xA4, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA4, false));
+    }
+
+    [TestMethod]
+    public void HandbackWaitsForF12WhenModifiersAreReleasedFirst()
+    {
+        var chord = new DesktopErrandHandBackChord();
+        chord.Observe(0xA3, true); // Right Ctrl
+        chord.Observe(0xA5, true); // Right Alt
+        chord.Observe(0x7B, true);
+        Assert.AreEqual((false, false), chord.Observe(0xA5, false));
+        Assert.AreEqual((false, false), chord.Observe(0xA3, false));
+        Assert.AreEqual((true, true), chord.Observe(0x7B, false));
+    }
+
 }

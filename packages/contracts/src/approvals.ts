@@ -362,7 +362,8 @@ export interface ApprovalReplayEvent {
     | "explanation_failed"
     | "cancellation_lineage_skipped"
     | "errand_after_screenshot"
-    | "superseded";
+    | "superseded"
+    | "errand_desktop_dispatch";
   actorId: string;
   timestamp: string;
   payload: Record<string, unknown>;

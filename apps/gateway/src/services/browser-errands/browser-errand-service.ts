@@ -179,6 +179,7 @@ export class BrowserErrandService {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Map<string, ErrandStatusView>();
   private readonly gateDependencies: GateDeps;
+  private readonly disposeSettleMs: number;
   private disposed = false;
 
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
@@ -186,6 +187,7 @@ export class BrowserErrandService {
 
   public constructor(private readonly deps: BrowserErrandServiceDeps) {
     this.gateDependencies = deps.gate;
+    this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;
     this.channelReplies = deps.channelReplies?.(this);
   }
 
@@ -291,7 +293,7 @@ export class BrowserErrandService {
     const errand = this.active;
     const gate = errand?.gate;
     const approvalId = gate?.pendingApprovalId();
-    if (!errand || !gate || !approvalId || errand.stopping) {
+    if (!errand || !gate || !approvalId || errand.stopping || errand.controller.signal.aborted) {
       return undefined;
     }
     let delivered = false;
@@ -306,6 +308,14 @@ export class BrowserErrandService {
       }
     }
     if (!delivered || !(await gate.isPending(approvalId))) {
+      return undefined;
+    }
+    if (
+      this.active !== errand ||
+      errand.stopping ||
+      errand.controller.signal.aborted ||
+      gate.pendingApprovalId() !== approvalId
+    ) {
       return undefined;
     }
     return { approvalId, errandId: errand.view.errandId };
@@ -324,7 +334,10 @@ export class BrowserErrandService {
     // Fence first, synchronously: an approval decided while the withdrawal below is in flight must not be acted on.
     errand.stopping = true;
     // Withdraw under the stopping actor before the abort lets the gate withdraw it as a system stop.
-    await errand.gate?.withdrawPending(actorId).catch(() => undefined);
+    await this.settleWithin(
+      errand.gate?.withdrawPending(actorId).catch(() => undefined),
+      this.disposeSettleMs,
+    );
     errand.controller.abort();
     this.resolveHandBack(errand, "stopped");
     return true;
@@ -337,11 +350,16 @@ export class BrowserErrandService {
     const errand = this.active;
     if (errand) {
       errand.stopping = true;
+      const settleMs = this.disposeSettleMs;
+      const deadline = performance.now() + settleMs;
       // Withdraw while storage is still open, so no approval is left pending after shutdown.
-      await errand.gate?.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
+      await this.settleWithin(
+        errand.gate?.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined),
+        settleMs,
+      );
       errand.controller.abort();
       this.resolveHandBack(errand, "stopped");
-      await this.settleWithin(errand.settled, this.deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS);
+      await this.settleWithin(errand.settled, deadline - performance.now());
     }
     const browser = this.browser;
     this.browser = undefined;
@@ -483,7 +501,12 @@ export class BrowserErrandService {
       await launched.close().catch(() => undefined);
       throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
     }
-    this.assertGatewayEgress(launched);
+    try {
+      this.assertGatewayEgress(launched);
+    } catch (error) {
+      await launched.close().catch(() => undefined);
+      throw error;
+    }
     this.browser = launched;
     return launched;
   }
@@ -519,6 +542,7 @@ export class BrowserErrandService {
     const hooks = errandLoopApprovalHooks(gate);
     const uploads: Array<Promise<void>> = [];
     let lastThumbnailStep = -ERRAND_THUMBNAIL_EVERY_STEPS;
+    let lastPublishedThumbnailStep = Number.NEGATIVE_INFINITY;
     const upload = async (fileName: string, png: Buffer): Promise<string> =>
       (
         await this.gateDependencies.attachments.upload({
@@ -550,6 +574,10 @@ export class BrowserErrandService {
         } catch (error) {
           // The approval could not be recorded or withdrawn; the errand must not act without one.
           stopApprovalUnrecorded(errand, error);
+          await this.settleWithin(
+            gate.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined),
+            this.disposeSettleMs,
+          );
           return "stopped";
         } finally {
           this.settleState(errand);
@@ -568,16 +596,21 @@ export class BrowserErrandService {
         }
       },
       lastDenialReason: hooks.lastDenialReason,
+      approvedNavigationRevision: hooks.approvedNavigationRevision,
       waitForHandBack: (reason) => this.waitForHandBack(errand, browser, reason),
       onProgress: (progress: ErrandProgress) => {
         errand.view.stepCount = progress.step;
         errand.view.stepText = progress.text;
         if (progress.modelScreenshotPng && progress.step - lastThumbnailStep >= ERRAND_THUMBNAIL_EVERY_STEPS) {
-          lastThumbnailStep = progress.step;
+          const thumbnailStep = progress.step;
+          lastThumbnailStep = thumbnailStep;
           uploads.push(
             upload("errand-step.png", progress.modelScreenshotPng)
               .then((attachmentId) => {
-                errand.view.thumbnailAttachmentId = attachmentId;
+                if (thumbnailStep > lastPublishedThumbnailStep) {
+                  lastPublishedThumbnailStep = thumbnailStep;
+                  errand.view.thumbnailAttachmentId = attachmentId;
+                }
               })
               .catch(() => undefined),
           );
@@ -667,7 +700,8 @@ export class BrowserErrandService {
       runActions: async (actions, beforeAction) => {
         await untilHandedBack();
         this.assertGatewayEgress(browser);
-        if (errand.takeovers !== errand.takeoversAtCapture) {
+        const batchTakeovers = errand.takeovers;
+        if (batchTakeovers !== errand.takeoversAtCapture) {
           // The operator took over after the screenshot this batch was planned from, so the page may have changed:
           // none of it runs, and the loop looks again before the next plan.
           return { ran: 0, halted: true, error: ERRAND_PLANNED_BEFORE_TAKEOVER_MESSAGE };
@@ -678,23 +712,31 @@ export class BrowserErrandService {
             await untilHandedBack();
             return "halt";
           }
-          if (errand.stopping) {
+          if (errand.stopping || errand.takeovers !== batchTakeovers) {
             return "halt";
           }
-          const takeoversBefore = errand.takeovers;
           const decision = await beforeAction(action, index);
           this.assertGatewayEgress(browser);
           // Re-checked after the (possibly long) approval wait, right before the action is dispatched.
           if (errand.stopping) {
             return "halt";
           }
-          if (errand.takeovers !== takeoversBefore || errand.takenOverSince !== undefined) {
+          if (errand.takeovers !== batchTakeovers || errand.takenOverSince !== undefined) {
             // The operator took over while the approval was prepared or awaited: the page may have changed, so the
             // action is not dispatched; wait for Hand back and let the model look again.
             await untilHandedBack();
             return "halt";
           }
-          return decision;
+          if (decision === "halt") return decision;
+          return {
+            ...(typeof decision === "object" ? decision : {}),
+            canDispatch: () =>
+              !errand.stopping &&
+              !errand.controller.signal.aborted &&
+              errand.takeovers === batchTakeovers &&
+              errand.takenOverSince === undefined &&
+              (typeof decision !== "object" || decision.canDispatch?.() !== false),
+          };
         });
       },
     };
@@ -739,9 +781,6 @@ export class BrowserErrandService {
         this.resolveHandBack(errand, "resumed");
         errand.view.state = "running";
         void this.renderDriving(browser, ERRAND_BANNER_TEXT).catch(() => undefined);
-        return;
-      default:
-        // Approve and Not now belong to the approval gate.
         return;
     }
   }
@@ -852,14 +891,17 @@ export class BrowserErrandService {
   }
 
   private async settleWithin(settled: Promise<void> | undefined, ms: number): Promise<void> {
-    if (!settled) return;
+    if (!settled || ms <= 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, ms);
       timer.unref?.();
     });
-    await Promise.race([settled, bound]);
-    clearTimeout(timer);
+    try {
+      await Promise.race([settled, bound]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private clearIdleTimer(): void {

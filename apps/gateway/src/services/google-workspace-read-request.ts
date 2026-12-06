@@ -69,6 +69,13 @@ export async function normalizeGoogleToolRequest(
     const limit = 201;
     connections = await deps.connections.list("automation", limit);
     if (connections.length >= limit) throw new ValidationError({ message: selectionMessage });
+  } else if (
+    connectionId === undefined &&
+    request.policyContext?.permissionProfileId === HEARTBEAT_PERMISSION_PROFILE_ID
+  ) {
+    throw new ValidationError({
+      message: "Scheduled runs do not pick a Google account. Pass the connectionId of a saved Google connection.",
+    });
   } else {
     throw new ValidationError({ message: selectionMessage });
   }

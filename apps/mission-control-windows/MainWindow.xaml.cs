@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
         ConfigureTrayFallbackSafe();
         _notificationService.Initialize();
         Closed += (_, _) => CleanupForExit();
+        InitializeDesktopErrands();
         _ = LaunchRuntimeAsync();
         InitializeUpdates();
         InitializeChromeShare();

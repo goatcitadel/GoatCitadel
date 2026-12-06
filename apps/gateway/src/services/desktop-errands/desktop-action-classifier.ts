@@ -189,6 +189,7 @@ export function classifyDesktopErrandAction(
     kind: "ask",
     category: risk,
     binding: inspected.binding,
+    app,
     title: descriptions[risk],
     reason:
       category && declared && category !== declared

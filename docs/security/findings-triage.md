@@ -272,7 +272,17 @@ On `2d9409689`, Code Quality reported 54 calls to unmanaged code and 38 unmanage
 
 Also retain #3661 and #3662 in `DesktopErrandWindowCapture.cs`. The frame callback forwards exceptions into the capture task, where the caller can handle failure and retire the session. Bitmap scrubbing is best effort during teardown, and the `finally` still disposes the bitmap if scrubbing itself fails. Narrowing either catch would let an unexpected Windows or interop failure escape its intended boundary.
 
+On `474aaa371`, the open Standard queue had 71 Win32 calls, 41 unmanaged declarations, the two capture catches above, and two empty catches (#3923 and #3924). The native findings remain intentional, including process and window identity checks, input hooks and dispatch, and the named pipe peer boundary. The two empty catches were actionable. The consent bridge now handles cancellation and peer loss explicitly, and the local hand-back path records a bounded diagnostic when it cannot restore control.
+
 ## 8. Code Quality — AI findings
+
+On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the Browser Errands overlay. The overlay displays the target and directs the operator to Chat. Its event parser deliberately accepts only Stop, Take over, and Hand back, and the overlay tests reject approval events. Browser page input must never resolve an operator approval.
+
+On `10b235971`, the AI queue flagged the overlay renderer's two-second automation flag expiry. The controller rejects all overlay events while a browser automation dispatch is active and briefly after it ends. The renderer expiry lets controls recover if a clear is lost. The headed overlay test sends Escape after the renderer expiry during an active dispatch and verifies that the controller drops it.
+
+On `5463c31ba`, the AI queue noted that a page-owned modal can cover the in-page Errands overlay. Chromium's top layer takes precedence over that DOM surface. GoatCitadel Chat retains its own Stop and approval controls. The headed browser test verifies that Escape also reaches the errand Stop event while a page dialog owns focus. Pointer controls that remain visible over page modals would require browser-owned UI.
+
+On `89ef4df99`, the AI queue flagged iframe focus during an approval. A headed Chromium reproduction confirmed that Escape in the focused iframe did not reach the top-document overlay. GoatCitadel Chat retains Stop and the approval decision. A frame-aware guard needs to account for both same-process and out-of-process frames before it can claim browser-wide keyboard coverage.
 
 These are Copilot suggestions over recently-changed files, not CodeQL results. They arrive as a
 pre-built diff with an "Open pull request" button.

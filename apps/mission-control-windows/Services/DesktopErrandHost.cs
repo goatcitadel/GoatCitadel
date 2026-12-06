@@ -24,14 +24,14 @@ internal sealed class DesktopErrandHost : IDisposable
     private sealed record Reply(string Status, Guid FrameId = default, int Width = 0, int Height = 0, int Dpi = 0,
         int PngBytes = 0, Guid InspectionId = default, string? Role = null, int ProcessId = 0,
         bool? IsPassword = null, bool? Elevated = null, Guid Binding = default, string? App = null, string? Effect = null,
-        Guid MonitorId = default);
+        Guid MonitorId = default, long LeaseEpoch = 0);
 
     internal static string PipeName(Guid session, int windowsSession) =>
         $"GoatCitadel.DesktopErrand.1.{windowsSession}.{session:N}";
 
     // Start on the local UI context only after the operator has selected the app and monitor.
     // The caller transfers its per-launch bootstrap secret to this method.
-    internal async Task RunAsync(Guid session, Process gateway, nint authorizedRoot, nint selectedMonitor,
+    internal async Task RunAsync(Guid session, Process gateway, DesktopErrandWindows.ConsentTarget target,
         byte[] bootstrapSecret, CancellationToken cancellationToken)
     {
         using var localStop = new CancellationTokenSource();
@@ -82,7 +82,7 @@ internal sealed class DesktopErrandHost : IDisposable
                 }
             }
 
-            using var driver = new DesktopErrandDriver(authorizedRoot, selectedMonitor, localStop.Cancel);
+            using var driver = new DesktopErrandDriver(target, localStop.Cancel);
             _driver = driver;
             await WriteReplyAsync(pipe, new("active"), lifetime.Token);
             while (!lifetime.IsCancellationRequested)
@@ -144,7 +144,7 @@ internal sealed class DesktopErrandHost : IDisposable
                 case "capture":
                     frame = await driver.CaptureAsync(request.FrameId, operation.Token);
                     reply = new(frame.Png is null ? "unchanged" : "captured", frame.Id, frame.Width, frame.Height,
-                        frame.Dpi, frame.Png?.Length ?? 0, MonitorId: frame.MonitorId);
+                        frame.Dpi, frame.Png?.Length ?? 0, MonitorId: frame.MonitorId, LeaseEpoch: frame.LeaseEpoch);
                     break;
                 case "inspect" when request.Action is { } action:
                     var result = await driver.InspectAsync(request.FrameId, action, operation.Token);

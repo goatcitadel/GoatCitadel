@@ -109,6 +109,15 @@ describe("desktop errand surface", () => {
       surface: {
         ...browser,
         geometry: { width: 640, height: 360, monitorId: "fixture", dpi: 144 },
+        captureEvidence: vi.fn(async () => ({
+          frame: {
+            frameId: ran.length ? "fixture-after" : currentFrameId,
+            monitorId: "fixture",
+            dpi: 144,
+            leaseEpoch: 0,
+          },
+          png: PEOPLE_PNG,
+        })),
         captureObservation: vi.fn<() => Promise<{ id: string; png?: Buffer }>>(async () => ({
           id: currentFrameId,
           png: PNG,
@@ -116,6 +125,7 @@ describe("desktop errand surface", () => {
       },
       inspectAction: vi.fn(async () => ({ kind: "go" as const })),
       requestApproval: vi.fn(async () => "approved" as const),
+      afterDesktopDispatch: vi.fn(async () => undefined),
     };
     return { deps, requests, ran };
   }
@@ -126,6 +136,7 @@ describe("desktop errand surface", () => {
     title: "Send message",
     reason: "Sends a message",
     binding: "target-a",
+    app: "outlook",
   } as const;
 
   it("bounds coordinates and action count to the desktop surface and dispatches only after approval", async () => {
@@ -152,6 +163,13 @@ describe("desktop errand surface", () => {
     expect(deps.requestApproval).toHaveBeenCalledWith(
       expect.objectContaining({ binding: "target-a", peopleScreenshotPng: PEOPLE_PNG }),
     );
+    expect(deps.afterDesktopDispatch).toHaveBeenCalledExactlyOnceWith(
+      "sent",
+      expect.objectContaining({
+        frame: expect.objectContaining({ frameId: "fixture-after" }),
+        png: PEOPLE_PNG,
+      }),
+    );
     expect(outcome.visitedUrls).toEqual([]);
   });
 
@@ -170,6 +188,7 @@ describe("desktop errand surface", () => {
     expect(ran).toEqual([]);
     expect(deps.requestApproval).toHaveBeenCalledTimes(reason === "denied" || reason === "changed" ? 1 : 0);
     expect(deps.waitForHandBack).toHaveBeenCalledTimes(reason === "handover" ? 1 : 0);
+    if (reason === "changed") expect(deps.afterDesktopDispatch).toHaveBeenCalledExactlyOnceWith("refused");
   });
 
   it("refuses missing and stale frame echoes before inspecting an input", async () => {

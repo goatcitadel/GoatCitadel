@@ -46,7 +46,7 @@ export interface ErrandOverlaySnapshot {
 
 export interface ErrandOverlay {
   /** Draws the state on the active page. Cheap to call repeatedly; the last state is re-applied after navigation. */
-  render(state: ErrandOverlayState): Promise<void>;
+  render(state: ErrandOverlayState, signal?: AbortSignal): Promise<void>;
   /** Registers a listener for operator input on the overlay; returns an unsubscribe function. */
   onEvent(listener: (event: ErrandOverlayEvent) => void): () => void;
   /** Reads what the overlay draws on the active page. */
@@ -100,7 +100,7 @@ interface WorldResult {
 interface PageOverlay {
   ready: Promise<void>;
   applied(): ErrandOverlayState;
-  apply(state: ErrandOverlayState): Promise<void>;
+  apply(state: ErrandOverlayState, revision: number): Promise<void>;
   /** Resolves with the host's actual state after the change; rejects when the world could not be reached. */
   setSuspended(suspended: boolean): Promise<WorldResult>;
   setAutomationInput(active: boolean): Promise<void>;
@@ -112,6 +112,7 @@ export function createErrandOverlay(activePage: () => Page): ErrandOverlayContro
   const pages = new Map<Page, PageOverlay>();
   const listeners = new Set<(event: ErrandOverlayEvent) => void>();
   let lastState: ErrandOverlayState = HIDDEN;
+  let renderRevision = 0;
   let automationDepth = 0;
   let automationEndedAt = Number.NEGATIVE_INFINITY;
 
@@ -133,6 +134,34 @@ export function createErrandOverlay(activePage: () => Page): ErrandOverlayContro
     const overlay = pages.get(activePage());
     await overlay?.ready.catch(() => undefined);
     return overlay;
+  };
+
+  const render = async (state: ErrandOverlayState, signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) return;
+    const revision = ++renderRevision;
+    lastState = state;
+    const onAbort = (): void => {
+      if (revision === renderRevision) {
+        // Supersede the cancelled render, including any CDP command already sent on this page's session.
+        void render(HIDDEN).catch(() => undefined);
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const target = activePage();
+      const overlay = await current();
+      if (revision !== renderRevision) return;
+      const work: Promise<void>[] = [];
+      if (overlay) work.push(overlay.apply(state, revision));
+      for (const [page, other] of pages) {
+        if (page !== target && other.applied().mode !== "hidden") {
+          work.push(other.apply(HIDDEN, revision));
+        }
+      }
+      await Promise.all(work);
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   };
 
   const hideVerified = async (overlay: PageOverlay): Promise<void> => {
@@ -170,21 +199,7 @@ export function createErrandOverlay(activePage: () => Page): ErrandOverlayContro
       });
       await overlay.ready;
     },
-    async render(state) {
-      lastState = state;
-      const target = activePage();
-      const overlay = await current();
-      const work: Promise<void>[] = [];
-      if (overlay) {
-        work.push(overlay.apply(state));
-      }
-      for (const [page, other] of pages) {
-        if (page !== target && other.applied().mode !== "hidden") {
-          work.push(other.apply(HIDDEN));
-        }
-      }
-      await Promise.all(work);
-    },
+    render,
     onEvent(listener) {
       listeners.add(listener);
       return () => {
@@ -260,6 +275,7 @@ function attachPageOverlay(
   let mainFrameId: string | undefined;
   let worldContextId: number | undefined;
   let applied: ErrandOverlayState = HIDDEN;
+  let appliedRevision = 0;
   let suspended = false;
 
   /** Evaluates in the errand world; rejects when the world is missing, the call fails, or it times out. */
@@ -302,7 +318,7 @@ function attachPageOverlay(
     if (suspended) {
       await evaluate(apiCall("setSuspended", true), true);
     }
-    await evaluate(apiCall("render", applied));
+    await evaluate(apiCall("render", { state: applied, revision: appliedRevision }));
   };
 
   const handleBinding = (payload: string): void => {
@@ -370,9 +386,10 @@ function attachPageOverlay(
   return {
     ready,
     applied: () => applied,
-    async apply(state) {
+    async apply(state, revision) {
       applied = state;
-      await evaluate(apiCall("render", state));
+      appliedRevision = revision;
+      await evaluate(apiCall("render", { state, revision }));
     },
     async setSuspended(value) {
       suspended = value;

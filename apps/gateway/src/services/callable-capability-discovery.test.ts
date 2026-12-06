@@ -174,3 +174,18 @@ describe("callable capability discovery", () => {
     expect(ids(result)).toContain("calendar.list");
   });
 });
+
+describe("projectCapabilityDiscoveryResult loaded markers", () => {
+  it("marks loaded with the same rule as discoveredToolNamesFromResult", () => {
+    const long = `fixture.${"x".repeat(300)}`;
+    const projected = projectCapabilityDiscoveryResult([
+      { kind: "tool", capabilityId: "tool:long", title: "Long", summary: "s", toolName: long },
+      { kind: "tool", capabilityId: "tool:short", title: "Short", summary: "s", toolName: "fixture.short" },
+    ] as never);
+    const marked = (projected.capabilities as Array<{ toolName: string; loaded: boolean }>)
+      .filter((entry) => entry.loaded)
+      .map((entry) => entry.toolName);
+    expect(marked).toEqual(discoveredToolNamesFromResult(projected));
+    expect(marked).toEqual(["fixture.short"]);
+  });
+});
