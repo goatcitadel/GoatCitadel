@@ -9,6 +9,7 @@ import {
   WINDOWS_CREDENTIAL_CUSTODY_WRITE_SCRIPT,
   WINDOWS_CREDENTIAL_CUSTODY_DELETE_SCRIPT,
   WINDOWS_CREDENTIAL_UTF8_STDIN_SCRIPT,
+  WINDOWS_DESKTOP_CREDENTIAL_RESOURCE,
 } from "./windows-credential-custody.js";
 import {
   decodeMcpCredentialReceipt,
@@ -31,15 +32,23 @@ const WINDOWS_CREDENTIAL_READ_ARGS = [
   "Bypass",
   "-Command",
   `
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime] | Out-Null
 $vault = [Windows.Security.Credentials.PasswordVault]::new()
 try {
   $credential = $vault.Retrieve($env:GOATCITADEL_SECRET_SERVICE, $env:GOATCITADEL_SECRET_ACCOUNT)
+} catch {
+  if ($_.Exception.GetBaseException().HResult -eq -2147023728) { exit 3 }
+  [Console]::Error.WriteLine('Windows credential read failed.')
+  exit 1
+}
+try {
   $credential.RetrievePassword()
   Write-Output $credential.Password
 } catch {
-  exit 3
+  [Console]::Error.WriteLine('Windows credential read failed.')
+  exit 1
 }
 `,
 ];
@@ -695,11 +704,7 @@ function minimalHelperEnv(command?: string): Record<string, string> {
 function windowsSecretResource(): string {
   const resource = process.platform === "win32" ? process.env.GOATCITADEL_WINDOWS_PROFILE_RESOURCE : undefined;
   if (!resource) return SECRET_SERVICE;
-  if (
-    !/^goatcitadel\.desktop\.[a-f0-9]{64}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
-      resource,
-    )
-  ) {
+  if (!WINDOWS_DESKTOP_CREDENTIAL_RESOURCE.test(resource)) {
     throw new SecretStoreUnavailableError("The installed Windows credential profile is invalid.");
   }
   return resource;

@@ -76,6 +76,7 @@ function setup(origin: ErrandOrigin | undefined, options: { escalateThrows?: boo
   const state = { target: target() };
   const browser = {
     currentUrl: () => "https://shop.example/checkout",
+    navigationRevision: () => 0,
     describeTargetBeneathOverlay: vi.fn(async () => state.target),
     describeFocusedBeneathOverlay: vi.fn(async () => null),
     captureForPeople: vi.fn(async () => PNG),

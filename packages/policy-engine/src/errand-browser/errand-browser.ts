@@ -42,6 +42,8 @@ export interface ErrandBrowserLaunchOptions {
 /** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
 export interface ErrandBrowserSession extends ErrandSurfaceSession {
   currentUrl(): string;
+  /** Changes when the active page or any document in it navigates. */
+  navigationRevision(): number;
   /**
    * Like describeTarget, but with GoatCitadel's overlay verified hidden for the read, so an approval card covering the
    * page is not mistaken for the target. Null when the overlay could not be hidden or the point could not be inspected.
@@ -254,6 +256,7 @@ async function createErrandBrowser(
   releaseLock: () => void,
 ): Promise<ErrandBrowser> {
   let activePage = firstPage;
+  let navigationRevision = 0;
   const overlay = createErrandOverlay(() => activePage);
   let closed = false;
   const listeners = new Set<() => void>();
@@ -279,6 +282,7 @@ async function createErrandBrowser(
   context.on("page", (page) => {
     if (isErrandFollowablePageUrl(page.url())) {
       activePage = page;
+      navigationRevision += 1;
     }
   });
   context.on("page", (page) => {
@@ -290,8 +294,10 @@ async function createErrandBrowser(
   function watchPage(page: Page): void {
     page.on("close", () => onPageClosed(page));
     page.on("framenavigated", (frame) => {
+      if (activePage !== page) return;
+      navigationRevision += 1;
       // A followed page that turns into an extension or browser page hands the errand back to a web page.
-      if (frame === page.mainFrame() && activePage === page && !isErrandFollowablePageUrl(page.url())) {
+      if (frame === page.mainFrame() && !isErrandFollowablePageUrl(page.url())) {
         activePage = pickActivePage(page) ?? page;
       }
     });
@@ -312,6 +318,7 @@ async function createErrandBrowser(
     }
     if (activePage === page) {
       activePage = pickActivePage(page) ?? remaining[remaining.length - 1]!;
+      navigationRevision += 1;
     }
   }
 
@@ -381,6 +388,7 @@ async function createErrandBrowser(
         if ((await beforeAction(action, index)) === "halt") {
           return await settle(ran, true);
         }
+        const approvedRevision = navigationRevision;
         const point = pointOf(action);
         if (point) {
           await moveCursor(point);
@@ -390,6 +398,7 @@ async function createErrandBrowser(
         try {
           await overlay.withAutomationInput(() => {
             if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+            if (navigationRevision !== approvedRevision) throw new Error("The browser page changed before input.");
             return dispatchComputerAction(activePage, action);
           });
         } catch (error) {
@@ -402,6 +411,7 @@ async function createErrandBrowser(
     },
     page: () => activePage,
     currentUrl: () => (activePage.isClosed() ? "" : activePage.url()),
+    navigationRevision: () => navigationRevision,
     async captureForModel() {
       // The overlay is hidden on, and the screenshot taken of, the same page, even if another tab opens meanwhile.
       return overlay.withOverlayHidden(async (page) => {

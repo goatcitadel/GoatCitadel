@@ -154,9 +154,15 @@ function createHost(db: Storage) {
 }
 
 function createFakeBrowser(url = "https://shop.example/checkout") {
-  const state = { url, target: target() as ErrandTargetInfo | null, focused: null as ErrandTargetInfo | null };
+  const state = {
+    url,
+    revision: 0,
+    target: target() as ErrandTargetInfo | null,
+    focused: null as ErrandTargetInfo | null,
+  };
   const browser = {
     currentUrl: vi.fn(() => state.url),
+    navigationRevision: () => state.revision,
     describeTargetBeneathOverlay: vi.fn(async (_x: number, _y: number) => state.target),
     describeFocusedBeneathOverlay: vi.fn(async () => state.focused),
     captureForPeople: vi.fn(async () => BEFORE_PNG),
@@ -542,6 +548,34 @@ describe("errand approval gate", () => {
           payload: expect.objectContaining({ reason, reasked: false, actedOn: false }),
         }),
       );
+    },
+  );
+
+  it.each([false, true])(
+    "requires fresh approval when the page navigates during inspection (cross-origin: %s)",
+    async (crossOrigin) => {
+      const { db, host, fake, gate, waitForPending, SESSION_ID } = setup();
+      const answer = gate.request(approvalInput());
+      const first = await waitForPending();
+      fake.browser.describeTargetBeneathOverlay.mockImplementationOnce(async () => {
+        if (crossOrigin) fake.state.url = "https://other.example/checkout";
+        fake.state.revision += 1;
+        return fake.state.target;
+      });
+      await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
+      await vi.waitFor(async () => {
+        expect(await host.storage.approvals.listPendingBySession(SESSION_ID)).toHaveLength(1);
+      });
+      const [second] = await host.storage.approvals.listPendingBySession(SESSION_ID);
+      expect(second?.approvalId).not.toBe(first);
+      expect(db.approvalEvents.listByApprovalId(first)).toContainEqual(
+        expect.objectContaining({
+          eventType: "superseded",
+          payload: expect.objectContaining({ originChanged: crossOrigin, reasked: true, actedOn: false }),
+        }),
+      );
+      await resolveApproval(host, second!.approvalId, { decision: "reject", resolvedBy: "operator" });
+      await expect(answer).resolves.toBe("denied");
     },
   );
 

@@ -25,6 +25,7 @@ export function fakeBrowser(spy: Spy): FakeBrowser {
     geometry: { ...COMPUTER_SCREEN, monitorId: null, dpi: 96 },
     renders,
     currentUrl: () => "https://shop.example/",
+    navigationRevision: () => 0,
     captureForModel: async () => Buffer.from("model-png"),
     captureForPeople: async () => Buffer.from("people-png"),
     isClosed: () => closed,

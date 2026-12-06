@@ -73,7 +73,12 @@ export interface ErrandApprovalGateDeps {
   workspaceId?: string;
   browser: Pick<
     ErrandBrowserSession,
-    "overlay" | "describeTargetBeneathOverlay" | "describeFocusedBeneathOverlay" | "currentUrl" | "captureForPeople"
+    | "overlay"
+    | "describeTargetBeneathOverlay"
+    | "describeFocusedBeneathOverlay"
+    | "currentUrl"
+    | "navigationRevision"
+    | "captureForPeople"
   >;
   approvals: ErrandApprovalRuntime;
   /** The authority for decisions (`approvals.get`), plus the event log and Chat's inline approval rows. */
@@ -116,6 +121,7 @@ interface Asked {
   approvalId: string;
   input: ErrandApprovalInput;
   origin: string;
+  navigationRevision: number;
 }
 
 function originOf(url: string): string {
@@ -442,6 +448,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
 
   const ask = async (input: ErrandApprovalInput, title: string): Promise<Asked> => {
     const origin = originOf(input.pageUrl);
+    const navigationRevision = requireBrowser().navigationRevision();
     const approval = await createActionApproval(
       {
         ...input,
@@ -454,7 +461,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       },
       title,
     );
-    return { approval, approvalId: approval.approvalId, input, origin };
+    return { approval, approvalId: approval.approvalId, input, origin, navigationRevision };
   };
 
   /**
@@ -490,6 +497,16 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   };
 
   /** True when the page still shows what the operator approved. */
+  const remainsOnApprovedPage = (asked: Asked): boolean =>
+    requireBrowser().navigationRevision() === asked.navigationRevision &&
+    requireBrowser().currentUrl() === asked.input.pageUrl;
+
+  const pageChange = (asked: Asked) => ({
+    unchanged: false,
+    originChanged: originOf(requireBrowser().currentUrl()) !== asked.origin,
+    target: null,
+  });
+
   const pageUnchanged = async (
     asked: Asked,
   ): Promise<
@@ -501,9 +518,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       }
     | undefined
   > => {
-    if (originOf(requireBrowser().currentUrl()) !== asked.origin) {
-      return { unchanged: false, originChanged: true, target: null };
-    }
+    if (!remainsOnApprovedPage(asked)) return pageChange(asked);
     const expectedTargets = [asked.input.target, ...(asked.input.dragSource ? [asked.input.dragSource] : [])];
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.
@@ -515,6 +530,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
           ? requireBrowser().describeFocusedBeneathOverlay()
           : requireBrowser().describeTargetBeneathOverlay(expected.x, expected.y)
       ).catch(() => undefined);
+      if (!remainsOnApprovedPage(asked)) return pageChange(asked);
       if (target === undefined) return undefined;
       targets.push(target);
     }
@@ -583,8 +599,13 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         return "denied";
       }
       if (check.unchanged) {
-        lastApproved = asked.approvalId;
         await restoreDriving(drivingBanner, card.shown, input);
+        if (!remainsOnApprovedPage(asked)) {
+          await recordSuperseded(asked, pageChange(asked).originChanged, false);
+          lastReason = ERRAND_PAGE_KEPT_CHANGING_REASON;
+          return "denied";
+        }
+        lastApproved = asked.approvalId;
         return "approved";
       }
       const giveUp = reasks >= ERRAND_MAX_PAGE_CHANGED_REASKS;
@@ -594,10 +615,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         return "denied";
       }
       const pageUrl = requireBrowser().currentUrl();
+      const captureRevision = requireBrowser().navigationRevision();
       const peopleScreenshotPng = await requireBrowser()
         .captureForPeople()
         .catch(() => undefined);
-      if (!peopleScreenshotPng?.length || requireBrowser().currentUrl() !== pageUrl) {
+      if (
+        !peopleScreenshotPng?.length ||
+        requireBrowser().currentUrl() !== pageUrl ||
+        requireBrowser().navigationRevision() !== captureRevision
+      ) {
         await recordSuperseded(asked, check.originChanged, false, "evidence_unavailable");
         lastReason = "GoatCitadel could not capture fresh evidence for the changed page.";
         return "denied";
