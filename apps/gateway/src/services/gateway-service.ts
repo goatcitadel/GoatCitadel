@@ -6006,6 +6006,14 @@ export class GatewayService {
         chatTurnExecutionRegistry: this.chatTurnExecutionRegistry,
         createHydratedChatTurnTrace: (turnId, trace) => this.createHydratedChatTurnTrace(turnId, trace),
         beforeDeliverTerminalChatStreamEvent: async (input) => await this.beforeDeliverTerminalChatStreamEvent(input),
+        reportRetentionFailure: () => {
+          this.recordDevDiagnostic({
+            level: "warn",
+            category: "chat",
+            event: "chat.stream.retention_purge_failed",
+            message: "Chat stream retention cleanup failed after the event was saved",
+          });
+        },
         persistChatStreamChunk: (chunk, runId, streamRegistration) =>
           this.persistChatStreamChunk(chunk, runId, streamRegistration),
         initialLastChatStreamPurgeAt: typeof legacyInitialPurgeAt === "number" ? legacyInitialPurgeAt : undefined,

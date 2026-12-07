@@ -1,7 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
+import { resumeAgentChatTurnStream } from "../chat-turn-entry-service.js";
 import { ChatTurnExecutionRegistry, ChatTurnStreamRegistrationMismatchError } from "../chat-turn-execution-registry.js";
+import { openMigratedStorage } from "../migrated-storage.test-support.js";
 import { GatewayChatStreamRuntime } from "./chat-stream-runtime.js";
+
+describe("GatewayChatStreamRuntime retention", () => {
+  it("returns a persisted chunk when cleanup fails and throttles further cleanup attempts", async () => {
+    const append = vi.fn();
+    const purgeBefore = vi.fn().mockRejectedValueOnce(new Error("retention unavailable"));
+    const reportRetentionFailure = vi.fn();
+    const runImmediateTransaction = vi.fn(async (work: () => Promise<unknown>) => await work());
+    const runtime = new GatewayChatStreamRuntime({
+      storage: {
+        chatStreamEvents: { append, getLatestSequence: () => 0, purgeBefore },
+        runImmediateTransaction,
+      } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+      reportRetentionFailure,
+    });
+    const lease = await runtime.registerActiveChatTurnStream("session-1", "turn-1");
+    const chunk = {
+      type: "message_start" as const,
+      sessionId: "session-1",
+      turnId: "turn-1",
+      messageId: "message-1",
+      branchKind: "append" as const,
+    };
+
+    const persisted = await runtime.persistChatStreamChunk(chunk, undefined, lease);
+    expect(persisted).toMatchObject({ sequence: 1, eventId: expect.any(String) });
+    expect(append).toHaveBeenCalledWith(expect.objectContaining({ eventId: persisted.eventId }));
+    expect(append.mock.invocationCallOrder[0]).toBeLessThan(purgeBefore.mock.invocationCallOrder[0]!);
+    expect(runImmediateTransaction).toHaveBeenCalledOnce();
+    expect(reportRetentionFailure).toHaveBeenCalledOnce();
+
+    await expect(runtime.persistChatStreamChunk(chunk, undefined, lease)).resolves.toMatchObject({ sequence: 2 });
+    expect(purgeBefore).toHaveBeenCalledOnce();
+
+    runtime.setLastChatStreamPurgeAt(Date.now() - 60_000);
+    await expect(runtime.persistChatStreamChunk(chunk, undefined, lease)).resolves.toMatchObject({ sequence: 3 });
+    expect(purgeBefore).toHaveBeenCalledTimes(2);
+    expect(reportRetentionFailure).toHaveBeenCalledOnce();
+  });
+});
 
 describe("GatewayChatStreamRuntime registration identity", () => {
   it("rejects stale producer deltas before they can mutate the resumed stream projector", async () => {
@@ -270,6 +313,98 @@ describe("GatewayChatStreamRuntime registration identity", () => {
 });
 
 describe("GatewayChatStreamRuntime terminal admission barrier", () => {
+  it("completes concurrent expired-cursor reconnects against the same retained turn", async () => {
+    const db = openMigratedStorage();
+    try {
+      db.chatTurnTraces.create({
+        sessionId: "session-1",
+        turnId: "turn-1",
+        userMessageId: "user-1",
+        assistantMessageId: "assistant-1",
+        status: "completed",
+        mode: "chat",
+        webMode: "off",
+        memoryMode: "off",
+        thinkingLevel: "standard",
+        startedAt: new Date().toISOString(),
+      });
+      const database = createSqliteAsyncStorage(db);
+      const storage = {
+        chatStreamEvents: database.chatStreamEvents,
+        chatTurnTraces: database.chatTurnTraces,
+        chatMessages: { get: async () => ({ messageId: "assistant-1", content: "Canonical answer." }) },
+        runImmediateTransaction: database.runImmediateTransaction,
+      } as typeof database;
+      const options = {
+        storage,
+        createHydratedChatTurnTrace: async (_turnId: string, trace: ReturnType<typeof db.chatTurnTraces.get>) => trace,
+        initialLastChatStreamPurgeAt: Date.now(),
+      };
+      const reconnect = async () => {
+        const runtime = new GatewayChatStreamRuntime({
+          ...options,
+          chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+        });
+        const host = { storage, streamPersistedChatTurnEvents: runtime.streamPersistedChatTurnEvents.bind(runtime) };
+        const chunks = [];
+        for await (const chunk of resumeAgentChatTurnStream(host, "session-1", "turn-1", "expired-event")) {
+          chunks.push(chunk);
+        }
+        return chunks;
+      };
+
+      const replies = await Promise.all([reconnect(), reconnect()]);
+      for (const chunks of replies) {
+        expect(chunks.map((chunk) => chunk.type)).toEqual(["trace_update", "message_done", "done"]);
+        expect(chunks[1]).toMatchObject({ content: "Canonical answer." });
+        expect(chunks[2]?.sequence).toBe(chunks[0]!.sequence + 2);
+        expect(db.chatStreamEvents.getByEventId(chunks[2]!.eventId)).toMatchObject({ chunkType: "done" });
+      }
+    } finally {
+      db.close();
+    }
+  }, 20_000);
+
+  it("replays retained events for an expired cursor while the turn is still active", async () => {
+    const append = vi.fn();
+    const trace = { sessionId: "session-1", turnId: "turn-1", status: "running" };
+    const event = {
+      eventId: "retained-event",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      sequence: 4,
+      payload: {
+        type: "message_start",
+        eventId: "retained-event",
+        sessionId: "session-1",
+        turnId: "turn-1",
+        messageId: "assistant-1",
+        branchKind: "append",
+        sequence: 4,
+      },
+    };
+    const runtime = new GatewayChatStreamRuntime({
+      storage: {
+        chatStreamEvents: { append, getByEventId: () => undefined, listByTurn: () => [event] },
+        chatTurnTraces: { get: async () => trace },
+      } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, current) => current,
+    });
+    const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", {
+      sinceEventId: "expired-event",
+      liveTail: true,
+    });
+    try {
+      await expect(stream.next()).resolves.toMatchObject({
+        value: { type: "message_start", eventId: event.eventId, sequence: event.sequence },
+      });
+      expect(append).not.toHaveBeenCalled();
+    } finally {
+      await stream.return(undefined);
+    }
+  });
+
   it.each([
     { terminalKind: "completed", leadingError: false },
     { terminalKind: "failed", leadingError: true },
@@ -437,25 +572,25 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
       sequence: sequence++,
       ...(runId ? { runId } : {}),
     }));
+    const trace = {
+      sessionId: "session-1",
+      turnId: "turn-1",
+      assistantMessageId: "message-1",
+      status: "completed",
+      durable: { runId: "run-1" },
+      completion: { status: "complete", repaired: false },
+    };
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
           getByEventId: vi.fn(() => undefined),
           getLatestSequence: vi.fn(() => 9),
         },
-        chatTurnTraces: {
-          get: vi.fn(() => ({
-            sessionId: "session-1",
-            turnId: "turn-1",
-            assistantMessageId: "message-1",
-            status: "completed",
-            durable: { runId: "run-1" },
-            completion: { status: "complete", repaired: false },
-          })),
-        },
+        chatTurnTraces: { get: vi.fn(() => trace), getForUpdate: vi.fn(() => trace) },
         chatMessages: {
           get: vi.fn(() => ({ messageId: "message-1", content: "Canonical answer." })),
         },
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
       createHydratedChatTurnTrace: (_turnId, trace) => trace,

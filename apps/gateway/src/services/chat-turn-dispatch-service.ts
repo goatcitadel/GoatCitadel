@@ -872,10 +872,14 @@ export async function launchPreparedAgentChatTurnStream(
         }
       : undefined,
   });
-  const streamRegistration = await host.registerActiveChatTurnStream(sessionId, prepared.turnId, durableRun?.runId, {
-    ...(durableRun ? { reservation: true } : {}),
-  });
-  const admissionWriteFence = buildDurableChatCanonicalWriteFence(host, prepared, durableRun?.runId, {
+  if (durableRun) {
+    // Admission has already persisted message_start and queued the worker. Only
+    // the worker registers a producer for this durable turn.
+    await options?.onChildDurableRunLaunched?.(durableRun.runId);
+    return durableRun.runId;
+  }
+  const streamRegistration = await host.registerActiveChatTurnStream(sessionId, prepared.turnId, undefined, {});
+  const admissionWriteFence = buildDurableChatCanonicalWriteFence(host, prepared, undefined, {
     streamRegistration,
   });
   recordChatDispatchDiagnosticSafely(host, {
@@ -885,7 +889,6 @@ export async function launchPreparedAgentChatTurnStream(
     message: "Registered active chat turn stream before dispatch",
     sessionId,
     turnId: prepared.turnId,
-    runId: durableRun?.runId,
     taskId: `chat-turn:${prepared.turnId}`,
     providerId: input.providerId ?? prepared.prefs.providerId,
     modelId: input.model ?? prepared.prefs.model,
@@ -893,11 +896,10 @@ export async function launchPreparedAgentChatTurnStream(
     runtimeStatus: "started",
     context: {
       durableRequested,
-      durableRunId: durableRun?.runId,
       threadEventType,
     },
   });
-  if (!durableRun && !durableRequested) {
+  if (!durableRequested) {
     const admit = async () => {
       await persistPreparedChatCapabilityAdmission(host.storage, prepared);
       await persistInitialChatTurnTrace({ chatTurnTraces: host.storage.chatTurnTraces }, prepared, input);
@@ -914,10 +916,6 @@ export async function launchPreparedAgentChatTurnStream(
       await admit();
     }
     options?.mutationLifecycle?.markCommitted();
-  }
-  if (durableRun) {
-    await options?.onChildDurableRunLaunched?.(durableRun.runId);
-    return durableRun.runId;
   }
   if (durableRequested) {
     if (

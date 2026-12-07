@@ -6238,7 +6238,7 @@ export class DurableRunService {
       try {
         return await update(current);
       } catch (error) {
-        if (!isDurableRunUpdateConflict(error) || attempt === maxAttempts - 1) {
+        if (!isDurableRunUpdateConflict(error)) {
           throw error;
         }
         lastError = error;

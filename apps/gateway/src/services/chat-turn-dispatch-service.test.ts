@@ -21,6 +21,37 @@ const { sendPreparedIntegrationChatTurn, streamPreparedIntegrationChatTurn } =
   await import("./chat-turn-dispatch-service.js");
 
 describe("chat turn dispatch durable ownership", () => {
+  it("preserves the producer when the durable worker registers before dispatch returns", async () => {
+    const registry = new ChatTurnExecutionRegistry();
+    const run = { runId: "run-1" } as DurableRunRecord;
+    let producer: ReturnType<ChatTurnExecutionRegistry["registerActiveStream"]> | undefined;
+    const host = createHost({
+      beginDurableChatRun: vi.fn(() => {
+        producer = registry.registerActiveStream("session-1", "turn-1", 1, run.runId);
+        return run;
+      }),
+    });
+    host.registerActiveChatTurnStream.mockImplementation((sessionId: string, turnId: string, runId?: string) =>
+      registry.registerActiveStream(sessionId, turnId, 1, runId),
+    );
+    const onLaunched = vi.fn();
+
+    await expect(
+      launchPreparedAgentChatTurnStream(
+        host,
+        "session-1",
+        { content: "hello" },
+        createPrepared("chat"),
+        "chat_thread_turn_appended",
+        undefined,
+        { onChildDurableRunLaunched: onLaunched },
+      ),
+    ).resolves.toBe(run.runId);
+    expect(producer?.claimNextSequence()).toBe(2);
+    expect(registry.getActiveStream("turn-1")).toBe(producer);
+    expect(onLaunched).toHaveBeenCalledWith(run.runId);
+  });
+
   it.each([false, true])(
     "settles an atomic local child from its exact canonical receipt after a stale stream (foreign=%s)",
     async (foreign) => {
@@ -137,9 +168,7 @@ describe("chat turn dispatch durable ownership", () => {
       await consumePreparedAgentChatTurn(host, "session-1", input, prepared, "chat_thread_turn_appended");
     }
     expect(host.beginDurableChatRun).toHaveBeenCalledOnce();
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", run.runId, {
-      reservation: true,
-    });
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
   });
 
@@ -163,9 +192,7 @@ describe("chat turn dispatch durable ownership", () => {
     await launchPreparedAgentChatTurnStream(host, "session-1", input, prepared, "chat_thread_turn_appended");
 
     expect(host.beginDurableChatRun).toHaveBeenCalledTimes(1);
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", durableRun.runId, {
-      reservation: true,
-    });
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
   });
 
@@ -229,7 +256,7 @@ describe("chat turn dispatch durable ownership", () => {
     await Promise.allSettled([...host.backgroundTasks]);
   });
 
-  it("registers the active stream against the durable run when one is created", async () => {
+  it("leaves stream registration to the durable worker after admission", async () => {
     const durableRun = { runId: "run-1" } as DurableRunRecord;
     const host = createHost({
       beginDurableChatRun: vi.fn(() => durableRun),
@@ -243,20 +270,7 @@ describe("chat turn dispatch durable ownership", () => {
       "chat_thread_turn_appended",
     );
 
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", "run-1", {
-      reservation: true,
-    });
-    expect(host.recordDevDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: "chat.dispatch.stream_registered",
-        sessionId: "session-1",
-        turnId: "turn-1",
-        context: expect.objectContaining({
-          durableRequested: true,
-          durableRunId: "run-1",
-        }),
-      }),
-    );
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
     expect(host.persistChatStreamChunk).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });

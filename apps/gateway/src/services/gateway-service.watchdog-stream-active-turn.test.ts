@@ -667,6 +667,7 @@ describe("GatewayService retained stream facade behavior", () => {
       lastChatStreamPurgeAt: Date.now(),
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
       storage: {
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatStreamEvents: {
           getLatestSequence: vi.fn(() => 7),
           append,
@@ -973,6 +974,8 @@ describe("GatewayService retained stream facade behavior", () => {
       { type: "done", messageId: "assistant-message-1", sequence: 3 },
     ]);
 
+    gateway.storage.runImmediateTransaction = async (work) => await work();
+    gateway.storage.chatTurnTraces.getForUpdate = gateway.storage.chatTurnTraces.get;
     gateway.storage.chatStreamEvents.getByEventId = vi.fn(() => ({ turnId: "other-turn", sequence: 1 }));
     await expect(
       collectStream(
