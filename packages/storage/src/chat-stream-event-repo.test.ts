@@ -97,6 +97,25 @@ describe("ChatStreamEventRepository", () => {
     assert.deepEqual(repo.listByTurn("turn-a"), []);
   });
 
+  it("rejects duplicate batch IDs without replacing an existing cursor or leaving a partial batch", () => {
+    const { repo } = createStore();
+    const input = {
+      sessionId: "session-a",
+      turnId: "turn-a",
+      chunkType: "done",
+      payload: {},
+      createdAt: "2026-03-26T00:00:01.000Z",
+    };
+    const first = repo.appendNext({ ...input, eventId: "event-a" });
+    const next = { ...input, eventId: "event-b" };
+
+    assert.throws(() => repo.appendNextBatch([next, next]), /cannot repeat an event ID/);
+    assert.throws(() => repo.appendNextBatch([next, { ...input, eventId: first.eventId }]), /unique constraint/i);
+    assert.deepEqual(repo.getByEventId(first.eventId), first);
+    assert.equal(repo.getByEventId(next.eventId), undefined);
+    assert.equal(repo.appendNext(next).sequence, 2);
+  });
+
   it("drops malformed rows and coerces malformed payloads to empty records", () => {
     const { db, repo } = createStore();
     repo.append({

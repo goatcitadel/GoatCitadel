@@ -1,4 +1,4 @@
-import type { DatabaseClient } from "./db.js";
+import type { DatabaseClient, DbStatement } from "./db.js";
 import { safeJsonParse } from "./safe-json.js";
 
 export interface ChatStreamEventRecord {
@@ -25,6 +25,7 @@ interface ChatStreamEventRow {
 
 export class ChatStreamEventRepository {
   private readonly insertStmt;
+  private readonly upsertStmt;
   private readonly listByTurnStmt;
   private readonly getStmt;
   private readonly getByEventIdStmt;
@@ -32,12 +33,16 @@ export class ChatStreamEventRepository {
   private readonly purgeBeforeStmt;
 
   public constructor(private readonly db: DatabaseClient) {
-    this.insertStmt = db.prepare(`
+    const insertSql = `
       INSERT INTO chat_stream_events (
         event_id, session_id, turn_id, sequence, run_id, chunk_type, payload_json, created_at
       ) VALUES (
         @eventId, @sessionId, @turnId, @sequence, @runId, @chunkType, @payloadJson, @createdAt
       )
+    `;
+    this.insertStmt = db.prepare(insertSql);
+    this.upsertStmt = db.prepare(`
+      ${insertSql}
       ON CONFLICT(event_id) DO UPDATE SET
         session_id = excluded.session_id,
         turn_id = excluded.turn_id,
@@ -80,7 +85,11 @@ export class ChatStreamEventRepository {
   }
 
   public append(input: ChatStreamEventRecord): ChatStreamEventRecord {
-    this.insertStmt.run({
+    return this.write(this.upsertStmt, input);
+  }
+
+  private write(statement: DbStatement, input: ChatStreamEventRecord): ChatStreamEventRecord {
+    statement.run({
       eventId: input.eventId,
       sessionId: input.sessionId,
       turnId: input.turnId,
@@ -106,6 +115,9 @@ export class ChatStreamEventRepository {
     if (inputs.some((input) => input.turnId !== turnId)) {
       throw new Error("Chat stream event batches must target one turn.");
     }
+    if (new Set(inputs.map((input) => input.eventId)).size !== inputs.length) {
+      throw new Error("Chat stream event batches cannot repeat an event ID.");
+    }
     return this.db.transaction("immediate", () => {
       if (this.db.dialect === "postgres") {
         this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@turnId, 6042))").get({ turnId });
@@ -113,7 +125,8 @@ export class ChatStreamEventRepository {
       const latest = this.getLatestSequence(turnId);
       return inputs.map((input, index) => {
         const sequence = latest + index + 1;
-        return this.append({ ...input, sequence, payload: { ...input.payload, sequence } });
+        // Insertion conflicts roll back the batch and leave retained cursors intact.
+        return this.write(this.insertStmt, { ...input, sequence, payload: { ...input.payload, sequence } });
       });
     });
   }
