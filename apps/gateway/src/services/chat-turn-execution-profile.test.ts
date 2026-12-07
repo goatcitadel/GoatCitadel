@@ -29,6 +29,15 @@ describe("chat turn execution profile", () => {
     }
   });
 
+  it("keeps requests about the operator's own data off the search-only quick_web path", () => {
+    for (const content of ["Summarize today's unread email", "Do I have any meetings today?"]) {
+      expect(resolveChatNormalizationProfile({ request: { content } })).toBe("live");
+    }
+    expect(resolveChatNormalizationProfile({ request: { content: "What's the weather in Denver today?" } })).toBe(
+      "quick_web",
+    );
+  });
+
   it("respects explicit heavier controls", () => {
     expect(shouldUseQuickWebProfile({ request: { content: "look up sushi etiquette", webMode: "deep" } })).toBe(false);
     expect(shouldUseQuickWebProfile({ request: { content: "look up sushi etiquette", mode: "cowork" } })).toBe(false);

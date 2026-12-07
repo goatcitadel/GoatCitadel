@@ -4,6 +4,7 @@ import type {
   ChatTurnExecutionProfile,
 } from "@goatcitadel/contracts";
 import { hasPublicAmazonLookupIntent } from "../orchestration/live-data-detect.js";
+import { hasPrivateDataReference } from "../orchestration/private-data-detect.js";
 
 export interface ResolveChatTurnExecutionProfileInput {
   readonly request: ChatSendMessageRequest;
@@ -93,7 +94,9 @@ export function shouldUseQuickWebProfile(input: ResolveChatTurnExecutionProfileI
     LOCAL_FILE_RE.test(content) ||
     MEMORY_RE.test(content) ||
     MUTATION_OR_APPROVAL_RE.test(content) ||
-    TIME_QUERY_RE.test(content)
+    TIME_QUERY_RE.test(content) ||
+    // Quick web offers only a web search, which cannot read the operator's own data.
+    hasPrivateDataReference(content)
   ) {
     return false;
   }
