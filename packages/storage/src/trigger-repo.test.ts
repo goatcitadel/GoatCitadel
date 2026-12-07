@@ -115,9 +115,11 @@ test("two independent SQLite writers return the same canonical delivery", { time
   const { dbPath, root, open } = storageFixture(t);
   const db = open();
   await db.triggers.create(trigger);
+  const extension = path.extname(fileURLToPath(import.meta.url));
+  const entry = fileURLToPath(new URL("./trigger-sqlite.test-worker" + extension, import.meta.url));
+  const loader = extension === ".ts" ? ["--import", "tsx"] : [];
   for (const id of ["race-a", "race-b"]) {
-    const entry = fileURLToPath(new URL("./trigger-sqlite.test-worker.ts", import.meta.url));
-    const child = spawn(process.execPath, ["--import", "tsx", entry, dbPath, root, id], {
+    const child = spawn(process.execPath, [...loader, entry, dbPath, root, id], {
       stdio: ["ignore", "inherit", "inherit", "ipc"],
       windowsHide: true,
     });
