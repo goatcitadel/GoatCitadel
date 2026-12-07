@@ -17,6 +17,14 @@ const streams = {
   }),
 };
 
+const triggerDispatch = {
+  accept: vi.fn(),
+  enabled: vi.fn(async () => true),
+  start: vi.fn(),
+  close: vi.fn(async () => undefined),
+};
+const gmailTriggers = { start: vi.fn(), close: vi.fn(async () => undefined) };
+
 const voiceGates: Array<() => Promise<boolean>> = [];
 const referenceReaders: Array<(secretRef: string, owner: { connectionId: string }) => string | undefined> = [];
 const resolveConnectionSecret = vi.fn((config: Record<string, unknown>, directKey: string) =>
@@ -56,6 +64,10 @@ class FakeGatewayService {
 }
 
 vi.mock("./gateway-service.js", () => ({ GatewayService: FakeGatewayService }));
+vi.mock("./trigger-dispatch-service.js", () => ({ createTriggerDispatchService: () => triggerDispatch }));
+vi.mock("./gmail-trigger-poller.js", () => ({ createGmailTriggerScheduler: () => gmailTriggers }));
+vi.mock("./trigger-webhook-service.js", () => ({ createTriggerWebhookService: vi.fn() }));
+vi.mock("./trigger-management-service.js", () => ({ createTriggerManagementService: vi.fn() }));
 const getChannelStreamRuntime = vi.fn(() => streams);
 vi.mock("./channel-stream-runtime-registry.js", () => ({ getChannelStreamRuntime }));
 vi.mock("./remote-worker-gateway-handler-composition.js", () => ({
@@ -76,12 +88,18 @@ describe("gateway runtime facade channel-stream lifecycle", () => {
     streams.sync.mockClear();
     streams.close.mockClear();
     getChannelStreamRuntime.mockClear();
+    triggerDispatch.start.mockClear();
+    triggerDispatch.close.mockClear();
+    gmailTriggers.start.mockClear();
+    gmailTriggers.close.mockClear();
   });
 
   it("syncs channel streams after the serving startDeferredInit", async () => {
     const runtime = createGatewayRuntime(config);
     await runtime.startDeferredInit();
     expect(calls).toEqual(["gateway.construct", "gateway.startDeferredInit", "streams.sync"]);
+    expect(triggerDispatch.start).toHaveBeenCalledOnce();
+    expect(gmailTriggers.start).toHaveBeenCalledOnce();
   });
 
   it("does not sync channel streams when the deferred-init signal is already aborted", async () => {
@@ -90,6 +108,8 @@ describe("gateway runtime facade channel-stream lifecycle", () => {
     controller.abort();
     await runtime.startDeferredInit(controller.signal);
     expect(streams.sync).not.toHaveBeenCalled();
+    expect(triggerDispatch.start).not.toHaveBeenCalled();
+    expect(gmailTriggers.start).not.toHaveBeenCalled();
   });
 
   it("closes channel streams before the gateway on close and on stopExternalAdmission", async () => {
@@ -99,6 +119,8 @@ describe("gateway runtime facade channel-stream lifecycle", () => {
     calls.length = 0;
     await runtime.close();
     expect(calls).toEqual(["streams.close", "gateway.close"]);
+    expect(triggerDispatch.close).toHaveBeenCalledTimes(2);
+    expect(gmailTriggers.close).toHaveBeenCalledTimes(2);
   });
 
   it("never constructs or syncs channel streams from admin/cron init", async () => {
@@ -108,6 +130,8 @@ describe("gateway runtime facade channel-stream lifecycle", () => {
     expect(streams.sync).not.toHaveBeenCalled();
     expect(calls).toEqual(["gateway.construct", "gateway.init", "gateway.initCritical"]);
     expect(getChannelStreamRuntime).not.toHaveBeenCalled();
+    expect(triggerDispatch.start).not.toHaveBeenCalled();
+    expect(gmailTriggers.start).not.toHaveBeenCalled();
     await admin.close();
     expect(streams.close).toHaveBeenCalledTimes(1);
   });

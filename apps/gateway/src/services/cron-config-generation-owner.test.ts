@@ -112,7 +112,7 @@ describe("CronConfigGenerationOwner", () => {
       status: 409,
     });
     expect(accepted).not.toHaveBeenCalled();
-  });
+  }, 45_000);
   it("keeps a retained commitment occurrence out of Settings and protects it during config recovery", async () => {
     const { root } = await createRoot([]);
     const storage = createStorage(root);

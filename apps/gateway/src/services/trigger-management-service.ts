@@ -8,6 +8,7 @@ import {
   type TriggerDeliveryRecord,
   type TriggerRecord,
 } from "@goatcitadel/contracts";
+import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { gmailTriggerSettingKey } from "./gmail-trigger-poller.js";
 import type { CronConfigGenerationOwner } from "./cron-config-generation-owner.js";
@@ -15,6 +16,8 @@ import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-servi
 import type { SecretStoreService } from "./secret-store-service.js";
 import type { TriggerDeliveryAcceptor } from "./trigger-dispatch-service.js";
 import { TRIGGER_SECRET_PREFIX, triggerSecretAccount } from "./trigger-webhook-service.js";
+
+const log = logger.child("trigger-management");
 
 type Dependencies = {
   storage: Pick<AsyncStorage, "triggers" | "cronJobs" | "integrationConnections" | "systemSettings">;
@@ -210,7 +213,8 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
     try {
       deps.secretStore.deleteSecret(account);
     } catch {
-      /* The retired key is no longer referenced by the trigger. */
+      // The retired key is no longer referenced by the trigger.
+      log.warn("Could not remove a retired trigger credential from secure storage");
     }
   }
 
