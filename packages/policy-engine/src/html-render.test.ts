@@ -188,6 +188,26 @@ describe("Mission Control CSP split", () => {
     );
   });
 
+  it("gives the desktop host the shell's media policy and blob: images", async () => {
+    const config = JSON.parse(
+      await readFile(
+        new URL("../../../apps/mission-control-desktop/src-tauri/tauri.conf.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { app: { security: { csp: string } } };
+    const sources = (policy: string, directive: string) =>
+      policy
+        .split(";")
+        .map((entry) => entry.trim().split(" "))
+        .find(([name]) => name === directive)
+        ?.slice(1);
+    const desktop = config.app.security.csp;
+
+    expect(sources(desktop, "media-src")).toEqual(["'self'", "blob:"]);
+    expect(sources(desktop, "media-src")).toEqual(sources(MISSION_CONTROL_SHELL_CSP, "media-src"));
+    expect(sources(desktop, "img-src")).toContain("blob:");
+  });
+
   it("keeps the offline artifact policy unchanged, without the shell's media allowance", () => {
     expect(MISSION_CONTROL_ARTIFACT_CSP).toBe(
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
