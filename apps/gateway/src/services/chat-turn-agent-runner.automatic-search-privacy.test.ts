@@ -20,6 +20,7 @@ const PRIVATE_REQUESTS = [
   "Do I have any meetings today?",
   "Show me the latest emails from Dana about the stock price dispute",
   "Check my inbox for price changes, shipping news, and refunds today",
+  "Check my inbox for messages about:\n- the latest news about Project Falcon",
   "What do you remember about my goals for today?",
   "List the latest files in my reports folder",
   "Summarize today's commits in the repo",

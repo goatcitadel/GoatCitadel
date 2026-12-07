@@ -55,8 +55,12 @@ const PUBLIC_SUBJECT_REGEX =
 const EXPLICIT_WEB_SUBJECT_REGEX =
   /\b(?:search|look|browse)\s+(?:online|(?:on\s+)?(?:the\s+)?(?:web|internet))\s+(?:for|about|on)\s+\w{2,}/i;
 
-// Sentence, list and clause boundaries. "Austin, TX" stays whole, and "... to my inbox" splits from what is sent.
-const SENTENCE_BOUNDARY_REGEX = /[\n\r]+|(?<=[.!?])\s+/;
+const SENTENCE_BOUNDARY_REGEX = /(?<=[.!?])\s+/;
+const LIST_MARKER_REGEX = /^(?:[-*+•]|\d{1,3}[.)])\s+/;
+/** A plain line that starts a request of its own, so it ends a private list written above it. */
+const NEW_REQUEST_REGEX =
+  /^(?:also|then|please|get|fetch|find|look|search|browse|check|tell|give|show|add|include|compare|research|summari[sz]e|what|what's|which|who|when|where|how)\b/i;
+// "Austin, TX" stays whole, and "... to my inbox" splits from what is sent.
 const CLAUSE_BOUNDARY_REGEX =
   /;\s*|:\s+|,\s+(?![A-Z]{2}(?:\s*[,.;!?]|\s*$|\s+and\b|\s+\d{5}))(?:(?:and|then)\s+)*|\s+(?:and\s+then|and|then|plus|as\s+well\s+as|along\s+with|but)\s+|\s+(?:to|into|for)\s+(?=(?:my|our)\b)|\s+[-\u2013\u2014]\s+/;
 
@@ -105,17 +109,64 @@ function isPublicClause(clause: string): boolean {
   return !/\b(?:my|our)\b/i.test(clause) && hasPublicSubject(clause);
 }
 
-function splitClauses(content: string): string[][] {
+interface RequestLine {
+  text: string;
+  listItem: boolean;
+  sentences: string[][];
+}
+
+function splitRequest(content: string): RequestLine[] {
   return content
     .replace(/\u2019/g, "'")
     .replace(/[^\S\n\r]+/g, " ")
-    .split(SENTENCE_BOUNDARY_REGEX)
-    .map((sentence) =>
-      sentence
-        .split(CLAUSE_BOUNDARY_REGEX)
-        .map((clause) => clause.trim())
-        .filter(Boolean),
-    );
+    .split(/[\n\r]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const text = line.replace(LIST_MARKER_REGEX, "");
+      const sentences = text.split(SENTENCE_BOUNDARY_REGEX).map((sentence) =>
+        sentence
+          .split(CLAUSE_BOUNDARY_REGEX)
+          .map((clause) => clause.trim())
+          .filter(Boolean),
+      );
+      return { text, listItem: text !== line, sentences };
+    });
+}
+
+/** Whether the line below belongs to this one: "Check my inbox for messages about:" and then a list. */
+function opensPrivateList(line: RequestLine, next: RequestLine | undefined): boolean {
+  const lastClause = line.sentences.at(-1)?.at(-1);
+  if (!next || !lastClause || !isPrivateClause(lastClause)) {
+    return false;
+  }
+  const unfinished = !line.listItem && next.listItem && !/[.!?]$/.test(line.text);
+  return line.text.endsWith(":") || (unfinished && PRIVATE_SOURCE_FILTER_REGEX.test(lastClause));
+}
+
+/** The public clauses of one sentence. "The latest Node.js and Python versions" is public only when read together. */
+function selectPublicClauses(clauses: string[]): string[] {
+  const selected: string[] = [];
+  let insidePrivateList = false;
+  for (let index = 0; index < clauses.length; index += 1) {
+    const clause = clauses[index]!;
+    if (isPrivateClause(clause)) {
+      insidePrivateList = PRIVATE_SOURCE_FILTER_REGEX.test(clause);
+      continue;
+    }
+    insidePrivateList &&= !NEW_ITEM_REGEX.test(clause);
+    if (insidePrivateList) {
+      continue;
+    }
+    const next = clauses[index + 1];
+    if (isPublicClause(clause)) {
+      selected.push(clause);
+    } else if (next && !isPrivateClause(next) && !isPublicClause(next) && isPublicClause(`${clause} and ${next}`)) {
+      selected.push(`${clause} and ${next}`);
+      index += 1;
+    }
+  }
+  return selected.map((clause) => clause.replace(/[.!?]+$/, ""));
 }
 
 /**
@@ -123,7 +174,10 @@ function splitClauses(content: string): string[][] {
  * carries inbound trigger data.
  */
 export function hasPrivateDataReference(content: string): boolean {
-  return TRIGGER_DATA_REGEX.test(content) || splitClauses(content).some((clauses) => clauses.some(isPrivateClause));
+  return (
+    TRIGGER_DATA_REGEX.test(content) ||
+    splitRequest(content).some((line) => line.sentences.flat().some(isPrivateClause))
+  );
 }
 
 /**
@@ -137,21 +191,20 @@ export function resolveAutomaticSearchText(content: string): string | undefined 
     return ownerText.trim() ? ownerText : undefined;
   }
   const publicClauses: string[] = [];
-  for (const clauses of splitClauses(ownerText)) {
-    let insidePrivateList = false;
-    for (const clause of clauses) {
-      if (PASTED_TEXT_REGEX.test(clause)) {
+  const lines = splitRequest(ownerText);
+  let insidePrivateList = false;
+  for (const [index, line] of lines.entries()) {
+    insidePrivateList &&= line.listItem || !NEW_REQUEST_REGEX.test(line.text);
+    for (const clauses of line.sentences) {
+      const pasteIndex = clauses.findIndex((clause) => PASTED_TEXT_REGEX.test(clause));
+      if (!insidePrivateList) {
+        publicClauses.push(...selectPublicClauses(pasteIndex < 0 ? clauses : clauses.slice(0, pasteIndex)));
+      }
+      if (pasteIndex >= 0) {
         return publicClauses.join(" and ") || undefined;
       }
-      if (isPrivateClause(clause)) {
-        insidePrivateList = PRIVATE_SOURCE_FILTER_REGEX.test(clause);
-        continue;
-      }
-      insidePrivateList &&= !NEW_ITEM_REGEX.test(clause);
-      if (!insidePrivateList && isPublicClause(clause)) {
-        publicClauses.push(clause.replace(/[.!?]+$/, ""));
-      }
     }
+    insidePrivateList ||= opensPrivateList(line, lines[index + 1]);
   }
   return publicClauses.join(" and ") || undefined;
 }
