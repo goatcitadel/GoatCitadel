@@ -109,21 +109,6 @@ describe("autonomous restricted profiles via engine.evaluateAccess", () => {
     expect(status.allowed).toBe(true);
   });
 
-  it("lets scheduled turns look up tools without approval unless every call needs one", async () => {
-    // A deferring scheduled turn reaches its other tools through these two; an ask would park an unattended run.
-    for (const [tool, args] of [
-      ["capabilities.search", { query: "calendar" }],
-      ["capabilities.describe", { toolId: "calendar.list" }],
-    ] as const) {
-      expect(await evaluate(tool, SCHEDULED_RESTRICTED_PROFILE, args)).toMatchObject({
-        allowed: true,
-        requiresApproval: false,
-      });
-      const approveAll: PermissionProfileRecord = { ...SCHEDULED_RESTRICTED_PROFILE, approvalMode: "approve_all" };
-      expect(await evaluate(tool, approveAll, args)).toMatchObject({ allowed: true, requiresApproval: true });
-    }
-  });
-
   it("heartbeat-restricted denies everything outside the read-only allowlist", async () => {
     for (const tool of ["shell.exec", "fs.write", "fs.read", "memory.write", "session.status"]) {
       const evaluation = await evaluate(tool, HEARTBEAT_RESTRICTED_PROFILE, { path: "./x" });

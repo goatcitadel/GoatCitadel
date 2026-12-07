@@ -96,7 +96,7 @@ function turnExposableToolNames(
   if (!schema.selectionDiagnostics || input.capabilityProfile) return undefined;
   return new Set(schema.policyDecisions.filter((decision) => decision.allowed).map((decision) => decision.toolName));
 }
-/** Discovery tools a bounded turn always offers (a scheduled turn omits skills.read), and any other turn never does. */
+/** Discovery tools a bounded turn always offers, and a turn without bounded exposure never does. */
 const CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "capabilities.search",
   "capabilities.describe",
@@ -167,7 +167,6 @@ import {
   classifyToolEffectPotential,
   getChatTurnRecoveryAction,
   HEARTBEAT_PERMISSION_PROFILE_ID,
-  SCHEDULED_TURN_PERMISSION_PROFILE_ID,
   NotFoundError,
   isToolEffectPotentialRecord,
   normalizeToolEffectEvidenceRefs,
@@ -7457,21 +7456,16 @@ export class ChatTurnAgentRunner {
     const staticallyEligibleCatalog: ToolCatalogEntry[] = [];
     const filteredCatalog: ToolCatalogEntry[] = [];
     const exactSystemHeartbeat = isExactSystemHeartbeatRunnerPosture(input);
-    const probedDecisions: ResolvedChatTurnToolSchema["policyDecisions"] = [];
+    const policyDecisions: ResolvedChatTurnToolSchema["policyDecisions"] = [];
     const restrictedAutonomousProfile = isRestrictedAutonomousPermissionProfile(input.permissionProfileId);
-    const scheduledProfile = input.permissionProfileId === SCHEDULED_TURN_PERMISSION_PROFILE_ID;
-    const boundedExposureEligible =
+    const boundedExposure =
       input.mode === "chat" &&
       !input.capabilityProfile &&
       !quickWebProfile &&
       !sustainedCoding &&
-      (!restrictedAutonomousProfile || scheduledProfile) &&
+      !restrictedAutonomousProfile &&
       Boolean(this.toolAccessProbe) &&
       (await this.deps.boundedToolExposureV1Enabled?.()) === true;
-    const deferredLoading =
-      boundedExposureEligible && this.deps.deferredToolLoading?.(input.providerId ?? "", input.model) === true;
-    // A scheduled turn narrows its up-front tools only where the rest can be deferred; elsewhere it keeps its full list.
-    const discoveryCandidate = boundedExposureEligible && (!scheduledProfile || deferredLoading);
     const exposureFlag = (flag: ChatToolExposureFlag) => this.readToolExposureFlag(flag);
     const [
       subagentFanoutDisabled,
@@ -7532,11 +7526,7 @@ export class ChatTurnAgentRunner {
       if (tool.toolName === CODE_MODE_REQUEST_TOOL_NAME && !codeModeRequestEligible) continue;
       if (tool.toolName === BROWSER_ERRAND_TOOL_NAME && !browserErrandEligible) continue;
       if (tool.toolName === "chat.reminder.preview" && !reminderPreviewEligible) continue;
-      if (
-        CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES.has(tool.toolName) &&
-        (!discoveryCandidate || (scheduledProfile && !CAPABILITY_DISCOVERY_TOOL_NAMES.has(tool.toolName)))
-      )
-        continue;
+      if (CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES.has(tool.toolName) && !boundedExposure) continue;
       if (tool.toolName === "user_input.request" && !optionalInputToolEligible) continue;
       if (quickWebProfile && !QUICK_WEB_ALLOWED_TOOL_NAMES.has(tool.toolName)) {
         continue;
@@ -7668,7 +7658,7 @@ export class ChatTurnAgentRunner {
       );
       for (const { tool, access } of probes) {
         if (access) {
-          probedDecisions.push({
+          policyDecisions.push({
             toolName: tool.toolName,
             allowed: access.allowed,
             requiresApproval: access.requiresApproval,
@@ -7679,7 +7669,7 @@ export class ChatTurnAgentRunner {
             continue;
           }
         } else {
-          probedDecisions.push({
+          policyDecisions.push({
             toolName: tool.toolName,
             allowed: false,
             requiresApproval: false,
@@ -7690,20 +7680,7 @@ export class ChatTurnAgentRunner {
         filteredCatalog.push(tool);
       }
     }
-    // Nobody is there to approve a lookup in a scheduled turn. Unless policy lets both discovery tools run freely, a
-    // deferred tool might never load, so the turn keeps its full list and is offered neither.
-    const discoveryUsable =
-      !scheduledProfile ||
-      [...CAPABILITY_DISCOVERY_TOOL_NAMES].every((name) =>
-        probedDecisions.some(
-          (decision) => decision.toolName === name && decision.allowed && !decision.requiresApproval,
-        ),
-      );
-    const boundedExposure = discoveryCandidate && discoveryUsable;
-    const keepsTool = (toolName: string) => discoveryUsable || !CAPABILITY_DISCOVERY_TOOL_NAMES.has(toolName);
-    const policyDecisions = probedDecisions.filter((decision) => keepsTool(decision.toolName));
     const scoredCatalog = filteredCatalog
-      .filter((tool) => keepsTool(tool.toolName))
       .map((tool) => ({
         tool,
         score: scoreToolForTurn({
@@ -7753,8 +7730,6 @@ export class ChatTurnAgentRunner {
     if (!quickWebProfile && hasEmailDraftIntent(input.content)) essentialToolNames.push("gmail.save_draft");
     if (boundedExposure) {
       essentialToolNames.push(...CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES);
-      // Discovery does not cover connector and mesh tools, so deferring one would take it away from a scheduled turn.
-      if (scheduledProfile) essentialToolNames.push(...nativeByName.keys(), ...meshByName.keys());
       const essentials = new Set(essentialToolNames);
       const discovered = new Set(discoveredToolNames.slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn));
       const aliases = new Map<string, string>();
@@ -7805,7 +7780,7 @@ export class ChatTurnAgentRunner {
         policyDecisions,
         selectionDiagnostics: diagnostics,
       };
-      if (deferredLoading) {
+      if (this.deps.deferredToolLoading?.(input.providerId ?? "", input.model) === true) {
         return { ...allowMaps, ...buildDeferredToolList(selected, definitions) };
       }
       return { tools: selected.map((entry) => entry.definition), ...allowMaps };
