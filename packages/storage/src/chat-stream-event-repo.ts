@@ -94,12 +94,27 @@ export class ChatStreamEventRepository {
   }
 
   public appendNext(input: Omit<ChatStreamEventRecord, "sequence">): ChatStreamEventRecord {
+    return this.appendNextBatch([input])[0]!;
+  }
+
+  public appendNextBatch(inputs: readonly Omit<ChatStreamEventRecord, "sequence">[]): ChatStreamEventRecord[] {
+    const first = inputs[0];
+    if (!first) {
+      return [];
+    }
+    const { turnId } = first;
+    if (inputs.some((input) => input.turnId !== turnId)) {
+      throw new Error("Chat stream event batches must target one turn.");
+    }
     return this.db.transaction("immediate", () => {
       if (this.db.dialect === "postgres") {
-        this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@turnId, 6042))").get({ turnId: input.turnId });
+        this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@turnId, 6042))").get({ turnId });
       }
-      const sequence = this.getLatestSequence(input.turnId) + 1;
-      return this.append({ ...input, sequence, payload: { ...input.payload, sequence } });
+      const latest = this.getLatestSequence(turnId);
+      return inputs.map((input, index) => {
+        const sequence = latest + index + 1;
+        return this.append({ ...input, sequence, payload: { ...input.payload, sequence } });
+      });
     });
   }
 

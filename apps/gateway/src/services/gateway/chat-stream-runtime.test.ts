@@ -15,6 +15,16 @@ function mockAppendNext(initialSequence = 0, appended?: Array<{ payload: Record<
   });
 }
 
+function mockStreamWrites(initialSequence = 0, appended?: Array<{ payload: Record<string, unknown> }>) {
+  const appendNext = mockAppendNext(initialSequence, appended);
+  return {
+    appendNext,
+    appendNextBatch: vi.fn((events: Array<{ payload: Record<string, unknown> }>) =>
+      Promise.all(events.map(appendNext)),
+    ),
+  };
+}
+
 describe("GatewayChatStreamRuntime retention", () => {
   it("returns a persisted chunk when cleanup fails and throttles further cleanup attempts", async () => {
     const appendNext = mockAppendNext();
@@ -62,7 +72,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const registry = new ChatTurnExecutionRegistry();
     const storage = {
       chatStreamEvents: {
-        appendNext: mockAppendNext(0, appended),
+        ...mockStreamWrites(0, appended),
         getLatestSequence: vi.fn(() => 0),
         purgeBefore: vi.fn(),
       },
@@ -127,33 +137,48 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     expect(appended.at(-1)?.payload).toMatchObject({ type: "delta" });
   });
 
-  it("rejects a projected terminal write if its producer is replaced during the preceding append", async () => {
-    const registry = new ChatTurnExecutionRegistry();
-    const appendNext = mockAppendNext();
-    const runtime = new GatewayChatStreamRuntime({
-      storage: { chatStreamEvents: { appendNext, getLatestSequence: () => 0 } } as unknown as Storage,
-      chatTurnExecutionRegistry: registry,
-      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
-      initialLastChatStreamPurgeAt: Date.now(),
-    });
-    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
-    const turn = { sessionId: "session-1", turnId: "turn-1", messageId: "message-1" };
-    await runtime.persistChatStreamChunk(
-      { ...turn, type: "thinking_delta", delta: "buffered tail" },
-      "run-1",
-      producer,
-    );
-    appendNext.mockClear();
-    appendNext.mockImplementationOnce(async () => {
-      await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1", { continuation: true });
-      return { sequence: 2, payload: {} };
-    });
+  it.each([true, false])(
+    "submits an entire terminal projection across a producer replacement (explicit=%s)",
+    async (explicit) => {
+      const registry = new ChatTurnExecutionRegistry();
+      const writes = mockStreamWrites();
+      const runtime = new GatewayChatStreamRuntime({
+        storage: { chatStreamEvents: { ...writes, getLatestSequence: () => 0 } } as unknown as Storage,
+        chatTurnExecutionRegistry: registry,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+        initialLastChatStreamPurgeAt: Date.now(),
+      });
+      const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
+      const turn = { sessionId: "session-1", turnId: "turn-1", messageId: "message-1" };
+      const registration = explicit ? producer : undefined;
+      await runtime.persistChatStreamChunk(
+        { ...turn, type: "thinking_delta", delta: "buffered tail" },
+        "run-1",
+        registration,
+      );
+      const appendBatch = writes.appendNextBatch.getMockImplementation()!;
+      writes.appendNextBatch.mockImplementationOnce(async (events) => {
+        const replacement = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1", {
+          continuation: true,
+        });
+        expect(replacement.nextSequence).toBe(1);
+        return appendBatch(events);
+      });
 
-    await expect(runtime.persistChatStreamChunk({ ...turn, type: "done" }, "run-1", producer)).rejects.toThrow(
-      ChatTurnStreamRegistrationMismatchError,
-    );
-    expect(appendNext).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chunkType: "thinking_delta" }));
-  });
+      await expect(
+        runtime.persistChatStreamChunk({ ...turn, type: "done" }, "run-1", registration),
+      ).resolves.toMatchObject({
+        type: "done",
+        sequence: 3,
+      });
+      expect(writes.appendNextBatch).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ chunkType: "thinking_delta" }),
+        expect.objectContaining({ chunkType: "done" }),
+      ]);
+      expect(producer.isActive()).toBe(false);
+      expect(runtime.getActiveChatTurnStream("turn-1")?.nextSequence).toBe(1);
+    },
+  );
 
   it("rejects stale producer terminal chunks without resetting the resumed stream projector", async () => {
     const appended: Array<{ payload: Record<string, unknown> }> = [];
@@ -161,7 +186,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          appendNext: mockAppendNext(0, appended),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 0),
           purgeBefore: vi.fn(),
         },
@@ -223,7 +248,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          appendNext: mockAppendNext(0, appended),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 0),
           purgeBefore: vi.fn(),
         },
@@ -260,7 +285,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          appendNext: mockAppendNext(0, appended),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 1),
           purgeBefore: vi.fn(),
         },
@@ -291,7 +316,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          appendNext: mockAppendNext(0, appended),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 2),
           purgeBefore: vi.fn(),
         },
@@ -374,6 +399,26 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
       const retained = db.chatStreamEvents.listByTurn("turn-1");
       expect(retained.map((event) => event.sequence)).toEqual([1, 2, 3]);
       expect(retained.map((event) => event.payload.sequence)).toEqual([1, 2, 3]);
+
+      const turn = { ...chunk, messageId: "assistant-1" };
+      await runtimes[0]!.persistChatStreamChunk(
+        { ...turn, type: "thinking_delta", delta: "buffered" },
+        undefined,
+        producer,
+      );
+      await Promise.all([
+        runtimes[0]!.persistChatStreamChunk(
+          { ...turn, type: "message_done", content: "Final reply", repaired: false },
+          undefined,
+          producer,
+        ),
+        runtimes[0]!.persistChatStreamChunk({ ...turn, type: "done" }, undefined, producer),
+      ]);
+      expect(db.chatStreamEvents.listByTurn("turn-1", 4).map((event) => event.chunkType)).toEqual([
+        "thinking_delta",
+        "message_done",
+        "done",
+      ]);
     } finally {
       db.close();
     }

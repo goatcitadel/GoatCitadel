@@ -19,6 +19,7 @@ function mockAppendNext(initialSequence = 0) {
 
 function createGatewayHarness(overrides: Record<string, unknown> = {}) {
   const gateway = Object.create(GatewayService.prototype) as GatewayService & Record<string, any>;
+  const appendNext = mockAppendNext();
   const storage = {
     chatMessages: { get: vi.fn() },
     chatSessionMeta: { get: vi.fn(() => undefined) },
@@ -29,7 +30,8 @@ function createGatewayHarness(overrides: Record<string, unknown> = {}) {
       get: vi.fn(() => undefined),
     },
     chatStreamEvents: {
-      appendNext: mockAppendNext(),
+      appendNext,
+      appendNextBatch: vi.fn((events: Array<{ payload: Record<string, unknown> }>) => events.map(appendNext)),
       getByEventId: vi.fn(),
       getLatestSequence: vi.fn(() => 0),
       listByTurn: vi.fn(() => []),

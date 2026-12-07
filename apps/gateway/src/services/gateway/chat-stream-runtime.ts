@@ -116,50 +116,38 @@ export class GatewayChatStreamRuntime {
     runId?: string,
     streamRegistration?: ActiveChatTurnStreamExecution,
   ): Promise<ChatStreamChunk> {
-    if (streamRegistration) {
-      streamRegistration.requireActive(chunk.turnId);
-    }
-    const activeStream = streamRegistration ?? this.host.chatTurnExecutionRegistry.getActiveStream(chunk.turnId);
-    let persisted: ChatStreamChunk | undefined;
-    for (const projectedChunk of this.secretProjector.projectAll(chunk) as PersistableChatStreamChunk[]) {
-      persisted = await this.persistProjectedChatStreamChunk(
-        projectedChunk,
-        runId,
-        streamRegistration ?? (activeStream?.isActive() ? activeStream : undefined),
-      );
-    }
-    if (!persisted) {
-      throw new Error(`Secret projection produced no persisted chunk for chat turn ${chunk.turnId}.`);
-    }
-    return persisted;
-  }
-
-  private async persistProjectedChatStreamChunk(
-    projectedChunk: PersistableChatStreamChunk,
-    runId?: string,
-    activeStream?: ActiveChatTurnStreamExecution,
-  ): Promise<ChatStreamChunk> {
     const { chatStreamEvents } = this.host.storage;
-    const eventId = randomUUID();
-    const payload = { ...projectedChunk, eventId, ...(runId ? { runId } : {}) };
-    const event = {
-      eventId,
-      sessionId: projectedChunk.sessionId,
-      turnId: projectedChunk.turnId,
+    const current = this.host.chatTurnExecutionRegistry.getActiveStream(chunk.turnId);
+    const registration = streamRegistration ?? (current?.isActive() ? current : undefined);
+    registration?.requireActive(chunk.turnId);
+    const projected = this.secretProjector.projectAll(chunk) as PersistableChatStreamChunk[];
+    const payloads = projected.map((part) => ({ ...part, eventId: randomUUID(), ...(runId ? { runId } : {}) }));
+    const events = payloads.map((payload) => ({
+      eventId: payload.eventId,
+      sessionId: payload.sessionId,
+      turnId: payload.turnId,
       runId,
-      chunkType: projectedChunk.type,
+      chunkType: payload.type,
       payload: {
         ...payload,
         [CHAT_STREAM_SECRET_PROJECTION_VERSION_FIELD]: CHAT_STREAM_SECRET_PROJECTION_VERSION,
       },
       createdAt: new Date().toISOString(),
-    };
-    activeStream?.requireActive(projectedChunk.turnId);
-    const { sequence } = await chatStreamEvents.appendNext(event);
-    activeStream?.observePersistedSequence(sequence);
+    }));
+    const lastPayload = payloads.at(-1);
+    if (!lastPayload) {
+      throw new Error(`Secret projection produced no persisted chunk for chat turn ${chunk.turnId}.`);
+    }
+    // A flushed tail and its terminal event must become visible together.
+    const stored =
+      events.length === 1
+        ? await chatStreamEvents.appendNext(events[0]!)
+        : (await chatStreamEvents.appendNextBatch(events)).at(-1)!;
+    const { sequence } = stored;
+    registration?.observePersistedSequence(sequence);
     // Wake any live-tail reader immediately so it doesn't wait out the poll
     // interval before forwarding this chunk to the client (P0-#1).
-    this.signalChatStreamEvent(projectedChunk.turnId);
+    this.signalChatStreamEvent(chunk.turnId);
     try {
       await this.purgeExpiredChatStreamEventsIfNeeded();
     } catch {
@@ -169,7 +157,7 @@ export class GatewayChatStreamRuntime {
         // Diagnostics must not change the result of an already-persisted write.
       }
     }
-    return { ...payload, sequence } as ChatStreamChunk;
+    return { ...lastPayload, sequence } as ChatStreamChunk;
   }
 
   public async purgeExpiredChatStreamEventsIfNeeded(): Promise<void> {
