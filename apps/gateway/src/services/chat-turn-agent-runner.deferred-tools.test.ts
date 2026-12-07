@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ChatCompletionMessage,
-  ChatCompletionRequest,
-  ChatCompletionResponse,
-  ChatToolRunRecord,
-  ToolCatalogEntry,
-  ToolInvokeResult,
+import {
+  HEARTBEAT_PERMISSION_PROFILE_ID,
+  SCHEDULED_TURN_PERMISSION_PROFILE_ID,
+  type ChatCompletionMessage,
+  type ChatCompletionRequest,
+  type ChatCompletionResponse,
+  type ChatToolRunRecord,
+  type ToolCatalogEntry,
+  type ToolInvokeResult,
 } from "@goatcitadel/contracts";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, namedToolCallCompletion } from "./chat-turn-agent-runner-test-fixtures.js";
@@ -64,6 +66,8 @@ function harness(options: {
   steps: ChatCompletionResponse[];
   nominated?: string[];
   denied?: string[];
+  needsApproval?: string[];
+  extraTools?: string[];
   deferred?: boolean;
   storage?: ReturnType<typeof createMockStorage>;
   deniedWhen?: (toolName: string) => boolean;
@@ -87,11 +91,11 @@ function harness(options: {
   );
   const runner = new ChatTurnAgentRunner({
     storage: (options.storage ?? createMockStorage()) as never,
-    listToolCatalog: () => [...CORE, ...FIXTURES].map(tool),
+    listToolCatalog: () => [...CORE, ...FIXTURES, ...(options.extraTools ?? [])].map(tool),
     boundedToolExposureV1Enabled: async () => true,
     inspectToolAccess: async ({ toolName }: { toolName: string }) => ({
       allowed: !isDenied(toolName),
-      requiresApproval: false,
+      requiresApproval: options.needsApproval?.includes(toolName) ?? false,
       reasonCodes: isDenied(toolName) ? ["explicit_deny"] : [],
     }),
     deferredToolLoading: () => options.deferred ?? true,
@@ -262,6 +266,108 @@ describe("deferred tool loading on native Anthropic", () => {
     const schema = await plain.resolveCapabilityToolSchema(turnInput("Help me choose a suitable capability"));
     expect(deferred.requests[0]!.tools).toEqual(schema.tools);
     expect(JSON.stringify(deferred.requests[0]!.tools)).not.toContain("defer_loading");
+  });
+});
+
+describe("deferred tool loading on scheduled turns", () => {
+  const scheduled = (overrides: Partial<ChatTurnAgentRunnerInput> = {}) =>
+    turnInput("Prepare the weekly summary", {
+      permissionProfileId: SCHEDULED_TURN_PERMISSION_PROFILE_ID,
+      ...overrides,
+    });
+  const deferredNames = (tools: ReadonlyArray<Record<string, unknown>>) =>
+    tools.filter((definition) => definition.defer_loading === true).map(toolName);
+  const FULL_LIST = FIXTURES.map((name) => name.replace(".", "_"));
+
+  it("defers outside the bounded selection, loads a found tool by reference and keeps the list fixed", async () => {
+    const { runner, requests, invokeTool } = harness({
+      nominated: ["fixture.tool_15"],
+      steps: [
+        namedToolCallCompletion("capabilities.search", { query: "fixture fifteen" }),
+        namedToolCallCompletion("fixture.tool_15", {}),
+        finalAnswer,
+      ],
+    });
+    await runner.run(scheduled());
+
+    const withTools = requests.filter((request) => (request.tools?.length ?? 0) > 0);
+    expect(withTools.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(withTools.map((request) => JSON.stringify(request.tools))).size).toBe(1);
+    const tools = withTools[0]!.tools!;
+    // Every tool the turn had before, plus search and describe; skills.read is not added to scheduled turns.
+    expect(tools.map(toolName)).toEqual(["capabilities_describe", "capabilities_search", ...FULL_LIST]);
+    expect(deferredNames(tools)).toContain("fixture_tool_15");
+    expect(deferredNames(tools)).not.toContain("capabilities_search");
+    expect(references(toolMessage(requests[1]!, "call-capabilities-search-1"))).toEqual(["fixture_tool_15"]);
+    expect(invokeTool).toHaveBeenCalledWith(expect.objectContaining({ toolName: "fixture.tool_15" }));
+  });
+
+  it.each(["schedule.manage", "agent.fanout", "fixture.tool_13"])(
+    "never offers, references or runs %s",
+    async (blocked) => {
+      const { runner, requests, invokeTool } = harness({
+        extraTools: ["schedule.manage", "agent.fanout"],
+        nominated: [blocked],
+        denied: ["fixture.tool_13"],
+        steps: [
+          namedToolCallCompletion("capabilities.search", { query: "anything" }),
+          namedToolCallCompletion(blocked, {}),
+          finalAnswer,
+        ],
+      });
+      await runner.run(scheduled({ subagentPolicy: "auto_when_useful" }));
+
+      expect(requests[0]!.tools!.map(toolName)).toContain("capabilities_search");
+      expect(requests[0]!.tools!.map(toolName)).not.toContain(blocked.replace(".", "_"));
+      expect(references(toolMessage(requests[1]!, "call-capabilities-search-1"))).toEqual([]);
+      expect(invokeTool).not.toHaveBeenCalledWith(expect.objectContaining({ toolName: blocked }));
+    },
+  );
+
+  it.each([
+    ["search needs approval", { needsApproval: ["capabilities.search"] }],
+    ["describe needs approval", { needsApproval: ["capabilities.describe"] }],
+    ["search is denied", { denied: ["capabilities.search"] }],
+    ["describe is denied", { denied: ["capabilities.describe"] }],
+    ["the provider does not take deferred tools", { deferred: false }],
+  ])("keeps the full list and offers no discovery when %s", async (_label, options) => {
+    const { runner } = harness({ steps: [], ...options });
+    const schema = await runner.resolveCapabilityToolSchema(scheduled());
+    expect(schema.tools.map(toolName).sort()).toEqual(FULL_LIST);
+    expect(deferredNames(schema.tools)).toEqual([]);
+    expect(schema.deferredLoading).toBeUndefined();
+    expect(schema.selectionDiagnostics).toBeUndefined();
+    expect(schema.policyDecisions.map((decision) => decision.toolName).sort()).toEqual(FIXTURES);
+  });
+
+  it("still runs a found tool, on the same list, when policy stops allowing describe mid-turn", async () => {
+    let flipped = false;
+    const { runner, requests, invokeTool } = harness({
+      nominated: ["fixture.tool_15"],
+      deniedWhen: (name) => flipped && name === "capabilities.describe",
+      onFirstCompletion: () => {
+        flipped = true;
+      },
+      steps: [
+        namedToolCallCompletion("capabilities.search", { query: "fixture fifteen" }),
+        namedToolCallCompletion("fixture.tool_15", {}),
+        finalAnswer,
+      ],
+    });
+    await runner.run(scheduled());
+
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(references(toolMessage(requests[1]!, "call-capabilities-search-1"))).toEqual(["fixture_tool_15"]);
+    expect(invokeTool).toHaveBeenCalledWith(expect.objectContaining({ toolName: "fixture.tool_15" }));
+  });
+
+  it("leaves heartbeat turns as they are", async () => {
+    const { runner } = harness({ steps: [] });
+    const schema = await runner.resolveCapabilityToolSchema(
+      scheduled({ permissionProfileId: HEARTBEAT_PERMISSION_PROFILE_ID }),
+    );
+    expect(schema.tools.map(toolName).sort()).toEqual(FULL_LIST);
+    expect(schema.deferredLoading).toBeUndefined();
   });
 });
 
