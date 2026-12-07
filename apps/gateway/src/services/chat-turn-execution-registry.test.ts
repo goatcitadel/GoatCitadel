@@ -66,8 +66,9 @@ describe("ChatTurnExecutionRegistry", () => {
     expect(lease.nextSequence).toBe(8);
     expect(registry.getActiveStream("turn-1")?.completed).toBe(false);
 
-    expect(lease.claimNextSequence()).toBe(8);
-    expect(registry.getActiveStream("turn-1")?.nextSequence).toBe(9);
+    lease.observePersistedSequence(10);
+    lease.observePersistedSequence(8);
+    expect(registry.getActiveStream("turn-1")?.nextSequence).toBe(11);
 
     expect(lease.complete()).toBe(true);
     expect(registry.getActiveStream("turn-1")?.completed).toBe(true);
@@ -81,7 +82,6 @@ describe("ChatTurnExecutionRegistry", () => {
     const lease = registry.registerActiveStream("session-1", "turn-1", 0, "run-1");
 
     expect(() => lease.requireActive("turn-2")).toThrow(ChatTurnStreamRegistrationMismatchError);
-    expect(() => lease.claimNextSequence("turn-2")).toThrow(ChatTurnStreamRegistrationMismatchError);
     expect(lease.nextSequence).toBe(1);
     expect(lease.isActive()).toBe(true);
   });

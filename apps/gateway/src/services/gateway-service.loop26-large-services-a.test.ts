@@ -9,9 +9,16 @@ vi.mock("node:sqlite", () => ({
 import { GatewayService } from "./gateway-service.js";
 import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 
+function mockAppendNext(initialSequence = 0) {
+  let sequence = initialSequence;
+  return vi.fn((event: { payload: Record<string, unknown> }) => {
+    sequence += 1;
+    return { ...event, sequence, payload: { ...event.payload, sequence } };
+  });
+}
+
 function createGatewayHarness(overrides: Record<string, unknown> = {}) {
   const gateway = Object.create(GatewayService.prototype) as GatewayService & Record<string, any>;
-  let streamSequence = 0;
   const storage = {
     chatMessages: { get: vi.fn() },
     chatSessionMeta: { get: vi.fn(() => undefined) },
@@ -22,8 +29,7 @@ function createGatewayHarness(overrides: Record<string, unknown> = {}) {
       get: vi.fn(() => undefined),
     },
     chatStreamEvents: {
-      append: vi.fn(),
-      appendNext: vi.fn((event: Record<string, unknown>) => ({ ...event, sequence: ++streamSequence })),
+      appendNext: mockAppendNext(),
       getByEventId: vi.fn(),
       getLatestSequence: vi.fn(() => 0),
       listByTurn: vi.fn(() => []),
@@ -80,10 +86,9 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
     const active = {
       nextSequence: 7,
       isActive: () => true,
-      claimNextSequence: () => {
-        const sequence = active.nextSequence;
-        active.nextSequence += 1;
-        return sequence;
+      requireActive: vi.fn(),
+      observePersistedSequence: (sequence: number) => {
+        active.nextSequence = sequence + 1;
       },
     };
     const gateway = createGatewayHarness({
@@ -94,8 +99,8 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       storage: {
         runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatStreamEvents: {
-          append: vi.fn(),
-          getLatestSequence: vi.fn(() => 3),
+          appendNext: mockAppendNext(6),
+          getLatestSequence: vi.fn(() => 6),
           purgeBefore: vi.fn(),
         },
       },
@@ -124,12 +129,11 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
     });
     expect(chunk.eventId).toEqual(expect.any(String));
     expect(active.nextSequence).toBe(8);
-    expect(gateway.storage.chatStreamEvents.append).toHaveBeenCalledWith(
+    expect(gateway.storage.chatStreamEvents.appendNext).toHaveBeenCalledWith(
       expect.objectContaining({
         eventId: chunk.eventId,
         sessionId: "session-1",
         turnId: "turn-1",
-        sequence: 7,
         runId: "run-1",
         chunkType: "delta",
         payload: expect.objectContaining({
@@ -143,12 +147,12 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
   });
 
   it("streams a fresh durable turn after its initial message-start event", async () => {
-    const append = vi.fn();
+    const appendNext = mockAppendNext(1);
     const gateway = createGatewayHarness({
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
       storage: {
         chatStreamEvents: {
-          append,
+          appendNext,
           get: vi.fn(() => ({
             chunkType: "message_start",
             payload: { type: "message_start", sessionId: "session-1", turnId: "turn-1" },
@@ -179,9 +183,8 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
     );
 
     expect(delta).toMatchObject({ type: "delta", delta: "hello ", sequence: 2 });
-    expect(append).toHaveBeenCalledWith(
+    expect(appendNext).toHaveBeenCalledWith(
       expect.objectContaining({
-        sequence: 2,
         payload: expect.objectContaining({ type: "delta", delta: "hello " }),
       }),
     );
@@ -221,8 +224,8 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       producer,
     );
 
-    const payloads = gateway.storage.chatStreamEvents.append.mock.calls.map(
-      ([event]: [{ payload: Record<string, unknown> }]) => event.payload,
+    const payloads = gateway.storage.chatStreamEvents.appendNext.mock.results.map(
+      ({ value }: { value: { payload: Record<string, unknown> } }) => value.payload,
     );
     expect(payloads).toEqual([
       expect.objectContaining({ type: "thinking_delta", delta: "Considering ", sequence: 1 }),
@@ -607,7 +610,6 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       citations: [],
       routing: {},
     };
-    let nextSequence = 5;
     const gateway = createGatewayHarness({
       createHydratedChatTurnTrace: vi.fn((_turnId: string, input: unknown) => input),
       durableRunService: { awaitTerminalChatAdmissionRelease },
@@ -622,7 +624,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
           })),
         },
         chatStreamEvents: {
-          appendNext: vi.fn((event: Record<string, unknown>) => ({ ...event, sequence: nextSequence++ })),
+          appendNext: mockAppendNext(4),
           getByEventId: vi.fn(() => ({ turnId: "other-turn", sequence: 4 })),
           getLatestSequence: vi.fn(() => 4),
           listByTurn: vi.fn(() => []),

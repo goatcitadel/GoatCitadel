@@ -49,7 +49,7 @@ describe("chat turn dispatch durable ownership", () => {
         { onChildDurableRunLaunched: onLaunched },
       ),
     ).resolves.toBe(run.runId);
-    expect(producer?.claimNextSequence()).toBe(2);
+    expect(producer?.nextSequence).toBe(2);
     expect(registry.getActiveStream("turn-1")).toBe(producer);
     expect(onLaunched).toHaveBeenCalledWith(run.runId);
   });

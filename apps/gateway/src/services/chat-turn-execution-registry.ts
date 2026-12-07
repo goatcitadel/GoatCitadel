@@ -56,7 +56,7 @@ export interface ActiveChatTurnStreamExecution {
   readonly completed: boolean;
   isActive(): boolean;
   requireActive(targetTurnId?: string): void;
-  claimNextSequence(targetTurnId?: string): number;
+  observePersistedSequence(sequence: number): void;
   complete(): boolean;
   close(): boolean;
 }
@@ -196,11 +196,8 @@ export class ChatTurnExecutionRegistry {
       requireActive: (targetTurnId?: string): void => {
         requireActive(targetTurnId);
       },
-      claimNextSequence: (targetTurnId?: string): number => {
-        const active = requireActive(targetTurnId);
-        const sequence = active.nextSequence;
-        active.nextSequence += 1;
-        return sequence;
+      observePersistedSequence: (sequence: number): void => {
+        state.nextSequence = Math.max(state.nextSequence, sequence + 1);
       },
       complete: (): boolean => this.completeActiveStream(turnId, state.registrationId),
       close: (): boolean => {

@@ -661,7 +661,7 @@ describe("GatewayService active-turn cancellation facade behavior", () => {
 
 describe("GatewayService retained stream facade behavior", () => {
   it("registers active streams, persists ordered chunks, and purges stale stream events", async () => {
-    const append = vi.fn();
+    const appendNext = vi.fn().mockReturnValueOnce({ sequence: 8 }).mockReturnValueOnce({ sequence: 1 });
     const purgeBefore = vi.fn();
     const gateway = createGatewayHarness({
       lastChatStreamPurgeAt: Date.now(),
@@ -670,8 +670,7 @@ describe("GatewayService retained stream facade behavior", () => {
         runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatStreamEvents: {
           getLatestSequence: vi.fn(() => 7),
-          append,
-          appendNext: vi.fn(() => ({ sequence: 1 })),
+          appendNext,
           purgeBefore,
         },
       },
@@ -714,14 +713,13 @@ describe("GatewayService retained stream facade behavior", () => {
       runId: "run-1",
     });
     expect(active.nextSequence).toBe(9);
-    expect(append).toHaveBeenCalledWith(
+    expect(appendNext).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: "session-1",
         turnId: "turn-1",
-        sequence: 8,
         runId: "run-1",
         chunkType: "delta",
-        payload: expect.objectContaining({ delta: "", sequence: 8 }),
+        payload: expect.objectContaining({ delta: "" }),
       }),
     );
     expect(purgeBefore).not.toHaveBeenCalled();
@@ -744,7 +742,7 @@ describe("GatewayService retained stream facade behavior", () => {
         active,
       ),
     ).rejects.toBeInstanceOf(ChatTurnStreamRegistrationMismatchError);
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(appendNext).toHaveBeenCalledTimes(1);
 
     GatewayService.prototype.completeActiveChatTurnStream.call(gateway, "turn-1", active.registrationId);
     expect(active.completed).toBe(false);

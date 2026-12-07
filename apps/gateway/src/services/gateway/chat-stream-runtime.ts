@@ -154,13 +154,9 @@ export class GatewayChatStreamRuntime {
       },
       createdAt: new Date().toISOString(),
     };
-    let sequence: number;
-    if (activeStream) {
-      sequence = activeStream.claimNextSequence(projectedChunk.turnId);
-      await chatStreamEvents.append({ ...event, sequence, payload: { ...event.payload, sequence } });
-    } else {
-      sequence = (await chatStreamEvents.appendNext(event)).sequence;
-    }
+    activeStream?.requireActive(projectedChunk.turnId);
+    const { sequence } = await chatStreamEvents.appendNext(event);
+    activeStream?.observePersistedSequence(sequence);
     // Wake any live-tail reader immediately so it doesn't wait out the poll
     // interval before forwarding this chunk to the client (P0-#1).
     this.signalChatStreamEvent(projectedChunk.turnId);
@@ -211,7 +207,7 @@ export class GatewayChatStreamRuntime {
         afterSequence = priorPayload?.type === "done" ? Math.max(0, priorEvent.sequence - 1) : priorEvent.sequence;
       } else {
         const terminalFallback = yield* this.streamTurnStateFallback(sessionId, turnId, options.sinceEventId);
-        if (terminalFallback || !options?.liveTail) {
+        if (terminalFallback) {
           return;
         }
       }
