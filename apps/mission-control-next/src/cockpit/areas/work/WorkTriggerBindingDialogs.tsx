@@ -86,7 +86,15 @@ export function CreateTriggerForm({
           </select>
         )}
       </Field>
-      <Field label="Reviewed job" help="This switches the selected job from its timer to event delivery." required>
+      <Field
+        label="Reviewed job"
+        help={
+          jobChoice && !job
+            ? "The selected job changed. Choose a reviewed job again."
+            : "This switches the selected job from its timer to event delivery."
+        }
+        required
+      >
         {(props) => (
           <select
             {...props}
@@ -108,11 +116,6 @@ export function CreateTriggerForm({
           </select>
         )}
       </Field>
-      {jobChoice && !job ? (
-        <p role="status" className="text-sm text-status-waiting">
-          The selected job changed. Choose a reviewed job again.
-        </p>
-      ) : null}
       {jobs.length === 0 ? (
         <p className="text-sm text-fg-secondary">
           {hasMoreJobs
@@ -220,7 +223,11 @@ function GmailConnectionField({
 }) {
   return (
     <>
-      <Field label="Gmail connection" required>
+      <Field
+        label="Gmail connection"
+        help={changed ? "The selected connection changed. Choose it again." : undefined}
+        required
+      >
         {(props) => (
           <select
             {...props}
@@ -241,11 +248,6 @@ function GmailConnectionField({
           </select>
         )}
       </Field>
-      {changed ? (
-        <p role="status" className="text-sm text-status-waiting">
-          The selected connection changed. Choose it again.
-        </p>
-      ) : null}
       {connections.length === 0 ? (
         <p className="text-sm text-fg-secondary">
           No Gmail connections are available.{" "}
