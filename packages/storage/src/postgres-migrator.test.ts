@@ -1421,12 +1421,20 @@ describe("Postgres migration ledger compatibility", () => {
     assert.match(POSTGRES_LEGACY_COMPOUND_V124_CATALOG_SQL, /idx_personal_ops_notes_workspace_updated/);
     assert.doesNotThrow(() => assertLegacyCompoundV124Catalog({ matches_expected: true }));
     assert.throws(() => assertLegacyCompoundV124Catalog({ matches_expected: false }), /catalog does not match/);
-    assert.doesNotThrow(() =>
-      assertLegacyCompoundV124LedgerRepairResult([
-        { version: 129, name: "compound_engineering_foundation", applied_at: "2026-07-28T00:00:00Z" },
-      ]),
-    );
-    assert.throws(() => assertLegacyCompoundV124LedgerRepairResult([]), /did not update exactly one canonical row/);
+    const canonical = {
+      version: 129,
+      name: "compound_engineering_foundation",
+      applied_at: "2026-07-28T00:00:00Z",
+    };
+    assert.doesNotThrow(() => assertLegacyCompoundV124LedgerRepairResult([canonical]));
+    for (const rows of [
+      [],
+      [canonical, canonical],
+      [{ ...canonical, version: 124 }],
+      [{ ...canonical, name: "other" }],
+    ]) {
+      assert.throws(() => assertLegacyCompoundV124LedgerRepairResult(rows), /did not update exactly one canonical row/);
+    }
   });
 });
 
