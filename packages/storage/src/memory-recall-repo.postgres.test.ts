@@ -40,7 +40,7 @@ for (const lineage of ["fresh", "upgraded"] as const) {
         const pseudoMetadata = JSON.stringify({ provider: "pseudo", profileId: PSEUDO_PROFILE, dimensions: 2 });
         let seededIds: string[] = [];
         if (lineage === "upgraded") {
-          // An install at the newest migration, with vectors written before the re-index existed.
+          // Install the re-index baseline and seed vectors before applying later migrations.
           await runPostgresMigrations(
             db,
             POSTGRES_MIGRATIONS.filter((migration) => migration.version <= REINDEX_BASELINE_VERSION),
@@ -59,7 +59,12 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           }
         }
         const applied = await runPostgresMigrations(db, POSTGRES_MIGRATIONS);
-        if (lineage === "upgraded") assert.deepEqual(applied.appliedVersions, []);
+        if (lineage === "upgraded") {
+          const laterVersions = POSTGRES_MIGRATIONS.filter(({ version }) => version > REINDEX_BASELINE_VERSION).map(
+            ({ version }) => version,
+          );
+          assert.deepEqual(applied.appliedVersions, laterVersions);
+        }
         assert.deepEqual((await runPostgresMigrations(db, POSTGRES_MIGRATIONS)).appliedVersions, []);
         worker = createPostgresRemoteStorage({
           connection: { connectionString: scoped.toString(), database: scoped.pathname.slice(1) },
