@@ -45,11 +45,11 @@ for (const historical of [false, true]) {
                 idx_durable_runs_learning_foreground_recent,
                 idx_durable_runs_learning_foreground_status;
               CREATE INDEX idx_chat_turn_trace_completion_cursor
-                ON chat_turn_traces(status, COALESCE(finished_at, started_at), turn_id);
+                ON chat_turn_traces(status, finished_at, turn_id);
               CREATE INDEX idx_durable_runs_learning_foreground_recent
-                ON durable_runs(workflow_key, updated_at DESC);
+                ON durable_runs(workflow_key, updated_at);
               CREATE INDEX idx_durable_runs_learning_foreground_status
-                ON durable_runs(workflow_key, status, updated_at DESC);
+                ON durable_runs(workflow_key, status, updated_at);
             `);
             applyPostgresMigrationsSync(db, {
               migrations: POSTGRES_MIGRATIONS.filter(({ version }) => version <= 242),
@@ -58,7 +58,9 @@ for (const historical of [false, true]) {
               INSERT INTO chat_stream_events (event_id, session_id, turn_id, sequence, chunk_type, payload_json, created_at)
               VALUES
                 ('legacy-event-a', 'session-a', 'turn-a', 16, 'done', '{}', '2026-12-07T00:00:00Z'),
-                ('legacy-event-b', 'session-a', 'turn-b', 4, 'done', '{}', '2026-12-07T00:00:00Z');
+                ('legacy-event-b', 'session-a', 'turn-b', 4, 'done', '{}', '2026-12-07T00:00:00Z'),
+                ('legacy-event-c1', 'session-a', 'turn-c', 7, 'delta', '{}', '2026-12-07T00:00:00Z'),
+                ('legacy-event-c2', 'session-a', 'turn-c', 9, 'done', '{}', '2026-12-07T00:00:00Z');
               INSERT INTO chat_stream_sequence_state VALUES ('turn-a', 5), ('turn-b', 20);
             `);
             applyPostgresMigrationsSync(db);
@@ -94,6 +96,7 @@ for (const historical of [false, true]) {
             ? [
                 { turn_id: "turn-a", sequence: "16" },
                 { turn_id: "turn-b", sequence: "20" },
+                { turn_id: "turn-c", sequence: "9" },
               ]
             : [];
           assert.deepEqual(streamCounters.all(), expectedCounters);
@@ -137,10 +140,14 @@ for (const historical of [false, true]) {
           `,
             )
             .all<{ indexdef: string }>();
-          assert.equal(indexes.length, 3);
-          assert.match(indexes[0]!.indexdef, /COALESCE\(finished_at, started_at\)/u);
-          assert.match(indexes[1]!.indexdef, /\(workflow_key, updated_at DESC\)/u);
-          assert.match(indexes[2]!.indexdef, /\(workflow_key, status, updated_at DESC\)/u);
+          assert.deepEqual(
+            indexes.map(({ indexdef }) => indexdef),
+            [
+              "CREATE INDEX idx_chat_turn_trace_completion_cursor ON public.chat_turn_traces USING btree (status, COALESCE(finished_at, started_at), turn_id)",
+              "CREATE INDEX idx_durable_runs_learning_foreground_recent ON public.durable_runs USING btree (workflow_key, updated_at DESC)",
+              "CREATE INDEX idx_durable_runs_learning_foreground_status ON public.durable_runs USING btree (workflow_key, status, updated_at DESC)",
+            ],
+          );
         } finally {
           db.close();
         }
