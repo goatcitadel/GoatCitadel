@@ -4,7 +4,12 @@ import {
   type MemoryEmbeddingProfile,
   type MemoryEmbeddingsReindexProgress,
 } from "@goatcitadel/contracts";
-import { currentEmbeddingProfile, generateEmbedding, type GeneratedEmbedding } from "@goatcitadel/policy-engine";
+import {
+  currentEmbeddingProfile,
+  EmbeddingDispatchWithheldError,
+  generateEmbedding,
+  type GeneratedEmbedding,
+} from "@goatcitadel/policy-engine";
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import {
@@ -30,6 +35,9 @@ import type { LlmService } from "./llm-service.js";
  * - Each chunk is embedded under its own workspace through the shared seam,
  *   so the route_local ward guard and the local/remote URL rules apply. A
  *   ward-protected chunk is skipped, never sent.
+ * - A record forgotten before its request starts is skipped: the seam asks
+ *   storage again as its last step. A request already started is not recalled,
+ *   but the conditional update drops its vector.
  * - Nothing is persisted but the vectors: a restart resumes from the first
  *   stale chunk. A target change restarts the run; "off", a stopped server or
  *   shutdown stops it.
@@ -44,6 +52,8 @@ export interface MemoryEmbeddingReindexEmbedInput {
   /** The chunk's own workspace: the ward guard decides whether its text may leave this computer. */
   workspaceId: string;
   signal: AbortSignal;
+  /** Whether the chunk may still be sent; the seam asks right before the request. */
+  confirmDispatch: () => Promise<boolean>;
 }
 
 export interface MemoryEmbeddingReindexDeps {
@@ -224,7 +234,7 @@ export class MemoryEmbeddingReindexService {
     return "done";
   }
 
-  /** One chunk's target vector, retrying a fallback with backoff; `skip` for a ward-protected chunk. */
+  /** One chunk's target vector, retrying a fallback with backoff; `skip` for a ward-protected or forgotten chunk. */
   private async embedChunk(
     target: MemoryEmbeddingProfile,
     controller: AbortController,
@@ -241,14 +251,18 @@ export class MemoryEmbeddingReindexService {
         if (!eligible) return "skip";
         if (this.runtimeReady) break;
       }
-      const generated = await this.deps.embed({
-        text: chunk.content,
-        workspaceId: chunk.workspaceId,
-        signal: controller.signal,
-      });
+      const generated = await this.deps
+        .embed({
+          text: chunk.content,
+          workspaceId: chunk.workspaceId,
+          signal: controller.signal,
+          confirmDispatch: () => this.recall.isEmbeddingRepairChunkEligible(chunk),
+        })
+        .catch(skipWhenRefused);
       // Re-check after the call: a switch, shutdown or config change mid-call must not write.
       const after = await this.checkpoint(target, controller);
       if (after) return after;
+      if (generated === "skip") return "skip";
       if (generated.profile.fallbackReason === WARD_FALLBACK_REASON) return "skip";
       if (isTargetVector(generated, target)) return generated;
       const backoff = MEMORY_EMBEDDING_REINDEX_RETRY_BACKOFF_MS[attempt];
@@ -324,6 +338,12 @@ export class MemoryEmbeddingReindexService {
   }
 }
 
+/** The last check refused the chunk: skip it. A check that failed (`cause`) stops the run like any storage error. */
+function skipWhenRefused(error: unknown): "skip" {
+  if (error instanceof EmbeddingDispatchWithheldError && error.cause === undefined) return "skip";
+  throw error;
+}
+
 function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
   return sleep(ms, undefined, { signal });
 }
@@ -386,10 +406,11 @@ export function installMemoryEmbeddingReindex(
   const runtime = host.memoryEmbeddingRuntime;
   const service: MemoryEmbeddingReindexService = new MemoryEmbeddingReindexService({
     storage: host.storage,
-    embed: ({ text, workspaceId, signal }) =>
+    embed: ({ text, workspaceId, signal, confirmDispatch }) =>
       generateEmbedding(text, undefined, undefined, {
         purpose: "embedding_repair",
         signal,
+        confirmDispatch,
         acquireLocalServiceLease: (request) => runtime.acquireBoundLease(request),
         prepareModelUsageDispatch: (input) => host.llmService.prepareScopedModelUsageDispatch(input),
         modelUsageAttribution: { workspaceId, utilityKind: "memory_embedding_reindex" },
