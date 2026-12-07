@@ -61,6 +61,9 @@ interface FakePoolMigrationState {
   existing_advisory_lock: boolean;
   transactionProbeAcquired: boolean;
   schemaShapeIssues: PostgresSchemaShapeIssueRow[];
+  unlock: boolean | Error;
+  activeTransactionIds: string[];
+  capturedTransactionStatuses: string[];
 }
 
 class FakePool {
@@ -71,6 +74,9 @@ class FakePool {
     existing_advisory_lock: false,
     transactionProbeAcquired: true,
     schemaShapeIssues: [],
+    unlock: true,
+    activeTransactionIds: [],
+    capturedTransactionStatuses: [],
   };
   private readonly responses: QueryResponse[];
   private readonly transactionResponses: TransactionResponse[];
@@ -127,6 +133,7 @@ class FakePool {
 
   public async connect(): Promise<PoolClient> {
     const client = new FakePoolClient(
+      this.migrationState,
       this.transactionResponses,
       this.appliedRows,
       this.tempMigrationRelation,
@@ -136,7 +143,6 @@ class FakePool {
       this.existingTempRelation,
       this.currentSchemaName,
       this.currentSchemaOid,
-      this.migrationState,
     );
     this.clients.push(client);
     return client as unknown as PoolClient;
@@ -153,6 +159,7 @@ class FakePoolClient {
   public destroyed = false;
 
   public constructor(
+    private readonly migrationState: FakePoolMigrationState,
     private readonly transactionResponses: TransactionResponse[],
     private readonly appliedRows: QueryRows = [],
     private readonly tempMigrationRelation: string | null = null,
@@ -162,12 +169,6 @@ class FakePoolClient {
     private readonly existingTempRelation: string | null = null,
     private readonly currentSchemaName = "public",
     private readonly currentSchemaOid = "2200",
-    private readonly migrationState: FakePoolMigrationState = {
-      transaction_open: false,
-      existing_advisory_lock: false,
-      transactionProbeAcquired: true,
-      schemaShapeIssues: [],
-    },
   ) {}
 
   public async query(sql: string, params?: readonly unknown[]): Promise<{ rows: QueryRows; rowCount: number | null }> {
@@ -193,7 +194,9 @@ class FakePoolClient {
       return { rows: [{ lock_key: "123456" }], rowCount: 1 };
     }
     if (sql.includes("pg_advisory_unlock")) {
-      return { rows: [{ unlocked: true }], rowCount: 1 };
+      const unlock = this.migrationState.unlock;
+      if (unlock instanceof Error) throw unlock;
+      return { rows: [{ unlocked: unlock }], rowCount: 1 };
     }
     if (sql.includes("quote_ident")) {
       return { rows: [{ relation: this.configuredTempMigrationRelation }], rowCount: 1 };
@@ -230,6 +233,23 @@ class FakePoolClient {
     }
     if (sql.includes("pg_catalog.pg_current_xact_id")) {
       return { rows: [{ active_xid: "100" }], rowCount: 1 };
+    }
+    if (sql === POSTGRES_MIGRATION_ACTIVE_TRANSACTION_PREFLIGHT_SQL) {
+      const rows = this.migrationState.activeTransactionIds.map((active_xid) => ({ active_xid }));
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.includes("observed_database_count")) {
+      const status = this.migrationState.capturedTransactionStatuses.shift() ?? "committed";
+      return {
+        rows: [
+          {
+            transaction_status: status,
+            observed_database_count: status === "in progress" ? "1" : "0",
+            current_database_observed: status === "in progress",
+          },
+        ],
+        rowCount: 1,
+      };
     }
     if (sql.includes("FROM pg_catalog.pg_namespace AS namespace") && !sql.includes("AS current_schema_is_temp")) {
       return {
@@ -2045,6 +2065,57 @@ describe("Postgres migrator", () => {
         .filter((sql) => ["BEGIN", migrationSql, ledgerInsert, validation, "COMMIT", "ROLLBACK"].includes(sql)),
       ["BEGIN", migrationSql, ledgerInsert, validation, "ROLLBACK"],
     );
+  });
+
+  it("destroys the async migration session when PostgreSQL reports the lock was not released", async () => {
+    const pool = new FakePool();
+    pool.migrationState.unlock = false;
+    const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+
+    await assert.rejects(
+      runPostgresMigrations(client, [batchedMigration()]),
+      /advisory lock was not released by its owning session/,
+    );
+
+    assert.equal(pool.clients.length, 1);
+    assert.equal(pool.clients[0]?.released, true);
+    assert.equal(pool.clients[0]?.destroyed, true);
+  });
+
+  it("preserves the original async migration failure when unlocking also fails", async () => {
+    const migrationFailure = new Error("batch was interrupted");
+    const pool = new FakePool([], [migrationFailure]);
+    pool.migrationState.unlock = new Error("unlock failed");
+    const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+
+    await assert.rejects(runPostgresMigrations(client, [batchedMigration()]), (error) => error === migrationFailure);
+
+    assert.equal(pool.clients.length, 1);
+    assert.match(pool.clients[0]?.calls.at(-1)?.sql ?? "", /pg_advisory_unlock/);
+    assert.equal(pool.clients[0]?.released, true);
+    assert.equal(pool.clients[0]?.destroyed, true);
+  });
+
+  it("waits for captured async transactions to complete before running migration SQL", async () => {
+    const pool = new FakePool();
+    pool.migrationState.activeTransactionIds = ["42"];
+    pool.migrationState.capturedTransactionStatuses = ["in progress", "committed"];
+    const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+    const migrationSql = "CREATE TABLE quiescence_effect (id INTEGER)";
+
+    await runPostgresMigrations(client, [{ version: 1, name: "async_quiescence", sql: migrationSql }]);
+
+    assert.equal(pool.clients.length, 1);
+    const classificationSql = buildPostgresMigrationTransactionDatabaseClassificationSql("$1");
+    assert.deepEqual(
+      pool.clients[0]?.calls.filter(({ sql }) => sql === classificationSql || sql === migrationSql),
+      [
+        { sql: classificationSql, params: ["42"] },
+        { sql: classificationSql, params: ["42"] },
+        { sql: migrationSql, params: undefined },
+      ],
+    );
+    assert.equal(pool.clients[0]?.destroyed, false);
   });
 
   it("fails closed when an async batched statement does not report an affected-row count", async () => {
