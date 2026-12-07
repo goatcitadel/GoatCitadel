@@ -287,7 +287,9 @@ describe("agentSendChatMessage abort signal coverage", () => {
   });
 
   describe("orchestration/durable dispatch branches via consumePreparedAgentChatTurn", () => {
-    it("aborts the active turn controller when the external signal fires on the non-durable orchestration path", async () => {
+    it("aborts the active turn controller when the external signal fires on the non-durable orchestration path", async ({
+      onTestFinished,
+    }) => {
       const activeController = new AbortController();
       const traceState = {
         turnId: "turn-1",
@@ -361,6 +363,9 @@ describe("agentSendChatMessage abort signal coverage", () => {
       // when the external signal fires, the active controller is aborted.
       const moduleUnderTest = await import("./chat-turn-stream-service.js");
       const spy = vi.spyOn(moduleUnderTest, "streamPreparedAgentChatTurn");
+      onTestFinished(() => {
+        spy.mockRestore();
+      });
       spy.mockImplementation(async function* () {
         // Register the active controller in the host (already wired).
         resolveStream?.();
@@ -402,7 +407,6 @@ describe("agentSendChatMessage abort signal coverage", () => {
       // cancelDurableChatRun should not be called.
       expect(cancelDurableChatRun).not.toHaveBeenCalled();
       expect(result.turnId).toBe("turn-1");
-      spy.mockRestore();
     });
 
     it("soft-cancels the durable run AND aborts the active controller when running on the durable branch", async () => {
