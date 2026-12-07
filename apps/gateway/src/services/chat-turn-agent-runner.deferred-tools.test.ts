@@ -304,8 +304,8 @@ describe("attachToolReferences", () => {
     expect(out[0]).toBe(messages[0]);
   });
 
-  it("caps references at eight per turn in first-seen order and leaves messages without any alone", () => {
-    const names = Array.from({ length: 10 }, (_, index) => `t.${index}`);
+  it("caps references at 24 per turn in first-seen order and leaves messages without any alone", () => {
+    const names = Array.from({ length: 26 }, (_, index) => `t.${index}`);
     const schema = {
       canonicalToModel: new Map(names.map((name) => [name, name.replace(".", "_")])),
       deferredCanonicalNames: new Set(names),
@@ -313,13 +313,13 @@ describe("attachToolReferences", () => {
     const out = attachToolReferences(
       [...messages, { role: "tool", tool_call_id: "search-2", content: "{}" }],
       new Map([
-        ["search-1", names.slice(0, 6)],
-        ["search-2", names.slice(4)],
+        ["search-1", names.slice(0, 14)],
+        ["search-2", names.slice(12)],
       ]),
       schema,
     );
-    expect(references(out[1])).toEqual(names.slice(0, 6).map((name) => name.replace(".", "_")));
-    expect(references(out[3])).toEqual(["t_6", "t_7"]);
+    expect(references(out[1])).toEqual(names.slice(0, 14).map((name) => name.replace(".", "_")));
+    expect(references(out[3])).toEqual(names.slice(14, 24).map((name) => name.replace(".", "_")));
     const none = attachToolReferences(messages, new Map([["search-1", ["not.allowed"]]]), schema);
     expect(none[1]).toBe(messages[1]);
   });

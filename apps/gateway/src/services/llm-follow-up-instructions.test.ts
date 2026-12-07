@@ -47,6 +47,50 @@ describe("keepFollowUpInstructionsInPlace", () => {
   });
 });
 
+describe("instructions after a reply that carries Claude's thinking", () => {
+  const call = (id: string) => ({ id, type: "function", function: { name: "time_now", arguments: "{}" } });
+  const thought = (...ids: string[]) =>
+    ({
+      role: "assistant",
+      content: "",
+      provider_native_content: [{ type: "thinking", thinking: "", signature: "sig" }],
+      tool_calls: ids.map(call),
+    }) as unknown as Messages[number];
+  const result = (id: string): Messages[number] => ({ role: "tool", tool_call_id: id, content: "ok" });
+  const checkpoint: Messages[number] = { role: "system", content: "Continue from those results." };
+  const tools = [{ type: "function", function: { name: "time_now", parameters: { type: "object", properties: {} } } }];
+  const payload = (messages: Messages) => buildAnthropicMessagesPayload({ messages, tools }, "claude-sonnet-5-5");
+
+  it("keeps the system prompt and sent prefix unchanged when a checkpoint follows a tool result", () => {
+    const before = [...base, thought("a"), result("a")];
+    expect(keepFollowUpInstructionsInPlace([...before, checkpoint])).toEqual([
+      ...before,
+      { ...checkpoint, role: "user" },
+    ]);
+    expect(JSON.stringify(payload([...before, checkpoint]).system)).not.toContain("Continue from");
+    expect(JSON.stringify(payload([...before, checkpoint]).system)).toBe(JSON.stringify(payload(before).system));
+  });
+
+  it("stays in place when the operator steers the turn right after it", () => {
+    const steer: Messages[number] = { role: "user", content: "Also check Friday" };
+    const messages = [...base, thought("a"), result("a"), checkpoint, steer];
+    expect(roles(keepFollowUpInstructionsInPlace(messages)).slice(-2)).toEqual(["user", "user"]);
+  });
+
+  it("waits for the rest of a batch's tool results", () => {
+    const kept = keepFollowUpInstructionsInPlace([...base, thought("a", "b"), result("a"), checkpoint, result("b")]);
+    expect(kept.slice(-3)).toEqual([result("a"), result("b"), { ...checkpoint, role: "user" }]);
+  });
+
+  it("leaves thinking out of a pass that sends no tools, since the tool list is part of what it is bound to", () => {
+    const messages = [...base, thought("a"), result("a")];
+    expect(JSON.stringify(payload(messages).messages)).toContain('"signature":"sig"');
+    const closing = buildAnthropicMessagesPayload({ messages }, "claude-sonnet-5-5");
+    expect(JSON.stringify(closing.messages)).not.toContain("signature");
+    expect(JSON.stringify(closing.messages)).toContain("tool_use");
+  });
+});
+
 describe("providers that take the system prompt separately", () => {
   const request = { messages: [...base, answer, retry] };
 

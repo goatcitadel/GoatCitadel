@@ -489,6 +489,7 @@ describe("anthropicProviderAdapter", () => {
             } as never,
             { role: "tool", tool_call_id: "call_h", content: "done" },
           ],
+          tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
           max_tokens: 64,
         },
         "claude-test",

@@ -11,6 +11,7 @@ import type {
   ToolInvokeRequest,
   ToolInvokeResult,
 } from "@goatcitadel/contracts";
+import { parseCapabilitySearchArgs } from "@goatcitadel/contracts";
 import {
   AMAZON_RESULT_PLACEHOLDER,
   amazonFallbackSearchQuery,
@@ -243,24 +244,69 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     },
   );
 
-  it("uses a settled capability lookup instead of executing differently worded catalog queries", async () => {
+  it.each([
+    {
+      name: "runs follow-up searches up to three per turn",
+      searches: ["chat history", "calendar", "email", "files"].map((query) => ({ query })),
+      denied: false,
+      ran: ["chat history", "calendar", "email"],
+    },
+    {
+      name: "runs the corrected search after a malformed one",
+      searches: [
+        { query: "email", additionalQueries: 'calendar","files"]' },
+        { query: "email", additionalQueries: ["calendar", "files"] },
+      ],
+      denied: false,
+      ran: ["email"],
+    },
+    {
+      name: "stops searching once policy or the operator refuses a search",
+      searches: [{ query: "chat history" }, { query: "read old conversations" }],
+      denied: true,
+      ran: ["chat history"],
+    },
+  ])("$name", async ({ searches, denied, ran }) => {
+    const executed: unknown[] = [];
     const content = "Find the tool that can inspect my earlier conversation.";
     const createChatCompletion = vi
       .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
-      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "chat history" }))
-      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "read old conversations" }))
+      .mockResolvedValueOnce({
+        model: "glm-5",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: "",
+              tool_calls: searches.map((args, index) => ({
+                id: `call-search-${index}`,
+                type: "function" as const,
+                function: { name: "capabilities_search", arguments: JSON.stringify(args) },
+              })),
+            },
+          },
+        ],
+      })
       .mockResolvedValue({
         model: "glm-5",
         choices: [{ index: 0, message: { role: "assistant", content: "I found the conversation history tool." } }],
       });
-    const invokeTool = vi.fn(
-      async (): Promise<ToolInvokeResult> => ({
+    const invokeTool = vi.fn(async (request: ToolInvokeRequest): Promise<ToolInvokeResult> => {
+      if (denied) {
+        executed.push(request.args.query);
+        return { outcome: "blocked", policyReason: "denied", auditEventId: "catalog-lookup" };
+      }
+      // The tool executor rejects malformed arguments before it searches.
+      if (!parseCapabilitySearchArgs(request.args)) throw new Error("capabilities.search needs bounded arguments.");
+      executed.push(request.args.query);
+      return {
         outcome: "executed",
         policyReason: "allowed",
         auditEventId: "catalog-lookup",
         result: { discoveryOnly: true, capabilities: [{ kind: "tool", toolName: "session.history" }] },
-      }),
-    );
+      };
+    });
     const runner = new ChatTurnAgentRunner({
       storage: createMockStorage() as never,
       listToolCatalog: () =>
@@ -281,18 +327,15 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
       mode: "chat",
       providerId: "glm",
       model: "glm-5",
-      webMode: "off",
+      webMode: "auto",
       memoryMode: "off",
       thinkingLevel: "off",
       toolAutonomy: "safe_auto",
       historyMessages: [{ role: "user", content }],
     });
 
-    expect(createChatCompletion).toHaveBeenCalledTimes(3);
-    expect(invokeTool).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ toolName: "capabilities.search", args: { query: "chat history" } }),
-    );
-    expect(turn.assistantContent).toContain("conversation history tool");
+    expect(executed).toEqual(ran);
+    if (!denied) expect(turn.assistantContent).toContain("conversation history tool");
   });
 
   it("lets describe run after a search returned tools, and caps describe calls per turn", async () => {
@@ -481,7 +524,7 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
 
   it("refuses a describe that the turn's full nomination list could no longer offer", async () => {
     const content = "Find helpers for this job.";
-    const helpers = Array.from({ length: 9 }, (_, index) => `helper.tool${index}`);
+    const helpers = Array.from({ length: 25 }, (_, index) => `helper.tool${index}`);
     const describeCalls = (toolIds: string[], prefix: string): ChatCompletionResponse => ({
       model: "glm-5",
       choices: [
@@ -490,11 +533,18 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
           message: {
             role: "assistant",
             content: "",
-            tool_calls: toolIds.map((toolId, index) => ({
-              id: `${prefix}-${index}`,
-              type: "function" as const,
-              function: { name: "capabilities_describe", arguments: JSON.stringify({ toolId }) },
-            })),
+            tool_calls: [
+              ...toolIds.map((toolId, index) => ({
+                id: `${prefix}-${index}`,
+                type: "function" as const,
+                function: { name: "capabilities_describe", arguments: JSON.stringify({ toolId }) },
+              })),
+              {
+                id: `${prefix}-search`,
+                type: "function",
+                function: { name: "capabilities_search", arguments: JSON.stringify({ query: "last helpers" }) },
+              },
+            ],
           },
         },
       ],
@@ -502,14 +552,15 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     const createChatCompletion = vi
       .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
       .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "helpers" }))
-      // Search nominates five; three describes fill the turn's eight; the ninth tool cannot be added.
-      .mockResolvedValueOnce(describeCalls(helpers.slice(5, 9), "call-full"))
+      .mockResolvedValueOnce(namedToolCallCompletion("capabilities.search", { query: "more helpers" }))
+      // The searches nominate 22; two describes fill the turn's 24; the 25th tool cannot be added.
+      .mockResolvedValueOnce(describeCalls(helpers.slice(22, 25), "call-full"))
       .mockResolvedValue({
         model: "glm-5",
         choices: [{ index: 0, message: { role: "assistant", content: "Used the helpers I could add." } }],
       });
     const invokeTool = vi.fn(
-      async (request: { toolName: string; args: { toolId?: string } }): Promise<ToolInvokeResult> => ({
+      async (request: { toolName: string; args: { toolId?: string; query?: string } }): Promise<ToolInvokeResult> => ({
         outcome: "executed",
         policyReason: "allowed",
         auditEventId: "catalog-lookup",
@@ -517,7 +568,12 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
           request.toolName === "capabilities.search"
             ? {
                 discoveryOnly: true,
-                capabilities: helpers.slice(0, 5).map((toolName) => ({ kind: "tool", toolName })),
+                capabilities: (request.args.query === "helpers"
+                  ? helpers.slice(0, 11)
+                  : request.args.query === "more helpers"
+                    ? helpers.slice(11, 22)
+                    : helpers.slice(23, 25)
+                ).map((toolName) => ({ kind: "tool", toolName, loaded: true })),
               }
             : {
                 discoveryOnly: true,
@@ -570,13 +626,18 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
       .map(([request]) => request as { toolName: string; args: { toolId?: string } })
       .filter((request) => request.toolName === "capabilities.describe")
       .map((request) => request.args.toolId);
-    expect(described).toEqual(helpers.slice(5, 8));
+    expect(described).toEqual(helpers.slice(22, 24));
     const lastRequest = createChatCompletion.mock.calls.at(-1)?.[0];
     const toolMessages = (lastRequest?.messages ?? []).filter((message) => message.role === "tool");
     expect(toolMessages.some((message) => String(message.content).includes("most looked-up tools"))).toBe(true);
+    // A later search must not call the tool loaded either.
+    expect(JSON.parse(String(toolMessages.at(-1)?.content)).capabilities).toMatchObject([
+      { toolName: "helper.tool23", loaded: true },
+      { toolName: "helper.tool24", loaded: false },
+    ]);
     const offered = (lastRequest?.tools ?? []).map((tool) => JSON.stringify(tool)).join();
-    expect(offered).toContain("helper_tool7");
-    expect(offered).not.toContain("helper_tool8");
+    expect(offered).toContain("helper_tool23");
+    expect(offered).not.toContain("helper_tool24");
   });
 
   it("offers a described tool on the next step after its large describe result is stored as an artifact", async () => {

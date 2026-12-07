@@ -48,7 +48,7 @@ function tool(toolName: string, description = "Useful operation"): ToolCatalogEn
     examples: [],
   };
 }
-function harness(enabled = true) {
+function harness(enabled = true, fixtureTools = 16) {
   const denied = new Set<string>();
   const catalog = [
     tool("capabilities.search"),
@@ -56,7 +56,7 @@ function harness(enabled = true) {
     tool("skills.read"),
     tool("time.now"),
     tool("browser.search"),
-    ...Array.from({ length: 16 }, (_, index) => tool(`fixture.tool_${String(index).padStart(2, "0")}`)),
+    ...Array.from({ length: fixtureTools }, (_, index) => tool(`fixture.tool_${String(index).padStart(2, "0")}`)),
   ];
   const inspectToolAccess = vi.fn(async ({ toolName }: { toolName: string }) => ({
     allowed: !denied.has(toolName),
@@ -180,17 +180,17 @@ describe("ordinary Chat bounded tool exposure", () => {
     }
   });
 
-  it("caps the turn's nominations at eight in first-seen order", async () => {
-    const { runner } = harness();
+  it("caps the turn's nominations at twenty-four in first-seen order", async () => {
+    const { runner } = harness(true, 40);
     const turn = input();
     const schema = await runner.resolveCapabilityToolSchema(turn);
-    const names = Array.from({ length: 10 }, (_, index) => `fixture.tool_${String(index + 4).padStart(2, "0")}`);
+    const names = Array.from({ length: 30 }, (_, index) => `fixture.tool_${String(index + 4).padStart(2, "0")}`);
     await refreshWith(runner, turn, schema, [
-      discoveryRun("a", "capabilities.search", names.slice(0, 5)),
-      discoveryRun("b", "capabilities.search", names.slice(5, 10)),
+      discoveryRun("a", "capabilities.search", names.slice(0, 15)),
+      discoveryRun("b", "capabilities.search", names.slice(15, 30)),
     ]);
-    for (const name of names.slice(0, 8)) expect(schema.canonicalToModel.has(name), name).toBe(true);
-    for (const name of names.slice(8)) expect(schema.canonicalToModel.has(name), name).toBe(false);
+    for (const name of names.slice(0, 24)) expect(schema.canonicalToModel.has(name), name).toBe(true);
+    for (const name of names.slice(24)) expect(schema.canonicalToModel.has(name), name).toBe(false);
   });
 
   it("selects eight actual schemas with essential discovery and retains opt-out behavior", async () => {

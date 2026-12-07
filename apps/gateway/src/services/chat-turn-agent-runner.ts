@@ -3,6 +3,7 @@ import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.
 import {
   CAPABILITY_DISCOVERY_LIMITS,
   parseCapabilityDescribeArgs,
+  parseCapabilitySearchArgs,
   projectManagedFileToolArgs,
   projectManagedFileToolResult,
 } from "@goatcitadel/contracts";
@@ -87,6 +88,30 @@ function turnDiscoveryNominations(
         .flatMap((run) => discoveredToolNamesFromResult(run.result)),
     ),
   ].slice(0, CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn);
+}
+
+/** Once a turn holds its most looked-up tools, every tool its next step can offer; undefined while there is room. */
+function fullTurnToolNames(
+  runs: readonly ChatToolRunRecord[],
+  schema: ResolvedChatTurnToolSchema,
+  input: Pick<ChatTurnAgentRunnerInput, "sessionId" | "turnId">,
+): ReadonlySet<string> | undefined {
+  const nominations = turnDiscoveryNominations(runs, input);
+  if (nominations.length < CAPABILITY_DISCOVERY_LIMITS.nominationsPerTurn) return undefined;
+  return new Set([...schema.canonicalToModel.keys(), ...nominations]);
+}
+
+/**
+ * A multi-step request may need a follow-up search for a tool the first one missed, so a turn gets a few. A search that
+ * was refused or failed ends searching. A malformed one never ran, so it is not counted; the turn's repeated
+ * failure stop handles a model that keeps sending them.
+ */
+function chatSearchesFinished(searchRuns: readonly ChatToolRunRecord[]): boolean {
+  const wellFormed = searchRuns.filter((run) => parseCapabilitySearchArgs(run.args ?? {}) !== undefined);
+  return (
+    wellFormed.length >= CAPABILITY_DISCOVERY_LIMITS.searchesPerTurn ||
+    wellFormed.some((run) => run.status !== "executed")
+  );
 }
 
 function turnExposableToolNames(
@@ -5895,18 +5920,7 @@ export class ChatTurnAgentRunner {
               continue;
             }
             if (isChatDiscovery(toolCall.toolName)) {
-              const discoveryRuns = toolRuns.filter((run) => isChatDiscovery(run.toolName));
-              // Allow a corrected lookup after an empty search, but prevent
-              // rephrases from repeatedly asking the operator for the same discovery.
-              const exposable = turnExposableToolNames(toolSchema, input);
-              if (
-                discoveryRuns.length >= 2 ||
-                discoveryRuns.some(
-                  (run) =>
-                    run.status !== "executed" ||
-                    discoveredToolNamesFromResult(run.result).some((name) => !exposable || exposable.has(name)),
-                )
-              ) {
+              if (chatSearchesFinished(toolRuns.filter((run) => isChatDiscovery(run.toolName)))) {
                 answeredToolCallIds.add(toolCall.id);
                 conversationMessages.push({
                   role: "tool",
@@ -6287,7 +6301,11 @@ export class ChatTurnAgentRunner {
                 : undefined;
             const toolResultPayload = {
               ...((searchExposable && executed.record.result
-                ? limitDiscoveryResultToTools(executed.record.result, searchExposable)
+                ? limitDiscoveryResultToTools(
+                    executed.record.result,
+                    searchExposable,
+                    fullTurnToolNames([...toolRuns, executed.record], toolSchema, input),
+                  )
                 : undefined) ??
                 executed.activeResult ??
                 executed.record.result ?? {

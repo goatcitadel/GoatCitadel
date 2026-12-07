@@ -51,7 +51,7 @@ describe("chat-agent-tool-result-compaction", () => {
   });
 
   it("keeps loaded markers and the load hint through structured compaction", () => {
-    const entries = Array.from({ length: 7 }, (_, index) => ({
+    const entries = Array.from({ length: 18 }, (_, index) => ({
       kind: "tool" as const,
       capabilityId: `tool:fixture.tool_${index}`,
       title: `Fixture ${index}`,
@@ -74,8 +74,8 @@ describe("chat-agent-tool-result-compaction", () => {
       entry.toolName,
       entry.loaded,
     ]);
-    expect(loaded).toEqual(entries.map((entry, index) => [entry.toolName, index < 5]));
-    expect(discoveredToolNamesFromResult(compacted)).toEqual(entries.slice(0, 5).map((entry) => entry.toolName));
+    expect(loaded).toEqual(entries.map((entry, index) => [entry.toolName, index < 16]));
+    expect(discoveredToolNamesFromResult(compacted)).toEqual(entries.slice(0, 16).map((entry) => entry.toolName));
   });
 
   it("keeps small textual results inline", () => {

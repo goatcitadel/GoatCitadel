@@ -73,23 +73,33 @@ function assertBoundedQueries(queries: readonly string[], limit: number | undefi
   }
 }
 
+/** Every list's first entry, then every list's second, and so on; an entry on several lists appears once. */
+export function interleaveRankings(
+  rankings: ReadonlyArray<readonly CapabilityCatalogEntry[]>,
+): CapabilityCatalogEntry[] {
+  const longest = Math.max(0, ...rankings.map((ranking) => ranking.length));
+  const rounds = Array.from({ length: longest }, (_, rank) => rankings.flatMap((ranking) => ranking[rank] ?? []));
+  return [...new Set(rounds.flat())];
+}
+
 /**
- * BM25 (k1 1.2, b 0.75) over each callable tool or skill's name (weighted 3), summary and parameter names and
- * descriptions. Each entry keeps its best score across the queries, so a batch never repeats an entry. Ranking is
- * metadata only: scores are never permissions, and callers still filter by the turn's policy.
+ * One ranking per query: BM25 (k1 1.2, b 0.75) over each callable tool or skill's name (weighted 3), summary and
+ * parameter names and descriptions. Scores of different queries are never compared, so a query with many strong
+ * matches cannot crowd out another. Ranking is metadata only: scores are never permissions, and callers still filter
+ * by the turn's policy.
  */
 export function rankCallableCapabilities(input: {
   queries: readonly string[];
   callableCatalog: readonly CapabilityCatalogEntry[];
   toolCatalog?: readonly RankableToolSchema[];
-}): CapabilityCatalogEntry[] {
+}): CapabilityCatalogEntry[][] {
   assertBoundedQueries(input.queries, undefined);
   const schemas = new Map((input.toolCatalog ?? []).map((tool) => [tool.toolName, tool]));
   const documents = input.callableCatalog
     .filter((entry) => entry.callable && (entry.kind === "tool" || entry.kind === "skill"))
     .slice(0, MAX_ENTRIES)
     .map((entry) => indexEntry(entry, entry.toolName ? schemas.get(entry.toolName) : undefined));
-  if (documents.length === 0) return [];
+  if (documents.length === 0) return input.queries.map(() => []);
   const averageLength = documents.reduce((total, document) => total + document.length, 0) / documents.length || 1;
   const documentFrequency = new Map<string, number>();
   for (const document of documents) {
@@ -109,19 +119,24 @@ export function rankCallableCapabilities(input: {
       const norm = BM25_K1 * (1 - BM25_B + (BM25_B * document.length) / averageLength);
       return score + (idf(term) * frequency * (BM25_K1 + 1)) / (frequency + norm);
     }, 0);
-  return documents
-    .map((document) => ({
-      entry: document.entry,
-      score: Math.max(...queryTerms.map((terms) => scoreFor(document, terms))),
-    }))
-    .filter(({ score }) => score > 0)
-    .sort((left, right) => right.score - left.score || left.entry.capabilityId.localeCompare(right.entry.capabilityId))
-    .map(({ entry }) => entry);
+  return queryTerms.map((terms) =>
+    documents
+      .map((document) => ({ entry: document.entry, score: scoreFor(document, terms) }))
+      .filter(({ score }) => score > 0)
+      .sort(
+        (left, right) => right.score - left.score || left.entry.capabilityId.localeCompare(right.entry.capabilityId),
+      )
+      .map(({ entry }) => entry),
+  );
 }
 
 /** Tells the model how to reach a listed tool that this search did not make callable. */
 export const CAPABILITY_DISCOVERY_LOAD_HINT =
   "Tools marked loaded: false are listed but not callable on your next step. To use one, call capabilities.describe with its toolName.";
+
+/** Replaces the load hint once the turn holds as many looked-up tools as it can offer. */
+export const CAPABILITY_DISCOVERY_FULL_HINT =
+  "Tools marked loaded: false are not callable: this turn already holds the most looked-up tools it can offer. Use the loaded tools, or explain which step remains.";
 
 /**
  * The model-facing discovery result: bounded metadata only, never source paths or declared tools.
@@ -151,7 +166,10 @@ export function searchCallableCapabilities(input: {
 }): Record<string, unknown> {
   assertBoundedQueries(input.queries, input.limit);
   return projectCapabilityDiscoveryResult(
-    rankCallableCapabilities(input).slice(0, input.limit ?? CAPABILITY_DISCOVERY_LIMITS.defaultResults),
+    interleaveRankings(rankCallableCapabilities(input)).slice(
+      0,
+      input.limit ?? CAPABILITY_DISCOVERY_LIMITS.defaultResults,
+    ),
   );
 }
 
@@ -160,21 +178,33 @@ export function capabilityNotAvailableMessage(toolId: string): string {
   return `No tool named ${JSON.stringify(toolId)} is available in this turn. Use capabilities.search to find one that is.`;
 }
 
-/** Drops tool entries the turn cannot expose from a discovery result; skills and other fields pass through. */
-export function limitDiscoveryResultToTools(result: unknown, exposable: ReadonlySet<string>): unknown {
+/**
+ * Drops tool entries the turn cannot expose from a discovery result; skills and other fields pass through. When the
+ * turn is full, `offered` names the tools it will offer, and no other entry may be marked loaded.
+ */
+export function limitDiscoveryResultToTools(
+  result: unknown,
+  exposable: ReadonlySet<string>,
+  offered?: ReadonlySet<string>,
+): unknown {
   if (!result || typeof result !== "object" || !("capabilities" in result) || !Array.isArray(result.capabilities)) {
     return result;
   }
+  const capabilities = result.capabilities.filter(
+    (entry: unknown) =>
+      !entry ||
+      typeof entry !== "object" ||
+      !("kind" in entry) ||
+      entry.kind !== "tool" ||
+      ("toolName" in entry && typeof entry.toolName === "string" && exposable.has(entry.toolName)),
+  );
+  if (!offered) return { ...result, capabilities };
+  const isLeftOut = (entry: { kind?: unknown; toolName?: unknown } | null) =>
+    entry?.kind === "tool" && typeof entry.toolName === "string" && !offered.has(entry.toolName);
   return {
     ...result,
-    capabilities: result.capabilities.filter(
-      (entry: unknown) =>
-        !entry ||
-        typeof entry !== "object" ||
-        !("kind" in entry) ||
-        entry.kind !== "tool" ||
-        ("toolName" in entry && typeof entry.toolName === "string" && exposable.has(entry.toolName)),
-    ),
+    capabilities: capabilities.map((entry) => (isLeftOut(entry) ? { ...entry, loaded: false } : entry)),
+    ...(capabilities.some(isLeftOut) ? { loadHint: CAPABILITY_DISCOVERY_FULL_HINT } : {}),
   };
 }
 

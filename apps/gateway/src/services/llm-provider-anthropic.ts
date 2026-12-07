@@ -4,7 +4,7 @@ import type {
   ChatCompletionResponse,
   ModelUsageAttributionContext,
 } from "@goatcitadel/contracts";
-import { keepFollowUpInstructionsInPlace } from "./llm-follow-up-instructions.js";
+import { keepFollowUpInstructionsInPlace, withoutThinking } from "./llm-follow-up-instructions.js";
 import type { LlmProviderAdapter, LlmProviderAdapterHost, LlmProviderResolution } from "./llm-provider-adapter.js";
 import {
   applyEstimatedCostToChatResponseWithSource,
@@ -535,8 +535,11 @@ export function anthropicModelRejectsSamplingControls(model: string): boolean {
 }
 
 export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, model: string): Record<string, unknown> {
-  const built = buildAnthropicMessagesInput(request.messages);
   const anthropicTools = mapAnthropicTools(request.tools);
+  // Thinking is bound to the tool list it was written under. A closing pass that sends no tools must leave it out.
+  const built = buildAnthropicMessagesInput(
+    anthropicTools === undefined ? withoutThinking(request.messages) : request.messages,
+  );
   // Prompt caching is always on for Anthropic. Cache writes cost more than
   // uncached input, while later cache reads cost less. The provider-call
   // adapter has no feature-flag access without widening LlmProviderAdapterHost
