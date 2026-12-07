@@ -344,6 +344,7 @@ class PinnedSessionDatabase implements DatabaseClient {
     if (sql.includes("observed_database_count")) {
       return createStaticStatement(() => {
         const transactionStatus = this.transactionStatusResponses.shift() ?? "committed";
+        this.events.push(`captured_transaction:${transactionStatus}`);
         return {
           transaction_status: transactionStatus,
           observed_database_count: transactionStatus === "in progress" ? "1" : "0",
@@ -2357,7 +2358,13 @@ describe("Postgres migrator", () => {
 
   it("waits for captured sync transactions to leave the in-progress state before migration work", () => {
     const delegate = createTempDatabase("goatcitadel-postgres-sync-quiescence");
-    const db = new PinnedSessionDatabase(delegate);
+    const migrationSql = "CREATE TABLE quiescence_effect (id INTEGER)";
+    const db = new PinnedSessionDatabase(delegate, false, 0, (sql) => {
+      if (sql === migrationSql) {
+        db.events.push("quiescence_migration");
+      }
+      return false;
+    });
     db.queueMigrationActivity(["42"], "in progress", "committed");
     const retryWaits: number[] = [];
     const waitMock = mock.method(
@@ -2372,13 +2379,17 @@ describe("Postgres migrator", () => {
     try {
       applyPostgresMigrationsSync(db, {
         migrationsTable: "sync_quiescence_migrations",
-        migrations: [{ version: 1, name: "sync_quiescence", sql: "SELECT 1" }],
+        migrations: [{ version: 1, name: "sync_quiescence", sql: migrationSql }],
       });
     } finally {
       waitMock.mock.restore();
     }
 
     assert.deepEqual(retryWaits, [50]);
+    assert.deepEqual(
+      db.events.filter((event) => event.startsWith("captured_transaction:") || event === "quiescence_migration"),
+      ["captured_transaction:in progress", "captured_transaction:committed", "quiescence_migration"],
+    );
     assert.equal(db.destroyed, false);
   });
 
