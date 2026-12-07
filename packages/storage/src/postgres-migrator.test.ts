@@ -1934,7 +1934,7 @@ describe("Postgres migrator", () => {
       ["BEGIN", "COMMIT", "BEGIN", "BATCH SCRUB", "COMMIT", "BEGIN", "BATCH SCRUB", "ROLLBACK"],
     );
     assert.equal(
-      pool.clients[0]?.calls.some((call) => call.sql.includes('INSERT INTO "schema_migrations"')),
+      pool.clients[0]?.calls.some((call) => call.sql.includes('INSERT INTO "public"."schema_migrations"')),
       false,
     );
     assert.match(pool.clients[0]?.calls.at(-1)?.sql ?? "", /pg_advisory_unlock/);

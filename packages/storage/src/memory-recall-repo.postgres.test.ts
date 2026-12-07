@@ -17,6 +17,20 @@ const PSEUDO_PROFILE = "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1";
 /** The newest PostgreSQL migration when the re-index landed; it needs no schema change. */
 const REINDEX_BASELINE_VERSION = 241;
 
+async function cleanUpPostgresFixture(steps: Array<() => Promise<unknown>>): Promise<void> {
+  const errors: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) {
+    throw new AggregateError(errors, "PostgreSQL memory recall fixture cleanup failed");
+  }
+}
+
 for (const lineage of ["fresh", "upgraded"] as const) {
   test(
     `real PostgreSQL ${lineage} re-index pages stale vectors and bumps generation`,
@@ -41,19 +55,7 @@ for (const lineage of ["fresh", "upgraded"] as const) {
         () => admin.end(),
         () => rm(root, { recursive: true, force: true }),
       ];
-      t.after(async () => {
-        const cleanupErrors: unknown[] = [];
-        for (const cleanup of cleanupSteps) {
-          try {
-            await cleanup();
-          } catch (error) {
-            cleanupErrors.push(error);
-          }
-        }
-        if (cleanupErrors.length > 0) {
-          throw new AggregateError(cleanupErrors, "PostgreSQL re-index fixture cleanup failed");
-        }
-      });
+      t.after(() => cleanUpPostgresFixture(cleanupSteps));
       await admin.query(`CREATE SCHEMA ${schema}`);
       const pseudoMetadata = JSON.stringify({ provider: "pseudo", profileId: PSEUDO_PROFILE, dimensions: 2 });
       let seededIds: string[] = [];
@@ -217,9 +219,21 @@ test(
   "real PostgreSQL worker graph indexes scoped history and rejects stale recall after forgetting",
   { skip: !connectionString, timeout: 240_000 },
   async (t) => {
-    const scope = await createRemoteWorkerPostgresTestScope(connectionString!, "memory_corpus");
+    assert.ok(connectionString);
+    const scope = await createRemoteWorkerPostgresTestScope(connectionString, "memory_corpus");
+    const cleanupSteps: Array<() => Promise<unknown>> = [() => scope.teardown()];
+    t.after(() => cleanUpPostgresFixture(cleanupSteps));
     const root = await mkdtemp(path.join(os.tmpdir(), "gc-memory-worker-"));
-    const scoped = new URL(connectionString!);
+    cleanupSteps.push(async () => {
+      if (
+        !path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) ||
+        !path.basename(root).startsWith("gc-memory-worker-")
+      ) {
+        throw new Error("Unsafe fixture cleanup path");
+      }
+      await rm(root, { recursive: true, force: true });
+    });
+    const scoped = new URL(connectionString);
     scoped.searchParams.set("options", `-csearch_path=${scope.schemaName}`);
     const worker = createPostgresRemoteStorage({
       connection: { connectionString: scoped.toString(), database: scoped.pathname.slice(1) },
@@ -228,20 +242,7 @@ test(
       auditDir: path.join(root, "audit"),
       startupWaitTimeoutMs: 120_000,
     });
-    t.after(async () => {
-      try {
-        await worker.close();
-      } catch (error) {
-        t.diagnostic(`Worker cleanup: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      await scope.teardown();
-      if (
-        !path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) ||
-        !path.basename(root).startsWith("gc-memory-worker-")
-      )
-        throw new Error("Unsafe fixture cleanup path");
-      await rm(root, { recursive: true, force: true });
-    });
+    cleanupSteps.unshift(() => worker.close());
     try {
       await worker.waitUntilReady();
       const now = "2026-11-18T00:00:00.000Z";
