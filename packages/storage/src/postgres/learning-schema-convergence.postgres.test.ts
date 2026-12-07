@@ -71,7 +71,9 @@ for (const historical of [false, true]) {
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 244);
+              const latestMigration = POSTGRES_MIGRATIONS.at(-1);
+              assert.ok(latestMigration);
+              assert.equal((await runPostgresMigrations(client)).latestVersion, latestMigration.version);
             } finally {
               await client.close();
             }
