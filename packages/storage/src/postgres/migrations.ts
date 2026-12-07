@@ -1,4 +1,8 @@
-import { CHAT_STREAM_SEQUENCE_BACKFILL_SQL, CHAT_STREAM_SEQUENCE_RECONCILE_SQL, CHAT_STREAM_SEQUENCE_STATE_SQL } from "../chat-stream-sequence-schema.js";
+import {
+  CHAT_STREAM_SEQUENCE_BACKFILL_SQL,
+  CHAT_STREAM_SEQUENCE_RECONCILE_SQL,
+  CHAT_STREAM_SEQUENCE_STATE_SQL,
+} from "../chat-stream-sequence-schema.js";
 import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
@@ -15,6 +19,7 @@ import { MODEL_COMPARISON_CLAIM_SCHEMA_SQL } from "../model-comparison-claim-sch
 import { APPROVAL_EXECUTION_LINKAGE_INDEX_REPAIR_POSTGRES_SQL } from "../approval-execution-linkage-index-repair.js";
 import { CHANNEL_GUIDED_SETUP_POSTGRES_SQL } from "../channel-guided-setup-schema.js";
 import { MAIL_DRAFTS_POSTGRES_SQL, MAIL_DRAFTS_SCHEMA_CONVERGENCE_POSTGRES_SQL } from "../mail-draft-schema.js";
+import { TRIGGER_STORAGE_POSTGRES_SQL, TRIGGER_STORAGE_CONVERGENCE_POSTGRES_SQL } from "../trigger-schema.js";
 import { PAUSE_DORMANT_NO_AGENT_CRON_JOBS_POSTGRES_SQL } from "../pause-dormant-no-agent-cron.js";
 import { RESET_CHAT_REVIEW_DEPTH_POSTGRES_SQL } from "../chat-review-depth-reset-migration.js";
 import { MOBILE_PUSH_APPROVAL_RESOLVED_POSTGRES_SQL } from "../mobile-push-classification-migration.js";
@@ -15513,6 +15518,18 @@ CREATE INDEX idx_durable_runs_learning_foreground_status
     name: "chat_stream_sequence_reconcile",
     sql: CHAT_STREAM_SEQUENCE_RECONCILE_SQL,
     integritySha256: "7d9bb639f46fd5bdd5dbb3c038c17823425c575166a988fde790dbb349a712a8",
+  },
+  {
+    version: 245,
+    name: "trigger_storage",
+    sql: TRIGGER_STORAGE_POSTGRES_SQL,
+    integritySha256: "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164",
+  },
+  {
+    version: 246,
+    name: "trigger_storage_convergence",
+    sql: TRIGGER_STORAGE_CONVERGENCE_POSTGRES_SQL,
+    integritySha256: "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44",
   },
 ];
 

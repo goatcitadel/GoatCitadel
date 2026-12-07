@@ -315,6 +315,8 @@ export interface LocalOperatorOverrideCreateInput {
 }
 
 export interface ToolPolicyActorContext {
+  /** Server-stamped autonomous source that can only narrow tool access. */
+  sourceTrustLevel?: "untrusted_external";
   operatorId?: string;
   authActorId?: string;
   authActorSource?: "none" | "token" | "basic" | "loopback" | "sse" | "device" | "companion" | "a2a_peer" | "mesh_node";

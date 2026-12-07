@@ -63,6 +63,12 @@ describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
     ).toEqual({ desktopErrandsV1Enabled: enabled });
   });
 
+  it.each([true, false])("retains inbound triggers when saved as %s", (enabled) => {
+    expect(
+      updateSettingsSchema.parse({ expectedRevision: 3, features: { inboundTriggersV1Enabled: enabled } }).features,
+    ).toEqual({ inboundTriggersV1Enabled: enabled });
+  });
+
   it("retains the independent default-off restoration switches through settings PATCH", () => {
     const features = {
       chatSkillInstructionsV1Enabled: true,

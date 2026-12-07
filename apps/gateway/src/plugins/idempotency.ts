@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fp from "fastify-plugin";
 import type { FastifyRequest } from "fastify";
 import { isGenericChannelInboundPath } from "../services/generic-channel-webhook.js";
+import { isTriggerFireRequest } from "../services/trigger-webhook-service.js";
 import { isLineWebhookPath } from "../services/line-webhook.js";
 import { isGoogleChatWebhookPath } from "../services/google-chat-webhook.js";
 import { isQqbotWebhookPath } from "../services/qqbot-webhook.js";
@@ -94,6 +95,8 @@ const CANONICAL_REPLAY_ROUTES = new Set([
   CAPABILITY_PLUGIN_UNINSTALL_ROUTE,
 ]);
 const CANONICAL_IDEMPOTENCY_OWNER_ROUTES = new Set([
+  // Tests admit through their unique scoped delivery receipt. A transport claim cannot improve that fence.
+  "/api/v1/workspaces/:workspaceId/triggers/:triggerId/test",
   REMOTE_WORKER_BOOTSTRAP_ROUTE,
   REMOTE_WORKER_MESH_JOIN_AUTHORITY_ROUTE,
 ]);
@@ -109,7 +112,7 @@ export const idempotencyHeaderPlugin = fp<IdempotencyHeaderPluginOptions>(async 
     if (!MUTATING_HTTP_METHODS.has(request.method)) {
       return;
     }
-    if (isWebhookOrInboundPath(request.url)) {
+    if (isTriggerFireRequest(request) || isWebhookOrInboundPath(request.url)) {
       return;
     }
 

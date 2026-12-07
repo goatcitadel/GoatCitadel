@@ -16,6 +16,7 @@ import { ScheduledChatProviderRouteError } from "./chat-feature-admission-servic
 import { CronAutomationService } from "./gateway/cron-automation-service.js";
 import { createTestCronSpecOwner } from "./gateway/cron-spec-owner.test-utils.js";
 import {
+  CronEventSessionRetries,
   EVENT_SESSION_BUSY_DEADLINE_MESSAGE,
   EVENT_SESSION_RETRY_DEADLINE_MS,
   EVENT_SESSION_RETRY_INITIAL_DELAY_MS,
@@ -32,6 +33,20 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+
+it("marks a paused trigger for cadence and restores a mark taken immediately before a pause", () => {
+  const retries = new CronEventSessionRetries();
+  const runId = "trigger-run";
+  retries.pause(runId, undefined, 0);
+  expect(retries.isMarked(runId)).toBe(true);
+  expect(retries.isWaiting(runId, EVENT_SESSION_RETRY_INITIAL_DELAY_MS - 1)).toBe(true);
+  expect(retries.isWaiting(runId, EVENT_SESSION_RETRY_INITIAL_DELAY_MS)).toBe(false);
+  const previous = retries.take(runId);
+  expect(retries.isMarked(runId)).toBe(false);
+  retries.pause(runId, previous, EVENT_SESSION_RETRY_INITIAL_DELAY_MS);
+  expect(retries.isMarked(runId)).toBe(true);
+  expect(retries.take(runId)).toMatchObject({ attempts: 0, firstRefusedAt: 0 });
+});
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);

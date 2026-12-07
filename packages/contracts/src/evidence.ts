@@ -9,7 +9,8 @@ export type EvidenceEnvelopeEventKind =
   | "skill_export"
   | "browser_content_guard"
   | "external_writeback"
-  | "cron_job_executed";
+  | "cron_job_executed"
+  | "trigger_delivery";
 
 export type EvidenceEnvelopeSignatureStatus = "signed_hmac" | "unsigned_local" | "verification_failed";
 

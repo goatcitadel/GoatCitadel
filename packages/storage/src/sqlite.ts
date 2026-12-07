@@ -6,13 +6,18 @@ import { upgradeMemoryRecallSchema } from "./memory-recall-schema.js";
 import { upgradeBackgroundLearningQueueIndexes } from "./background-learning-schema.js";
 import { upgradeImprovementWatchEvidence } from "./improvement-watch-schema.js";
 import { upgradePromptPackWatchBindings } from "./prompt-pack-watch-schema.js";
-import { backfillChatStreamSequenceState, createChatStreamSequenceState, reconcileChatStreamSequenceState } from "./chat-stream-sequence-schema.js";
+import {
+  backfillChatStreamSequenceState,
+  createChatStreamSequenceState,
+  reconcileChatStreamSequenceState,
+} from "./chat-stream-sequence-schema.js";
 import { upgradeMemoryNoteOrigins } from "./memory-note-schema.js";
 import { APPROVAL_EXECUTION_LINKAGE_SQLITE_SQL } from "./approval-execution-linkage-migration.js";
 import { MODEL_COMPARISON_CLAIM_SCHEMA_SQL } from "./model-comparison-claim-schema.js";
 import { APPROVAL_EXECUTION_LINKAGE_INDEX_REPAIR_SQLITE_SQL } from "./approval-execution-linkage-index-repair.js";
 import { createChannelGuidedSetupSchema } from "./channel-guided-setup-schema.js";
 import { createMailDraftSchema } from "./mail-draft-schema.js";
+import { createTriggerSchema } from "./trigger-schema.js";
 import { PAUSE_DORMANT_NO_AGENT_CRON_JOBS_SQLITE_SQL } from "./pause-dormant-no-agent-cron.js";
 import { RESET_CHAT_REVIEW_DEPTH_SQLITE_SQL } from "./chat-review-depth-reset-migration.js";
 import { upgradeChatRoutedContextAdmissionSchema } from "./chat-routed-context-admission-schema.js";
@@ -7614,6 +7619,8 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       { version: 289, name: "chat_stream_sequence_state", up: createChatStreamSequenceState },
       { version: 290, name: "chat_stream_sequence_backfill", up: backfillChatStreamSequenceState },
       { version: 291, name: "chat_stream_sequence_reconcile", up: reconcileChatStreamSequenceState },
+      { version: 292, name: "trigger_storage", up: createTriggerSchema },
+      { version: 293, name: "trigger_storage_convergence", up: () => undefined },
     ],
   },
 ];

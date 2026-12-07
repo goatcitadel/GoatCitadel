@@ -3333,6 +3333,54 @@
       "evidence": "Focused tests cover Chat and model isolation, cooldown and probe timing, and concurrent recovery.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/trigger-webhook-service.ts",
+      "planStep": "C0",
+      "reason": "F9 Task 9.2 binds signed trigger ingress to its keychain reference and revision-fenced delivery repository.",
+      "evidence": "trigger-webhooks.test.ts covers signature binding, key ownership, concurrent delivery, and disable during verification.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
+      "path": "apps/gateway/src/services/gmail-trigger-poller.ts",
+      "planStep": "C0",
+      "reason": "F9 Task 9.3 owns label-scoped Gmail history polling, OAuth permission checks, and durable receipts.",
+      "evidence": "gmail-trigger-poller.test.ts covers replay across reopen, opt-in body reads, cursor preservation, and scheduler shutdown.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
+      "path": "apps/gateway/src/services/trigger-dispatch-service.ts",
+      "planStep": "C0",
+      "reason": "F9 Task 9.4 owns atomic trigger intake, redacted evidence, and the pending delivery sweep through canonical cron admission.",
+      "evidence": "trigger-dispatch-service.test.ts covers reviewed webhook and Gmail dispatch, untrusted field projection, durable daily caps, and the off switch.",
+      "maxHostCallbacks": 1,
+      "maxDependencyMemberAccesses": 7
+    },
+    {
+      "path": "apps/gateway/src/services/trigger-management-service.ts",
+      "planStep": "C0",
+      "reason": "F9 Task 9.5 owns operator-reviewed trigger binding, scoped delivery history, and one-time signing key custody.",
+      "evidence": "trigger-management-service.test.ts and cron-config-generation-owner.test.ts cover scoped readback, atomic binding, and key rotation.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/trigger-creation-recovery.ts",
+      "planStep": "C0",
+      "reason": "F9 review adds a durable recovery receipt and scoped repository writes for atomic trigger creation.",
+      "evidence": "cron-config-generation-owner.test.ts exercises recovery of a committed Gmail cursor, trigger, and job binding.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 4
+    },
+    {
+      "path": "apps/gateway/src/services/gmail-trigger-binding.ts",
+      "planStep": "C0",
+      "reason": "F9 review captures the Gmail history watermark for the exact reviewed account before activation.",
+      "evidence": "gmail-trigger-poller.test.ts verifies pre-activation watermark and history recovery behavior.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
     }
   ]
 }

@@ -76,6 +76,7 @@ export const EVIDENCE_EVENT_KIND_LABELS: Record<EvidenceEnvelopeEventKind, strin
   browser_content_guard: "Browser content guard",
   external_writeback: "External write",
   cron_job_executed: "Scheduled job run",
+  trigger_delivery: "Trigger delivery",
 };
 
 export function presentSetupLabel<K extends string>(

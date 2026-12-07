@@ -4,6 +4,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@goatcitadel/cont
 import type { DatabaseClient } from "./db.js";
 import { loadAndSanitize, type QuarantineEntry } from "./load-and-sanitize.js";
 import { parseJsonObject } from "./state-validators.js";
+import { triggerListSearchPattern } from "./trigger-list-search.js";
 
 export interface CronJobRepositoryOptions {
   quarantine?: { record: (entry: QuarantineEntry) => unknown };
@@ -357,8 +358,50 @@ export class CronJobRepository {
     return rows.map((row) => this.mapRow(row));
   }
 
+  public listTriggerCandidates(
+    scope: { workspaceId: string; actorId: string },
+    limit: number,
+    search?: string,
+  ): CronJobRecord[] {
+    if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
+    const pattern = triggerListSearchPattern(search);
+    const searchFilter = pattern
+      ? "AND (LOWER(job_id) LIKE LOWER(@pattern) ESCAPE '!' OR LOWER(name) LIKE LOWER(@pattern) ESCAPE '!')"
+      : "";
+    const jsonText = (column: "action_config_json" | "creator_authority_json", path: string) =>
+      this.db.dialect === "postgres"
+        ? `(gc_try_parse_jsonb(${column}) #>> '{${path.split(".").join(",")}}')`
+        : `json_extract(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.${path}')`;
+    const agent = (field: string) => jsonText("action_config_json", `agentTurn.${field}`);
+    const actor = jsonText("creator_authority_json", "actorId");
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM cron_jobs
+          WHERE action = 'agent_turn' AND enabled = 1 AND ${agent("workspaceId")} = @workspaceId
+            AND ${actor} = @actorId AND COALESCE(${agent("sessionId")}, '') <> ''
+            AND ${agent("eventWake")} IS NULL AND ${agent("oneShot")} IS NULL
+            AND ${agent("commitment")} IS NULL
+            AND COALESCE(CAST(${agent("inertInboxFallback")} AS TEXT), 'false') IN ('false', '0')
+            AND ${agent("createdBy.createdByJobId")} IS NULL
+            AND COALESCE(CAST(${agent("createdBy.depth")} AS TEXT), '0') = '0'
+            AND (end_at IS NULL OR end_at > @now)
+            ${searchFilter}
+          ORDER BY job_id ASC LIMIT @limit`,
+      )
+      .all({
+        ...scope,
+        now: new Date().toISOString(),
+        limit: Math.min(100, Math.max(1, limit)),
+        ...(pattern ? { pattern } : {}),
+      });
+    assertCronJobRows(rows);
+    return rows.map((row) => this.mapRow(row));
+  }
+
   /** Bounded scheduler read. Unrelated clock jobs never consume this page. */
-  public listEventJobs(input: { afterJobId?: string; limit?: number } = {}): CronJobRecord[] {
+  public listEventJobs(
+    input: { afterJobId?: string; limit?: number; eventType?: "subagent.end" } = {},
+  ): CronJobRecord[] {
     const limit = input.limit ?? 21,
       afterJobId = input.afterJobId ?? "";
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 || afterJobId.length > 64)
@@ -367,11 +410,16 @@ export class CronJobRepository {
       this.db.dialect === "postgres"
         ? "jsonb_typeof(CAST(action_config_json AS jsonb)->'agentTurn'->'eventWake')='object'"
         : "json_type(CASE WHEN json_valid(action_config_json) THEN action_config_json ELSE '{}' END,'$.agentTurn.eventWake')='object'";
+    const eventTypeFilter = input.eventType
+      ? this.db.dialect === "postgres"
+        ? " AND CAST(action_config_json AS jsonb) #>> '{agentTurn,eventWake,eventType}' = @eventType"
+        : " AND json_extract(CASE WHEN json_valid(action_config_json) THEN action_config_json ELSE '{}' END, '$.agentTurn.eventWake.eventType') = @eventType"
+      : "";
     const rows = this.db
       .prepare(
-        `SELECT * FROM cron_jobs WHERE action='agent_turn' AND enabled=1 AND job_id>@afterJobId AND ${eventObject} ORDER BY job_id ASC LIMIT @limit`,
+        `SELECT * FROM cron_jobs WHERE action='agent_turn' AND enabled=1 AND job_id>@afterJobId AND ${eventObject}${eventTypeFilter} ORDER BY job_id ASC LIMIT @limit`,
       )
-      .all({ afterJobId, limit });
+      .all({ afterJobId, limit, ...(input.eventType ? { eventType: input.eventType } : {}) });
     assertCronJobRows(rows);
     return rows.map((row) => this.mapRow(row));
   }

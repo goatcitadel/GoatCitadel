@@ -131,8 +131,13 @@ export async function runFollowThroughEventSweep(runtime: FollowThroughEventSwee
     now = runtime.now?.() ?? new Date();
   const pageKey = "follow_through_event_sweep_page_v1",
     page = await storage.systemSettings.get<{ lastJobId: string }>(pageKey);
-  let candidates = await storage.cronJobs.listEventJobs({ afterJobId: page?.value.lastJobId ?? "", limit: 21 });
-  if (!candidates.length && page?.value.lastJobId) candidates = await storage.cronJobs.listEventJobs({ limit: 21 });
+  let candidates = await storage.cronJobs.listEventJobs({
+    afterJobId: page?.value.lastJobId ?? "",
+    limit: 21,
+    eventType: "subagent.end",
+  });
+  if (!candidates.length && page?.value.lastJobId)
+    candidates = await storage.cronJobs.listEventJobs({ limit: 21, eventType: "subagent.end" });
   const jobs = candidates.slice(0, 20),
     summary = { scanned: 0, queued: 0, duplicates: 0, blocked: 0, truncated: candidates.length > jobs.length };
   const service = new FollowThroughEventWakeService({

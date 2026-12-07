@@ -13,7 +13,8 @@ export type AcceptedWebhookSource =
   | "nextcloud-talk"
   | "google-chat"
   | "qqbot"
-  | "wecom";
+  | "wecom"
+  | "trigger";
 
 export type AcceptedWebhookRateLimit = ReturnType<FastifyInstance["createRateLimit"]>;
 
@@ -49,18 +50,22 @@ export function buildWebhookIngressRateLimitKey(request: FastifyRequest): string
 export function createAcceptedWebhookRateLimit(
   fastify: Pick<FastifyInstance, "createRateLimit">,
   source: AcceptedWebhookSource,
+  triggerMax?: (request: FastifyRequest) => number,
 ): AcceptedWebhookRateLimit | undefined {
   if (typeof fastify.createRateLimit !== "function") {
     return undefined;
   }
   const { maxAccepted } = resolveWebhookRateLimitConfig();
   return fastify.createRateLimit({
-    max: maxAccepted,
+    max: source === "trigger" ? (triggerMax ?? maxAccepted) : maxAccepted,
     timeWindow: WEBHOOK_RATE_LIMIT_WINDOW,
-    skipOnError: true,
-    allowList: (request) => isLoopbackRateLimitAllowlisted(request.ip, request),
+    skipOnError: source !== "trigger",
+    allowList: (request) => source !== "trigger" && isLoopbackRateLimitAllowlisted(request.ip, request),
     keyGenerator: (request) => {
       const params = readRequestParams(request.params);
+      if (source === "trigger") {
+        return "webhook-accepted:trigger:" + String(params.triggerId);
+      }
       const connectionId = readNonEmptyString(params.connectionId) ?? "unknown-connection";
       const resolvedSource = resolveWebhookSource(request, source);
       return `webhook-accepted:${resolvedSource}:${connectionId}:${request.ip}`;
@@ -95,6 +100,40 @@ export async function enforceAcceptedWebhookRateLimit(
     retryAfterSeconds,
   });
   return true;
+}
+
+const WEBHOOK_SIGNATURE_FAILURE_LIMIT = 8;
+const WEBHOOK_SIGNATURE_FAILURE_WINDOW_MS = 60_000;
+const WEBHOOK_SIGNATURE_FAILURE_CAPACITY = 4_096;
+
+/** Bounded per-source cooldown for signature failures before credential reads. */
+export class WebhookSignatureFailureThrottle {
+  private readonly failures = new Map<string, { count: number; expiresAt: number }>();
+
+  public retryAfter(ip: string, nowMs: number): number | undefined {
+    const bucket = this.failures.get(ip);
+    if (!bucket) return undefined;
+    if (bucket.expiresAt <= nowMs) {
+      this.failures.delete(ip);
+      return undefined;
+    }
+    if (bucket.count < WEBHOOK_SIGNATURE_FAILURE_LIMIT) return undefined;
+    return Math.ceil((bucket.expiresAt - nowMs) / 1000);
+  }
+
+  public recordFailure(ip: string, nowMs: number): void {
+    const bucket = this.failures.get(ip);
+    if (bucket && bucket.expiresAt > nowMs) {
+      bucket.count += 1;
+      return;
+    }
+    if (!bucket && this.failures.size >= WEBHOOK_SIGNATURE_FAILURE_CAPACITY) {
+      const oldest = this.failures.keys().next().value;
+      if (oldest !== undefined) this.failures.delete(oldest);
+    }
+    this.failures.delete(ip);
+    this.failures.set(ip, { count: 1, expiresAt: nowMs + WEBHOOK_SIGNATURE_FAILURE_WINDOW_MS });
+  }
 }
 
 export function isLoopbackRateLimitAllowlisted(ip: string, request?: Pick<FastifyRequest, "headers" | "ips">): boolean {

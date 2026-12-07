@@ -182,6 +182,7 @@ export interface RuntimeSettings {
     documentEditingV1Enabled?: boolean;
     canvasWidgetsV1Enabled?: boolean;
     canvasHtmlWidgetsV1Enabled?: boolean;
+    inboundTriggersV1Enabled?: boolean;
     desktopErrandsV1Enabled?: boolean;
     /** Inbound channel voice ingestion (B2a). On by default; an explicit false restores the pre-voice placeholder/drop behavior for Telegram/WhatsApp/Slack/Discord. */
     channelVoiceInboundV1Enabled?: boolean;

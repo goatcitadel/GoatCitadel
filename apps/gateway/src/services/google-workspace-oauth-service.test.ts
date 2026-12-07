@@ -155,6 +155,43 @@ describe("Google Workspace sign-in", { timeout: 60_000 }, () => {
       ctx.service.normalizeToolRequest({ ...request, args: { ...request.args, query: query + " is:unread" } }),
     ).rejects.toThrow(/Gmail query is too long/);
   });
+  it("applies saved Gmail switches and scopes to background trigger reads", async () => {
+    const ctx = setup();
+    const connection = await googleConnection();
+    await connect(ctx, connection.connectionId, ["gmail.read"], { scope: GMAIL_READONLY });
+    const saved = await storage.integrationConnections.get(connection.connectionId);
+    await storage.integrationConnections.update(connection.connectionId, { workspaceId: "mail-workspace" });
+    const input = { connectionId: connection.connectionId, workspaceId: "mail-workspace", requestContent: true };
+    const { revision } = await storage.integrationConnections.get(connection.connectionId);
+    const initial = await ctx.service.resolveGmailTriggerAccess({ ...input, expectedConnectionRevision: revision });
+    await expect(ctx.service.getGmailTriggerReview(connection.connectionId, revision)).resolves.toEqual({
+      accountLabel: expect.any(String),
+    });
+    await expect(ctx.service.getGmailTriggerReview(connection.connectionId, "stale-review")).resolves.toBeUndefined();
+    await expect(
+      ctx.service.resolveGmailTriggerAccess({ ...input, expectedConnectionRevision: "stale-review" }),
+    ).rejects.toThrow(/reviewed Gmail connection changed/);
+    expect(initial).toMatchObject({ fullContent: false, accessToken: "access-1", signInId: expect.any(String) });
+    await expect(ctx.service.resolveGmailTriggerAccess({ ...input, workspaceId: "foreign" })).rejects.toThrow(
+      /not available/,
+    );
+    await storage.integrationConnections.update(connection.connectionId, {
+      config: { ...saved.config, gmailContentRead: true },
+    });
+    await expect(
+      ctx.service.resolveGmailTriggerAccess({ ...input, signInId: initial.signInId }),
+    ).resolves.toMatchObject({ fullContent: true });
+    await expect(ctx.service.resolveGmailTriggerAccess({ ...input, signInId: "replaced-sign-in" })).rejects.toThrow(
+      /sign-in changed/,
+    );
+    await storage.integrationConnections.update(connection.connectionId, {
+      config: { ...saved.config, gmailRead: false, gmailContentRead: true },
+    });
+    await expect(ctx.service.resolveGmailTriggerAccess({ ...input, signInId: initial.signInId })).rejects.toThrow(
+      /Search Gmail is turned off/,
+    );
+  });
+
   it("keeps full-message reads opt-in and requires both grants for replies and draft sends", async () => {
     const ctx = setup();
     const connection = await googleConnection();

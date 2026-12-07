@@ -1,6 +1,8 @@
 import {
   NotFoundError,
   ValidationError,
+  isInboundTriggerEventType,
+  type CronEventSource,
   type CronJobRecord,
   type CronRunRecord,
   type HookRunRecord,
@@ -87,6 +89,17 @@ export class CronEventSessionRetries {
     return retry;
   }
 
+  /** Keep a paused occurrence eligible for the next cadence without spending a retry. */
+  public pause(runId: string, previous = this.retries.get(runId), now = Date.now()): void {
+    this.retries.set(runId, {
+      firstRefusedAt: previous?.firstRefusedAt ?? now,
+      attempts: previous?.attempts ?? 0,
+      nextAttemptAt: now + EVENT_SESSION_RETRY_INITIAL_DELAY_MS,
+      lastError: previous?.lastError ?? "Inbound triggers are paused.",
+      lastErrorClass: previous?.lastErrorClass ?? "trigger_paused",
+    });
+  }
+
   /**
    * Records a deferred attempt with its reason. Returns "deadline" once the occurrence is older than
    * the ceiling. Logs the first deferral and any change of cause at warn; busy refusals only at debug.
@@ -128,7 +141,12 @@ export async function isEventOccurrenceSourceAvailable(
   run: CronRunRecord,
   job: CronJobRecord,
   readEvent: (eventId: string) => Promise<HookRunRecord>,
+  validateTrigger?: (source: CronEventSource, jobId: string, revision: number) => Promise<boolean>,
 ): Promise<boolean> {
+  const source = run.actionSnapshot.eventSource;
+  if (source && isInboundTriggerEventType(source.eventType)) {
+    return (await validateTrigger?.(source, job.jobId, run.jobRevision)) ?? false;
+  }
   const eventId = (run.actionSnapshot.eventSource as { eventId?: unknown } | undefined)?.eventId;
   if (typeof eventId !== "string") return false;
   try {

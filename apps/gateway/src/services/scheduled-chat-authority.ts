@@ -6,6 +6,8 @@ import {
   isDurableRunTerminal,
   readDurableChatTurnExecutionPayloadAuthority,
   hasCurrentCronCreatorAuthority,
+  isInboundTriggerEventType,
+  renderTriggeredCronPrompt,
   type ApprovalRequest,
   type ChatTurnFeatureReferences,
   type CronAgentTurnConfig,
@@ -19,6 +21,7 @@ import {
   type CanonicalCronChatAdmissionIdentity,
 } from "./chat-durable-runtime-authority.js";
 import { normalizeAgentTurnCronActionConfig } from "./gateway/cron-agent-turn-support.js";
+import { assertTriggerOccurrenceEvidence } from "./trigger-dispatch-service.js";
 import { buildAutonomousTurnContext, SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "./gateway/autonomous-turn-policy.js";
 import {
   buildScheduledCreatorIntersectionProfile,
@@ -28,7 +31,7 @@ import {
 export type ScheduledOccurrenceReference = NonNullable<ChatTurnFeatureReferences["scheduledOccurrence"]>;
 export interface ScheduledChatAuthorityHost {
   storage: Pick<AsyncStorage, "cronJobs" | "cronRuns" | "permissionProfiles"> &
-    Partial<Pick<AsyncStorage, "agentCommitments">>;
+    Partial<Pick<AsyncStorage, "agentCommitments" | "triggers">>;
   listToolNames(): string[];
   isFeatureEnabled(flag: string): Promise<boolean>;
 }
@@ -91,6 +94,7 @@ export async function readCurrentScheduledOccurrence(
     run.actionSnapshot.actionConfig as Record<string, unknown>,
   )?.agentTurn;
   if (!config || config.inertInboxFallback) fail("Scheduled occurrence is an inert reminder.");
+  await assertTriggerOccurrenceEvidence(host, run);
   return { run, identity, config, job };
 }
 
@@ -134,7 +138,7 @@ export async function assertScheduledOccurrenceCurrent(
     (run.childSessionId && run.childSessionId !== admission.identity.sessionId) ||
     (run.childTurnId && run.childTurnId !== identity.turnId) ||
     (run.childDurableRunId && run.childDurableRunId !== identity.durableRunId) ||
-    admission.admittedRequest.content !== config.prompt ||
+    admission.admittedRequest.content !== renderTriggeredCronPrompt(config.prompt, run.actionSnapshot.eventSource) ||
     admission.admittedRequest.permissionProfileId !== SCHEDULED_TURN_PERMISSION_PROFILE_ID ||
     (config.sessionId && config.sessionId !== admission.identity.sessionId)
   )
@@ -145,6 +149,9 @@ export async function assertScheduledOccurrenceCurrent(
     runId: run.runId,
     sessionId: admission.identity.sessionId,
   }).policyContext;
+  if (isInboundTriggerEventType(run.actionSnapshot.eventSource?.eventType)) {
+    expectedPolicy.sourceTrustLevel = "untrusted_external";
+  }
   {
     const creatorId = config.createdBy.permissionProfileId?.trim();
     if (!creatorId) fail("Scheduled creator has no permission profile provenance.");

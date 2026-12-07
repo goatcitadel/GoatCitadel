@@ -1,0 +1,17 @@
+@layer components {
+  .cockpit-trigger-delivery {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  @media (width >= 640px) {
+    .cockpit-trigger-delivery {
+      grid-template-columns: 6rem minmax(0, 1fr) minmax(0, 1fr) auto;
+    }
+  }
+
+  @media (width < 640px) {
+    .cockpit-dialog.cockpit-trigger-create-dialog {
+      max-height: calc(100dvh - 2rem);
+    }
+  }
+}

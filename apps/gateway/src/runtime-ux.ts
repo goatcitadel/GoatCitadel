@@ -351,7 +351,7 @@ function compactMeta(value: unknown): unknown {
         compactMeta({
           reqId: req.id,
           method: req.method,
-          url: req.url,
+          url: requestUrlForLogging(req.url),
         }) as Record<string, unknown>,
       );
       continue;
@@ -413,7 +413,7 @@ function summarizeRequestMeta(request: Record<string, unknown>): Record<string, 
   return dropUndefined({
     id: request.id,
     method: request.method ?? raw?.method,
-    url: request.url ?? raw?.url,
+    url: requestUrlForLogging(request.url ?? raw?.url),
     route: readNestedText(request.routeOptions, "url"),
     correlationId: request.correlationId,
     traceId: request.traceId,
@@ -423,6 +423,13 @@ function summarizeRequestMeta(request: Record<string, unknown>): Record<string, 
     authActorSource: request.authActorSource,
     idempotencyKey: request.idempotencyKey,
   });
+}
+
+function requestUrlForLogging(url: unknown): unknown {
+  if (typeof url !== "string") return url;
+  const path = url.split("?", 1)[0] ?? url;
+  // The webhook rejects credentials in the query, including percent-encoded names.
+  return /^\/api\/v1\/triggers\/[^/]+\/fire\/?$/u.test(path) ? path : url;
 }
 
 function summarizeResponseMeta(response: Record<string, unknown>): Record<string, unknown> {

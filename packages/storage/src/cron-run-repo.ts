@@ -5,6 +5,8 @@ import {
   NotFoundError,
   ValidationError,
   isCronRunTerminalStatus,
+  isInboundTriggerEventType,
+  TRIGGER_DAILY_RUN_CAP,
   type CronJobAction,
   type CronRunActiveStatus,
   type CronRunBeginInput,
@@ -37,6 +39,7 @@ import {
   parseStoredObject,
 } from "./cron-run-validation.js";
 import type { DatabaseClient } from "./db.js";
+import { TriggerRepository } from "./trigger-repo.js";
 
 const ACTIVE_STATUSES = "'admitting', 'admitted', 'running', 'waiting'";
 
@@ -74,6 +77,7 @@ interface CronRunRow {
 }
 
 interface CronJobExecutionRow {
+  enabled: number | bigint | string;
   job_id: string;
   revision: number | string;
   action: CronJobAction;
@@ -146,7 +150,7 @@ export class CronRunRepository {
       LIMIT @limit
     `);
     const selectJob = `
-      SELECT job_id, revision, action, action_config_json, execution_generation, active_run_id, citadel_id
+      SELECT job_id, revision, action, action_config_json, execution_generation, active_run_id, citadel_id, enabled
       FROM cron_jobs
       WHERE job_id = ?
       LIMIT 1
@@ -333,8 +337,10 @@ export class CronRunRepository {
     const scheduledFor = normalizeTimestamp(input.scheduledFor, "scheduledFor");
     const trigger = normalizeTrigger(input.trigger ?? "scheduled_due");
     const runId = normalizeOptional(input.runId, "runId") ?? randomUUID();
-    const normalizedNow = normalizeTimestamp(now ?? this.readDatabaseNow(), "now");
     const eventSource = normalizeCronEventSource(input.eventSource);
+    const inboundSource = eventSource && isInboundTriggerEventType(eventSource.eventType) ? eventSource : undefined;
+    const initialNow =
+      now === undefined && inboundSource ? undefined : normalizeTimestamp(now ?? this.readDatabaseNow(), "now");
     const operatorAction = input.operatorAction;
     if (
       operatorAction &&
@@ -374,7 +380,7 @@ export class CronRunRepository {
       }
       return { outcome: "duplicate", run: duplicate };
     };
-    return this.db.transaction("immediate", () => {
+    const result = this.db.transaction<CronRunBeginResult | typeof TRIGGER_DAILY_RUN_CAP>("immediate", () => {
       const duplicate = this.getByAdmission(jobId, admissionKey);
       if (duplicate) return replay(duplicate);
       const runIdCollision = this.get(runId);
@@ -423,6 +429,11 @@ export class CronRunRepository {
           config.eventType !== eventSource.eventType ||
           config.workspaceId !== eventSource.workspaceId ||
           config.hookId !== eventSource.sourceConnectionId ||
+          (isInboundTriggerEventType(eventSource.eventType) &&
+            (Number(job.enabled) !== 1 ||
+              agentTurn?.workspaceId !== eventSource.workspaceId ||
+              config.version !== 1 ||
+              config.sourceSessionId !== agentTurn.sessionId)) ||
           admissionKey !== `event:${eventSource.eventId}`
         )
           throw new ConflictError({ message: "The event no longer matches this reviewed job's trigger." });
@@ -442,6 +453,19 @@ export class CronRunRepository {
       if (input.expectedExecutionGeneration !== undefined && historicalGeneration > expectedGeneration)
         throw new ConflictError({ message: "This schedule's execution history requires reconciliation." });
       const executionGeneration = Math.max(expectedGeneration, historicalGeneration) + 1;
+      let normalizedNow = initialNow;
+      if (inboundSource) {
+        const triggers = new TriggerRepository(this.db);
+        if (
+          !triggers.reserveCronDispatch(inboundSource, jobId, revision, () => {
+            normalizedNow ??= normalizeTimestamp(this.readDatabaseNow(), "now");
+            return normalizedNow;
+          })
+        ) {
+          return TRIGGER_DAILY_RUN_CAP;
+        }
+      }
+      normalizedNow ??= normalizeTimestamp(this.readDatabaseNow(), "now");
       const reserved = this.reserveJobGenerationStmt.run({
         jobId,
         runId,
@@ -451,6 +475,8 @@ export class CronRunRepository {
         now: normalizedNow,
       });
       if (reserved.changes === 0) {
+        // An unsuccessful trigger admission must roll back its debit.
+        if (inboundSource) throw staleGenerationError({ runId, jobId, executionGeneration });
         const currentJob = this.readJob(jobId);
         if (currentJob.active_run_id) {
           const activeRun = this.get(currentJob.active_run_id);
@@ -461,7 +487,6 @@ export class CronRunRepository {
         throw staleGenerationError({ runId, jobId, executionGeneration });
       }
 
-      const jobRevision = normalizeInteger(job.revision, "revision", 1);
       const actionSnapshotJson = normalizeBoundedJson(
         {
           action: job.action,
@@ -479,7 +504,7 @@ export class CronRunRepository {
         admissionKey,
         executionGeneration,
         trigger,
-        jobRevision,
+        jobRevision: revision,
         action: job.action,
         actionSnapshotJson,
         scheduledFor,
@@ -491,6 +516,13 @@ export class CronRunRepository {
       }
       return { outcome: "begun", run };
     });
+    if (result === TRIGGER_DAILY_RUN_CAP) {
+      throw new ConflictError({
+        message: "Trigger daily run cap reached.",
+        details: { reason: TRIGGER_DAILY_RUN_CAP },
+      });
+    }
+    return result;
   }
 
   public begin(input: CronRunBeginInput, now?: string): CronRunBeginResult {

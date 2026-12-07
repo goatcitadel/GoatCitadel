@@ -183,6 +183,7 @@ export interface FeatureFlagsConfig {
   documentEditingV1Enabled?: boolean;
   canvasWidgetsV1Enabled?: boolean;
   canvasHtmlWidgetsV1Enabled?: boolean;
+  inboundTriggersV1Enabled?: boolean;
   desktopErrandsV1Enabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
   channelVoiceReplyV1Enabled?: boolean;
@@ -923,6 +924,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["documentEditingV1Enabled", process.env.GOATCITADEL_FEATURE_DOCUMENT_EDITING_V1_ENABLED],
     ["canvasWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_WIDGETS_V1_ENABLED],
     ["canvasHtmlWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_HTML_WIDGETS_V1_ENABLED],
+    ["inboundTriggersV1Enabled", process.env.GOATCITADEL_FEATURE_INBOUND_TRIGGERS_V1_ENABLED],
     ["channelVoiceInboundV1Enabled", process.env.GOATCITADEL_FEATURE_CHANNEL_VOICE_INBOUND_V1_ENABLED],
     ["plannerFastPathV1Disabled", process.env.GOATCITADEL_FEATURE_PLANNER_FAST_PATH_V1_DISABLED],
     ["parallelToolExecutionV1Disabled", process.env.GOATCITADEL_FEATURE_PARALLEL_TOOL_EXECUTION_V1_DISABLED],

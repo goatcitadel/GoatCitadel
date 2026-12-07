@@ -8,6 +8,7 @@ import {
   ConflictError,
   canReadCitadel,
   isCronRunTerminalStatus,
+  isInboundTriggerEventType,
   NotFoundError,
   PolicyViolationError,
   redactSecretText,
@@ -222,7 +223,9 @@ export interface CronAutomationServiceDeps {
   specOwner: CronSpecMutationOwner;
   publishRealtime: (eventType: string, source: string, payload?: Record<string, unknown>) => Promise<unknown>;
   requireFeatureEnabled: (flag: "cronReviewQueueV1Enabled") => Promise<void>;
-  isFeatureEnabled: (flag: "cronReviewQueueV1Enabled" | "cronEvidenceV1Enabled") => Promise<boolean>;
+  isFeatureEnabled: (
+    flag: "cronReviewQueueV1Enabled" | "cronEvidenceV1Enabled" | "inboundTriggersV1Enabled",
+  ) => Promise<boolean>;
   /**
    * Records a signed evidence envelope for a completed/failed cron run.
    * Optional and best-effort: envelope failure must never fail the run
@@ -882,7 +885,7 @@ export class CronAutomationService {
     if (current.status !== "admitting") {
       return await this.reconcileCanonicalAgentTurnChild(current);
     }
-    if (this.eventSessionRetries.isWaiting(current.runId)) {
+    if (this.eventSessionRetries.isWaiting(current.runId) || (await this.pauseTriggerChildIfDisabled(current))) {
       return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
     }
 
@@ -917,8 +920,12 @@ export class CronAutomationService {
     if (retrying) {
       let available: boolean;
       try {
-        available = await isEventOccurrenceSourceAvailable(storage, current, job, (eventId) =>
-          storage.hookRuns.get(eventId),
+        available = await isEventOccurrenceSourceAvailable(
+          storage,
+          current,
+          job,
+          (eventId) => storage.hookRuns.get(eventId),
+          (source, jobId, revision) => storage.triggers.validateCronDispatchSource(source, jobId, revision),
         );
       } catch (error) {
         return await this.deferEventOccurrence(current, retrying, error);
@@ -933,6 +940,9 @@ export class CronAutomationService {
             failureMessage: EVENT_SOURCE_UNAVAILABLE_MESSAGE,
           });
       }
+    }
+    if (await this.pauseTriggerChildIfDisabled(current, retrying)) {
+      return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
     }
     let admittedSummary;
     try {
@@ -1009,6 +1019,20 @@ export class CronAutomationService {
     return await this.settleCanonicalAgentTurnCronRun(current, "failed", {
       failureMessage: busy ? EVENT_SESSION_BUSY_DEADLINE_MESSAGE : eventRetryDeadlineMessage(deferral.message),
     });
+  }
+
+  private async pauseTriggerChildIfDisabled(
+    current: CronRunRecord,
+    retrying?: Parameters<CronEventSessionRetries["pause"]>[1],
+  ): Promise<boolean> {
+    if (
+      !isInboundTriggerEventType(current.actionSnapshot.eventSource?.eventType) ||
+      (await this.deps.isFeatureEnabled("inboundTriggersV1Enabled")) ||
+      (await this.readEventOccurrenceChild(current)) === "exists"
+    )
+      return false;
+    this.eventSessionRetries.pause(current.runId, retrying);
+    return true;
   }
 
   /** Whether the occurrence's deterministic durable child was committed; "unknown" if it could not be read. */

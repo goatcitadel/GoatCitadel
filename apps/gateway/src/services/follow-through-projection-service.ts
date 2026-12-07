@@ -250,7 +250,11 @@ export class FollowThroughProjectionService {
                 : ended
                   ? "This schedule ended. Review its timing before starting future work."
                   : event
-                    ? "Runs after a verified subagent completion in this conversation. Quiet hours defer event checks."
+                    ? job.actionConfig?.agentTurn?.eventWake?.eventType === "trigger.mail"
+                      ? "Runs after a Gmail delivery to the bound trigger."
+                      : job.actionConfig?.agentTurn?.eventWake?.eventType === "trigger.webhook"
+                        ? "Runs after a verified webhook delivery to the bound trigger."
+                        : "Runs after a verified subagent completion in this conversation. Quiet hours defer event checks."
                     : undefined)),
         ownerHref: `/work/schedules?jobId=${encodeURIComponent(job.jobId)}`,
       });
