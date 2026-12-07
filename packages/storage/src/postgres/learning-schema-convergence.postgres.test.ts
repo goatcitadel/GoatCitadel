@@ -62,12 +62,6 @@ for (const historical of [false, true]) {
               INSERT INTO chat_stream_sequence_state VALUES ('turn-a', 5), ('turn-b', 20);
             `);
             applyPostgresMigrationsSync(db);
-            const streamState = db
-              .prepare(
-                "SELECT CAST(last_sequence AS TEXT) AS sequence FROM chat_stream_sequence_state WHERE turn_id = ?",
-              )
-              .get<{ sequence: string }>("turn-a");
-            assert.equal(streamState?.sequence, "16");
             const generation = db
               .prepare("SELECT generation FROM memory_recall_state WHERE singleton = 1")
               .get<{ generation: number | bigint }>()?.generation;
@@ -92,7 +86,19 @@ for (const historical of [false, true]) {
               [241, "learning_schema_convergence"],
             ],
           );
+          const streamCounters = db.prepare(`
+            SELECT turn_id, CAST(last_sequence AS TEXT) AS sequence
+            FROM chat_stream_sequence_state ORDER BY turn_id
+          `);
+          const expectedCounters = historical
+            ? [
+                { turn_id: "turn-a", sequence: "16" },
+                { turn_id: "turn-b", sequence: "20" },
+              ]
+            : [];
+          assert.deepEqual(streamCounters.all(), expectedCounters);
           applyPostgresMigrationsSync(db);
+          assert.deepEqual(streamCounters.all(), expectedCounters);
           assert.deepEqual(learningLedger.all(), applied);
           const columnTypes = db
             .prepare(
