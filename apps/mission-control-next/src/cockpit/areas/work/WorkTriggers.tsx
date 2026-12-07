@@ -12,6 +12,8 @@ import {
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { TimeText } from "../../ui/TimeText";
+import { requestCockpitToast } from "../../ui/toast-runtime";
+import { useIsMounted } from "../../../hooks/use-is-mounted";
 import { featureSwitchHref, useFeatureSwitchOn } from "../settings/feature-switches";
 import {
   ConfirmTriggerChange,
@@ -20,6 +22,7 @@ import {
   WebhookInstructions,
   triggerSelectClass,
 } from "./WorkTriggerDialogs";
+import "./work-triggers.css";
 
 const sourceLabels = { webhook: "Webhook", gmail: "Gmail" } as const;
 const receiptLabels = { accepted: "Accepted", duplicate: "Duplicate", rejected: "Rejected" } as const;
@@ -65,6 +68,13 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const isMounted = useIsMounted();
+
+  function setOutcome(message: string) {
+    if (!isMounted()) return;
+    setNotice(message);
+    requestCockpitToast((toast) => toast(message), isMounted);
+  }
   const items = query.data?.triggers ?? [];
   const jobs = query.data?.jobs ?? [];
   const gmail = query.data?.gmailConnections ?? [];
@@ -93,7 +103,7 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
 
   function finishSetup(result: TriggerCreateResponse, message: string) {
     show(result.signingSecret ? { type: "reveal", item: result.trigger, secret: result.signingSecret } : undefined);
-    setNotice(message);
+    setOutcome(message);
   }
 
   return (
@@ -106,9 +116,9 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           Create trigger
         </Button>
       </div>
-      {query.isPending ? <p role="status">Loading triggers…</p> : null}
+      {query.isPending ? <p aria-busy="true">Loading triggers…</p> : null}
       {query.isError ? (
-        <div className="flex flex-wrap items-center gap-2" role="alert">
+        <div className="flex flex-wrap items-center gap-2">
           <p>
             {query.data ? "Could not refresh triggers. Showing the last loaded results." : "Could not load triggers."}
           </p>
@@ -183,7 +193,7 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
             <ul className="m-0 list-none p-0">
               {deliveries.map((receipt) => (
                 <li
-                  className="grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 border-t border-line-subtle py-2 text-sm sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                  className="cockpit-trigger-delivery grid items-start gap-x-3 gap-y-1 border-t border-line-subtle py-2 text-sm"
                   key={receipt.deliveryId}
                 >
                   <span className={`col-start-1 row-start-1 font-semibold ${receiptColors[receipt.outcome]}`}>
@@ -206,14 +216,12 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           )}
         </section>
       ) : null}
-      <p className="text-sm text-fg-secondary" role="status">
-        {notice}
-      </p>
+      <p className="text-sm text-fg-secondary">{notice}</p>
       {overlay?.type === "create" ? (
         <Dialog
           open
           title="Create trigger"
-          contentClassName="max-sm:max-h-[calc(100dvh-2rem)]"
+          contentClassName="cockpit-trigger-create-dialog"
           description="Choose the reviewed job this trigger can start."
           onOpenChange={(open) => {
             if (!open && !busy) show();
@@ -296,11 +304,11 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
               } else if (overlay.type === "test") {
                 const receipt = await sendTriggerTest(workspaceId, activeItem.triggerId, activeItem.revision);
                 setSelected("");
-                setNotice(`Test event ${receiptLabels[receipt.outcome].toLowerCase()}. ${deliveryReason(receipt)}`);
+                setOutcome(`Test event ${receiptLabels[receipt.outcome].toLowerCase()}. ${deliveryReason(receipt)}`);
                 show();
               } else {
                 await setTriggerEnabled(workspaceId, activeItem.triggerId, activeItem.revision, !activeItem.enabled);
-                setNotice(activeItem.enabled ? "Trigger disabled." : "Trigger enabled.");
+                setOutcome(activeItem.enabled ? "Trigger disabled." : "Trigger enabled.");
                 show();
               }
             });
@@ -324,9 +332,9 @@ export function deliveryReason(receipt: TriggerPublicDelivery): string {
   if (receipt.reason === "dispatch_pending") return "Waiting to start the job.";
   if (receipt.reason === "daily_run_cap") return "Daily run cap reached.";
   if (receipt.reason === "reviewed_job_unavailable") return "Reviewed job unavailable.";
-  if (receipt.reason === "evidence_unavailable") return "Delivery evidence unavailable.";
+  if (receipt.reason === "evidence_unavailable") return "The saved payload is unavailable.";
   if (receipt.reason === "reviewed_job_changed") return "The trigger or reviewed job changed.";
   if (receipt.reason === "reviewed_job_ended") return "The reviewed job has ended.";
   if (receipt.reason === "evidence_binding_changed") return "The delivery no longer matches the reviewed binding.";
-  return receipt.outcome === "accepted" ? "Job admitted." : "The delivery could not start the job.";
+  return receipt.outcome === "accepted" ? "Job accepted for execution." : "The delivery could not start the job.";
 }

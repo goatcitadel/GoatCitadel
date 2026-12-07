@@ -1,9 +1,11 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { TriggerCreateInput, TriggerPublicRecord } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Field } from "../../ui/Field";
+import { requestCockpitToast } from "../../ui/toast-runtime";
+import { useIsMounted } from "../../../hooks/use-is-mounted";
 
 const control = "min-h-9 max-w-full rounded-md border border-line bg-raised px-2 text-sm text-fg";
 export const triggerSelectClass = control + " w-max";
@@ -149,11 +151,7 @@ export function CreateTriggerForm({
           </Field>
         </div>
       </details>
-      {error ? (
-        <p role="alert" className="text-sm text-status-failed">
-          {error}
-        </p>
-      ) : null}
+      {error ? <TriggerFormError message={error} /> : null}
       <Footer>
         <Button type="button" disabled={busy} onClick={close}>
           Cancel
@@ -220,11 +218,7 @@ export function ConfirmTriggerChange({
           </pre>
         </details>
       ) : null}
-      {error ? (
-        <p className="mt-2 text-sm text-status-failed" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <TriggerFormError message={error} /> : null}
       <Footer>
         <Button disabled={busy} onClick={close}>
           Cancel
@@ -243,12 +237,18 @@ export function WebhookInstructions({ triggerId, secret }: { triggerId: string; 
     getGatewayApiBaseUrl() || window.location.origin,
   ).href;
   const [copyStatus, setCopyStatus] = useState("");
+  const isMounted = useIsMounted();
+  const reportCopy = (message: string) => {
+    if (!isMounted()) return;
+    setCopyStatus(message);
+    requestCockpitToast((toast) => toast(message), isMounted);
+  };
   function copy(value: string, noun: string) {
     void navigator.clipboard?.writeText(value).then(
-      () => setCopyStatus(noun + " copied."),
-      () => setCopyStatus("Copy unavailable. Select and copy the text."),
+      () => reportCopy(noun + " copied."),
+      () => reportCopy("Copy unavailable. Select and copy the text."),
     );
-    if (!navigator.clipboard) setCopyStatus("Copy unavailable. Select and copy the text.");
+    if (!navigator.clipboard) reportCopy("Copy unavailable. Select and copy the text.");
   }
   return (
     <div className="mt-3 grid gap-2 text-sm">
@@ -273,7 +273,7 @@ export function WebhookInstructions({ triggerId, secret }: { triggerId: string; 
         <p className="mt-2 text-fg-secondary">
           Sign <code>v1:&lt;Unix timestamp in seconds&gt;:&lt;JSON [trigger ID, event ID]&gt;</code>, a newline, then
           the exact body with HMAC-SHA256. Use compact JSON and a fresh event ID for each new delivery. Keep the
-          timestamp within five minutes of the Gateway.
+          timestamp within five minutes of GoatCitadel’s clock.
         </p>
         <p className="mt-2 text-fg-secondary">
           Trigger ID <code className="wrap-anywhere">{triggerId}</code>. Set the signature header to <code>v1=</code>{" "}
@@ -290,8 +290,20 @@ export function WebhookInstructions({ triggerId, secret }: { triggerId: string; 
           ].join(" \\" + "\n  ")}
         </pre>
       </details>
-      <span role="status">{copyStatus}</span>
+      <span>{copyStatus}</span>
     </div>
+  );
+}
+
+function TriggerFormError({ message }: { message: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, [message]);
+  return (
+    <p ref={ref} tabIndex={-1} className="mt-2 text-sm text-status-failed">
+      {message}
+    </p>
   );
 }
 
