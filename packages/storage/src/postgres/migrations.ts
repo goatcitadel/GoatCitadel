@@ -1,3 +1,4 @@
+import { CHAT_STREAM_SEQUENCE_BACKFILL_SQL, CHAT_STREAM_SEQUENCE_STATE_SQL } from "../chat-stream-sequence-schema.js";
 import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
@@ -15494,6 +15495,18 @@ CREATE INDEX idx_durable_runs_learning_foreground_status
   ON durable_runs(workflow_key, status, updated_at DESC);
     `,
     integritySha256: "f9dd48ff4b8c6a7a76b781cd9de2e4e5e559edcda499ad83315133439549c6b2",
+  },
+  {
+    version: 242,
+    name: "chat_stream_sequence_state",
+    sql: CHAT_STREAM_SEQUENCE_STATE_SQL,
+    integritySha256: "900a458bfa4b3e80de742ac0382802373f6eb01994a7afec8a2c822817dc4e7a",
+  },
+  {
+    version: 243,
+    name: "chat_stream_sequence_backfill",
+    sql: CHAT_STREAM_SEQUENCE_BACKFILL_SQL,
+    integritySha256: "b95fec3bb35b39916ccd178eb03febf0376273fbbc202f40c00f9786959590e6",
   },
 ];
 

@@ -1013,14 +1013,14 @@ test("current registries and checked-in manifest cover every migration exactly",
 
   // These reviewed literals are intentionally independent from the generated
   // manifest so an accidental registry-plus-manifest edit cannot self-certify.
-  assert.equal(sqlite.migrations.length, 288);
-  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 288]);
-  assert.equal(postgres.migrations.length, 241);
-  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 241]);
-  assert.equal(sqlite.migrations.at(-1)?.name, "learning_schema_convergence");
-  assert.equal(postgres.migrations.at(-1)?.name, "learning_schema_convergence");
-  assert.equal(sqlite.migrations.at(-2)?.name, "canonical_memory_note_origins");
-  assert.equal(postgres.migrations.at(-2)?.name, "canonical_memory_note_origins");
+  assert.equal(sqlite.migrations.length, 290);
+  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 290]);
+  assert.equal(postgres.migrations.length, 243);
+  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 243]);
+  assert.equal(sqlite.migrations.at(-1)?.name, "chat_stream_sequence_backfill");
+  assert.equal(postgres.migrations.at(-1)?.name, "chat_stream_sequence_backfill");
+  assert.equal(sqlite.migrations.at(-2)?.name, "chat_stream_sequence_state");
+  assert.equal(postgres.migrations.at(-2)?.name, "chat_stream_sequence_state");
   assert.equal(sqlite.migrations.find((record) => record.version === 286)?.name, "prompt_pack_pre_work_watch_bindings");
   assert.equal(
     postgres.migrations.find((record) => record.version === 239)?.name,
@@ -1181,7 +1181,7 @@ test("current registries and checked-in manifest cover every migration exactly",
       157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179,
       180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 198, 200, 204, 205, 206, 207,
       209, 210, 211, 213, 214, 215, 217, 218, 220, 223, 224, 225, 226, 227, 228, 229, 230, 231, 233, 235, 236, 237, 238,
-      239, 240,
+      239, 240, 242, 243,
     ],
   );
   assert.equal(

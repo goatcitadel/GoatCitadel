@@ -51,7 +51,17 @@ for (const historical of [false, true]) {
               CREATE INDEX idx_durable_runs_learning_foreground_status
                 ON durable_runs(workflow_key, status, updated_at DESC);
             `);
+            db.exec(`
+              INSERT INTO chat_stream_events (event_id, session_id, turn_id, sequence, chunk_type, payload_json, created_at)
+              VALUES ('legacy-event', 'session-a', 'turn-a', 16, 'done', '{}', '2026-12-07T00:00:00Z');
+            `);
             applyPostgresMigrationsSync(db);
+            const streamState = db
+              .prepare(
+                "SELECT CAST(last_sequence AS TEXT) AS sequence FROM chat_stream_sequence_state WHERE turn_id = ?",
+              )
+              .get<{ sequence: string }>("turn-a");
+            assert.equal(streamState?.sequence, "16");
             const generation = db
               .prepare("SELECT generation FROM memory_recall_state WHERE singleton = 1")
               .get<{ generation: number | bigint }>()?.generation;
@@ -59,14 +69,14 @@ for (const historical of [false, true]) {
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 241);
+              assert.equal((await runPostgresMigrations(client)).latestVersion, 243);
             } finally {
               await client.close();
             }
           }
 
           const learningLedger = db.prepare(
-            "SELECT version, name FROM schema_migrations WHERE version >= 240 ORDER BY version",
+            "SELECT version, name FROM schema_migrations WHERE version BETWEEN 240 AND 241 ORDER BY version",
           );
           const applied = learningLedger.all<{ version: number | bigint; name: string }>();
           assert.deepEqual(
