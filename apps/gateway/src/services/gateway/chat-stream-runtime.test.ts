@@ -60,7 +60,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage,
       chatTurnExecutionRegistry: registry,
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -156,7 +156,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: registry,
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -218,7 +218,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -255,7 +255,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -286,7 +286,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -318,7 +318,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
     const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
@@ -493,7 +493,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
           },
         } as unknown as Storage,
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-        createHydratedChatTurnTrace: (_turnId, trace) => trace,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
         beforeDeliverTerminalChatStreamEvent,
       });
       const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1");
@@ -553,7 +553,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       beforeDeliverTerminalChatStreamEvent,
     });
     const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1");
@@ -623,7 +623,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
         runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       beforeDeliverTerminalChatStreamEvent,
       persistChatStreamChunk: persistChatStreamChunk as never,
     });
@@ -670,7 +670,7 @@ describe("GatewayChatStreamRuntime idle live-tail polling", () => {
           durableRuns: { getRun },
         } as unknown as Storage,
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-        createHydratedChatTurnTrace: (_turnId, trace) => trace,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       });
       const abort = new AbortController();
       const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", {

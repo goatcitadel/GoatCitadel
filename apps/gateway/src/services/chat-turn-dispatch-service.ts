@@ -1254,7 +1254,14 @@ export async function sendPreparedIntegrationChatTurn(
     }
     if (controller.signal.aborted || currentTrace?.status === "cancelled") {
       if (currentTrace?.status !== "cancelled") {
-        await host.markChatTurnCancelled(sessionId, prepared.turnId);
+        try {
+          await host.markChatTurnCancelled(sessionId, prepared.turnId);
+        } catch (cancellationError) {
+          if (!deliveryCommitted) {
+            throw cancellationError;
+          }
+          // Preserve the committed delivery evidence if local cancellation cannot be recorded.
+        }
       }
       if (deliveryCommitted) {
         throw new IntegrationDeliveryPostCommitError(prepared.turnId, deliveryEvidence, error);

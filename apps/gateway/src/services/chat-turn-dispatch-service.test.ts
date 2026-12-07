@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NotFoundError, type ChatTurnTraceRecord, type DurableRunRecord } from "@goatcitadel/contracts";
 import type { ChatTurnDispatchHost } from "./chat-turn-dispatch-service.js";
+import type { PreparedAgentChatTurn } from "./chat-turn-types.js";
 import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 
 vi.mock("./chat-turn-helpers.js", async (importOriginal) => ({
@@ -776,6 +777,35 @@ describe("chat turn dispatch durable ownership", () => {
     );
   });
 
+  it("preserves committed delivery evidence when cancellation cannot be recorded", async () => {
+    const controller = new AbortController();
+    const host = createHost();
+    host.requireExecutedToolResult.mockImplementation(() => {
+      controller.abort();
+      return { status: "sent", deliveryId: "delivery-1", providerMessageId: "provider-message-1" };
+    });
+    vi.mocked(host.markChatTurnCancelled).mockRejectedValue(new Error("cancellation storage unavailable"));
+
+    await expect(
+      sendPreparedIntegrationChatTurn(
+        host,
+        "session-1",
+        {},
+        createPrepared("chat"),
+        createBinding(),
+        "chat_thread_turn_appended",
+        { abortSignal: controller.signal },
+      ),
+    ).rejects.toMatchObject({
+      name: "IntegrationDeliveryPostCommitError",
+      mutationCommitted: true,
+      turnId: "turn-1",
+      deliveryEvidence: { deliveryId: "delivery-1", providerMessageId: "provider-message-1" },
+    });
+    expect(host.markChatTurnCancelled).toHaveBeenCalledWith("session-1", "turn-1");
+    expect(host.commsSend).toHaveBeenCalledOnce();
+  });
+
   it("streams integration writeback through the one-shot delivery path", async () => {
     const host = createHost();
     const chunks = [];
@@ -1028,7 +1058,10 @@ function createHost(
   };
 }
 
-function createPrepared(mode: "chat" | "cowork" | "code", normalizedOverrides: Record<string, unknown> = {}) {
+function createPrepared(
+  mode: "chat" | "cowork" | "code",
+  normalizedOverrides: Record<string, unknown> = {},
+): PreparedAgentChatTurn {
   return {
     session: {
       sessionId: "session-1",
@@ -1086,7 +1119,7 @@ function createPrepared(mode: "chat" | "cowork" | "code", normalizedOverrides: R
       workspaceFilesUsed: [],
       truncated: false,
     },
-  } as never;
+  } as unknown as PreparedAgentChatTurn;
 }
 
 function createBinding() {
