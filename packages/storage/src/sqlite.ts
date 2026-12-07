@@ -6,7 +6,7 @@ import { upgradeMemoryRecallSchema } from "./memory-recall-schema.js";
 import { upgradeBackgroundLearningQueueIndexes } from "./background-learning-schema.js";
 import { upgradeImprovementWatchEvidence } from "./improvement-watch-schema.js";
 import { upgradePromptPackWatchBindings } from "./prompt-pack-watch-schema.js";
-import { backfillChatStreamSequenceState, createChatStreamSequenceState } from "./chat-stream-sequence-schema.js";
+import { backfillChatStreamSequenceState, createChatStreamSequenceState, reconcileChatStreamSequenceState } from "./chat-stream-sequence-schema.js";
 import { upgradeMemoryNoteOrigins } from "./memory-note-schema.js";
 import { APPROVAL_EXECUTION_LINKAGE_SQLITE_SQL } from "./approval-execution-linkage-migration.js";
 import { MODEL_COMPARISON_CLAIM_SCHEMA_SQL } from "./model-comparison-claim-schema.js";
@@ -7613,6 +7613,7 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       { version: 288, name: "learning_schema_convergence", up: () => undefined },
       { version: 289, name: "chat_stream_sequence_state", up: createChatStreamSequenceState },
       { version: 290, name: "chat_stream_sequence_backfill", up: backfillChatStreamSequenceState },
+      { version: 291, name: "chat_stream_sequence_reconcile", up: reconcileChatStreamSequenceState },
     ],
   },
 ];

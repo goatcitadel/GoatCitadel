@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 290,
+      "expectedCount": 291,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 290,
+      "expectedLastVersion": 291,
       "migrations": [
         {
           "version": 1,
@@ -2038,15 +2038,22 @@
           "groupName": "canonical",
           "definitionSha256": "30e373f76294887bbaaedbf727c56b070e52c518456d859444f387e4f04029ce",
           "implementationSha256": "0bdcac55aad3de97ed14aa8ba639b3fc1ee3d8596229e0eca3d200f6064ad849"
+        },
+        {
+          "version": 291,
+          "name": "chat_stream_sequence_reconcile",
+          "groupName": "canonical",
+          "definitionSha256": "ac63720afaadd0a11add55a1b70fec6942a6d267fee545d92cc37fc62b2d8d66",
+          "implementationSha256": "d6878f7576def313f452307aa7f36674ce1861c50e4a5a79bcce613c3f91a7ca"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 243,
+      "expectedCount": 244,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 243,
+      "expectedLastVersion": 244,
       "migrations": [
         {
           "version": 1,
@@ -3517,6 +3524,12 @@
           "name": "chat_stream_sequence_backfill",
           "definitionSha256": "8b76003bf40e78809b41742a2fa77cf609405bd8d1d1257f5708141e99f7a325",
           "runtimeIntegritySha256": "b95fec3bb35b39916ccd178eb03febf0376273fbbc202f40c00f9786959590e6"
+        },
+        {
+          "version": 244,
+          "name": "chat_stream_sequence_reconcile",
+          "definitionSha256": "50c9faba5022d36d02410d252a94e6385e76afe12fce6551d619d495b8d45755",
+          "runtimeIntegritySha256": "7d9bb639f46fd5bdd5dbb3c038c17823425c575166a988fde790dbb349a712a8"
         }
       ]
     }

@@ -20,3 +20,15 @@ export function createChatStreamSequenceState(db: DatabaseSync): void {
 export function backfillChatStreamSequenceState(db: DatabaseSync): void {
   db.exec(CHAT_STREAM_SEQUENCE_BACKFILL_SQL);
 }
+
+export const CHAT_STREAM_SEQUENCE_RECONCILE_SQL = `
+INSERT INTO chat_stream_sequence_state (turn_id, last_sequence)
+SELECT turn_id, MAX(sequence) FROM chat_stream_events GROUP BY turn_id
+ON CONFLICT (turn_id) DO UPDATE
+SET last_sequence = excluded.last_sequence
+WHERE chat_stream_sequence_state.last_sequence < excluded.last_sequence;
+`;
+
+export function reconcileChatStreamSequenceState(db: DatabaseSync): void {
+  db.exec(CHAT_STREAM_SEQUENCE_RECONCILE_SQL);
+}

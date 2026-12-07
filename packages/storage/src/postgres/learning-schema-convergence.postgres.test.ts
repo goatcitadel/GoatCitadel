@@ -51,9 +51,15 @@ for (const historical of [false, true]) {
               CREATE INDEX idx_durable_runs_learning_foreground_status
                 ON durable_runs(workflow_key, status, updated_at DESC);
             `);
+            applyPostgresMigrationsSync(db, {
+              migrations: POSTGRES_MIGRATIONS.filter(({ version }) => version <= 242),
+            });
             db.exec(`
               INSERT INTO chat_stream_events (event_id, session_id, turn_id, sequence, chunk_type, payload_json, created_at)
-              VALUES ('legacy-event', 'session-a', 'turn-a', 16, 'done', '{}', '2026-12-07T00:00:00Z');
+              VALUES
+                ('legacy-event-a', 'session-a', 'turn-a', 16, 'done', '{}', '2026-12-07T00:00:00Z'),
+                ('legacy-event-b', 'session-a', 'turn-b', 4, 'done', '{}', '2026-12-07T00:00:00Z');
+              INSERT INTO chat_stream_sequence_state VALUES ('turn-a', 5), ('turn-b', 20);
             `);
             applyPostgresMigrationsSync(db);
             const streamState = db
@@ -69,7 +75,7 @@ for (const historical of [false, true]) {
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 243);
+              assert.equal((await runPostgresMigrations(client)).latestVersion, 244);
             } finally {
               await client.close();
             }
@@ -88,6 +94,32 @@ for (const historical of [false, true]) {
           );
           applyPostgresMigrationsSync(db);
           assert.deepEqual(learningLedger.all(), applied);
+          const columnTypes = db
+            .prepare(
+              `
+            SELECT table_name, column_name, data_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND (
+              (table_name = 'improvement_activations' AND column_name IN (
+                'positive_signal_count', 'watch_evidence_version', 'watch_evidence_complete'
+              ))
+              OR (table_name = 'memory_learnings' AND column_name = 'confidence')
+              OR (table_name = 'memory_recall_state' AND column_name = 'singleton')
+            )
+            ORDER BY table_name, column_name
+          `,
+            )
+            .all<{ table_name: string; column_name: string; data_type: string }>();
+          assert.deepEqual(
+            columnTypes.map(({ table_name, column_name, data_type }) => [table_name, column_name, data_type]),
+            [
+              ["improvement_activations", "positive_signal_count", "bigint"],
+              ["improvement_activations", "watch_evidence_complete", "bigint"],
+              ["improvement_activations", "watch_evidence_version", "bigint"],
+              ["memory_learnings", "confidence", "double precision"],
+              ["memory_recall_state", "singleton", "bigint"],
+            ],
+          );
           const indexes = db
             .prepare(
               `
