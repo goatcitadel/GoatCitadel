@@ -617,7 +617,11 @@ export function buildCanonicalPostgresSchemaShapeManifest(
         sql: buildMobileApprovalKeyBootstrapDropSql(POSTGRES_SCHEMA_SHAPE_SIMULATION_IDENTITY),
       });
     }
-    simulatedMigrations.push(migration);
+    simulatedMigrations.push(
+      isCanonicalMigration(migration, 2, "canonical_runtime_schema")
+        ? { ...migration, sql: excludeTriggerStorageFromV2(migration.sql) }
+        : migration,
+    );
   }
 
   let manifest = buildPostgresSchemaShapeManifest(simulatedMigrations);
@@ -1311,11 +1315,28 @@ async function reconcileLegacyCompoundV124Ledger(
   return client.getAppliedMigrationRows(tx, migrationSchema);
 }
 
-/** Exact frozen historical SQL, scoped to the transaction's validated namespace. */
+/**
+ * The dynamic v2 blueprint includes SQLite's current tables. Trigger storage
+ * belongs to v242, after the v229 checkpoint. Keep the bootstrap SQL and the
+ * shape simulation on the same lineage without changing the blueprint owner.
+ */
+function excludeTriggerStorageFromV2(sql: string): string {
+  return sql
+    .replaceAll(/^CREATE TABLE IF NOT EXISTS (?:trigger_records|trigger_deliveries) \([\s\S]*?^\);\n?/gmu, "")
+    .replaceAll(
+      /^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS \w+ ON (?:trigger_records|trigger_deliveries)\([^\n]*\);\n?/gmu,
+      "",
+    );
+}
+
+/** Exact historical SQL with lineage-specific bootstrap and namespace handling. */
 function postgresAtomicMigrationStatements(
   migration: PostgresMigration,
   migrationSchema: PostgresMigrationSchemaIdentity | undefined,
 ): readonly string[] {
+  if (isCanonicalMigration(migration, 2, "canonical_runtime_schema")) {
+    return [excludeTriggerStorageFromV2(migration.sql)];
+  }
   if (migration.version === 122 && migration.name === "workspace_path_bridge_posix_flavor") {
     if (
       !migrationSchema ||

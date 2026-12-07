@@ -429,7 +429,7 @@ function requestUrlForLogging(url: unknown): unknown {
   if (typeof url !== "string") return url;
   const path = url.split("?", 1)[0] ?? url;
   // The webhook rejects credentials in the query, including percent-encoded names.
-  return /^\/api\/v1\/triggers\/[^/]+\/fire$/u.test(path) ? path : url;
+  return /^\/api\/v1\/triggers\/[^/]+\/fire\/?$/u.test(path) ? path : url;
 }
 
 function summarizeResponseMeta(response: Record<string, unknown>): Record<string, unknown> {

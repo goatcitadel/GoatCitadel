@@ -88,6 +88,7 @@ const STREAMED_UPLOAD_QUERY_FIELDS: Readonly<Record<string, readonly string[]>> 
 };
 const CANONICAL_REPLAY_ROUTES = new Set([
   "/api/v1/chat/sessions/:sessionId/timers",
+  "/api/v1/workspaces/:workspaceId/triggers/:triggerId/test",
   SECURE_CONFIGURATION_ROUTE,
   CONNECTOR_INSTALL_ROUTE,
   CAPABILITY_PLUGIN_INSPECTIONS_ROUTE,

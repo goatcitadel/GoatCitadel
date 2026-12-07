@@ -3365,6 +3365,22 @@
       "evidence": "trigger-management-service.test.ts and cron-config-generation-owner.test.ts cover scoped readback, atomic binding, and key rotation.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/trigger-creation-recovery.ts",
+      "planStep": "C0",
+      "reason": "F9 review adds a durable recovery receipt and scoped repository writes for atomic trigger creation.",
+      "evidence": "cron-config-generation-owner.test.ts exercises recovery of a committed Gmail cursor, trigger, and job binding.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 4
+    },
+    {
+      "path": "apps/gateway/src/services/gmail-trigger-binding.ts",
+      "planStep": "C0",
+      "reason": "F9 review captures the Gmail history watermark for the exact reviewed account before activation.",
+      "evidence": "gmail-trigger-poller.test.ts verifies pre-activation watermark and history recovery behavior.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
     }
   ]
 }

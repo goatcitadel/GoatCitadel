@@ -173,10 +173,20 @@ test(
       assert.ok(winner?.outcome === "begun");
       await a.cronRuns.terminalize(winner.run, { status: "failed", failure: { message: "fixture" } });
       const loser = winner.run.admissionKey === one.admissionKey ? two : one;
-      await assert.rejects(b.cronRuns.beginAdmission(loser, delivery.receivedAt), /daily run cap/);
+      const denied = await Promise.allSettled([
+        a.cronRuns.beginAdmission(loser, delivery.receivedAt),
+        b.cronRuns.beginAdmission(loser, delivery.receivedAt),
+      ]);
+      assert.ok(denied.every(({ status }) => status === "rejected"));
+      assert.ok(denied.some((result) => result.status === "rejected" && /daily run cap/.test(String(result.reason))));
+      const receipt = await a.triggers.getDelivery(limited, loser.eventSource.eventId);
+      assert.equal(receipt?.outcome, "rejected");
+      assert.equal(receipt?.reason, "daily_run_cap");
       assert.equal((await a.cronRuns.listByJob(cronJob.jobId)).length, 1);
       const tomorrow = new Date(Date.parse(delivery.receivedAt) + 86_400_000).toISOString();
-      assert.equal((await b.cronRuns.beginAdmission(loser, tomorrow)).outcome, "begun");
+      await assert.rejects(b.cronRuns.beginAdmission(loser, tomorrow), /no longer owns this cron admission/);
+      const next = await enqueue("dispatch-next-day");
+      assert.equal((await b.cronRuns.beginAdmission(next, tomorrow)).outcome, "begun");
     } finally {
       try {
         await Promise.allSettled(workers.map((worker) => worker.close()));

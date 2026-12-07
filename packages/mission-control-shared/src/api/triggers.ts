@@ -1,6 +1,7 @@
 import type {
   TriggerCreateInput,
   TriggerCreateResponse,
+  TriggerGmailRebindInput,
   TriggerManagementResponse,
   TriggerPublicDelivery,
   TriggerPublicRecord,
@@ -32,9 +33,18 @@ export function rotateTriggerSecret(workspaceId: string, triggerId: string, revi
   });
 }
 
-export function sendTriggerTest(workspaceId: string, triggerId: string, revision: number) {
+export function rebindGmailTrigger(workspaceId: string, triggerId: string, input: TriggerGmailRebindInput) {
+  return request<TriggerPublicRecord>(url(workspaceId, triggerId) + "/rebind", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function sendTriggerTest(workspaceId: string, triggerId: string, revision: number, attemptKey: string) {
   return request<TriggerPublicDelivery>(url(workspaceId, triggerId) + "/test", {
     method: "POST",
+    attemptKey,
+    timeoutMs: 15_000,
     body: JSON.stringify({ revision }),
   });
 }

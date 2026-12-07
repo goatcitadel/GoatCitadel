@@ -100,9 +100,14 @@ describe("runtime logger coverage", () => {
     expect(output).not.toContain("parser");
   });
 
-  it.each([false, true])("omits signed trigger query strings in request logs (verbose=%s)", (verbose) => {
+  it.each([
+    [false, ""],
+    [true, ""],
+    [false, "/"],
+    [true, "/"],
+  ] as const)("omits signed trigger query strings (verbose=%s, suffix=%s)", (verbose, suffix) => {
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const url = "/api/v1/triggers/fixture/fire";
+    const url = "/api/v1/triggers/fixture/fire" + suffix;
     createGatewayLogger(verbose).warn(
       {
         req: { method: "POST", url: url + "?%74oken=fixture-sensitive-query" },

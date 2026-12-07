@@ -1,8 +1,10 @@
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConflictError } from "@goatcitadel/contracts";
+import { ConflictError, GOOGLE_WORKSPACE_CATALOG_ID, type TriggerCreateResponse } from "@goatcitadel/contracts";
+import Fastify from "fastify";
 import { createSqliteAsyncStorage, Storage, type CronJobSpecInput } from "@goatcitadel/storage";
 import {
   ConfigGenerationApplyError,
@@ -18,12 +20,15 @@ import {
 import { computeNextCronRunAt } from "./gateway/cron-automation-service.js";
 import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
 import { createTriggerManagementService } from "./trigger-management-service.js";
+import { gmailTriggerSettingKey } from "./gmail-trigger-poller.js";
+import { triggerManagementRoutes } from "../routes/trigger-management.js";
 
 const roots: string[] = [];
 const stores: Storage[] = [];
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   for (const storage of stores.splice(0)) {
     storage.close();
   }
@@ -47,7 +52,12 @@ describe("CronConfigGenerationOwner", () => {
     const { root } = await createRoot([job]);
     const rawStorage = createStorage(root);
     const storage = createSqliteAsyncStorage(rawStorage);
-    const config = new ConfigGenerationService(root);
+    let failAfterTriggerCommit = false;
+    const config = new ConfigGenerationService(root, undefined, {
+      afterOwnerApply: () => {
+        if (failAfterTriggerCommit) throw new Error("simulated finalization failure");
+      },
+    });
     const owner = new CronConfigGenerationOwner(config, storage);
     await owner.reconcileStartupGeneration();
     const authority = { actorId: "operator", source: "authenticated_operator" as const };
@@ -71,7 +81,7 @@ describe("CronConfigGenerationOwner", () => {
             vault.delete(key);
           },
         },
-        googleWorkspaceOAuth: { resolveGmailTriggerAccess: vi.fn() },
+        googleWorkspaceOAuth: { resolveGmailTriggerAccess: vi.fn(), getGmailTriggerReview: vi.fn() },
       },
       accepted,
     );
@@ -90,7 +100,39 @@ describe("CronConfigGenerationOwner", () => {
     expect(vault.size).toBe(0);
     failOnce.mockRestore();
 
-    const created = await service.create(scope, input);
+    failAfterTriggerCommit = true;
+    const server = Fastify();
+    let committed: boolean | undefined;
+    server.addHook("onRequest", async (request) => {
+      request.authActorId = scope.actorId;
+      request.mutationIdempotencyCommit = async () => {
+        throw new Error("fixture claim failure");
+      };
+    });
+    server.addHook("onResponse", async (request) => {
+      committed = request.mutationCommitted;
+    });
+    await server.register(triggerManagementRoutes, { service, enabled: async () => true });
+    let created: TriggerCreateResponse;
+    try {
+      const response = await server.inject({
+        method: "POST",
+        url: "/api/v1/workspaces/default/triggers",
+        payload: { ...input, includeFields: ["ticket.id"] },
+      });
+      expect(response.statusCode).toBe(201);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      created = response.json<TriggerCreateResponse>();
+    } finally {
+      await server.close();
+    }
+    expect(committed).toBe(true);
+    expect((await storage.triggers.get({ ...scope, triggerId: created.trigger.triggerId }))?.includeFields).toEqual([
+      "ticket.id",
+    ]);
+    expect(config.isRuntimeOwnerReconciliationPending()).toBe(true);
+    await owner.reconcileCommittedGeneration();
+    await config.completeRuntimeOwnerReconciliation();
     const current = await storage.cronJobs.get(job.jobId);
     expect(current?.actionConfig?.agentTurn).toMatchObject({
       prompt: "Review intake",
@@ -99,7 +141,7 @@ describe("CronConfigGenerationOwner", () => {
     expect(current?.creatorAuthority?.actorId).toBe("operator");
     expect(created.signingSecret).toBeTruthy();
     expect(await service.list(scope)).toMatchObject({ triggers: [{ triggerId: created.trigger.triggerId }] });
-    expect(JSON.stringify(await service.list(scope))).not.toContain(created.signingSecret);
+    expect(JSON.stringify(await service.list(scope))).not.toContain(created.signingSecret!);
     expect((await service.list({ ...scope, actorId: "another" })).triggers).toEqual([]);
     const rotated = await service.rotate(scope, created.trigger.triggerId, created.trigger.revision);
     expect(rotated.signingSecret).not.toBe(created.signingSecret);
@@ -110,6 +152,26 @@ describe("CronConfigGenerationOwner", () => {
     const disabled = await service.setEnabled(scope, rotated.trigger.triggerId, rotated.trigger.revision, false);
     await expect(service.test(scope, disabled.triggerId, disabled.revision, "test-key")).rejects.toMatchObject({
       status: 409,
+    });
+    expect(accepted).not.toHaveBeenCalled();
+    const acceptedEventId =
+      "operator test " +
+      createHash("sha256")
+        .update(JSON.stringify([scope.actorId, "test-key"]))
+        .digest("hex");
+    const deliveryId = randomUUID();
+    await storage.triggers.recordDelivery({
+      workspaceId: scope.workspaceId,
+      triggerId: disabled.triggerId,
+      deliveryId,
+      eventId: acceptedEventId,
+      receivedAt: new Date().toISOString(),
+      outcome: "rejected",
+      reason: "fixture",
+    });
+    await expect(service.test(scope, disabled.triggerId, created.trigger.revision, "test-key")).resolves.toMatchObject({
+      deliveryId,
+      test: true,
     });
     expect(accepted).not.toHaveBeenCalled();
   }, 45_000);
@@ -478,6 +540,167 @@ describe("CronConfigGenerationOwner", () => {
     expect(second).toEqual(first);
     await recoveredConfig.completeRuntimeOwnerReconciliation();
     expect(recoveredConfig.isRuntimeOwnerReconciliationPending()).toBe(false);
+  });
+
+  it("recovers the Gmail watermark, trigger, and job binding together after a committed crash", async () => {
+    const job = spec({
+      action: "agent_turn",
+      actionConfig: { agentTurn: { workspaceId: "default", sessionId: "session", prompt: "Review intake" } },
+    });
+    const { root } = await createRoot([job]);
+    const raw = createStorage(root);
+    const storage = createSqliteAsyncStorage(raw);
+    raw.cronJobs.createSpec(job);
+    const triggerId = randomUUID();
+    const createdAt = "2026-12-06T12:00:00.000Z";
+    const gmail = {
+      connectionId: "gmail",
+      labelId: "INBOX",
+      signInId: "reviewed",
+      historyId: "423",
+      notBefore: createdAt,
+    };
+    const record = {
+      triggerId,
+      workspaceId: "default",
+      jobId: job.jobId,
+      kind: "gmail" as const,
+      enabled: true as const,
+      secretRef: null,
+      maxPerMinute: 30,
+      dailyRunCap: 5,
+      createdBy: "operator",
+      createdAt,
+    };
+    const config = new ConfigGenerationService(root, undefined, {
+      afterCommitMarker: () => {
+        throw new Error("fixture crash");
+      },
+    });
+    const owner = new CronConfigGenerationOwner(config, storage);
+    const authority = { actorId: "operator", source: "authenticated_operator" as const };
+    const agentTurn = {
+      ...job.actionConfig!.agentTurn!,
+      eventWake: {
+        version: 1 as const,
+        eventType: "trigger.mail" as const,
+        hookId: triggerId,
+        workspaceId: "default",
+        sourceSessionId: "session",
+        notBefore: createdAt,
+        timezone: "UTC",
+      },
+    };
+    await expect(
+      owner.updateSpec({ ...job, actionConfig: { agentTurn } }, 1, { nextRunAt: null }, authority, {
+        record,
+        expectedJobRevision: 1,
+        gmail,
+      }),
+    ).rejects.toThrow("fixture crash");
+    expect(owner.isTriggerCreationPending(triggerId)).toBe(true);
+    expect(raw.triggers.get(record)).toBeUndefined();
+    expect(raw.systemSettings.get(gmailTriggerSettingKey(triggerId))).toBeUndefined();
+    expect(raw.cronJobs.get(job.jobId)?.revision).toBe(1);
+    await recoverLastGoodConfigGeneration(root);
+    const recoveredConfig = new ConfigGenerationService(root);
+    const recovered = new CronConfigGenerationOwner(recoveredConfig, storage);
+    await recovered.reconcileCommittedGeneration();
+    await recovered.reconcileCommittedGeneration();
+    expect(raw.triggers.get(record)).toMatchObject({ ...record, revision: 1 });
+    expect(raw.systemSettings.get(gmailTriggerSettingKey(triggerId))?.value).toEqual(gmail);
+    expect(raw.cronJobs.get(job.jobId)).toMatchObject({
+      revision: 2,
+      actionConfig: { agentTurn },
+      creatorAuthority: { actorId: "operator" },
+    });
+    await recoveredConfig.completeRuntimeOwnerReconciliation();
+    expect(recovered.isTriggerCreationPending(triggerId)).toBe(false);
+  });
+
+  it("requires the reviewed Gmail account revision and advances its trigger and cursor together on rebind", async () => {
+    const job = spec();
+    const { root } = await createRoot([job]);
+    const raw = createStorage(root);
+    raw.cronJobs.createSpec(job);
+    const scope = { workspaceId: "default", actorId: "operator" };
+    const record = raw.triggers.create({
+      triggerId: randomUUID(),
+      workspaceId: scope.workspaceId,
+      jobId: job.jobId,
+      kind: "gmail",
+      enabled: true,
+      secretRef: null,
+      maxPerMinute: 30,
+      dailyRunCap: 5,
+      createdBy: scope.actorId,
+      createdAt: "2026-12-06T12:00:00.000Z",
+    });
+    const connection = raw.integrationConnections.create({
+      catalogId: GOOGLE_WORKSPACE_CATALOG_ID,
+      key: "google-workspace",
+      kind: "productivity",
+      label: "Gmail",
+      workspaceId: scope.workspaceId,
+    });
+    const key = gmailTriggerSettingKey(record.triggerId);
+    const prior = {
+      connectionId: "old-gmail",
+      labelId: "INBOX",
+      signInId: "old",
+      historyId: "100",
+      includeFullContent: false,
+    };
+    raw.systemSettings.set(key, prior);
+    const storage = createSqliteAsyncStorage(raw);
+    const resolveGmailTriggerAccess = vi.fn(async () => ({
+      signInId: "current",
+      accessToken: "fixture",
+      fullContent: false,
+    }));
+    const service = createTriggerManagementService(
+      {
+        storage,
+        cronConfigGenerationOwner: new CronConfigGenerationOwner(new ConfigGenerationService(root), storage),
+        secretStore: { setSecret: vi.fn(), deleteSecret: vi.fn() },
+        googleWorkspaceOAuth: {
+          resolveGmailTriggerAccess,
+          getGmailTriggerReview: vi.fn(async () => ({ accountLabel: "Reviewed account" })),
+        },
+      },
+      vi.fn(),
+    );
+    const fakeProfile = vi.fn(async () => Response.json({ historyId: "200" }));
+    vi.stubGlobal("fetch", fakeProfile);
+    const input = {
+      revision: record.revision,
+      connectionId: connection.connectionId,
+      expectedConnectionRevision: connection.revision,
+    };
+    await expect(
+      service.rebindGmail(scope, record.triggerId, { ...input, expectedConnectionRevision: "stale" }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(fakeProfile).not.toHaveBeenCalled();
+    fakeProfile.mockImplementationOnce(async () => {
+      raw.systemSettings.set(key, { ...prior, historyId: "101" });
+      return Response.json({ historyId: "200" });
+    });
+    await expect(service.rebindGmail(scope, record.triggerId, input)).rejects.toMatchObject({ status: 409 });
+    expect(raw.triggers.get(record)?.revision).toBe(record.revision);
+    expect(raw.systemSettings.get(key)?.value).toMatchObject({ ...prior, historyId: "101" });
+    await expect(service.rebindGmail(scope, record.triggerId, input)).resolves.toMatchObject({
+      revision: record.revision + 1,
+      gmail: { labelId: "INBOX", includeFullContent: false },
+    });
+    expect(resolveGmailTriggerAccess).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedConnectionRevision: connection.revision }),
+    );
+    expect(raw.systemSettings.get(key)?.value).toMatchObject({
+      connectionId: connection.connectionId,
+      signInId: "current",
+      historyId: "200",
+      notBefore: expect.any(String),
+    });
   });
 
   it("replays a committed hard-crash delete by removing the now-extraneous Storage spec", async () => {

@@ -40,6 +40,17 @@ import {
   UPDATE_REVIEW_DAILY_JOB_ID,
 } from "./gateway/cron-job-ids.js";
 
+import { logger } from "@goatcitadel/gateway-core";
+import {
+  pendingTriggerJobSpec,
+  persistTriggerCreation,
+  readPendingTriggerCreation,
+  type TriggerCreationRecovery,
+} from "./trigger-creation-recovery.js";
+import { triggerFailureDiagnostic } from "./trigger-failure-diagnostic.js";
+
+const log = logger.child("cron-config-generation");
+
 const CRON_ACTIONS = new Set<CronJobAction>([
   "task",
   "improvement",
@@ -122,7 +133,7 @@ class CronConfigNoOp<T> extends Error {
 export class CronConfigGenerationOwner implements CronSpecMutationOwner {
   public constructor(
     private readonly configGeneration: ConfigGenerationService,
-    private readonly storage: Pick<Storage, "cronJobs" | "runImmediateTransaction">,
+    private readonly storage: Pick<Storage, "cronJobs" | "triggers" | "systemSettings" | "runImmediateTransaction">,
     private readonly hooks: CronConfigGenerationOwnerHooks = {},
   ) {}
 
@@ -163,7 +174,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
     expectedRevision: number,
     telemetry?: CronJobRuntimeTelemetryPatch,
     creatorAuthority?: CronJobCreatorAuthorityInput,
-    commitRelatedRecord?: () => Promise<void>,
+    triggerCreation?: TriggerCreationRecovery,
   ): Promise<CronJobRecord> {
     const desired = projectCanonicalCronSpec(spec);
     return await this.commitMutation<CronJobRecord>(async () => {
@@ -177,10 +188,9 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
           ...(creatorAuthority ? { creatorAuthority } : {}),
         },
         updateSpecs: (specs) => upsertCanonicalSpec(specs, desired),
-        noOpResult:
-          !creatorAuthority && !commitRelatedRecord && cronJobSpecMatches(current, desired) ? current : undefined,
+        noOpResult: !creatorAuthority && !triggerCreation && cronJobSpecMatches(current, desired) ? current : undefined,
       };
-    }, commitRelatedRecord);
+    }, triggerCreation);
   }
 
   public async deleteSpec(jobId: string, expectedRevision: number): Promise<boolean> {
@@ -271,6 +281,10 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
     return applied;
   }
 
+  public isTriggerCreationPending(triggerId: string): boolean {
+    return readPendingTriggerCreation(this.configGeneration)?.record.triggerId === triggerId;
+  }
+
   /**
    * A committed generation is an exact durable decision. Reapply its complete
    * spec projection before the transaction marker is cleared; runtime telemetry
@@ -278,6 +292,22 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
    */
   public async reconcileCommittedGeneration(): Promise<CronJobRecord[]> {
     const specs = readCanonicalCronSpecs(this.configGeneration.getActivePayload().cronJobs);
+    const creation = readPendingTriggerCreation(this.configGeneration);
+    if (creation) {
+      const spec = await pendingTriggerJobSpec(this.storage, specs, creation);
+      if (spec) {
+        await this.applyStorageMutation(
+          {
+            kind: "update",
+            spec,
+            expectedRevision: creation.expectedJobRevision,
+            creatorAuthority: { actorId: creation.record.createdBy, source: "authenticated_operator" },
+            telemetry: { nextRunAt: null },
+          },
+          creation,
+        );
+      }
+    }
     return (await this.applyStorageMutation({
       kind: "reconcile_all",
       specs,
@@ -291,7 +321,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
       updateSpecs(specs: CronJobSpecInput[]): CronJobSpecInput[];
       noOpResult?: T;
     }>,
-    commitRelatedRecord?: () => Promise<void>,
+    triggerCreation?: TriggerCreationRecovery,
   ): Promise<T> {
     let applied: CronMutationResult | undefined;
     try {
@@ -312,9 +342,10 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
           }
           return { payload: nextPayload, runtime: candidate.mutation };
         },
+        ...(triggerCreation && { captureRuntimeOwnerRecoveryIntent: () => ({ version: 1 as const, triggerCreation }) }),
         apply: async (mutation) => {
           try {
-            applied = await this.applyStorageMutation(mutation, commitRelatedRecord);
+            applied = await this.applyStorageMutation(mutation, triggerCreation);
           } catch (error) {
             throw new RuntimeOwnerApplyAlreadyRestoredError(error);
           }
@@ -324,6 +355,10 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
         restore: () => undefined,
       });
     } catch (error) {
+      if (triggerCreation && applied !== undefined) {
+        log.warn("Trigger committed and config finalization remains pending", triggerFailureDiagnostic(error));
+        return applied as T;
+      }
       if (error instanceof CronConfigNoOp) {
         return error.result as T;
       }
@@ -341,7 +376,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
 
   private async applyStorageMutation(
     mutation: CronStorageMutation,
-    commitRelatedRecord?: () => Promise<void>,
+    triggerCreation?: TriggerCreationRecovery,
   ): Promise<CronMutationResult> {
     return await this.storage.runImmediateTransaction(async () => {
       let result: CronMutationResult;
@@ -371,7 +406,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
         result = await this.reconcileAllSpecs(mutation.specs, mutation.deleteExtraneous);
       }
       result = await bindScheduledCreatorAuthority(this.storage, mutation, result);
-      await commitRelatedRecord?.();
+      if (triggerCreation) await persistTriggerCreation(this.storage, triggerCreation);
       this.hooks.afterStorageMutation?.(mutation);
       return result;
     });

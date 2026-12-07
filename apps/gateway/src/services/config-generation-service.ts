@@ -20,6 +20,8 @@ import {
   type GatewayTokenRotationReceipt,
 } from "./gateway-token-rotation.js";
 
+import { triggerCreationRecoverySchema, type TriggerCreationRecovery } from "./trigger-creation-recovery.js";
+
 const ACTIVE_CONFIG_FILENAME = "goatcitadel.json";
 const GENERATIONS_DIRNAME = ".generations";
 const LAST_GOOD_FILENAME = "last-good.json";
@@ -86,6 +88,7 @@ export interface ConfigGenerationRuntimeOwnerRecoveryIntent {
   preserveFeatureOverrides?: true;
   previousFeatureOverrides?: import("./gateway/feature-flags.js").StoredFeatureFlags;
   providerSecretEffects?: ConfigGenerationProviderSecretEffect[];
+  triggerCreation?: TriggerCreationRecovery;
 }
 
 export interface ConfigGenerationProviderSecretVerification {
@@ -1184,6 +1187,9 @@ function assertRuntimeOwnerRecoveryIntent(
     for (const effect of value.providerSecretEffects) {
       assertProviderSecretRecoveryEffect(effect, source);
     }
+  }
+  if (value.triggerCreation !== undefined && !triggerCreationRecoverySchema.safeParse(value.triggerCreation).success) {
+    throw new ValidationError({ message: `Invalid trigger creation recovery intent: ${source}` });
   }
   if (value.meshArtifact === undefined) {
     return;

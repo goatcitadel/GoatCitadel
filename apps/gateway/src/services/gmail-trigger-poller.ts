@@ -8,37 +8,31 @@ import {
   type TriggerRecord,
 } from "@goatcitadel/contracts";
 import { projectGoogleMessage } from "@goatcitadel/policy-engine";
-import type { AsyncStorage, TriggerScope } from "@goatcitadel/storage";
+import type { AsyncStorage, SystemSettingRecord } from "@goatcitadel/storage";
 import { logger } from "@goatcitadel/gateway-core";
 import { z } from "zod";
 import { startBackgroundInterval, trackBackgroundTask, type BackgroundIntervalHandle } from "./background-scheduler.js";
-import { readBoundedResponseJson } from "./bounded-response-reader.js";
+import {
+  GMAIL_TRIGGER_API,
+  gmailHistoryIdSchema,
+  gmailPollStateSchema,
+  readGmailHistoryHead,
+  readGmailTriggerJson,
+  type GmailPollState,
+} from "./gmail-trigger-binding.js";
 import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
 
 const log = logger.child("gmail-trigger-poller");
-const base = "https://gmail.googleapis.com/gmail/v1/users/me";
 const intervalMs = 60_000;
 const batchSize = 20;
-const historyId = z.string().regex(/^[1-9]\d{0,31}$/u);
-const labelId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
 const resourceId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
 
-const bindingSchema = z.object({
-  connectionId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/u),
-  labelId,
-  includeFullContent: z.boolean().optional(),
-});
-const stateSchema = bindingSchema.extend({
-  signInId: z.string().min(1).max(256),
-  historyId: historyId.optional(),
-  pageToken: z.string().min(1).max(8192).optional(),
-});
 const historyPageSchema = z.object({
-  historyId,
+  historyId: gmailHistoryIdSchema,
   history: z
     .array(
       z.object({
-        id: historyId,
+        id: gmailHistoryIdSchema,
         messagesAdded: z.array(z.object({ message: z.object({ id: resourceId }) })).optional(),
       }),
     )
@@ -47,10 +41,8 @@ const historyPageSchema = z.object({
   nextPageToken: z.string().min(1).max(8192).optional(),
 });
 
-type GmailBinding = z.input<typeof bindingSchema>;
-type PollState = z.output<typeof stateSchema>;
 type Dependencies = {
-  storage: Pick<AsyncStorage, "triggers" | "systemSettings" | "runImmediateTransaction">;
+  storage: Pick<AsyncStorage, "triggers" | "systemSettings">;
   googleWorkspaceOAuth: Pick<GoogleWorkspaceOAuthService, "resolveGmailTriggerAccess">;
 };
 type MailCandidate = {
@@ -69,30 +61,7 @@ export function createGmailTriggerPoller(
   const { triggers, systemSettings } = storage;
   let after = "";
 
-  return { bind, poll };
-
-  async function bind(scope: TriggerScope, input: GmailBinding): Promise<void> {
-    const binding = bindingSchema.parse(input);
-    const trigger = await triggers.get(scope);
-    if (trigger?.kind !== "gmail") throw new Error("Gmail trigger not found in this workspace");
-    const { signInId } = await googleWorkspaceOAuth.resolveGmailTriggerAccess({ ...scope, ...binding });
-    const key = gmailTriggerSettingKey(trigger.triggerId);
-    await storage.runImmediateTransaction(async () => {
-      const stored = await systemSettings.get<PollState>(key);
-      if (
-        stored?.value.connectionId === binding.connectionId &&
-        stored.value.labelId === binding.labelId &&
-        stored.value.includeFullContent === binding.includeFullContent &&
-        stored.value.signInId === signInId
-      )
-        return;
-      // Lock the trigger and invalidate reads authorized under the old mailbox or label.
-      const updated = await triggers.update(scope, trigger.revision, trigger);
-      if (!updated || !(await systemSettings.compareAndSet(key, stored, { ...binding, signInId }))) {
-        throw new Error("Gmail trigger changed while binding its mailbox");
-      }
-    });
-  }
+  return { poll };
 
   async function poll(shutdown?: AbortSignal): Promise<MailCandidate[]> {
     const candidates: MailCandidate[] = [];
@@ -123,29 +92,38 @@ export function createGmailTriggerPoller(
     const key = gmailTriggerSettingKey(trigger.triggerId);
     const stored = await systemSettings.get(key);
     if (!stored) return;
-    const state = stateSchema.parse(stored.value);
+    const state = gmailPollStateSchema.parse(stored.value);
     const auth = { connectionId: state.connectionId, workspaceId: trigger.workspaceId, signInId: state.signInId };
     const { accessToken } = await googleWorkspaceOAuth.resolveGmailTriggerAccess(auth);
     signal.throwIfAborted();
     if (!state.historyId) {
-      const profile = await getJson(new URL(base + "/profile?fields=historyId"), accessToken, signal);
-      const initialized = z.object({ historyId }).parse(profile).historyId;
-      await systemSettings.compareAndSet(key, stored, { ...state, historyId: initialized });
+      await resetHistory(trigger.triggerId, stored, state, accessToken, signal);
       return;
     }
 
-    const url = new URL(base + "/history");
+    const url = new URL(GMAIL_TRIGGER_API + "/history");
     url.searchParams.set("startHistoryId", state.historyId);
     url.searchParams.set("labelId", state.labelId);
     url.searchParams.set("historyTypes", "messageAdded");
     url.searchParams.set("maxResults", String(batchSize));
     if (state.pageToken) url.searchParams.set("pageToken", state.pageToken);
     url.searchParams.set("fields", "history(id,messagesAdded(message(id))),historyId,nextPageToken");
-    const result = await getJson(url, accessToken, signal);
+    const result = await readGmailTriggerJson(fetchFn, url, accessToken, signal, true);
+    if (result === undefined) {
+      if (state.pageToken) {
+        // Retry from the original watermark before treating a failed page as a lost history range.
+        const { pageToken: _stalePage, ...binding } = state;
+        await systemSettings.compareAndSet(key, stored, binding);
+      } else {
+        await resetHistory(trigger.triggerId, stored, state, accessToken, signal);
+      }
+      return;
+    }
     const page = historyPageSchema.parse(result);
     const mailbox = createHash("sha256")
       .update(JSON.stringify([state.connectionId, state.signInId]))
       .digest("hex");
+    const notBefore = Date.parse(state.notBefore ?? trigger.createdAt);
     let previousChangeId = state.historyId;
     let remaining = Math.min(trigger.maxPerMinute, batchSize);
     let capped = false;
@@ -166,6 +144,8 @@ export function createGmailTriggerPoller(
         if ((await triggers.get(trigger))?.revision !== trigger.revision) return;
         const metadata = await readMetadata(id, state.labelId, accessToken, signal);
         if (!metadata) continue;
+        if (!metadata.receivedAt) throw new Error("Gmail message is missing its arrival time");
+        if (Date.parse(metadata.receivedAt) < notBefore) continue;
         const contentGrant =
           state.includeFullContent === false
             ? undefined
@@ -205,11 +185,11 @@ export function createGmailTriggerPoller(
   }
 
   async function readMetadata(id: string, requiredLabel: string, accessToken: string, signal: AbortSignal) {
-    const url = new URL(base + "/messages/" + id);
+    const url = new URL(GMAIL_TRIGGER_API + "/messages/" + id);
     url.searchParams.set("format", "metadata");
     url.searchParams.set("fields", "id,threadId,labelIds,internalDate,snippet,payload(headers)");
     for (const header of GMAIL_SUMMARY_HEADERS) url.searchParams.append("metadataHeaders", header);
-    const raw = await getJson(url, accessToken, signal, true);
+    const raw = await readGmailTriggerJson(fetchFn, url, accessToken, signal, true);
     if (raw === undefined) return undefined;
     const source = z.object({ id: resourceId, labelIds: z.array(z.string()).optional() }).parse(raw);
     if (source.id !== id) throw new Error("Gmail returned a different message");
@@ -218,27 +198,36 @@ export function createGmailTriggerPoller(
   }
 
   async function readBody(id: string, accessToken: string, signal: AbortSignal) {
-    const url = new URL(base + "/messages/" + id);
+    const url = new URL(GMAIL_TRIGGER_API + "/messages/" + id);
     url.searchParams.set("format", "full");
-    const projected = projectGoogleMessage(await getJson(url, accessToken, signal));
+    const projected = projectGoogleMessage(await readGmailTriggerJson(fetchFn, url, accessToken, signal));
     if (projected.id !== id) throw new Error("Gmail returned a different message");
     return projected.bodyText;
   }
 
-  async function getJson(url: URL, accessToken: string, signal: AbortSignal, allowMissing = false): Promise<unknown> {
-    const response = await fetchFn(url, {
-      headers: { authorization: "Bearer " + accessToken },
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      if (allowMissing && response.status === 404) return undefined;
-      throw new Error("Gmail polling request failed");
+  async function resetHistory(
+    triggerId: string,
+    stored: SystemSettingRecord,
+    state: GmailPollState,
+    accessToken: string,
+    signal: AbortSignal,
+  ) {
+    const historyId = await readGmailHistoryHead(fetchFn, accessToken, signal);
+    if (state.historyId && BigInt(historyId) <= BigInt(state.historyId)) {
+      throw new Error("Gmail recovery watermark did not advance");
     }
-    return await readBoundedResponseJson(response, { maxBytes: 512 * 1024, timeoutMs: 8_000, label: "Gmail poll" });
+    signal.throwIfAborted();
+    const { pageToken: _oldPage, ...binding } = state;
+    const reset = await systemSettings.compareAndSet(gmailTriggerSettingKey(triggerId), stored, {
+      ...binding,
+      historyId,
+      lastDeliveryGapAt: new Date().toISOString(),
+    });
+    if (reset) log.warn("Gmail trigger resumed from a new watermark after a delivery gap", { triggerId });
   }
 }
+
+export { gmailPollStateSchema, prepareGmailTriggerBinding, type GmailPollState } from "./gmail-trigger-binding.js";
 
 export function gmailTriggerSettingKey(triggerId: string): string {
   return "gmail-trigger:" + triggerId;

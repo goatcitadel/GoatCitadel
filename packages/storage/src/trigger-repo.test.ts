@@ -5,6 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createSqliteAsyncStorage } from "./async-storage.js";
+import { CronRunRepository } from "./cron-run-repo.js";
 import { Storage } from "./index.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 import type { RecordTriggerDeliveryResult } from "./trigger-repo.js";
@@ -15,17 +16,15 @@ function storageFixture(t: TestContext) {
   t.after(() => files.cleanup());
   const dbPath = files.path("gc-trigger-repo");
   const root = path.dirname(dbPath);
-  const open = () =>
-    createSqliteAsyncStorage(
-      files.track(
-        new Storage({
-          dbPath,
-          transcriptsDir: root,
-          auditDir: root,
-        }),
-      ),
+  const openSync = () =>
+    files.track(
+      new Storage({
+        dbPath,
+        transcriptsDir: root,
+        auditDir: root,
+      }),
     );
-  return { dbPath, root, open };
+  return { dbPath, root, openSync, open: () => createSqliteAsyncStorage(openSync()) };
 }
 
 test("SQLite trigger settings round-trip and updates are revision and workspace fenced", async (t) => {
@@ -57,6 +56,157 @@ test("SQLite trigger settings round-trip and updates are revision and workspace 
   await assert.rejects(db.triggers.create({ ...trigger, triggerId: "invalid", secretRef: "raw-secret" }), /keychain/);
   await assert.rejects(db.triggers.create({ ...gmail, triggerId: "invalid", maxPerMinute: 0 }), /maxPerMinute/);
   await db.close();
+});
+
+test("SQLite trigger and delivery lists are bounded and fenced by workspace and actor", async (t) => {
+  const db = storageFixture(t).open();
+  const scope = { workspaceId: trigger.workspaceId, actorId: trigger.createdBy };
+  const owned = await db.triggers.create(trigger);
+  const another = await db.triggers.create({ ...trigger, triggerId: "trigger-b" });
+  const foreign = await db.triggers.create({ ...trigger, triggerId: "foreign", createdBy: "another-operator" });
+  const otherWorkspace = await db.triggers.create({ ...trigger, triggerId: "workspace", workspaceId: "foreign" });
+  for (const record of [owned, another, foreign, otherWorkspace]) {
+    await db.triggers.recordDelivery({
+      ...delivery,
+      triggerId: record.triggerId,
+      workspaceId: record.workspaceId,
+      deliveryId: record.triggerId,
+    });
+  }
+  assert.deepEqual(await db.triggers.listByActor(scope, 1), [owned]);
+  assert.deepEqual(await db.triggers.listByActor(scope, 10), [owned, another]);
+  assert.deepEqual(
+    (await db.triggers.listLatestDeliveriesByActor(scope, 1)).map(({ deliveryId }) => deliveryId),
+    [another.triggerId],
+  );
+  assert.deepEqual(
+    (await db.triggers.listLatestDeliveriesByActor(scope, 10)).map(({ deliveryId }) => deliveryId),
+    [another.triggerId, owned.triggerId],
+  );
+
+  const createJob = async (jobId: string, workspaceId: string, actorId: string, enabled = true) => {
+    const job = await db.cronJobs.upsert({
+      jobId,
+      name: jobId,
+      action: "agent_turn",
+      schedule: "* * * * * UTC",
+      enabled,
+      actionConfig: {
+        agentTurn: {
+          workspaceId,
+          sessionId: "fixture-session",
+          prompt: "Review the fixture",
+          inertInboxFallback: false,
+          createdBy: { operatorId: actorId, permissionProfileId: "fixture-profile" },
+        },
+      },
+    });
+    return db.cronJobs.bindCreatorAuthority(job.jobId, job.revision, { actorId, source: "authenticated_operator" });
+  };
+  await createJob("00-foreign-workspace", "foreign", scope.actorId);
+  await createJob("01-foreign-actor", scope.workspaceId, "another-operator");
+  await createJob("02-disabled", scope.workspaceId, scope.actorId, false);
+  const candidate = await createJob("03-candidate", scope.workspaceId, scope.actorId);
+  await createJob("04-candidate", scope.workspaceId, scope.actorId);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1), [candidate]);
+  await db.close();
+});
+
+test("SQLite admits against the UTC day at debit and commits cap denial before a retry", (t) => {
+  const storage = storageFixture(t).openSync();
+  const source = storage.triggers.create({ ...trigger, dailyRunCap: 1 });
+  const job = storage.cronJobs.upsert({
+    jobId: source.jobId,
+    name: "Fixture",
+    schedule: "* * * * * UTC",
+    action: "agent_turn",
+    enabled: true,
+    actionConfig: {
+      agentTurn: {
+        prompt: "Review the fixture",
+        workspaceId: source.workspaceId,
+        sessionId: "fixture-session",
+        eventWake: {
+          version: 1,
+          eventType: "trigger.webhook",
+          hookId: source.triggerId,
+          workspaceId: source.workspaceId,
+          sourceSessionId: "fixture-session",
+          timezone: "UTC",
+          notBefore: source.createdAt,
+        },
+      },
+    },
+  });
+  const payloadHash = "a".repeat(64);
+  const enqueue = (id: string) => {
+    storage.triggers.recordDelivery({
+      ...delivery,
+      eventId: id,
+      deliveryId: id,
+      evidenceArtifactId: id,
+      outcome: "accepted",
+      reason: "dispatch_pending",
+    });
+    storage.evidenceEnvelopes.create({
+      envelopeId: id,
+      eventKind: "trigger_delivery",
+      workspaceId: source.workspaceId,
+      contentHash: payloadHash,
+      payloadHash,
+      signatureStatus: "unsigned_local",
+      metadata: {
+        trustLevel: "untrusted_external",
+        triggerId: source.triggerId,
+        triggerRevision: source.revision,
+        jobId: job.jobId,
+        jobRevision: job.revision,
+      },
+    });
+    return {
+      jobId: job.jobId,
+      expectedJobRevision: job.revision,
+      admissionKey: "event:" + id,
+      scheduledFor: source.createdAt,
+      eventSource: {
+        eventId: id,
+        eventType: "trigger.webhook" as const,
+        workspaceId: source.workspaceId,
+        sourceConnectionId: source.triggerId,
+        payloadHash,
+        evidenceArtifactId: id,
+        triggerRevision: source.revision,
+      },
+    };
+  };
+  const prepare = storage.db.prepare.bind(storage.db);
+  let clock = "2026-12-06T23:59:59.999Z";
+  t.mock.method(storage.db, "prepare", (sql: string) => {
+    const statement = prepare(sql);
+    if (sql.includes("AS now_iso")) {
+      return { ...statement, get: <T>() => ({ now_iso: clock }) as T };
+    }
+    if (sql.includes("FROM trigger_deliveries") && sql.includes("delivery_id = ? AND outcome = 'accepted'")) {
+      clock = "2026-12-07T00:00:00.001Z";
+    }
+    return statement;
+  });
+  const runs = new CronRunRepository(storage.db);
+  const first = runs.beginAdmission(enqueue("admitted"));
+  assert.equal(first.outcome, "begun");
+  assert.ok(first.outcome === "begun");
+  assert.equal(first.run.createdAt, clock);
+  assert.equal(storage.systemSettings.get("trigger:daily-runs:trigger-a:2026-12-06"), undefined);
+  assert.equal(storage.systemSettings.get("trigger:daily-runs:trigger-a:2026-12-07")?.value, 1);
+  runs.terminalize(first.run, { status: "failed", failure: { message: "fixture" } });
+  const denied = enqueue("denied");
+  assert.throws(() => runs.beginAdmission(denied), /daily run cap/);
+  assert.equal(storage.triggers.getDelivery(source, "denied")?.reason, "daily_run_cap");
+  assert.equal(runs.getByAdmission(job.jobId, denied.admissionKey), undefined);
+  const next = "2026-12-08T00:00:00.000Z";
+  assert.throws(() => runs.beginAdmission(denied, next), /no longer owns/);
+  assert.equal(runs.beginAdmission(enqueue("next-day"), next).outcome, "begun");
+  assert.equal(storage.systemSettings.get("trigger:daily-runs:trigger-a:2026-12-08")?.value, 1);
 });
 
 test("SQLite deduplicates across reopen without changing or leaking the first receipt", async (t) => {

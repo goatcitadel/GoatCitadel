@@ -1,8 +1,9 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
-import { FeatureDisabledError, isGoatError } from "@goatcitadel/contracts";
+import { FeatureDisabledError, TRIGGER_FIELD_PATH_PATTERN, isGoatError } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { markMutationCommitted } from "../plugins/idempotency.js";
 import { TriggerManagementError, type TriggerManagementService } from "../services/trigger-management-service.js";
+import { triggerFailureDiagnostic } from "../services/trigger-failure-diagnostic.js";
 import { sendRouteError } from "./_error-handler.js";
 
 const triggersPath = "/api/v1/workspaces/:workspaceId/triggers";
@@ -10,24 +11,19 @@ const config = { config: { goatcitadelRouteAccessClass: "operator" } } as const;
 const workspace = z.object({ workspaceId: z.string().trim().min(1).max(200) });
 const scopedTrigger = workspace.extend({ triggerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u) });
 const revision = z.object({ revision: z.number().int().positive() }).strict();
+const connectionId = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/u);
+const connectionRevision = z.string().regex(/^[a-f0-9]{64}$/u);
 const create = z
   .object({
     kind: z.enum(["webhook", "gmail"]),
     jobId: z.string().min(1).max(200),
     expectedJobRevision: z.number().int().positive(),
     dailyRunCap: z.number().int().min(1).max(10_000),
-    includeFields: z
-      .array(
-        z
-          .string()
-          .regex(/^[\w-]+(?:\.[\w-]+){0,7}$/u)
-          .max(200),
-      )
-      .max(20)
-      .optional(),
+    includeFields: z.array(z.string().regex(TRIGGER_FIELD_PATH_PATTERN).max(200)).max(20).optional(),
     gmail: z
       .object({
-        connectionId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/u),
+        connectionId,
+        expectedConnectionRevision: connectionRevision,
         labelId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
         includeFullContent: z.boolean(),
       })
@@ -59,7 +55,7 @@ export const triggerManagementRoutes: FastifyPluginAsync<{
         return reply.code(400).send({ error: "Check the trigger source, job, cap and payload fields." });
       const result = await service.create(scope, input.data);
       reply.header("cache-control", "no-store").code(201);
-      await markMutationCommitted(request);
+      await recordCommittedMutation(request);
       return result;
     });
   });
@@ -78,6 +74,14 @@ export const triggerManagementRoutes: FastifyPluginAsync<{
       reply,
       revision,
       async (scope, id, input) => await service.rotate(scope, id, input.revision),
+    );
+  });
+  fastify.post(triggersPath + "/:triggerId/rebind", config, async (request, reply) => {
+    return await withTrigger(
+      request,
+      reply,
+      revision.extend({ connectionId, expectedConnectionRevision: connectionRevision }),
+      async (scope, id, input) => await service.rebindGmail(scope, id, input),
     );
   });
   fastify.post(triggersPath + "/:triggerId/test", config, async (request, reply) => {
@@ -99,9 +103,11 @@ async function withScope(request: FastifyRequest, reply: FastifyReply, run: (sco
   try {
     return await run({ workspaceId: params.data.workspaceId, actorId: request.authActorId });
   } catch (error) {
-    if (error instanceof TriggerManagementError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof TriggerManagementError) {
+      return reply.code(error.status).send({ error: error.message, code: error.code });
+    }
     if (isGoatError(error)) return sendRouteError(reply, error, request.log);
-    request.log.warn("Trigger management operation unavailable");
+    request.log.warn({ failure: triggerFailureDiagnostic(error) }, "Trigger management operation unavailable");
     return reply.code(503).send({ error: "Trigger management is unavailable. Refresh before retrying." });
   }
 }
@@ -118,7 +124,19 @@ async function withTrigger<T>(
     if (!params.success || !input.success)
       return reply.code(400).send({ error: "A trigger and its current revision are required." });
     const result = await run(scope, params.data.triggerId, input.data);
-    await markMutationCommitted(request);
+    await recordCommittedMutation(request);
     return result;
   });
+}
+
+async function recordCommittedMutation(request: FastifyRequest) {
+  try {
+    await markMutationCommitted(request);
+  } catch (error) {
+    // The owner has already committed. Keep the response and let onResponse settle the claim.
+    request.log.warn(
+      { failure: triggerFailureDiagnostic(error) },
+      "Trigger mutation committed before claim finalization",
+    );
+  }
 }

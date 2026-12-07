@@ -6,6 +6,7 @@ import {
   WebhookSignatureFailureThrottle,
 } from "../services/webhook-rate-limit.js";
 import { createWebhookRouteOptions } from "./integration-webhooks-shared.js";
+import { triggerFailureDiagnostic } from "../services/trigger-failure-diagnostic.js";
 import { readHeaderValue, validateWebhookHostHeader } from "./webhook-handler-factory.js";
 
 type TriggerWebhookRoutesOptions = {
@@ -92,8 +93,8 @@ export const triggerWebhookRoutes: FastifyPluginAsync<TriggerWebhookRoutesOption
         return reply
           .code(outcome === "duplicate" ? 200 : outcome === "accepted" ? 202 : 409)
           .send({ outcome, deliveryId: result.delivery.deliveryId });
-      } catch {
-        request.log.warn("Trigger webhook admission unavailable");
+      } catch (error) {
+        request.log.warn(triggerFailureDiagnostic(error), "Trigger webhook admission unavailable");
         return reply.code(503).send({ error: "Webhook admission is unavailable" });
       }
     },

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TriggerCreateResponse, TriggerPublicDelivery, TriggerPublicRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   createTrigger,
   fetchTriggers,
+  rebindGmailTrigger,
   rotateTriggerSecret,
   sendTriggerTest,
   setTriggerEnabled,
@@ -19,9 +21,11 @@ import {
   ConfirmTriggerChange,
   CreateTriggerForm,
   Footer,
+  RebindGmailDialog,
   WebhookInstructions,
   triggerSelectClass,
 } from "./WorkTriggerDialogs";
+import { saveTestAttempt, testAttemptFor, useTriggerTestAttempts } from "./trigger-test-attempts";
 import "./work-triggers.css";
 
 const sourceLabels = { webhook: "Webhook", gmail: "Gmail" } as const;
@@ -34,7 +38,7 @@ const receiptColors = {
 
 type Overlay =
   | { type: "create" }
-  | { type: "manage" | "test" | "rotate" | "toggle"; item: TriggerPublicRecord }
+  | { type: "manage" | "test" | "rotate" | "toggle" | "rebind"; item: TriggerPublicRecord }
   | { type: "reveal"; item: TriggerPublicRecord; secret: string };
 
 export function WorkTriggers({ workspaceId }: { workspaceId: string }) {
@@ -54,7 +58,7 @@ export function WorkTriggers({ workspaceId }: { workspaceId: string }) {
       </section>
     );
   }
-  return <ActiveTriggers workspaceId={workspaceId} />;
+  return <ActiveTriggers key={workspaceId} workspaceId={workspaceId} />;
 }
 
 function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
@@ -68,7 +72,10 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reviewVersion, setReviewVersion] = useState(0);
+  const [invalidated, setInvalidated] = useState(false);
   const isMounted = useIsMounted();
+  const displayedTestAttempt = useTriggerTestAttempts(workspaceId);
 
   function setOutcome(message: string) {
     if (!isMounted()) return;
@@ -81,10 +88,24 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   const deliveries = query.data?.deliveries.filter((item) => !selected || item.triggerId === selected) ?? [];
   const byId = new Map(items.map((item) => [item.triggerId, item]));
   const activeItem = overlay && "item" in overlay ? overlay.item : undefined;
+  const manageItem = activeItem && (byId.get(activeItem.triggerId) ?? activeItem);
+  const testAttempt = activeItem && displayedTestAttempt(activeItem.triggerId);
 
   function show(next?: Overlay) {
     setOverlay(next);
     setError("");
+    setInvalidated(false);
+  }
+
+  async function invalidateReview() {
+    if (overlay?.type === "create") {
+      setReviewVersion((current) => current + 1);
+      setError("The reviewed choices changed. Choose again from the refreshed list.");
+    } else {
+      setInvalidated(true);
+      setError("This changed while you were reviewing it. Close this dialog and review the current details.");
+    }
+    await query.refetch();
   }
 
   async function change(run: () => Promise<void>) {
@@ -95,10 +116,67 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
       await run();
       await query.refetch();
     } catch (cause) {
-      setError(describeApiError(cause, "The trigger change could not be saved.").summary);
+      const failure = describeApiError(cause, "The trigger change could not be saved.");
+      if (failure.category === "conflict") await invalidateReview();
+      else setError(failure.summary);
     } finally {
       setBusy(false);
     }
+  }
+
+  function changeReviewed(item: TriggerPublicRecord, run: () => Promise<void>) {
+    if (invalidated || busy) return;
+    if (byId.get(item.triggerId)?.revision !== item.revision) {
+      void invalidateReview();
+      return;
+    }
+    void change(run);
+  }
+
+  async function runTest(item: TriggerPublicRecord) {
+    const { triggerId } = item;
+    const previous = testAttemptFor(workspaceId, triggerId);
+    if (invalidated || busy || previous?.pending) return;
+    if (!previous && byId.get(triggerId)?.revision !== item.revision) {
+      await invalidateReview();
+      return;
+    }
+    const attempt = {
+      revision: previous?.revision ?? item.revision,
+      attemptKey: previous?.attemptKey ?? crypto.randomUUID(),
+      pending: true,
+      reconciling: !!previous,
+    };
+    const isCurrent = () => testAttemptFor(workspaceId, triggerId) === attempt;
+    saveTestAttempt(workspaceId, triggerId, attempt);
+    setNotice("");
+    setError("");
+    try {
+      const receipt = await sendTriggerTest(workspaceId, triggerId, attempt.revision, attempt.attemptKey);
+      if (!isCurrent()) return;
+      if (!receipt?.deliveryId || receipt.triggerId !== triggerId || !Object.hasOwn(receiptLabels, receipt.outcome)) {
+        throw new Error("The test receipt is unavailable.");
+      }
+      saveTestAttempt(workspaceId, triggerId);
+      setSelected("");
+      setOutcome(`Test event ${receiptLabels[receipt.outcome].toLowerCase()}. ${deliveryReason(receipt)}`);
+      show();
+    } catch (cause) {
+      if (!isCurrent()) return;
+      if (isRevisionConflict(cause)) {
+        saveTestAttempt(workspaceId, triggerId);
+        await invalidateReview();
+        return;
+      }
+      if (!previous && isDefinitiveRefusal(cause)) {
+        saveTestAttempt(workspaceId, triggerId);
+        setError(describeApiError(cause, "The test could not be sent.").summary);
+        return;
+      }
+      saveTestAttempt(workspaceId, triggerId, { ...attempt, pending: false, reconciling: true });
+      setError("The outcome is still unknown. Check the original test result again.");
+    }
+    await query.refetch();
   }
 
   function finishSetup(result: TriggerCreateResponse, message: string) {
@@ -134,37 +212,45 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
       {query.data && items.length === 0 ? (
         <p className="text-sm text-fg-secondary">Create a trigger to start a reviewed job from a webhook or Gmail.</p>
       ) : null}
-      {items.map((item) => (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle py-3"
-          key={item.triggerId}
-        >
-          <div className="min-w-0 grow">
-            <h3 className="wrap-anywhere font-semibold">{triggerName(item)}</h3>
-            <p className="text-sm text-fg-secondary">
-              {sourceLabels[item.kind]} · {item.dailyRunCap} {item.dailyRunCap === 1 ? "run" : "runs"} per day
-              {item.kind === "gmail" && item.gmail ? " · " + contentLevel(item.gmail) : ""}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={item.enabled ? "text-sm font-medium text-status-done" : "text-sm text-fg-secondary"}>
-              {item.enabled ? "Enabled" : "Disabled"}
-            </span>
-            {item.kind === "webhook" ? (
-              <Button
-                aria-label={`Send test event: ${triggerName(item)}`}
-                disabled={!item.enabled}
-                onClick={() => show({ type: "test", item })}
-              >
-                Send test event
+      {query.data?.hasMoreTriggers ? (
+        <p className="text-sm text-fg-secondary">This list shows only the first set of triggers in this workspace.</p>
+      ) : null}
+      {items.map((item) => {
+        const attempt = displayedTestAttempt(item.triggerId);
+        const testLabel = attempt ? "Check test result" : "Send test event";
+        return (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle py-3"
+            key={item.triggerId}
+          >
+            <div className="min-w-0 grow">
+              <h3 className="wrap-anywhere font-semibold">{triggerName(item)}</h3>
+              <p className="text-sm text-fg-secondary">
+                {sourceLabels[item.kind]} · {item.dailyRunCap} {item.dailyRunCap === 1 ? "run" : "runs"} per day
+                {item.kind === "gmail" && item.gmail ? " · " + contentLevel(item.gmail) : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={item.enabled ? "text-sm font-medium text-status-done" : "text-sm text-fg-secondary"}>
+                {item.enabled ? "Enabled" : "Disabled"}
+              </span>
+              {item.kind === "webhook" ? (
+                <Button
+                  aria-label={`${testLabel}: ${triggerName(item)}`}
+                  disabled={attempt?.pending || (!attempt && !item.enabled)}
+                  onClick={() => show({ type: "test", item })}
+                >
+                  {testLabel}
+                </Button>
+              ) : null}
+              <Button aria-label={`Manage: ${triggerName(item)}`} onClick={() => show({ type: "manage", item })}>
+                Manage
               </Button>
-            ) : null}
-            <Button aria-label={`Manage: ${triggerName(item)}`} onClick={() => show({ type: "manage", item })}>
-              Manage
-            </Button>
+            </div>
+            {item.gmail?.lastDeliveryGapAt ? <GmailDeliveryGap at={item.gmail.lastDeliveryGapAt} /> : null}
           </div>
-        </div>
-      ))}
+        );
+      })}
       {items.length > 0 ? (
         <section aria-labelledby="trigger-deliveries" className="mt-1 grid gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,9 +315,11 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
         >
           <CreateTriggerForm
             jobs={jobs}
+            hasMoreJobs={query.data?.hasMoreJobs ?? false}
             gmail={gmail}
             busy={busy}
             error={error}
+            reviewVersion={reviewVersion}
             close={() => show()}
             submit={(input) => {
               void change(async () => finishSetup(await createTrigger(workspaceId, input), "Trigger created."));
@@ -256,34 +344,61 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           </Footer>
         </Dialog>
       ) : null}
-      {overlay?.type === "manage" && activeItem ? (
+      {overlay?.type === "manage" && manageItem ? (
         <Dialog
           open
-          title={triggerName(activeItem)}
-          description={`${sourceLabels[activeItem.kind]} · ${activeItem.dailyRunCap} per day`}
+          title={triggerName(manageItem)}
+          description={`${sourceLabels[manageItem.kind]} · ${manageItem.dailyRunCap} per day`}
           onOpenChange={(open) => {
             if (!open) show();
           }}
         >
-          {activeItem.kind === "webhook" ? (
-            <WebhookInstructions triggerId={activeItem.triggerId} />
-          ) : activeItem.gmail ? (
-            <p className="mt-3 text-sm">
-              Label <code className="wrap-anywhere">{activeItem.gmail.labelId}</code> · {contentLevel(activeItem.gmail)}
-            </p>
+          {manageItem.kind === "webhook" ? (
+            <WebhookInstructions triggerId={manageItem.triggerId} />
+          ) : manageItem.gmail ? (
+            <div className="mt-3 grid gap-2 text-sm">
+              <p>
+                Label <code className="wrap-anywhere">{manageItem.gmail.labelId}</code> ·{" "}
+                {contentLevel(manageItem.gmail)}
+              </p>
+              {manageItem.gmail.lastDeliveryGapAt ? <GmailDeliveryGap at={manageItem.gmail.lastDeliveryGapAt} /> : null}
+            </div>
           ) : (
             <p className="mt-3 text-sm">Gmail binding details unavailable.</p>
           )}
           <Footer>
-            <Button onClick={() => show({ type: "toggle", item: activeItem })}>
-              {activeItem.enabled ? "Disable trigger" : "Enable trigger"}
+            <Button onClick={() => show({ type: "toggle", item: manageItem })}>
+              {manageItem.enabled ? "Disable trigger" : "Enable trigger"}
             </Button>
-            {activeItem.kind === "webhook" ? (
-              <Button onClick={() => show({ type: "rotate", item: activeItem })}>Rotate secret</Button>
+            {manageItem.kind === "webhook" ? (
+              <Button onClick={() => show({ type: "rotate", item: manageItem })}>Rotate secret</Button>
+            ) : manageItem.gmail ? (
+              <Button onClick={() => show({ type: "rebind", item: manageItem })}>Rebind Gmail</Button>
             ) : null}
             <Button onClick={() => show()}>Done</Button>
           </Footer>
         </Dialog>
+      ) : null}
+      {overlay?.type === "rebind" && activeItem ? (
+        <RebindGmailDialog
+          name={triggerName(activeItem)}
+          connections={gmail}
+          busy={busy}
+          error={error}
+          invalidated={invalidated}
+          close={() => show()}
+          rebind={(connection) => {
+            changeReviewed(activeItem, async () => {
+              await rebindGmailTrigger(workspaceId, activeItem.triggerId, {
+                revision: activeItem.revision,
+                connectionId: connection.connectionId,
+                expectedConnectionRevision: connection.revision,
+              });
+              show();
+              setOutcome("Gmail connection rebound.");
+            });
+          }}
+        />
       ) : null}
       {overlay && activeItem && (overlay.type === "test" || overlay.type === "rotate" || overlay.type === "toggle") ? (
         <ConfirmTriggerChange
@@ -291,21 +406,22 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           action={overlay.type}
           item={activeItem}
           name={triggerName(activeItem)}
-          busy={busy}
+          busy={busy || (overlay.type === "test" && !!testAttempt?.pending)}
           error={error}
+          invalidated={invalidated}
+          reconcile={overlay.type === "test" && !!testAttempt?.reconciling}
           close={() => show()}
           confirm={() => {
-            void change(async () => {
+            if (overlay.type === "test") {
+              void runTest(activeItem);
+              return;
+            }
+            changeReviewed(activeItem, async () => {
               if (overlay.type === "rotate") {
                 finishSetup(
                   await rotateTriggerSecret(workspaceId, activeItem.triggerId, activeItem.revision),
                   "Signing secret rotated.",
                 );
-              } else if (overlay.type === "test") {
-                const receipt = await sendTriggerTest(workspaceId, activeItem.triggerId, activeItem.revision);
-                setSelected("");
-                setOutcome(`Test event ${receiptLabels[receipt.outcome].toLowerCase()}. ${deliveryReason(receipt)}`);
-                show();
               } else {
                 await setTriggerEnabled(workspaceId, activeItem.triggerId, activeItem.revision, !activeItem.enabled);
                 setOutcome(activeItem.enabled ? "Trigger disabled." : "Trigger enabled.");
@@ -316,6 +432,37 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
         />
       ) : null}
     </section>
+  );
+}
+
+function isRevisionConflict(cause: unknown) {
+  return (
+    isApiRequestError(cause) &&
+    cause.status === 409 &&
+    typeof cause.body === "object" &&
+    cause.body !== null &&
+    "code" in cause.body &&
+    cause.body.code === "TRIGGER_REVISION_CONFLICT"
+  );
+}
+
+function isDefinitiveRefusal(cause: unknown) {
+  return (
+    isApiRequestError(cause) &&
+    cause.kind === "http" &&
+    cause.status !== undefined &&
+    cause.status >= 400 &&
+    cause.status < 500 &&
+    cause.status !== 408 &&
+    cause.status !== 409
+  );
+}
+
+function GmailDeliveryGap({ at }: { at: string }) {
+  return (
+    <p className="basis-full text-sm text-status-waiting">
+      Gmail history expired <TimeText value={at} />. Some messages may have been missed before delivery resumed.
+    </p>
   );
 }
 

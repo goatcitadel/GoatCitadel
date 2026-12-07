@@ -6,6 +6,7 @@ import {
   redactStructuredSecrets,
   TRIGGER_DAILY_RUN_CAP,
   TRIGGER_DISPATCH_PENDING,
+  TRIGGER_FIELD_PATH_PATTERN,
   triggerEventType,
   type CronEventSource,
   type CronJobRecord,
@@ -17,6 +18,7 @@ import {
 import { logger } from "@goatcitadel/gateway-core";
 import { DEFAULT_SESSION_AUTONOMY_PREFS, type AsyncStorage } from "@goatcitadel/storage";
 import { startBackgroundInterval, trackBackgroundTask, type BackgroundIntervalHandle } from "./background-scheduler.js";
+import { triggerFailureDiagnostic } from "./trigger-failure-diagnostic.js";
 import { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import type { CronAutomationService } from "./gateway/cron-automation-service.js";
 import { isWithinActiveHours } from "./gateway/commitment-sweep-service.js";
@@ -118,8 +120,11 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
       after = delivery.deliveryId;
       try {
         await dispatch(delivery);
-      } catch {
-        log.warn("Trigger occurrence remains pending", { deliveryId: delivery.deliveryId });
+      } catch (error) {
+        log.warn("Trigger occurrence remains pending", {
+          deliveryId: delivery.deliveryId,
+          ...triggerFailureDiagnostic(error),
+        });
       }
     }
     if (pending.length < batchSize) after = "";
@@ -190,7 +195,6 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
           error instanceof ConflictError &&
           (error.details as { reason?: unknown })?.reason === TRIGGER_DAILY_RUN_CAP
         ) {
-          await reject(TRIGGER_DAILY_RUN_CAP);
           return;
         }
         throw error;
@@ -211,7 +215,7 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
       isClosing: () => closed,
       registerInflight: (task) => trackBackgroundTask(tasks, task),
       task: sweep,
-      onError: () => log.warn("Trigger dispatch sweep failed"),
+      onError: (error) => log.warn("Trigger dispatch sweep failed", triggerFailureDiagnostic(error)),
     });
   }
 
@@ -277,9 +281,15 @@ function boundUntrustedJson(value: unknown, depth = 0, budget = { nodes: 512 }):
 function selectReviewedFields(payload: unknown, paths: readonly string[]): string | undefined {
   const entries: Array<[string, unknown]> = [];
   for (const path of paths.slice(0, 20)) {
-    if (path.length > 200 || !/^\$(?:\.[\w-]+|\[\d+\])+$/u.test(path)) continue;
+    if (path.length > 200) continue;
+    const segments = TRIGGER_FIELD_PATH_PATTERN.test(path)
+      ? path.split(".")
+      : /^\$(?:\.[\w-]+|\[\d+\])+$/u.test(path)
+        ? (path.slice(1).match(/[\w-]+/gu) ?? [])
+        : [];
+    if (!segments.length) continue;
     let value = payload;
-    for (const segment of path.slice(1).match(/[\w-]+/gu) ?? []) {
+    for (const segment of segments) {
       value =
         value && typeof value === "object" && Object.hasOwn(value, segment)
           ? (value as Record<string, unknown>)[segment]

@@ -418,34 +418,66 @@ export class GoogleWorkspaceOAuthService {
     return this.resolveCheckedAccessToken(connectionId, [capability], false);
   }
 
+  /** Read the account label for the exact connection revision shown for operator review. */
+  public getGmailTriggerReview(
+    connectionId: string,
+    expectedConnectionRevision: string,
+  ): Promise<{ accountLabel?: string } | undefined> {
+    return this.withLifecycle(connectionId, async () => {
+      const connection = await this.readConnection(connectionId);
+      if (
+        connection.revision !== expectedConnectionRevision ||
+        !connection.enabled ||
+        connection.status !== "connected"
+      ) {
+        return undefined;
+      }
+      const status = await this.getStatus(connectionId);
+      if (
+        !status.connected ||
+        !status.capabilities.some((item) => item.capability === "gmail.read" && item.enabled && item.granted)
+      )
+        return undefined;
+      const current = await this.readConnection(connectionId);
+      if (current.revision !== expectedConnectionRevision) return undefined;
+      return { accountLabel: status.accountLabel };
+    });
+  }
+
   /** Resolve the trigger's reviewed sign-in under its current workspace and capability settings. */
   public async resolveGmailTriggerAccess(input: {
     connectionId: string;
     workspaceId: string;
+    expectedConnectionRevision?: string;
     signInId?: string;
     requestContent?: boolean;
   }): Promise<{ signInId: string; accessToken: string; fullContent: boolean }> {
-    const connection = await this.readConnection(input.connectionId);
-    if (
-      connection.catalogId !== GOOGLE_WORKSPACE_CATALOG_ID ||
-      !connection.enabled ||
-      connection.status !== "connected" ||
-      (connection.workspaceId !== undefined && connection.workspaceId !== input.workspaceId)
-    ) {
-      throw new Error("blocked: Saved Google connection is not available to the Gmail trigger.");
-    }
-    const fullContent =
-      input.requestContent === true &&
-      readEnabledGoogleWorkspaceCapabilities(connection.config).includes("gmail.content");
-    const capabilities: GoogleWorkspaceCapability[] = fullContent ? ["gmail.read", "gmail.content"] : ["gmail.read"];
-    const signInId = input.signInId ?? this.readEligibleSignInId(connection, capabilities);
-    if (!signInId) throw new Error("blocked: A saved Gmail sign-in is required.");
-    const accessToken = await this.resolveCheckedAccessToken(input.connectionId, capabilities, false, signInId);
-    const current = await this.readConnection(input.connectionId);
-    if (current.revision !== connection.revision) {
-      throw new Error("blocked: The Gmail trigger connection changed during authorization.");
-    }
-    return { signInId, accessToken, fullContent };
+    return this.withLifecycle(input.connectionId, async () => {
+      const connection = await this.readConnection(input.connectionId);
+      if (input.expectedConnectionRevision !== undefined && input.expectedConnectionRevision !== connection.revision) {
+        throw new Error("blocked: The reviewed Gmail connection changed.");
+      }
+      if (
+        connection.catalogId !== GOOGLE_WORKSPACE_CATALOG_ID ||
+        !connection.enabled ||
+        connection.status !== "connected" ||
+        (connection.workspaceId !== undefined && connection.workspaceId !== input.workspaceId)
+      ) {
+        throw new Error("blocked: Saved Google connection is not available to the Gmail trigger.");
+      }
+      const fullContent =
+        input.requestContent === true &&
+        readEnabledGoogleWorkspaceCapabilities(connection.config).includes("gmail.content");
+      const capabilities: GoogleWorkspaceCapability[] = fullContent ? ["gmail.read", "gmail.content"] : ["gmail.read"];
+      const signInId = input.signInId ?? this.readEligibleSignInId(connection, capabilities);
+      if (!signInId) throw new Error("blocked: A saved Gmail sign-in is required.");
+      const accessToken = await this.resolveCheckedAccessToken(input.connectionId, capabilities, false, signInId);
+      const current = await this.readConnection(input.connectionId);
+      if (current.revision !== connection.revision) {
+        throw new Error("blocked: The Gmail trigger connection changed during authorization.");
+      }
+      return { signInId, accessToken, fullContent };
+    });
   }
 
   private async resolveCheckedAccessToken(

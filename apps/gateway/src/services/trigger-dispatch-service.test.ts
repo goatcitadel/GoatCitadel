@@ -34,7 +34,7 @@ async function setup(kind: TriggerRecord["kind"] = "webhook") {
     jobId: "trigger-job",
     maxPerMinute: 30,
     dailyRunCap: 1,
-    includeFields: ["$.context.note"],
+    includeFields: [kind === "gmail" ? "$.context.note" : "context.note"],
     createdBy: authority.actorId,
     createdAt: now.toISOString(),
   });

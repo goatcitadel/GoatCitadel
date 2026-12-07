@@ -10,6 +10,8 @@ import {
 import { EvidenceEnvelopeRepository } from "./evidence-envelope-repo.js";
 import { SystemSettingsRepository } from "./system-settings-repo.js";
 
+type TriggerActorScope = { workspaceId: string; actorId: string };
+
 export type TriggerScope = { workspaceId: string; triggerId: string };
 export type TriggerSettings = Pick<
   TriggerRecord,
@@ -103,12 +105,11 @@ export class TriggerRepository {
 
   /** Internal scheduler scan. Mailbox authority is resolved separately for each trigger. */
   public listEnabledGmailTriggers(afterTriggerId: string, limit: number): TriggerRecord[] {
-    if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
     return this.db
       .prepare(
         "SELECT * FROM trigger_records WHERE kind = 'gmail' AND enabled = 1 AND trigger_id > ? ORDER BY trigger_id LIMIT ?",
       )
-      .all<TriggerRow>(afterTriggerId, Math.min(100, Math.max(1, limit)))
+      .all<TriggerRow>(afterTriggerId, boundedLimit(limit))
       .map(toTrigger);
   }
 
@@ -124,6 +125,24 @@ export class TriggerRepository {
       .prepare("SELECT * FROM trigger_records WHERE workspace_id = ? ORDER BY trigger_id")
       .all<TriggerRow>(workspaceId)
       .map(toTrigger);
+  }
+
+  public listByActor(scope: TriggerActorScope, limit: number): TriggerRecord[] {
+    return this.db
+      .prepare("SELECT * FROM trigger_records WHERE workspace_id = ? AND created_by = ? ORDER BY trigger_id LIMIT ?")
+      .all<TriggerRow>(scope.workspaceId, scope.actorId, boundedLimit(limit))
+      .map(toTrigger);
+  }
+
+  public listLatestDeliveriesByActor(scope: TriggerActorScope, limit: number): TriggerDeliveryRecord[] {
+    return this.db
+      .prepare(
+        `SELECT d.* FROM trigger_records t JOIN trigger_deliveries d ON d.trigger_id = t.trigger_id
+         WHERE t.workspace_id = ? AND t.created_by = ?
+         ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT ?`,
+      )
+      .all<DeliveryRow>(scope.workspaceId, scope.actorId, boundedLimit(limit))
+      .map(toDelivery);
   }
 
   public update(scope: TriggerScope, expectedRevision: number, settings: TriggerSettings): TriggerRecord | undefined {
@@ -215,12 +234,11 @@ export class TriggerRepository {
   }
 
   public listPendingDispatch(afterDeliveryId: string, limit: number): TriggerDeliveryRecord[] {
-    if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
     return this.db
       .prepare(
         "SELECT * FROM trigger_deliveries WHERE reason = ? AND outcome = 'accepted' AND delivery_id > ? ORDER BY delivery_id LIMIT ?",
       )
-      .all<DeliveryRow>(TRIGGER_DISPATCH_PENDING, afterDeliveryId, Math.min(100, Math.max(1, limit)))
+      .all<DeliveryRow>(TRIGGER_DISPATCH_PENDING, afterDeliveryId, boundedLimit(limit))
       .map(toDelivery);
   }
 
@@ -240,23 +258,30 @@ export class TriggerRepository {
   }
 
   /** Owns the UTC-day debit. Call only inside the canonical cron admission transaction. */
-  public reserveCronDispatch(source: CronEventSource, jobId: string, jobRevision: number, now: string): void {
+  public reserveCronDispatch(
+    source: CronEventSource,
+    jobId: string,
+    jobRevision: number,
+    readDebitTime: () => string,
+  ): boolean {
     const trigger = this.readCronDispatchTrigger(source, jobId, jobRevision, true);
     if (!trigger) throw new ConflictError({ message: "Trigger delivery no longer owns this cron admission." });
     const state = new SystemSettingsRepository(this.db);
+    const now = readDebitTime();
     const day = now.slice(0, 10);
     const key = "trigger:daily-runs:" + trigger.triggerId + ":" + day;
     const previous = state.get<number>(key);
     const count = previous?.value ?? 0;
     if (!Number.isSafeInteger(count) || count < 0 || count >= trigger.dailyRunCap) {
-      throw new ConflictError({
-        message: "Trigger daily run cap reached.",
-        details: { reason: TRIGGER_DAILY_RUN_CAP },
-      });
+      if (!this.settlePendingDispatch(trigger.triggerId, source.eventId, TRIGGER_DAILY_RUN_CAP)) {
+        throw new ConflictError({ message: "Trigger delivery is no longer pending." });
+      }
+      return false;
     }
     if (!state.compareAndSet(key, previous, count + 1, now)) {
       throw new ConflictError({ message: "Trigger daily run reservation changed." });
     }
+    return true;
   }
 
   private readCronDispatchTrigger(
@@ -279,8 +304,11 @@ export class TriggerRepository {
     )
       return undefined;
     const delivery = this.db
-      .prepare("SELECT * FROM trigger_deliveries WHERE trigger_id = ? AND delivery_id = ? AND outcome = 'accepted'")
-      .get<DeliveryRow>(trigger.triggerId, source.eventId);
+      .prepare(
+        "SELECT * FROM trigger_deliveries WHERE trigger_id = ? AND delivery_id = ? AND outcome = 'accepted'" +
+          (lock ? " AND reason = ?" + suffix : ""),
+      )
+      .get<DeliveryRow>(trigger.triggerId, source.eventId, ...(lock ? [TRIGGER_DISPATCH_PENDING] : []));
     if (delivery?.evidence_artifact_id !== source.evidenceArtifactId) return undefined;
     const evidence = new EvidenceEnvelopeRepository(this.db).get(source.evidenceArtifactId);
     if (
@@ -299,10 +327,9 @@ export class TriggerRepository {
   }
 
   public listRecentDeliveries(scope: TriggerScope, limit: number): TriggerDeliveryRecord[] {
-    if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
     return this.db
       .prepare(`${SCOPED_DELIVERIES} ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT ?`)
-      .all<DeliveryRow>(scope.workspaceId, scope.triggerId, Math.min(100, Math.max(1, limit)))
+      .all<DeliveryRow>(scope.workspaceId, scope.triggerId, boundedLimit(limit))
       .map(toDelivery);
   }
 }
@@ -362,6 +389,11 @@ function settingsParams(kind: TriggerRecord["kind"], settings: TriggerSettings) 
     settings.dailyRunCap,
     settings.includeFields === undefined ? null : JSON.stringify(settings.includeFields),
   ];
+}
+
+function boundedLimit(limit: number): number {
+  if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
+  return Math.min(100, Math.max(1, limit));
 }
 
 function requireId(value: string, field: string): void {

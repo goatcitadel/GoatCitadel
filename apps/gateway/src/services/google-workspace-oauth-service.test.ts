@@ -162,7 +162,15 @@ describe("Google Workspace sign-in", { timeout: 60_000 }, () => {
     const saved = await storage.integrationConnections.get(connection.connectionId);
     await storage.integrationConnections.update(connection.connectionId, { workspaceId: "mail-workspace" });
     const input = { connectionId: connection.connectionId, workspaceId: "mail-workspace", requestContent: true };
-    const initial = await ctx.service.resolveGmailTriggerAccess(input);
+    const { revision } = await storage.integrationConnections.get(connection.connectionId);
+    const initial = await ctx.service.resolveGmailTriggerAccess({ ...input, expectedConnectionRevision: revision });
+    await expect(ctx.service.getGmailTriggerReview(connection.connectionId, revision)).resolves.toEqual({
+      accountLabel: expect.any(String),
+    });
+    await expect(ctx.service.getGmailTriggerReview(connection.connectionId, "stale-review")).resolves.toBeUndefined();
+    await expect(
+      ctx.service.resolveGmailTriggerAccess({ ...input, expectedConnectionRevision: "stale-review" }),
+    ).rejects.toThrow(/reviewed Gmail connection changed/);
     expect(initial).toMatchObject({ fullContent: false, accessToken: "access-1", signInId: expect.any(String) });
     await expect(ctx.service.resolveGmailTriggerAccess({ ...input, workspaceId: "foreign" })).rejects.toThrow(
       /not available/,

@@ -4,7 +4,11 @@ import { test } from "node:test";
 import { Pool } from "pg";
 import { PostgresDatabaseClient } from "./client.js";
 import { POSTGRES_MIGRATIONS } from "./migrations.js";
-import { applyPostgresMigrationsSync, runPostgresMigrations } from "./migrator.js";
+import {
+  applyPostgresMigrationsSync,
+  buildCanonicalPostgresSchemaShapeManifest,
+  runPostgresMigrations,
+} from "./migrator.js";
 import { PostgresSyncDatabaseClient } from "./sync.js";
 
 const connectionString = process.env.GOATCITADEL_TEST_POSTGRES_URL?.trim();
@@ -66,6 +70,28 @@ const catalog = (db: PostgresSyncDatabaseClient) => ({
     .all<{ indexname: string; indexdef: string }>(),
 });
 
+test("PostgreSQL routed-context checkpoint does not expect trigger storage before v242", () => {
+  for (const version of [229, 241, 242, 243]) {
+    const shape = buildCanonicalPostgresSchemaShapeManifest(through(version));
+    assert.deepEqual(
+      shape.tables
+        .filter(({ name }) => name === "trigger_records" || name === "trigger_deliveries")
+        .map(({ name }) => name)
+        .sort(),
+      version >= 242 ? ["trigger_deliveries", "trigger_records"] : [],
+    );
+    assert.deepEqual(
+      shape.indexes
+        .filter(({ tableName }) => tableName === "trigger_records" || tableName === "trigger_deliveries")
+        .map(({ name }) => name)
+        .sort(),
+      version >= 242
+        ? ["idx_trigger_deliveries_recent", "idx_trigger_deliveries_trigger_event", "idx_trigger_records_workspace"]
+        : [],
+    );
+  }
+});
+
 function insertTrigger(db: PostgresSyncDatabaseClient, id: string, kind = "gmail", cap = 2) {
   return db
     .prepare(
@@ -90,16 +116,15 @@ test(
   { skip: !connectionString },
   async () => {
     const shapes = [];
-    for (const upgrade of [false, true]) {
+    for (const predecessor of [undefined, 228, 241]) {
       shapes.push(
         await withDatabase(async (db, options) => {
-          if (upgrade) {
-            applyPostgresMigrationsSync(db, { migrations: through(241) });
-            // v2 reads today's SQLite blueprint. Restore the predecessor's additive shape.
-            db.exec(`DROP TABLE IF EXISTS trigger_deliveries;
-            DROP TABLE IF EXISTS trigger_records;
-            UPDATE memory_recall_state SET generation = 42 WHERE singleton = 1;`);
-            assert.equal(ledger(db).at(-1)?.[0], 241);
+          if (predecessor !== undefined) {
+            applyPostgresMigrationsSync(db, { migrations: through(predecessor) });
+            db.exec(
+              "INSERT INTO system_settings (setting_key, value_json, updated_at) VALUES ('fixture', '42', '2026-12-06');",
+            );
+            assert.equal(ledger(db).at(-1)?.[0], predecessor);
             assert.deepEqual(catalog(db), { columns: [], constraints: [], indexes: [] });
             applyPostgresMigrationsSync(db);
           } else {
@@ -136,14 +161,12 @@ test(
             Number(db.prepare("SELECT count(*) AS count FROM trigger_deliveries").get<{ count: number }>()?.count),
             2,
           );
-          if (upgrade) {
+          if (predecessor !== undefined) {
             assert.equal(
-              Number(
-                db
-                  .prepare("SELECT generation FROM memory_recall_state WHERE singleton = 1")
-                  .get<{ generation: number }>()?.generation,
-              ),
-              42,
+              db
+                .prepare("SELECT value_json FROM system_settings WHERE setting_key = 'fixture'")
+                .get<{ value_json: string }>()?.value_json,
+              "42",
             );
           }
           return shape;
@@ -151,6 +174,7 @@ test(
       );
     }
     assert.deepEqual(shapes[0], shapes[1]);
+    assert.deepEqual(shapes[0], shapes[2]);
   },
 );
 
@@ -160,8 +184,6 @@ for (const duplicates of [false, true]) {
     { skip: !connectionString },
     async () => {
       await withDatabase(async (db) => {
-        applyPostgresMigrationsSync(db, { migrations: through(241) });
-        db.exec("DROP TABLE trigger_deliveries; DROP TABLE trigger_records;");
         applyPostgresMigrationsSync(db, { migrations: through(242) });
         const shape = catalog(db);
         insertTrigger(db, "a");

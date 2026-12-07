@@ -357,6 +357,32 @@ export class CronJobRepository {
     return rows.map((row) => this.mapRow(row));
   }
 
+  public listTriggerCandidates(scope: { workspaceId: string; actorId: string }, limit: number): CronJobRecord[] {
+    if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
+    const jsonText = (column: "action_config_json" | "creator_authority_json", path: string) =>
+      this.db.dialect === "postgres"
+        ? `(gc_try_parse_jsonb(${column}) #>> '{${path.split(".").join(",")}}')`
+        : `json_extract(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, '$.${path}')`;
+    const agent = (field: string) => jsonText("action_config_json", `agentTurn.${field}`);
+    const actor = jsonText("creator_authority_json", "actorId");
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM cron_jobs
+          WHERE action = 'agent_turn' AND enabled = 1 AND ${agent("workspaceId")} = @workspaceId
+            AND ${actor} = @actorId AND COALESCE(${agent("sessionId")}, '') <> ''
+            AND ${agent("eventWake")} IS NULL AND ${agent("oneShot")} IS NULL
+            AND ${agent("commitment")} IS NULL
+            AND COALESCE(CAST(${agent("inertInboxFallback")} AS TEXT), 'false') IN ('false', '0')
+            AND ${agent("createdBy.createdByJobId")} IS NULL
+            AND COALESCE(CAST(${agent("createdBy.depth")} AS TEXT), '0') = '0'
+            AND (end_at IS NULL OR end_at > @now)
+          ORDER BY job_id ASC LIMIT @limit`,
+      )
+      .all({ ...scope, now: new Date().toISOString(), limit: Math.min(100, Math.max(1, limit)) });
+    assertCronJobRows(rows);
+    return rows.map((row) => this.mapRow(row));
+  }
+
   /** Bounded scheduler read. Unrelated clock jobs never consume this page. */
   public listEventJobs(
     input: { afterJobId?: string; limit?: number; eventType?: "subagent.end" } = {},

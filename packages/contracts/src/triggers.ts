@@ -8,6 +8,10 @@ export function triggerEventType(kind: "webhook" | "gmail"): InboundTriggerEvent
   return kind === "gmail" ? "trigger.mail" : "trigger.webhook";
 }
 
+/** Public paths use dot notation. Dispatch also accepts previously stored rooted paths. */
+export const TRIGGER_FIELD_PATH_PATTERN = /^[\w-]+(?:\.[\w-]+){0,7}$/u;
+export const TRIGGER_REVISION_CONFLICT = "TRIGGER_REVISION_CONFLICT";
+
 export const TRIGGER_DISPATCH_PENDING = "dispatch_pending";
 export const TRIGGER_DAILY_RUN_CAP = "daily_run_cap";
 
@@ -49,7 +53,13 @@ export interface TriggerCreateInput {
   expectedJobRevision: number;
   dailyRunCap: number;
   includeFields?: string[];
-  gmail?: { connectionId: string; labelId: string; includeFullContent: boolean };
+  gmail?: { connectionId: string; expectedConnectionRevision: string; labelId: string; includeFullContent: boolean };
+}
+
+export interface TriggerGmailRebindInput {
+  revision: number;
+  connectionId: string;
+  expectedConnectionRevision: string;
 }
 
 export type TriggerPublicRecord = Pick<
@@ -57,7 +67,7 @@ export type TriggerPublicRecord = Pick<
   "triggerId" | "jobId" | "kind" | "enabled" | "revision" | "dailyRunCap"
 > & {
   jobName?: string;
-  gmail?: { labelId: string; includeFullContent: boolean };
+  gmail?: { labelId: string; includeFullContent: boolean; lastDeliveryGapAt?: string };
 };
 
 export type TriggerPublicDelivery = Pick<
@@ -75,7 +85,9 @@ export interface TriggerCreateResponse {
 export interface TriggerManagementResponse {
   triggers: TriggerPublicRecord[];
   jobs: Array<{ jobId: string; name: string; revision: number }>;
-  gmailConnections: Array<{ connectionId: string; label: string }>;
+  gmailConnections: Array<{ connectionId: string; label: string; revision: string; accountLabel?: string }>;
+  hasMoreTriggers?: boolean;
+  hasMoreJobs?: boolean;
   deliveries: TriggerPublicDelivery[];
 }
 

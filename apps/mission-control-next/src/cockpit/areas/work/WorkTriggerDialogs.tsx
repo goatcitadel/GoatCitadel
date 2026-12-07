@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { TriggerCreateInput, TriggerPublicRecord } from "@goatcitadel/contracts";
+import type { TriggerCreateInput, TriggerManagementResponse, TriggerPublicRecord } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
+import { connectorSetupHref } from "../../app/routes";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Field } from "../../ui/Field";
@@ -10,27 +11,44 @@ import { useIsMounted } from "../../../hooks/use-is-mounted";
 const control = "min-h-9 max-w-full rounded-md border border-line bg-raised px-2 text-sm text-fg";
 export const triggerSelectClass = control + " w-max";
 
+type ReviewedJob = TriggerManagementResponse["jobs"][number];
+type GmailConnection = TriggerManagementResponse["gmailConnections"][number];
+
 export function CreateTriggerForm({
   jobs,
+  hasMoreJobs,
   gmail,
   busy,
   error,
+  reviewVersion,
   close,
   submit,
 }: {
-  jobs: Array<{ jobId: string; name: string; revision: number }>;
-  gmail: Array<{ connectionId: string; label: string }>;
+  jobs: ReviewedJob[];
+  hasMoreJobs: boolean;
+  gmail: GmailConnection[];
   busy: boolean;
   error: string;
+  reviewVersion: number;
   close: () => void;
   submit: (input: TriggerCreateInput) => void;
 }) {
   const [kind, setKind] = useState<TriggerCreateInput["kind"]>("webhook");
+  const [jobChoice, setJobChoice] = useState<{ item: ReviewedJob; reviewVersion: number }>();
+  const [gmailChoice, setGmailChoice] = useState<{ item: GmailConnection; reviewVersion: number }>();
+  const job =
+    jobChoice?.reviewVersion === reviewVersion &&
+    jobs.some(({ jobId, revision }) => jobId === jobChoice.item.jobId && revision === jobChoice.item.revision)
+      ? jobChoice.item
+      : undefined;
+  const connection =
+    gmailChoice?.reviewVersion === reviewVersion && currentConnection(gmail, gmailChoice.item)
+      ? gmailChoice.item
+      : undefined;
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !job || (kind === "gmail" && !connection)) return;
     const data = new FormData(event.currentTarget);
-    const job = jobs.find(({ jobId }) => jobId === data.get("job"));
-    if (!job) return;
     const includeFields = String(data.get("fields") ?? "")
       .split(",")
       .map((part) => part.trim())
@@ -41,13 +59,15 @@ export function CreateTriggerForm({
       expectedJobRevision: job.revision,
       dailyRunCap: Number(data.get("cap")),
       includeFields,
-      ...(kind === "gmail" && {
-        gmail: {
-          connectionId: String(data.get("connectionId") ?? ""),
-          labelId: String(data.get("labelId") ?? "").trim(),
-          includeFullContent: data.has("fullContent"),
-        },
-      }),
+      ...(kind === "gmail" &&
+        connection && {
+          gmail: {
+            connectionId: connection.connectionId,
+            expectedConnectionRevision: connection.revision,
+            labelId: String(data.get("labelId") ?? "").trim(),
+            includeFullContent: data.has("fullContent"),
+          },
+        }),
     });
   }
   return (
@@ -58,7 +78,10 @@ export function CreateTriggerForm({
             {...props}
             className={triggerSelectClass}
             value={kind}
-            onChange={(event) => setKind(event.target.value === "gmail" ? "gmail" : "webhook")}
+            onChange={(event) => {
+              setKind(event.target.value === "gmail" ? "gmail" : "webhook");
+              setGmailChoice(undefined);
+            }}
           >
             <option value="webhook">Signed webhook</option>
             <option value="gmail">Gmail</option>
@@ -67,7 +90,17 @@ export function CreateTriggerForm({
       </Field>
       <Field label="Reviewed job" help="This switches the selected job from its timer to event delivery." required>
         {(props) => (
-          <select {...props} className={triggerSelectClass} required name="job" defaultValue="">
+          <select
+            {...props}
+            className={triggerSelectClass}
+            required
+            disabled={busy}
+            value={job?.jobId ?? ""}
+            onChange={(event) => {
+              const item = jobs.find(({ jobId }) => jobId === event.target.value);
+              setJobChoice(item ? { item, reviewVersion } : undefined);
+            }}
+          >
             <option value="">Choose a job</option>
             {jobs.map((job) => (
               <option key={job.jobId} value={job.jobId}>
@@ -77,26 +110,30 @@ export function CreateTriggerForm({
           </select>
         )}
       </Field>
+      {jobChoice && !job ? (
+        <p role="status" className="text-sm text-status-waiting">
+          The selected job changed. Choose a reviewed job again.
+        </p>
+      ) : null}
       {jobs.length === 0 ? (
-        <p className="text-sm text-fg-secondary">No eligible reviewed jobs in this workspace.</p>
+        <p className="text-sm text-fg-secondary">
+          {hasMoreJobs
+            ? "No eligible reviewed jobs in the results shown."
+            : "No eligible reviewed jobs in this workspace."}
+        </p>
+      ) : null}
+      {hasMoreJobs && jobs.length > 0 ? (
+        <p className="text-sm text-fg-secondary">This list may omit other reviewed jobs.</p>
       ) : null}
       {kind === "gmail" ? (
         <>
-          <Field label="Gmail connection" required>
-            {(props) => (
-              <select {...props} className={triggerSelectClass} name="connectionId" required defaultValue="">
-                <option value="">Choose a connection</option>
-                {gmail.map((item) => (
-                  <option key={item.connectionId} value={item.connectionId}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          {gmail.length === 0 ? (
-            <p className="text-sm text-fg-secondary">Connect Gmail in Capabilities first.</p>
-          ) : null}
+          <GmailConnectionField
+            connections={gmail}
+            selected={connection}
+            changed={!!gmailChoice && !connection}
+            busy={busy}
+            select={(item) => setGmailChoice(item ? { item, reviewVersion } : undefined)}
+          />
           <Field label="Gmail label ID" help="Use INBOX or a label ID such as Label_23." required>
             {(props) => (
               <input
@@ -156,15 +193,130 @@ export function CreateTriggerForm({
         <Button type="button" disabled={busy} onClick={close}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={busy || jobs.length === 0 || (kind === "gmail" && gmail.length === 0)}
-        >
+        <Button type="submit" variant="primary" disabled={busy || !job || (kind === "gmail" && !connection)}>
           {busy ? "Creating…" : "Create trigger"}
         </Button>
       </Footer>
     </form>
+  );
+}
+
+function currentConnection(connections: GmailConnection[], selected: GmailConnection) {
+  return connections.some(
+    ({ connectionId, revision }) => connectionId === selected.connectionId && revision === selected.revision,
+  );
+}
+
+function GmailConnectionField({
+  connections,
+  selected,
+  changed,
+  busy,
+  select,
+}: {
+  connections: GmailConnection[];
+  selected?: GmailConnection;
+  changed: boolean;
+  busy: boolean;
+  select: (connection: GmailConnection | undefined) => void;
+}) {
+  return (
+    <>
+      <Field label="Gmail connection" required>
+        {(props) => (
+          <select
+            {...props}
+            className={triggerSelectClass}
+            required
+            disabled={busy}
+            value={selected?.connectionId ?? ""}
+            onChange={(event) => select(connections.find(({ connectionId }) => connectionId === event.target.value))}
+          >
+            <option value="">Choose a connection</option>
+            {connections.map((item) => (
+              <option key={item.connectionId} value={item.connectionId}>
+                {item.accountLabel && item.accountLabel !== item.label
+                  ? `${item.label} · ${item.accountLabel}`
+                  : item.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      {changed ? (
+        <p role="status" className="text-sm text-status-waiting">
+          The selected connection changed. Choose it again.
+        </p>
+      ) : null}
+      {connections.length === 0 ? (
+        <p className="text-sm text-fg-secondary">
+          No Gmail connections are available.{" "}
+          <a className="text-accent underline" href={connectorSetupHref("integrations")}>
+            Open connector setup
+          </a>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function RebindGmailDialog({
+  name,
+  connections,
+  busy,
+  error,
+  invalidated,
+  close,
+  rebind,
+}: {
+  name: string;
+  connections: GmailConnection[];
+  busy: boolean;
+  error: string;
+  invalidated: boolean;
+  close: () => void;
+  rebind: (connection: GmailConnection) => void;
+}) {
+  const [choice, select] = useState<GmailConnection>();
+  const connection = choice && currentConnection(connections, choice) ? choice : undefined;
+  return (
+    <Dialog
+      open
+      title="Rebind Gmail"
+      description={`Choose the Gmail connection for ${name}. Delivery starts from the new connection’s current Gmail history.`}
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <form
+        className="mt-3 grid gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && !invalidated && connection) rebind(connection);
+        }}
+      >
+        {!invalidated ? (
+          <GmailConnectionField
+            connections={connections}
+            selected={connection}
+            changed={!!choice && !connection}
+            busy={busy}
+            select={select}
+          />
+        ) : null}
+        {error ? <TriggerFormError message={error} /> : null}
+        <Footer>
+          <Button type="button" disabled={busy} onClick={close}>
+            {invalidated ? "Close" : "Cancel"}
+          </Button>
+          {!invalidated ? (
+            <Button type="submit" variant="primary" disabled={busy || !connection}>
+              {busy ? "Rebinding…" : "Rebind Gmail"}
+            </Button>
+          ) : null}
+        </Footer>
+      </form>
+    </Dialog>
   );
 }
 
@@ -174,6 +326,8 @@ export function ConfirmTriggerChange({
   name,
   busy,
   error,
+  invalidated,
+  reconcile,
   close,
   confirm,
 }: {
@@ -182,12 +336,16 @@ export function ConfirmTriggerChange({
   name: string;
   busy: boolean;
   error: string;
+  invalidated: boolean;
+  reconcile: boolean;
   close: () => void;
   confirm: () => void;
 }) {
   const label =
     action === "test"
-      ? "Send test event"
+      ? reconcile
+        ? "Check test result"
+        : "Send test event"
       : action === "rotate"
         ? "Rotate secret"
         : item.enabled
@@ -195,7 +353,9 @@ export function ConfirmTriggerChange({
           : "Enable trigger";
   const description =
     action === "test"
-      ? `An accepted test event can start ${name} and count toward today's run cap.`
+      ? reconcile
+        ? `The result is unknown. Checking can complete the original test for ${name} if it did not reach GoatCitadel.`
+        : `An accepted test event can start ${name} and count toward today's run cap.`
       : action === "rotate"
         ? `The current signing secret for ${name} stops working immediately. Update the sender with the new secret.`
         : item.enabled
@@ -210,7 +370,7 @@ export function ConfirmTriggerChange({
         if (!open && !busy) close();
       }}
     >
-      {action === "test" ? (
+      {action === "test" && !invalidated ? (
         <details className="mt-3">
           <summary className="w-fit cursor-pointer text-sm text-accent">Sample payload</summary>
           <pre className="mt-2 whitespace-pre-wrap wrap-anywhere rounded-md bg-sunken p-2 text-xs">
@@ -221,11 +381,13 @@ export function ConfirmTriggerChange({
       {error ? <TriggerFormError message={error} /> : null}
       <Footer>
         <Button disabled={busy} onClick={close}>
-          Cancel
+          {invalidated ? "Close" : "Cancel"}
         </Button>
-        <Button variant={action === "rotate" ? "danger" : "primary"} disabled={busy} onClick={confirm}>
-          {busy ? "Working…" : label}
-        </Button>
+        {!invalidated ? (
+          <Button variant={action === "rotate" ? "danger" : "primary"} disabled={busy} onClick={confirm}>
+            {busy ? "Working…" : label}
+          </Button>
+        ) : null}
       </Footer>
     </Dialog>
   );
