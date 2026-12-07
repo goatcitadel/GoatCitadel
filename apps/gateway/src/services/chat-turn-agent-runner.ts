@@ -192,6 +192,7 @@ import {
   hasPublicAmazonLookupIntent,
   hasResearchListIntent,
 } from "../orchestration/live-data-detect.js";
+import { resolveAutomaticSearchText } from "../orchestration/private-data-detect.js";
 import { extractExplicitWebUrl } from "../orchestration/web-url-detect.js";
 import { hasEmailDraftIntent } from "../orchestration/email-draft-detect.js";
 import type { McpBrowserFallbackTarget } from "./mcp-runtime.js";
@@ -4080,7 +4081,8 @@ export class ChatTurnAgentRunner {
       !hasPersistedExecutedSearchEvidence &&
       toolRunCount < executionBudget.maxToolRunsPerTurn
     ) {
-      const quickWebQuery = inferQueryFromPrompt(input.content) ?? deriveLiveDataQuery(input.content);
+      const quickWebText = resolveSeedText(input.content);
+      const quickWebQuery = inferQueryFromPrompt(quickWebText) ?? deriveLiveDataQuery(quickWebText);
       if (quickWebQuery.trim().length > 0 && !isUnsafeSeedQuery(quickWebQuery)) {
         throwIfChatTurnCancelled(input);
         await this.patchTurnTrace(input, input.turnId, {
@@ -4243,15 +4245,22 @@ export class ChatTurnAgentRunner {
       localFileIntent,
       workflowSkillCapture,
     });
+    // No one chooses a seed's words, so only the public part of the request may open the gate or fill the query.
+    const seedSourceContent = promptLabHarnessTurn
+      ? (extractPromptLabQuotedUserAsk(promptLabTaskForInspection) ?? promptLabTaskForInspection)
+      : (localResearchContinuation ?? input.content);
+    const liveDataQuerySourceContent = resolveSeedText(seedSourceContent);
+    const seedIntentContent =
+      liveDataQuerySourceContent === seedSourceContent ? input.content : liveDataQuerySourceContent;
     const controllerWebLookupRequested =
-      detectExplicitWebLookupIntent(input.content) ||
-      hasLiveDataIntent(input.content) ||
+      detectExplicitWebLookupIntent(seedIntentContent) ||
+      hasLiveDataIntent(seedIntentContent) ||
       Boolean(localResearchContinuation) ||
-      Boolean(extractExternalResearchSubject(input.content)) ||
-      (detectDirectUrlIntent(input.content) &&
-        /\b(?:help me|increase|improve|audit|compare|research|analy[sz]e)\b/i.test(input.content)) ||
+      Boolean(extractExternalResearchSubject(seedIntentContent)) ||
+      (detectDirectUrlIntent(seedIntentContent) &&
+        /\b(?:help me|increase|improve|audit|compare|research|analy[sz]e)\b/i.test(seedIntentContent)) ||
       (input.webMode === "deep" && controllerWebLookupIntent);
-    const amazonLookup = hasPublicAmazonLookupIntent(input.content);
+    const amazonLookup = hasPublicAmazonLookupIntent(seedIntentContent);
     const hasAmazonPlan = allPersistedToolRuns.some(
       (run) =>
         run.toolName === CHAT_TOOL_BATCH &&
@@ -4267,6 +4276,7 @@ export class ChatTurnAgentRunner {
       input.webMode !== "off" &&
       controllerWebLookupIntent &&
       controllerWebLookupRequested &&
+      liveDataQuerySourceContent.length > 0 &&
       !promptLabContract.toolUseSuppressed &&
       !(promptLabHarnessTurn && promptLabContract.explicitTools && input.mode === "chat") &&
       !localFileIntent &&
@@ -4275,9 +4285,6 @@ export class ChatTurnAgentRunner {
       !hasAmazonPlan &&
       !hasPersistedExecutedSearchEvidence &&
       toolRunCount < executionBudget.maxToolRunsPerTurn;
-    const liveDataQuerySourceContent = promptLabHarnessTurn
-      ? (extractPromptLabQuotedUserAsk(promptLabTaskForInspection) ?? promptLabTaskForInspection)
-      : (localResearchContinuation ?? input.content);
     let liveDataQuery = "";
     if (controllerSeedGateOpen) {
       const derivedLiveDataQuery = deriveLiveDataQuery(liveDataQuerySourceContent);
@@ -4394,6 +4401,7 @@ export class ChatTurnAgentRunner {
           maxResults: executionBudget.searchMaxResults,
         },
         localFileIntent,
+        queryContext: seedIntentContent,
       });
       toolRunCount += 1;
       toolRuns.push(syntheticRun.record);
@@ -8063,6 +8071,8 @@ export class ChatTurnAgentRunner {
     turnId: string;
     toolName: string;
     rawArgs: Record<string, unknown>;
+    /** For a runner-issued search: the only request text that argument repair may draw a query from. */
+    queryContext?: string;
     toolCallId?: string;
     localFileIntent?: boolean;
     priorToolRuns?: ChatToolRunRecord[];
@@ -8545,6 +8555,7 @@ export class ChatTurnAgentRunner {
     turnId: string;
     toolName: string;
     rawArgs: Record<string, unknown>;
+    queryContext?: string;
     toolCallId?: string;
     localFileIntent?: boolean;
     priorToolRuns?: ChatToolRunRecord[];
@@ -8562,7 +8573,7 @@ export class ChatTurnAgentRunner {
       toolName: input.toolName,
       rawArgs: input.rawArgs,
       designSkillReceipt: hasDesignSkillReceipt(input.input.capabilityProfile),
-      userContent: input.input.content,
+      userContent: input.queryContext ?? input.input.content,
       historyMessages: input.input.historyMessages,
       webMode: input.input.webMode,
       localFileIntent: input.localFileIntent,
@@ -11669,6 +11680,14 @@ function detectWebFollowUpIntent(content: string, historyMessages: ChatCompletio
   });
 }
 
+/** The public part of a request, or "" when an automatic search would only carry private text. */
+function resolveSeedText(content: string): string {
+  // Delegated steps are judged on their objectives, not on the wrapper text around them.
+  const task = extractPrimaryUserTaskContent(content);
+  const publicText = resolveAutomaticSearchText(task);
+  return publicText === task ? content : (publicText ?? "");
+}
+
 function deriveLiveDataQuery(content: string): string {
   const normalized = extractPrimaryUserTaskContent(content).replace(/\s+/g, " ").trim();
   if (!normalized) {
@@ -13481,7 +13500,8 @@ function inferMeaningfulPriorUserQuery(
       skippedCurrentUser = true;
       continue;
     }
-    const inferred = inferQueryFromPrompt(content) ?? deriveLiveDataQuery(content);
+    const publicContent = resolveSeedText(content);
+    const inferred = inferQueryFromPrompt(publicContent) ?? deriveLiveDataQuery(publicContent);
     if (inferred && !looksLikeContinuationSearchPrompt(inferred)) {
       return inferred;
     }
