@@ -287,7 +287,9 @@ describe("agentSendChatMessage abort signal coverage", () => {
   });
 
   describe("orchestration/durable dispatch branches via consumePreparedAgentChatTurn", () => {
-    it("aborts the active turn controller when the external signal fires on the non-durable orchestration path", async () => {
+    it("aborts the active turn controller when the external signal fires on the non-durable orchestration path", async ({
+      onTestFinished,
+    }) => {
       const activeController = new AbortController();
       const traceState = {
         turnId: "turn-1",
@@ -361,6 +363,9 @@ describe("agentSendChatMessage abort signal coverage", () => {
       // when the external signal fires, the active controller is aborted.
       const moduleUnderTest = await import("./chat-turn-stream-service.js");
       const spy = vi.spyOn(moduleUnderTest, "streamPreparedAgentChatTurn");
+      onTestFinished(() => {
+        spy.mockRestore();
+      });
       spy.mockImplementation(async function* () {
         // Register the active controller in the host (already wired).
         resolveStream?.();
@@ -402,7 +407,6 @@ describe("agentSendChatMessage abort signal coverage", () => {
       // cancelDurableChatRun should not be called.
       expect(cancelDurableChatRun).not.toHaveBeenCalled();
       expect(result.turnId).toBe("turn-1");
-      spy.mockRestore();
     });
 
     it("soft-cancels the durable run AND aborts the active controller when running on the durable branch", async () => {
@@ -499,10 +503,11 @@ describe("agentSendChatMessage abort signal coverage", () => {
         { abortSignal: controller.signal },
       );
 
+      const cancelled = expect(pending).rejects.toMatchObject({ code: "TURN_CANCELLED", turnId: "turn-1" });
       await streamReady;
       expect(activeController.signal.aborted).toBe(false);
       controller.abort();
-      await pending;
+      await cancelled;
 
       // Durable branch: the abort listener must (a) call cancelDurableChatRun
       // with the runId allocated by beginDurableChatRun, and (b) abort the
@@ -574,15 +579,17 @@ describe("agentSendChatMessage abort signal coverage", () => {
       const controller = new AbortController();
       controller.abort();
 
-      await consumePreparedAgentChatTurn(
-        host,
-        "session-1",
-        { content: "hello", mode: "chat" },
-        createDurablePrepared("chat"),
-        "chat_thread_turn_appended",
-        undefined,
-        { abortSignal: controller.signal },
-      );
+      await expect(
+        consumePreparedAgentChatTurn(
+          host,
+          "session-1",
+          { content: "hello", mode: "chat" },
+          createDurablePrepared("chat"),
+          "chat_thread_turn_appended",
+          undefined,
+          { abortSignal: controller.signal },
+        ),
+      ).rejects.toMatchObject({ code: "TURN_CANCELLED", turnId: "turn-1" });
 
       expect(cancelDurableChatRun).toHaveBeenCalledWith("durable-run-2", "abort_signal");
       expect(activeController.signal.aborted).toBe(true);

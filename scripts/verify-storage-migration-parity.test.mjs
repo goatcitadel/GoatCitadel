@@ -1013,14 +1013,18 @@ test("current registries and checked-in manifest cover every migration exactly",
 
   // These reviewed literals are intentionally independent from the generated
   // manifest so an accidental registry-plus-manifest edit cannot self-certify.
-  assert.equal(sqlite.migrations.length, 290);
-  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 290]);
-  assert.equal(postgres.migrations.length, 243);
-  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 243]);
+  assert.equal(sqlite.migrations.length, 293);
+  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 293]);
+  assert.equal(postgres.migrations.length, 246);
+  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 246]);
   assert.equal(sqlite.migrations.at(-1)?.name, "trigger_storage_convergence");
   assert.equal(postgres.migrations.at(-1)?.name, "trigger_storage_convergence");
   assert.equal(sqlite.migrations.at(-2)?.name, "trigger_storage");
   assert.equal(postgres.migrations.at(-2)?.name, "trigger_storage");
+  assert.equal(sqlite.migrations.at(-3)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(postgres.migrations.at(-3)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(sqlite.migrations.at(-4)?.name, "chat_stream_sequence_backfill");
+  assert.equal(postgres.migrations.at(-4)?.name, "chat_stream_sequence_backfill");
   assert.equal(sqlite.migrations.find((record) => record.version === 288)?.name, "learning_schema_convergence");
   assert.equal(postgres.migrations.find((record) => record.version === 241)?.name, "learning_schema_convergence");
   assert.equal(sqlite.migrations.find((record) => record.version === 287)?.name, "canonical_memory_note_origins");
@@ -1177,13 +1181,12 @@ test("current registries and checked-in manifest cover every migration exactly",
     "every SQLite migration must lock its executable up implementation/source closure",
   );
   assert.match(postgres.migrations.find((record) => record.version === 7)?.sqlPayloadSha256 ?? "", /^[a-f0-9]{64}$/);
-  // The trigger SQL is imported so SQLite can reuse the same creation DDL.
   assert.equal(
-    postgres.migrations.find((record) => record.version === 242)?.runtimeIntegritySha256,
+    postgres.migrations.find((record) => record.version === 245)?.runtimeIntegritySha256,
     "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164",
   );
   assert.equal(
-    postgres.migrations.find((record) => record.version === 243)?.runtimeIntegritySha256,
+    postgres.migrations.find((record) => record.version === 246)?.runtimeIntegritySha256,
     "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44",
   );
   assert.equal(postgres.migrations.find((record) => record.version === 2)?.sqlPayloadSha256, undefined);
@@ -1194,7 +1197,7 @@ test("current registries and checked-in manifest cover every migration exactly",
       157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179,
       180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 198, 200, 204, 205, 206, 207,
       209, 210, 211, 213, 214, 215, 217, 218, 220, 223, 224, 225, 226, 227, 228, 229, 230, 231, 233, 235, 236, 237, 238,
-      239, 240, 242, 243,
+      239, 240, 242, 243, 244, 245, 246,
     ],
   );
   assert.equal(

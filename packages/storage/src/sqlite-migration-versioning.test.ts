@@ -28,7 +28,7 @@ describe("sqlite schema migrations", () => {
     assert.deepEqual(
       { ...rows.at(-1) },
       {
-        version: 290,
+        version: 293,
         name: "trigger_storage_convergence",
       },
     );
@@ -40,6 +40,56 @@ describe("sqlite schema migrations", () => {
       },
     );
     db.close();
+  });
+
+  it("seeds retained Chat stream sequences during an upgrade", () => {
+    const prior = new DatabaseSync(":memory:");
+    try {
+      prior.exec(`
+        CREATE TABLE chat_stream_events (turn_id TEXT NOT NULL, sequence INTEGER NOT NULL);
+        INSERT INTO chat_stream_events VALUES ('turn-a', 12), ('turn-a', 16), ('turn-b', 4);
+      `);
+      __sqliteInternals.applySchemaMigrationForTest(289, prior);
+      __sqliteInternals.applySchemaMigrationForTest(290, prior);
+      assert.deepEqual(
+        prior
+          .prepare("SELECT turn_id, last_sequence FROM chat_stream_sequence_state ORDER BY turn_id")
+          .all()
+          .map((row) => ({ ...row })),
+        [
+          { turn_id: "turn-a", last_sequence: 16 },
+          { turn_id: "turn-b", last_sequence: 4 },
+        ],
+      );
+    } finally {
+      prior.close();
+    }
+  });
+
+  it("reconciles below-retention Chat counters while preserving higher reservations", () => {
+    const prior = new DatabaseSync(":memory:");
+    try {
+      prior.exec(`
+        CREATE TABLE chat_stream_events (turn_id TEXT NOT NULL, sequence INTEGER NOT NULL);
+        INSERT INTO chat_stream_events VALUES ('turn-a', 16), ('turn-b', 4);
+      `);
+      __sqliteInternals.applySchemaMigrationForTest(289, prior);
+      prior.exec("INSERT INTO chat_stream_sequence_state VALUES ('turn-a', 5), ('turn-b', 20)");
+      __sqliteInternals.applySchemaMigrationForTest(290, prior);
+      __sqliteInternals.applySchemaMigrationForTest(291, prior);
+      assert.deepEqual(
+        prior
+          .prepare("SELECT turn_id, last_sequence FROM chat_stream_sequence_state ORDER BY turn_id")
+          .all()
+          .map((row) => ({ ...row })),
+        [
+          { turn_id: "turn-a", last_sequence: 16 },
+          { turn_id: "turn-b", last_sequence: 20 },
+        ],
+      );
+    } finally {
+      prior.close();
+    }
   });
 
   it("backfills message authority, quarantines untrusted learned memory, and preserves legacy candidates", () => {

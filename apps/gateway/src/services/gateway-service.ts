@@ -2013,6 +2013,7 @@ export class GatewayService {
       boundedToolExposureV1Enabled: async () => await this.isFeatureEnabled("boundedToolExposureV1Enabled"),
       getCodeModeReadiness: async () => await this.capabilitySystemService.getCodeModeReadiness(),
       observeToolSchemaSelection: (diagnostics) => log.debug("Chat tool schema selection metrics", diagnostics),
+      deferredToolLoading: (providerId, model) => this.llmService.supportsDeferredToolLoading(providerId, model),
       parallelToolExecutionV1Disabled: async () => await this.isFeatureEnabled("parallelToolExecutionV1Disabled"),
       promptContextBudgetReceiptEnabled: () => process.env.GOATCITADEL_DEBUG_PROMPT_CONTEXT_BUDGET_RECEIPTS === "1",
       chatContextBudgetVisibilityV1Enabled: async () =>
@@ -6005,6 +6006,14 @@ export class GatewayService {
         chatTurnExecutionRegistry: this.chatTurnExecutionRegistry,
         createHydratedChatTurnTrace: (turnId, trace) => this.createHydratedChatTurnTrace(turnId, trace),
         beforeDeliverTerminalChatStreamEvent: async (input) => await this.beforeDeliverTerminalChatStreamEvent(input),
+        reportRetentionFailure: () => {
+          this.recordDevDiagnostic({
+            level: "warn",
+            category: "chat",
+            event: "chat.stream.retention_purge_failed",
+            message: "Chat stream retention cleanup failed after the event was saved",
+          });
+        },
         persistChatStreamChunk: (chunk, runId, streamRegistration) =>
           this.persistChatStreamChunk(chunk, runId, streamRegistration),
         initialLastChatStreamPurgeAt: typeof legacyInitialPurgeAt === "number" ? legacyInitialPurgeAt : undefined,
@@ -7807,7 +7816,10 @@ export class GatewayService {
   private async readExplicitContextToolDefinitions(
     input: import("./chat-turn-agent-runner.js").ChatTurnAgentRunnerInput,
   ) {
-    return (await this.turnRuntime.resolveCapabilityToolSchema(input)).tools;
+    // Only definitions loaded up front enter the model context; deferred ones load later by reference.
+    return (await this.turnRuntime.resolveCapabilityToolSchema(input)).tools.filter(
+      (tool) => tool.defer_loading !== true,
+    );
   }
 
   public async revalidateChatRoutedContextSnapshot(

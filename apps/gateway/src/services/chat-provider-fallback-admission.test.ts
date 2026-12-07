@@ -321,6 +321,21 @@ describe("admitted Chat provider fallback", () => {
     ).rejects.toThrow(/context budget/);
   });
 
+  it("sizes the backup request without the deferred tools it will never receive", async () => {
+    const f = fixture();
+    const deferredTool = (index: number) => ({
+      type: "function",
+      function: { name: `deferred_${index}`, description: "x".repeat(2000), parameters: { type: "object" } },
+      defer_loading: true,
+    });
+    f.completion.tools = [
+      { type: "function", function: { name: "capabilities_search", parameters: { type: "object" } } },
+      ...Array.from({ length: 30 }, (_, index) => deferredTool(index)),
+    ] as ChatCompletionRequest["tools"];
+    const guard = await prepare(f);
+    await expect(guard!(f.dispatch)).resolves.toBeUndefined();
+  });
+
   it("admits an Anthropic fallback's answer cap plus its thinking budget, and no more", async () => {
     const admit = async (effectiveOutputTokenCap: number) => {
       const f = fixture();

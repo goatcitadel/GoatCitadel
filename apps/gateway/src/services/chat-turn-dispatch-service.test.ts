@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { NotFoundError, type ChatTurnTraceRecord, type DurableRunRecord } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError, type ChatTurnTraceRecord, type DurableRunRecord } from "@goatcitadel/contracts";
 import type { ChatTurnDispatchHost } from "./chat-turn-dispatch-service.js";
+import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
+import { CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE } from "./chat-turn-helpers.js";
 import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 
 vi.mock("./chat-turn-helpers.js", async (importOriginal) => ({
@@ -21,6 +23,37 @@ const { sendPreparedIntegrationChatTurn, streamPreparedIntegrationChatTurn } =
   await import("./chat-turn-dispatch-service.js");
 
 describe("chat turn dispatch durable ownership", () => {
+  it("preserves the producer when the durable worker registers before dispatch returns", async () => {
+    const registry = new ChatTurnExecutionRegistry();
+    const run = { runId: "run-1" } as DurableRunRecord;
+    let producer: ReturnType<ChatTurnExecutionRegistry["registerActiveStream"]> | undefined;
+    const host = createHost({
+      beginDurableChatRun: vi.fn(() => {
+        producer = registry.registerActiveStream("session-1", "turn-1", 1, run.runId);
+        return run;
+      }),
+    });
+    host.registerActiveChatTurnStream.mockImplementation((sessionId: string, turnId: string, runId?: string) =>
+      registry.registerActiveStream(sessionId, turnId, 1, runId),
+    );
+    const onLaunched = vi.fn();
+
+    await expect(
+      launchPreparedAgentChatTurnStream(
+        host,
+        "session-1",
+        { content: "hello" },
+        createPrepared("chat"),
+        "chat_thread_turn_appended",
+        undefined,
+        { onChildDurableRunLaunched: onLaunched },
+      ),
+    ).resolves.toBe(run.runId);
+    expect(producer?.nextSequence).toBe(2);
+    expect(registry.getActiveStream("turn-1")).toBe(producer);
+    expect(onLaunched).toHaveBeenCalledWith(run.runId);
+  });
+
   it.each([false, true])(
     "settles an atomic local child from its exact canonical receipt after a stale stream (foreign=%s)",
     async (foreign) => {
@@ -50,6 +83,84 @@ describe("chat turn dispatch durable ownership", () => {
       expect(host.storage.chatTurnTraces.patch).not.toHaveBeenCalled();
     },
   );
+
+  it("aborts a durable reader even when requesting kernel cancellation fails", async () => {
+    const controller = new AbortController();
+    const cancelDurableChatRun = vi.fn().mockRejectedValue(new Error("kernel unavailable"));
+    const host = createHost({
+      beginDurableChatRun: vi.fn(() => ({ runId: "child-run" }) as DurableRunRecord),
+    });
+    host.cancelDurableChatRun = cancelDurableChatRun;
+    const trace = await host.storage.chatTurnTraces.get("turn-1");
+    let startReading!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      startReading = resolve;
+    });
+    vi.mocked(host.streamPersistedChatTurnEvents).mockImplementation(async function* (_session, _turn, options) {
+      const signal = options?.signal;
+      expect(signal).toBe(controller.signal);
+      yield { type: "trace_update", sessionId: "session-1", turnId: "turn-1", trace };
+      startReading();
+      await new Promise<void>((resolve) => signal!.addEventListener("abort", () => resolve(), { once: true }));
+    });
+    const result = consumePreparedAgentChatTurn(
+      host,
+      "session-1",
+      {},
+      createPrepared("chat"),
+      "chat_thread_turn_appended",
+      undefined,
+      { abortSignal: controller.signal },
+    );
+    const cancelled = expect(result).rejects.toMatchObject({ name: "ChatTurnCancelledError" });
+    await reading;
+    controller.abort();
+    await cancelled;
+    expect(cancelDurableChatRun).toHaveBeenCalledWith("child-run", "abort_signal");
+  });
+
+  it("rejects a buffered durable response when terminal admission is still active", async () => {
+    const host = createHost({ beginDurableChatRun: vi.fn(() => ({ runId: "run-1" }) as DurableRunRecord) });
+    vi.mocked(host.streamPersistedChatTurnEvents).mockImplementation(async function* () {
+      const turn = { sessionId: "session-1", turnId: "turn-1" };
+      yield {
+        ...turn,
+        type: "message_done",
+        eventId: "message-event",
+        sequence: 1,
+        runId: "run-1",
+        messageId: "assistant-1",
+        content: "Partial reply",
+        repaired: false,
+      };
+      yield {
+        ...turn,
+        type: "error",
+        eventId: "terminal-event",
+        sequence: 2,
+        error: CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
+      };
+    });
+
+    await expect(
+      consumePreparedAgentChatTurn(host, "session-1", {}, createPrepared("chat"), "chat_thread_turn_appended"),
+    ).rejects.toThrow(ConflictError);
+  });
+
+  it("closes the inline producer when trace admission fails", async () => {
+    const host = createHost();
+    host.config.assistant.durable.enabled = false;
+    const registry = new ChatTurnExecutionRegistry();
+    host.registerActiveChatTurnStream.mockImplementation((sessionId: string, turnId: string) =>
+      registry.registerActiveStream(sessionId, turnId, 0),
+    );
+    vi.mocked(host.storage.chatTurnTraces.get).mockRejectedValue(new Error("trace unavailable"));
+
+    await expect(
+      launchPreparedAgentChatTurnStream(host, "session-1", {}, createPrepared("chat"), "chat_thread_turn_appended"),
+    ).rejects.toThrow("trace unavailable");
+    expect(registry.getActiveStream("turn-1")).toBeUndefined();
+  });
 
   it("acknowledges a watched durable child without waiting on the occupied parent worker", async () => {
     const durableRun = { runId: "child-run" } as DurableRunRecord;
@@ -137,9 +248,7 @@ describe("chat turn dispatch durable ownership", () => {
       await consumePreparedAgentChatTurn(host, "session-1", input, prepared, "chat_thread_turn_appended");
     }
     expect(host.beginDurableChatRun).toHaveBeenCalledOnce();
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", run.runId, {
-      reservation: true,
-    });
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
   });
 
@@ -163,9 +272,7 @@ describe("chat turn dispatch durable ownership", () => {
     await launchPreparedAgentChatTurnStream(host, "session-1", input, prepared, "chat_thread_turn_appended");
 
     expect(host.beginDurableChatRun).toHaveBeenCalledTimes(1);
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", durableRun.runId, {
-      reservation: true,
-    });
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
   });
 
@@ -229,7 +336,7 @@ describe("chat turn dispatch durable ownership", () => {
     await Promise.allSettled([...host.backgroundTasks]);
   });
 
-  it("registers the active stream against the durable run when one is created", async () => {
+  it("leaves stream registration to the durable worker after admission", async () => {
     const durableRun = { runId: "run-1" } as DurableRunRecord;
     const host = createHost({
       beginDurableChatRun: vi.fn(() => durableRun),
@@ -243,20 +350,7 @@ describe("chat turn dispatch durable ownership", () => {
       "chat_thread_turn_appended",
     );
 
-    expect(host.registerActiveChatTurnStream).toHaveBeenCalledWith("session-1", "turn-1", "run-1", {
-      reservation: true,
-    });
-    expect(host.recordDevDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: "chat.dispatch.stream_registered",
-        sessionId: "session-1",
-        turnId: "turn-1",
-        context: expect.objectContaining({
-          durableRequested: true,
-          durableRunId: "run-1",
-        }),
-      }),
-    );
+    expect(host.registerActiveChatTurnStream).not.toHaveBeenCalled();
     expect(host.backgroundTasks.size).toBe(0);
     expect(host.persistChatStreamChunk).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
@@ -712,6 +806,35 @@ describe("chat turn dispatch durable ownership", () => {
     );
   });
 
+  it("preserves committed delivery evidence when cancellation cannot be recorded", async () => {
+    const controller = new AbortController();
+    const host = createHost();
+    host.requireExecutedToolResult.mockImplementation(() => {
+      controller.abort();
+      return { status: "sent", deliveryId: "delivery-1", providerMessageId: "provider-message-1" };
+    });
+    vi.mocked(host.markChatTurnCancelled).mockRejectedValue(new Error("cancellation storage unavailable"));
+
+    await expect(
+      sendPreparedIntegrationChatTurn(
+        host,
+        "session-1",
+        {},
+        createPrepared("chat"),
+        createBinding(),
+        "chat_thread_turn_appended",
+        { abortSignal: controller.signal },
+      ),
+    ).rejects.toMatchObject({
+      name: "IntegrationDeliveryPostCommitError",
+      mutationCommitted: true,
+      turnId: "turn-1",
+      deliveryEvidence: { deliveryId: "delivery-1", providerMessageId: "provider-message-1" },
+    });
+    expect(host.markChatTurnCancelled).toHaveBeenCalledWith("session-1", "turn-1");
+    expect(host.commsSend).toHaveBeenCalledOnce();
+  });
+
   it("streams integration writeback through the one-shot delivery path", async () => {
     const host = createHost();
     const chunks = [];
@@ -943,8 +1066,8 @@ function createHost(
     commsSend: vi.fn(),
     ingestEvent:
       overrides.ingestEvent ??
-      vi.fn(async (_idempotencyKey, _payload, options?: { onCommit?: () => void }) => {
-        options?.onCommit?.();
+      vi.fn(async (_idempotencyKey, _payload, options?: { onCommit?: () => void | Promise<void> }) => {
+        await options?.onCommit?.();
       }),
     updateActiveLeafOrThrow: vi.fn(),
     publishRealtime: vi.fn(),
@@ -964,7 +1087,10 @@ function createHost(
   };
 }
 
-function createPrepared(mode: "chat" | "cowork" | "code", normalizedOverrides: Record<string, unknown> = {}) {
+function createPrepared(
+  mode: "chat" | "cowork" | "code",
+  normalizedOverrides: Record<string, unknown> = {},
+): PreparedAgentChatTurn {
   return {
     session: {
       sessionId: "session-1",
@@ -1022,7 +1148,7 @@ function createPrepared(mode: "chat" | "cowork" | "code", normalizedOverrides: R
       workspaceFilesUsed: [],
       truncated: false,
     },
-  } as never;
+  } as unknown as PreparedAgentChatTurn;
 }
 
 function createBinding() {

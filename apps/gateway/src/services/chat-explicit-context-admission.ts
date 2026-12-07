@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import {
   canonicalJsonString,
   ConflictError,
@@ -211,8 +212,10 @@ export async function prepareAdmittedExplicitContextRequest(
       }
       const window = host.llmService.getModelContextWindow(effective.providerId!, effective.model!);
       const output = effective.max_tokens;
+      // Deferred definitions the model never loaded do not enter its context.
+      const sized = stripDeferredToolLoading(effective);
       const prompt = estimateTokensFromText(
-        canonicalJsonString({ messages: effective.messages, tools: effective.tools ?? [] }),
+        canonicalJsonString({ messages: sized.messages, tools: sized.tools ?? [] }),
         { model: effective.model },
       );
       if (

@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 290,
+      "expectedCount": 293,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 290,
+      "expectedLastVersion": 293,
       "migrations": [
         {
           "version": 1,
@@ -2027,16 +2027,37 @@
         },
         {
           "version": 289,
-          "name": "trigger_storage",
+          "name": "chat_stream_sequence_state",
           "groupName": "canonical",
-          "definitionSha256": "7afd22a88fcaccb59de65f168007c9cb29eb52f155bcd4186476b93242349a79",
-          "implementationSha256": "3dc87cfb095c0b6021d7768420e00cbad83b79239a538bab4b17b4edec65b8e4"
+          "definitionSha256": "0999f4f301a5985017a910f4a06508d06acbc667fe05030b09dbc7cb17da2425",
+          "implementationSha256": "7a15487962392c8d3243f9ea7d97fcf30c3a47cf680951afc97fcec685a0147d"
         },
         {
           "version": 290,
+          "name": "chat_stream_sequence_backfill",
+          "groupName": "canonical",
+          "definitionSha256": "30e373f76294887bbaaedbf727c56b070e52c518456d859444f387e4f04029ce",
+          "implementationSha256": "0bdcac55aad3de97ed14aa8ba639b3fc1ee3d8596229e0eca3d200f6064ad849"
+        },
+        {
+          "version": 291,
+          "name": "chat_stream_sequence_reconcile",
+          "groupName": "canonical",
+          "definitionSha256": "ac63720afaadd0a11add55a1b70fec6942a6d267fee545d92cc37fc62b2d8d66",
+          "implementationSha256": "d6878f7576def313f452307aa7f36674ce1861c50e4a5a79bcce613c3f91a7ca"
+        },
+        {
+          "version": 292,
+          "name": "trigger_storage",
+          "groupName": "canonical",
+          "definitionSha256": "ea89a8c7f19ba8f922151df41681dfd8523819a0c0dcd29c1e6d312bdc1e80fb",
+          "implementationSha256": "3dc87cfb095c0b6021d7768420e00cbad83b79239a538bab4b17b4edec65b8e4"
+        },
+        {
+          "version": 293,
           "name": "trigger_storage_convergence",
           "groupName": "canonical",
-          "definitionSha256": "dd6f4fc276177317d2e67cad408cd94fd9e6714f8fe8c5ef44cb3eaeda04ae6d",
+          "definitionSha256": "d548f8194ba5e22ef9036f08f66a3f4cbe5ae45dd0f83c697f8cce85f8c81511",
           "implementationSha256": "cb37e5d9f7cd1aa169cb1e2fe5bf8b761211a7c2c1e0c9cbbb7949466a7071b2"
         }
       ]
@@ -2044,9 +2065,9 @@
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 243,
+      "expectedCount": 246,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 243,
+      "expectedLastVersion": 246,
       "migrations": [
         {
           "version": 1,
@@ -3508,14 +3529,32 @@
         },
         {
           "version": 242,
-          "name": "trigger_storage",
-          "definitionSha256": "6a555ac8cc657092309c6579cbb1ed443bd462a28dd9188ebc8b74cfd52d8cf7",
-          "runtimeIntegritySha256": "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164"
+          "name": "chat_stream_sequence_state",
+          "definitionSha256": "b63589d95a8c6fdf1869aa8bc1bad61480fbf2c588f8c384f10a331539dd3888",
+          "runtimeIntegritySha256": "900a458bfa4b3e80de742ac0382802373f6eb01994a7afec8a2c822817dc4e7a"
         },
         {
           "version": 243,
+          "name": "chat_stream_sequence_backfill",
+          "definitionSha256": "8b76003bf40e78809b41742a2fa77cf609405bd8d1d1257f5708141e99f7a325",
+          "runtimeIntegritySha256": "b95fec3bb35b39916ccd178eb03febf0376273fbbc202f40c00f9786959590e6"
+        },
+        {
+          "version": 244,
+          "name": "chat_stream_sequence_reconcile",
+          "definitionSha256": "50c9faba5022d36d02410d252a94e6385e76afe12fce6551d619d495b8d45755",
+          "runtimeIntegritySha256": "7d9bb639f46fd5bdd5dbb3c038c17823425c575166a988fde790dbb349a712a8"
+        },
+        {
+          "version": 245,
+          "name": "trigger_storage",
+          "definitionSha256": "e6ed8d645a3107dcf0f82e9e1368733173029a917a4369c1a2fad4c38fc2afd2",
+          "runtimeIntegritySha256": "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164"
+        },
+        {
+          "version": 246,
           "name": "trigger_storage_convergence",
-          "definitionSha256": "90244ae9493c0f3e6b8688c10021fe479dcc4449c7b12a7b2c4ea6a6f0a52f11",
+          "definitionSha256": "fdb1a844703220f317cd12cc150d45106e4d8f30409b56a099897a79a018c975",
           "runtimeIntegritySha256": "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44"
         }
       ]

@@ -1,7 +1,70 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
+import { resumeAgentChatTurnStream } from "../chat-turn-entry-service.js";
 import { ChatTurnExecutionRegistry, ChatTurnStreamRegistrationMismatchError } from "../chat-turn-execution-registry.js";
+import { openMigratedStorage } from "../migrated-storage.test-support.js";
 import { GatewayChatStreamRuntime } from "./chat-stream-runtime.js";
+
+function mockAppendNext(initialSequence = 0, appended?: Array<{ payload: Record<string, unknown> }>) {
+  let sequence = initialSequence;
+  return vi.fn(async (event: { payload: Record<string, unknown> }) => {
+    sequence += 1;
+    const stored = { ...event, sequence, payload: { ...event.payload, sequence } };
+    appended?.push(stored);
+    return stored;
+  });
+}
+
+function mockStreamWrites(initialSequence = 0, appended?: Array<{ payload: Record<string, unknown> }>) {
+  const appendNext = mockAppendNext(initialSequence, appended);
+  return {
+    appendNext,
+    appendNextBatch: vi.fn((events: Array<{ payload: Record<string, unknown> }>) =>
+      Promise.all(events.map(appendNext)),
+    ),
+  };
+}
+
+describe("GatewayChatStreamRuntime retention", () => {
+  it("returns a persisted chunk when cleanup fails and throttles further cleanup attempts", async () => {
+    const appendNext = mockAppendNext();
+    const purgeBefore = vi.fn().mockRejectedValueOnce(new Error("retention unavailable"));
+    const reportRetentionFailure = vi.fn();
+    const runImmediateTransaction = vi.fn(async (work: () => Promise<unknown>) => await work());
+    const runtime = new GatewayChatStreamRuntime({
+      storage: {
+        chatStreamEvents: { appendNext, getLatestSequence: () => 0, purgeBefore },
+        runImmediateTransaction,
+      } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+      reportRetentionFailure,
+    });
+    const lease = await runtime.registerActiveChatTurnStream("session-1", "turn-1");
+    const chunk = {
+      type: "message_start" as const,
+      sessionId: "session-1",
+      turnId: "turn-1",
+      messageId: "message-1",
+      branchKind: "append" as const,
+    };
+
+    const persisted = await runtime.persistChatStreamChunk(chunk, undefined, lease);
+    expect(persisted).toMatchObject({ sequence: 1, eventId: expect.any(String) });
+    expect(appendNext).toHaveBeenCalledWith(expect.objectContaining({ eventId: persisted.eventId }));
+    expect(appendNext.mock.invocationCallOrder[0]).toBeLessThan(purgeBefore.mock.invocationCallOrder[0]!);
+    expect(runImmediateTransaction).toHaveBeenCalledOnce();
+    expect(reportRetentionFailure).toHaveBeenCalledOnce();
+
+    await expect(runtime.persistChatStreamChunk(chunk, undefined, lease)).resolves.toMatchObject({ sequence: 2 });
+    expect(purgeBefore).toHaveBeenCalledOnce();
+
+    runtime.setLastChatStreamPurgeAt(Date.now() - 60_000);
+    await expect(runtime.persistChatStreamChunk(chunk, undefined, lease)).resolves.toMatchObject({ sequence: 3 });
+    expect(purgeBefore).toHaveBeenCalledTimes(2);
+    expect(reportRetentionFailure).toHaveBeenCalledOnce();
+  });
+});
 
 describe("GatewayChatStreamRuntime registration identity", () => {
   it("rejects stale producer deltas before they can mutate the resumed stream projector", async () => {
@@ -9,7 +72,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const registry = new ChatTurnExecutionRegistry();
     const storage = {
       chatStreamEvents: {
-        append: vi.fn((event: { payload: Record<string, unknown> }) => appended.push(event)),
+        ...mockStreamWrites(0, appended),
         getLatestSequence: vi.fn(() => 0),
         purgeBefore: vi.fn(),
       },
@@ -17,7 +80,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage,
       chatTurnExecutionRegistry: registry,
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -74,19 +137,62 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     expect(appended.at(-1)?.payload).toMatchObject({ type: "delta" });
   });
 
+  it.each([true, false])(
+    "submits an entire terminal projection across a producer replacement (explicit=%s)",
+    async (explicit) => {
+      const registry = new ChatTurnExecutionRegistry();
+      const writes = mockStreamWrites();
+      const runtime = new GatewayChatStreamRuntime({
+        storage: { chatStreamEvents: { ...writes, getLatestSequence: () => 0 } } as unknown as Storage,
+        chatTurnExecutionRegistry: registry,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+        initialLastChatStreamPurgeAt: Date.now(),
+      });
+      const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
+      const turn = { sessionId: "session-1", turnId: "turn-1", messageId: "message-1" };
+      const registration = explicit ? producer : undefined;
+      await runtime.persistChatStreamChunk(
+        { ...turn, type: "thinking_delta", delta: "buffered tail" },
+        "run-1",
+        registration,
+      );
+      const appendBatch = writes.appendNextBatch.getMockImplementation()!;
+      writes.appendNextBatch.mockImplementationOnce(async (events) => {
+        const replacement = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1", {
+          continuation: true,
+        });
+        expect(replacement.nextSequence).toBe(1);
+        return appendBatch(events);
+      });
+
+      await expect(
+        runtime.persistChatStreamChunk({ ...turn, type: "done" }, "run-1", registration),
+      ).resolves.toMatchObject({
+        type: "done",
+        sequence: 3,
+      });
+      expect(writes.appendNextBatch).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ chunkType: "thinking_delta" }),
+        expect.objectContaining({ chunkType: "done" }),
+      ]);
+      expect(producer.isActive()).toBe(false);
+      expect(runtime.getActiveChatTurnStream("turn-1")?.nextSequence).toBe(1);
+    },
+  );
+
   it("rejects stale producer terminal chunks without resetting the resumed stream projector", async () => {
     const appended: Array<{ payload: Record<string, unknown> }> = [];
     const registry = new ChatTurnExecutionRegistry();
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          append: vi.fn((event: { payload: Record<string, unknown> }) => appended.push(event)),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 0),
           purgeBefore: vi.fn(),
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: registry,
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -142,13 +248,13 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          append: vi.fn((event: { payload: Record<string, unknown> }) => appended.push(event)),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 0),
           purgeBefore: vi.fn(),
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -179,13 +285,13 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          append: vi.fn((event: { payload: Record<string, unknown> }) => appended.push(event)),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 1),
           purgeBefore: vi.fn(),
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
@@ -210,19 +316,17 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          append: vi.fn((event: { payload: Record<string, unknown> }) => appended.push(event)),
+          ...mockStreamWrites(0, appended),
           getLatestSequence: vi.fn(() => 2),
           purgeBefore: vi.fn(),
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
-    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-resumed", "run-1", {
-      continuation: false,
-    });
+    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-resumed", "run-1");
     await runtime.persistChatStreamChunk(
       {
         type: "delta",
@@ -242,13 +346,13 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
-          append: vi.fn(),
+          appendNext: mockAppendNext(),
           getLatestSequence: vi.fn(() => 0),
           purgeBefore: vi.fn(),
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       initialLastChatStreamPurgeAt: Date.now(),
     });
     const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
@@ -270,6 +374,183 @@ describe("GatewayChatStreamRuntime registration identity", () => {
 });
 
 describe("GatewayChatStreamRuntime terminal admission barrier", () => {
+  it("allocates unique sequences for concurrent registered and unregistered writes", async () => {
+    const db = openMigratedStorage();
+    try {
+      const storage = createSqliteAsyncStorage(db);
+      const runtimes = [0, 1].map(
+        () =>
+          new GatewayChatStreamRuntime({
+            storage,
+            chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+            createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+            initialLastChatStreamPurgeAt: Date.now(),
+          }),
+      );
+      const chunk = { type: "error", sessionId: "session-1", turnId: "turn-1", error: "fixture" } as const;
+      const producer = await runtimes[0]!.registerActiveChatTurnStream("session-1", "turn-1");
+      const stored = await Promise.all([
+        runtimes[0]!.persistChatStreamChunk(chunk, undefined, producer),
+        runtimes[1]!.persistChatStreamChunk(chunk),
+        runtimes[0]!.persistChatStreamChunk(chunk, undefined, producer),
+      ]);
+      expect(stored.map((event) => event.sequence).sort()).toEqual([1, 2, 3]);
+      expect(producer.nextSequence).toBe(stored[2]!.sequence + 1);
+      const retained = db.chatStreamEvents.listByTurn("turn-1");
+      expect(retained.map((event) => event.sequence)).toEqual([1, 2, 3]);
+      expect(retained.map((event) => event.payload.sequence)).toEqual([1, 2, 3]);
+
+      const turn = { ...chunk, messageId: "assistant-1" };
+      await runtimes[0]!.persistChatStreamChunk(
+        { ...turn, type: "thinking_delta", delta: "buffered" },
+        undefined,
+        producer,
+      );
+      await Promise.all([
+        runtimes[0]!.persistChatStreamChunk(
+          { ...turn, type: "message_done", content: "Final reply", repaired: false },
+          undefined,
+          producer,
+        ),
+        runtimes[0]!.persistChatStreamChunk({ ...turn, type: "done" }, undefined, producer),
+      ]);
+      expect(db.chatStreamEvents.listByTurn("turn-1", 4).map((event) => event.chunkType)).toEqual([
+        "thinking_delta",
+        "message_done",
+        "done",
+      ]);
+    } finally {
+      db.close();
+    }
+  }, 20_000);
+
+  it("drains events appended between an empty read and producer completion", async () => {
+    const done = {
+      type: "done",
+      eventId: "terminal",
+      sequence: 1,
+      sessionId: "session-1",
+      turnId: "turn-1",
+      messageId: "assistant",
+    };
+    const listByTurn = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ sequence: 1, payload: done }]);
+    const runtime = new GatewayChatStreamRuntime({
+      storage: { chatStreamEvents: { listByTurn } } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+    });
+    vi.spyOn(runtime, "isDurableTurnStillStreaming").mockResolvedValue(false);
+    const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", { liveTail: true });
+
+    await expect(stream.next()).resolves.toEqual({ value: done, done: false });
+    await expect(stream.next()).resolves.toEqual({ value: undefined, done: true });
+    expect(listByTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("completes concurrent expired-cursor reconnects against the same retained turn", async () => {
+    const db = openMigratedStorage();
+    try {
+      db.chatTurnTraces.create({
+        sessionId: "session-1",
+        turnId: "turn-1",
+        userMessageId: "user-1",
+        assistantMessageId: "assistant-1",
+        status: "completed",
+        mode: "chat",
+        webMode: "off",
+        memoryMode: "off",
+        thinkingLevel: "standard",
+        startedAt: new Date().toISOString(),
+      });
+      const database = createSqliteAsyncStorage(db);
+      const storage = {
+        chatStreamEvents: database.chatStreamEvents,
+        chatTurnTraces: database.chatTurnTraces,
+        chatMessages: { get: async () => ({ messageId: "assistant-1", content: "Canonical answer." }) },
+        runImmediateTransaction: database.runImmediateTransaction,
+      } as typeof database;
+      const options = {
+        storage,
+        createHydratedChatTurnTrace: async (_turnId: string, trace: ReturnType<typeof db.chatTurnTraces.get>) => trace,
+        initialLastChatStreamPurgeAt: Date.now(),
+      };
+      const reconnect = async () => {
+        const runtime = new GatewayChatStreamRuntime({
+          ...options,
+          chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+        });
+        const host = { storage, streamPersistedChatTurnEvents: runtime.streamPersistedChatTurnEvents.bind(runtime) };
+        const chunks = [];
+        for await (const chunk of resumeAgentChatTurnStream(host, "session-1", "turn-1", "expired-event")) {
+          chunks.push(chunk);
+        }
+        return chunks;
+      };
+
+      const replies = await Promise.all([reconnect(), reconnect()]);
+      expect(replies[1]?.map((chunk) => chunk.eventId)).toEqual(replies[0]?.map((chunk) => chunk.eventId));
+      expect(db.chatStreamEvents.listByTurn("turn-1")).toHaveLength(3);
+      for (const chunks of replies) {
+        expect(chunks.map((chunk) => chunk.type)).toEqual(["trace_update", "message_done", "done"]);
+        expect(chunks[1]).toMatchObject({ content: "Canonical answer." });
+        expect(chunks[2]?.sequence).toBe(chunks[0]!.sequence + 2);
+        expect(db.chatStreamEvents.getByEventId(chunks[2]!.eventId)).toMatchObject({ chunkType: "done" });
+      }
+    } finally {
+      db.close();
+    }
+  }, 20_000);
+
+  it.each([true, false])("replays an expired cursor on an active turn with liveTail=%s", async (liveTail) => {
+    const appendNext = mockAppendNext();
+    const trace = { sessionId: "session-1", turnId: "turn-1", status: "running" };
+    const event = {
+      eventId: "retained-event",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      sequence: 4,
+      payload: {
+        type: "message_start",
+        eventId: "retained-event",
+        sessionId: "session-1",
+        turnId: "turn-1",
+        messageId: "assistant-1",
+        branchKind: "append",
+        sequence: 4,
+      },
+    };
+    const runtime = new GatewayChatStreamRuntime({
+      storage: {
+        chatStreamEvents: {
+          appendNext,
+          getByEventId: () => undefined,
+          listByTurn: (_turnId: string, afterSequence: number) => (afterSequence < event.sequence ? [event] : []),
+        },
+        chatTurnTraces: { get: async () => trace },
+      } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, current) => current,
+    });
+    const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", {
+      sinceEventId: "expired-event",
+      liveTail,
+    });
+    try {
+      await expect(stream.next()).resolves.toMatchObject({
+        value: { type: "message_start", eventId: event.eventId, sequence: event.sequence },
+      });
+      if (!liveTail) {
+        await expect(stream.next()).resolves.toEqual({ value: undefined, done: true });
+      }
+      expect(appendNext).not.toHaveBeenCalled();
+    } finally {
+      await stream.return(undefined);
+    }
+  });
+
   it.each([
     { terminalKind: "completed", leadingError: false },
     { terminalKind: "failed", leadingError: true },
@@ -329,7 +610,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
           },
         } as unknown as Storage,
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-        createHydratedChatTurnTrace: (_turnId, trace) => trace,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
         beforeDeliverTerminalChatStreamEvent,
       });
       const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1");
@@ -389,7 +670,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
         },
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       beforeDeliverTerminalChatStreamEvent,
     });
     const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1");
@@ -437,28 +718,29 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
       sequence: sequence++,
       ...(runId ? { runId } : {}),
     }));
+    const trace = {
+      sessionId: "session-1",
+      turnId: "turn-1",
+      assistantMessageId: "message-1",
+      status: "completed",
+      durable: { runId: "run-1" },
+      completion: { status: "complete", repaired: false },
+    };
     const runtime = new GatewayChatStreamRuntime({
       storage: {
         chatStreamEvents: {
           getByEventId: vi.fn(() => undefined),
           getLatestSequence: vi.fn(() => 9),
+          listByTurn: vi.fn(() => []),
         },
-        chatTurnTraces: {
-          get: vi.fn(() => ({
-            sessionId: "session-1",
-            turnId: "turn-1",
-            assistantMessageId: "message-1",
-            status: "completed",
-            durable: { runId: "run-1" },
-            completion: { status: "complete", repaired: false },
-          })),
-        },
+        chatTurnTraces: { get: vi.fn(() => trace), getForUpdate: vi.fn(() => trace) },
         chatMessages: {
           get: vi.fn(() => ({ messageId: "message-1", content: "Canonical answer." })),
         },
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
       } as unknown as Storage,
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-      createHydratedChatTurnTrace: (_turnId, trace) => trace,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       beforeDeliverTerminalChatStreamEvent,
       persistChatStreamChunk: persistChatStreamChunk as never,
     });
@@ -505,7 +787,7 @@ describe("GatewayChatStreamRuntime idle live-tail polling", () => {
           durableRuns: { getRun },
         } as unknown as Storage,
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
-        createHydratedChatTurnTrace: (_turnId, trace) => trace,
+        createHydratedChatTurnTrace: async (_turnId, trace) => trace,
       });
       const abort = new AbortController();
       const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", {

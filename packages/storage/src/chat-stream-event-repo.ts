@@ -1,4 +1,4 @@
-import type { DatabaseClient } from "./db.js";
+import type { DatabaseClient, DbStatement } from "./db.js";
 import { safeJsonParse } from "./safe-json.js";
 
 export interface ChatStreamEventRecord {
@@ -25,19 +25,26 @@ interface ChatStreamEventRow {
 
 export class ChatStreamEventRepository {
   private readonly insertStmt;
+  private readonly upsertStmt;
   private readonly listByTurnStmt;
   private readonly getStmt;
   private readonly getByEventIdStmt;
   private readonly getLatestSequenceStmt;
+  private readonly reserveSequenceStmt;
+  private readonly advanceSequenceStmt;
   private readonly purgeBeforeStmt;
 
   public constructor(private readonly db: DatabaseClient) {
-    this.insertStmt = db.prepare(`
+    const insertSql = `
       INSERT INTO chat_stream_events (
         event_id, session_id, turn_id, sequence, run_id, chunk_type, payload_json, created_at
       ) VALUES (
         @eventId, @sessionId, @turnId, @sequence, @runId, @chunkType, @payloadJson, @createdAt
       )
+    `;
+    this.insertStmt = db.prepare(`${insertSql} RETURNING *`);
+    this.upsertStmt = db.prepare(`
+      ${insertSql}
       ON CONFLICT(event_id) DO UPDATE SET
         session_id = excluded.session_id,
         turn_id = excluded.turn_id,
@@ -46,6 +53,7 @@ export class ChatStreamEventRepository {
         chunk_type = excluded.chunk_type,
         payload_json = excluded.payload_json,
         created_at = excluded.created_at
+      RETURNING *
     `);
     this.listByTurnStmt = db.prepare(`
       SELECT *
@@ -69,9 +77,20 @@ export class ChatStreamEventRepository {
       LIMIT 1
     `);
     this.getLatestSequenceStmt = db.prepare(`
-      SELECT MAX(sequence) AS sequence
-      FROM chat_stream_events
-      WHERE turn_id = ?
+      SELECT CAST(last_sequence AS TEXT) AS sequence
+      FROM chat_stream_sequence_state WHERE turn_id = ?
+    `);
+    // The unique turn row serializes reservation, including the first batch.
+    this.reserveSequenceStmt = db.prepare(`
+      INSERT INTO chat_stream_sequence_state (turn_id, last_sequence) VALUES (@turnId, @count)
+      ON CONFLICT (turn_id) DO UPDATE
+      SET last_sequence = chat_stream_sequence_state.last_sequence + excluded.last_sequence
+      RETURNING CAST(last_sequence AS TEXT) AS sequence
+    `);
+    this.advanceSequenceStmt = db.prepare(`
+      INSERT INTO chat_stream_sequence_state (turn_id, last_sequence) VALUES (@turnId, @sequence)
+      ON CONFLICT (turn_id) DO UPDATE SET last_sequence = excluded.last_sequence
+      WHERE chat_stream_sequence_state.last_sequence < excluded.last_sequence
     `);
     this.purgeBeforeStmt = db.prepare(`
       DELETE FROM chat_stream_events
@@ -80,17 +99,60 @@ export class ChatStreamEventRepository {
   }
 
   public append(input: ChatStreamEventRecord): ChatStreamEventRecord {
-    this.insertStmt.run({
-      eventId: input.eventId,
-      sessionId: input.sessionId,
-      turnId: input.turnId,
-      sequence: input.sequence,
-      runId: input.runId ?? null,
-      chunkType: input.chunkType,
-      payloadJson: JSON.stringify(input.payload),
-      createdAt: input.createdAt,
+    return this.db.transaction("immediate", () => {
+      this.advanceSequenceStmt.run({ turnId: input.turnId, sequence: input.sequence });
+      return this.write(this.upsertStmt, input);
     });
-    return this.getByEventId(input.eventId) ?? input;
+  }
+
+  private write(statement: DbStatement, input: ChatStreamEventRecord): ChatStreamEventRecord {
+    const row = toChatStreamEventRow(
+      statement.get({
+        eventId: input.eventId,
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        sequence: input.sequence,
+        runId: input.runId ?? null,
+        chunkType: input.chunkType,
+        payloadJson: JSON.stringify(input.payload),
+        createdAt: input.createdAt,
+      }),
+    );
+    if (!row) {
+      throw new Error("Stored Chat stream event did not return a valid row.");
+    }
+    return mapRow(row);
+  }
+
+  public appendNext(input: Omit<ChatStreamEventRecord, "sequence">): ChatStreamEventRecord {
+    return this.appendNextBatch([input])[0]!;
+  }
+
+  public appendNextBatch(inputs: readonly Omit<ChatStreamEventRecord, "sequence">[]): ChatStreamEventRecord[] {
+    const first = inputs[0];
+    if (!first) {
+      return [];
+    }
+    const { turnId } = first;
+    if (inputs.some((input) => input.turnId !== turnId)) {
+      throw new Error("Chat stream event batches must target one turn.");
+    }
+    if (new Set(inputs.map((input) => input.eventId)).size !== inputs.length) {
+      throw new Error("Chat stream event batches cannot repeat an event ID.");
+    }
+    return this.db.transaction("immediate", () => {
+      const reserved = this.reserveSequenceStmt.get<{ sequence: string }>({ turnId, count: inputs.length });
+      const latest = Number(reserved?.sequence);
+      if (!Number.isSafeInteger(latest) || latest < inputs.length) {
+        throw new Error("Could not reserve a valid Chat stream sequence.");
+      }
+      const previous = latest - inputs.length;
+      return inputs.map((input, index) => {
+        const sequence = previous + index + 1;
+        // Insertion conflicts roll back the batch and leave retained cursors intact.
+        return this.write(this.insertStmt, { ...input, sequence, payload: { ...input.payload, sequence } });
+      });
+    });
   }
 
   public listByTurn(turnId: string, afterSequence = 0, limit = 500): ChatStreamEventRecord[] {
@@ -120,7 +182,7 @@ export class ChatStreamEventRepository {
   }
 
   public getLatestSequence(turnId: string): number {
-    const row = toLatestSequenceRow(this.getLatestSequenceStmt.get(turnId));
+    const row = this.getLatestSequenceStmt.get<{ sequence: string }>(turnId);
     return Number(row?.sequence ?? 0);
   }
 
@@ -155,15 +217,6 @@ function toChatStreamEventRow(value: unknown): ChatStreamEventRow | undefined {
 
 function toChatStreamEventRows(value: unknown): ChatStreamEventRow[] {
   return Array.isArray(value) ? value.filter(isChatStreamEventRow) : [];
-}
-
-function toLatestSequenceRow(value: unknown): { sequence?: number | null } | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  return typeof value.sequence === "number" || value.sequence === null || value.sequence === undefined
-    ? { sequence: value.sequence as number | null | undefined }
-    : undefined;
 }
 
 function mapRow(row: ChatStreamEventRow): ChatStreamEventRecord {

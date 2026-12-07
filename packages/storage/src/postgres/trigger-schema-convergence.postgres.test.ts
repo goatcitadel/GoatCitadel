@@ -70,22 +70,22 @@ const catalog = (db: PostgresSyncDatabaseClient) => ({
     .all<{ indexname: string; indexdef: string }>(),
 });
 
-test("PostgreSQL routed-context checkpoint does not expect trigger storage before v242", () => {
-  for (const version of [229, 241, 242, 243]) {
+test("PostgreSQL routed-context checkpoint does not expect trigger storage before v245", () => {
+  for (const version of [229, 241, 244, 245, 246]) {
     const shape = buildCanonicalPostgresSchemaShapeManifest(through(version));
     assert.deepEqual(
       shape.tables
         .filter(({ name }) => name === "trigger_records" || name === "trigger_deliveries")
         .map(({ name }) => name)
         .sort(),
-      version >= 242 ? ["trigger_deliveries", "trigger_records"] : [],
+      version >= 245 ? ["trigger_deliveries", "trigger_records"] : [],
     );
     assert.deepEqual(
       shape.indexes
         .filter(({ tableName }) => tableName === "trigger_records" || tableName === "trigger_deliveries")
         .map(({ name }) => name)
         .sort(),
-      version >= 242
+      version >= 245
         ? ["idx_trigger_deliveries_recent", "idx_trigger_deliveries_trigger_event", "idx_trigger_records_workspace"]
         : [],
     );
@@ -116,7 +116,7 @@ test(
   { skip: !connectionString },
   async () => {
     const shapes = [];
-    for (const predecessor of [undefined, 228, 241]) {
+    for (const predecessor of [undefined, 228, 244]) {
       shapes.push(
         await withDatabase(async (db, options) => {
           if (predecessor !== undefined) {
@@ -130,15 +130,15 @@ test(
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 243);
+              assert.equal((await runPostgresMigrations(client)).latestVersion, 246);
             } finally {
               await client.close();
             }
           }
           const applied = ledger(db);
           assert.deepEqual(applied.slice(-2), [
-            [242, "trigger_storage"],
-            [243, "trigger_storage_convergence"],
+            [245, "trigger_storage"],
+            [246, "trigger_storage_convergence"],
           ]);
           insertTrigger(db, "a");
           insertTrigger(db, "b");
@@ -184,7 +184,7 @@ for (const duplicates of [false, true]) {
     { skip: !connectionString },
     async () => {
       await withDatabase(async (db) => {
-        applyPostgresMigrationsSync(db, { migrations: through(242) });
+        applyPostgresMigrationsSync(db, { migrations: through(245) });
         const shape = catalog(db);
         insertTrigger(db, "a");
         insertDelivery(db, "one", "a");
@@ -195,7 +195,7 @@ for (const duplicates of [false, true]) {
           insertDelivery(db, "two", "a");
           const damaged = catalog(db);
           assert.throws(() => applyPostgresMigrationsSync(db), /idx_trigger_deliveries_trigger_event/i);
-          assert.equal(ledger(db).at(-1)?.[0], 242);
+          assert.equal(ledger(db).at(-1)?.[0], 245);
           assert.deepEqual(catalog(db), damaged);
           assert.deepEqual(
             db
@@ -206,7 +206,7 @@ for (const duplicates of [false, true]) {
           );
         } else {
           applyPostgresMigrationsSync(db);
-          assert.equal(ledger(db).at(-1)?.[0], 243);
+          assert.equal(ledger(db).at(-1)?.[0], 246);
           assert.equal(
             db.prepare("SELECT delivery_id FROM trigger_deliveries").get<{ delivery_id: string }>()?.delivery_id,
             "one",

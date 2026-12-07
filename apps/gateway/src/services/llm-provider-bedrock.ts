@@ -5,6 +5,7 @@ import type {
   ChatCompletionResponse,
   ModelUsageAttributionContext,
 } from "@goatcitadel/contracts";
+import { keepFollowUpInstructionsInPlace } from "./llm-follow-up-instructions.js";
 import type {
   LlmProviderAdapter,
   LlmProviderAdapterHost,
@@ -365,7 +366,7 @@ export function buildBedrockConversePayload(request: ChatCompletionRequest): Rec
   const system: BedrockContentBlock[] = [];
   const messages: BedrockMessage[] = [];
 
-  for (const message of request.messages) {
+  for (const message of keepFollowUpInstructionsInPlace(request.messages)) {
     if (message.role === "system" || message.role === "developer") {
       const text = messageText(message.content);
       if (text.trim()) system.push({ text });

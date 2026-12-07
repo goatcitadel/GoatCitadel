@@ -278,6 +278,20 @@ describe("admitted explicit Chat context", () => {
     expect(operation).toHaveBeenCalledOnce();
   });
 
+  it("does not count deferred tool definitions the model never loads against the context window", async () => {
+    const f = await fixture();
+    f.completion.tools = [
+      { type: "function", function: { name: "capabilities_search", parameters: { type: "object" } } },
+      ...Array.from({ length: 80 }, (_, index) => ({
+        type: "function",
+        function: { name: `deferred_${index}`, description: "x".repeat(2000), parameters: { type: "object" } },
+        defer_loading: true,
+      })),
+    ] as typeof f.completion.tools;
+    const request = await prepareAdmittedExplicitContextRequest(f.host, f.input, f.completion);
+    await expect(runWithChatExplicitContext(f.port as never, request, async () => "ok")).resolves.toBe("ok");
+  });
+
   it("preserves admitted bytes after current text changes without substituting live content", async () => {
     const f = await fixture();
     const request = await prepareAdmittedExplicitContextRequest(f.host, f.input, f.completion);

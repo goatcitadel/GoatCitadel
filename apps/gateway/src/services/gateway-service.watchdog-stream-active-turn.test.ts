@@ -661,15 +661,16 @@ describe("GatewayService active-turn cancellation facade behavior", () => {
 
 describe("GatewayService retained stream facade behavior", () => {
   it("registers active streams, persists ordered chunks, and purges stale stream events", async () => {
-    const append = vi.fn();
+    const appendNext = vi.fn().mockReturnValueOnce({ sequence: 8 }).mockReturnValueOnce({ sequence: 1 });
     const purgeBefore = vi.fn();
     const gateway = createGatewayHarness({
       lastChatStreamPurgeAt: Date.now(),
       chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
       storage: {
+        runImmediateTransaction: async (work: () => Promise<unknown>) => await work(),
         chatStreamEvents: {
           getLatestSequence: vi.fn(() => 7),
-          append,
+          appendNext,
           purgeBefore,
         },
       },
@@ -712,14 +713,13 @@ describe("GatewayService retained stream facade behavior", () => {
       runId: "run-1",
     });
     expect(active.nextSequence).toBe(9);
-    expect(append).toHaveBeenCalledWith(
+    expect(appendNext).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: "session-1",
         turnId: "turn-1",
-        sequence: 8,
         runId: "run-1",
         chunkType: "delta",
-        payload: expect.objectContaining({ delta: "", sequence: 8 }),
+        payload: expect.objectContaining({ delta: "" }),
       }),
     );
     expect(purgeBefore).not.toHaveBeenCalled();
@@ -742,7 +742,7 @@ describe("GatewayService retained stream facade behavior", () => {
         active,
       ),
     ).rejects.toBeInstanceOf(ChatTurnStreamRegistrationMismatchError);
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(appendNext).toHaveBeenCalledTimes(1);
 
     GatewayService.prototype.completeActiveChatTurnStream.call(gateway, "turn-1", active.registrationId);
     expect(active.completed).toBe(false);
@@ -973,6 +973,8 @@ describe("GatewayService retained stream facade behavior", () => {
       { type: "done", messageId: "assistant-message-1", sequence: 3 },
     ]);
 
+    gateway.storage.runImmediateTransaction = async (work) => await work();
+    gateway.storage.chatTurnTraces.getForUpdate = gateway.storage.chatTurnTraces.get;
     gateway.storage.chatStreamEvents.getByEventId = vi.fn(() => ({ turnId: "other-turn", sequence: 1 }));
     await expect(
       collectStream(
@@ -1128,14 +1130,14 @@ describe("GatewayService live-tail stream notification (P0-#1)", () => {
   it("wakes a live-tail waiter when persistChatStreamChunk appends a chunk for that turn", async () => {
     vi.useFakeTimers();
     try {
-      const append = vi.fn();
+      const appendNext = vi.fn(() => ({ sequence: 1 }));
       const gateway = createGatewayHarness({
         lastChatStreamPurgeAt: Date.now(),
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
         storage: {
           chatStreamEvents: {
             getLatestSequence: vi.fn(() => 0),
-            append,
+            appendNext,
             purgeBefore: vi.fn(),
           },
         },
@@ -1156,7 +1158,7 @@ describe("GatewayService live-tail stream notification (P0-#1)", () => {
       await waitP;
       // The append signalled the waiter; fake timers were never advanced.
       expect(resolved).toBe(true);
-      expect(append).toHaveBeenCalledTimes(1);
+      expect(appendNext).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

@@ -76,7 +76,6 @@ export interface ChatTurnLeaseControl {
 
 export interface ChatTurnStreamRegistrationOptions {
   continuation?: boolean;
-  reservation?: boolean;
 }
 
 export interface ChatTurnStreamLifecycleControl {

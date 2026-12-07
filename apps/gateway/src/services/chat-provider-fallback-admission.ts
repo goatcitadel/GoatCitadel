@@ -12,6 +12,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 import {
   ChatProviderFallbackTargetSkip,
@@ -247,8 +248,10 @@ export async function authorizeAdmittedChatProviderFallback(
       if (availability === "unavailable" || availability === "stale_unavailable")
         throw new ChatProviderFallbackTargetSkip("The selected fallback model is unavailable.");
       const window = llmService.getModelContextWindow(target.providerId, target.model);
+      // Deferred definitions never enter the backup model's context: the backup gets the stripped request.
+      const sized = stripDeferredToolLoading(effective);
       const promptTokens = estimateTokensFromText(
-        canonicalJsonString({ messages: effective.messages, tools: effective.tools ?? [] }),
+        canonicalJsonString({ messages: sized.messages, tools: sized.tools ?? [] }),
       );
       if (!window || promptTokens + outputTokens + 512 > window) {
         throw new ChatProviderFallbackTargetSkip(
