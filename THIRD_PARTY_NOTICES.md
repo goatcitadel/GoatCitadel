@@ -95,6 +95,7 @@ SOFTWARE.
 | `apps/gateway/src/services/memory-embedding-model-catalog.ts` | `extensions/llama-cpp/src/defaults.ts` | `0b53e1442b4` | Pinned revision, sha256 and size pattern; different models (nomic, bge-small). |
 | `apps/gateway/src/services/llama-cpp-embedding-runtime.ts` | `extensions/llama-cpp/src/llama-server-preset.ts` | `0b53e1442b4` | Embedding defaults (`parallel 1`, ctx and ubatch equal) applied to a separate llama-server process with explicit `--pooling`. |
 | `apps/gateway/src/services/browser-errands/errand-model-tools.ts`, `apps/gateway/src/services/browser-errands/errand-loop.ts` | `src/agents/tools/computer-tool.ts` | `0b53e1442b4` | Adapted the latest-frame echo and metadata-only unchanged response to GoatCitadel's single-action desktop loop. |
+| `apps/gateway/src/services/gmail-trigger-poller.ts` | `src/hooks/gmail.ts` | `0b53e1442b4` | Adapted the label and optional body intake model to the saved OAuth connection, a durable Gmail history cursor, and metadata-only defaults. |
 
 ## Hermes Agent code
 

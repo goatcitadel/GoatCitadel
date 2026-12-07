@@ -44,6 +44,9 @@ import { llamaCppRoutes } from "./routes/llamacpp.js";
 import { integrationsRoutes } from "./routes/integrations.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { integrationWebhookRoutes } from "./routes/integration-webhooks.js";
+import { triggerWebhookRoutes } from "./routes/trigger-webhooks.js";
+import { triggerManagementRoutes } from "./routes/trigger-management.js";
+import { TRIGGER_FIRE_PATH } from "./services/trigger-webhook-service.js";
 import { meshRoutes } from "./routes/mesh.js";
 import { meshCapabilityRoutes } from "./routes/mesh-capabilities.js";
 import { mobileRoutes } from "./routes/mobile.js";
@@ -447,6 +450,14 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
     await app.register(integrationsRoutes);
     await app.register(notificationRoutes);
     await app.register(integrationWebhookRoutes);
+    await app.register(triggerWebhookRoutes, {
+      service: app.gatewayRuntime.triggerWebhookService,
+      enabled: app.gatewayRuntime.inboundTriggersEnabled,
+    });
+    await app.register(triggerManagementRoutes, {
+      service: app.gatewayRuntime.triggerManagementService,
+      enabled: app.gatewayRuntime.inboundTriggersEnabled,
+    });
     await app.register(meshRoutes);
     // HX-408 M1: authenticated mesh capability publication surface. The
     // mesh-node access class fails closed without the composed owner, so the
@@ -643,7 +654,10 @@ function classifyRateLimitBucket(
   if (normalizedUrl.startsWith("/api/v1/auth") || normalizedUrl.startsWith("/api/v1/secrets")) {
     return "auth";
   }
-  if (normalizedMethod === "POST" && isSignedInboundWebhookRoute(normalizedUrl)) {
+  if (
+    normalizedMethod === "POST" &&
+    (normalizedUrl === TRIGGER_FIRE_PATH.toLowerCase() || isSignedInboundWebhookRoute(normalizedUrl))
+  ) {
     return "webhook_ingress";
   }
   if (normalizedMethod === "GET" || normalizedMethod === "HEAD" || normalizedMethod === "OPTIONS") {

@@ -12,6 +12,7 @@ import { MODEL_COMPARISON_CLAIM_SCHEMA_SQL } from "./model-comparison-claim-sche
 import { APPROVAL_EXECUTION_LINKAGE_INDEX_REPAIR_SQLITE_SQL } from "./approval-execution-linkage-index-repair.js";
 import { createChannelGuidedSetupSchema } from "./channel-guided-setup-schema.js";
 import { createMailDraftSchema } from "./mail-draft-schema.js";
+import { createTriggerSchema } from "./trigger-schema.js";
 import { PAUSE_DORMANT_NO_AGENT_CRON_JOBS_SQLITE_SQL } from "./pause-dormant-no-agent-cron.js";
 import { RESET_CHAT_REVIEW_DEPTH_SQLITE_SQL } from "./chat-review-depth-reset-migration.js";
 import { upgradeChatRoutedContextAdmissionSchema } from "./chat-routed-context-admission-schema.js";
@@ -7610,6 +7611,8 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       { version: 287, name: "canonical_memory_note_origins", up: upgradeMemoryNoteOrigins },
       // SQLite already owns the learning index and column definitions.
       { version: 288, name: "learning_schema_convergence", up: () => undefined },
+      { version: 289, name: "trigger_storage", up: createTriggerSchema },
+      { version: 290, name: "trigger_storage_convergence", up: () => undefined },
     ],
   },
 ];

@@ -56,6 +56,7 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   claudeCliWarmContinuationEnabled: true,
   canvasWidgetsV1Enabled: true,
   canvasHtmlWidgetsV1Enabled: true,
+  inboundTriggersV1Enabled: true,
 } as const satisfies Partial<Record<ChangePlanRuntimeFeatureFlag, boolean>>;
 
 export type ShippedFeatureFlag = keyof typeof SHIPPED_FEATURE_SWITCHABILITY;

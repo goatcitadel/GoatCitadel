@@ -4,6 +4,7 @@ import type { CompanionPrincipalPurpose, SseTokenIssueResponse } from "@goatcita
 import { enterRequestAttribution } from "@goatcitadel/storage";
 import { timingSafeStringEqual } from "../services/crypto-equals.js";
 import { isGenericChannelInboundPath } from "../services/generic-channel-webhook.js";
+import { isTriggerFireRequest } from "../services/trigger-webhook-service.js";
 import { isMeshCapabilityNodeInvocationPath } from "../services/mesh-capability-invocation-service.js";
 import { isMeshCapabilityNodePublicationPath } from "../services/mesh-capability-publication-service.js";
 import type { MeshCapabilityAuthenticatedNodeIdentity } from "../services/mesh-capability-publication-service.js";
@@ -155,6 +156,7 @@ export const authPlugin = fp(async (fastify) => {
       return;
     }
     if (
+      isTriggerFireRequest(request) ||
       isGenericChannelInboundPath(request.url) ||
       isLineWebhookPath(request.url) ||
       isNextcloudTalkWebhookPath(request.url) ||

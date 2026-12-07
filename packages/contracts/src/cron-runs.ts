@@ -36,7 +36,7 @@ export interface CronRunRecord extends CronRunLinkage {
   trigger: CronRunTrigger;
   jobRevision: number;
   action: CronJobAction;
-  actionSnapshot: Record<string, unknown>;
+  actionSnapshot: Record<string, unknown> & { eventSource?: CronEventSource };
   scheduledFor: string;
   status: CronRunStatus;
   phase: CronRunPhase;
@@ -83,10 +83,15 @@ export interface CronOperatorAction {
 
 export interface CronEventSource {
   eventId: string;
-  eventType: "subagent.end";
+  eventType: "subagent.end" | import("./triggers.js").InboundTriggerEventType;
   workspaceId: string;
   sourceConnectionId: string;
   payloadHash: string;
+  /** Inbound-only evidence and exact trigger binding. */
+  evidenceArtifactId?: string;
+  triggerRevision?: number;
+  /** Bounded JSON projection of the reviewed includeFields. Always untrusted. */
+  quotedFields?: string;
 }
 
 export type CronRunBeginResult =

@@ -163,6 +163,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
     expectedRevision: number,
     telemetry?: CronJobRuntimeTelemetryPatch,
     creatorAuthority?: CronJobCreatorAuthorityInput,
+    commitRelatedRecord?: () => Promise<void>,
   ): Promise<CronJobRecord> {
     const desired = projectCanonicalCronSpec(spec);
     return await this.commitMutation<CronJobRecord>(async () => {
@@ -176,9 +177,10 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
           ...(creatorAuthority ? { creatorAuthority } : {}),
         },
         updateSpecs: (specs) => upsertCanonicalSpec(specs, desired),
-        noOpResult: !creatorAuthority && cronJobSpecMatches(current, desired) ? current : undefined,
+        noOpResult:
+          !creatorAuthority && !commitRelatedRecord && cronJobSpecMatches(current, desired) ? current : undefined,
       };
-    });
+    }, commitRelatedRecord);
   }
 
   public async deleteSpec(jobId: string, expectedRevision: number): Promise<boolean> {
@@ -289,6 +291,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
       updateSpecs(specs: CronJobSpecInput[]): CronJobSpecInput[];
       noOpResult?: T;
     }>,
+    commitRelatedRecord?: () => Promise<void>,
   ): Promise<T> {
     let applied: CronMutationResult | undefined;
     try {
@@ -311,7 +314,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
         },
         apply: async (mutation) => {
           try {
-            applied = await this.applyStorageMutation(mutation);
+            applied = await this.applyStorageMutation(mutation, commitRelatedRecord);
           } catch (error) {
             throw new RuntimeOwnerApplyAlreadyRestoredError(error);
           }
@@ -336,7 +339,10 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
     return applied as T;
   }
 
-  private async applyStorageMutation(mutation: CronStorageMutation): Promise<CronMutationResult> {
+  private async applyStorageMutation(
+    mutation: CronStorageMutation,
+    commitRelatedRecord?: () => Promise<void>,
+  ): Promise<CronMutationResult> {
     return await this.storage.runImmediateTransaction(async () => {
       let result: CronMutationResult;
       if (mutation.kind === "create") {
@@ -365,6 +371,7 @@ export class CronConfigGenerationOwner implements CronSpecMutationOwner {
         result = await this.reconcileAllSpecs(mutation.specs, mutation.deleteExtraneous);
       }
       result = await bindScheduledCreatorAuthority(this.storage, mutation, result);
+      await commitRelatedRecord?.();
       this.hooks.afterStorageMutation?.(mutation);
       return result;
     });

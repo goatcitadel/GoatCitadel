@@ -177,7 +177,8 @@ export interface CronAgentTurnConfig {
 
 export interface CronFollowThroughEventConfig {
   version: 1;
-  eventType: "subagent.end";
+  eventType: "subagent.end" | import("./triggers.js").InboundTriggerEventType;
+  /** Reviewed source identifier, a workspace hook or an inbound trigger. */
   hookId: string;
   workspaceId: string;
   sourceSessionId: string;

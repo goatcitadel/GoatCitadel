@@ -14,6 +14,7 @@ import { MODEL_COMPARISON_CLAIM_SCHEMA_SQL } from "../model-comparison-claim-sch
 import { APPROVAL_EXECUTION_LINKAGE_INDEX_REPAIR_POSTGRES_SQL } from "../approval-execution-linkage-index-repair.js";
 import { CHANNEL_GUIDED_SETUP_POSTGRES_SQL } from "../channel-guided-setup-schema.js";
 import { MAIL_DRAFTS_POSTGRES_SQL, MAIL_DRAFTS_SCHEMA_CONVERGENCE_POSTGRES_SQL } from "../mail-draft-schema.js";
+import { TRIGGER_STORAGE_POSTGRES_SQL, TRIGGER_STORAGE_CONVERGENCE_POSTGRES_SQL } from "../trigger-schema.js";
 import { PAUSE_DORMANT_NO_AGENT_CRON_JOBS_POSTGRES_SQL } from "../pause-dormant-no-agent-cron.js";
 import { RESET_CHAT_REVIEW_DEPTH_POSTGRES_SQL } from "../chat-review-depth-reset-migration.js";
 import { MOBILE_PUSH_APPROVAL_RESOLVED_POSTGRES_SQL } from "../mobile-push-classification-migration.js";
@@ -15494,6 +15495,18 @@ CREATE INDEX idx_durable_runs_learning_foreground_status
   ON durable_runs(workflow_key, status, updated_at DESC);
     `,
     integritySha256: "f9dd48ff4b8c6a7a76b781cd9de2e4e5e559edcda499ad83315133439549c6b2",
+  },
+  {
+    version: 242,
+    name: "trigger_storage",
+    sql: TRIGGER_STORAGE_POSTGRES_SQL,
+    integritySha256: "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164",
+  },
+  {
+    version: 243,
+    name: "trigger_storage_convergence",
+    sql: TRIGGER_STORAGE_CONVERGENCE_POSTGRES_SQL,
+    integritySha256: "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44",
   },
 ];
 

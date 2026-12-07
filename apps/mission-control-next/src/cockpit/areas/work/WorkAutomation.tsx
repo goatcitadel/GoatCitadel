@@ -29,6 +29,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { presentExportValidation, presentImportCompatibility } from "./work-vocabulary";
+import { WorkTriggers } from "./WorkTriggers";
 
 type ExportPlatform = "Activepieces" | "n8n";
 const EXPORT_PLATFORMS: readonly ExportPlatform[] = ["Activepieces", "n8n"];
@@ -140,8 +141,10 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Automation designer"
-        description={<>Draft a reviewable recipe for {workspaceName ?? "this workspace"}.</>}
+        description={<>Set up triggers and draft recipes for {workspaceName ?? "this workspace"}.</>}
       />
+      <WorkTriggers workspaceId={workspaceId} />
+      <h2 className="font-display text-lg font-semibold">Automation recipes</h2>
       <p className="text-xs text-fg-muted">
         Preview and template export do not create a schedule, activate capabilities, import into an external service, or
         prove execution. GoatCitadel policy and approvals still apply.

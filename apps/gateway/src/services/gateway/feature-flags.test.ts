@@ -21,6 +21,14 @@ describe("desktop errands default", () => {
   });
 });
 
+it("ships inbound triggers on and preserves explicit off settings", () => {
+  expect(resolveGatewayFeatureFlags(undefined, {}).inboundTriggersV1Enabled).toBe(true);
+  expect(resolveGatewayFeatureFlags(undefined, { inboundTriggersV1Enabled: false }).inboundTriggersV1Enabled).toBe(
+    false,
+  );
+  expect(resolveGatewayFeatureFlags({ inboundTriggersV1Enabled: false }, {}).inboundTriggersV1Enabled).toBe(false);
+});
+
 describe("shipped assistant learning feature flags", () => {
   const defaults = resolveGatewayFeatureFlags(undefined, {});
 

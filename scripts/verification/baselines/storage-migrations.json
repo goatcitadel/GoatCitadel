@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 288,
+      "expectedCount": 290,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 288,
+      "expectedLastVersion": 290,
       "migrations": [
         {
           "version": 1,
@@ -2024,15 +2024,29 @@
           "groupName": "canonical",
           "definitionSha256": "431e80efbcaed8a08feaabf096b0772535950e29abc3f4b7fdf5e0d9893ad61e",
           "implementationSha256": "cb37e5d9f7cd1aa169cb1e2fe5bf8b761211a7c2c1e0c9cbbb7949466a7071b2"
+        },
+        {
+          "version": 289,
+          "name": "trigger_storage",
+          "groupName": "canonical",
+          "definitionSha256": "7afd22a88fcaccb59de65f168007c9cb29eb52f155bcd4186476b93242349a79",
+          "implementationSha256": "3dc87cfb095c0b6021d7768420e00cbad83b79239a538bab4b17b4edec65b8e4"
+        },
+        {
+          "version": 290,
+          "name": "trigger_storage_convergence",
+          "groupName": "canonical",
+          "definitionSha256": "dd6f4fc276177317d2e67cad408cd94fd9e6714f8fe8c5ef44cb3eaeda04ae6d",
+          "implementationSha256": "cb37e5d9f7cd1aa169cb1e2fe5bf8b761211a7c2c1e0c9cbbb7949466a7071b2"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 241,
+      "expectedCount": 243,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 241,
+      "expectedLastVersion": 243,
       "migrations": [
         {
           "version": 1,
@@ -3491,6 +3505,18 @@
           "definitionSha256": "e8857bc5c77ac232fa255c7c6d02a2b7831cec0ec6545e445c3e6c748d683ddd",
           "sqlPayloadSha256": "ae6bb8d2459e3c3ae8e4b8bd26c85c4654748f16a36d24aba0d26e5e9bb3ce36",
           "runtimeIntegritySha256": "f9dd48ff4b8c6a7a76b781cd9de2e4e5e559edcda499ad83315133439549c6b2"
+        },
+        {
+          "version": 242,
+          "name": "trigger_storage",
+          "definitionSha256": "6a555ac8cc657092309c6579cbb1ed443bd462a28dd9188ebc8b74cfd52d8cf7",
+          "runtimeIntegritySha256": "62157351f76efd41d33395513d90506a0e922f1e80e7863243fb98e694880164"
+        },
+        {
+          "version": 243,
+          "name": "trigger_storage_convergence",
+          "definitionSha256": "90244ae9493c0f3e6b8688c10021fe479dcc4449c7b12a7b2c4ea6a6f0a52f11",
+          "runtimeIntegritySha256": "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44"
         }
       ]
     }

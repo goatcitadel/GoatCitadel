@@ -1,5 +1,6 @@
 import {
   isCronRunTerminalStatus,
+  isInboundTriggerEventType,
   PayloadTooLargeError,
   ValidationError,
   type CronJobAction,
@@ -199,22 +200,32 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 
 export function normalizeCronEventSource(value: CronRunBeginInput["eventSource"]): CronRunBeginInput["eventSource"] {
   if (value === undefined) return undefined;
+  if (!isPlainRecord(value)) throw new ValidationError({ message: "Invalid canonical cron event reference." });
+  const keys = ["eventId", "eventType", "workspaceId", "sourceConnectionId", "payloadHash"];
+  const trigger = isInboundTriggerEventType(value.eventType);
+  if (trigger) keys.push("evidenceArtifactId", "triggerRevision", "quotedFields");
   if (
-    !isPlainRecord(value) ||
-    Object.keys(value).length !== 5 ||
-    Object.keys(value).some(
-      (key) => !["eventId", "eventType", "workspaceId", "sourceConnectionId", "payloadHash"].includes(key),
-    ) ||
-    value.eventType !== "subagent.end" ||
+    Object.keys(value).some((key) => !keys.includes(key)) ||
+    (!trigger && (Object.keys(value).length !== 5 || value.eventType !== "subagent.end")) ||
     typeof value.payloadHash !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(value.payloadHash)
+    !/^[a-f0-9]{64}$/u.test(value.payloadHash) ||
+    (trigger &&
+      value.quotedFields !== undefined &&
+      (typeof value.quotedFields !== "string" || Buffer.byteLength(value.quotedFields) > 4096))
   )
-    throw new ValidationError({ message: "Invalid canonical follow-through event reference." });
+    throw new ValidationError({ message: "Invalid canonical cron event reference." });
   return {
     eventId: normalizeRequired(value.eventId, "eventId"),
-    eventType: "subagent.end",
+    eventType: value.eventType,
     workspaceId: normalizeRequired(value.workspaceId, "workspaceId"),
     sourceConnectionId: normalizeRequired(value.sourceConnectionId, "sourceConnectionId"),
     payloadHash: value.payloadHash,
+    ...(trigger
+      ? {
+          evidenceArtifactId: normalizeRequired(value.evidenceArtifactId ?? "", "evidenceArtifactId"),
+          triggerRevision: normalizeInteger(value.triggerRevision ?? 0, "triggerRevision", 1),
+          ...(value.quotedFields !== undefined ? { quotedFields: value.quotedFields } : {}),
+        }
+      : {}),
   };
 }

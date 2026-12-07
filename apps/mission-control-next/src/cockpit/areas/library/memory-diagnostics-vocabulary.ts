@@ -39,6 +39,7 @@ const EVIDENCE_KIND: Record<EvidenceEnvelopeEventKind, string> = {
   browser_content_guard: "Browser content check",
   external_writeback: "External write",
   cron_job_executed: "Scheduled job run",
+  trigger_delivery: "Trigger delivery",
 };
 export const evidenceKindLabel = (value: string) => lookup(EVIDENCE_KIND, value, "Other record");
 

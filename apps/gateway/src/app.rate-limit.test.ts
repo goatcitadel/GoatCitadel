@@ -30,7 +30,9 @@ const ENV_KEYS = [
 
 const originalEnv = new Map<string, string | undefined>(ENV_KEYS.map((key) => [key, process.env[key]]));
 const tempRoots: string[] = [];
-const unexpectedFetch = vi.fn<typeof fetch>(async () => { throw new Error("Rate-limit fixtures must not contact external services."); });
+const unexpectedFetch = vi.fn<typeof fetch>(async () => {
+  throw new Error("Rate-limit fixtures must not contact external services.");
+});
 
 describe("gateway route rate limits", () => {
   beforeEach(() => {
@@ -144,6 +146,22 @@ describe("gateway route rate limits", () => {
           "203.0.113.66",
           404,
         );
+        // The composed trigger endpoint owns its signature boundary and shares a
+        // coarse ingress bucket across trigger IDs, including unknown IDs.
+        expect(app.routeAccessManifest.find((entry) => entry.url === "/api/v1/triggers/:triggerId/fire")).toMatchObject(
+          { method: "POST", accessClass: "webhook", classificationSource: "explicit" },
+        );
+        for (const [attempt, expected] of [401, 401, 429].entries()) {
+          const response = await app.inject({
+            method: "POST",
+            url: "/api/v1/triggers/unknown-" + attempt + "/fire",
+            remoteAddress: "203.0.113.67",
+            headers: { "x-goatcitadel-event-id": "fixture-event" },
+            payload: {},
+          });
+          expect(response.statusCode).toBe(expected);
+          if (expected === 401) expect(response.json()).toEqual({ error: "Invalid webhook authentication" });
+        }
       } finally {
         await app.close();
       }
@@ -207,21 +225,40 @@ function configureRateLimitedGateway(enabled = true): void {
 function createIsolatedConfigRoot(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-rate-limit-"));
   tempRoots.push(root);
-  const config = path.join(root, "config"); fs.mkdirSync(config);
+  const config = path.join(root, "config");
+  fs.mkdirSync(config);
   // Explicit fixture inputs prevent local provider credentials, schedules and
   // absolute data paths from leaking into these application-level tests.
   const files: Record<string, unknown> = {
     "assistant.config.json": { auth: { mode: "none" } },
-    "tool-policy.json": { profiles: {}, tools: { profile: "minimal", allow: [], deny: [] }, agents: {},
-      sandbox: { writeJailRoots: [], readOnlyRoots: [] } },
-    "budgets.json": { mode: "balanced", daily: { tokensWarning: 1000, tokensHardCap: 2000, usdWarning: 1, usdHardCap: 2 },
-      session: { tokensHardCap: 1000, turnMaxInputTokens: 500, turnMaxOutputTokens: 500 } },
-    "llm-providers.json": { activeProviderId: "fixture", providers: [{ providerId: "fixture", label: "Unconfigured test provider",
-      baseUrl: "https://provider.invalid/v1", apiStyle: "openai-chat-completions", defaultModel: "fixture",
-      apiKeyEnv: "GOATCITADEL_RATE_LIMIT_FIXTURE_KEY" }] },
+    "tool-policy.json": {
+      profiles: {},
+      tools: { profile: "minimal", allow: [], deny: [] },
+      agents: {},
+      sandbox: { writeJailRoots: [], readOnlyRoots: [] },
+    },
+    "budgets.json": {
+      mode: "balanced",
+      daily: { tokensWarning: 1000, tokensHardCap: 2000, usdWarning: 1, usdHardCap: 2 },
+      session: { tokensHardCap: 1000, turnMaxInputTokens: 500, turnMaxOutputTokens: 500 },
+    },
+    "llm-providers.json": {
+      activeProviderId: "fixture",
+      providers: [
+        {
+          providerId: "fixture",
+          label: "Unconfigured test provider",
+          baseUrl: "https://provider.invalid/v1",
+          apiStyle: "openai-chat-completions",
+          defaultModel: "fixture",
+          apiKeyEnv: "GOATCITADEL_RATE_LIMIT_FIXTURE_KEY",
+        },
+      ],
+    },
     "cron-jobs.json": { jobs: [] },
   };
-  for (const [name, value] of Object.entries(files)) fs.writeFileSync(path.join(config, name), `${JSON.stringify(value)}\n`, "utf8");
+  for (const [name, value] of Object.entries(files))
+    fs.writeFileSync(path.join(config, name), `${JSON.stringify(value)}\n`, "utf8");
   return root;
 }
 

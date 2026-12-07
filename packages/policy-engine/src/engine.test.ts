@@ -5679,6 +5679,20 @@ describe("ToolPolicyEngine scoped mutation gating", () => {
     expect(evaluation.reasonCodes).toContain("untrusted_source_privileged_tool_block");
   });
 
+  it("untrusted trigger payload blocks privileged tools even with trusted request data", async () => {
+    const engine = new ToolPolicyEngine(policyConfig, createStorageStub());
+    const evaluation = await engine.evaluateAccess({
+      toolName: "shell.exec",
+      args: { command: "echo fixture" },
+      agentId: "agent",
+      sessionId: "session-1",
+      trustLevel: "trusted_operator",
+      policyContext: { sourceTrustLevel: "untrusted_external" },
+    });
+    expect(evaluation.allowed).toBe(false);
+    expect(evaluation.reasonCodes).toContain("untrusted_source_privileged_tool_block");
+  });
+
   it("blocks privileged execution when source attribution is untrusted even without a top-level trust level", async () => {
     const storage = createStorageStub();
     const engine = new ToolPolicyEngine(policyConfig, storage);

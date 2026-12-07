@@ -4,7 +4,11 @@ import type { CompanionPrincipalPurpose, DatabaseCutoverRequest, LlmRuntimeConfi
 import type { GatewayRuntimeConfig } from "../config.js";
 import type { GatewayRouteServices } from "./gateway-route-services.js";
 import { GatewayService } from "./gateway-service.js";
+import { createTriggerWebhookService, type TriggerWebhookService } from "./trigger-webhook-service.js";
 import { getChannelStreamRuntime } from "./channel-stream-runtime-registry.js";
+import { createGmailTriggerScheduler } from "./gmail-trigger-poller.js";
+import { createTriggerDispatchService } from "./trigger-dispatch-service.js";
+import { createTriggerManagementService, type TriggerManagementService } from "./trigger-management-service.js";
 import type { McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import type { CronRunSnapshot } from "./gateway/cron-automation-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
@@ -36,6 +40,9 @@ export interface GatewayRuntimePort {
   readonly browserErrandService: Pick<BrowserErrandService, "getStatus" | "stop" | "canReadChromeHandoff">;
   readonly localMcpFixtureTest: LocalMcpFixtureTestService;
   readonly mutationIdempotencyStore: MutationIdempotencyStore;
+  inboundTriggersEnabled(): Promise<boolean>;
+  readonly triggerWebhookService: TriggerWebhookService;
+  readonly triggerManagementService: TriggerManagementService;
   readonly reviewReadinessService: ReviewReadinessService;
   readonly runtimeAuthorityProjectionService: RuntimeAuthorityProjectionService;
   readonly workPassportService: WorkPassportService;
@@ -139,6 +146,9 @@ export function createGatewayAdminRuntime(config: GatewayRuntimeConfig): Gateway
 function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInstance {
   // Resolved at call time so admin/cron runtimes that only init() never construct the stream runtime.
   const channelStreams = () => getChannelStreamRuntime(gateway);
+  const triggerDispatch = createTriggerDispatchService(gateway);
+  const inboundTriggersEnabled = triggerDispatch.enabled;
+  const gmailTriggers = createGmailTriggerScheduler(gateway, triggerDispatch.accept, fetch, inboundTriggersEnabled);
   return {
     get browserSessionRuntimeService() {
       return gateway.browserSessionRuntimeService;
@@ -152,6 +162,9 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
     get localMcpFixtureTest() {
       return gateway.localMcpFixtureTest;
     },
+    inboundTriggersEnabled,
+    triggerWebhookService: createTriggerWebhookService(gateway, triggerDispatch.accept),
+    triggerManagementService: createTriggerManagementService(gateway, triggerDispatch.accept),
     get mutationIdempotencyStore() {
       return gateway.mutationIdempotencyStore;
     },
@@ -173,6 +186,7 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
     createRemoteWorkerAdmissionNativeRequestHandler: (config) => composeGatewayNativeWorkerHandler(gateway, config),
     attachDevDiagnosticsLogger: (logger) => gateway.attachDevDiagnosticsLogger(logger),
     close: async () => {
+      await Promise.all([gmailTriggers.close(), triggerDispatch.close()]);
       await channelStreams().close();
       await gateway.close();
     },
@@ -182,6 +196,7 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
     recordDevDiagnostic: (input) =>
       gateway.recordDevDiagnostic(input as Parameters<GatewayService["recordDevDiagnostic"]>[0]),
     stopExternalAdmission: async () => {
+      await Promise.all([gmailTriggers.close(), triggerDispatch.close()]);
       await channelStreams().close();
       await gateway.stopExternalAdmission();
     },
@@ -199,7 +214,13 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
       );
       await gateway.startDeferredInit(signal);
       // Persistent channel streams start only on the serving path, never for admin/cron CLIs that call init().
-      if (!signal?.aborted) await channelStreams().sync();
+      if (!signal?.aborted) {
+        await channelStreams().sync();
+        if (!signal?.aborted) {
+          triggerDispatch.start();
+          gmailTriggers.start();
+        }
+      }
     },
     validateCompanionAccessToken: (token) => gateway.validateCompanionAccessToken(token),
     validateDeviceAccessToken: (token) => gateway.validateDeviceAccessToken(token),

@@ -221,3 +221,11 @@ When claims conflict, resolve them in this order:
 ## Ordered Chat backup models
 
 A Cockpit conversation can save up to three distinct provider/model backups and set their attempt order. Another model from the primary provider is allowed. The Gateway revalidates each attempt, uses the original turn budget and deadline, requires explicit per-backup consent for a local-to-hosted route, and stops on the first success. The running Gateway tracks a two-minute cooldown for a rate-limited backup in that conversation, with recovery probes at least 30 seconds apart. Fallback is suppressed after tool execution, partial output, cancellation, or uncertain effects. Older single-backup preferences remain readable.
+
+## Inbound automation triggers
+
+Cockpit **Work › Automation designer › Triggers** connects a signed webhook or a label on an existing Gmail OAuth connection to an operator-reviewed job. Creating a trigger switches that job from timer-based execution to event delivery. A webhook signing secret is shown once at creation or rotation. Gmail reads headers and snippets by default. Full message content requires both trigger opt-in and permission on the Gmail connection.
+
+The Gateway deduplicates deliveries durably. It stores redacted payloads as untrusted evidence and can include only operator-selected fields as quoted data. The reviewed job still owns the prompt, permission profile, and delivery destination. Runs use the scheduled Chat policy and approval path. Each trigger has a run cap that resets at midnight UTC. Cockpit shows recent accepted, duplicate, and rejected deliveries and their reasons.
+
+`inboundTriggersV1Enabled` defaults to on. Turning it off in **Settings › Advanced › Feature switches** stops new webhook intake and Gmail polls and pauses pending trigger dispatch. Saved trigger settings and delivery history are retained.

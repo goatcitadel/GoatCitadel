@@ -1,6 +1,8 @@
 import {
   NotFoundError,
   ValidationError,
+  isInboundTriggerEventType,
+  type CronEventSource,
   type CronJobRecord,
   type CronRunRecord,
   type HookRunRecord,
@@ -128,7 +130,12 @@ export async function isEventOccurrenceSourceAvailable(
   run: CronRunRecord,
   job: CronJobRecord,
   readEvent: (eventId: string) => Promise<HookRunRecord>,
+  validateTrigger?: (source: CronEventSource, jobId: string, revision: number) => Promise<boolean>,
 ): Promise<boolean> {
+  const source = run.actionSnapshot.eventSource;
+  if (source && isInboundTriggerEventType(source.eventType)) {
+    return (await validateTrigger?.(source, job.jobId, run.jobRevision)) ?? false;
+  }
   const eventId = (run.actionSnapshot.eventSource as { eventId?: unknown } | undefined)?.eventId;
   if (typeof eventId !== "string") return false;
   try {

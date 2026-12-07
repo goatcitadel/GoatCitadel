@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fp from "fastify-plugin";
 import type { FastifyRequest } from "fastify";
 import { isGenericChannelInboundPath } from "../services/generic-channel-webhook.js";
+import { isTriggerFireRequest } from "../services/trigger-webhook-service.js";
 import { isLineWebhookPath } from "../services/line-webhook.js";
 import { isGoogleChatWebhookPath } from "../services/google-chat-webhook.js";
 import { isQqbotWebhookPath } from "../services/qqbot-webhook.js";
@@ -109,7 +110,7 @@ export const idempotencyHeaderPlugin = fp<IdempotencyHeaderPluginOptions>(async 
     if (!MUTATING_HTTP_METHODS.has(request.method)) {
       return;
     }
-    if (isWebhookOrInboundPath(request.url)) {
+    if (isTriggerFireRequest(request) || isWebhookOrInboundPath(request.url)) {
       return;
     }
 

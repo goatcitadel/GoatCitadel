@@ -917,8 +917,12 @@ export class CronAutomationService {
     if (retrying) {
       let available: boolean;
       try {
-        available = await isEventOccurrenceSourceAvailable(storage, current, job, (eventId) =>
-          storage.hookRuns.get(eventId),
+        available = await isEventOccurrenceSourceAvailable(
+          storage,
+          current,
+          job,
+          (eventId) => storage.hookRuns.get(eventId),
+          (source, jobId, revision) => storage.triggers.validateCronDispatchSource(source, jobId, revision),
         );
       } catch (error) {
         return await this.deferEventOccurrence(current, retrying, error);

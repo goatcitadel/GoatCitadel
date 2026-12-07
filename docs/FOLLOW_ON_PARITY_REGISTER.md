@@ -46,3 +46,9 @@ not be used as a competing implementation sequence.
 | Workstream | Label | Current status | Evidence |
 | --- | --- | --- | --- |
 | `F8` | Governed Windows desktop errands | `complete` | The Windows x64 source build passed live consent, physical handback, approved Notepad discard, denial, focus-change withdrawal, and physical Esc stop. Both private screenshots of the approved discard passed SHA-256 replay. See [Desktop automation safety](./DESKTOP_AUTOMATION_SAFETY.md#live-notepad-acceptance). |
+
+## Inbound trigger parity
+
+| Workstream | Label | Current status | Evidence |
+| --- | --- | --- | --- |
+| `F9` | Signed webhooks and Gmail label triggers | `complete` | Default-on Gateway and Cockpit support for reviewed job binding, signed webhook intake, existing Gmail OAuth, durable deduplication, untrusted payload evidence, UTC daily run caps, one-time secret reveal and rotation, test events, and delivery history. Scope and checks are recorded in the [1.0 contract](./1_0_CONTRACT.md#inbound-automation-triggers). |

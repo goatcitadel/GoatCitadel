@@ -459,6 +459,14 @@ export const SHIPPED_FEATURE_CONTROLS = {
     switchable: true,
     firstRunGroup: "chat",
   },
+  inboundTriggersV1Enabled: {
+    label: "Inbound triggers",
+    description: "Let signed webhooks and selected Gmail labels start reviewed jobs.",
+    usedIn: "Work › Automation designer",
+    slug: "inbound-triggers",
+    switchable: true,
+    firstRunGroup: "automation",
+  },
 } as const satisfies FeatureControls;
 
 /** Optional first-run choices whose availability defaults to off. */

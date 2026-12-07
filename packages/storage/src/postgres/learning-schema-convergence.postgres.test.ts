@@ -8,6 +8,7 @@ import { applyPostgresMigrationsSync, runPostgresMigrations } from "./migrator.j
 import { PostgresSyncDatabaseClient } from "./sync.js";
 
 const connectionString = process.env.GOATCITADEL_TEST_POSTGRES_URL?.trim();
+const learningMigrations = POSTGRES_MIGRATIONS.filter(({ version }) => version <= 241);
 
 for (const historical of [false, true]) {
   test(
@@ -51,7 +52,7 @@ for (const historical of [false, true]) {
               CREATE INDEX idx_durable_runs_learning_foreground_status
                 ON durable_runs(workflow_key, status, updated_at DESC);
             `);
-            applyPostgresMigrationsSync(db);
+            applyPostgresMigrationsSync(db, { migrations: learningMigrations });
             const generation = db
               .prepare("SELECT generation FROM memory_recall_state WHERE singleton = 1")
               .get<{ generation: number | bigint }>()?.generation;
@@ -59,7 +60,7 @@ for (const historical of [false, true]) {
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 241);
+              assert.equal((await runPostgresMigrations(client, learningMigrations)).latestVersion, 241);
             } finally {
               await client.close();
             }
@@ -76,7 +77,7 @@ for (const historical of [false, true]) {
               [241, "learning_schema_convergence"],
             ],
           );
-          applyPostgresMigrationsSync(db);
+          applyPostgresMigrationsSync(db, { migrations: learningMigrations });
           assert.deepEqual(learningLedger.all(), applied);
           const indexes = db
             .prepare(

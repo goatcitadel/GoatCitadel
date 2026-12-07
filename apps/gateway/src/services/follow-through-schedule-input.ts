@@ -1,4 +1,8 @@
-import type { CronAgentTurnConfig, CronFollowThroughEventConfig } from "@goatcitadel/contracts";
+import {
+  isInboundTriggerEventType,
+  type CronAgentTurnConfig,
+  type CronFollowThroughEventConfig,
+} from "@goatcitadel/contracts";
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 function exact(value: unknown, keys: string[]): Record<string, unknown> {
@@ -46,11 +50,16 @@ export function normalizeFollowThroughSchedule(
       "notBefore",
       "timezone",
     ]);
-    if (input.version !== 1 || input.eventType !== "subagent.end" || !sessionId || input.sourceSessionId !== sessionId)
+    if (
+      input.version !== 1 ||
+      (input.eventType !== "subagent.end" && !isInboundTriggerEventType(input.eventType)) ||
+      !sessionId ||
+      input.sourceSessionId !== sessionId
+    )
       throw new Error("The event trigger must name this conversation and a supported server event.");
     const eventWake: CronFollowThroughEventConfig = {
       version: 1,
-      eventType: "subagent.end",
+      eventType: input.eventType,
       hookId: identifier(input.hookId),
       workspaceId: identifier(input.workspaceId),
       sourceSessionId: sessionId,

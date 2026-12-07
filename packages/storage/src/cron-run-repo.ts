@@ -5,6 +5,7 @@ import {
   NotFoundError,
   ValidationError,
   isCronRunTerminalStatus,
+  isInboundTriggerEventType,
   type CronJobAction,
   type CronRunActiveStatus,
   type CronRunBeginInput,
@@ -37,6 +38,7 @@ import {
   parseStoredObject,
 } from "./cron-run-validation.js";
 import type { DatabaseClient } from "./db.js";
+import { TriggerRepository } from "./trigger-repo.js";
 
 const ACTIVE_STATUSES = "'admitting', 'admitted', 'running', 'waiting'";
 
@@ -74,6 +76,7 @@ interface CronRunRow {
 }
 
 interface CronJobExecutionRow {
+  enabled: number | bigint | string;
   job_id: string;
   revision: number | string;
   action: CronJobAction;
@@ -146,7 +149,7 @@ export class CronRunRepository {
       LIMIT @limit
     `);
     const selectJob = `
-      SELECT job_id, revision, action, action_config_json, execution_generation, active_run_id, citadel_id
+      SELECT job_id, revision, action, action_config_json, execution_generation, active_run_id, citadel_id, enabled
       FROM cron_jobs
       WHERE job_id = ?
       LIMIT 1
@@ -423,6 +426,11 @@ export class CronRunRepository {
           config.eventType !== eventSource.eventType ||
           config.workspaceId !== eventSource.workspaceId ||
           config.hookId !== eventSource.sourceConnectionId ||
+          (isInboundTriggerEventType(eventSource.eventType) &&
+            (Number(job.enabled) !== 1 ||
+              agentTurn?.workspaceId !== eventSource.workspaceId ||
+              config.version !== 1 ||
+              config.sourceSessionId !== agentTurn.sessionId)) ||
           admissionKey !== `event:${eventSource.eventId}`
         )
           throw new ConflictError({ message: "The event no longer matches this reviewed job's trigger." });
@@ -462,6 +470,9 @@ export class CronRunRepository {
       }
 
       const jobRevision = normalizeInteger(job.revision, "revision", 1);
+      if (eventSource && isInboundTriggerEventType(eventSource.eventType)) {
+        new TriggerRepository(this.db).reserveCronDispatch(eventSource, jobId, jobRevision, normalizedNow);
+      }
       const actionSnapshotJson = normalizeBoundedJson(
         {
           action: job.action,

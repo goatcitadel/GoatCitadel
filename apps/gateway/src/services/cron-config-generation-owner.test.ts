@@ -17,6 +17,7 @@ import {
 } from "./cron-config-generation-owner.js";
 import { computeNextCronRunAt } from "./gateway/cron-automation-service.js";
 import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
+import { createTriggerManagementService } from "./trigger-management-service.js";
 
 const roots: string[] = [];
 const stores: Storage[] = [];
@@ -30,6 +31,88 @@ afterEach(async () => {
 });
 
 describe("CronConfigGenerationOwner", () => {
+  it("commits the reviewed event binding and trigger together and rotates the key without listing it", async () => {
+    const job = spec({
+      action: "agent_turn",
+      enabled: true,
+      actionConfig: {
+        agentTurn: {
+          sessionId: "session",
+          workspaceId: "default",
+          prompt: "Review intake",
+          createdBy: { operatorId: "operator", permissionProfileId: "trusted_local_power" },
+        },
+      },
+    });
+    const { root } = await createRoot([job]);
+    const rawStorage = createStorage(root);
+    const storage = createSqliteAsyncStorage(rawStorage);
+    const config = new ConfigGenerationService(root);
+    const owner = new CronConfigGenerationOwner(config, storage);
+    await owner.reconcileStartupGeneration();
+    const authority = { actorId: "operator", source: "authenticated_operator" as const };
+    const reviewed = await owner.updateSpec(
+      job,
+      (await storage.cronJobs.get(job.jobId))!.revision,
+      undefined,
+      authority,
+    );
+    const vault = new Map<string, string>();
+    const accepted = vi.fn(async () => ({ outcome: "not_found" as const }));
+    const service = createTriggerManagementService(
+      {
+        storage,
+        cronConfigGenerationOwner: owner,
+        secretStore: {
+          setSecret: (key, value) => {
+            vault.set(key, value);
+          },
+          deleteSecret: (key) => {
+            vault.delete(key);
+          },
+        },
+        googleWorkspaceOAuth: { resolveGmailTriggerAccess: vi.fn() },
+      },
+      accepted,
+    );
+    const scope = { workspaceId: "default", actorId: "operator" };
+    const input = {
+      kind: "webhook" as const,
+      jobId: job.jobId,
+      expectedJobRevision: reviewed.revision,
+      dailyRunCap: 10,
+    };
+    const failOnce = vi.spyOn(rawStorage.triggers, "create").mockImplementationOnce(() => {
+      throw new Error("storage unavailable");
+    });
+    await expect(service.create(scope, input)).rejects.toThrow();
+    expect(await storage.cronJobs.get(job.jobId)).toEqual(reviewed);
+    expect(vault.size).toBe(0);
+    failOnce.mockRestore();
+
+    const created = await service.create(scope, input);
+    const current = await storage.cronJobs.get(job.jobId);
+    expect(current?.actionConfig?.agentTurn).toMatchObject({
+      prompt: "Review intake",
+      eventWake: { hookId: created.trigger.triggerId, eventType: "trigger.webhook" },
+    });
+    expect(current?.creatorAuthority?.actorId).toBe("operator");
+    expect(created.signingSecret).toBeTruthy();
+    expect(await service.list(scope)).toMatchObject({ triggers: [{ triggerId: created.trigger.triggerId }] });
+    expect(JSON.stringify(await service.list(scope))).not.toContain(created.signingSecret);
+    expect((await service.list({ ...scope, actorId: "another" })).triggers).toEqual([]);
+    const rotated = await service.rotate(scope, created.trigger.triggerId, created.trigger.revision);
+    expect(rotated.signingSecret).not.toBe(created.signingSecret);
+    expect([...vault.values()]).toEqual([rotated.signingSecret]);
+    await expect(
+      service.setEnabled(scope, rotated.trigger.triggerId, created.trigger.revision, false),
+    ).rejects.toMatchObject({ status: 409 });
+    const disabled = await service.setEnabled(scope, rotated.trigger.triggerId, rotated.trigger.revision, false);
+    await expect(service.test(scope, disabled.triggerId, disabled.revision, "test-key")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(accepted).not.toHaveBeenCalled();
+  });
   it("keeps a retained commitment occurrence out of Settings and protects it during config recovery", async () => {
     const { root } = await createRoot([]);
     const storage = createStorage(root);

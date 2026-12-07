@@ -11,6 +11,8 @@ import {
   canonicalJsonString,
   ConflictError,
   hasCurrentCronCreatorAuthority,
+  isInboundTriggerEventType,
+  renderTriggeredCronPrompt,
   NotFoundError,
 } from "@goatcitadel/contracts";
 import type {
@@ -328,6 +330,7 @@ export async function runCronAgentTurn(
     sessionId,
     systemActorId,
     occurrenceCreatedAt: currentOccurrence?.run.createdAt,
+    untrustedTrigger: isInboundTriggerEventType(currentOccurrence?.run.actionSnapshot.eventSource?.eventType),
   });
   if ("failClosedReason" in scheduledPolicy) {
     const task = await deps.createCronInboxTask(input.job, inboxOptions);
@@ -340,7 +343,7 @@ export async function runCronAgentTurn(
   }
   const run = await enqueueAutonomousChatTurn(deps, {
     sessionId,
-    prompt: input.config.prompt,
+    prompt: renderTriggeredCronPrompt(input.config.prompt, currentOccurrence?.run.actionSnapshot.eventSource),
     runId: input.runId,
     systemActorId,
     reason: `cron agent_turn:${input.job.jobId}`,
@@ -701,6 +704,7 @@ async function resolveScheduledAgentTurnPolicy(
     sessionId: string;
     systemActorId: string;
     occurrenceCreatedAt?: string;
+    untrustedTrigger?: boolean;
   },
 ): Promise<
   | { policyContext: ToolPolicyActorContext; profilePosture: "scheduled_restricted" | "creator_intersection" }
@@ -776,6 +780,7 @@ async function resolveScheduledAgentTurnPolicy(
     profilePosture: "creator_intersection",
     policyContext: {
       ...base.policyContext,
+      ...(input.untrustedTrigger ? { sourceTrustLevel: "untrusted_external" as const } : {}),
       permissionProfileId: profile.profileId,
       permissionProfile: profile,
       workspaceId,

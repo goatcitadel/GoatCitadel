@@ -15,6 +15,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (importOriginal)
   exportActivepiecesWorkflowTemplate: vi.fn(),
   exportN8nWorkflowTemplate: vi.fn(),
 }));
+vi.mock("./WorkTriggers", () => ({ WorkTriggers: () => null }));
 const preferences = vi.hoisted(() => ({ activeWorkspaceId: "default", showTechnicalDetails: false }));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => preferences,
@@ -211,13 +212,13 @@ it("names the workspace in the designer intro without showing its id", async () 
     renderer.root
       .findAllByType("p")
       .map((node) => node.children.join(""))
-      .find((text) => text.startsWith("Draft a reviewable recipe for")) ?? "";
-  expect(intro()).toContain("Draft a reviewable recipe for Default workspace.");
+      .find((text) => text.startsWith("Set up triggers and draft recipes for")) ?? "";
+  expect(intro()).toContain("Set up triggers and draft recipes for Default workspace.");
   expect(renderer.root.findAll((node) => node.props.title === "default")).toHaveLength(0);
   workspaceNames.byId = {};
   await act(async () => {
     renderer.update(<WorkAutomation />);
   });
-  expect(intro()).toContain("Draft a reviewable recipe for this workspace.");
+  expect(intro()).toContain("Set up triggers and draft recipes for this workspace.");
   workspaceNames.byId = { default: "Default workspace" };
 });

@@ -9,6 +9,8 @@ import type {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
 export interface EvidenceEnvelopeCreateRequest {
+  /** Canonical event owner may preallocate the evidence ID before receipt insertion. */
+  envelopeId?: string;
   eventKind: EvidenceEnvelopeEventKind;
   workspaceId?: string;
   sessionId?: string;
@@ -71,7 +73,7 @@ export class EvidenceEnvelopeService {
       : undefined;
     const signatureStatus: EvidenceEnvelopeSignatureStatus = signature ? "signed_hmac" : "unsigned_local";
     const envelope = await this.deps.storage.evidenceEnvelopes.create({
-      envelopeId: randomUUID(),
+      envelopeId: input.envelopeId ?? randomUUID(),
       eventKind: input.eventKind,
       workspaceId,
       sessionId: input.sessionId,

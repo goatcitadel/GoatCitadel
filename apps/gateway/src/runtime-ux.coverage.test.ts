@@ -100,6 +100,20 @@ describe("runtime logger coverage", () => {
     expect(output).not.toContain("parser");
   });
 
+  it.each([false, true])("omits signed trigger query strings in request logs (verbose=%s)", (verbose) => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const url = "/api/v1/triggers/fixture/fire";
+    createGatewayLogger(verbose).warn(
+      {
+        req: { method: "POST", url: url + "?%74oken=fixture-sensitive-query" },
+      },
+      "rejected webhook request",
+    );
+    const output = String(log.mock.calls.at(-1)?.[0] ?? "");
+    expect(output).toContain(url);
+    expect(output).not.toContain("fixture-sensitive-query");
+  });
+
   it("redacts sensitive log metadata keys", () => {
     const logger = createGatewayLogger(true);
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

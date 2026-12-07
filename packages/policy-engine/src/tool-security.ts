@@ -33,9 +33,11 @@ const TRUST_RESTRICTIVENESS: Record<ToolExecutionTrustLevel, number> = {
 };
 
 export function resolveToolTrustLevel(request: {
+  policyContext?: Pick<NonNullable<ToolInvokeRequest["policyContext"]>, "sourceTrustLevel">;
   trustLevel?: ToolExecutionTrustLevel;
   sourceAttribution?: ReadonlyArray<{ trustLevel?: ToolExecutionTrustLevel }>;
 }): ToolExecutionTrustLevel {
+  if (request.policyContext?.sourceTrustLevel === "untrusted_external") return "untrusted_external";
   let effectiveTrust = normalizeToolTrustLevel(request.trustLevel) ?? "trusted_operator";
   for (const source of request.sourceAttribution ?? []) {
     const sourceTrust = normalizeToolTrustLevel(source.trustLevel);
