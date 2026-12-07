@@ -13,7 +13,6 @@ import {
 } from "@goatcitadel/mission-control-shared/api/triggers";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { TimeText } from "../../ui/TimeText";
 import { requestCockpitToast } from "../../ui/toast-runtime";
 import { useIsMounted } from "../../../hooks/use-is-mounted";
 import { featureSwitchHref, useFeatureSwitchOn } from "../settings/feature-switches";
@@ -21,6 +20,7 @@ import { CreateTriggerForm, RebindGmailDialog } from "./WorkTriggerBindingDialog
 import { ConfirmTriggerChange, Footer, WebhookInstructions } from "./WorkTriggerDialogs";
 import {
   deliveryReason,
+  GmailDeliveryGap,
   receiptLabels,
   sourceLabels,
   triggerName,
@@ -60,6 +60,7 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
     queryFn: ({ signal }) => fetchTriggers(workspaceId, signal),
     refetchInterval: 10_000,
   });
+  const [selected, setSelected] = useState("");
   const [overlay, setOverlay] = useState<Overlay>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -242,7 +243,14 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           </div>
         );
       })}
-      {items.length > 0 ? <WorkTriggerDeliveryHistory items={items} deliveries={query.data?.deliveries ?? []} /> : null}
+      {items.length > 0 ? (
+        <WorkTriggerDeliveryHistory
+          items={items}
+          deliveries={query.data?.deliveries ?? []}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      ) : null}
       <p className="text-sm text-fg-secondary">{notice}</p>
       {overlay?.type === "create" ? (
         <Dialog
@@ -396,14 +404,6 @@ function isDefinitiveRefusal(cause: unknown) {
     cause.status < 500 &&
     cause.status !== 408 &&
     cause.status !== 409
-  );
-}
-
-function GmailDeliveryGap({ at }: { at: string }) {
-  return (
-    <p className="basis-full text-sm text-status-waiting">
-      Gmail history expired <TimeText value={at} />. Some messages may have been missed before delivery resumed.
-    </p>
   );
 }
 

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { TriggerPublicDelivery, TriggerPublicRecord } from "@goatcitadel/contracts";
 import { TimeText } from "../../ui/TimeText";
 import { triggerSelectClass } from "./WorkTriggerBindingDialogs";
@@ -14,11 +13,14 @@ const receiptColors = {
 export function WorkTriggerDeliveryHistory({
   items,
   deliveries,
+  selected,
+  onSelect,
 }: {
   items: TriggerPublicRecord[];
   deliveries: TriggerPublicDelivery[];
+  selected: string;
+  onSelect: (triggerId: string) => void;
 }) {
-  const [selected, setSelected] = useState("");
   const filtered = selected ? deliveries.filter((item) => item.triggerId === selected) : deliveries;
   const byId = new Map(items.map((item) => [item.triggerId, item]));
   return (
@@ -31,7 +33,7 @@ export function WorkTriggerDeliveryHistory({
           <select
             className={triggerSelectClass}
             value={selected}
-            onChange={(event) => setSelected(event.target.value)}
+            onChange={(event) => onSelect(event.target.value)}
             aria-label="Filter by trigger"
           >
             <option value="">All triggers</option>
@@ -71,6 +73,14 @@ export function WorkTriggerDeliveryHistory({
         </ul>
       )}
     </section>
+  );
+}
+
+export function GmailDeliveryGap({ at }: { at: string }) {
+  return (
+    <p className="basis-full text-sm text-status-waiting">
+      Gmail history expired <TimeText value={at} />. Some messages may have been missed before delivery resumed.
+    </p>
   );
 }
 
