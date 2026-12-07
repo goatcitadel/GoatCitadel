@@ -56,10 +56,22 @@ type QueryRows = QueryResultRow[];
 type QueryResponse = QueryRows | Error;
 type TransactionResponse = number | null | Error;
 
+interface FakePoolMigrationState {
+  transaction_open: boolean;
+  existing_advisory_lock: boolean;
+  transactionProbeAcquired: boolean;
+  schemaShapeIssues: PostgresSchemaShapeIssueRow[];
+}
+
 class FakePool {
   public readonly calls: QueryCall[] = [];
   public readonly clients: FakePoolClient[] = [];
-  public sessionState = { transaction_open: false, existing_advisory_lock: false };
+  public readonly migrationState: FakePoolMigrationState = {
+    transaction_open: false,
+    existing_advisory_lock: false,
+    transactionProbeAcquired: true,
+    schemaShapeIssues: [],
+  };
   private readonly responses: QueryResponse[];
   private readonly transactionResponses: TransactionResponse[];
   private readonly appliedRows: QueryRows;
@@ -124,7 +136,7 @@ class FakePool {
       this.existingTempRelation,
       this.currentSchemaName,
       this.currentSchemaOid,
-      this.sessionState,
+      this.migrationState,
     );
     this.clients.push(client);
     return client as unknown as PoolClient;
@@ -150,19 +162,32 @@ class FakePoolClient {
     private readonly existingTempRelation: string | null = null,
     private readonly currentSchemaName = "public",
     private readonly currentSchemaOid = "2200",
-    private readonly sessionState = { transaction_open: false, existing_advisory_lock: false },
+    private readonly migrationState: FakePoolMigrationState = {
+      transaction_open: false,
+      existing_advisory_lock: false,
+      transactionProbeAcquired: true,
+      schemaShapeIssues: [],
+    },
   ) {}
 
   public async query(sql: string, params?: readonly unknown[]): Promise<{ rows: QueryRows; rowCount: number | null }> {
     this.calls.push({ sql, params });
     if (sql.includes("advisory_xact_lock")) {
-      return { rows: [{ transaction_probe_acquired: true }], rowCount: 1 };
+      return { rows: [{ transaction_probe_acquired: this.migrationState.transactionProbeAcquired }], rowCount: 1 };
     }
     if (sql.includes("AS transaction_open")) {
       return {
-        rows: [this.sessionState],
+        rows: [
+          {
+            transaction_open: this.migrationState.transaction_open,
+            existing_advisory_lock: this.migrationState.existing_advisory_lock,
+          },
+        ],
         rowCount: 1,
       };
+    }
+    if (sql.includes("goatcitadel_postgres_schema_shape_validation")) {
+      return { rows: this.migrationState.schemaShapeIssues, rowCount: this.migrationState.schemaShapeIssues.length };
     }
     if (sql.includes("pg_advisory_lock")) {
       return { rows: [{ lock_key: "123456" }], rowCount: 1 };
@@ -1957,7 +1982,7 @@ describe("Postgres migrator", () => {
   ] as const) {
     it(`rejects and retires an async migration session with ${sessionField}`, async () => {
       const pool = new FakePool();
-      pool.sessionState[sessionField] = true;
+      pool.migrationState[sessionField] = true;
       const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
 
       await assert.rejects(
@@ -1975,6 +2000,52 @@ describe("Postgres migrator", () => {
       assert.equal(session?.destroyed, true);
     });
   }
+
+  it("rejects and retires an async migration session when its transaction probe is held", async () => {
+    const pool = new FakePool();
+    pool.migrationState.transactionProbeAcquired = false;
+    const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+
+    await assert.rejects(runPostgresMigrations(client, [batchedMigration()]), /probe lock is held by another session/);
+
+    assert.equal(pool.clients.length, 1);
+    const [session] = pool.clients;
+    assert.deepEqual(
+      session?.calls.map(({ sql }) => sql),
+      [POSTGRES_MIGRATION_SESSION_TRANSACTION_PROBE_SQL],
+    );
+    assert.equal(session?.released, true);
+    assert.equal(session?.destroyed, true);
+  });
+
+  it("rolls back async migration changes and the ledger insert when catalog validation fails", async () => {
+    const pool = new FakePool();
+    pool.migrationState.schemaShapeIssues = [{ issue: "table shape_effect has a non-canonical shape" }];
+    const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+    const migrationSql = "CREATE TABLE shape_effect (id INTEGER)";
+
+    await assert.rejects(
+      runPostgresMigrations(client, [{ version: 1, name: "shape_effect", sql: migrationSql }]),
+      /canonical schema-shape validation failed.*shape_effect/,
+    );
+
+    assert.equal(pool.clients.length, 1);
+    const calls = pool.clients[0]?.calls.map(({ sql }) => sql.trim()) ?? [];
+    const migrationStart = calls.indexOf(migrationSql);
+    assert.ok(migrationStart > 0);
+    const transactionStart = calls.lastIndexOf("BEGIN", migrationStart);
+    assert.ok(transactionStart >= 0);
+    const validation = "goatcitadel_postgres_schema_shape_validation";
+    const ledgerInsert = 'INSERT INTO "public"."schema_migrations"';
+    assert.deepEqual(
+      calls
+        .slice(transactionStart)
+        .map((sql) => (sql.includes(validation) ? validation : sql))
+        .map((sql) => (sql.startsWith(ledgerInsert) ? ledgerInsert : sql))
+        .filter((sql) => ["BEGIN", migrationSql, ledgerInsert, validation, "COMMIT", "ROLLBACK"].includes(sql)),
+      ["BEGIN", migrationSql, ledgerInsert, validation, "ROLLBACK"],
+    );
+  });
 
   it("fails closed when an async batched statement does not report an affected-row count", async () => {
     const pool = new FakePool([[], [], [{ server_encoding: "UTF8" }], []], [null]);
