@@ -545,7 +545,14 @@ describe("CronConfigGenerationOwner", () => {
   it("recovers the Gmail watermark, trigger, and job binding together after a committed crash", async () => {
     const job = spec({
       action: "agent_turn",
-      actionConfig: { agentTurn: { workspaceId: "default", sessionId: "session", prompt: "Review intake" } },
+      actionConfig: {
+        agentTurn: {
+          workspaceId: "default",
+          sessionId: "session",
+          prompt: "Review intake",
+          createdBy: { operatorId: "operator", permissionProfileId: "trusted_local_power" },
+        },
+      },
     });
     const { root } = await createRoot([job]);
     const raw = createStorage(root);
