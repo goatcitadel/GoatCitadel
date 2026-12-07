@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { NotFoundError, type ChatTurnTraceRecord, type DurableRunRecord } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError, type ChatTurnTraceRecord, type DurableRunRecord } from "@goatcitadel/contracts";
 import type { ChatTurnDispatchHost } from "./chat-turn-dispatch-service.js";
-import type { PreparedAgentChatTurn } from "./chat-turn-types.js";
+import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
+import { CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE } from "./chat-turn-helpers.js";
 import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 
 vi.mock("./chat-turn-helpers.js", async (importOriginal) => ({
@@ -116,6 +117,34 @@ describe("chat turn dispatch durable ownership", () => {
     controller.abort();
     await cancelled;
     expect(cancelDurableChatRun).toHaveBeenCalledWith("child-run", "abort_signal");
+  });
+
+  it("rejects a buffered durable response when terminal admission is still active", async () => {
+    const host = createHost({ beginDurableChatRun: vi.fn(() => ({ runId: "run-1" }) as DurableRunRecord) });
+    vi.mocked(host.streamPersistedChatTurnEvents).mockImplementation(async function* () {
+      const turn = { sessionId: "session-1", turnId: "turn-1" };
+      yield {
+        ...turn,
+        type: "message_done",
+        eventId: "message-event",
+        sequence: 1,
+        runId: "run-1",
+        messageId: "assistant-1",
+        content: "Partial reply",
+        repaired: false,
+      };
+      yield {
+        ...turn,
+        type: "error",
+        eventId: "terminal-event",
+        sequence: 2,
+        error: CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
+      };
+    });
+
+    await expect(
+      consumePreparedAgentChatTurn(host, "session-1", {}, createPrepared("chat"), "chat_thread_turn_appended"),
+    ).rejects.toThrow(ConflictError);
   });
 
   it("closes the inline producer when trace admission fails", async () => {

@@ -25,6 +25,7 @@ import type {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { traceSelectionSource } from "./chat-route-resolution.js";
 import {
+  CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
   ChatTurnCancelledError,
   dedupeChatCitations,
   patchChatTurnTraceIfStatus,
@@ -290,6 +291,14 @@ export async function consumePreparedAgentChatTurn(
           content: chunk.content,
           timestamp: new Date().toISOString(),
         };
+      } else if (
+        useDurableExecution &&
+        chunk.type === "error" &&
+        !("runId" in chunk && chunk.runId) &&
+        chunk.error === CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE
+      ) {
+        // The reader synthesizes this notice without the producer's run ID.
+        throw new ConflictError({ message: chunk.error });
       } else if (chunk.type === "trace_update") {
         trace = chunk.trace;
       } else if (chunk.type === "citation") {
@@ -612,7 +621,7 @@ export async function executePreparedAgentChatTurnBackground(
       throw interruption;
     }
     options.streamRegistration.requireActive(prepared.turnId);
-    host.recordDevDiagnostic({
+    recordChatDispatchDiagnosticSafely(host, {
       level: "warn",
       category: "chat",
       event: "chat.dispatch.background_failed",

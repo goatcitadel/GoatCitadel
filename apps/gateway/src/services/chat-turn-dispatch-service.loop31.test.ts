@@ -695,7 +695,7 @@ describe("chat turn dispatch loop 31 execution coverage", () => {
     }
   });
 
-  it("treats an untrusted provider cancellation-name spoof as an ordinary failed turn", async () => {
+  it("records the original provider failure even when diagnostics throw", async () => {
     vi.useFakeTimers();
     const spoofedCancellation = Object.assign(new Error("provider supplied this error name"), {
       name: "DurableRunCancelledError",
@@ -712,6 +712,9 @@ describe("chat turn dispatch loop 31 execution coverage", () => {
       durable: { runId: "run-1", status: "running", checkpointKind: "run_started" },
     } as ChatTurnTraceRecord;
     const host = createHost({ traceState: trace });
+    vi.mocked(host.recordDevDiagnostic).mockImplementation(() => {
+      throw new Error("diagnostics unavailable");
+    });
     const registration = host.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
 
     try {
@@ -743,6 +746,11 @@ describe("chat turn dispatch loop 31 execution coverage", () => {
         expect.objectContaining({ turnId: "turn-1" }),
         expect.anything(),
         "worker-a",
+      );
+      expect(host.persistChatStreamChunk).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", error: spoofedCancellation.message }),
+        "run-1",
+        registration,
       );
       expect(registration.completed).toBe(true);
     } finally {

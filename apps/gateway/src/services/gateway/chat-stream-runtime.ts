@@ -6,6 +6,7 @@ import {
   type ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE } from "../chat-turn-helpers.js";
 import type { ActiveChatTurnStreamExecution, ChatTurnExecutionRegistry } from "../chat-turn-execution-registry.js";
 import type { ChatTurnStreamRegistrationOptions } from "../chat-turn-runtime-collaborators.js";
 import type { PersistableChatStreamChunk } from "../chat-turn-types.js";
@@ -249,8 +250,7 @@ export class GatewayChatStreamRuntime {
                 sequence: event.sequence,
                 sessionId,
                 turnId,
-                error:
-                  "Chat output reached a terminal event, but its durable admission is still active. Reconnect after runtime recovery completes.",
+                error: CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
               };
               return;
             }
@@ -474,8 +474,7 @@ export class GatewayChatStreamRuntime {
           sequence: await storage.chatStreamEvents.getLatestSequence(turnId),
           sessionId,
           turnId,
-          error:
-            "Chat output reached a terminal event, but its durable admission is still active. Reconnect after runtime recovery completes.",
+          error: CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
         };
         return true;
       }

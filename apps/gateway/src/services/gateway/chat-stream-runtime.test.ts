@@ -290,9 +290,7 @@ describe("GatewayChatStreamRuntime registration identity", () => {
       initialLastChatStreamPurgeAt: Date.now(),
     });
 
-    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-resumed", "run-1", {
-      continuation: false,
-    });
+    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-resumed", "run-1");
     await runtime.persistChatStreamChunk(
       {
         type: "delta",

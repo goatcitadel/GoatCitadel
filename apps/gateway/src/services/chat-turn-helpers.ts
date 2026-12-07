@@ -12,6 +12,9 @@ import type { PreparedChatExecutionPlanResolution } from "./chat-turn-types.js";
 
 export const DEFAULT_DELEGATION_ROLES = ["product", "architect", "coder", "qa", "ops"];
 
+export const CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE =
+  "Chat output reached a terminal event, but its durable admission is still active. Reconnect after runtime recovery completes.";
+
 export class ChatTurnCancelledError extends GoatError {
   readonly code = "TURN_CANCELLED" as const;
   readonly httpStatus = 499;
