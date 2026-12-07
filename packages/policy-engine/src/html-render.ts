@@ -16,15 +16,16 @@ export const HTML_RENDER_DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
  * The CSP the gateway serves for the Mission Control shell (see apps/gateway/src/app.ts). `srcdoc` artifact
- * previews inside the shell inherit it, so `data:` fonts stay allowed (D4). The desktop host keeps its own copy in
+ * previews inside the shell inherit it, so `data:` fonts stay allowed (D4). `blob:` media lets the shell play saved
+ * attachments it fetched through the authenticated Gateway API. The desktop host keeps its own copy in
  * apps/mission-control-desktop/src-tauri/tauri.conf.json; change both together.
  */
 export const MISSION_CONTROL_SHELL_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /**
- * The CSP injected into offline artifact snapshots. It matches the shell policy today, but it is kept separate so
- * shell-only allowances (such as `'wasm-unsafe-eval'` for the voice wake worker) never reach rendered artifacts.
+ * The CSP injected into offline artifact snapshots. It is kept separate from the shell policy so shell-only
+ * allowances (such as `blob:` media) never reach rendered artifacts.
  */
 export const MISSION_CONTROL_ARTIFACT_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
