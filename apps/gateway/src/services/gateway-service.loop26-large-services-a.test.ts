@@ -11,6 +11,7 @@ import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 
 function createGatewayHarness(overrides: Record<string, unknown> = {}) {
   const gateway = Object.create(GatewayService.prototype) as GatewayService & Record<string, any>;
+  let streamSequence = 0;
   const storage = {
     chatMessages: { get: vi.fn() },
     chatSessionMeta: { get: vi.fn(() => undefined) },
@@ -22,6 +23,7 @@ function createGatewayHarness(overrides: Record<string, unknown> = {}) {
     },
     chatStreamEvents: {
       append: vi.fn(),
+      appendNext: vi.fn((event: Record<string, unknown>) => ({ ...event, sequence: ++streamSequence })),
       getByEventId: vi.fn(),
       getLatestSequence: vi.fn(() => 0),
       listByTurn: vi.fn(() => []),
@@ -270,7 +272,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
     expect(JSON.stringify(toolRun)).toContain("short-token");
     expect(JSON.stringify(toolRun)).toContain("Bearer short");
     expect(JSON.stringify(toolRun)).toContain("tiny-secret");
-    expect(JSON.stringify(gateway.storage.chatStreamEvents.append.mock.calls[0]?.[0]?.payload)).not.toContain(
+    expect(JSON.stringify(gateway.storage.chatStreamEvents.appendNext.mock.calls[0]?.[0]?.payload)).not.toContain(
       "short-token",
     );
   });
@@ -304,9 +306,10 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
         `split ${split}`,
       ).not.toContain("hunter2");
       expect(done).toMatchObject({ type: "message_done", content: "Authorization: [REDACTED]" });
-      expect(JSON.stringify(gateway.storage.chatStreamEvents.append.mock.calls), `stored split ${split}`).not.toContain(
-        "hunter2",
-      );
+      expect(
+        JSON.stringify(gateway.storage.chatStreamEvents.appendNext.mock.calls),
+        `stored split ${split}`,
+      ).not.toContain("hunter2");
     }
   });
 
@@ -604,6 +607,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       citations: [],
       routing: {},
     };
+    let nextSequence = 5;
     const gateway = createGatewayHarness({
       createHydratedChatTurnTrace: vi.fn((_turnId: string, input: unknown) => input),
       durableRunService: { awaitTerminalChatAdmissionRelease },
@@ -618,7 +622,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
           })),
         },
         chatStreamEvents: {
-          append: vi.fn(),
+          appendNext: vi.fn((event: Record<string, unknown>) => ({ ...event, sequence: nextSequence++ })),
           getByEventId: vi.fn(() => ({ turnId: "other-turn", sequence: 4 })),
           getLatestSequence: vi.fn(() => 4),
           listByTurn: vi.fn(() => []),
@@ -649,7 +653,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       }),
       expect.objectContaining({ type: "done", turnId: "turn-1", messageId: "assistant-1", runId: "run-1" }),
     ]);
-    expect(gateway.storage.chatStreamEvents.listByTurn).not.toHaveBeenCalled();
+    expect(gateway.storage.chatStreamEvents.listByTurn).toHaveBeenCalledExactlyOnceWith("turn-1", 1, 3);
     expect(awaitTerminalChatAdmissionRelease).toHaveBeenCalledWith({
       runId: "run-1",
       sessionId: "session-1",

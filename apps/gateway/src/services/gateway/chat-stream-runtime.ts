@@ -16,7 +16,7 @@ import {
   CHAT_STREAM_SECRET_PROJECTION_VERSION_FIELD,
   ChatStreamSecretProjector,
 } from "../chat-stream-secret-projector.js";
-import { chatStreamChunkToRecord, toChatStreamChunk } from "./chat-stream-codecs.js";
+import { toChatStreamChunk } from "./chat-stream-codecs.js";
 
 const CHAT_STREAM_EVENT_POLL_INTERVAL_MS = 200;
 /** Idle (no new events) polls back off up to this ceiling; a new event or signal resets to the base interval. */
@@ -139,29 +139,28 @@ export class GatewayChatStreamRuntime {
     runId?: string,
     activeStream?: ActiveChatTurnStreamExecution,
   ): Promise<ChatStreamChunk> {
-    const sequence =
-      activeStream?.claimNextSequence(projectedChunk.turnId) ??
-      (await this.host.storage.chatStreamEvents.getLatestSequence(projectedChunk.turnId)) + 1;
+    const { chatStreamEvents } = this.host.storage;
     const eventId = randomUUID();
-    const enriched = {
-      ...projectedChunk,
-      eventId,
-      sequence,
-      ...(runId ? { runId } : {}),
-    } as ChatStreamChunk;
-    await this.host.storage.chatStreamEvents.append({
+    const payload = { ...projectedChunk, eventId, ...(runId ? { runId } : {}) };
+    const event = {
       eventId,
       sessionId: projectedChunk.sessionId,
       turnId: projectedChunk.turnId,
-      sequence,
       runId,
-      chunkType: enriched.type,
+      chunkType: projectedChunk.type,
       payload: {
-        ...chatStreamChunkToRecord(enriched),
+        ...payload,
         [CHAT_STREAM_SECRET_PROJECTION_VERSION_FIELD]: CHAT_STREAM_SECRET_PROJECTION_VERSION,
       },
       createdAt: new Date().toISOString(),
-    });
+    };
+    let sequence: number;
+    if (activeStream) {
+      sequence = activeStream.claimNextSequence(projectedChunk.turnId);
+      await chatStreamEvents.append({ ...event, sequence, payload: { ...event.payload, sequence } });
+    } else {
+      sequence = (await chatStreamEvents.appendNext(event)).sequence;
+    }
     // Wake any live-tail reader immediately so it doesn't wait out the poll
     // interval before forwarding this chunk to the client (P0-#1).
     this.signalChatStreamEvent(projectedChunk.turnId);
@@ -174,7 +173,7 @@ export class GatewayChatStreamRuntime {
         // Diagnostics must not change the result of an already-persisted write.
       }
     }
-    return enriched;
+    return { ...payload, sequence } as ChatStreamChunk;
   }
 
   public async purgeExpiredChatStreamEventsIfNeeded(): Promise<void> {
@@ -220,6 +219,7 @@ export class GatewayChatStreamRuntime {
 
     const durableProbe: DurableTurnProbeCache = {};
     let idlePollDelayMs = CHAT_STREAM_EVENT_POLL_INTERVAL_MS;
+    let drainingAfterCompletion = false;
     while (true) {
       if (options?.signal?.aborted) {
         return;
@@ -270,6 +270,9 @@ export class GatewayChatStreamRuntime {
         continue;
       }
 
+      if (!options?.liveTail || drainingAfterCompletion) {
+        return;
+      }
       const active = this.host.chatTurnExecutionRegistry.getActiveStream(turnId);
       const durablePending = options?.liveTail
         ? await this.isDurableTurnStillStreaming(
@@ -278,8 +281,10 @@ export class GatewayChatStreamRuntime {
             durableProbe,
           )
         : false;
-      if (!options?.liveTail || ((!active || active.completed) && !durablePending)) {
-        return;
+      if ((!active || active.completed) && !durablePending) {
+        // A terminal event can commit between the empty read and observing completion.
+        drainingAfterCompletion = true;
+        continue;
       }
       // Back off while nothing arrives (for example a run waiting on approval); a signalled
       // append wakes the wait immediately and the next batch of events resets the delay.

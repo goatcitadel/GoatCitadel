@@ -468,6 +468,9 @@ describe("chat turn dispatch loop 31 execution coverage", () => {
       durable: { runId: "run-1", status: "running", checkpointKind: "run_started" },
     } as ChatTurnTraceRecord;
     const host = createHost({ traceState: trace });
+    vi.mocked(host.recordDevDiagnostic).mockImplementation(() => {
+      throw new Error("diagnostics unavailable");
+    });
     vi.mocked(host.storage.chatTurnTraces.patch).mockImplementation(() => {
       throw projectionError;
     });

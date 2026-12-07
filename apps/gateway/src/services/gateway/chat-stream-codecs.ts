@@ -12,10 +12,6 @@ import type {
 } from "@goatcitadel/contracts";
 import type { DurableChatTurnExecutionPayload } from "../chat-turn-types.js";
 
-export function chatStreamChunkToRecord(chunk: ChatStreamChunk): Record<string, unknown> {
-  return { ...chunk };
-}
-
 export function toChatStreamChunk(value: unknown): ChatStreamChunk | undefined {
   if (!isRecord(value) || typeof value.type !== "string" || typeof value.sessionId !== "string") {
     return undefined;

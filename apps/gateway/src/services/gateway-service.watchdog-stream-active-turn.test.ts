@@ -671,6 +671,7 @@ describe("GatewayService retained stream facade behavior", () => {
         chatStreamEvents: {
           getLatestSequence: vi.fn(() => 7),
           append,
+          appendNext: vi.fn(() => ({ sequence: 1 })),
           purgeBefore,
         },
       },
@@ -1131,14 +1132,14 @@ describe("GatewayService live-tail stream notification (P0-#1)", () => {
   it("wakes a live-tail waiter when persistChatStreamChunk appends a chunk for that turn", async () => {
     vi.useFakeTimers();
     try {
-      const append = vi.fn();
+      const appendNext = vi.fn(() => ({ sequence: 1 }));
       const gateway = createGatewayHarness({
         lastChatStreamPurgeAt: Date.now(),
         chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
         storage: {
           chatStreamEvents: {
             getLatestSequence: vi.fn(() => 0),
-            append,
+            appendNext,
             purgeBefore: vi.fn(),
           },
         },
@@ -1159,7 +1160,7 @@ describe("GatewayService live-tail stream notification (P0-#1)", () => {
       await waitP;
       // The append signalled the waiter; fake timers were never advanced.
       expect(resolved).toBe(true);
-      expect(append).toHaveBeenCalledTimes(1);
+      expect(appendNext).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

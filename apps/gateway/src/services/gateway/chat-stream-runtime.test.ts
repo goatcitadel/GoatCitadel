@@ -338,6 +338,56 @@ describe("GatewayChatStreamRuntime registration identity", () => {
 });
 
 describe("GatewayChatStreamRuntime terminal admission barrier", () => {
+  it("allocates unique sequences for concurrent unregistered writes", async () => {
+    const db = openMigratedStorage();
+    try {
+      const storage = createSqliteAsyncStorage(db);
+      const runtimes = [0, 1].map(
+        () =>
+          new GatewayChatStreamRuntime({
+            storage,
+            chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+            createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+            initialLastChatStreamPurgeAt: Date.now(),
+          }),
+      );
+      const chunk = { type: "error", sessionId: "session-1", turnId: "turn-1", error: "fixture" } as const;
+      const stored = await Promise.all(runtimes.map((runtime) => runtime.persistChatStreamChunk(chunk)));
+      expect(stored.map((event) => event.sequence).sort()).toEqual([1, 2]);
+      const retained = db.chatStreamEvents.listByTurn("turn-1");
+      expect(retained.map((event) => event.sequence)).toEqual([1, 2]);
+      expect(retained.map((event) => event.payload.sequence)).toEqual([1, 2]);
+    } finally {
+      db.close();
+    }
+  }, 20_000);
+
+  it("drains events appended between an empty read and producer completion", async () => {
+    const done = {
+      type: "done",
+      eventId: "terminal",
+      sequence: 1,
+      sessionId: "session-1",
+      turnId: "turn-1",
+      messageId: "assistant",
+    };
+    const listByTurn = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ sequence: 1, payload: done }]);
+    const runtime = new GatewayChatStreamRuntime({
+      storage: { chatStreamEvents: { listByTurn } } as unknown as Storage,
+      chatTurnExecutionRegistry: new ChatTurnExecutionRegistry(),
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+    });
+    vi.spyOn(runtime, "isDurableTurnStillStreaming").mockResolvedValue(false);
+    const stream = runtime.streamPersistedChatTurnEvents("session-1", "turn-1", { liveTail: true });
+
+    await expect(stream.next()).resolves.toEqual({ value: done, done: false });
+    await expect(stream.next()).resolves.toEqual({ value: undefined, done: true });
+    expect(listByTurn).toHaveBeenCalledTimes(2);
+  });
+
   it("completes concurrent expired-cursor reconnects against the same retained turn", async () => {
     const db = openMigratedStorage();
     try {

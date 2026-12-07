@@ -93,6 +93,16 @@ export class ChatStreamEventRepository {
     return this.getByEventId(input.eventId) ?? input;
   }
 
+  public appendNext(input: Omit<ChatStreamEventRecord, "sequence">): ChatStreamEventRecord {
+    return this.db.transaction("immediate", () => {
+      if (this.db.dialect === "postgres") {
+        this.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(@turnId, 6042))").get({ turnId: input.turnId });
+      }
+      const sequence = this.getLatestSequence(input.turnId) + 1;
+      return this.append({ ...input, sequence, payload: { ...input.payload, sequence } });
+    });
+  }
+
   public listByTurn(turnId: string, afterSequence = 0, limit = 500): ChatStreamEventRecord[] {
     const rows = toChatStreamEventRows(
       this.listByTurnStmt.all({

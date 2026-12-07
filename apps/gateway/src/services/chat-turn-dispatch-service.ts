@@ -450,7 +450,7 @@ export async function executePreparedAgentChatTurnBackground(
       // replace that exact error and accidentally make the turn retryable.
       try {
         options.streamRegistration.requireActive(prepared.turnId);
-        host.recordDevDiagnostic({
+        recordChatDispatchDiagnosticSafely(host, {
           level: "warn",
           category: "chat",
           event: "chat.dispatch.accounting_persistence_failed",
