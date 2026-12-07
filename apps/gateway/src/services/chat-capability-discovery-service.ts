@@ -9,6 +9,7 @@ import {
 import type { AsyncStorage } from "@goatcitadel/storage";
 import {
   capabilityNotAvailableMessage,
+  interleaveRankings,
   projectCapabilityDiscoveryResult,
   rankCallableCapabilities,
 } from "./callable-capability-discovery.js";
@@ -65,16 +66,27 @@ export class ChatCapabilityDiscoveryService {
     const workspaceId = await this.requireWorkspace(request);
     const catalog = await this.callableCatalog(workspaceId);
     const view = await createChatTurnToolView(this.host, request, workspaceId);
-    const ranked = rankCallableCapabilities({
+    const rankings = rankCallableCapabilities({
       queries: search.queries,
       callableCatalog: catalog,
       toolCatalog: view.tools,
     });
-    const visible: CapabilityCatalogEntry[] = [];
+    const ranked = interleaveRankings(rankings);
+    const visible = new Set<CapabilityCatalogEntry>();
+    // Denied tools must not use up a query's share, so keep probing until each query has it or has no more matches.
+    const share = Math.ceil(search.limit / search.queries.length);
+    const settled = () => {
+      const unprobed = new Set(ranked.slice(next));
+      return rankings.every(
+        (ranking) =>
+          ranking.filter((entry) => visible.has(entry)).length >= share ||
+          !ranking.some((entry) => unprobed.has(entry)),
+      );
+    };
     // Each batch holds at most eight entries and never more tool probes than the search has left.
     let probes = 0;
     let next = 0;
-    while (next < ranked.length && visible.length < search.limit && probes < MAX_SEARCH_PROBES) {
+    while (next < ranked.length && !(visible.size >= search.limit && settled()) && probes < MAX_SEARCH_PROBES) {
       const batch: CapabilityCatalogEntry[] = [];
       while (next < ranked.length && batch.length < PROBE_CONCURRENCY) {
         const entry = ranked[next]!;
@@ -87,10 +99,11 @@ export class ChatCapabilityDiscoveryService {
       }
       const checks = await Promise.all(batch.map(view.visibility));
       batch.forEach((entry, index) => {
-        if (checks[index]?.visible) visible.push(entry);
+        if (checks[index]?.visible) visible.add(entry);
       });
     }
-    return projectCapabilityDiscoveryResult(visible.slice(0, search.limit));
+    const results = interleaveRankings(rankings.map((ranking) => ranking.filter((entry) => visible.has(entry))));
+    return projectCapabilityDiscoveryResult(results.slice(0, search.limit));
   }
 
   /**

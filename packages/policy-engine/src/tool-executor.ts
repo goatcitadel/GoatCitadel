@@ -16,6 +16,7 @@ import type {
   ToolPolicyConfig,
 } from "@goatcitadel/contracts";
 import {
+  CAPABILITY_DISCOVERY_LIMITS,
   buildScrubbedSpawnEnv,
   coerceRetryAfterMs,
   isChangePlanRequest,
@@ -592,7 +593,7 @@ export async function executeTool(
     case "capabilities.search": {
       if (!parseCapabilitySearchArgs(request.args)) {
         throw new Error(
-          "Capability discovery requires a bounded query, up to four additional queries, and an optional limit from 1 to 20.",
+          `Capability discovery requires a bounded query, an optional additionalQueries array of up to ${CAPABILITY_DISCOVERY_LIMITS.queries - 1} bounded queries, and an optional limit from 1 to ${CAPABILITY_DISCOVERY_LIMITS.maxResults}.`,
         );
       }
       if (!runtimeHooks.searchCapabilities) throw new Error("Capability discovery is unavailable in this runtime.");

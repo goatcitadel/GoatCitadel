@@ -51,8 +51,8 @@ describe("governed discovery/read tools", () => {
     const searchCapabilities = vi.fn(async () => ({ discoveryOnly: true, capabilities: [] }));
     for (const args of [
       { query: "calendar", workspaceId: "other" },
-      { query: "calendar", limit: 21 },
-      { query: "calendar", additionalQueries: ["a", "b", "c", "d", "e"] },
+      { query: "calendar", limit: 25 },
+      { query: "calendar", additionalQueries: ["a", "b", "c", "d", "e", "f", "g", "h"] },
       { query: "x".repeat(513) },
     ]) {
       await expect(

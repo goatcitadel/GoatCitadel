@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { NATIVE_GOOGLE_ACTIONS, type CapabilityCatalogEntry } from "@goatcitadel/contracts";
 import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
 import {
+  CAPABILITY_DISCOVERY_FULL_HINT,
   CAPABILITY_DISCOVERY_LOAD_HINT,
   discoveredToolNamesFromResult,
+  limitDiscoveryResultToTools,
   projectCapabilityDiscoveryResult,
   rankCallableCapabilities,
   searchCallableCapabilities,
@@ -30,19 +32,13 @@ describe("callable capability discovery", () => {
       callableCatalog: [
         entry("inactive", { callable: false }),
         entry("proposal", { kind: "proposal" }),
-        ...Array.from({ length: 8 }, (_, index) =>
+        ...Array.from({ length: 9 }, (_, index) =>
           entry(`calendar.${index}`, { sourceRef: "private/path", declaredTools: ["shell.exec"] }),
         ),
       ],
     });
     expect(ids(result)).toHaveLength(8);
-    expect(discoveredToolNamesFromResult(result)).toEqual([
-      "calendar.0",
-      "calendar.1",
-      "calendar.2",
-      "calendar.3",
-      "calendar.4",
-    ]);
+    expect(discoveredToolNamesFromResult(result)).toEqual(ids(result));
     expect(JSON.stringify(result)).not.toMatch(/private|declaredTools|inactive|proposal/);
     expect(result.discoveryOnly).toBe(true);
   });
@@ -52,10 +48,10 @@ describe("callable capability discovery", () => {
       searchCallableCapabilities({ queries: ["unmatched"], callableCatalog: [entry("time.now")] }).capabilities,
     ).toEqual([]);
     for (const input of [
-      { queries: ["x"], limit: 21 },
+      { queries: ["x"], limit: 25 },
       { queries: ["x"], limit: 0 },
       { queries: [] },
-      { queries: ["a", "b", "c", "d", "e", "f"] },
+      { queries: ["a", "b", "c", "d", "e", "f", "g", "h", "i"] },
       { queries: [" "] },
       { queries: ["x".repeat(513)] },
     ]) {
@@ -69,24 +65,20 @@ describe("callable capability discovery", () => {
     ).toEqual([]);
   });
 
-  it("nominates the top five tools even when skills rank above them", () => {
+  it("nominates the top sixteen tools even when skills rank above them", () => {
     const capabilities = [
       ...Array.from({ length: 5 }, (_, index) => ({ kind: "skill", skillId: `skill-${index}` })),
-      ...Array.from({ length: 6 }, (_, index) => ({ kind: "tool", toolName: `tool.${index}` })),
+      ...Array.from({ length: 18 }, (_, index) => ({ kind: "tool", toolName: `tool.${index}` })),
     ];
-    expect(discoveredToolNamesFromResult({ discoveryOnly: true, capabilities })).toEqual([
-      "tool.0",
-      "tool.1",
-      "tool.2",
-      "tool.3",
-      "tool.4",
-    ]);
+    expect(discoveredToolNamesFromResult({ discoveryOnly: true, capabilities })).toEqual(
+      Array.from({ length: 16 }, (_, index) => `tool.${index}`),
+    );
   });
 
   it("marks exactly the nominated tools as loaded and tells the model how to load the rest", () => {
     const catalog = [
       entry("skill.top", { kind: "skill", toolName: undefined, skillId: "skill.top" }),
-      ...Array.from({ length: 7 }, (_, index) => entry(`tool.${index}`)),
+      ...Array.from({ length: 18 }, (_, index) => entry(`tool.${index}`)),
     ];
     const result = projectCapabilityDiscoveryResult(catalog);
     const nominated = new Set(discoveredToolNamesFromResult(result));
@@ -94,9 +86,25 @@ describe("callable capability discovery", () => {
       (item) => item.toolName,
     );
     expect(tools.map((item) => item.loaded)).toEqual(tools.map((item) => nominated.has(item.toolName!)));
-    expect(tools.filter((item) => item.loaded)).toHaveLength(5);
+    expect(tools.filter((item) => item.loaded)).toHaveLength(16);
     expect(result.loadHint).toBe(CAPABILITY_DISCOVERY_LOAD_HINT);
     expect(projectCapabilityDiscoveryResult(catalog.slice(0, 4)).loadHint).toBeUndefined();
+  });
+
+  it("does not call a tool loaded when the turn has no room left for it", () => {
+    const result = projectCapabilityDiscoveryResult([entry("mail.read"), entry("mail.send"), entry("shell.exec")]);
+    const limited = limitDiscoveryResultToTools(
+      result,
+      new Set(["mail.read", "mail.send"]),
+      new Set(["mail.read"]),
+    ) as typeof result;
+    expect(limited.capabilities).toMatchObject([
+      { toolName: "mail.read", loaded: true },
+      { toolName: "mail.send", loaded: false },
+    ]);
+    expect(limited.loadHint).toBe(CAPABILITY_DISCOVERY_FULL_HINT);
+    const roomy = limitDiscoveryResultToTools(result, new Set(["mail.read"]), new Set(["mail.read"])) as typeof result;
+    expect(roomy.loadHint).toBeUndefined();
   });
 
   it("bm25 ranks parameter-text matches", () => {
@@ -113,22 +121,22 @@ describe("callable capability discovery", () => {
       { toolName: "weather.get", argSchema: { type: "object", properties: { city: { type: "string" } } } },
       { toolName: "timezone.convert", argSchema: { type: "object", properties: {} } },
     ];
-    const ranked = rankCallableCapabilities({ queries: ["timezone"], callableCatalog, toolCatalog });
+    const [ranked] = rankCallableCapabilities({ queries: ["timezone"], callableCatalog, toolCatalog });
     // The name match ranks first; the tool whose only mention is a parameter description is still found.
-    expect(ranked.map((item) => item.capabilityId)).toEqual(["timezone.convert", "time.now"]);
+    expect(ranked?.map((item) => item.capabilityId)).toEqual(["timezone.convert", "time.now"]);
     // A parameter name counts too, and camelCase or dotted names split into words.
     expect(
       rankCallableCapabilities({
         queries: ["city"],
         callableCatalog,
         toolCatalog,
-      }).map((item) => item.capabilityId),
+      })[0]?.map((item) => item.capabilityId),
     ).toEqual(["weather.get"]);
     expect(
       rankCallableCapabilities({
         queries: ["convert"],
         callableCatalog: [entry("files.convertImage", { summary: "Change formats" })],
-      }).map((item) => item.capabilityId),
+      })[0]?.map((item) => item.capabilityId),
     ).toEqual(["files.convertImage"]);
   });
 
@@ -146,12 +154,12 @@ describe("callable capability discovery", () => {
     expect(new Set(ids(result)).size).toBe(ids(result).length);
   });
 
-  it("limit defaults to 8 and caps at 20", () => {
+  it("limit defaults to 8 and caps at 24", () => {
     const callableCatalog = Array.from({ length: 30 }, (_, index) =>
       entry(`calendar.${String(index).padStart(2, "0")}`),
     );
     expect(ids(searchCallableCapabilities({ queries: ["calendar"], callableCatalog }))).toHaveLength(8);
-    expect(ids(searchCallableCapabilities({ queries: ["calendar"], limit: 20, callableCatalog }))).toHaveLength(20);
+    expect(ids(searchCallableCapabilities({ queries: ["calendar"], limit: 24, callableCatalog }))).toHaveLength(24);
   });
 
   it("finds the calendar listing tool when the model searches to move an appointment", () => {
@@ -172,6 +180,39 @@ describe("callable capability discovery", () => {
       callableCatalog,
     });
     expect(ids(result)).toContain("calendar.list");
+  });
+});
+
+describe("searches Claude Sonnet 5.5 wrote for multi-step Chat requests", () => {
+  const toolCatalog = createDefaultToolRegistry().toCatalog();
+  const callableCatalog = toolCatalog.map((tool) => entry(tool.toolName, { summary: tool.description }));
+
+  it.each([
+    [
+      ["read unread email", "today's calendar events", "memory recall goals"],
+      ["gmail.read", "calendar.list", "memory.search"],
+    ],
+    [
+      ["calendar events this week", "unread email inbox", "search memory weekly goals"],
+      ["gmail.read", "calendar.list"],
+    ],
+    [
+      ["read calendar events this week", "list unread email", "search memory weekly goals"],
+      ["gmail.read", "memory.search"],
+    ],
+    [
+      [
+        "read unread email",
+        "calendar events today",
+        "memory recall goals",
+        "git status workspace",
+        "list files in folder",
+      ],
+      ["gmail.read", "calendar.list", "memory.search", "git.status", "project.files.list"],
+    ],
+  ])("loads every step's tool for %j", (queries, needed) => {
+    const result = searchCallableCapabilities({ queries, limit: 3 * queries.length, callableCatalog, toolCatalog });
+    expect(discoveredToolNamesFromResult(result)).toEqual(expect.arrayContaining(needed));
   });
 });
 

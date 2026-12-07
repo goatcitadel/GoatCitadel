@@ -112,7 +112,7 @@ describe("knowledge lookup approval previews", () => {
       knowledgeApprovalPreview(request(toolName, { args: { query: "calendar", additionalQueries: ["email"] } })),
     ).toMatchObject({ query: "calendar; email" });
 
-    for (const args of [{ query: " " }, { ...payload, limit: 21 }, { ...payload, workspaceId: "other" }]) {
+    for (const args of [{ query: " " }, { ...payload, limit: 25 }, { ...payload, workspaceId: "other" }]) {
       expect(knowledgeApprovalPreview(request(toolName, { args }))).toBeUndefined();
       const invalid = { ...approval, payload: args };
       expect(withLegacyToolApprovalPreview(invalid)).toBe(invalid);

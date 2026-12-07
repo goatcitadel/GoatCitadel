@@ -177,6 +177,25 @@ describe("Chat read-only capability discovery owner", () => {
     expect(host.inspectToolAccess).toHaveBeenCalledTimes(40);
   });
 
+  it("gives each query its own results, even when another query's tools or denied tools rank first", async () => {
+    const { host, request, denied, service } = fixture();
+    const calendar = Array.from({ length: 12 }, (_, index) => `calendar.tool${index}`);
+    const hidden = Array.from({ length: 4 }, (_, index) => `memory.hidden${index}`);
+    host.listCatalog.mockResolvedValue([
+      ...calendar.map((name) => tool(name, "Calendar events")),
+      ...hidden.map((name) => tool(name, "Memory")),
+      tool("memory.search", "Look up something saved earlier, with a much longer summary that ranks it lower"),
+    ]);
+    for (const name of hidden) denied.add(name);
+    const result = await service.discover({
+      ...request,
+      args: { query: "calendar events", additionalQueries: ["memory"], limit: 2 },
+    });
+    const names = (result.capabilities as Array<{ toolName?: string }>).map((item) => item.toolName);
+    expect(names.slice(0, 2)).toEqual(["calendar.tool0", "memory.search"]);
+    expect(names).toHaveLength(6);
+  });
+
   it("ranks by parameter text from the registered tool catalog", async () => {
     const { host, request, service } = fixture();
     host.listCatalog.mockResolvedValue([tool("calendar.read", "Read events"), tool("time.now", "Current time")]);
@@ -228,7 +247,7 @@ describe("Chat read-only capability discovery owner", () => {
 
   it("refuses malformed search and describe arguments before reading the catalog", async () => {
     const { host, request, service } = fixture();
-    await expect(service.discover({ ...request, args: { query: "a", limit: 21 } })).rejects.toThrow(/bounded/);
+    await expect(service.discover({ ...request, args: { query: "a", limit: 25 } })).rejects.toThrow(/bounded/);
     await expect(service.describe({ ...request, args: {} })).rejects.toThrow(/bounded/);
     expect(host.listCatalog).not.toHaveBeenCalled();
   });
