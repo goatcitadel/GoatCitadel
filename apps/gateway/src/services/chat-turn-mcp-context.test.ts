@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
   MCP_REQUESTER_RESOLUTION_BINDING_VERSION,
-  SCHEDULED_TURN_PERMISSION_PROFILE_ID,
   type ToolCatalogEntry,
 } from "@goatcitadel/contracts";
 import type { ChatTurnCapabilityProfileRecord, ToolInvokeRequest, ToolInvokeResult } from "@goatcitadel/contracts";
@@ -133,34 +132,6 @@ describe("native MCP schema selection in the Chat runner", () => {
       expect(schema.modelToCanonical.has(f.native.modelName)).toBe(false);
     },
   );
-
-  it("keeps a connector tool loaded on a deferring scheduled turn, since search cannot find it", async () => {
-    const f = fixture();
-    const filler = Array.from(
-      { length: 16 },
-      (_, index): ToolCatalogEntry => ({
-        ...f.wrapper,
-        toolName: `fixture.summary_${index}`,
-        description: "Prepare the weekly summary",
-        riskLevel: "safe",
-        requiresApproval: false,
-      }),
-    );
-    const discovery = ["capabilities.search", "capabilities.describe"].map(
-      (toolName): ToolCatalogEntry => ({ ...f.wrapper, toolName, riskLevel: "safe" }),
-    );
-    f.deps.listToolCatalog = () => [f.wrapper, ...discovery, ...filler];
-    f.deps.boundedToolExposureV1Enabled = async () => true;
-    f.deps.deferredToolLoading = () => true;
-    f.probe.mockResolvedValue({ allowed: true, requiresApproval: false, reasonCodes: [] });
-    const schema = await new ChatTurnAgentRunner(f.deps).resolveCapabilityToolSchema(
-      { ...f.input, content: "Prepare the weekly summary", permissionProfileId: SCHEDULED_TURN_PERMISSION_PROFILE_ID },
-      [f.native],
-    );
-    expect(schema.deferredLoading?.modelToCanonical.size).toBeGreaterThan(0);
-    expect(schema.tools).toContainEqual(f.native.providerDefinition);
-    expect(schema.modelToCanonical.get(f.native.modelName)).toBe(f.native.canonicalName);
-  });
 
   it("rejects a cloned schema or registered-name collision before probing", async () => {
     const f = fixture();

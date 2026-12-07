@@ -4,6 +4,7 @@ import type {
   ChatCompletionResponse,
   ModelUsageAttributionContext,
 } from "@goatcitadel/contracts";
+import { keepFollowUpInstructionsInPlace } from "./llm-follow-up-instructions.js";
 import type { LlmProviderAdapter, LlmProviderAdapterHost, LlmProviderResolution } from "./llm-provider-adapter.js";
 import {
   applyEstimatedCostToChatResponseWithSource,
@@ -748,7 +749,7 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
     deferredToolText = [];
   };
 
-  for (const message of messages) {
+  for (const message of keepFollowUpInstructionsInPlace(messages)) {
     if (message.role !== "tool") flushDeferredToolText();
     if (message.role === "system" || message.role === "developer") {
       const blocks = mapAnthropicMessageContent(message.content);
@@ -803,6 +804,8 @@ function buildAnthropicMessagesInput(messages: ChatCompletionRequest["messages"]
           });
         }
       }
+      // Anthropic accepts an empty assistant message only at the very end, where newer models refuse any.
+      if (assistantContent.length === 0) continue;
       normalizedMessages.push({
         role: "assistant",
         content: anthropicContentValue(assistantContent),
