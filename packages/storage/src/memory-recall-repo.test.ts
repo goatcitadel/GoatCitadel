@@ -281,6 +281,8 @@ it("gives a saved learning one vector chunk that recall pages as the learning, n
     total: 0,
   });
   assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), false);
+  // Forgotten while its embedding request was in flight: the returned vector is not saved.
+  assert.equal(repo.updateEmbeddingRepairChunk(stale[0]!, [1, 0], { profileId: other }), false);
   db.prepare("UPDATE memory_learnings SET status = 'trusted' WHERE learning_id = 'l1'").run();
   assert.equal(repo.isEmbeddingRepairChunkEligible(stale[0]!), true);
   assert.equal(repo.isEmbeddingRepairChunkEligible({ ...stale[0]!, workspaceId: "other-workspace" }), false);
@@ -349,6 +351,10 @@ it("excludes forgotten and expired memory items from embedding repair", () => {
   assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), false);
   db.prepare("UPDATE memory_items SET content = ? WHERE item_id = 'kept'").run(beforeExpiry.content);
   assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), true);
+  db.prepare("UPDATE memory_items SET status = 'forgotten' WHERE item_id = 'kept'").run();
+  assert.equal(repo.isEmbeddingRepairChunkEligible(beforeExpiry), false);
+  assert.equal(repo.updateEmbeddingRepairChunk(beforeExpiry, [1, 0], { profileId: target }), false);
+  db.prepare("UPDATE memory_items SET status = 'active' WHERE item_id = 'kept'").run();
   db.prepare("UPDATE memory_items SET expires_at = ? WHERE item_id = 'kept'").run("2000-01-01T00:00:00.000Z");
   assert.deepEqual(repo.listEmbeddingRepairPage(request).chunks, []);
   assert.deepEqual(repo.countEmbeddingProfiles(request), { current: 0, stale: 0, total: 0 });

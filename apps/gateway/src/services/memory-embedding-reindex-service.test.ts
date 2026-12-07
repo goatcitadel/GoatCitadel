@@ -15,7 +15,7 @@ import {
   setMemoryEmbeddingsLocalServerSource,
   setMemoryEmbeddingsReindexSource,
 } from "./memory-embeddings-runtime.js";
-import { setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
+import { setEmbeddingRemoteWorkspaceGuard, setEmbeddingRuntimeSource } from "@goatcitadel/policy-engine";
 
 const PSEUDO_PROFILE_ID = "pseudo:pseudo-hash-v1:64:goatcitadel-embedding-v1";
 
@@ -156,6 +156,9 @@ function createService(input: {
 afterEach(() => {
   setMemoryEmbeddingsReindexSource(undefined);
   setEmbeddingRuntimeSource(undefined);
+  setEmbeddingRemoteWorkspaceGuard(undefined);
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("MemoryEmbeddingReindexService", () => {
@@ -717,6 +720,125 @@ describe("installMemoryEmbeddingReindex", () => {
       stale: 0,
       total: 0,
     });
+  });
+
+  /** The installed re-index on the real embedding seam: only the HTTP server, usage store and lease are fakes. */
+  function installOnRealSeam(provider: "remote" | "llamacpp") {
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_PROVIDER", provider);
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "http://127.0.0.1:18090/embedding");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_MODEL", "fixture");
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_DIMENSIONS", "8");
+    const fake = createFakeStorage(pseudoChunks(3));
+    const sent: string[] = [];
+    const hooks: { onGuard?: () => void; onLease?: () => void; onReserve?: () => void; onRequest?: () => void } = {};
+    const usage = { reserved: 0, abandoned: 0, succeeded: 0, failed: 0 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as { content?: string; input?: string };
+        sent.push(body.content ?? body.input ?? "");
+        hooks.onRequest?.();
+        const embedding = new Array(8).fill(0.5);
+        return Response.json({ embedding, data: [{ embedding }] });
+      }),
+    );
+    setEmbeddingRemoteWorkspaceGuard(async () => {
+      hooks.onGuard?.();
+      return true;
+    });
+    const attempt = {
+      eventId: "usage",
+      observe: () => {},
+      observeNormalized: () => {},
+      succeed: async () => {
+        usage.succeeded += 1;
+        return { eventId: "usage" };
+      },
+      fail: async () => {
+        usage.failed += 1;
+        return { eventId: "usage" };
+      },
+      cancel: async () => ({ eventId: "usage" }),
+    };
+    const lifecycle = installMemoryEmbeddingReindex(
+      {
+        storage: fake.storage,
+        llmService: {
+          prepareScopedModelUsageDispatch: async () => {
+            usage.reserved += 1;
+            hooks.onReserve?.();
+            return {
+              eventId: "usage",
+              accept: async () => attempt,
+              abandon: async () => {
+                usage.abandoned += 1;
+              },
+              markDispatchUnknown: async () => {},
+            };
+          },
+        } as never,
+        memoryEmbeddingRuntime: {
+          acquireBoundLease: async () => {
+            hooks.onLease?.();
+            return { release: () => {} } as never;
+          },
+          init: async () => {},
+          close: async () => {},
+        },
+      },
+      () => true,
+    );
+    return { fake, sent, hooks, usage, lifecycle };
+  }
+
+  it.each([
+    ["remote", "onGuard"],
+    ["remote", "onReserve"],
+    ["llamacpp", "onLease"],
+    ["llamacpp", "onReserve"],
+  ] as const)("never sends a record forgotten between its check and the %s request (%s)", async (provider, hook) => {
+    const { fake, sent, hooks, usage, lifecycle } = installOnRealSeam(provider);
+    let calls = 0;
+    hooks[hook] = () => {
+      calls += 1;
+      // The operator forgets the second record after it passed the re-index's own check.
+      if (calls === 2) fake.rows.delete("chunk-0001");
+    };
+    await lifecycle.init();
+    await vi.waitFor(() => expect(lifecycle.reindex.progress()).toMatchObject({ state: "idle", total: 2 }));
+
+    expect(sent).toEqual(["memory 0", "memory 2"]);
+    expect(fake.writes.map((write) => write.chunkId)).toEqual(["chunk-0000", "chunk-0002"]);
+    expect(lifecycle.reindex.progress()).toMatchObject({ current: 2, stale: 0 });
+    expect(usage).toEqual({ reserved: 3, abandoned: 1, succeeded: 2, failed: 0 });
+    await lifecycle.close();
+  });
+
+  it("saves no vector for a record forgotten while its request is in flight", async () => {
+    const { fake, sent, hooks, lifecycle } = installOnRealSeam("remote");
+    hooks.onRequest = () => {
+      if (sent.length === 2) fake.rows.delete("chunk-0001");
+    };
+    await lifecycle.init();
+    await vi.waitFor(() => expect(lifecycle.reindex.progress()).toMatchObject({ state: "idle", total: 2 }));
+
+    // A request already on the wire cannot be recalled; its answer is dropped.
+    expect(sent).toEqual(["memory 0", "memory 1", "memory 2"]);
+    expect(fake.writes.map((write) => write.chunkId)).toEqual(["chunk-0000", "chunk-0002"]);
+    await lifecycle.close();
+  });
+
+  it("stops the run, without sending, when the last check before dispatch cannot be read", async () => {
+    const { fake, sent, usage, lifecycle } = installOnRealSeam("remote");
+    const eligible = vi.mocked(fake.storage.memoryRecall.isEmbeddingRepairChunkEligible);
+    eligible.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("storage read failed"));
+    await lifecycle.init();
+    await vi.waitFor(() => expect(lifecycle.reindex.progress().state).toBe("failed"));
+
+    expect(sent).toEqual([]);
+    expect(fake.writes).toEqual([]);
+    expect(usage).toMatchObject({ reserved: 1, abandoned: 1 });
+    await lifecycle.close();
   });
 
   it("re-index target follows the launched embedding model", async () => {

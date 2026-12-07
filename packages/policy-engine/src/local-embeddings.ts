@@ -130,6 +130,17 @@ export class EmbeddingUsageSettlementError extends Error {
   }
 }
 
+/**
+ * `confirmDispatch` refused the text, or failed (`cause`), so nothing was sent.
+ * It rejects instead of degrading to pseudo: the caller no longer wants a vector.
+ */
+export class EmbeddingDispatchWithheldError extends Error {
+  public constructor(options?: ErrorOptions) {
+    super("Embedding dispatch was withheld", options);
+    this.name = "EmbeddingDispatchWithheldError";
+  }
+}
+
 export interface EmbeddingRuntimeOptions {
   purpose: EmbeddingLeasePurpose;
   signal?: AbortSignal;
@@ -138,6 +149,12 @@ export interface EmbeddingRuntimeOptions {
   modelUsageAttribution?: ModelUsageAttributionContext;
   /** Canonical pre-fetch intent owner, normally bound by GatewayService. */
   prepareModelUsageDispatch?: PrepareEmbeddingUsageDispatch;
+  /**
+   * Last check before the request, after every other wait (ward lookup, lease,
+   * usage reservation): `false` or a rejection withholds the text. For stored
+   * text its owner may forget meanwhile. A request already started is not recalled.
+   */
+  confirmDispatch?: () => Promise<boolean>;
   /** Internal transport retry ordinal; the current runtime performs no retries. */
   transportAttemptIndex?: number;
 }
@@ -204,8 +221,9 @@ const LOCAL_EMBEDDING_ZERO_PRICING = Object.freeze({
  * The original first three arguments remain compatible with the pseudo-only
  * era. W1 callers already `await` it, so adding network I/O and the optional
  * request-scoped runtime options is transparent. On missing config or provider
- * error the call resolves to a pseudo embedding. An explicit caller abort or
- * canonical usage-settlement failure rejects.
+ * error the call resolves to a pseudo embedding. An explicit caller abort, a
+ * dispatch withheld by `confirmDispatch` or a canonical usage-settlement failure
+ * rejects.
  */
 export async function generateEmbedding(
   text: string,
@@ -243,7 +261,11 @@ export async function generateEmbedding(
       return generated;
     }
   } catch (error) {
-    if (error instanceof ConflictError || error instanceof EmbeddingUsageSettlementError) {
+    if (
+      error instanceof ConflictError ||
+      error instanceof EmbeddingUsageSettlementError ||
+      error instanceof EmbeddingDispatchWithheldError
+    ) {
       throw error;
     }
     throwIfCallerAborted(runtimeOptions?.signal);
@@ -593,6 +615,10 @@ async function fetchEmbeddingJson(
   const dispatchController = new AbortController();
   let responseOutcome: Promise<{ response: Response } | { error: unknown }>;
   try {
+    // Keep this the last wait before the request starts.
+    if (runtimeOptions?.confirmDispatch) {
+      await assertDispatchConfirmed(runtimeOptions.confirmDispatch, runtimeOptions.signal);
+    }
     const init: RequestInit = {
       method: "POST",
       headers: {
@@ -732,6 +758,20 @@ function extractEmbeddingUsage(payload: unknown): Pick<EmbeddingProviderFetch, "
     ...(usage ? { usage } : {}),
     ...(reportedModelId ? { reportedModelId } : {}),
   };
+}
+
+async function assertDispatchConfirmed(
+  confirmDispatch: () => Promise<boolean>,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  let confirmed: boolean;
+  try {
+    confirmed = await confirmDispatch();
+  } catch (error) {
+    throw new EmbeddingDispatchWithheldError({ cause: error });
+  }
+  throwIfCallerAborted(signal);
+  if (!confirmed) throw new EmbeddingDispatchWithheldError();
 }
 
 function throwIfCallerAborted(signal: AbortSignal | undefined): void {

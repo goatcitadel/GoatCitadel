@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConflictError } from "@goatcitadel/contracts";
 import {
   currentEmbeddingProfile,
+  EmbeddingDispatchWithheldError,
   generateEmbedding,
   isEmbeddingCurrent,
   type EmbeddingUsageAttempt,
@@ -533,6 +534,125 @@ describe("local embeddings canonical usage accounting seam", () => {
     });
     expect(harness.reservation.abandon).toHaveBeenCalledTimes(1);
     expect(harness.reservation.accept).not.toHaveBeenCalled();
+  });
+
+  it.each(["remote", "llamacpp"] as const)(
+    "sends nothing to %s when the last check before dispatch refuses the text",
+    async (provider) => {
+      if (provider === "remote") configureRemote();
+      else configureLocal();
+      let remembered = true;
+      const sequence: string[] = [];
+      const harness = createAccountingHarness({ sequence });
+      const fetchMock = vi.fn(async () => Response.json({ embedding: vector, data: [{ embedding: vector }] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const release = vi.fn();
+
+      const outcome: unknown = await generateEmbedding("forgotten while usage is reserved", undefined, undefined, {
+        purpose: "embedding_repair",
+        acquireLocalServiceLease: async () => ({ release }),
+        prepareModelUsageDispatch: async (input) => {
+          const reservation = await harness.prepare(input);
+          remembered = false;
+          return reservation;
+        },
+        confirmDispatch: async () => {
+          sequence.push("confirm");
+          return remembered;
+        },
+      }).catch((error: unknown) => error);
+
+      expect(outcome).toBeInstanceOf(EmbeddingDispatchWithheldError);
+      expect((outcome as Error).cause).toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+      // The reservation is given back, not left open and not counted as a failed call.
+      expect(sequence).toEqual(["prepare", "confirm", "abandon"]);
+      expect(release).toHaveBeenCalledTimes(provider === "llamacpp" ? 1 : 0);
+    },
+  );
+
+  it("sends the text when the last check before dispatch allows it", async () => {
+    configureRemote();
+    const sequence: string[] = [];
+    const harness = createAccountingHarness({ sequence });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        sequence.push("fetch");
+        return Response.json({ data: [{ embedding: vector }] });
+      }),
+    );
+
+    const generated = await generateEmbedding("still remembered", undefined, undefined, {
+      purpose: "embedding_repair",
+      prepareModelUsageDispatch: harness.prepare,
+      confirmDispatch: async () => {
+        sequence.push("confirm");
+        return true;
+      },
+    });
+
+    expect(generated.method).toBe("remote-embedding");
+    expect(sequence).toEqual(["prepare", "confirm", "fetch", "accept", "succeed"]);
+  });
+
+  it("sends nothing and keeps the cause when the last check before dispatch fails", async () => {
+    configureRemote();
+    const checkError = new Error("storage read failed");
+    const harness = createAccountingHarness();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      generateEmbedding("unknown state", undefined, undefined, {
+        purpose: "embedding_repair",
+        prepareModelUsageDispatch: harness.prepare,
+        confirmDispatch: () => Promise.reject(checkError),
+      }),
+    ).rejects.toMatchObject({ name: "EmbeddingDispatchWithheldError", cause: checkError });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(harness.reservation.abandon).toHaveBeenCalledTimes(1);
+    expect(harness.reservation.accept).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the caller aborts during the last check before dispatch", async () => {
+    configureRemote();
+    const controller = new AbortController();
+    const reason = new Error("target changed");
+    const harness = createAccountingHarness();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      generateEmbedding("aborted during the check", undefined, undefined, {
+        purpose: "embedding_repair",
+        signal: controller.signal,
+        prepareModelUsageDispatch: harness.prepare,
+        confirmDispatch: async () => {
+          controller.abort(reason);
+          return true;
+        },
+      }),
+    ).rejects.toBe(reason);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(harness.reservation.abandon).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when a withheld dispatch cannot give back its usage reservation", async () => {
+    configureRemote();
+    const persistenceError = new Error("intent abandon persistence failed");
+    const harness = createAccountingHarness({ abandonError: persistenceError });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      generateEmbedding("withheld", undefined, undefined, {
+        purpose: "embedding_repair",
+        prepareModelUsageDispatch: harness.prepare,
+        confirmDispatch: async () => false,
+      }),
+    ).rejects.toMatchObject({ name: "EmbeddingUsageSettlementError", cause: persistenceError });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("accepts a returned rejected promise, fails it once, and never accounts the pseudo fallback", async () => {
