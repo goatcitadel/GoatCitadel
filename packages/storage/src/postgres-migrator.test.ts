@@ -1891,8 +1891,11 @@ describe("Postgres migrator", () => {
     assert.deepEqual(result, { appliedVersions: [1], latestVersion: 1 });
     assert.equal(pool.clients.length, 1);
     const calls = pool.clients[0]?.calls.map((call) => call.sql.trim()) ?? [];
+    const ledgerInsert = 'INSERT INTO "public"."schema_migrations"';
     assert.deepEqual(
-      calls.filter((sql) => ["BEGIN", "BATCH SCRUB", "COMMIT"].includes(sql)),
+      calls
+        .map((sql) => (sql.startsWith(ledgerInsert) ? ledgerInsert : sql))
+        .filter((sql) => ["BEGIN", "BATCH SCRUB", "COMMIT", ledgerInsert].includes(sql)),
       [
         "BEGIN",
         "COMMIT",
@@ -1906,6 +1909,7 @@ describe("Postgres migrator", () => {
         "BATCH SCRUB",
         "COMMIT",
         "BEGIN",
+        ledgerInsert,
         "COMMIT",
       ],
     );

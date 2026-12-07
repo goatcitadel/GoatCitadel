@@ -160,6 +160,7 @@ for (const lineage of ["fresh", "upgraded"] as const) {
           await worker.memoryRecall.updateEmbeddingRepairChunk({ ...chunk, content: "stale" }, targetVector, metadata),
           false,
         );
+        assert.equal(await worker.memoryRecall.readGeneration(), generation);
         assert.equal(await worker.memoryRecall.updateEmbeddingRepairChunk(chunk, targetVector, metadata), true);
         assert.ok((await worker.memoryRecall.readGeneration()) > generation);
       }
