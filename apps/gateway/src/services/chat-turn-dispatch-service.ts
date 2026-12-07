@@ -267,6 +267,7 @@ export async function consumePreparedAgentChatTurn(
       ? host.streamPersistedChatTurnEvents(sessionId, prepared.turnId, {
           liveTail: true,
           returnOnDurableInterrupt: true,
+          ...(options?.abortSignal ? { signal: options.abortSignal } : {}),
         })
       : chatTurnStreamService.streamPreparedAgentChatTurn(
           host,
@@ -295,7 +296,12 @@ export async function consumePreparedAgentChatTurn(
         citations = dedupeChatCitations([...citations, chunk.citation]);
       }
     }
-    if (launchedDurableRunId && input.parentDelegationStepId && options?.onChildDurableRunAdmitted) {
+    if (
+      !options?.abortSignal?.aborted &&
+      launchedDurableRunId &&
+      input.parentDelegationStepId &&
+      options?.onChildDurableRunAdmitted
+    ) {
       // A durable interrupt may end the retained stream before its final trace
       // event is observed. Only the exact canonical child receipt settles it.
       const canonical = await storage.chatTurnTraces.get(prepared.turnId);
@@ -308,6 +314,9 @@ export async function consumePreparedAgentChatTurn(
       )
         throw new Error("Local child settlement has no exact canonical durable trace.");
       trace = canonical;
+    }
+    if (useDurableExecution && options?.abortSignal?.aborted) {
+      throw new ChatTurnCancelledError(prepared.turnId);
     }
     const dedupedTraceCitations = dedupeChatCitations(trace?.citations ?? []);
     return {
@@ -339,8 +348,7 @@ function bindConsumeAbortToTurn(
     // Soft-cancel the durable kernel run first so the worker stops
     // promptly; the failure handler in `executePreparedAgentChatTurnBackground`
     // then settles the trace. Cancellation faults are swallowed because the
-    // parent's local controller abort below still ensures this caller
-    // returns control to its parent.
+    // caller observes its own abort signal even if kernel cancellation fails.
     if (durableRunId && host.cancelDurableChatRun) {
       void host.cancelDurableChatRun(durableRunId, "abort_signal").catch(() => {
         // Best effort: the run may already have terminated.
@@ -879,70 +887,77 @@ export async function launchPreparedAgentChatTurnStream(
     return durableRun.runId;
   }
   const streamRegistration = await host.registerActiveChatTurnStream(sessionId, prepared.turnId, undefined, {});
-  const admissionWriteFence = buildDurableChatCanonicalWriteFence(host, prepared, undefined, {
-    streamRegistration,
-  });
-  recordChatDispatchDiagnosticSafely(host, {
-    level: "info",
-    category: "chat",
-    event: "chat.dispatch.stream_registered",
-    message: "Registered active chat turn stream before dispatch",
-    sessionId,
-    turnId: prepared.turnId,
-    taskId: `chat-turn:${prepared.turnId}`,
-    providerId: input.providerId ?? prepared.prefs.providerId,
-    modelId: input.model ?? prepared.prefs.model,
-    runtimeKind: "chat.dispatch",
-    runtimeStatus: "started",
-    context: {
-      durableRequested,
-      threadEventType,
-    },
-  });
-  if (!durableRequested) {
-    const admit = async () => {
-      await persistPreparedChatCapabilityAdmission(host.storage, prepared);
-      await persistInitialChatTurnTrace({ chatTurnTraces: host.storage.chatTurnTraces }, prepared, input);
-      await activatePreparedAlternativeBranch(host, prepared);
-    };
-    if (admissionWriteFence) {
-      await admissionWriteFence(admit);
-    } else if (typeof host.storage.runImmediateTransaction === "function") {
-      await host.storage.runImmediateTransaction(admit);
-    } else {
-      if (prepared.capabilityProfile) {
-        throw new Error("Chat capability admission requires a storage transaction boundary.");
+  try {
+    const admissionWriteFence = buildDurableChatCanonicalWriteFence(host, prepared, undefined, {
+      streamRegistration,
+    });
+    recordChatDispatchDiagnosticSafely(host, {
+      level: "info",
+      category: "chat",
+      event: "chat.dispatch.stream_registered",
+      message: "Registered active chat turn stream before dispatch",
+      sessionId,
+      turnId: prepared.turnId,
+      taskId: `chat-turn:${prepared.turnId}`,
+      providerId: input.providerId ?? prepared.prefs.providerId,
+      modelId: input.model ?? prepared.prefs.model,
+      runtimeKind: "chat.dispatch",
+      runtimeStatus: "started",
+      context: {
+        durableRequested,
+        threadEventType,
+      },
+    });
+    if (!durableRequested) {
+      const admit = async () => {
+        await persistPreparedChatCapabilityAdmission(host.storage, prepared);
+        await persistInitialChatTurnTrace({ chatTurnTraces: host.storage.chatTurnTraces }, prepared, input);
+        await activatePreparedAlternativeBranch(host, prepared);
+      };
+      if (admissionWriteFence) {
+        await admissionWriteFence(admit);
+      } else if (typeof host.storage.runImmediateTransaction === "function") {
+        await host.storage.runImmediateTransaction(admit);
+      } else {
+        if (prepared.capabilityProfile) {
+          throw new Error("Chat capability admission requires a storage transaction boundary.");
+        }
+        await admit();
       }
-      await admit();
-    }
-    options?.mutationLifecycle?.markCommitted();
-  }
-  if (durableRequested) {
-    if (
-      admissionWriteFence
-        ? await admissionWriteFence(
-            async () => await persistDurableUnavailableFailure(host, sessionId, prepared, streamRegistration),
-          )
-        : await persistDurableUnavailableFailure(host, sessionId, prepared, streamRegistration)
-    ) {
       options?.mutationLifecycle?.markCommitted();
     }
-    return undefined;
+    if (durableRequested) {
+      if (
+        admissionWriteFence
+          ? await admissionWriteFence(
+              async () => await persistDurableUnavailableFailure(host, sessionId, prepared, streamRegistration),
+            )
+          : await persistDurableUnavailableFailure(host, sessionId, prepared, streamRegistration)
+      ) {
+        options?.mutationLifecycle?.markCommitted();
+      }
+      return undefined;
+    }
+    const task = executePreparedAgentChatTurnBackground(
+      host,
+      sessionId,
+      input,
+      prepared,
+      threadEventType,
+      undefined,
+      resolvedOrchestration,
+      {
+        streamRegistration,
+        ...(options?.mutationLifecycle ? { mutationLifecycle: options.mutationLifecycle } : {}),
+      },
+    );
+    trackBackgroundTask(backgroundTasks, task);
+  } catch (error) {
+    if (!streamRegistration.completed) {
+      streamRegistration.close();
+    }
+    throw error;
   }
-  const task = executePreparedAgentChatTurnBackground(
-    host,
-    sessionId,
-    input,
-    prepared,
-    threadEventType,
-    undefined,
-    resolvedOrchestration,
-    {
-      streamRegistration,
-      ...(options?.mutationLifecycle ? { mutationLifecycle: options.mutationLifecycle } : {}),
-    },
-  );
-  trackBackgroundTask(backgroundTasks, task);
   return undefined;
 }
 

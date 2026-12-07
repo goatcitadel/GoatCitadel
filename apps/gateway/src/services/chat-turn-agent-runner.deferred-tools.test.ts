@@ -252,7 +252,7 @@ describe("deferred tool loading on native Anthropic", () => {
     expect(references(replayed)).toEqual(["fixture_tool_14"]);
   });
 
-  it("non-Anthropic provider gets the #888 schema unchanged", async () => {
+  it("disabled deferral preserves the eager tool schema", async () => {
     const deferred = harness({ deferred: false, steps: [finalAnswer] });
     await deferred.runner.run(turnInput("Help me choose a suitable capability"));
     const plain = new ChatTurnAgentRunner({

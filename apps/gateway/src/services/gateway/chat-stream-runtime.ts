@@ -124,7 +124,7 @@ export class GatewayChatStreamRuntime {
       persisted = await this.persistProjectedChatStreamChunk(
         projectedChunk,
         runId,
-        activeStream?.isActive() ? activeStream : undefined,
+        streamRegistration ?? (activeStream?.isActive() ? activeStream : undefined),
       );
     }
     if (!persisted) {
@@ -293,16 +293,9 @@ export class GatewayChatStreamRuntime {
   }
 
   /**
-   * Live-tail token delivery (P0-#1). Historically the reader above polled SQLite
-   * every CHAT_STREAM_EVENT_POLL_INTERVAL_MS, adding up to that interval of latency
-   * to every token (including the first) before it reached the client. These two
-   * helpers let the producer (persistChatStreamChunk) wake a waiting reader the
-   * instant a chunk is appended. The timeout inside waitForChatStreamEvent preserves
-   * the old polling cadence as a liveness floor — covering cross-process producers
-   * and the rare register-after-append race — so worst-case behaviour is unchanged.
-   *
-   * The waiter map is created lazily (not a field initialiser) so it also works on
-   * instances built via Object.create(prototype) in tests.
+   * In-process producers wake readers immediately. Timeout polling covers
+   * cross-process writes and register-after-append races, with idle backoff
+   * from 200 ms to a maximum polling interval of two seconds.
    */
   public signalChatStreamEvent(turnId: string): void {
     const waiters = this.chatStreamEventWaiters?.get(turnId);
@@ -501,6 +494,34 @@ export class GatewayChatStreamRuntime {
         this.getActiveChatTurnStream(turnId)?.isActive()
       ) {
         return undefined;
+      }
+      // Reuse the retained terminal batch under the same lock used to append it.
+      const latestSequence = await storage.chatStreamEvents.getLatestSequence(turnId);
+      const batchSize = assistantMessage ? 3 : 1;
+      const retained = await storage.chatStreamEvents.listByTurn(
+        turnId,
+        Math.max(0, latestSequence - batchSize),
+        batchSize,
+      );
+      const [traceChunk, messageChunk, doneChunk] = retained.map((event) => toChatStreamChunk(event.payload));
+      if (
+        retained.length === batchSize &&
+        retained.every((event) => event.sessionId === sessionId && event.runId === terminalRunId) &&
+        traceChunk?.type === "trace_update" &&
+        traceChunk.trace.status === current.status &&
+        traceChunk.trace.assistantMessageId === current.assistantMessageId
+      ) {
+        if (!assistantMessage) {
+          return [projectChatStreamChunkForPublic(traceChunk)];
+        }
+        if (
+          messageChunk?.type === "message_done" &&
+          messageChunk.messageId === assistantMessage.messageId &&
+          doneChunk?.type === "done" &&
+          doneChunk.messageId === assistantMessage.messageId
+        ) {
+          return [traceChunk, messageChunk, doneChunk].map(projectChatStreamChunkForPublic);
+        }
       }
       const persist = this.host.persistChatStreamChunk ?? ((chunk, runId) => this.persistChatStreamChunk(chunk, runId));
       const recovered = [

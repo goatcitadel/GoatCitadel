@@ -117,6 +117,33 @@ describe("GatewayChatStreamRuntime registration identity", () => {
     expect(appended.at(-1)?.payload).toMatchObject({ type: "delta" });
   });
 
+  it("rejects a projected terminal write if its producer is replaced during the preceding append", async () => {
+    const registry = new ChatTurnExecutionRegistry();
+    const append = vi.fn();
+    const runtime = new GatewayChatStreamRuntime({
+      storage: { chatStreamEvents: { append, getLatestSequence: () => 0 } } as unknown as Storage,
+      chatTurnExecutionRegistry: registry,
+      createHydratedChatTurnTrace: async (_turnId, trace) => trace,
+      initialLastChatStreamPurgeAt: Date.now(),
+    });
+    const producer = await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1");
+    const turn = { sessionId: "session-1", turnId: "turn-1", messageId: "message-1" };
+    await runtime.persistChatStreamChunk(
+      { ...turn, type: "thinking_delta", delta: "buffered tail" },
+      "run-1",
+      producer,
+    );
+    append.mockClear();
+    append.mockImplementationOnce(async () => {
+      await runtime.registerActiveChatTurnStream("session-1", "turn-1", "run-1", { continuation: true });
+    });
+
+    await expect(runtime.persistChatStreamChunk({ ...turn, type: "done" }, "run-1", producer)).rejects.toThrow(
+      ChatTurnStreamRegistrationMismatchError,
+    );
+    expect(append).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chunkType: "thinking_delta" }));
+  });
+
   it("rejects stale producer terminal chunks without resetting the resumed stream projector", async () => {
     const appended: Array<{ payload: Record<string, unknown> }> = [];
     const registry = new ChatTurnExecutionRegistry();
@@ -354,6 +381,8 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
       };
 
       const replies = await Promise.all([reconnect(), reconnect()]);
+      expect(replies[1]?.map((chunk) => chunk.eventId)).toEqual(replies[0]?.map((chunk) => chunk.eventId));
+      expect(db.chatStreamEvents.listByTurn("turn-1")).toHaveLength(3);
       for (const chunks of replies) {
         expect(chunks.map((chunk) => chunk.type)).toEqual(["trace_update", "message_done", "done"]);
         expect(chunks[1]).toMatchObject({ content: "Canonical answer." });
@@ -585,6 +614,7 @@ describe("GatewayChatStreamRuntime terminal admission barrier", () => {
         chatStreamEvents: {
           getByEventId: vi.fn(() => undefined),
           getLatestSequence: vi.fn(() => 9),
+          listByTurn: vi.fn(() => []),
         },
         chatTurnTraces: { get: vi.fn(() => trace), getForUpdate: vi.fn(() => trace) },
         chatMessages: {

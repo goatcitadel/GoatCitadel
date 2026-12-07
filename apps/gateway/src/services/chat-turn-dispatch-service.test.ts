@@ -82,6 +82,56 @@ describe("chat turn dispatch durable ownership", () => {
     },
   );
 
+  it("aborts a durable reader even when requesting kernel cancellation fails", async () => {
+    const controller = new AbortController();
+    const cancelDurableChatRun = vi.fn().mockRejectedValue(new Error("kernel unavailable"));
+    const host = createHost({
+      beginDurableChatRun: vi.fn(() => ({ runId: "child-run" }) as DurableRunRecord),
+    });
+    host.cancelDurableChatRun = cancelDurableChatRun;
+    const trace = await host.storage.chatTurnTraces.get("turn-1");
+    let startReading!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      startReading = resolve;
+    });
+    vi.mocked(host.streamPersistedChatTurnEvents).mockImplementation(async function* (_session, _turn, options) {
+      const signal = options?.signal;
+      expect(signal).toBe(controller.signal);
+      yield { type: "trace_update", sessionId: "session-1", turnId: "turn-1", trace };
+      startReading();
+      await new Promise<void>((resolve) => signal!.addEventListener("abort", () => resolve(), { once: true }));
+    });
+    const result = consumePreparedAgentChatTurn(
+      host,
+      "session-1",
+      {},
+      createPrepared("chat"),
+      "chat_thread_turn_appended",
+      undefined,
+      { abortSignal: controller.signal },
+    );
+    const cancelled = expect(result).rejects.toMatchObject({ name: "ChatTurnCancelledError" });
+    await reading;
+    controller.abort();
+    await cancelled;
+    expect(cancelDurableChatRun).toHaveBeenCalledWith("child-run", "abort_signal");
+  });
+
+  it("closes the inline producer when trace admission fails", async () => {
+    const host = createHost();
+    host.config.assistant.durable.enabled = false;
+    const registry = new ChatTurnExecutionRegistry();
+    host.registerActiveChatTurnStream.mockImplementation((sessionId: string, turnId: string) =>
+      registry.registerActiveStream(sessionId, turnId, 0),
+    );
+    vi.mocked(host.storage.chatTurnTraces.get).mockRejectedValue(new Error("trace unavailable"));
+
+    await expect(
+      launchPreparedAgentChatTurnStream(host, "session-1", {}, createPrepared("chat"), "chat_thread_turn_appended"),
+    ).rejects.toThrow("trace unavailable");
+    expect(registry.getActiveStream("turn-1")).toBeUndefined();
+  });
+
   it("acknowledges a watched durable child without waiting on the occupied parent worker", async () => {
     const durableRun = { runId: "child-run" } as DurableRunRecord;
     const host = createHost({
@@ -957,8 +1007,8 @@ function createHost(
     commsSend: vi.fn(),
     ingestEvent:
       overrides.ingestEvent ??
-      vi.fn(async (_idempotencyKey, _payload, options?: { onCommit?: () => void }) => {
-        options?.onCommit?.();
+      vi.fn(async (_idempotencyKey, _payload, options?: { onCommit?: () => void | Promise<void> }) => {
+        await options?.onCommit?.();
       }),
     updateActiveLeafOrThrow: vi.fn(),
     publishRealtime: vi.fn(),
