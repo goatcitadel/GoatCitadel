@@ -315,6 +315,7 @@ class PinnedSessionDatabase implements DatabaseClient {
   public migrationSessionAdvisoryLockOpen = false;
   public migrationTransactionProbeAcquired = true;
   public readSchemaShapeIssues: () => PostgresSchemaShapeIssueRow[] = () => [];
+  private pinnedSessionActive = false;
   private remainingLockContentions: number;
   private readonly schemaIdentityOidResponses: string[] = [];
   private readonly activeTransactionSnapshots: string[][] = [];
@@ -338,6 +339,7 @@ class PinnedSessionDatabase implements DatabaseClient {
 
   public withPinnedSession<T>(callback: (controls: { destroyOnRelease(): void }) => T): T {
     this.events.push("session_begin");
+    this.pinnedSessionActive = true;
     try {
       return callback({
         destroyOnRelease: () => {
@@ -345,6 +347,7 @@ class PinnedSessionDatabase implements DatabaseClient {
         },
       });
     } finally {
+      this.pinnedSessionActive = false;
       this.events.push("session_end");
     }
   }
@@ -359,6 +362,7 @@ class PinnedSessionDatabase implements DatabaseClient {
   }
 
   public prepare(sql: string): DbStatement {
+    assert.ok(this.pinnedSessionActive, "Migration queries require a pinned session");
     if (sql.includes("goatcitadel_postgres_schema_shape_validation")) {
       return {
         run: () => ({ changes: 0 }),
@@ -474,6 +478,7 @@ class PinnedSessionDatabase implements DatabaseClient {
   }
 
   public exec(sql: string): void {
+    assert.ok(this.pinnedSessionActive, "Migration statements require a pinned session");
     if (this.handleExec?.(sql)) {
       return;
     }
@@ -491,6 +496,7 @@ class PinnedSessionDatabase implements DatabaseClient {
   }
 
   public transaction<T>(mode: "deferred" | "immediate" | "exclusive", callback: () => T): T {
+    assert.ok(this.pinnedSessionActive, "Migration transactions require a pinned session");
     return this.delegate.transaction(mode, callback);
   }
 
