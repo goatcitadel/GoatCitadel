@@ -44,6 +44,7 @@ import {
   buildPostgresSchemaShapeReplacementValidationSql,
   POSTGRES_SCHEMA_SHAPE_REPLACEMENT_VALIDATION_SQL,
   POSTGRES_SCHEMA_SHAPE_VALIDATION_SQL,
+  type PostgresSchemaShapeIssueRow,
 } from "./postgres/schema-shape.js";
 
 interface QueryCall {
@@ -58,6 +59,7 @@ type TransactionResponse = number | null | Error;
 class FakePool {
   public readonly calls: QueryCall[] = [];
   public readonly clients: FakePoolClient[] = [];
+  public sessionState = { transaction_open: false, existing_advisory_lock: false };
   private readonly responses: QueryResponse[];
   private readonly transactionResponses: TransactionResponse[];
   private readonly appliedRows: QueryRows;
@@ -122,6 +124,7 @@ class FakePool {
       this.existingTempRelation,
       this.currentSchemaName,
       this.currentSchemaOid,
+      this.sessionState,
     );
     this.clients.push(client);
     return client as unknown as PoolClient;
@@ -147,6 +150,7 @@ class FakePoolClient {
     private readonly existingTempRelation: string | null = null,
     private readonly currentSchemaName = "public",
     private readonly currentSchemaOid = "2200",
+    private readonly sessionState = { transaction_open: false, existing_advisory_lock: false },
   ) {}
 
   public async query(sql: string, params?: readonly unknown[]): Promise<{ rows: QueryRows; rowCount: number | null }> {
@@ -156,7 +160,7 @@ class FakePoolClient {
     }
     if (sql.includes("AS transaction_open")) {
       return {
-        rows: [{ transaction_open: false, existing_advisory_lock: false }],
+        rows: [this.sessionState],
         rowCount: 1,
       };
     }
@@ -265,6 +269,7 @@ class PinnedSessionDatabase implements DatabaseClient {
   public migrationSessionTransactionOpen = false;
   public migrationSessionAdvisoryLockOpen = false;
   public migrationTransactionProbeAcquired = true;
+  public readSchemaShapeIssues: () => PostgresSchemaShapeIssueRow[] = () => [];
   private remainingLockContentions: number;
   private readonly schemaIdentityOidResponses: string[] = [];
   private readonly activeTransactionSnapshots: string[][] = [];
@@ -313,7 +318,7 @@ class PinnedSessionDatabase implements DatabaseClient {
       return {
         run: () => ({ changes: 0 }),
         get: () => undefined,
-        all: () => [],
+        all: <T = unknown>() => this.readSchemaShapeIssues() as T[],
       };
     }
     if (sql.includes("advisory_xact_lock")) {
@@ -1945,6 +1950,31 @@ describe("Postgres migrator", () => {
     assert.equal(pool.clients[0]?.released, true);
   });
 
+  for (const [sessionField, rejection] of [
+    ["transaction_open", /already inside a transaction before lock acquisition/],
+    ["existing_advisory_lock", /already held an advisory lock/],
+  ] as const) {
+    it(`rejects and retires an async migration session with ${sessionField}`, async () => {
+      const pool = new FakePool();
+      pool.sessionState[sessionField] = true;
+      const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
+
+      await assert.rejects(
+        runPostgresMigrations(client, [{ version: 1, name: "create_effect", sql: "CREATE TABLE effect (id INTEGER)" }]),
+        rejection,
+      );
+
+      assert.equal(pool.clients.length, 1);
+      const [session] = pool.clients;
+      assert.deepEqual(
+        session?.calls.map(({ sql }) => sql),
+        [POSTGRES_MIGRATION_SESSION_TRANSACTION_PROBE_SQL, POSTGRES_MIGRATION_SESSION_TRANSACTION_CHECK_SQL],
+      );
+      assert.equal(session?.released, true);
+      assert.equal(session?.destroyed, true);
+    });
+  }
+
   it("fails closed when an async batched statement does not report an affected-row count", async () => {
     const pool = new FakePool([[], [], [{ server_encoding: "UTF8" }], []], [null]);
     const client = new PostgresDatabaseClient({ database: "goatcitadel" }, { pool: asPool(pool) });
@@ -2264,6 +2294,29 @@ describe("Postgres migrator", () => {
 
     assert.deepEqual(db.events, ["session_begin", "session_end"]);
     assert.equal(db.destroyed, true);
+  });
+
+  it("rolls back a sync migration and leaves its ledger empty when catalog validation fails", () => {
+    const delegate = createTempDatabase("goatcitadel-postgres-sync-shape-rejection");
+    const db = new PinnedSessionDatabase(delegate);
+    const readEffect = () =>
+      delegate.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shape_effect'").get();
+    db.readSchemaShapeIssues = () => {
+      assert.ok(readEffect());
+      return [{ issue: "table shape_effect has a non-canonical shape" }];
+    };
+
+    assert.throws(
+      () =>
+        applyPostgresMigrationsSync(db, {
+          migrationsTable: "shape_rejection_migrations",
+          migrations: [{ version: 1, name: "shape_effect", sql: "CREATE TABLE shape_effect (id INTEGER)" }],
+        }),
+      /canonical schema-shape validation failed.*shape_effect/,
+    );
+
+    assert.equal(readEffect(), undefined);
+    assert.deepEqual(delegate.prepare("SELECT version FROM shape_rejection_migrations").all(), []);
   });
 
   it("rejects and retires a sync migration session that already held an advisory lock", () => {
