@@ -180,16 +180,38 @@ describe("injectContentSecurityPolicy", () => {
   });
 });
 
-// Pinned literally: the split into shell and artifact policies must not change either one.
-const PRE_SPLIT_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-
+// Pinned literally, one policy at a time: an allowance added to the shell must never reach offline artifacts.
 describe("Mission Control CSP split", () => {
-  it("artifact CSP unchanged after split", () => {
-    expect(MISSION_CONTROL_ARTIFACT_CSP).toBe(PRE_SPLIT_CSP);
+  it("lets the shell play media from its own origin and from blob: URLs it created", () => {
+    expect(MISSION_CONTROL_SHELL_CSP).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    );
   });
 
-  it("shell CSP unchanged after split", () => {
-    expect(MISSION_CONTROL_SHELL_CSP).toBe(PRE_SPLIT_CSP);
+  it("gives the desktop host the shell's media policy and blob: images", async () => {
+    const config = JSON.parse(
+      await readFile(
+        new URL("../../../apps/mission-control-desktop/src-tauri/tauri.conf.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { app: { security: { csp: string } } };
+    const sources = (policy: string, directive: string) =>
+      policy
+        .split(";")
+        .map((entry) => entry.trim().split(" "))
+        .find(([name]) => name === directive)
+        ?.slice(1);
+    const desktop = config.app.security.csp;
+
+    expect(sources(desktop, "media-src")).toEqual(["'self'", "blob:"]);
+    expect(sources(desktop, "media-src")).toEqual(sources(MISSION_CONTROL_SHELL_CSP, "media-src"));
+    expect(sources(desktop, "img-src")).toContain("blob:");
+  });
+
+  it("keeps the offline artifact policy unchanged, without the shell's media allowance", () => {
+    expect(MISSION_CONTROL_ARTIFACT_CSP).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    );
+    expect(injectContentSecurityPolicy("<p>report</p>")).not.toContain("media-src");
   });
 });
