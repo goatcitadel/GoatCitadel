@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createGmailTriggerPoller,
   createGmailTriggerScheduler,
+  GmailTriggerLabelUnavailableError,
   gmailTriggerSettingKey,
   prepareGmailTriggerBinding,
   type GmailPollState,
@@ -37,6 +38,8 @@ describe("Gmail trigger poller", () => {
   let changedSignIn: boolean;
   let historyResponse: () => Response;
   let profileResponse: () => Response;
+  let labelResponse: () => Response;
+  let messageResponses: Map<string, () => Response>;
   let messageDate: string;
   let authorize: ReturnType<typeof vi.fn>;
   let requests: URL[];
@@ -48,6 +51,8 @@ describe("Gmail trigger poller", () => {
     requests = [];
     historyResponse = () => Response.json(history("mail-1"));
     profileResponse = () => Response.json({ historyId: epoch });
+    labelResponse = () => Response.json({ id: labelId });
+    messageResponses = new Map();
     messageDate = date;
     authorize = vi.fn(
       async (input: { workspaceId: string; connectionId: string; signInId?: string; requestContent?: boolean }) => {
@@ -101,6 +106,10 @@ describe("Gmail trigger poller", () => {
       requests.push(url);
       expect(url.origin).toBe("https://gmail.googleapis.com");
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-access-token");
+      if (url.pathname.endsWith("/labels/" + labelId)) {
+        expect(url.searchParams.get("fields")).toBe("id");
+        return labelResponse();
+      }
       if (url.pathname.endsWith("/profile")) return profileResponse();
       if (url.pathname.endsWith("/history")) {
         expect(url.searchParams.get("labelId")).toBe(labelId);
@@ -109,6 +118,8 @@ describe("Gmail trigger poller", () => {
       }
       const id = url.pathname.split("/").at(-1);
       const format = url.searchParams.get("format");
+      const override = messageResponses.get(format + "/" + id);
+      if (override) return override();
       if (format === "full") expect(fullContent).toBe(true);
       else expect(url.searchParams.getAll("metadataHeaders")).toEqual(["From", "To", "Subject", "Date"]);
       return Response.json({
@@ -131,7 +142,7 @@ describe("Gmail trigger poller", () => {
       });
     });
     const deps = { storage, googleWorkspaceOAuth: { resolveGmailTriggerAccess: authorize } };
-    const accept: TriggerDeliveryAcceptor = (trigger, eventId, _payload, seenAt) =>
+    const accept: TriggerDeliveryAcceptor = (trigger, eventId, _payload, seenAt, rejectionReason) =>
       storage.triggers.recordDelivery(
         {
           workspaceId: trigger.workspaceId,
@@ -139,7 +150,8 @@ describe("Gmail trigger poller", () => {
           eventId,
           deliveryId: randomUUID(),
           receivedAt: new Date(seenAt).toISOString(),
-          outcome: "accepted",
+          outcome: rejectionReason ? "rejected" : "accepted",
+          reason: rejectionReason,
         },
         trigger.revision,
         "gmail",
@@ -155,7 +167,10 @@ describe("Gmail trigger poller", () => {
   }
 
   it("deduplicates after restart even when Gmail repeats history", async () => {
-    expect(requests.map(({ pathname }) => pathname)).toEqual(["/gmail/v1/users/me/profile"]);
+    expect(requests.map(({ pathname }) => pathname)).toEqual([
+      "/gmail/v1/users/me/labels/" + labelId,
+      "/gmail/v1/users/me/profile",
+    ]);
     const [first] = await current!.poller.poll();
     expect(first).toMatchObject({
       triggerId: scope.triggerId,
@@ -289,6 +304,60 @@ describe("Gmail trigger poller", () => {
     const stored = await current!.storage.systemSettings.get<GmailPollState>(gmailTriggerSettingKey(scope.triggerId));
     expect(stored?.value.historyId).toBe(head);
     expect(stored?.value.lastDeliveryGapAt).toBeUndefined();
+  });
+
+  it("rejects an unavailable saved label before reading the new mailbox watermark", async () => {
+    changedSignIn = true;
+    labelResponse = () => new Response(null, { status: 404 });
+    requests = [];
+    await expect(current!.prepare()).rejects.toBeInstanceOf(GmailTriggerLabelUnavailableError);
+    expect(requests.map(({ pathname }) => pathname)).toEqual(["/gmail/v1/users/me/labels/" + labelId]);
+    labelResponse = () => Response.json({ id: "Label_different" });
+    await expect(current!.prepare()).rejects.toBeInstanceOf(GmailTriggerLabelUnavailableError);
+    expect(requests.every(({ pathname }) => pathname.endsWith("/labels/" + labelId))).toBe(true);
+  });
+
+  it("records oversized messages as rejected and continues processing the same history page", async () => {
+    fullContent = true;
+    messageResponses.set(
+      "metadata/metadata-over",
+      () =>
+        new Response("too large", {
+          headers: { "Content-Length": String(512 * 1024 + 1) },
+        }),
+    );
+    messageResponses.set("full/body-over", () => new Response("x".repeat(512 * 1024 + 1)));
+    historyResponse = () =>
+      Response.json({
+        history: [
+          {
+            id: next,
+            messagesAdded: ["metadata-over", "body-over", "good-mail"].map((id) => ({ message: { id } })),
+          },
+        ],
+        historyId: head,
+      });
+    expect(await current!.poller.poll()).toMatchObject([{ message: { id: "good-mail" } }]);
+    const receipts = await current!.storage.triggers.listRecentDeliveries(scope, 10);
+    expect(receipts).toHaveLength(3);
+    expect(receipts.filter(({ outcome }) => outcome === "rejected")).toMatchObject([
+      { reason: "gmail_message_too_large" },
+      { reason: "gmail_message_too_large" },
+    ]);
+    const stored = await current!.storage.systemSettings.get<GmailPollState>(gmailTriggerSettingKey(scope.triggerId));
+    expect(stored?.value.historyId).toBe(head);
+  });
+
+  it("keeps the cursor and retries when a message read fails transiently", async () => {
+    const readState = () =>
+      current!.storage.systemSettings.get<GmailPollState>(gmailTriggerSettingKey(scope.triggerId));
+    const initial = await readState();
+    messageResponses.set("metadata/mail-1", () => new Response(null, { status: 503 }));
+    expect(await current!.poller.poll()).toEqual([]);
+    expect(await readState()).toEqual(initial);
+    expect(await current!.storage.triggers.listRecentDeliveries(scope, 10)).toEqual([]);
+    messageResponses.clear();
+    expect(await current!.poller.poll()).toMatchObject([{ message: { id: "mail-1" } }]);
   });
 
   it("does not fetch Gmail on a different sign-in", async () => {

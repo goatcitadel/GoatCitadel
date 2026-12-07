@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readBoundedResponseJson } from "./bounded-response-reader.js";
+import { BoundedResponseReadError, readBoundedResponseJson } from "./bounded-response-reader.js";
 import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
 
 export const GMAIL_TRIGGER_API = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -20,6 +20,12 @@ export const gmailPollStateSchema = bindingStateSchema.extend({
 });
 export type GmailPollState = z.output<typeof gmailPollStateSchema>;
 
+export class GmailTriggerLabelUnavailableError extends Error {
+  public constructor() {
+    super("The saved label is unavailable in this Gmail account.");
+  }
+}
+
 export async function prepareGmailTriggerBinding(
   googleWorkspaceOAuth: Pick<GoogleWorkspaceOAuthService, "resolveGmailTriggerAccess">,
   workspaceId: string,
@@ -35,6 +41,16 @@ export async function prepareGmailTriggerBinding(
     requestContent: binding.includeFullContent,
   });
   if (binding.includeFullContent && !fullContent) throw new Error("Gmail content grant unavailable");
+  const label = await readGmailTriggerJson(
+    fetchFn,
+    new URL(GMAIL_TRIGGER_API + "/labels/" + binding.labelId + "?fields=id"),
+    accessToken,
+    AbortSignal.timeout(8_000),
+    true,
+  );
+  if (!z.object({ id: z.literal(binding.labelId) }).safeParse(label).success) {
+    throw new GmailTriggerLabelUnavailableError();
+  }
   const historyId = await readGmailHistoryHead(fetchFn, accessToken, AbortSignal.timeout(8_000));
   return { ...bindingStateSchema.parse({ ...binding, signInId }), historyId };
 }
@@ -66,5 +82,13 @@ export async function readGmailTriggerJson(
     if (allowMissing && response.status === 404) return undefined;
     throw new Error("Gmail polling request failed");
   }
-  return readBoundedResponseJson(response, { maxBytes: 512 * 1024, timeoutMs: 8_000, label: "Gmail poll" });
+  try {
+    return await readBoundedResponseJson(response, { maxBytes: 512 * 1024, timeoutMs: 8_000, label: "Gmail poll" });
+  } catch (error) {
+    if (error instanceof BoundedResponseReadError && error.code === "body_limit") {
+      // A Content-Length rejection happens before the bounded reader acquires the stream.
+      void response.body?.cancel().catch(() => undefined);
+    }
+    throw error;
+  }
 }

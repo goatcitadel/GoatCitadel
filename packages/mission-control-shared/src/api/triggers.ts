@@ -7,12 +7,22 @@ import type {
   TriggerPublicRecord,
 } from "@goatcitadel/contracts";
 import { request } from "./client-core.js";
+import { isApiRequestError } from "./http-internal.js";
 
 const url = (workspaceId: string, triggerId?: string) =>
   `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/triggers${triggerId ? "/" + encodeURIComponent(triggerId) : ""}`;
 
-export function fetchTriggers(workspaceId: string, signal?: AbortSignal) {
-  return request<TriggerManagementResponse>(url(workspaceId), { signal });
+export interface TriggerSearchParams {
+  triggerSearch?: string;
+  jobSearch?: string;
+}
+
+export function fetchTriggers(workspaceId: string, search: TriggerSearchParams = {}, signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  if (search.triggerSearch) params.set("triggerSearch", search.triggerSearch);
+  if (search.jobSearch) params.set("jobSearch", search.jobSearch);
+  const suffix = params.size ? "?" + params.toString() : "";
+  return request<TriggerManagementResponse>(url(workspaceId) + suffix, { signal });
 }
 
 export function createTrigger(workspaceId: string, input: TriggerCreateInput) {
@@ -47,4 +57,21 @@ export function sendTriggerTest(workspaceId: string, triggerId: string, revision
     timeoutMs: 15_000,
     body: JSON.stringify({ revision }),
   });
+}
+
+export async function fetchTriggerTestReceipt(
+  workspaceId: string,
+  triggerId: string,
+  attemptKey: string,
+): Promise<{ type: "found"; receipt: TriggerPublicDelivery } | { type: "missing" }> {
+  try {
+    const receipt = await request<TriggerPublicDelivery>(url(workspaceId, triggerId) + "/test-receipt", {
+      headers: { "X-Idempotency-Key": attemptKey },
+      cache: "no-store",
+    });
+    return { type: "found", receipt };
+  } catch (cause) {
+    if (isApiRequestError(cause) && cause.kind === "http" && cause.status === 404) return { type: "missing" };
+    throw cause;
+  }
 }

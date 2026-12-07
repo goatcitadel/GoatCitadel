@@ -11,6 +11,7 @@ import { projectGoogleMessage } from "@goatcitadel/policy-engine";
 import type { AsyncStorage, SystemSettingRecord } from "@goatcitadel/storage";
 import { logger } from "@goatcitadel/gateway-core";
 import { z } from "zod";
+import { BoundedResponseReadError } from "./bounded-response-reader.js";
 import { startBackgroundInterval, trackBackgroundTask, type BackgroundIntervalHandle } from "./background-scheduler.js";
 import {
   GMAIL_TRIGGER_API,
@@ -25,6 +26,7 @@ import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-servi
 const log = logger.child("gmail-trigger-poller");
 const intervalMs = 60_000;
 const batchSize = 20;
+const oversizeMessage = Symbol("oversized Gmail message");
 const resourceId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
 
 const historyPageSchema = z.object({
@@ -142,22 +144,33 @@ export function createGmailTriggerPoller(
           break changes;
         }
         if ((await triggers.get(trigger))?.revision !== trigger.revision) return;
-        const metadata = await readMetadata(id, state.labelId, accessToken, signal);
-        if (!metadata) continue;
-        if (!metadata.receivedAt) throw new Error("Gmail message is missing its arrival time");
-        if (Date.parse(metadata.receivedAt) < notBefore) continue;
-        const contentGrant =
-          state.includeFullContent === false
-            ? undefined
-            : await googleWorkspaceOAuth.resolveGmailTriggerAccess({ ...auth, requestContent: true });
-        const message = contentGrant?.fullContent
-          ? { ...metadata, bodyText: await readBody(id, contentGrant.accessToken, signal) }
-          : metadata;
+        let message: MailCandidate["message"] | typeof oversizeMessage | undefined = await classifyMessageRead(
+          readMetadata(id, state.labelId, accessToken, signal),
+        );
+        if (!message) continue;
+        if (message !== oversizeMessage) {
+          if (!message.receivedAt) throw new Error("Gmail message is missing its arrival time");
+          if (Date.parse(message.receivedAt) < notBefore) continue;
+          const contentGrant =
+            state.includeFullContent === false
+              ? undefined
+              : await googleWorkspaceOAuth.resolveGmailTriggerAccess({ ...auth, requestContent: true });
+          if (contentGrant?.fullContent) {
+            const bodyText = await classifyMessageRead(readBody(id, contentGrant.accessToken, signal));
+            message = bodyText === oversizeMessage ? oversizeMessage : { ...message, bodyText };
+          }
+        }
         signal.throwIfAborted();
-        const receipt = await accept(trigger, eventId, message, Date.now());
+        const receipt = await accept(
+          trigger,
+          eventId,
+          message === oversizeMessage ? {} : message,
+          Date.now(),
+          message === oversizeMessage ? "gmail_message_too_large" : undefined,
+        );
         if (receipt.outcome === "not_found") return;
         if (receipt.outcome === "inserted") remaining -= 1;
-        if (receipt.outcome === "inserted" && receipt.delivery.outcome === "accepted") {
+        if (message !== oversizeMessage && receipt.outcome === "inserted" && receipt.delivery.outcome === "accepted") {
           candidates.push({
             triggerId: trigger.triggerId,
             workspaceId: trigger.workspaceId,
@@ -227,7 +240,21 @@ export function createGmailTriggerPoller(
   }
 }
 
-export { gmailPollStateSchema, prepareGmailTriggerBinding, type GmailPollState } from "./gmail-trigger-binding.js";
+async function classifyMessageRead<T>(request: Promise<T>): Promise<T | typeof oversizeMessage> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof BoundedResponseReadError && error.code === "body_limit") return oversizeMessage;
+    throw error;
+  }
+}
+
+export {
+  GmailTriggerLabelUnavailableError,
+  gmailPollStateSchema,
+  prepareGmailTriggerBinding,
+  type GmailPollState,
+} from "./gmail-trigger-binding.js";
 
 export function gmailTriggerSettingKey(triggerId: string): string {
   return "gmail-trigger:" + triggerId;

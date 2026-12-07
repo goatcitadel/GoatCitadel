@@ -14,7 +14,12 @@ import {
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
-import { gmailTriggerSettingKey, prepareGmailTriggerBinding, type GmailPollState } from "./gmail-trigger-poller.js";
+import {
+  GmailTriggerLabelUnavailableError,
+  gmailTriggerSettingKey,
+  prepareGmailTriggerBinding,
+  type GmailPollState,
+} from "./gmail-trigger-poller.js";
 import { triggerFailureDiagnostic } from "./trigger-failure-diagnostic.js";
 import type { CronConfigGenerationOwner } from "./cron-config-generation-owner.js";
 import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
@@ -58,11 +63,11 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
     return trigger;
   }
 
-  async function list(scope: Scope) {
+  async function list(scope: Scope, filters: { triggerSearch?: string; jobSearch?: string } = {}) {
     const limit = 40;
     const [records, jobs, connections, deliveries] = await Promise.all([
-      triggers.listByActor(scope, limit + 1),
-      cronJobs.listTriggerCandidates(scope, limit + 1),
+      triggers.listByActor(scope, limit + 1, filters.triggerSearch),
+      cronJobs.listTriggerCandidates(scope, limit + 1, filters.jobSearch),
       integrationConnections.list("productivity"),
       triggers.listLatestDeliveriesByActor(scope, 60),
     ]);
@@ -196,11 +201,7 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
 
   async function test(scope: Scope, triggerId: string, revision: number, requestKey: string) {
     const trigger = await requireTrigger(scope, triggerId);
-    const testId = createHash("sha256")
-      .update(JSON.stringify([scope.actorId, requestKey]))
-      .digest("hex");
-    // The space reserves this namespace from externally signed event IDs.
-    const eventId = "operator test " + testId;
+    const eventId = operatorTestEventId(scope.actorId, requestKey);
     const replay = await triggers.getDelivery(trigger, eventId);
     if (replay) return publicTriggerDelivery(replay);
     if (!trigger.enabled || trigger.kind !== "webhook" || trigger.revision !== revision) {
@@ -209,6 +210,13 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
     const result = await accept(trigger, eventId, { test: true, ticket: { id: "sample-01" } }, Date.now());
     if (result.outcome === "not_found") throw revisionConflict();
     return publicTriggerDelivery(result.delivery);
+  }
+
+  async function readTestReceipt(scope: Scope, triggerId: string, requestKey: string) {
+    const trigger = await requireTrigger(scope, triggerId);
+    const receipt = await triggers.getDelivery(trigger, operatorTestEventId(scope.actorId, requestKey));
+    if (!receipt) throw new TriggerManagementError(404, "No receipt exists for this test attempt.");
+    return publicTriggerDelivery(receipt);
   }
 
   function stageCredential(triggerId: string) {
@@ -281,6 +289,12 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
     } catch (error) {
       if (error instanceof TriggerManagementError) throw error;
       await assertConnectionRevision(gmail.connectionId, gmail.expectedConnectionRevision);
+      if (error instanceof GmailTriggerLabelUnavailableError) {
+        throw new TriggerManagementError(
+          422,
+          "This Gmail label is unavailable on the reviewed account. Choose a connection that has the label.",
+        );
+      }
       log.warn("Could not prepare Gmail trigger binding", triggerFailureDiagnostic(error));
       throw new TriggerManagementError(
         422,
@@ -289,7 +303,7 @@ export function createTriggerManagementService(deps: Dependencies, accept: Trigg
     }
   }
 
-  return { list, create, setEnabled, rotate, test, rebindGmail };
+  return { list, create, setEnabled, rotate, test, readTestReceipt, rebindGmail };
 }
 
 export function eligibleTriggerJob(job: CronJobRecord, workspaceId: string, actorId: string): boolean {
@@ -308,6 +322,16 @@ export function eligibleTriggerJob(job: CronJobRecord, workspaceId: string, acto
     !config.createdBy?.createdByJobId &&
     (config.createdBy?.depth ?? 0) === 0 &&
     (!job.endAt || Date.parse(job.endAt) > Date.now()),
+  );
+}
+
+function operatorTestEventId(actorId: string, requestKey: string) {
+  // The space reserves this namespace from externally signed event IDs.
+  return (
+    "operator test " +
+    createHash("sha256")
+      .update(JSON.stringify([actorId, requestKey]))
+      .digest("hex")
   );
 }
 

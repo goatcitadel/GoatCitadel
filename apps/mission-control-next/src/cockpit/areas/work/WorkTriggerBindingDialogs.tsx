@@ -17,6 +17,9 @@ export function CreateTriggerForm({
   hasMoreJobs,
   gmail,
   busy,
+  searching,
+  jobSearch,
+  jobSearchFailed,
   error,
   reviewVersion,
   close,
@@ -26,6 +29,9 @@ export function CreateTriggerForm({
   hasMoreJobs: boolean;
   gmail: GmailConnection[];
   busy: boolean;
+  searching: boolean;
+  jobSearch: string;
+  jobSearchFailed: boolean;
   error: string;
   reviewVersion: number;
   close: () => void;
@@ -45,7 +51,7 @@ export function CreateTriggerForm({
       : undefined;
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !job || (kind === "gmail" && !connection)) return;
+    if (busy || searching || jobSearchFailed || !job || (kind === "gmail" && !connection)) return;
     const data = new FormData(event.currentTarget);
     const includeFields = String(data.get("fields") ?? "")
       .split(",")
@@ -100,7 +106,7 @@ export function CreateTriggerForm({
             {...props}
             className={triggerSelectClass}
             required
-            disabled={busy}
+            disabled={busy || searching || jobSearchFailed}
             value={job?.jobId ?? ""}
             onChange={(event) => {
               const item = jobs.find(({ jobId }) => jobId === event.target.value);
@@ -116,11 +122,21 @@ export function CreateTriggerForm({
           </select>
         )}
       </Field>
-      {jobs.length === 0 ? (
+      {searching ? (
+        <p className="text-sm text-fg-secondary" aria-busy="true">
+          Searching reviewed jobs…
+        </p>
+      ) : null}
+      {jobSearchFailed ? (
+        <p className="text-sm text-status-waiting">Could not load reviewed jobs. Search again to retry.</p>
+      ) : null}
+      {jobs.length === 0 && !searching && !jobSearchFailed ? (
         <p className="text-sm text-fg-secondary">
-          {hasMoreJobs
-            ? "No eligible reviewed jobs in the results shown."
-            : "No eligible reviewed jobs in this workspace."}
+          {jobSearch
+            ? "No reviewed jobs match this search."
+            : hasMoreJobs
+              ? "No eligible reviewed jobs in the results shown."
+              : "No eligible reviewed jobs in this workspace."}
         </p>
       ) : null}
       {hasMoreJobs && jobs.length > 0 ? (
@@ -194,7 +210,11 @@ export function CreateTriggerForm({
         <Button type="button" disabled={busy} onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={busy || !job || (kind === "gmail" && !connection)}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={busy || searching || jobSearchFailed || !job || (kind === "gmail" && !connection)}
+        >
           {busy ? "Creating…" : "Create trigger"}
         </Button>
       </Footer>

@@ -9,6 +9,7 @@ import {
 } from "@goatcitadel/contracts";
 import { EvidenceEnvelopeRepository } from "./evidence-envelope-repo.js";
 import { SystemSettingsRepository } from "./system-settings-repo.js";
+import { triggerListSearchPattern } from "./trigger-list-search.js";
 
 type TriggerActorScope = { workspaceId: string; actorId: string };
 
@@ -127,10 +128,30 @@ export class TriggerRepository {
       .map(toTrigger);
   }
 
-  public listByActor(scope: TriggerActorScope, limit: number): TriggerRecord[] {
+  public listByActor(scope: TriggerActorScope, limit: number, search?: string): TriggerRecord[] {
+    const pattern = triggerListSearchPattern(search);
+    const limitParam = boundedLimit(limit);
+    if (!pattern) {
+      return this.db
+        .prepare("SELECT * FROM trigger_records WHERE workspace_id = ? AND created_by = ? ORDER BY trigger_id LIMIT ?")
+        .all<TriggerRow>(scope.workspaceId, scope.actorId, limitParam)
+        .map(toTrigger);
+    }
+
+    const jobWorkspace =
+      this.db.dialect === "postgres"
+        ? "(gc_try_parse_jsonb(j.action_config_json) #>> '{agentTurn,workspaceId}')"
+        : "json_extract(CASE WHEN json_valid(j.action_config_json) THEN j.action_config_json ELSE '{}' END, '$.agentTurn.workspaceId')";
     return this.db
-      .prepare("SELECT * FROM trigger_records WHERE workspace_id = ? AND created_by = ? ORDER BY trigger_id LIMIT ?")
-      .all<TriggerRow>(scope.workspaceId, scope.actorId, boundedLimit(limit))
+      .prepare(
+        `SELECT t.* FROM trigger_records t
+         LEFT JOIN cron_jobs j ON j.job_id = t.job_id AND ${jobWorkspace} = t.workspace_id
+         WHERE t.workspace_id = @workspaceId AND t.created_by = @actorId
+           AND (LOWER(t.trigger_id) LIKE LOWER(@pattern) ESCAPE '!'
+             OR LOWER(j.name) LIKE LOWER(@pattern) ESCAPE '!')
+         ORDER BY t.trigger_id LIMIT @limit`,
+      )
+      .all<TriggerRow>({ ...scope, pattern, limit: limitParam })
       .map(toTrigger);
   }
 

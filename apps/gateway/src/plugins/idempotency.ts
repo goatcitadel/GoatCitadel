@@ -88,7 +88,6 @@ const STREAMED_UPLOAD_QUERY_FIELDS: Readonly<Record<string, readonly string[]>> 
 };
 const CANONICAL_REPLAY_ROUTES = new Set([
   "/api/v1/chat/sessions/:sessionId/timers",
-  "/api/v1/workspaces/:workspaceId/triggers/:triggerId/test",
   SECURE_CONFIGURATION_ROUTE,
   CONNECTOR_INSTALL_ROUTE,
   CAPABILITY_PLUGIN_INSPECTIONS_ROUTE,
@@ -96,6 +95,8 @@ const CANONICAL_REPLAY_ROUTES = new Set([
   CAPABILITY_PLUGIN_UNINSTALL_ROUTE,
 ]);
 const CANONICAL_IDEMPOTENCY_OWNER_ROUTES = new Set([
+  // Tests admit through their unique scoped delivery receipt. A transport claim cannot improve that fence.
+  "/api/v1/workspaces/:workspaceId/triggers/:triggerId/test",
   REMOTE_WORKER_BOOTSTRAP_ROUTE,
   REMOTE_WORKER_MESH_JOIN_AUTHORITY_ROUTE,
 ]);

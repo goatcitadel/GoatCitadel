@@ -22,6 +22,7 @@ import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
 import { createTriggerManagementService } from "./trigger-management-service.js";
 import { gmailTriggerSettingKey } from "./gmail-trigger-poller.js";
 import { triggerManagementRoutes } from "../routes/trigger-management.js";
+import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 
 const roots: string[] = [];
 const stores: Storage[] = [];
@@ -169,10 +170,44 @@ describe("CronConfigGenerationOwner", () => {
       outcome: "rejected",
       reason: "fixture",
     });
-    await expect(service.test(scope, disabled.triggerId, created.trigger.revision, "test-key")).resolves.toMatchObject({
-      deliveryId,
-      test: true,
+    const replayServer = Fastify();
+    const claim = vi.fn(async () => {
+      throw new Error("A legacy pending transport claim would block this retry.");
     });
+    replayServer.addHook("onRequest", async (request) => {
+      request.authActorId = scope.actorId;
+    });
+    await replayServer.register(idempotencyHeaderPlugin, {
+      mutationStore: { claim, markCompleted: vi.fn(), markFailed: vi.fn() },
+    });
+    await replayServer.register(triggerManagementRoutes, { service, enabled: async () => true });
+    try {
+      const url = "/api/v1/workspaces/default/triggers/" + disabled.triggerId;
+      const lookup = await replayServer.inject({
+        method: "GET",
+        url: url + "/test-receipt",
+        headers: { "x-idempotency-key": "test-key" },
+      });
+      expect(lookup.statusCode).toBe(200);
+      expect(lookup.json()).toMatchObject({ deliveryId, test: true });
+      const replay = await replayServer.inject({
+        method: "POST",
+        url: url + "/test",
+        headers: { "idempotency-key": "test-key" },
+        payload: { revision: created.trigger.revision },
+      });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json()).toMatchObject({ deliveryId, test: true });
+      const unknown = await replayServer.inject({
+        method: "GET",
+        url: url + "/test-receipt",
+        headers: { "x-idempotency-key": "unknown" },
+      });
+      expect(unknown.statusCode).toBe(404);
+    } finally {
+      await replayServer.close();
+    }
+    expect(claim).not.toHaveBeenCalled();
     expect(accepted).not.toHaveBeenCalled();
   }, 45_000);
   it("keeps a retained commitment occurrence out of Settings and protects it during config recovery", async () => {
@@ -677,7 +712,15 @@ describe("CronConfigGenerationOwner", () => {
       },
       vi.fn(),
     );
-    const fakeProfile = vi.fn(async () => Response.json({ historyId: "200" }));
+    let labelExists = false;
+    let advanceCursor = false;
+    const fakeProfile = vi.fn(async (request: URL) => {
+      if (request.pathname.includes("/labels/")) {
+        return labelExists ? Response.json({ id: "INBOX" }) : new Response(null, { status: 404 });
+      }
+      if (advanceCursor) raw.systemSettings.set(key, { ...prior, historyId: "101" });
+      return Response.json({ historyId: "200" });
+    });
     vi.stubGlobal("fetch", fakeProfile);
     const input = {
       revision: record.revision,
@@ -688,11 +731,12 @@ describe("CronConfigGenerationOwner", () => {
       service.rebindGmail(scope, record.triggerId, { ...input, expectedConnectionRevision: "stale" }),
     ).rejects.toMatchObject({ status: 409 });
     expect(fakeProfile).not.toHaveBeenCalled();
-    fakeProfile.mockImplementationOnce(async () => {
-      raw.systemSettings.set(key, { ...prior, historyId: "101" });
-      return Response.json({ historyId: "200" });
-    });
+    await expect(service.rebindGmail(scope, record.triggerId, input)).rejects.toMatchObject({ status: 422 });
+    expect(raw.triggers.get(record)?.revision).toBe(record.revision);
+    labelExists = true;
+    advanceCursor = true;
     await expect(service.rebindGmail(scope, record.triggerId, input)).rejects.toMatchObject({ status: 409 });
+    advanceCursor = false;
     expect(raw.triggers.get(record)?.revision).toBe(record.revision);
     expect(raw.systemSettings.get(key)?.value).toMatchObject({ ...prior, historyId: "101" });
     await expect(service.rebindGmail(scope, record.triggerId, input)).resolves.toMatchObject({

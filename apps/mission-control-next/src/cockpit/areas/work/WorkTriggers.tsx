@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { TriggerCreateResponse, TriggerPublicRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
@@ -8,7 +8,6 @@ import {
   fetchTriggers,
   rebindGmailTrigger,
   rotateTriggerSecret,
-  sendTriggerTest,
   setTriggerEnabled,
 } from "@goatcitadel/mission-control-shared/api/triggers";
 import { Button } from "../../ui/Button";
@@ -19,6 +18,7 @@ import { featureSwitchHref, useFeatureSwitchOn } from "../settings/feature-switc
 import { CreateTriggerForm, RebindGmailDialog } from "./WorkTriggerBindingDialogs";
 import { ConfirmTriggerChange, Footer, WebhookInstructions } from "./WorkTriggerDialogs";
 import {
+  contentLevel,
   deliveryReason,
   GmailDeliveryGap,
   receiptLabels,
@@ -26,12 +26,14 @@ import {
   triggerName,
   WorkTriggerDeliveryHistory,
 } from "./WorkTriggerDeliveryHistory";
-import { saveTestAttempt, testAttemptFor, useTriggerTestAttempts } from "./trigger-test-attempts";
+import { WorkTriggerSearch } from "./WorkTriggerSearch";
+import { runTriggerTest, useTriggerTestAttempts, useTriggerTestScope } from "./trigger-test-attempts";
 import "./work-triggers.css";
 
 type Overlay =
   | { type: "create" }
-  | { type: "manage" | "test" | "rotate" | "toggle" | "rebind"; item: TriggerPublicRecord }
+  | { type: "manage" | "rotate" | "toggle" | "rebind"; item: TriggerPublicRecord }
+  | { type: "test"; item: TriggerPublicRecord; scopeKey: string }
   | { type: "reveal"; item: TriggerPublicRecord; secret: string };
 
 export function WorkTriggers({ workspaceId }: { workspaceId: string }) {
@@ -55,9 +57,12 @@ export function WorkTriggers({ workspaceId }: { workspaceId: string }) {
 }
 
 function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
+  const [triggerSearch, setTriggerSearch] = useState("");
+  const [jobSearch, setJobSearch] = useState("");
   const query = useQuery({
-    queryKey: ["cockpit-work-triggers", workspaceId],
-    queryFn: ({ signal }) => fetchTriggers(workspaceId, signal),
+    queryKey: ["cockpit-work-triggers", workspaceId, triggerSearch, jobSearch],
+    queryFn: ({ signal }) => fetchTriggers(workspaceId, { triggerSearch, jobSearch }, signal),
+    placeholderData: keepPreviousData,
     refetchInterval: 10_000,
   });
   const [selected, setSelected] = useState("");
@@ -68,7 +73,11 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   const [reviewVersion, setReviewVersion] = useState(0);
   const [invalidated, setInvalidated] = useState(false);
   const isMounted = useIsMounted();
-  const displayedTestAttempt = useTriggerTestAttempts(workspaceId);
+  const testScope = useTriggerTestScope(
+    workspaceId,
+    isApiRequestError(query.error) && (query.error.status === 401 || query.error.status === 403),
+  );
+  const displayedTestAttempt = useTriggerTestAttempts(testScope);
 
   function setOutcome(message: string) {
     if (!isMounted()) return;
@@ -79,9 +88,12 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   const jobs = query.data?.jobs ?? [];
   const gmail = query.data?.gmailConnections ?? [];
   const byId = new Map(items.map((item) => [item.triggerId, item]));
+  const effectiveSelection = byId.has(selected) ? selected : "";
+  if (selected && !effectiveSelection && query.isSuccess && !query.isPlaceholderData) setSelected("");
   const activeItem = overlay && "item" in overlay ? overlay.item : undefined;
   const manageItem = activeItem && (byId.get(activeItem.triggerId) ?? activeItem);
   const testAttempt = activeItem && displayedTestAttempt(activeItem.triggerId);
+  const deliveries = query.data?.deliveries ?? [];
 
   function show(next?: Overlay) {
     setOverlay(next);
@@ -126,47 +138,26 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   }
 
   async function runTest(item: TriggerPublicRecord) {
-    const { triggerId } = item;
-    const previous = testAttemptFor(workspaceId, triggerId);
-    if (invalidated || busy || previous?.pending) return;
-    if (!previous && byId.get(triggerId)?.revision !== item.revision) {
+    if (!testScope || invalidated || busy) return;
+    if (!testAttempt && byId.get(item.triggerId)?.revision !== item.revision) {
       await invalidateReview();
       return;
     }
-    const attempt = {
-      revision: previous?.revision ?? item.revision,
-      attemptKey: previous?.attemptKey ?? crypto.randomUUID(),
-      pending: true,
-      reconciling: !!previous,
-    };
-    const isCurrent = () => testAttemptFor(workspaceId, triggerId) === attempt;
-    saveTestAttempt(workspaceId, triggerId, attempt);
     setNotice("");
     setError("");
-    try {
-      const receipt = await sendTriggerTest(workspaceId, triggerId, attempt.revision, attempt.attemptKey);
-      if (!isCurrent()) return;
-      if (!receipt?.deliveryId || receipt.triggerId !== triggerId || !Object.hasOwn(receiptLabels, receipt.outcome)) {
-        throw new Error("The test receipt is unavailable.");
-      }
-      saveTestAttempt(workspaceId, triggerId);
+    const result = await runTriggerTest(testScope, workspaceId, item);
+    if (!result || !testScope.current()) return;
+    if (result.type === "conflict") {
+      await invalidateReview();
+      return;
+    }
+    if (result.type === "receipt") {
+      const { receipt } = result;
       setSelected("");
       setOutcome(`Test event ${receiptLabels[receipt.outcome].toLowerCase()}. ${deliveryReason(receipt)}`);
       show();
-    } catch (cause) {
-      if (!isCurrent()) return;
-      if (isRevisionConflict(cause)) {
-        saveTestAttempt(workspaceId, triggerId);
-        await invalidateReview();
-        return;
-      }
-      if (!previous && isDefinitiveRefusal(cause)) {
-        saveTestAttempt(workspaceId, triggerId);
-        setError(describeApiError(cause, "The test could not be sent.").summary);
-        return;
-      }
-      saveTestAttempt(workspaceId, triggerId, { ...attempt, pending: false, reconciling: true });
-      setError("The outcome is still unknown. Check the original test result again.");
+    } else {
+      setError(result.message);
     }
     await query.refetch();
   }
@@ -186,6 +177,15 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           Create trigger
         </Button>
       </div>
+      <WorkTriggerSearch
+        target="triggers"
+        applied={triggerSearch}
+        busy={query.isPlaceholderData}
+        search={(value) => {
+          if (value === triggerSearch) void query.refetch();
+          else setTriggerSearch(value);
+        }}
+      />
       {query.isPending ? <p aria-busy="true">Loading triggers…</p> : null}
       {query.isError ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -201,11 +201,17 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           </Button>
         </div>
       ) : null}
-      {query.data && items.length === 0 ? (
-        <p className="text-sm text-fg-secondary">Create a trigger to start a reviewed job from a webhook or Gmail.</p>
+      {query.data && items.length === 0 && !query.isPlaceholderData ? (
+        <p className="text-sm text-fg-secondary">
+          {triggerSearch
+            ? "No triggers match this search."
+            : "Create a trigger to start a reviewed job from a webhook or Gmail."}
+        </p>
       ) : null}
       {query.data?.hasMoreTriggers ? (
-        <p className="text-sm text-fg-secondary">This list shows only the first set of triggers in this workspace.</p>
+        <p className="text-sm text-fg-secondary">
+          This list may omit other triggers. Search to find a specific trigger.
+        </p>
       ) : null}
       {items.map((item) => {
         const attempt = displayedTestAttempt(item.triggerId);
@@ -229,8 +235,10 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
               {item.kind === "webhook" ? (
                 <Button
                   aria-label={`${testLabel}: ${triggerName(item)}`}
-                  disabled={attempt?.pending || (!attempt && !item.enabled)}
-                  onClick={() => show({ type: "test", item })}
+                  disabled={!testScope || query.isPlaceholderData || attempt?.pending || (!attempt && !item.enabled)}
+                  onClick={() => {
+                    if (testScope) show({ type: "test", item, scopeKey: testScope.key });
+                  }}
                 >
                   {testLabel}
                 </Button>
@@ -243,11 +251,11 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           </div>
         );
       })}
-      {items.length > 0 ? (
+      {items.length > 0 || deliveries.length > 0 ? (
         <WorkTriggerDeliveryHistory
           items={items}
-          deliveries={query.data?.deliveries ?? []}
-          selected={selected}
+          deliveries={deliveries}
+          selected={effectiveSelection}
           onSelect={setSelected}
         />
       ) : null}
@@ -262,11 +270,25 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
             if (!open && !busy) show();
           }}
         >
+          <div className="mt-3">
+            <WorkTriggerSearch
+              target="jobs"
+              applied={jobSearch}
+              busy={busy || query.isPlaceholderData}
+              search={(value) => {
+                if (value === jobSearch) void query.refetch();
+                else setJobSearch(value);
+              }}
+            />
+          </div>
           <CreateTriggerForm
             jobs={jobs}
             hasMoreJobs={query.data?.hasMoreJobs ?? false}
             gmail={gmail}
             busy={busy}
+            searching={query.isPlaceholderData}
+            jobSearch={jobSearch}
+            jobSearchFailed={query.isError}
             error={error}
             reviewVersion={reviewVersion}
             close={() => show()}
@@ -349,7 +371,11 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
           }}
         />
       ) : null}
-      {overlay && activeItem && (overlay.type === "test" || overlay.type === "rotate" || overlay.type === "toggle") ? (
+      {overlay &&
+      activeItem &&
+      ((overlay.type === "test" && overlay.scopeKey === testScope?.key) ||
+        overlay.type === "rotate" ||
+        overlay.type === "toggle") ? (
         <ConfirmTriggerChange
           key={overlay.type}
           action={overlay.type}
@@ -382,31 +408,4 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
       ) : null}
     </section>
   );
-}
-
-function isRevisionConflict(cause: unknown) {
-  return (
-    isApiRequestError(cause) &&
-    cause.status === 409 &&
-    typeof cause.body === "object" &&
-    cause.body !== null &&
-    "code" in cause.body &&
-    cause.body.code === "TRIGGER_REVISION_CONFLICT"
-  );
-}
-
-function isDefinitiveRefusal(cause: unknown) {
-  return (
-    isApiRequestError(cause) &&
-    cause.kind === "http" &&
-    cause.status !== undefined &&
-    cause.status >= 400 &&
-    cause.status < 500 &&
-    cause.status !== 408 &&
-    cause.status !== 409
-  );
-}
-
-function contentLevel(gmail: NonNullable<TriggerPublicRecord["gmail"]>) {
-  return gmail.includeFullContent ? "Full content when permitted" : "Headers and snippets";
 }

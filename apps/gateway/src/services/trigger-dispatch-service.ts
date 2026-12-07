@@ -51,7 +51,13 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
   const enabled = () => deps.isFeatureEnabled("inboundTriggersV1Enabled");
   return { accept, sweep, start, close, enabled };
 
-  async function accept(trigger: TriggerRecord, eventId: string, payload: unknown, receivedAtMs: number) {
+  async function accept(
+    trigger: TriggerRecord,
+    eventId: string,
+    payload: unknown,
+    receivedAtMs: number,
+    rejectionReason?: "gmail_message_too_large",
+  ) {
     if (!(await enabled())) return { outcome: "not_found" as const };
     const receivedAt = new Date(receivedAtMs).toISOString();
     const bounded = redactStructuredSecrets(boundUntrustedJson(payload), { marker: "[redacted]" }).value;
@@ -59,7 +65,7 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
     const quotedFields = selectReviewedFields(bounded, trigger.includeFields ?? []);
     return await storage.runImmediateTransaction(async () => {
       const job = await cronJobs.get(trigger.jobId);
-      const approved = matchesReviewedJob(trigger, job, receivedAt);
+      const approved = rejectionReason === undefined && matchesReviewedJob(trigger, job, receivedAt);
       const deliveryId = randomUUID();
       const receipt = await triggers.recordDelivery(
         {
@@ -69,7 +75,7 @@ export function createTriggerDispatchService(deps: Dependencies, now: () => Date
           eventId,
           receivedAt,
           outcome: approved ? "accepted" : "rejected",
-          reason: approved ? TRIGGER_DISPATCH_PENDING : "reviewed_job_unavailable",
+          reason: rejectionReason ?? (approved ? TRIGGER_DISPATCH_PENDING : "reviewed_job_unavailable"),
           evidenceArtifactId: deliveryId,
         },
         trigger.revision,

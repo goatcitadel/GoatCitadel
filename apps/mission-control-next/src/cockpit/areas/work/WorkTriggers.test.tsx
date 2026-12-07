@@ -3,10 +3,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TriggerManagementResponse } from "@goatcitadel/contracts";
+import {
+  notifyGatewayAccessChanged,
+  setGatewayCallerScope,
+} from "@goatcitadel/mission-control-shared/api/access-scope";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { fetchGatewayCurrentAccess } from "@goatcitadel/mission-control-shared/api/shell-client";
 import {
   createTrigger,
   fetchTriggers,
+  fetchTriggerTestReceipt,
   rebindGmailTrigger,
   rotateTriggerSecret,
   sendTriggerTest,
@@ -16,9 +22,14 @@ import { preloadCockpitDialogRuntime } from "../../ui/Dialog";
 import { WorkTriggers } from "./WorkTriggers";
 
 vi.mock("../settings/feature-switches", () => ({ useFeatureSwitchOn: () => true }));
+vi.mock("@goatcitadel/mission-control-shared/api/shell-client", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchGatewayCurrentAccess: vi.fn(),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/triggers", () => ({
   createTrigger: vi.fn(),
   fetchTriggers: vi.fn(),
+  fetchTriggerTestReceipt: vi.fn(),
   rebindGmailTrigger: vi.fn(),
   rotateTriggerSecret: vi.fn(),
   sendTriggerTest: vi.fn(),
@@ -26,6 +37,12 @@ vi.mock("@goatcitadel/mission-control-shared/api/triggers", () => ({
 
 const workspaceId = "workspace";
 const queryKey = ["cockpit-work-triggers", workspaceId];
+const operator = {
+  actorId: "triggers-test-operator",
+  actorSource: "token",
+  operatorAccess: true,
+  readStatusScope: "operator",
+} as const;
 const webhook = {
   triggerId: "wh",
   jobId: "job",
@@ -56,12 +73,14 @@ let current: TriggerManagementResponse;
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  setGatewayCallerScope(operator.actorId);
   await preloadCockpitDialogRuntime();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   current = fixture;
   vi.mocked(fetchTriggers).mockImplementation(async () => current);
+  vi.mocked(fetchGatewayCurrentAccess).mockResolvedValue(operator);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await render();
   await vi.waitFor(() => expect(container.textContent).toContain("Gmail digest"));
@@ -69,6 +88,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   act(() => root.unmount());
+  setGatewayCallerScope("");
   client.clear();
   container.remove();
 });
@@ -105,20 +125,32 @@ async function click(name: string, within: HTMLElement) {
   await act(async () => button.click());
 }
 
-function select(label: string) {
-  const element = Array.from(dialog().querySelectorAll("select")).find((node) =>
-    node.labels?.[0]?.textContent?.includes(label),
+function select(label: string, within = dialog()) {
+  const element = Array.from(within.querySelectorAll("select")).find(
+    (node) => node.labels?.[0]?.textContent?.includes(label) || node.getAttribute("aria-label") === label,
   );
   expect(element, label).toBeTruthy();
   return element!;
 }
 
-async function choose(label: string, value: string) {
-  const element = select(label);
+async function choose(label: string, value: string, within = dialog()) {
+  const element = select(label, within);
   await act(async () => {
     element.value = value;
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
+}
+
+async function search(value: string, within: HTMLElement) {
+  const input = within.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const searchButton = Array.from(input.form!.querySelectorAll("button")).find(
+    (node) => node.textContent === "Search",
+  )!;
+  await act(async () => searchButton.click());
 }
 
 async function refresh(next: TriggerManagementResponse) {
@@ -197,6 +229,9 @@ it("reconciles the same uncertain test after leaving the page even if its trigge
     .mockRejectedValueOnce(new TypeError("Network request failed"))
     .mockRejectedValueOnce(unresolvedAttempt())
     .mockResolvedValue(receipt);
+  vi.mocked(fetchTriggerTestReceipt)
+    .mockResolvedValueOnce({ type: "missing" })
+    .mockResolvedValueOnce({ type: "found", receipt });
   await click("Send test event: Digest", container);
   await click("Send test event", dialog());
   await vi.waitFor(() => expect(dialog().textContent).toContain("The outcome is still unknown"));
@@ -210,17 +245,90 @@ it("reconciles the same uncertain test after leaving the page even if its trigge
   expect((await findButton("Check test result: Digest", container)).textContent).toBe("Check test result");
   await click("Check test result", dialog());
   const calls = vi.mocked(sendTriggerTest).mock.calls;
-  expect(calls).toHaveLength(3);
+  expect(calls).toHaveLength(2);
   expect(calls[0]).toEqual([workspaceId, webhook.triggerId, 1, expect.any(String)]);
   expect(calls[1]).toEqual(calls[0]);
-  expect(calls[2]).toEqual(calls[0]);
+  expect(vi.mocked(fetchTriggerTestReceipt).mock.calls).toEqual([
+    [workspaceId, webhook.triggerId, calls[0]![3]],
+    [workspaceId, webhook.triggerId, calls[0]![3]],
+  ]);
   await vi.waitFor(() => expect(container.textContent).toContain("Test event accepted"));
   expect((await findButton("Send test event: Digest", container)).disabled).toBe(true);
   await refresh({ ...fixture, triggers: [{ ...webhook, revision: 3 }, gmail] });
   await click("Send test event: Digest", container);
   await click("Send test event", dialog());
-  expect(calls[3]).toEqual([workspaceId, webhook.triggerId, 3, expect.any(String)]);
-  expect(calls[3]![3]).not.toBe(calls[0]![3]);
+  expect(calls[2]).toEqual([workspaceId, webhook.triggerId, 3, expect.any(String)]);
+  expect(calls[2]![3]).not.toBe(calls[0]![3]);
+});
+
+it("hides an unresolved test until the same operator is verified again", async () => {
+  vi.mocked(sendTriggerTest).mockRejectedValueOnce(new TypeError("Network request failed"));
+  await click("Send test event: Digest", container);
+  await click("Send test event", dialog());
+  await vi.waitFor(() => expect(dialog().textContent).toContain("The outcome is still unknown"));
+  await click("Cancel", dialog());
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["cockpit-trigger-test-caller"] });
+  });
+  expect((await findButton("Check test result: Digest", container)).disabled).toBe(false);
+  vi.mocked(fetchGatewayCurrentAccess).mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => notifyGatewayAccessChanged(false));
+  expect((await findButton("Send test event: Digest", container)).disabled).toBe(true);
+  vi.mocked(fetchGatewayCurrentAccess).mockResolvedValueOnce({ ...operator, actorId: "other-operator" });
+  await act(async () => setGatewayCallerScope("other-operator"));
+  await vi.waitFor(async () => expect((await findButton("Send test event: Digest", container)).disabled).toBe(false));
+  await act(async () => setGatewayCallerScope(operator.actorId));
+  expect((await findButton("Check test result: Digest", container)).disabled).toBe(false);
+  vi.mocked(fetchTriggerTestReceipt).mockResolvedValue({
+    type: "found",
+    receipt: {
+      deliveryId: "original",
+      triggerId: webhook.triggerId,
+      receivedAt: "2026-12-02T00:00:00Z",
+      outcome: "accepted",
+    },
+  });
+  await click("Check test result: Digest", container);
+  await click("Check test result", dialog());
+  await vi.waitFor(() => expect(container.textContent).toContain("Test event accepted"));
+  expect(sendTriggerTest).toHaveBeenCalledTimes(1);
+});
+
+it("searches trigger and job results, clearing a filter only when its trigger leaves the list", async () => {
+  const deliveries = ["wh", "outside-a", "outside-b"].map((triggerId) => ({
+    deliveryId: triggerId,
+    triggerId,
+    receivedAt: "2026-12-02T00:00:00Z",
+    outcome: "accepted" as const,
+  }));
+  const results = { ...fixture, deliveries };
+  await refresh(results);
+  await choose("Filter by trigger", "wh", container);
+  vi.mocked(fetchTriggers).mockImplementation(async (_workspaceId, filters) => {
+    if (filters?.triggerSearch === "webhook") return { ...results, triggers: [webhook] };
+    if (filters?.triggerSearch === "gmail") return { ...results, triggers: [gmail] };
+    return results;
+  });
+  await search("webhook", container);
+  await vi.waitFor(() => expect(select("Filter by trigger", container).options).toHaveLength(2));
+  expect(select("Filter by trigger", container).value).toBe("wh");
+  expect(container.textContent).not.toContain("outside-a");
+  await search("gmail", container);
+  await vi.waitFor(() => expect(select("Filter by trigger", container).value).toBe(""));
+  expect(container.textContent).toContain("outside-a");
+  expect(container.textContent).toContain("outside-b");
+  await click("Clear search", container);
+  await vi.waitFor(() => expect(select("Filter by trigger", container).options).toHaveLength(3));
+  expect(select("Filter by trigger", container).value).toBe("");
+  await click("Create trigger", container);
+  await search("digest", dialog());
+  await vi.waitFor(() =>
+    expect(fetchTriggers).toHaveBeenCalledWith(
+      workspaceId,
+      { triggerSearch: "", jobSearch: "digest" },
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 it("surfaces a recovered Gmail gap and rebinds only the account version chosen from the dialog", async () => {

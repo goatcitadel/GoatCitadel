@@ -11,6 +11,15 @@ const config = { config: { goatcitadelRouteAccessClass: "operator" } } as const;
 const workspace = z.object({ workspaceId: z.string().trim().min(1).max(200) });
 const scopedTrigger = workspace.extend({ triggerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u) });
 const revision = z.object({ revision: z.number().int().positive() }).strict();
+const searches = z.object({
+  triggerSearch: z.string().trim().max(120).optional(),
+  jobSearch: z.string().trim().max(120).optional(),
+});
+const testAttemptKey = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((key) => key.trim().length > 0);
 const connectionId = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/u);
 const connectionRevision = z.string().regex(/^[a-f0-9]{64}$/u);
 const create = z
@@ -46,7 +55,11 @@ export const triggerManagementRoutes: FastifyPluginAsync<{
       return sendRouteError(reply, new FeatureDisabledError("inboundTriggersV1Enabled"), request.log);
   });
   fastify.get(triggersPath, config, async (request, reply) => {
-    return await withScope(request, reply, async (scope) => await service.list(scope));
+    return await withScope(request, reply, async (scope) => {
+      const filters = searches.safeParse(request.query);
+      if (!filters.success) return reply.code(400).send({ error: "Check the trigger or job search." });
+      return await service.list(scope, filters.data);
+    });
   });
   fastify.post(triggersPath, config, async (request, reply) => {
     return await withScope(request, reply, async (scope) => {
@@ -84,7 +97,20 @@ export const triggerManagementRoutes: FastifyPluginAsync<{
       async (scope, id, input) => await service.rebindGmail(scope, id, input),
     );
   });
+  fastify.get(triggersPath + "/:triggerId/test-receipt", config, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return await withScope(request, reply, async (scope) => {
+      const params = scopedTrigger.safeParse(request.params);
+      const key = testAttemptKey.safeParse(request.headers["x-idempotency-key"]);
+      if (!params.success || !key.success)
+        return reply.code(400).send({ error: "A trigger and test attempt key are required." });
+      return await service.readTestReceipt(scope, params.data.triggerId, key.data);
+    });
+  });
   fastify.post(triggersPath + "/:triggerId/test", config, async (request, reply) => {
+    if (!testAttemptKey.safeParse(request.idempotencyKey).success) {
+      return reply.code(400).send({ error: "A valid Idempotency-Key is required for a trigger test." });
+    }
     return await withTrigger(
       request,
       reply,

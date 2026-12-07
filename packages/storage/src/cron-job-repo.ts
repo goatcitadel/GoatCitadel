@@ -4,6 +4,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@goatcitadel/cont
 import type { DatabaseClient } from "./db.js";
 import { loadAndSanitize, type QuarantineEntry } from "./load-and-sanitize.js";
 import { parseJsonObject } from "./state-validators.js";
+import { triggerListSearchPattern } from "./trigger-list-search.js";
 
 export interface CronJobRepositoryOptions {
   quarantine?: { record: (entry: QuarantineEntry) => unknown };
@@ -357,8 +358,16 @@ export class CronJobRepository {
     return rows.map((row) => this.mapRow(row));
   }
 
-  public listTriggerCandidates(scope: { workspaceId: string; actorId: string }, limit: number): CronJobRecord[] {
+  public listTriggerCandidates(
+    scope: { workspaceId: string; actorId: string },
+    limit: number,
+    search?: string,
+  ): CronJobRecord[] {
     if (!Number.isSafeInteger(limit)) throw new TypeError("limit must be an integer");
+    const pattern = triggerListSearchPattern(search);
+    const searchFilter = pattern
+      ? "AND (LOWER(job_id) LIKE LOWER(@pattern) ESCAPE '!' OR LOWER(name) LIKE LOWER(@pattern) ESCAPE '!')"
+      : "";
     const jsonText = (column: "action_config_json" | "creator_authority_json", path: string) =>
       this.db.dialect === "postgres"
         ? `(gc_try_parse_jsonb(${column}) #>> '{${path.split(".").join(",")}}')`
@@ -376,9 +385,15 @@ export class CronJobRepository {
             AND ${agent("createdBy.createdByJobId")} IS NULL
             AND COALESCE(CAST(${agent("createdBy.depth")} AS TEXT), '0') = '0'
             AND (end_at IS NULL OR end_at > @now)
+            ${searchFilter}
           ORDER BY job_id ASC LIMIT @limit`,
       )
-      .all({ ...scope, now: new Date().toISOString(), limit: Math.min(100, Math.max(1, limit)) });
+      .all({
+        ...scope,
+        now: new Date().toISOString(),
+        limit: Math.min(100, Math.max(1, limit)),
+        ...(pattern ? { pattern } : {}),
+      });
     assertCronJobRows(rows);
     return rows.map((row) => this.mapRow(row));
   }

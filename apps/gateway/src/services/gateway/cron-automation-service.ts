@@ -885,7 +885,7 @@ export class CronAutomationService {
     if (current.status !== "admitting") {
       return await this.reconcileCanonicalAgentTurnChild(current);
     }
-    if (this.eventSessionRetries.isWaiting(current.runId) || (await this.isTriggerChildPaused(current))) {
+    if (this.eventSessionRetries.isWaiting(current.runId) || (await this.pauseTriggerChildIfDisabled(current))) {
       return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
     }
 
@@ -941,7 +941,7 @@ export class CronAutomationService {
           });
       }
     }
-    if (await this.isTriggerChildPaused(current)) {
+    if (await this.pauseTriggerChildIfDisabled(current, retrying)) {
       return { ...(await this.toCanonicalCronRunResult(current)), awaitingSessionRetry: true };
     }
     let admittedSummary;
@@ -1021,12 +1021,18 @@ export class CronAutomationService {
     });
   }
 
-  private async isTriggerChildPaused(current: CronRunRecord): Promise<boolean> {
-    return (
-      isInboundTriggerEventType(current.actionSnapshot.eventSource?.eventType) &&
-      !(await this.deps.isFeatureEnabled("inboundTriggersV1Enabled")) &&
-      (await this.readEventOccurrenceChild(current)) !== "exists"
-    );
+  private async pauseTriggerChildIfDisabled(
+    current: CronRunRecord,
+    retrying?: Parameters<CronEventSessionRetries["pause"]>[1],
+  ): Promise<boolean> {
+    if (
+      !isInboundTriggerEventType(current.actionSnapshot.eventSource?.eventType) ||
+      (await this.deps.isFeatureEnabled("inboundTriggersV1Enabled")) ||
+      (await this.readEventOccurrenceChild(current)) === "exists"
+    )
+      return false;
+    this.eventSessionRetries.pause(current.runId, retrying);
+    return true;
   }
 
   /** Whether the occurrence's deterministic durable child was committed; "unknown" if it could not be read. */

@@ -84,10 +84,10 @@ test("SQLite trigger and delivery lists are bounded and fenced by workspace and 
     [another.triggerId, owned.triggerId],
   );
 
-  const createJob = async (jobId: string, workspaceId: string, actorId: string, enabled = true) => {
+  const createJob = async (jobId: string, workspaceId: string, actorId: string, enabled = true, name = jobId) => {
     const job = await db.cronJobs.upsert({
       jobId,
-      name: jobId,
+      name,
       action: "agent_turn",
       schedule: "* * * * * UTC",
       enabled,
@@ -103,12 +103,28 @@ test("SQLite trigger and delivery lists are bounded and fenced by workspace and 
     });
     return db.cronJobs.bindCreatorAuthority(job.jobId, job.revision, { actorId, source: "authenticated_operator" });
   };
-  await createJob("00-foreign-workspace", "foreign", scope.actorId);
+  await createJob("00-foreign-workspace", "foreign", scope.actorId, true, "Private job name");
   await createJob("01-foreign-actor", scope.workspaceId, "another-operator");
   await createJob("02-disabled", scope.workspaceId, scope.actorId, false);
   const candidate = await createJob("03-candidate", scope.workspaceId, scope.actorId);
-  await createJob("04-candidate", scope.workspaceId, scope.actorId);
+  const later = await createJob("04-candidate", scope.workspaceId, scope.actorId, true, "Monthly 50%_! review");
   assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1), [candidate]);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, " 04-CANDIDATE "), [later]);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, " MONTHLY 50%_! "), [later]);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, "private job name"), []);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, "01-foreign-actor"), []);
+
+  const linked = await db.triggers.create({ ...trigger, triggerId: "trigger-last", jobId: later.jobId });
+  await db.triggers.create({ ...trigger, triggerId: "trigger-foreign-job", jobId: "00-foreign-workspace" });
+  assert.deepEqual(await db.triggers.listByActor(scope, 1, " GGER-B "), [another]);
+  assert.deepEqual(await db.triggers.listByActor(scope, 1, "MONTHLY 50%_!"), [linked]);
+  assert.deepEqual(await db.triggers.listByActor(scope, 1, "private job name"), []);
+  for (const wildcard of ["%", "_", "!"]) {
+    assert.deepEqual(await db.triggers.listByActor(scope, 1, wildcard), [linked]);
+    assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, wildcard), [later]);
+  }
+  assert.deepEqual(await db.triggers.listByActor(scope, 1, "x' OR 1=1 --"), []);
+  assert.deepEqual(await db.cronJobs.listTriggerCandidates(scope, 1, "x' OR 1=1 --"), []);
   await db.close();
 });
 

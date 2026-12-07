@@ -40,12 +40,12 @@ export function ConfirmTriggerChange({
   const description =
     action === "test"
       ? reconcile
-        ? `The result is unknown. Checking can complete the original test for ${name} if it did not reach GoatCitadel.`
+        ? `Check the original test for ${name}. If GoatCitadel has no receipt, it can complete the same test request.`
         : `An accepted test event can start ${name} and count toward today's run cap.`
       : action === "rotate"
         ? `The current signing secret for ${name} stops working immediately. Update the sender with the new secret.`
         : item.enabled
-          ? `${name} will stop accepting new deliveries. Existing runs continue.`
+          ? `${name} will stop accepting new deliveries. Pending deliveries may be dropped. Runs that have started continue.`
           : `${name} will start accepting new deliveries.`;
   return (
     <Dialog

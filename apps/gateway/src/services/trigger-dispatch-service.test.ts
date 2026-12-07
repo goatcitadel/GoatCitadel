@@ -177,6 +177,24 @@ describe("trigger dispatch", { timeout: 60_000 }, () => {
     }
   });
 
+  it("records an oversized Gmail delivery without spending a run or blocking the next message", async () => {
+    const f = await setup("gmail");
+    try {
+      const service = f.makeService();
+      const tooLarge = await service.accept(f.trigger, "oversized-mail", {}, now.getTime(), "gmail_message_too_large");
+      expect(tooLarge).toMatchObject({
+        outcome: "inserted",
+        delivery: { outcome: "rejected", reason: "gmail_message_too_large" },
+      });
+      await service.accept(f.trigger, "next-mail", data, now.getTime());
+      await service.sweep();
+      expect(f.runCronJobNow).toHaveBeenCalledOnce();
+      expect(await f.storage.triggers.getDelivery(f.trigger, "next-mail")).toMatchObject({ outcome: "accepted" });
+    } finally {
+      await f.close();
+    }
+  });
+
   it("daily cap stops runs even across a new dispatcher instance", async () => {
     const f = await setup();
     try {
