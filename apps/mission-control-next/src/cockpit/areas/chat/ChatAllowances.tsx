@@ -1,10 +1,11 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ToolGrantRecord } from "@goatcitadel/contracts";
 import { fetchToolGrants, revokeToolGrant } from "@goatcitadel/mission-control-shared/api/approvals";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { Button } from "../../ui/Button";
 import { TimeText } from "../../ui/TimeText";
+import { rememberedGrantSubject } from "../inbox/remembered-subject";
 import { useMinuteClock } from "../inbox/use-minute-clock";
 import { presentApprovalAction } from "./chat-vocabulary";
 
@@ -35,10 +36,13 @@ function EndAllowance({
   grant,
   scope,
   onEnded,
+  undo = false,
 }: {
   grant: ToolGrantRecord;
   scope: ReturnType<typeof useChatAllowances>;
   onEnded: (alreadyEnded: boolean) => void;
+  /** On the turn that just remembered it, ending the allowance reads as undoing that choice. */
+  undo?: boolean;
 }) {
   const client = useQueryClient();
   const errorId = useId();
@@ -88,20 +92,22 @@ function EndAllowance({
       <Button
         type="button"
         size="sm"
-        variant="danger"
+        variant={undo ? "secondary" : "danger"}
         disabled={busy}
-        aria-label={`End allowance for ${tool}`}
+        aria-label={undo ? `Undo: ${rememberedGrantSubject(grant)}` : `End allowance for ${tool}`}
         aria-describedby={end.isError ? errorId : undefined}
         onClick={() => {
           if (scope.access.current() && isActive(grant, Date.now()) && !client.isMutating({ mutationKey, exact: true }))
             end.mutate();
         }}
       >
-        {busy ? "Ending allowance…" : "End allowance"}
+        {undo ? (busy ? "Undoing…" : "Undo") : busy ? "Ending allowance…" : "End allowance"}
       </Button>
       {end.isError ? (
         <p id={errorId} role="alert">
-          Could not confirm that the allowance ended. Try again.
+          {undo
+            ? "Could not confirm that this was undone. Try again."
+            : "Could not confirm that the allowance ended. Try again."}
         </p>
       ) : null}
     </>
@@ -116,13 +122,20 @@ export function ChatAllowanceReceipt({
 }: ChatScope & { grant: ToolGrantRecord; message: string }) {
   const scope = useChatAllowances(chat, grant.scope === "workspace" ? "workspace" : "session");
   const [ended, setEnded] = useState(false);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  // Undo removes its own button, so focus moves to the result instead of dropping to the page.
+  useEffect(() => {
+    if (ended && (!document.activeElement || document.activeElement === document.body)) {
+      statusRef.current?.focus({ preventScroll: true });
+    }
+  }, [ended]);
   const recorded = scope.query.data?.find((item) => item.grantId === grant.grantId);
   const now = Math.max(useMinuteClock(grant.expiresAt), Date.now());
   const expired = Date.parse(grant.expiresAt ?? "") <= now;
   const tool = presentApprovalAction(grant.toolPattern);
   const status =
     ended || recorded?.revokedAt
-      ? `Allowance ended for ${tool}.`
+      ? "Undone. This approval is no longer remembered."
       : expired
         ? `Allowance expired for ${tool}.`
         : scope.query.isError
@@ -132,22 +145,27 @@ export function ChatAllowanceReceipt({
             : message;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
-      <AllowanceStatus message={status} />
+      <AllowanceStatus ref={statusRef} message={status} />
       {!ended && !expired && scope.query.isError ? (
         <Button type="button" size="sm" onClick={() => void scope.query.refetch()}>
           Try again
         </Button>
       ) : null}
       {!ended && !scope.query.isError && recorded && isActive(recorded, now) ? (
-        <EndAllowance grant={recorded} scope={scope} onEnded={() => setEnded(true)} />
+        <EndAllowance undo grant={recorded} scope={scope} onEnded={() => setEnded(true)} />
       ) : null}
     </div>
   );
 }
 
-function AllowanceStatus({ message }: { message: string }) {
+function AllowanceStatus({ message, ref }: { message: string; ref?: Ref<HTMLParagraphElement> }) {
   return (
-    <p role="status" className={message ? "mt-2" : "sr-only"}>
+    <p
+      ref={ref}
+      role="status"
+      tabIndex={ref ? -1 : undefined}
+      className={message ? "mt-2 min-w-0 wrap-anywhere outline-none" : "sr-only"}
+    >
       {message}
     </p>
   );
@@ -187,6 +205,7 @@ function ChatAllowanceList(chat: ChatScope) {
               ...(grant.constraints?.writeRoots ?? []),
               ...(grant.constraints?.referenceRoots?.map((root) => root.label) ?? []),
               ...(googleRead ? [`Google connection ${googleRead.connectionId}`] : []),
+              ...(grant.argsSha256 ? ["Only with exactly the same settings"] : []),
               ...(googleRead?.calendarId ? [`Calendar ${googleRead.calendarId}`] : []),
             ];
             return (

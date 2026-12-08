@@ -13,6 +13,11 @@ export const TOOL_GRANT_SCOPE_LABELS: Record<ToolGrantScope, string> = {
   chamber: "Chamber",
 };
 
+/** Remembered from a Chat approval, or a folder opened from one. */
+export function isFromChatApproval(grant: ToolGrantRecord): boolean {
+  return grant.decision === "allow" && Boolean(grant.sourceApprovalId || grant.constraints?.writeRootsApprovalId);
+}
+
 /** "session.status · Allow · Workspace": the pattern, then what it does and where. Never the grant ID. */
 export function describeToolGrant(grant: Pick<ToolGrantRecord, "toolPattern" | "decision" | "scope">): string {
   return [

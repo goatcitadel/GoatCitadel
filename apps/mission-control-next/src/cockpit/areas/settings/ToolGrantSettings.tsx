@@ -8,7 +8,6 @@ import { loadToolGrantsSnapshot } from "../../../features/native-routes/settings
 import { useToolGrantActions } from "../../../features/native-routes/settings/use-tool-grant-actions";
 import {
   defaultToolGrantExpiry,
-  describeToolGrantAvailability,
   matchesToolGrant,
 } from "../../../features/native-routes/settings/helpers/permission-helpers";
 import { Button } from "../../ui/Button";
@@ -18,17 +17,29 @@ import { cockpitInputClass } from "../../ui/input-class";
 import { ToolGrantDetails } from "./ToolGrantDetails";
 import { ToolGrantFields } from "./ToolGrantFields";
 import { RulesPrecedenceLink } from "./RulesPrecedence";
-import { describeToolGrant, TOOL_GRANT_DECISION_LABELS, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
+import { ToolGrantSourceFilter } from "./ToolGrantSourceFilter";
+import { ToolGrantSummary } from "./ToolGrantSummary";
+import { rememberedGrantSubject } from "../inbox/remembered-subject";
+import {
+  describeToolGrant,
+  isFromChatApproval,
+  TOOL_GRANT_DECISION_LABELS,
+  TOOL_GRANT_TYPE_LABELS,
+} from "./tool-grant-labels";
 import { useToolGrantScopeLabel } from "./use-tool-grant-scope";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 
 const PAGE_SIZE = 30;
+const grantName = (grant: ToolGrantRecord) =>
+  isFromChatApproval(grant) ? rememberedGrantSubject(grant) : describeToolGrant(grant);
+
 export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
   const scopeLabel = useToolGrantScopeLabel();
   const [search, setSearch] = useState(""),
     [selectedTool, setSelectedTool] = useState("");
   const [grantSearch, setGrantSearch] = useState(""),
+    [fromChat, setFromChat] = useState(false),
     [limit, setLimit] = useState(PAGE_SIZE);
   const [detail, setDetail] = useState<ToolGrantRecord | null>(null),
     [discardOpen, setDiscardOpen] = useState(false);
@@ -69,8 +80,9 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
   const grants = grantsReady
     ? owner.data!.grants.filter(
         (item) =>
+          (!fromChat || isFromChatApproval(item)) &&
           (!selectedTool || matchesToolGrant(item, selectedTool)) &&
-          `${item.toolPattern} ${item.scope} ${item.scopeRef} ${item.decision} ${item.grantId}`
+          `${grantName(item)} ${item.toolPattern} ${item.scope} ${item.scopeRef} ${item.decision} ${item.grantId}`
             .toLowerCase()
             .includes(grantSearch.toLowerCase()),
       )
@@ -194,6 +206,13 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
       </div>
       <div className="space-y-3 border-t border-line-subtle pt-3">
         <h4 className="text-sm font-semibold text-fg">Recorded grants</h4>
+        <ToolGrantSourceFilter
+          fromChat={fromChat}
+          onChange={(next) => {
+            setFromChat(next);
+            setLimit(PAGE_SIZE);
+          }}
+        />
         <Field label="Find recorded grant">
           {(fieldProps) => (
             <input
@@ -219,13 +238,11 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
         <ul className="divide-y divide-line-subtle">
           {grants.slice(0, limit).map((grant) => {
             const attempt = actions.attemptFor(`revoke:${grant.grantId}`);
-            const name = describeToolGrant(grant);
+            const name = grantName(grant);
             return (
               <li key={grant.grantId} className="min-w-0 space-y-2 py-3">
                 <p className="break-words text-sm font-semibold text-fg">{name}</p>
-                <p className="break-words text-xs text-fg-secondary">
-                  {scopeLabel(grant)} · {describeToolGrantAvailability(grant)}
-                </p>
+                <ToolGrantSummary grant={grant} />
                 {attempt?.phase === "uncertain" ? (
                   <p role="status" className="text-xs text-status-waiting">
                     {attempt.message}
@@ -317,6 +334,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
         ) : null}
         {record ? (
           <div className="space-y-2 break-words text-sm text-fg">
+            {isFromChatApproval(record) ? <p>{rememberedGrantSubject(record)}</p> : null}
             <p>
               {record.toolPattern} · {TOOL_GRANT_DECISION_LABELS[record.decision] ?? "Unknown decision"}
             </p>

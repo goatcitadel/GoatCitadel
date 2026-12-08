@@ -190,6 +190,100 @@ it("reviews a revocation in operator words: decision label, workspace name, no g
   expect(api.revokeToolGrant).not.toHaveBeenCalled();
 });
 
+it("filters to grants from Chat approvals and shows what each covers, its end and its use", async () => {
+  const base = {
+    decision: "allow",
+    scope: "workspace",
+    scopeRef: "workspace-a",
+    createdBy: "operator",
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  api.fetchToolGrants.mockResolvedValue({
+    items: [
+      { ...base, grantId: "manual", toolPattern: "git.status", grantType: "persistent" },
+      {
+        ...base,
+        grantId: "site",
+        toolPattern: "http.get",
+        grantType: "ttl",
+        expiresAt: "2099-01-06T12:00:00.000Z",
+        constraints: { allowedHosts: ["docs.example.com"] },
+        sourceApprovalId: "approval-1",
+        useCount: 12,
+        lastUsedAt: "2026-12-02T00:00:00.000Z",
+      },
+      {
+        ...base,
+        grantId: "tests",
+        toolPattern: "tests.run",
+        scope: "session",
+        scopeRef: "chat-secret-id",
+        grantType: "persistent",
+        argsSha256: "a".repeat(64),
+        sourceApprovalId: "approval-2",
+        useCount: 0,
+      },
+      {
+        ...base,
+        grantId: "folder",
+        toolPattern: "fs.write",
+        grantType: "ttl",
+        expiresAt: "2099-01-06T12:00:00.000Z",
+        constraints: { writeRoots: ["D:/reports"], writeRootsApprovalId: "approval-3" },
+      },
+    ],
+  });
+  await render();
+  const text = (node: ReactTestRenderer["root"]): string =>
+    node.children.map((child) => (typeof child === "string" ? child : text(child))).join("");
+  const rows = () => view!.root.findAllByType("li").map(text);
+  expect(rows()).toHaveLength(4);
+  expect(button("All").props["aria-pressed"]).toBe(true);
+
+  await act(async () => button("From Chat approvals").props.onClick({}));
+  expect(button("From Chat approvals").props["aria-pressed"]).toBe(true);
+  const [site, tests, folder] = rows();
+  expect(rows()).toHaveLength(3);
+  expect(site).toContain("Fetching from docs.example.com");
+  expect(site).toMatch(/Workspace: This workspace · Expires .*2099.* · Used 12 times, last used /);
+  expect(tests).toContain("Test runs with exactly the same settings");
+  expect(tests).toContain("One chat · Until revoked · Not used yet");
+  expect(tests).not.toContain("chat-secret-id");
+  // Folder grants also come from a Chat approval, but older ones were not counted, so no use is claimed.
+  expect(folder).toContain("D:/reports");
+  expect(folder).not.toContain("Not used yet");
+
+  await act(async () => button("All").props.onClick({}));
+  expect(rows()).toHaveLength(4);
+});
+
+it("marks a revoked Chat approval as revoked instead of showing when it would have ended", async () => {
+  api.fetchToolGrants.mockResolvedValue({
+    items: [
+      {
+        grantId: "site",
+        toolPattern: "http.get",
+        decision: "allow",
+        scope: "workspace",
+        scopeRef: "workspace-a",
+        grantType: "ttl",
+        createdBy: "operator",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        expiresAt: "2099-01-06T12:00:00.000Z",
+        revokedAt: "2026-12-02T00:00:00.000Z",
+        constraints: { allowedHosts: ["docs.example.com"] },
+        sourceApprovalId: "approval-1",
+        useCount: 1,
+      },
+    ],
+  });
+  await render();
+  const row = JSON.stringify(view!.toJSON());
+  expect(row).toContain("revoked ");
+  expect(row).not.toContain("2099");
+  expect(row).toContain("Used once");
+});
+
 it("keeps separate unsent drafts for the same workspace/tool across installations", async () => {
   await render();
   await act(async () => input("Tool pattern").props.onChange({ target: { value: "installation-a.*" } }));

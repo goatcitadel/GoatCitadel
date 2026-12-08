@@ -26,6 +26,11 @@ describe("chat-pending-approval", () => {
     expect(isApprovalForCancelledTurn(threadWithStatus("completed", runs) as never, "approval-stopped")).toBe(false);
     expect(isApprovalForCancelledTurn(null, "approval-stopped")).toBe(false);
   });
+  it("keeps whether an approval can be remembered when the thread updates its text, but not for another approval", () => {
+    const current = { approvalId: "approval-1", toolName: "http.get", rememberable: true };
+    expect(mergePendingApproval(current, { approvalId: "approval-1", reason: "New text" })?.rememberable).toBe(true);
+    expect(mergePendingApproval(current, { approvalId: "approval-2" })?.rememberable).toBeUndefined();
+  });
   it("derives pending approvals from the selected waiting turn", () => {
     expect(deriveThreadPendingApproval(null)).toBeNull();
     expect(deriveThreadPendingApproval(threadWithStatus("completed", []) as never)).toBeNull();

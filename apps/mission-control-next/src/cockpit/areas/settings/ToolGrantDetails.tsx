@@ -3,6 +3,7 @@ import { Dialog } from "../../ui/Dialog";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 import { TOOL_GRANT_DECISION_LABELS, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
+import { ToolGrantUse } from "./ToolGrantSummary";
 import { useToolGrantScopeLabel } from "./use-tool-grant-scope";
 
 export function ToolGrantDetails({ grant, onClose }: { grant: ToolGrantRecord | null; onClose: () => void }) {
@@ -45,6 +46,14 @@ export function ToolGrantDetails({ grant, onClose }: { grant: ToolGrantRecord | 
             </dd>
             <dt>Uses remaining</dt>
             <dd>{grant.usesRemaining ?? "Not counted"}</dd>
+            {grant.sourceApprovalId ? (
+              <>
+                <dt>Use</dt>
+                <dd>
+                  <ToolGrantUse grant={grant} />
+                </dd>
+              </>
+            ) : null}
           </dl>
           <TechnicalDetails label="Grant identity">
             <dl className="cockpit-definition-grid grid gap-x-3 gap-y-2">
@@ -52,6 +61,18 @@ export function ToolGrantDetails({ grant, onClose }: { grant: ToolGrantRecord | 
               <dd className="break-all font-mono text-xs">{grant.grantId}</dd>
               <dt>Scope reference</dt>
               <dd className="break-all font-mono text-xs">{grant.scopeRef}</dd>
+              {grant.sourceApprovalId ? (
+                <>
+                  <dt>Remembered from approval</dt>
+                  <dd className="break-all font-mono text-xs">{grant.sourceApprovalId}</dd>
+                </>
+              ) : null}
+              {grant.argsSha256 ? (
+                <>
+                  <dt>Settings fingerprint</dt>
+                  <dd className="break-all font-mono text-xs">{grant.argsSha256}</dd>
+                </>
+              ) : null}
               {grant.constraints?.writeRootsApprovalId ? (
                 <>
                   <dt>Opened from approval</dt>

@@ -1,6 +1,9 @@
 import type { ChatSessionRecord, ChatThreadResponse, ChatUserInputPromptResponse } from "@goatcitadel/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getGatewayAccessRevision, getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
+import {
+  getGatewayAccessRevision,
+  getGatewayCallerScopeRevision,
+} from "@goatcitadel/mission-control-shared/api/access-scope";
 import { fetchChatPendingApprovals } from "@goatcitadel/mission-control-shared/api/client";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { recordClientDiagnostic } from "@goatcitadel/mission-control-shared/state/dev-diagnostics-store";
@@ -153,6 +156,7 @@ export function useChatOperatorPrompts({
       saveCandidateOnSuccess:
         typeof active.details?.saveCandidateOnSuccess === "boolean" ? active.details.saveCandidateOnSuccess : undefined,
       remainingCount: response.remainingCount,
+      rememberable: active.rememberable === true,
       affectedResources: Array.isArray(active.details?.affectedResources)
         ? active.details.affectedResources.filter((value): value is string => typeof value === "string")
         : undefined,
@@ -273,6 +277,32 @@ export function useChatOperatorPrompts({
     };
   }, [refreshPendingApprovalQueue, scope, selectedSessionId, selectedSession?.sessionId]);
 
+  // Approvals from the live stream or the thread do not say whether they can be remembered; the queue does.
+  // Only that answer is copied: the queue can lag behind the stream, so it must not clear or replace the prompt.
+  const unansweredApprovalId =
+    pendingApproval && pendingApproval.rememberable === undefined ? pendingApproval.approvalId : null;
+  const unansweredSessionId = pendingApproval?.sessionId?.trim() || selectedSessionId;
+  useEffect(() => {
+    if (!unansweredApprovalId || !unansweredSessionId) return;
+    let cancelled = false;
+    const revision = getGatewayAccessRevision();
+    void fetchChatPendingApprovals(unansweredSessionId)
+      .then(({ items }) => {
+        const item = items.find((entry) => entry.approvalId === unansweredApprovalId);
+        if (!item || cancelled || revision !== getGatewayAccessRevision()) return;
+        setPendingApproval((current) =>
+          current?.approvalId === unansweredApprovalId
+            ? { ...current, rememberable: item.rememberable === true }
+            : current,
+        );
+      })
+      // Without an answer the prompt still offers "once" and "deny".
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, unansweredApprovalId, unansweredSessionId]);
+
   const runPromptAction = useCallback(
     async <T>(
       source: "approval" | "user_input" | "branch_select",
@@ -318,7 +348,16 @@ export function useChatOperatorPrompts({
         }
       }
     },
-    [scope, historicalReadOnly, historicalRevisionRef, historicalRevision, selectionRevisionRef, selectionRevision, setError, setActionPending],
+    [
+      scope,
+      historicalReadOnly,
+      historicalRevisionRef,
+      historicalRevision,
+      selectionRevisionRef,
+      selectionRevision,
+      setError,
+      setActionPending,
+    ],
   );
 
   const handleSelectBranchTurn = useCallback(
@@ -359,7 +398,16 @@ export function useChatOperatorPrompts({
         () => matches(promptsRef.current.approval),
       );
     },
-    [loadSessionCoreState, pendingApproval, pushLocalNotice, refreshPendingApprovalQueue, selectedSession, selectedSessionId, runPromptAction, scope],
+    [
+      loadSessionCoreState,
+      pendingApproval,
+      pushLocalNotice,
+      refreshPendingApprovalQueue,
+      selectedSession,
+      selectedSessionId,
+      runPromptAction,
+      scope,
+    ],
   );
   const handleApprovePending = useCallback(
     (allowScope: "once" | "session" | "workspace" = "once") => handleApprovalDecision(allowScope),

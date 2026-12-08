@@ -158,7 +158,7 @@ export async function submitInboxApproval({
           grant.scopeRef !== scopeRef ||
           grant.toolPattern !== approval.kind ||
           grant.decision !== "allow" ||
-          // Only a thread's "don't ask again" has no end date.
+          // Only "Always in this chat" has no end date.
           (choice === "session"
             ? grant.grantType !== "persistent" || Boolean(grant.expiresAt)
             : grant.grantType !== "ttl" || !Number.isFinite(expires)))
@@ -166,12 +166,10 @@ export async function submitInboxApproval({
         throw new Error("The recorded allowance does not match the selected scope and tool.");
       }
       const message = grant
-        ? `Approved. This ${scope === "workspace" ? "workspace" : "thread"} allows ${rememberedSubject(approval)} until ${
-            choice === "session" ? "you end the allowance" : formatAbsoluteTime(expires)
-          }.`
-        : repeat
-          ? "Approved once. The recurring allowance could not be created."
-          : "Approved once. The temporary allowance could not be created.";
+        ? `Approved and remembered: ${rememberedSubject(approval)} in this ${
+            scope === "workspace" ? "workspace" : "chat"
+          }, until ${choice === "session" ? "you end it" : formatAbsoluteTime(expires)}.`
+        : "Approved once. The approval could not be remembered.";
       updateInboxApprovalAttempt(workspaceId, approval.approvalId, token, "resolved", message);
       return { message, grant };
     }

@@ -115,8 +115,10 @@ export function InlineApprovalPrompt({
 
   const scopeSummary =
     persistentAllowAvailable && !codeModeApproval
-      ? "Allow once resumes just this request. Session allow keeps the same tool available in this chat session. Workspace allow creates a narrow reusable grant inside the current workspace."
-      : "Allow once resumes only this approval. Persistent grants are not available for governed Code Mode runs.";
+      ? "Allow once resumes just this request. Session allow stops asking for the same thing in this chat until you end it. Workspace allow does the same in the current workspace for 30 days."
+      : codeModeApproval
+        ? "Allow once resumes only this approval. Persistent grants are not available for governed Code Mode runs."
+        : "Allow once resumes only this approval. This kind of request asks every time.";
 
   return (
     <div className={`chat-approval-card${expiryState.expired ? " is-expired" : ""}${isLowTime ? " is-low-time" : ""}`}>
@@ -187,7 +189,7 @@ export function InlineApprovalPrompt({
               aria-controls={confirmWorkspaceAllow ? workspaceAllowConfirmationId : undefined}
               title={
                 workspaceAllowAvailable
-                  ? "Allow this exact tool for the current workspace."
+                  ? "Stop asking for the same thing in the current workspace for 30 days."
                   : "Workspace context is required."
               }
             >
@@ -212,7 +214,7 @@ export function InlineApprovalPrompt({
           aria-label="Confirm workspace access"
         >
           <p className="chat-approval-reason" role="status">
-            Not approved yet. Confirm below to allow this tool in the current workspace until you revoke it.
+            Not approved yet. Confirm below to stop asking for the same thing in the current workspace for 30 days.
           </p>
           <div className="chat-approval-actions">
             <button

@@ -17,6 +17,7 @@ export interface ChatPendingApprovalState {
   remainingCount?: number;
   affectedResources?: string[];
   codePreview?: string;
+  rememberable?: boolean;
 }
 
 export function ChatPendingApprovalPanel(props: {
@@ -75,7 +76,7 @@ export function ChatPendingApprovalPanel(props: {
           approvalsHref ?? `?space=operate&page=approvals&approvalId=${encodeURIComponent(pendingApproval.approvalId)}`
         }
         workspaceAllowAvailable={Boolean(workspaceId?.trim())}
-        persistentAllowAvailable={!codeModeApproval}
+        persistentAllowAvailable={pendingApproval.rememberable === true && !codeModeApproval}
         onApproveOnce={() => onApprove("once")}
         onApproveInSession={() => onApprove("session")}
         onApproveInWorkspace={() => onApprove("workspace")}

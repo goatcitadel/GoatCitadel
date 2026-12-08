@@ -79,6 +79,7 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   CAPABILITY_LIFECYCLE_APPROVAL_KIND,
+  canOfferChatToolRepeatGrant,
   canonicalJsonString,
   classifyToolEffectPotential,
   ConflictError,
@@ -385,6 +386,8 @@ export interface CodeModeApprovalQueueItem {
   createdAt: string;
   stale: boolean;
   staleReason?: string;
+  /** Whether it can be allowed for the Chat or workspace. The Gateway checks again when it is approved. */
+  rememberable: boolean;
   details?: Record<string, unknown>;
 }
 
@@ -1941,6 +1944,11 @@ export class CapabilitySystemService {
           details: item.details,
           stale: Boolean(staleReason),
           staleReason,
+          rememberable: Boolean(
+            !staleReason &&
+            approval?.linkage?.workspaceId &&
+            canOfferChatToolRepeatGrant(approval, item.sessionId, approval.linkage.workspaceId),
+          ),
         } satisfies CodeModeApprovalQueueItem;
         return redactStructuredSecrets(queueItem).value;
       }),

@@ -17,6 +17,8 @@ export interface PendingApprovalRecord {
   remainingCount?: number;
   affectedResources?: string[];
   codePreview?: string;
+  /** The Gateway's answer on whether it can be allowed beyond once. Absent until the approval queue is read. */
+  rememberable?: boolean;
 }
 
 export function deriveThreadPendingApproval(thread: ChatThreadResponse | null): PendingApprovalRecord | null {
@@ -88,5 +90,6 @@ export function mergePendingApproval(
     remainingCount: next.remainingCount ?? current.remainingCount,
     affectedResources: next.affectedResources ?? current.affectedResources,
     codePreview: next.codePreview ?? current.codePreview,
+    rememberable: next.rememberable ?? current.rememberable,
   };
 }
