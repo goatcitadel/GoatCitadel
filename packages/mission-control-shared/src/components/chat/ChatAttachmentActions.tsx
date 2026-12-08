@@ -6,6 +6,7 @@ const OBJECT_URL_REVOKE_DELAY_MS = 5 * 60 * 1000;
 type AttachmentAction = "open" | "download";
 
 export interface ChatAttachmentActionsProps {
+  showOpen?: boolean;
   attachmentId: string;
   fileName: string;
   className?: string;
@@ -125,6 +126,7 @@ export function ChatAttachmentActions({
   className = "mc-next-attachment-preview-actions",
   buttonClassName = "mc-next-attachment-preview-action",
   statusClassName = "mc-next-attachment-action-status",
+  showOpen = true,
   openLabel = "Open",
   downloadLabel = "Download",
   onError,
@@ -156,15 +158,17 @@ export function ChatAttachmentActions({
   const disabled = busyAction !== null;
   return (
     <div className={className}>
-      <button
-        type="button"
-        className={buttonClassName}
-        disabled={disabled}
-        onClick={() => void runAction("open")}
-        aria-label={`Open attachment ${fileName}`}
-      >
-        {busyAction === "open" ? "Opening..." : openLabel}
-      </button>
+      {showOpen ? (
+        <button
+          type="button"
+          className={buttonClassName}
+          disabled={disabled}
+          onClick={() => void runAction("open")}
+          aria-label={`Open attachment ${fileName}`}
+        >
+          {busyAction === "open" ? "Opening..." : openLabel}
+        </button>
+      ) : null}
       <button
         type="button"
         className={buttonClassName}

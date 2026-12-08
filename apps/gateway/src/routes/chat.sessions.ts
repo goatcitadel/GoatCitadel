@@ -277,7 +277,8 @@ const generatedArtifactsQuerySchema = z.object({
   workspaceId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
   sourceSurface: chatOnlyModeSchema.optional(),
-  kind: z.enum(["markdown", "html", "mermaid", "code", "text"]).optional(),
+  kind: z.enum(["markdown", "html", "mermaid", "code", "text", "image", "video"]).optional(),
+  mediaType: z.enum(["media", "image", "video", "other"]).optional(),
   limit: z.coerce.number().int().positive().max(1000).default(300),
 });
 

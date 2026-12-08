@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  readGeneratedMediaReference,
   redactSecretText,
   redactStructuredSecrets,
   type ChatGeneratedArtifactRecord,
@@ -111,7 +112,8 @@ export function projectChatStreamChunkForPublic<T extends ChatStreamChunk | Chat
 export function projectChatGeneratedArtifactForPublic(
   artifact: ChatGeneratedArtifactRecord,
 ): ChatGeneratedArtifactRecord {
-  const projected = redactStructuredSecrets(artifact);
+  const media = readGeneratedMediaReference(artifact);
+  const projected = redactStructuredSecrets(media ? { ...artifact, media } : artifact);
   const contentRedacted = projected.redactedPaths.includes("$.content");
   // Design advisories are derived from the canonical content before projection; once the
   // content is redacted they would describe (and locate lines in) text the reader cannot see.

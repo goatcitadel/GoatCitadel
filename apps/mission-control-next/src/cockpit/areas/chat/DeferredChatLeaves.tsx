@@ -394,7 +394,8 @@ export function DeferredChatApprovalTarget({ approval }: { approval?: ApprovalRe
     (typeof targetPreview.path === "string" ||
       typeof targetPreview.target === "string" ||
       (typeof targetPreview.command === "string" && typeof targetPreview.toolName === "string") ||
-      (approval?.kind === "code_mode.run" && typeof targetPreview.codePreview === "string"));
+      (approval?.kind === "code_mode.run" && typeof targetPreview.codePreview === "string") ||
+      (approval?.kind === "video.generate" && Boolean(targetPreview.videoGeneration)));
   if (!showTarget) return null;
   return (
     <DeferredChatLeaf label="Approval target" identity={approval?.approvalId} fallback={null}>

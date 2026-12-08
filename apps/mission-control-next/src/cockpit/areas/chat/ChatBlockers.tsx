@@ -4,11 +4,13 @@ import { RiskBadge } from "../../ui/RiskBadge";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
+import type { ChatThreadTurnRecord, ToolGrantRecord } from "@goatcitadel/contracts";
+
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { useEffect, useRef, useState } from "react";
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { ChatApprovalRenderer } from "./ChatApprovalRenderer";
+import { DeferredVideoFollowUpApproval } from "./DeferredChatMedia";
 import { approvalExpiryLabel } from "../inbox/approval-preview";
 import { useGatewayUnavailable } from "../../app/gateway-unavailable-context";
 import { approvalExpiredUnresolved } from "../inbox/approval-settlement";
@@ -146,6 +148,21 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
   const approvalWaiting = Boolean(approval) && !ownedByCodeModeCard && !decided && !lapsed;
   useReportWaitingDecision(approvalWaiting ? "approval" : input && !skipped.has(questionScope) ? "question" : null);
   const deadlineCheck = useApprovalDeadlineCheck({ approvalId, lapsed, read: () => recordQuery.refetch() });
+  function refreshApproval() {
+    void recordQuery.refetch();
+    props.onRefreshThread();
+  }
+  function recordAllowance(message: string, grant?: ToolGrantRecord) {
+    if (!approval || !currentChatAccess()) return;
+    setTemporaryGrantReceipt({
+      scope: chatAccessScope,
+      approvalId: approval.approvalId,
+      turnId: reviewedApproval?.linkage?.turnId,
+      message,
+      grant,
+    });
+    refreshApproval();
+  }
   function continuationHref(destination: "/inbox", selectedApprovalId?: string) {
     const parameters = new URLSearchParams(search);
     parameters.set("workspaceId", workspaceId);
@@ -296,18 +313,7 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
                 setApprovedRead({ workspaceId, turnId: latestTurn.turnId, toolRunId: linkedRead.toolRunId });
               }
             }}
-            onTemporaryGrantResolved={(message, grant) => {
-              if (!currentChatAccess()) return;
-              setTemporaryGrantReceipt({
-                scope: chatAccessScope,
-                approvalId: approval.approvalId,
-                turnId: reviewedApproval?.linkage?.turnId,
-                message,
-                grant,
-              });
-              void recordQuery.refetch();
-              props.onRefreshThread();
-            }}
+            onTemporaryGrantResolved={recordAllowance}
             conflictRecovery={
               reviewedApproval?.preview?.reviewKind === "mcp.operation" ||
               reviewedApproval?.preview?.reviewKind === "knowledge.operation"
@@ -323,16 +329,14 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
                       if (decision === "approve" && latestTurn && linkedRead?.approvalId === approval.approvalId) {
                         setApprovedRead({ workspaceId, turnId: latestTurn.turnId, toolRunId: linkedRead.toolRunId });
                       }
-                      void recordQuery.refetch();
-                      props.onRefreshThread();
+                      refreshApproval();
                     },
                   }
                 : undefined
             }
             onResolved={(message) => {
               setReceipt({ scope: noticeScope, message });
-              void recordQuery.refetch();
-              props.onRefreshThread();
+              refreshApproval();
             }}
             onInvalidated={(message) => {
               if (
@@ -349,6 +353,18 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
             onFollowOnChange={props.onRefreshThread}
             connectionLost={gatewayUnavailable}
           />
+          {reviewedApproval?.kind === "video.generate" && props.selectedSessionId ? (
+            <DeferredVideoFollowUpApproval
+              key={reviewedApproval.approvalId}
+              approval={reviewedApproval}
+              workspaceId={workspaceId}
+              sessionId={props.selectedSessionId}
+              disabled={gatewayUnavailable || lapsed || recordQuery.isFetching || props.approvalPending}
+              isCurrent={currentChatAccess}
+              onRefresh={refreshApproval}
+              onResolved={recordAllowance}
+            />
+          ) : null}
           {lapsed ? (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <p>

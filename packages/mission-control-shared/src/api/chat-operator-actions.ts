@@ -82,6 +82,17 @@ export async function approveChatToolRepeatedly(
   });
 }
 
+export async function approveVideoFollowUps(
+  sessionId: string,
+  approvalId: string,
+  requestHash: string,
+): Promise<{ ok: true; approvalId: string; grant?: ToolGrantRecord; grantError?: string }> {
+  return request("/api/v1/llm/videos/approve-follow-ups", {
+    method: "POST",
+    body: JSON.stringify({ sessionId, approvalId, requestHash }),
+  });
+}
+
 export async function denyChatTool(
   sessionId: string,
   approvalId: string,

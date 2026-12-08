@@ -1,5 +1,6 @@
 import type {
   ChatGeneratedArtifactKind,
+  ChatGeneratedArtifactMediaFilter,
   ChatGeneratedArtifactSourceSurface,
   ChatSpecialistCandidateRecord,
   ProactivePolicy,
@@ -15,6 +16,7 @@ export async function fetchChatGeneratedArtifacts(input?: {
   projectId?: string;
   sourceSurface?: ChatGeneratedArtifactSourceSurface;
   kind?: ChatGeneratedArtifactKind;
+  mediaType?: ChatGeneratedArtifactMediaFilter;
   limit?: number;
 }): Promise<ChatGeneratedArtifactsResponse> {
   const query = new URLSearchParams();
@@ -24,6 +26,7 @@ export async function fetchChatGeneratedArtifacts(input?: {
   if (input?.projectId) query.set("projectId", input.projectId);
   if (input?.sourceSurface) query.set("sourceSurface", "chat");
   if (input?.kind) query.set("kind", input.kind);
+  if (input?.mediaType) query.set("mediaType", input.mediaType);
   query.set("limit", String(input?.limit ?? 300));
   return request<ChatGeneratedArtifactsResponse>(`/api/v1/chat/generated-artifacts?${query.toString()}`);
 }

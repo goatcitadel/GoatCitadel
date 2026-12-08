@@ -16,6 +16,7 @@ import type {
   DurableWakeResult,
 } from "@goatcitadel/contracts";
 import type { DurableRunService } from "./durable-run-service.js";
+import { VIDEO_GENERATION_WORKFLOW } from "./media-generation/video-generation-workflow.js";
 import type { HooksService } from "./hooks-service.js";
 import type { MemoryLifecycleService } from "./memory-lifecycle-service.js";
 
@@ -101,6 +102,9 @@ export class DurableOperatorService {
   }
 
   public async createRun(input: DurableRunCreateRequest): Promise<DurableRunRecord> {
+    if (input.workflowKey.trim() === VIDEO_GENERATION_WORKFLOW) {
+      throw new Error("Create video generation jobs through the authorized Chat tool.");
+    }
     const { durableRunService } = this.deps;
     const run = await durableRunService.createDurableRun(input);
     return this.afterRunCommit("Durable run creation", run, [

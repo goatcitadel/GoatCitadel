@@ -135,14 +135,18 @@ function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClos
   );
 }
 
-function ChatAttachmentInlineMedia({
+export function ChatAttachmentInlineMedia({
   kind,
   attachmentId,
   fileName,
   sizeBytes,
   shouldLoad,
+  mimeType,
+  quiet = false,
 }: {
   kind: InlineMediaKind;
+  mimeType?: string;
+  quiet?: boolean;
   attachmentId: string;
   fileName: string;
   sizeBytes: number;
@@ -163,7 +167,7 @@ function ChatAttachmentInlineMedia({
     loadAttachmentBlob({ attachmentId, fallbackFileName: fileName })
       .then(({ blob }) => {
         if (cancelled) return;
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(mimeType && blob.type !== mimeType ? blob.slice(0, blob.size, mimeType) : blob);
         createdUrl = url;
         setObjectUrl(url);
         setError(null);
@@ -181,12 +185,13 @@ function ChatAttachmentInlineMedia({
         setObjectUrl(null);
       }
     };
-  }, [activated, attachmentId, fileName, shouldLoad]);
+  }, [activated, attachmentId, fileName, mimeType, shouldLoad]);
 
   const openLightbox = useCallback(() => setLightboxOpen(true), []);
   const closeLightbox = useCallback(() => setLightboxOpen(false), []);
 
   if (!activated) {
+    if (quiet) return null;
     const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
     return (
       <button type="button" className="mc-next-attachment-inline-fallback" onClick={() => setActivated(true)}>
@@ -196,7 +201,7 @@ function ChatAttachmentInlineMedia({
   }
 
   if (error) {
-    return <p className="mc-next-attachment-inline-error">Inline preview unavailable: {error}</p>;
+    return quiet ? null : <p className="mc-next-attachment-inline-error">Inline preview unavailable: {error}</p>;
   }
 
   if (!objectUrl) {

@@ -308,6 +308,8 @@ export interface ImageAssetInput {
 }
 
 export interface ImageGenerationRequest {
+  /** Explicit per-request selection for a paid image backend. */
+  paidImageProvider?: "fal" | "openrouter";
   providerId?: string;
   model?: string;
   prompt: string;
@@ -342,13 +344,19 @@ export interface ImageGenerationResultEvidence {
   urlHost?: string;
   urlHash?: string;
   revisedPromptHash?: string;
-  persistedArtifact?: {
-    status: "inline_result" | "external_url" | "not_persisted";
-    actionNeeded?: string;
-  };
+  persistedArtifact?:
+    | { status: "inline_result" | "external_url" | "not_persisted"; actionNeeded?: string }
+    | ({ status: "persisted" } & ImageGenerationPersistedArtifact);
+}
+
+export interface ImageGenerationPersistedArtifact {
+  attachmentId: string;
+  sha256: string;
 }
 
 export interface ImageGenerationEvidence {
+  /** The first persisted result, when the Gateway stores the output as a Chat attachment. */
+  persistedArtifact?: ImageGenerationPersistedArtifact;
   evidenceId: string;
   owner: "gateway";
   source: "provider_response";
@@ -374,6 +382,29 @@ export interface ImageGenerationResponse {
   data: ImageGenerationResultItem[];
   evidence?: ImageGenerationEvidence;
   modelUsageEventIds?: string[];
+}
+
+export type VideoGenerationProviderId = "google" | "fal" | "openrouter";
+
+export interface VideoGenerationRequest {
+  providerId: VideoGenerationProviderId;
+  model?: string;
+  prompt: string;
+  durationSeconds?: number;
+  aspectRatio?: "16:9" | "9:16";
+}
+
+export interface VideoGenerationEvidence {
+  providerId: VideoGenerationProviderId;
+  model: string;
+  persistedArtifact?: { attachmentId: string; sha256: string; sizeBytes: number };
+  modelUsageEventIds?: string[];
+}
+
+export interface VideoGenerationResponse {
+  jobId: string;
+  status: "queued" | "processing" | "completed" | "failed" | "outcome_unknown";
+  evidence: VideoGenerationEvidence;
 }
 
 export interface LlmModelPreviewResponse {

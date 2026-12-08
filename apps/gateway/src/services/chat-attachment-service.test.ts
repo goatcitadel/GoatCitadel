@@ -3,15 +3,20 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import type { ImageGenerationRequest, ModelUsageAttributionContext } from "@goatcitadel/contracts";
 import type { GatewayRuntimeConfig } from "../config.js";
-import { Storage } from "@goatcitadel/storage";
+import { createLocalAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createDefaultToolRegistry, executeTool } from "@goatcitadel/policy-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getChatAttachment,
+  persistGeneratedVideoResponse,
   readChatAttachmentContent,
   uploadChatAttachment,
   type ChatAttachmentHost,
 } from "./chat-attachment-service.js";
+
+import { runChatImageTool } from "./media-generation/chat-image-tool.js";
 
 const now = new Date("2026-04-20T12:34:56.000Z");
 
@@ -74,7 +79,7 @@ async function createHost(
     storage,
     host: {
       config,
-      storage,
+      storage: createLocalAsyncStorage(storage),
       getSession: vi.fn(async () => ({ sessionId: "sess-1" })),
       normalizeWorkspaceId: vi.fn((value?: string) => value?.trim() || "default"),
       publishRealtime: vi.fn(),
@@ -99,6 +104,121 @@ describe("chat-attachment-service", () => {
       storage.close();
     }
     await Promise.all(roots.splice(0).map((rootDir) => fs.rm(rootDir, { recursive: true, force: true })));
+  });
+
+  it("saves generated Chat images as readable attachments with verified SHA-256 evidence", async () => {
+    const { host, rootDir, storage } = await createHost();
+    roots.push(rootDir);
+    storages.push(storage);
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aezkAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const generate = vi.fn(async (_input: ImageGenerationRequest, _attribution: ModelUsageAttributionContext) => ({
+      operation: "edit" as const,
+      data: [{ b64Json: bytes.toString("base64") }],
+      modelUsageEventIds: ["usage-1"],
+    }));
+    const source = await uploadChatAttachment(host, {
+      sessionId: "sess-1",
+      bytes,
+      fileName: "reference.png",
+      mimeType: "image/png",
+      analysis: "skip",
+    });
+    expect(createDefaultToolRegistry().get("image.generate")).toMatchObject({ requiresApproval: false });
+    const externalBoundary = vi.fn();
+    const result = await executeTool(
+      {
+        toolName: "image.generate",
+        args: { prompt: "Edit this image", referenceAttachmentIds: [source.attachmentId], aspectRatio: "3:2" },
+        agentId: "agent-1",
+        sessionId: "sess-1",
+        workspaceId: "workspace-a",
+        toolRunId: "tool-1",
+        turnId: "turn-1",
+        runId: "run-1",
+      },
+      host.config.toolPolicy,
+      createLocalAsyncStorage(storage),
+      {
+        beforeExternalSideEffect: externalBoundary,
+        generateChatImage: (request, beforeExternalSideEffect) =>
+          runChatImageTool(request, {
+            enabled: () => true,
+            selectProvider: () => "openai",
+            getTurnScope: async () => ({ sessionId: "sess-1", workspaceId: "workspace-a" }),
+            readAttachment: (id, options) => readChatAttachmentContent(host, id, options),
+            uploadAttachment: (input) => uploadChatAttachment(host, input),
+            generate: async (...args) => {
+              await beforeExternalSideEffect?.();
+              return await generate(...args);
+            },
+          }),
+      },
+    );
+
+    expect(externalBoundary).toHaveBeenCalledOnce();
+    const { evidence } = result as Awaited<ReturnType<typeof runChatImageTool>>;
+    const { attachmentId, sha256 } = evidence.persistedArtifact;
+    const saved = await readChatAttachmentContent(host, attachmentId, { sessionId: "sess-1" });
+    expect(saved.bytes).toEqual(bytes);
+    expect(saved.record).toMatchObject({ sha256, mimeType: "image/png", analysisStatus: "skipped" });
+    expect(sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        size: "1536x1024",
+        referenceImages: [expect.objectContaining({ bytesBase64: bytes.toString("base64") })],
+      }),
+      expect.objectContaining({ callKind: "image_generation", durableRunId: "run-1", operationId: "tool-1" }),
+    );
+    expect(result.modelUsageEventIds).toEqual(["usage-1"]);
+  });
+
+  it("streams a video within its configured cap and refuses a larger video before reading it", async () => {
+    const { host, rootDir, storage } = await createHost();
+    roots.push(rootDir);
+    storages.push(storage);
+    host.config.chatVideoAttachmentMaxBytes = 16;
+    const mp4 = Buffer.from("000000106674797069736f6d00000000", "hex");
+    const upload = (mimeType: string, declaredBytes: number) =>
+      uploadChatAttachment(host, {
+        sessionId: "sess-1",
+        fileName: "clip.mp4",
+        mimeType,
+        analysis: "skip",
+        stream: { body: Readable.from([mp4]), declaredBytes },
+      });
+    await expect(upload("video/mp4", mp4.length)).resolves.toMatchObject({ sizeBytes: 16, mediaType: "video" });
+    await expect(upload("video/mp4", 17)).rejects.toMatchObject({ httpStatus: 413 });
+    await expect(upload("application/octet-stream", 20 * 1024 * 1024 + 1)).rejects.toMatchObject({ httpStatus: 413 });
+  });
+
+  it("streams a provider video into canonical attachment storage and records the hash", async () => {
+    const { host, rootDir, storage } = await createHost();
+    roots.push(rootDir);
+    storages.push(storage);
+    const bytes = Buffer.from("000000106674797069736f6d00000000", "hex");
+    const result = await persistGeneratedVideoResponse(
+      host,
+      "sess-1",
+      new Response(bytes, {
+        headers: { "content-type": "video/mp4", "content-length": String(bytes.length) },
+      }),
+    );
+    const stored = await readChatAttachmentContent(host, result.attachmentId, { sessionId: "sess-1" });
+    expect(stored.bytes).toEqual(bytes);
+    expect(result).toMatchObject({ sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+    const invalid = Buffer.alloc(16);
+    await expect(
+      persistGeneratedVideoResponse(
+        host,
+        "sess-1",
+        new Response(invalid, {
+          headers: { "content-type": "video/mp4", "content-length": String(invalid.length) },
+        }),
+      ),
+    ).rejects.toThrow(/container/);
   });
 
   it("persists text uploads with sanitized names, preview metadata, content reads, and realtime notification", async () => {

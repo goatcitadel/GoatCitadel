@@ -650,6 +650,8 @@ export interface RuntimeSettingsResponse {
     documentEditingV1Enabled?: boolean;
     canvasWidgetsV1Enabled?: boolean;
     canvasHtmlWidgetsV1Enabled?: boolean;
+    chatImageGenerationToolV1Enabled?: boolean;
+    chatVideoGenerationV1Enabled?: boolean;
     inboundTriggersV1Enabled?: boolean;
     channelVoiceInboundV1Enabled?: boolean;
     plannerFastPathV1Disabled?: boolean;

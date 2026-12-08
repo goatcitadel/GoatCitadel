@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import type {
   ChatGeneratedArtifactKind,
+  ChatGeneratedArtifactMediaFilter,
   ChatGeneratedArtifactRecord,
   ChatGeneratedArtifactReference,
   ChatGeneratedArtifactSourceSurface,
   ChatSessionRecord,
   ChatThreadTurnRecord,
 } from "@goatcitadel/contracts";
-import { redactStructuredSecrets, ValidationError } from "@goatcitadel/contracts";
+import { readGeneratedMediaReference, redactStructuredSecrets, ValidationError } from "@goatcitadel/contracts";
 import { withDesignAdvisories } from "./chat-generated-artifact-advisories.js";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
@@ -24,23 +25,29 @@ export async function listChatGeneratedArtifacts(
     projectId?: string;
     sourceSurface?: ChatGeneratedArtifactSourceSurface;
     kind?: ChatGeneratedArtifactKind;
+    mediaType?: ChatGeneratedArtifactMediaFilter;
     limit?: number;
   } = {},
 ): Promise<ChatGeneratedArtifactRecord[]> {
-  if (input.sessionId?.trim()) {
-    await deps.requireChatSession(input.sessionId.trim());
-    const bySession = await deps.storage.chatGeneratedArtifacts.listBySession(
-      input.sessionId.trim(),
-      input.limit ?? 300,
-    );
-    return bySession.map(withDesignAdvisories);
+  const sessionId = input.sessionId?.trim() || undefined;
+  if (sessionId) {
+    await deps.requireChatSession(sessionId);
+    if (!input.mediaType) {
+      const bySession = await deps.storage.chatGeneratedArtifacts.listBySession(sessionId, input.limit ?? 300);
+      return bySession.map(withDesignAdvisories);
+    }
   }
   const visible = await deps.storage.chatGeneratedArtifacts.listVisible({
-    workspaceId: input.workspaceId?.trim() || undefined,
-    projectId: input.projectId?.trim() || undefined,
-    sourceSurface: input.sourceSurface,
+    ...(sessionId
+      ? { sessionId }
+      : {
+          workspaceId: input.workspaceId?.trim() || undefined,
+          projectId: input.projectId?.trim() || undefined,
+          sourceSurface: input.sourceSurface,
+        }),
     kind: input.kind,
-    limit: input.limit ?? 500,
+    mediaType: input.mediaType,
+    limit: input.limit ?? (sessionId ? 300 : 500),
   });
   return visible.map(withDesignAdvisories);
 }
@@ -92,7 +99,9 @@ export async function createChatGeneratedArtifactFromTurn(
   }
   const sourceSurface = trace.mode;
   const turnArtifacts = await deps.storage.chatGeneratedArtifacts.listByTurn(turnId, 50);
-  const latestSameTurnArtifact = turnArtifacts.find((artifact) => artifact.kind !== "canvas");
+  const latestSameTurnArtifact = turnArtifacts.find(
+    (artifact) => artifact.kind !== "canvas" && artifact.kind !== "image" && artifact.kind !== "video",
+  );
   if (!input.supersedeLatest && latestSameTurnArtifact) {
     return withDesignAdvisories(latestSameTurnArtifact);
   }
@@ -162,10 +171,12 @@ export async function createChatGeneratedArtifactFromTurn(
 }
 
 export function buildGeneratedArtifactReference(artifact: ChatGeneratedArtifactRecord): ChatGeneratedArtifactReference {
+  const media = readGeneratedMediaReference(artifact);
   return redactStructuredSecrets({
     artifactId: artifact.artifactId,
     kind: artifact.kind,
     title: artifact.title,
+    ...(media ? { media } : {}),
     projectId: artifact.projectId,
     sourceSurface: artifact.sourceSurface,
     version: artifact.version,

@@ -196,6 +196,11 @@ export interface ToolExecutorRuntimeHooks {
   /** Read-only schema of one callable, policy-allowed tool. Describing never grants invocation authority. */
   describeCapability?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   showCanvasWidget?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  generateChatVideo?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  generateChatImage?: (
+    request: ToolInvokeRequest,
+    beforeExternalSideEffect?: () => void | Promise<void>,
+  ) => Promise<Record<string, unknown>>;
   /** Read-only scoped capability/setup explanations. Never grants invocation authority. */
   explainCapabilities?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   /** Read-only exact-byte skill content; Gateway revalidates callable state and tree integrity. */
@@ -586,6 +591,14 @@ export async function executeTool(
         throw new Error("Optional input requires only a bounded title and question.");
       }
       return finalizeToolResult({ status: "optional_input_requested", title: title.trim(), question: question.trim() });
+    }
+    case "video.generate": {
+      if (!runtimeHooks.generateChatVideo) throw new Error("Chat video generation requires operator setup.");
+      return finalizeToolResult(await runtimeHooks.generateChatVideo(request));
+    }
+    case "image.generate": {
+      if (!runtimeHooks.generateChatImage) throw new Error("Chat image generation is unavailable in this runtime.");
+      return finalizeToolResult(await runtimeHooks.generateChatImage(request, runtimeHooks.beforeExternalSideEffect));
     }
     case "canvas.show": {
       if (!runtimeHooks.showCanvasWidget) throw new Error("Canvas is unavailable in this runtime.");

@@ -202,7 +202,11 @@ export interface DurableCheckpointRecord {
     | "run_incomplete_worker_exit"
     | "run_retry_budget_exhausted"
     | "coding_progress"
-    | "delegated_result_correction";
+    | "delegated_result_correction"
+    | "video_submission_started"
+    | "video_operation_submitted"
+    | "video_attachment_started"
+    | "video_attachment_saved";
   state: Record<string, unknown>;
   createdAt: string;
 }
