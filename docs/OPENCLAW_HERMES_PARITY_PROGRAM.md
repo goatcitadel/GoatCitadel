@@ -489,10 +489,10 @@ The table gives one disposition per capability, using existing HX/GC rows, the n
 
 ### Proposed gaps for owner review
 
-The entries below are proposals from this audit. Each remains outside active 1.0 scope pending explicit owner approval.
+The owner deferred all three proposals on 2026-12-08. They remain outside 1.0 scope and can be reconsidered in a future planning round.
 
 | Proposal | Status | Proposed priority | Missing operator outcome and acceptance evidence |
 | --- | --- | --- | --- |
-| `D1-B-G1` Private credential handoff | `not_started` · awaiting owner approval | P1 | An operator can provide a one-use credential to the approved destination of a waiting tool invocation through a private control. The value stays outside the model, transcript, tool result, and logs. Prove expiry, cancellation, network and destination binding, and audit redaction with disposable credentials. |
-| `D1-B-G2` Reopen conflicting research evidence | `not_started` · awaiting owner approval | P2 | A saved research answer retains the relationship between competing verified passages and the associated unresolved questions as a single reviewable record. Prove source anchoring and reload survival with contradictory fixture sources and a missing-source case. |
-| `D1-B-G3` Monetary caps on paid tools | `not_started` · awaiting owner approval | P2 | An operator can see a supported tool's cost estimate, set a scoped ceiling, and inspect why a call was stopped before spending. Prove reservation, concurrent admission, unknown-price handling, and settlement with fake paid tools. |
+| `D1-B-G1` Private credential handoff | `deferred` for 1.0 | P1 | An operator can provide a one-use credential to the approved destination of a waiting tool invocation through a private control. The value stays outside the model, transcript, tool result, and logs. Prove expiry, cancellation, network and destination binding, and audit redaction with disposable credentials. |
+| `D1-B-G2` Reopen conflicting research evidence | `deferred` for 1.0 | P2 | A saved research answer retains the relationship between competing verified passages and the associated unresolved questions as a single reviewable record. Prove source anchoring and reload survival with contradictory fixture sources and a missing-source case. |
+| `D1-B-G3` Monetary caps on paid tools | `deferred` for 1.0 | P2 | An operator can see a supported tool's cost estimate, set a scoped ceiling, and inspect why a call was stopped before spending. Prove reservation, concurrent admission, unknown-price handling, and settlement with fake paid tools. |
