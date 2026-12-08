@@ -472,6 +472,27 @@ import type { DesktopErrandHostPort, DesktopErrandService } from "./desktop-erra
 import type { BrowserErrandService } from "./browser-errands/browser-errand-service.js";
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
+import {
+  assertChatImageBudget,
+  runChatImageTool,
+  selectChatImageProvider,
+} from "./media-generation/chat-image-tool.js";
+import {
+  parseVideoStartPayload,
+  readVideoGenerationStatus,
+  readVideoWorkflowPayload,
+  VIDEO_GENERATION_WORKFLOW,
+  type VideoGenerationAuthority,
+} from "./media-generation/video-generation-workflow.js";
+import { createDurableVideoWorkflowExecutor } from "./media-generation/durable-video-generation-executor.js";
+import { createVideoGenerationGovernance } from "./media-generation/video-generation-governance.js";
+import {
+  claimVideoPreapprovalSlot,
+  findVideoPreapprovalGrant,
+  readVideoPreapprovalTerms,
+  resolveVideoPreapprovalScope,
+} from "./media-generation/video-generation-preapproval.js";
+import { setTimeout as waitForVideoPoll } from "node:timers/promises";
 import * as chatThreadKnowledgeService from "./chat-thread-knowledge-service.js";
 import * as chatToolArtifactService from "./chat-tool-artifact-service.js";
 import { buildOrchestrationPlan } from "../orchestration/router.js";
@@ -1112,6 +1133,7 @@ export class GatewayService {
   private readonly chatProjectService: ChatProjectService;
   public readonly durableRunService: DurableRunService;
   private readonly durableOperatorService: DurableOperatorService;
+  private readonly videoGenerationAuthority?: VideoGenerationAuthority;
   private readonly skillStateService: SkillStateService;
   private readonly mcpServerStore: McpServerStore;
   private readonly mcpAdministration: mcpServerAdminService.McpServerAdminHost;
@@ -1465,13 +1487,86 @@ export class GatewayService {
     this.chatAutoActions = createGatewayChatAutoActions(config, this.storage, (request) =>
       this.policyEngine.inspectAccess(request),
     );
+    const videoGovernance = createVideoGenerationGovernance({
+      settings: () => this.config.videoGeneration,
+      providerReady: (id) => this.llmService.isVideoProviderReady(id),
+      enabled: () => this.isFeatureEnabled("chatVideoGenerationV1Enabled"),
+      getApproval: (id) => this.storage.approvals.get(id),
+      preapproval: {
+        resolveScope: (request) =>
+          resolveVideoPreapprovalScope(
+            this.storage,
+            request,
+            this.config.assistant.deploymentProfile === "remote_hardened",
+          ),
+        canOffer: async (request) => {
+          const access = await this.policyEngine.inspectAccess(request);
+          return access.allowed && !access.requiresApproval && !access.wardEffect;
+        },
+        listActive: (sessionId) => this.storage.toolGrants.listActive("session", sessionId),
+        getGrant: (id) => findVideoPreapprovalGrant(this.storage, id),
+        getTerms: (grants) => readVideoPreapprovalTerms(this.storage, grants),
+        getRuns: (ids) => this.storage.durableRuns.getRunsByIds(ids),
+        hasSubmitted: async (id) =>
+          Boolean(await this.storage.durableRuns.getLatestCheckpointByKind(id, "video_operation_submitted")),
+        canDispatch: async (run, payload, actorId) => {
+          if (this.config.assistant.deploymentProfile === "remote_hardened") return false;
+          const session = await this.storage.chatSessionMeta.get(payload.sessionId);
+          if (session?.workspaceId !== payload.workspaceId || session.lifecycleStatus !== "active") return false;
+          const subject = run.metadata?.videoPreapprovalSubject;
+          if (
+            typeof subject !== "object" ||
+            !subject ||
+            !("agentId" in subject) ||
+            typeof subject.agentId !== "string" ||
+            !("actorId" in subject) ||
+            subject.actorId !== actorId
+          )
+            return false;
+          const access = await this.policyEngine.inspectAccess({
+            toolName: "video.generate",
+            agentId: subject.agentId,
+            sessionId: payload.sessionId,
+            workspaceId: payload.workspaceId,
+            surface: "chat",
+            citadelId: "citadelId" in subject && typeof subject.citadelId === "string" ? subject.citadelId : undefined,
+            permissionProfileId:
+              "permissionProfileId" in subject && typeof subject.permissionProfileId === "string"
+                ? subject.permissionProfileId
+                : undefined,
+            args: {
+              action: "start",
+              prompt: payload.prompt,
+              durationSeconds: payload.durationSeconds,
+              aspectRatio: payload.aspectRatio,
+            },
+            trustLevel: "trusted_operator",
+            policyContext: {
+              surface: "chat",
+              authActorId: actorId,
+              workspaceId: payload.workspaceId,
+              sessionId: payload.sessionId,
+            },
+          });
+          return access.allowed && !access.requiresApproval && !access.wardEffect;
+        },
+      },
+    });
+    this.videoGenerationAuthority = videoGovernance;
+    const browserPolicyHooks = createBrowserPolicyHooks(
+      () => this.config.assistant.deploymentProfile,
+      this.browserSessionRuntimeService,
+      this.chatAutoActions,
+    );
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {
       matchesLocalMcpFixture: (request, serverId) => this.localMcpFixtureTest.matches(request, serverId),
-      ...createBrowserPolicyHooks(
-        () => this.config.assistant.deploymentProfile,
-        this.browserSessionRuntimeService,
-        this.chatAutoActions,
-      ),
+      ...browserPolicyHooks,
+      resolveExecutionRestriction: async (request, stage, approvalId) => {
+        const base = await browserPolicyHooks.resolveExecutionRestriction?.(request, stage, approvalId);
+        if (base && base.kind !== "review") return base;
+        const video = await videoGovernance.inspect(request, stage, approvalId);
+        return video ?? base;
+      },
       // Canonical approval creation registers the durable wait run and retryable observability envelope.
       createApproval: async (input, onCreated, authority) => await this.createApproval(input, onCreated, authority),
       resolveOutsideRootWriteEligibility: (request) => isOutsideRootWriteEligible(request, { storage: this.storage }),
@@ -1527,6 +1622,9 @@ export class GatewayService {
       },
       readToolArtifact: (request) => chatToolArtifactService.readChatToolArtifactForTool(this, request),
       showCanvasWidget: async (request) => ({ ...(await this.getCanvasWidgets().show(request)) }),
+      generateChatVideo: (request) => this.runChatVideoTool(request),
+      generateChatImage: (request, beforeExternalSideEffect) =>
+        this.generateChatImage(request, beforeExternalSideEffect),
       searchCapabilities: (request) => this.capabilityKnowledge.discovery.discover(request),
       describeCapability: (request) => this.capabilityKnowledge.discovery.describe(request),
       explainCapabilities: async (request) => ({ ...(await this.capabilityKnowledge.explanation.explain(request)) }),
@@ -3340,8 +3438,9 @@ export class GatewayService {
       recordImprovementDurableRunCompletion: (run, checkpointState) =>
         this.recordImprovementDurableRunCompletion(run, checkpointState),
     };
-    this.durableWorkflowRegistry = durableExecutionService.createDurableWorkflowExecutorRegistry(
-      durableExecutionService.buildDurableWorkflowExecutors({
+    const videoAuthority = this.videoGenerationAuthority;
+    this.durableWorkflowRegistry = durableExecutionService.createDurableWorkflowExecutorRegistry({
+      ...durableExecutionService.buildDurableWorkflowExecutors({
         memoryMaintenance: { ...durableCompletion, memoryLifecycleService: this.memoryLifecycleService },
         chatTurn: this.buildDurableChatTurnWorkflowHost(),
         chatPostCommitEffect: chatPostCommitRuntime.effectExecutor,
@@ -3401,7 +3500,71 @@ export class GatewayService {
         },
         curatorTick: { ...durableCompletion, curatorService: this.curatorService },
       }),
-    );
+      ...(videoAuthority
+        ? {
+            [VIDEO_GENERATION_WORKFLOW]: createDurableVideoWorkflowExecutor({
+              ...durableCompletion,
+              assertVideoAuthority: async (run, operationSubmitted) => {
+                await this.requireFeatureEnabled("chatVideoGenerationV1Enabled");
+                await videoAuthority.assertRunAuthority(run, operationSubmitted);
+              },
+              videoPorts: (run) => {
+                const scope = readVideoWorkflowPayload(run);
+                if (!scope) throw new Error("Durable video generation payload is invalid.");
+                const assertAuthority = () => videoAuthority.assertRunAuthority(run);
+                return {
+                  submit: (input, signal) =>
+                    this.llmService.runWithDispatchGuard(
+                      async () => {
+                        await assertAuthority();
+                        signal?.throwIfAborted();
+                      },
+                      () =>
+                        this.llmService.submitVideoGeneration(
+                          input,
+                          {
+                            operationId: run.runId,
+                            sessionId: scope.sessionId,
+                            workspaceId: scope.workspaceId,
+                            durableRunId: run.runId,
+                          },
+                          signal,
+                        ),
+                    ),
+                  poll: async (handle, signal) => {
+                    await assertAuthority();
+                    return this.llmService.pollVideoGeneration(handle, signal);
+                  },
+                  wait: (ms, signal) => waitForVideoPoll(ms, undefined, { signal }),
+                  persist: async (target, result, signal) => {
+                    const session = await this.requireChatSession(target.sessionId);
+                    if ((session.workspaceId ?? "default") !== target.workspaceId)
+                      throw new Error("Video Chat scope changed.");
+                    await assertAuthority();
+                    const response = await this.llmService.openVideoGenerationResult(target.providerId, result, signal);
+                    const turnId = run.metadata?.turnId;
+                    if (typeof turnId !== "string") throw new Error("Video Chat turn is unavailable.");
+                    const attachment = await chatAttachmentService.persistGeneratedVideoResponse(
+                      this.buildChatAttachmentHost(),
+                      target.sessionId,
+                      response,
+                    );
+                    await chatGeneratedArtifactService.recordGeneratedMediaArtifact(
+                      this.storage,
+                      attachment,
+                      turnId,
+                      "video",
+                      scope.durationSeconds,
+                    );
+                    const { attachmentId, sha256, sizeBytes } = attachment;
+                    return { attachmentId, sha256, sizeBytes };
+                  },
+                };
+              },
+            }),
+          }
+        : {}),
+    });
     this.routeCompositionPort = this.buildRouteCompositionPort();
     this.runtimeAuthorityProjectionService = new RuntimeAuthorityProjectionService({
       listDurableRuns: async (limit) => await this.storage.durableRuns.listRuns(limit),
@@ -9432,6 +9595,13 @@ export class GatewayService {
       .filter(
         (tool) => tool.toolName !== "canvas.show" || this.config.assistant.features.canvasWidgetsV1Enabled !== false,
       )
+      .filter((tool) => tool.toolName !== "image.generate" || Boolean(this.selectChatImageProvider()))
+      .filter(
+        (tool) =>
+          tool.toolName !== "video.generate" ||
+          (this.config.assistant.features.chatVideoGenerationV1Enabled !== false &&
+            Boolean(this.videoGenerationAuthority?.selectedProvider())),
+      )
       .filter((tool) => isChatAutoApprovalEnabled(this.storage) || !isManagedProjectFileTool(tool.toolName))
       .filter((tool) => tool.toolName !== "desktop.errand" || this.desktopErrandService.availability() === "available")
       .map((tool) => ({
@@ -9447,6 +9617,135 @@ export class GatewayService {
           readOnly: tool.readOnly,
         }),
       }));
+  }
+
+  private async runChatVideoTool(request: ToolInvokeRequest) {
+    await this.requireFeatureEnabled("chatVideoGenerationV1Enabled");
+    const { turnId, toolRunId, sessionId, workspaceId } = request;
+    if (!turnId || !toolRunId || !workspaceId) throw new Error("Video generation requires an active Chat turn.");
+    const trace = await this.storage.chatTurnTraces.get(turnId);
+    const session = await this.requireChatSession(trace.sessionId);
+    if (trace.sessionId !== sessionId || (session.workspaceId ?? "default") !== workspaceId) {
+      throw new Error("Video generation job is unavailable in this Chat.");
+    }
+    const scope = { sessionId, workspaceId };
+    if (request.args.action === "status") {
+      const jobId = request.args.jobId;
+      if (typeof jobId !== "string" || !/^video-[a-f0-9]{32}$/u.test(jobId)) {
+        throw new Error("Video status requires a valid job ID.");
+      }
+      const result = await readVideoGenerationStatus(await this.storage.durableRuns.getRun(jobId), scope, {
+        readCheckpoint: async (id, kind) => (await this.storage.durableRuns.getLatestCheckpointByKind(id, kind))?.state,
+      });
+      return { ...result };
+    }
+
+    const authority = this.videoGenerationAuthority;
+    const providerId = authority?.selectedProvider();
+    if (!authority || !providerId)
+      throw new Error("Video generation requires operator provider selection and approval.");
+    const payload = parseVideoStartPayload(request.args, scope, providerId);
+    const runId =
+      "video-" +
+      createHash("sha256")
+        .update(JSON.stringify([workspaceId, sessionId, turnId, toolRunId]))
+        .digest("hex")
+        .slice(0, 32);
+    request.signal?.throwIfAborted();
+    const followUp = request.approvedByApprovalId ? undefined : await authority.findFollowUp(request, payload);
+    const identity = { workspaceId, sessionId, turnId, toolRunId };
+    let run: DurableRunRecord | undefined;
+    if (followUp) {
+      run = await claimVideoPreapprovalSlot(
+        {
+          getRuns: (ids) => this.storage.durableRuns.getRunsByIds(ids),
+          createRun: (slotRunId, hash) => {
+            request.signal?.throwIfAborted();
+            return this.durableRunService.createDurableRun({
+              runId: slotRunId,
+              workflowKey: VIDEO_GENERATION_WORKFLOW,
+              payload,
+              metadata: {
+                ...identity,
+                videoPreapprovalGrantId: followUp.grant.grantId,
+                videoPreapprovalSourceApprovalId: followUp.sourceApprovalId,
+                videoEstimatedCostUsd: followUp.estimatedCostUsd,
+                videoRequestHash: hash,
+                videoPreapprovalSubject: {
+                  actorId: followUp.actorId,
+                  agentId: request.agentId,
+                  citadelId: request.citadelId,
+                  permissionProfileId: request.permissionProfileId ?? request.policyContext?.permissionProfileId,
+                },
+              },
+            });
+          },
+        },
+        followUp.grant.grantId,
+        followUp.hash,
+      );
+      if (!run) throw new Error("The follow-up slots have been used. Request a new video approval.");
+    } else {
+      const authorizationId = await authority.authorizeStart(request, payload);
+      request.signal?.throwIfAborted();
+      const previous = await this.storage.durableRuns.getRunsByIds([runId]);
+      run =
+        previous.get(runId) ??
+        (await this.durableRunService.createDurableRun({
+          runId,
+          workflowKey: VIDEO_GENERATION_WORKFLOW,
+          payload,
+          metadata: { ...identity, videoAuthorizationId: authorizationId },
+        }));
+    }
+    this.durableRunService.requestRunProcessing(run.runId);
+    const status = await readVideoGenerationStatus(run, scope, {
+      readCheckpoint: async (id, kind) => (await this.storage.durableRuns.getLatestCheckpointByKind(id, kind))?.state,
+    });
+    return { ...status };
+  }
+
+  private selectChatImageProvider(): string | undefined {
+    if (this.config.assistant.features.chatImageGenerationToolV1Enabled === false) return undefined;
+    const { activeProviderId, providers } = this.llmService.getRuntimeConfig({
+      includeKnownKeychainPresence: true,
+      useCache: true,
+    });
+    return selectChatImageProvider(true, providers, activeProviderId);
+  }
+
+  private generateChatImage(request: ToolInvokeRequest, beforeExternalSideEffect?: () => void | Promise<void>) {
+    return runChatImageTool(request, {
+      enabled: () => this.isFeatureEnabled("chatImageGenerationToolV1Enabled"),
+      selectProvider: () => this.selectChatImageProvider(),
+      getTurnScope: async (turnId) => {
+        const { sessionId } = await this.storage.chatTurnTraces.get(turnId);
+        const session = await this.requireChatSession(sessionId);
+        return { sessionId, workspaceId: session.workspaceId ?? "default" };
+      },
+      readAttachment: (id, options) => this.readChatAttachmentContent(id, options),
+      uploadAttachment: async (input) => {
+        if (!request.turnId) throw new Error("Image Chat turn is unavailable.");
+        const attachment = await chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input);
+        await chatGeneratedArtifactService.recordGeneratedMediaArtifact(
+          this.storage,
+          attachment,
+          request.turnId,
+          "image",
+        );
+        return attachment;
+      },
+      generate: (input, attribution) =>
+        this.llmService.runWithDispatchGuard(
+          async () => {
+            request.signal?.throwIfAborted();
+            await assertChatImageBudget(this.storage.costLedger, this.config.assistant.budgets.dailyUsdHardCap);
+            request.signal?.throwIfAborted();
+            await beforeExternalSideEffect?.();
+          },
+          () => this.llmService.generateImage(input, attribution),
+        ),
+    });
   }
 
   private canvasWidgets?: CanvasWidgetService;

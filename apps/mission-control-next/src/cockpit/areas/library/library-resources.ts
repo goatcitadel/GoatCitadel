@@ -1,5 +1,7 @@
 import {
   canonicalJsonString,
+  matchesGeneratedArtifactMediaFilter,
+  type ChatGeneratedArtifactMediaFilter,
   type ChatGeneratedArtifactRecord,
   type MemoryItemRecord,
   type NoteRecord,
@@ -54,6 +56,7 @@ export interface ResourceQuery {
   limit?: number;
   projectId?: string;
   sourceSurface?: ChatGeneratedArtifactRecord["sourceSurface"];
+  mediaType?: ChatGeneratedArtifactMediaFilter;
   /** Checked between reads; the Library owners themselves take no signal. */
   signal?: AbortSignal;
 }
@@ -92,8 +95,13 @@ export function resourceDescription(resource: LibraryResource) {
       const folder = resourceFolder(resource);
       return `${folder ? `In ${folder} · ` : ""}${formatBytes(resource.item.size)} · Installation shared files`;
     }
-    case "artifacts":
-      return `${artifactKindLabel(resource.item.kind)} · Version ${resource.item.version}`;
+    case "artifacts": {
+      const kind = artifactKindLabel(resource.item.kind);
+      const media = resource.item.media;
+      if (!media) return `${kind} · Version ${resource.item.version}`;
+      const duration = media.durationSeconds ? ` · ${media.durationSeconds}s` : "";
+      return `${kind} · ${formatBytes(media.sizeBytes)}${duration}`;
+    }
   }
 }
 /** When a resource last changed, for a `TimeText` beside it in lists and previews. */
@@ -157,6 +165,7 @@ export async function loadLibraryResources(input: ResourceQuery): Promise<Resour
       workspaceId,
       citadelId,
       ...(projectId ? { projectId } : {}),
+      ...(input.mediaType ? { mediaType: input.mediaType } : {}),
       limit: window,
     });
     const scoped = response.items.filter(
@@ -167,6 +176,7 @@ export async function loadLibraryResources(input: ResourceQuery): Promise<Resour
       items: scoped
         .filter(
           (item) =>
+            matchesGeneratedArtifactMediaFilter(item.kind, input.mediaType) &&
             (!input.sourceSurface || item.sourceSurface === input.sourceSurface) &&
             (!text ||
               `${item.title} ${item.kind} ${item.sessionId} ${item.turnId} ${item.projectId ?? ""} ${item.contentHash ?? ""}`

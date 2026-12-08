@@ -96,6 +96,7 @@ const TURN_GATED_TOOLS = new Set([
   "context.query",
   "context.read_range",
   "canvas.show",
+  "image.generate",
   "desktop.errand",
 ]);
 const CAVEAT =

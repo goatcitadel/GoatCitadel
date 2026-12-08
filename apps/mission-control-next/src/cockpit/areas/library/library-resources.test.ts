@@ -81,6 +81,19 @@ const artifact = (): ChatGeneratedArtifactRecord => ({
 });
 beforeEach(() => vi.resetAllMocks());
 
+it("requests the media filter before applying the artifact limit and retains workspace scope", async () => {
+  api.artifacts.mockResolvedValue({
+    items: [
+      { ...artifact(), kind: "image", artifactId: "owned-image" },
+      { ...artifact(), kind: "video", workspaceId: "other", artifactId: "foreign-video" },
+      artifact(),
+    ],
+  });
+  const page = await loadLibraryResources({ ...query, kind: "artifacts", mediaType: "media", limit: 20 });
+  expect(api.artifacts).toHaveBeenCalledWith(expect.objectContaining({ mediaType: "media", limit: 20 }));
+  expect(page.items.map(resourceId)).toEqual(["owned-image"]);
+});
+
 it("forwards project artifact scope and withholds records from another project", async () => {
   api.artifacts.mockResolvedValue({
     items: [

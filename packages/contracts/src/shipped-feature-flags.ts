@@ -56,6 +56,8 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   claudeCliWarmContinuationEnabled: true,
   canvasWidgetsV1Enabled: true,
   canvasHtmlWidgetsV1Enabled: true,
+  chatImageGenerationToolV1Enabled: true,
+  chatVideoGenerationV1Enabled: true,
   inboundTriggersV1Enabled: true,
 } as const satisfies Partial<Record<ChangePlanRuntimeFeatureFlag, boolean>>;
 

@@ -14,6 +14,43 @@ describe("llm routes", () => {
     app = null;
   });
 
+  it("requires an operator and accepts only the reviewed quote identity for the video opt-in", async () => {
+    const approveVideoFollowUps = vi.fn(async () => ({ grant: { grantId: "approval-1" } }));
+    app = Fastify();
+    app.decorateRequest("authActorId", "operator-test");
+    app.decorate("requireOperatorAuth", async (request, reply) => {
+      if (request.headers.authorization === "non-operator") await reply.code(403).send();
+    });
+    app.decorate("services", { llm: { approveVideoFollowUps } } as never);
+    await app.register(llmRoutes);
+    const url = "/api/v1/llm/videos/approve-follow-ups";
+    const payload = { sessionId: "session-1", approvalId: "approval-1", requestHash: "a".repeat(64) };
+    expect(
+      (
+        await app!.inject({
+          method: "POST",
+          url,
+          payload,
+          headers: { authorization: "non-operator" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app!.inject({
+          method: "POST",
+          url,
+          payload: { ...payload, maxPerVideoCents: 5000 },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(approveVideoFollowUps).not.toHaveBeenCalled();
+    const response = await app!.inject({ method: "POST", url, payload });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, approvalId: "approval-1", grant: { grantId: "approval-1" } });
+    expect(approveVideoFollowUps).toHaveBeenCalledExactlyOnceWith({ ...payload, actorId: "operator-test" });
+  });
+
   it("accepts developer messages and OpenAI chat controls", async () => {
     const createChatCompletion = vi.fn(async (request) => ({
       id: "cmpl-1",

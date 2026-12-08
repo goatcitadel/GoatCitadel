@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import {
   PayloadTooLargeError,
   chatAttachmentIsTextLike,
@@ -10,11 +10,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { assertExistingPathRealpathAllowed, assertWritePathInJail } from "@goatcitadel/policy-engine";
-import type { GatewayRuntimeConfig } from "../config.js";
+import { DEFAULT_CHAT_VIDEO_ATTACHMENT_MAX_BYTES, type GatewayRuntimeConfig } from "../config.js";
 import {
   assertAttachmentBytesMatchMimeHint,
   decodeStrictBase64,
   detectAttachmentMediaType,
+  sniffAttachmentBytes,
 } from "./media-voice-service.js";
 import { UPLOAD_STAGING_DIR_NAME, commitStagedUpload, receiveUpload } from "./streamed-upload.js";
 
@@ -44,7 +45,7 @@ export class AttachmentReadLimitError extends Error {
 export type ChatAttachmentBytes =
   | { bytesBase64: string }
   | { bytes: Buffer }
-  | { stream: { body: Readable; declaredBytes: number; contentSha256?: string } };
+  | { stream: { body: Readable; declaredBytes: number; contentSha256?: string; verifyVideo?: true } };
 
 export type ChatAttachmentUploadInput = {
   sessionId: string;
@@ -71,8 +72,6 @@ export async function uploadChatAttachment(
   if (inMemory) {
     assertAttachmentSize(inMemory.length);
     assertAttachmentBytesMatchMimeHint(inMemory, mimeType);
-  } else if ("stream" in input && input.stream.declaredBytes === 0) {
-    assertAttachmentSize(0);
   }
 
   let projectId = input.projectId;
@@ -106,7 +105,11 @@ export async function uploadChatAttachment(
   } else if ("stream" in input) {
     const stagingDir = path.resolve(workspaceRoot, UPLOAD_STAGING_DIR_NAME);
     assertWritePathInJail(stagingDir, writeJailRoots);
-    stored = await storeStreamedAttachment(input.stream, mimeType, stagingDir, fullPath, () =>
+    const video = detectAttachmentMediaType(mimeType) === "video";
+    const maxBytes = video
+      ? (config.chatVideoAttachmentMaxBytes ?? DEFAULT_CHAT_VIDEO_ATTACHMENT_MAX_BYTES)
+      : MAX_CHAT_ATTACHMENT_BYTES;
+    stored = await storeStreamedAttachment(input.stream, mimeType, stagingDir, fullPath, maxBytes, () =>
       assertWritePathInJail(fullPath, writeJailRoots),
     );
   } else {
@@ -159,13 +162,53 @@ export async function uploadChatAttachment(
   return created;
 }
 
-function assertAttachmentSize(bytes: number): void {
+/** Save an already-authorized provider response without buffering its video in the Gateway. */
+export async function persistGeneratedVideoResponse(
+  deps: ChatAttachmentHost,
+  sessionId: string,
+  response: Response,
+): Promise<ChatAttachmentRecord> {
+  const body = response.body;
+  const length = response.headers.get("content-length");
+  const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const declaredBytes = Number(length);
+  if (
+    !response.ok ||
+    !body ||
+    !length ||
+    !/^\d+$/u.test(length) ||
+    !Number.isSafeInteger(declaredBytes) ||
+    (mimeType !== "video/mp4" && mimeType !== "application/octet-stream")
+  ) {
+    await body?.cancel();
+    throw new Error("Video provider returned no bounded MP4 stream.");
+  }
+
+  const stream = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
+  try {
+    return await uploadChatAttachment(deps, {
+      sessionId,
+      fileName: "generated-video.mp4",
+      mimeType: "video/mp4",
+      analysis: "skip",
+      stream: { body: stream, declaredBytes, verifyVideo: true },
+    });
+  } finally {
+    stream.destroy();
+  }
+}
+
+function assertAttachmentSize(bytes: number, maxBytes = MAX_CHAT_ATTACHMENT_BYTES): void {
   if (bytes === 0) {
     throw new Error("Attachment payload is empty");
   }
-  if (bytes > MAX_CHAT_ATTACHMENT_BYTES) {
-    throw new PayloadTooLargeError("Attachment exceeds 20MB upload limit", {
-      limitBytes: MAX_CHAT_ATTACHMENT_BYTES,
+  if (bytes > maxBytes) {
+    const message =
+      maxBytes === MAX_CHAT_ATTACHMENT_BYTES
+        ? "Attachment exceeds 20MB upload limit"
+        : "Attachment exceeds the configured video upload limit.";
+    throw new PayloadTooLargeError(message, {
+      limitBytes: maxBytes,
       receivedBytes: bytes,
     });
   }
@@ -176,21 +219,29 @@ function assertAttachmentSize(bytes: number): void {
  * re-checking the write jail at the move. Only the first 16 KB stay in memory, for the type check and text preview.
  */
 async function storeStreamedAttachment(
-  stream: { body: Readable; declaredBytes: number; contentSha256?: string },
+  stream: { body: Readable; declaredBytes: number; contentSha256?: string; verifyVideo?: true },
   mimeType: string,
   stagingDir: string,
   fullPath: string,
+  maxBytes: number,
   assertTarget: () => void,
 ): Promise<{ sizeBytes: number; sha256: string; head: Buffer }> {
-  assertAttachmentSize(stream.declaredBytes);
+  assertAttachmentSize(stream.declaredBytes, maxBytes);
   const staged = await receiveUpload(stream.body, {
     stagingDir,
-    maxBytes: MAX_CHAT_ATTACHMENT_BYTES,
+    maxBytes,
     declaredBytes: stream.declaredBytes,
     ...(stream.contentSha256 ? { expectedSha256: stream.contentSha256 } : {}),
   });
   try {
     assertAttachmentBytesMatchMimeHint(staged.head, mimeType);
+    if (
+      (stream.verifyVideo || staged.bytes > MAX_CHAT_ATTACHMENT_BYTES) &&
+      detectAttachmentMediaType(mimeType) === "video" &&
+      sniffAttachmentBytes(staged.head) !== "video"
+    ) {
+      throw new Error("Streamed video attachment has an unsupported container.");
+    }
   } catch (error) {
     await fs.rm(staged.stagingPath, { force: true });
     throw error;
@@ -216,6 +267,8 @@ export async function readChatAttachmentContent(
     maxBytes?: number;
     /** Refuse, before reading any bytes, an attachment uploaded to another session. */
     sessionId?: string;
+    /** Refuse an attachment in a different workspace before resolving its path. */
+    workspaceId?: string;
     /** Read only up to `maxBytes` from `start` with a positioned read, not the whole file. */
     window?: { start: number; maxBytes: number };
   } = {},
@@ -227,6 +280,9 @@ export async function readChatAttachmentContent(
   const record = await deps.storage.chatAttachments.get(attachmentId);
   if (options.sessionId !== undefined && record.sessionId !== options.sessionId) {
     throw new Error("Attachment is not part of this session.");
+  }
+  if (options.workspaceId !== undefined && (record.workspaceId ?? "default") !== options.workspaceId) {
+    throw new Error("Attachment is not part of this workspace.");
   }
   const maxBytes = options.maxBytes;
   if (maxBytes !== undefined) {

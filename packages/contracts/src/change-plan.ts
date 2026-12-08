@@ -213,6 +213,8 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "externalSideEffectReplayJobsV1Disabled",
   "canvasWidgetsV1Enabled",
   "canvasHtmlWidgetsV1Enabled",
+  "chatImageGenerationToolV1Enabled",
+  "chatVideoGenerationV1Enabled",
   "inboundTriggersV1Enabled",
   "desktopErrandsV1Enabled",
 ] as const;

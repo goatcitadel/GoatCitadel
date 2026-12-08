@@ -115,7 +115,7 @@ export function LibraryResourceDetail({
         <p>{resource.kind === "files" ? resource.item.modifiedAt : resource.item.createdAt}</p>
       </TechnicalDetails>
       {resource.kind === "files" ? <LibraryFileDownload key={binding} file={resource.item} /> : null}
-      {resource.kind === "artifacts" ? (
+      {resource.kind === "artifacts" && !resource.item.media ? (
         <LibraryArtifactDownload
           key={binding}
           artifact={resource.item}

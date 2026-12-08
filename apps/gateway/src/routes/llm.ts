@@ -12,6 +12,7 @@ import {
   projectProviderRuntimePublicValue,
 } from "../services/provider-settings-public-projection.js";
 import { sendRouteError } from "./_error-handler.js";
+import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
 
 const DEFAULT_WORKSPACE_ID = "default";
 
@@ -197,6 +198,7 @@ const imageAssetSchema = z.object({
 });
 
 const imageGenerationSchema = z.object({
+  paidImageProvider: z.enum(["fal", "openrouter"]).optional(),
   providerId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   prompt: z.string().min(1),
@@ -258,6 +260,33 @@ const chatCompletionSchema = z.object({
 });
 
 export const llmRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.post(
+    "/api/v1/llm/videos/approve-follow-ups",
+    { preHandler: fastify.requireOperatorAuth },
+    async (request, reply) => {
+      const body = z
+        .object({
+          sessionId: z.string().min(1),
+          approvalId: z.string().min(1),
+          requestHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        })
+        .strict()
+        .safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
+      try {
+        const result = await fastify.services.llm.approveVideoFollowUps({
+          ...body.data,
+          actorId: request.authActorId?.trim() || `ip:${request.ip}`,
+        });
+        await markMutationCommitted(request);
+        return reply.send({ ok: true, approvalId: body.data.approvalId, ...result });
+      } catch (error) {
+        await markMutationCommittedFromError(request, error);
+        return reply.code(400).send({ error: (error as Error).message });
+      }
+    },
+  );
+
   fastify.get("/api/v1/llm/providers", async (_request, reply) => {
     return reply.send(projectLlmProviderSummariesPublicValue({ items: fastify.services.llm.listLlmProviders() }));
   });

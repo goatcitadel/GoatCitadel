@@ -2,6 +2,8 @@ import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { ChatGeneratedArtifactRecord } from "@goatcitadel/contracts";
 import { StatusChip } from "../StatusChip";
 import { AssistantMessageRenderer } from "./AssistantMessageRenderer";
+import { ChatAttachmentActions } from "./ChatAttachmentActions";
+import { ChatAttachmentInlineMedia } from "./ChatAttachmentPreviewStack";
 
 import { GeneratedArtifactActionsContext } from "./GeneratedArtifactActionsContext";
 export { GeneratedArtifactActionsContext } from "./GeneratedArtifactActionsContext";
@@ -164,6 +166,24 @@ export function GeneratedArtifactViewer({
       </header>
 
       <div className={`generated-artifact-body kind-${artifact.kind}`}>
+        {artifact.media && (artifact.kind === "image" || artifact.kind === "video") ? (
+          <>
+            <ChatAttachmentInlineMedia
+              key={artifact.media.attachmentId}
+              kind={artifact.kind}
+              attachmentId={artifact.media.attachmentId}
+              fileName={artifact.media.fileName}
+              mimeType={artifact.media.mimeType}
+              sizeBytes={artifact.media.sizeBytes}
+              shouldLoad
+            />
+            <ChatAttachmentActions
+              attachmentId={artifact.media.attachmentId}
+              fileName={artifact.media.fileName}
+              showOpen={false}
+            />
+          </>
+        ) : null}
         {artifact.kind === "markdown" ? <AssistantMessageRenderer role="assistant" content={artifact.content} /> : null}
         {artifact.kind === "html" ? (
           <iframe title={artifact.title} className="generated-artifact-frame" sandbox="" srcDoc={artifact.content} />

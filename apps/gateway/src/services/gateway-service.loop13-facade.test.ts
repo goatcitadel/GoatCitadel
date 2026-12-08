@@ -535,6 +535,79 @@ describe("GatewayService Loop 13 chat facade forwarding", () => {
 });
 
 describe("GatewayService Loop 13 approval, tool, and durable facades", () => {
+  it("keeps video generation hidden and refuses enqueue until a selected provider has an authorization", async () => {
+    const createDurableRun = vi.fn(
+      async (input: { runId: string; workflowKey: string; payload: unknown; metadata: unknown }) => ({
+        ...input,
+        status: "queued",
+      }),
+    );
+    const requestRunProcessing = vi.fn();
+    const { gateway } = createGatewayHarness({
+      policyEngine: { listCatalog: () => [{ toolName: "video.generate" }] },
+      requireFeatureEnabled: vi.fn(),
+      requireChatSession: vi.fn(async () => ({ workspaceId: "workspace-a" })),
+      durableRunService: { createDurableRun, requestRunProcessing },
+      storage: {
+        db: { dialect: "sqlite" },
+        chatTurnTraces: { get: vi.fn(async () => ({ sessionId: "session-1" })) },
+        durableRuns: {
+          getRunsByIds: vi.fn(async () => new Map()),
+          getLatestCheckpointByKind: vi.fn(async () => undefined),
+        },
+      },
+    });
+    expect(gateway.listToolCatalog()).toEqual([]);
+    const invoke = Reflect.get(gateway, "runChatVideoTool").bind(gateway);
+    const request = {
+      toolName: "video.generate",
+      args: { action: "start", prompt: "A tiny goat jumps" },
+      agentId: "agent-1",
+      turnId: "turn-1",
+      toolRunId: "tool-run-1",
+      sessionId: "session-1",
+      workspaceId: "workspace-a",
+    };
+
+    await expect(invoke(request)).rejects.toThrow(/selection.*approval/i);
+    const authorizeStart = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Approve the video first"))
+      .mockResolvedValueOnce("approval-1");
+    Object.assign(gateway, {
+      videoGenerationAuthority: { selectedProvider: () => "openrouter", authorizeStart, assertRunAuthority: vi.fn() },
+    });
+    expect(gateway.listToolCatalog()).toMatchObject([{ toolName: "video.generate" }]);
+    await expect(invoke(request)).rejects.toThrow(/approve the video/i);
+    expect(createDurableRun).not.toHaveBeenCalled();
+    await expect(invoke(request)).resolves.toMatchObject({
+      status: "queued",
+      jobId: expect.stringMatching(/^video-/u),
+    });
+    expect(createDurableRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        workflowKey: "media.video.generate",
+        payload: expect.objectContaining({ sessionId: "session-1", providerId: "openrouter" }),
+        metadata: expect.objectContaining({ videoAuthorizationId: "approval-1" }),
+      }),
+    );
+    expect(requestRunProcessing).toHaveBeenCalledOnce();
+  });
+
+  it("advertises image.generate only with the switch on and a configured supported provider", () => {
+    const providers = [{ providerId: "openai", baseUrl: "https://api.openai.com/v1", hasApiKey: false }];
+    const getRuntimeConfig = vi.fn(() => ({ activeProviderId: "openai", providers }));
+    const { gateway } = createGatewayHarness({
+      policyEngine: { listCatalog: () => [{ toolName: "image.generate" }] },
+      llmService: { getRuntimeConfig },
+    });
+    expect(gateway.listToolCatalog()).toEqual([]);
+    providers[0]!.hasApiKey = true;
+    expect(gateway.listToolCatalog()).toMatchObject([{ toolName: "image.generate" }]);
+    gateway.config.assistant.features.chatImageGenerationToolV1Enabled = false;
+    expect(gateway.listToolCatalog()).toEqual([]);
+  });
+
   it("forwards approval and tool calls while preserving workspace defaults", async () => {
     const { gateway } = createGatewayHarness({
       approvalEffectsService: { enqueueResolutionEffects: vi.fn(() => [{ effectId: "effect-1" }]) },

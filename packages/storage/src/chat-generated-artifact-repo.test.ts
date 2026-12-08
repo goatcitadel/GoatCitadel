@@ -75,6 +75,27 @@ describe("ChatGeneratedArtifactRepository", () => {
     assert.throws(() => repo.createCanvasWidget({ ...first, workspaceId: "another" }), /not found/i);
   });
 
+  it("filters media by kind and scope before limiting the directory window", () => {
+    const repo = createRepo();
+    repo.create(artifact({ artifactId: "image", kind: "image" }));
+    repo.create(artifact({ artifactId: "video", kind: "video", sessionId: "session-2" }));
+    repo.create(artifact({ artifactId: "foreign", kind: "video", workspaceId: "workspace-2" }));
+    repo.create(artifact({ artifactId: "newer-text", createdAt: "2026-04-23T00:00:00.000Z" }));
+    assert.deepEqual(
+      repo.listVisible({ workspaceId: "workspace-1", mediaType: "media", limit: 1 }).map((item) => item.artifactId),
+      ["video"],
+    );
+    assert.deepEqual(
+      repo.listVisible({ workspaceId: "workspace-1", mediaType: "image" }).map((item) => item.artifactId),
+      ["image"],
+    );
+    assert.deepEqual(
+      repo.listVisible({ workspaceId: "workspace-1", mediaType: "other" }).map((item) => item.artifactId),
+      ["newer-text"],
+    );
+    assert.deepEqual(repo.listVisible({ sessionId: "session-1", workspaceId: "workspace-1", mediaType: "video" }), []);
+  });
+
   it("creates, trims, clamps, lists, batches, and filters generated artifacts", () => {
     const repo = createRepo();
     const first = repo.create(

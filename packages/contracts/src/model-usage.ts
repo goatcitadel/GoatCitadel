@@ -16,7 +16,8 @@ export type ModelUsageCallKind =
   | "assembly_synthesis"
   | "utility"
   | "embedding"
-  | "image_generation";
+  | "image_generation"
+  | "video_generation";
 
 export type ModelUsageTerminalOutcome =
   | "in_flight"

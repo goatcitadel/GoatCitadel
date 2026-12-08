@@ -475,6 +475,8 @@ export async function forkChatSessionFromTurn(
       const sourceArtifacts = await deps.storage.chatGeneratedArtifacts.listByTurn(trace.turnId, 100);
       const artifactIdMap = new Map<string, string>();
       for (const artifact of sourceArtifacts.sort((a, b) => a.version - b.version)) {
+        // The underlying attachment remains bound to the source session.
+        if (artifact.kind === "image" || artifact.kind === "video") continue;
         const copiedArtifactId = `artifact_${randomUUID()}`;
         artifactIdMap.set(artifact.artifactId, copiedArtifactId);
         const contentHash = artifact.contentHash ?? sha256(artifact.content);

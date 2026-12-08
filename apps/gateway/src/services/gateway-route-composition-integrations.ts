@@ -683,6 +683,7 @@ export function createCommsHostForGateway(
   return {
     invokeAndUnwrap: (...args) => gateway.invokeAndUnwrap(...args),
     readChatAttachmentContent: (attachmentId) => readChatAttachmentContentForGateway(gateway, attachmentId),
+    getChatAttachment: (attachmentId) => gateway.storage.chatAttachments.get(attachmentId),
     getIntegrationConnection: (connectionId) => integrationChannel.getIntegrationConnection(connectionId),
     emitDiscordTyping: (connection, input) =>
       gateway.discordRuntimeService.sendTyping(connection.connectionId, input.target, input.durationMs, input.signal),

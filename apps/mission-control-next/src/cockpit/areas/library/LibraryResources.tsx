@@ -1,7 +1,11 @@
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { LibraryLinkedArtifact } from "./LibraryLinkedArtifact";
-import { useEffect, useRef, useState } from "react";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
+import { chatSelectionHref } from "../chat/chat-selection-evidence";
+import type { ChatGeneratedArtifactMediaFilter } from "@goatcitadel/contracts";
+import { LibraryMediaThumbnail, MEDIA_FILTERS } from "./LibraryArtifactMedia";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { CHECKING_FOR_CHANGES, keepRecordForSameItem, lastVersionNote, recordView } from "../../data/record-view";
@@ -56,10 +60,16 @@ function LibraryResourceDirectory({
   citadelId: string;
 }) {
   const route = useCockpitRoute();
+  const mediaTypeLabelId = useId();
   const params = new URLSearchParams(route.search);
   const projectId = kind === "artifacts" ? (params.get("projectId") ?? undefined) : undefined;
   const artifactId = kind === "artifacts" ? (params.get("artifactId") ?? undefined) : undefined;
   const sourceSurface = params.get("sourceSurface") ?? "all";
+  const requestedMedia = params.get("mediaType");
+  const mediaType =
+    requestedMedia && Object.hasOwn(MEDIA_FILTERS, requestedMedia)
+      ? (requestedMedia as ChatGeneratedArtifactMediaFilter)
+      : undefined;
   const sourceAvailable = ["all", "chat", "cowork", "code"].includes(sourceSurface);
   const access = useProjectAccess(JSON.stringify([workspaceId, citadelId]));
   const [draftQuery, setDraftQuery] = useState("");
@@ -92,7 +102,7 @@ function LibraryResourceDirectory({
     projectId,
     query,
     ...(kind === "files" ? [dir] : []),
-    ...(kind === "artifacts" ? [sourceSurface] : []),
+    ...(kind === "artifacts" ? [sourceSurface, mediaType] : []),
     limit,
   ];
   const resourceQuery = useQuery({
@@ -110,6 +120,7 @@ function LibraryResourceDirectory({
         status: "active",
         limit,
         ...(kind === "files" ? { dir } : {}),
+        ...(kind === "artifacts" && mediaType ? { mediaType } : {}),
         ...(kind === "artifacts" && sourceSurface !== "all" && sourceAvailable
           ? { sourceSurface: sourceSurface as "chat" | "cowork" | "code" }
           : {}),
@@ -195,7 +206,7 @@ function LibraryResourceDirectory({
           setQuery(draftQuery.trim());
         }}
       >
-        <label className="min-w-0 flex-1 text-sm text-fg-secondary">
+        <label className="min-w-0 basis-full text-sm text-fg-secondary sm:flex-1">
           {searchLabel}
           <input
             type="search"
@@ -205,6 +216,33 @@ function LibraryResourceDirectory({
             onChange={(event) => setDraftQuery(event.target.value)}
           />
         </label>
+        {kind === "artifacts" ? (
+          <label className="text-sm text-fg-secondary">
+            <span id={mediaTypeLabelId}>Type</span>
+            <select
+              aria-labelledby={mediaTypeLabelId}
+              className="mt-1 block min-h-10 rounded-md border border-line-control bg-raised px-2 text-fg"
+              value={mediaType ?? "all"}
+              onChange={(event) => {
+                if (!access.current()) return;
+                reset();
+                const next = new URLSearchParams(route.search);
+                next.set("shell", "cockpit");
+                next.delete("shellScope");
+                if (event.target.value === "all") next.delete("mediaType");
+                else next.set("mediaType", event.target.value);
+                route.navigate(route.pathname + (next.size ? "?" + next : "") + route.hash);
+              }}
+            >
+              <option value="all">All types</option>
+              {Object.entries(MEDIA_FILTERS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         {kind === "artifacts" ? (
           <label className="text-sm text-fg-secondary">
             Recorded source
@@ -288,6 +326,9 @@ function LibraryResourceDirectory({
               {data.items.map((resource) => (
                 <li key={resourceId(resource)} className="py-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
+                    {resource.kind === "artifacts" && resource.item.media ? (
+                      <LibraryMediaThumbnail kind={resource.item.kind} media={resource.item.media} />
+                    ) : null}
                     <div className="min-w-0 flex-1">
                       <h2 className="break-words text-sm font-semibold text-fg">{resourceTitle(resource)}</h2>
                       <p className="mt-1 text-xs text-fg-muted">{resourceDescription(resource)}</p>
@@ -295,13 +336,25 @@ function LibraryResourceDirectory({
                         <TimeText prefix={resourceTime(resource).label} value={resourceTime(resource).value} />
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => setSelected(resourceBinding(resource))}
-                      aria-label={`Inspect ${resourceTitle(resource)}`}
-                    >
-                      Inspect
-                    </Button>
+                    {resource.kind === "artifacts" && resource.item.media ? (
+                      <NativeOwnerLink
+                        scope={resourceBinding(resource)}
+                        href={chatSelectionHref({
+                          sessionId: resource.item.sessionId,
+                          turnId: resource.item.turnId,
+                        })}
+                      >
+                        Open in Chat
+                      </NativeOwnerLink>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={() => setSelected(resourceBinding(resource))}
+                        aria-label={`Inspect ${resourceTitle(resource)}`}
+                      >
+                        Inspect
+                      </Button>
+                    )}
                   </div>
                 </li>
               ))}

@@ -1,6 +1,6 @@
 import type { ChannelAttachmentInput, ChatAttachmentRecord } from "@goatcitadel/contracts";
 
-const MAX_INLINE_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_INLINE_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 
 export async function resolveChannelSendAttachments(
   input: {
@@ -66,7 +66,7 @@ export async function resolveChannelSendAttachments(
   return attachments.length > 0 ? attachments : undefined;
 }
 
-function normalizeExplicitAttachments(input: ChannelAttachmentInput[] | undefined): ChannelAttachmentInput[] {
+export function normalizeExplicitAttachments(input: ChannelAttachmentInput[] | undefined): ChannelAttachmentInput[] {
   if (!Array.isArray(input)) {
     return [];
   }

@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   resolveApproval: vi.fn(),
   fetchApprovalReplay: vi.fn(),
   approveChatToolTemporarily: vi.fn(),
+  approveVideoFollowUps: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: api.fetchApproval,
@@ -35,6 +36,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
 vi.mock("@goatcitadel/mission-control-shared/api/chat", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/chat")>()),
   approveChatToolTemporarily: api.approveChatToolTemporarily,
+  approveVideoFollowUps: api.approveVideoFollowUps,
 }));
 // The approval reviews name workspaces from the workspace list.
 vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
@@ -102,11 +104,100 @@ afterEach(() => {
   client.clear();
   api.fetchApproval.mockReset();
   api.fetchApprovals.mockReset();
+  api.resolveApproval.mockReset();
   api.approveChatToolTemporarily.mockReset();
+  api.approveVideoFollowUps.mockReset();
   expect(takeRequests()).toEqual([]);
 });
 
 describe("Chat blockers", () => {
+  it.each(["once", "follow-ups"])("shows the video estimate and lets the operator approve %s", async (choice) => {
+    const requestHash = "a".repeat(64);
+    const record: ApprovalRequest = {
+      approvalId: `video-approval-${choice}`,
+      kind: "video.generate",
+      status: "pending",
+      riskLevel: "caution",
+      payload: {},
+      preview: {
+        title: "Generate video",
+        summary: "OpenRouter video estimated at $3.20 USD",
+        videoPreapprovalOffered: true,
+        videoRequestHash: requestHash,
+        videoGeneration: {
+          providerId: "openrouter",
+          model: "google/veo-3.1",
+          durationSeconds: 8,
+          estimatedCostUsd: 3.2,
+        },
+      },
+      linkage: {
+        workspaceId: "default",
+        sessionId: "session/1",
+        toolName: "video.generate",
+        actionType: "tool.invoke",
+      },
+      createdAt: "2026-10-01T00:00:00Z",
+      explanationStatus: "not_requested",
+    };
+    api.fetchApproval.mockResolvedValue(record);
+    api.fetchApprovalReplay.mockResolvedValue({ approval: { ...record, status: "approved" }, effects: [] });
+    api.resolveApproval.mockReset().mockImplementation(async () => {
+      api.fetchApproval.mockResolvedValue({ ...record, status: "approved" });
+      return { approval: { ...record, status: "approved" }, effects: [] };
+    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ChatBlockers
+            props={
+              {
+                pendingApproval: { approvalId: record.approvalId, kind: "video.generate", riskLevel: "caution" },
+                selectedSessionId: "session/1",
+                approvalPending: false,
+                userInputPending: false,
+                pendingUserInput: null,
+                onApprovePending: vi.fn(),
+                onDenyPending: vi.fn(),
+                onRefreshThread: vi.fn(),
+                onSubmitUserInput: vi.fn(),
+              } as Parameters<typeof ChatBlockers>[0]["props"]
+            }
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("OpenRouter · google/veo-3.1 · 8s · estimated $3.20 USD");
+      expect(findButton("Approve once")?.disabled).toBe(false);
+    });
+    if (choice === "once") {
+      await act(async () => findButton("Approve once")!.click());
+      await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith(record.approvalId, "approve"));
+      expect(api.approveVideoFollowUps).not.toHaveBeenCalled();
+      return;
+    }
+    api.approveVideoFollowUps.mockImplementation(async () => {
+      api.fetchApproval.mockResolvedValue({ ...record, status: "approved" });
+      return { ok: true, approvalId: record.approvalId, grantError: "Follow-up authorization could not be saved." };
+    });
+    await act(async () => findButton("Approve and allow 2 more…")!.click());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("$9.60"));
+    expect(api.approveVideoFollowUps).not.toHaveBeenCalled();
+    const choose = (label: string) =>
+      [...document.querySelectorAll("button")].find((button) => button.textContent === label)!;
+    await act(async () => choose("Cancel").click());
+    expect(api.approveVideoFollowUps).not.toHaveBeenCalled();
+    await act(async () => findButton("Approve and allow 2 more…")!.click());
+    await vi.waitFor(() => expect(choose("Confirm approval")).toBeTruthy());
+    await act(async () => choose("Confirm approval").click());
+    await vi.waitFor(() =>
+      expect(api.approveVideoFollowUps).toHaveBeenCalledExactlyOnceWith("session/1", record.approvalId, requestHash),
+    );
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Follow-up authorization could not be saved.");
+  });
+
   it("requires a second confirmation for danger risk and keeps canonical links", async () => {
     const onApprovePending = vi.fn();
     await act(async () =>

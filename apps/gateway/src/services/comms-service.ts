@@ -23,6 +23,7 @@ import type {
 import { createOwnDeliveryMarker, type OwnDeliveryMarker } from "@goatcitadel/policy-engine";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { resolveChannelSendAttachments } from "./channel-attachment-payload.js";
+import { planCommsVideoDelivery } from "./channel-video-delivery.js";
 import { isDiscordGatewayMode } from "./channel-typing-adapters.js";
 import {
   buildExternalSideEffectReplayOutput,
@@ -57,6 +58,7 @@ export interface CommsHost {
     record: ChatAttachmentRecord;
     bytes: Buffer;
   }>;
+  getChatAttachment?(attachmentId: string): Promise<ChatAttachmentRecord>;
   getIntegrationConnection(connectionId: string): Promise<IntegrationConnection>;
   emitDiscordTyping(connection: IntegrationConnection, input: ChannelTypingInput): Promise<ChannelTypingResult>;
   /** Typing for channels without a dedicated runtime service: Telegram, Mattermost and WhatsApp. */
@@ -220,17 +222,18 @@ export async function commsSend(
 ): Promise<CommsInvokeResult> {
   throwIfCommsAborted(input.signal);
   const connection = await readCommsConnection(host, input.connectionId);
-  const sanitized = sanitizeChannelOutboundMessage(input.message ?? "", {
+  const delivery = await planCommsVideoDelivery(host, input, connection);
+  const message = [...delivery.links.map((link) => `View video in Cockpit: ${link}`), input.message ?? ""]
+    .filter(Boolean)
+    .join("\n\n");
+  const sanitized = sanitizeChannelOutboundMessage(message, {
     neutralizeMentions: shouldNeutralizeChannelMentions(connection.key),
     maxLength: connection.key === "discord" ? 2000 : undefined,
   });
   const readChatAttachmentContent = (
     Reflect.get(host, "readChatAttachmentContent") as CommsHost["readChatAttachmentContent"]
   ).bind(host);
-  const attachments = await resolveChannelSendAttachments(
-    { attachments: input.attachments, attachmentIds: input.attachmentIds },
-    { readChatAttachmentContent },
-  );
+  const attachments = await resolveChannelSendAttachments(delivery, { readChatAttachmentContent });
   throwIfCommsAborted(input.signal);
   return invokeCommsTool(
     host,
@@ -760,21 +763,48 @@ export interface CommsMutationIdentity {
   args: Record<string, unknown>;
 }
 
-export function buildCommsMailMutationIdentity(input: GmailSendInput, toolName: "gmail.send" | "smtp.send"): CommsMutationIdentity {
+export function buildCommsMailMutationIdentity(
+  input: GmailSendInput,
+  toolName: "gmail.send" | "smtp.send",
+): CommsMutationIdentity {
   const mail = toolName === "gmail.send" ? GMAIL_SEND_PROVIDER : SMTP_SEND_PROVIDER;
-  const message = { connectionId: input.connectionId, to: input.to, cc: input.cc, bcc: input.bcc,
-    subject: input.subject, bodyText: input.bodyText, bodyHtml: input.bodyHtml };
-  return { boundary: mail.boundary, fallbackCatalogId: mail.fallbackCatalogId, actionId: mail.toolName,
+  const message = {
+    connectionId: input.connectionId,
+    to: input.to,
+    cc: input.cc,
+    bcc: input.bcc,
+    subject: input.subject,
+    bodyText: input.bodyText,
+    bodyHtml: input.bodyHtml,
+  };
+  return {
+    boundary: mail.boundary,
+    fallbackCatalogId: mail.fallbackCatalogId,
+    actionId: mail.toolName,
     payload: { provider: mail.provider, ...message },
-    args: Object.fromEntries(Object.entries(message).filter(([, value]) => value !== undefined)) };
+    args: Object.fromEntries(Object.entries(message).filter(([, value]) => value !== undefined)),
+  };
 }
 
 export function buildCommsCalendarMutationIdentity(input: CalendarCreateEventInput): CommsMutationIdentity {
-  const eventFields = { connectionId: input.connectionId, calendarId: input.calendarId, title: input.title,
-    description: input.description, startIso: input.startIso, endIso: input.endIso, attendees: input.attendees,
-    location: input.location, timeZone: input.timeZone };
-  return { boundary: COMMS_CALENDAR_CREATE_BOUNDARY, fallbackCatalogId: "automation.google-calendar", actionId: "calendar.create_event",
-    payload: eventFields, args: Object.fromEntries(Object.entries(eventFields).filter(([, value]) => value !== undefined)) };
+  const eventFields = {
+    connectionId: input.connectionId,
+    calendarId: input.calendarId,
+    title: input.title,
+    description: input.description,
+    startIso: input.startIso,
+    endIso: input.endIso,
+    attendees: input.attendees,
+    location: input.location,
+    timeZone: input.timeZone,
+  };
+  return {
+    boundary: COMMS_CALENDAR_CREATE_BOUNDARY,
+    fallbackCatalogId: "automation.google-calendar",
+    actionId: "calendar.create_event",
+    payload: eventFields,
+    args: Object.fromEntries(Object.entries(eventFields).filter(([, value]) => value !== undefined)),
+  };
 }
 function runLedgeredMailSend(
   host: CommsHost,

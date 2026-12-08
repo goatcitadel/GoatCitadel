@@ -385,6 +385,7 @@ export type ToolExecutionRestriction =
       kind: "review";
       reason: string;
       registration?: Readonly<{ chatAutoDelete: string } | { chatAutoOverwrite: string }>;
+      preview?: Readonly<Record<string, unknown>>;
     }
   | { kind: "read_scoped"; reason: string; execute: () => Promise<Record<string, unknown>> }
   | {
@@ -1008,6 +1009,7 @@ export class ToolPolicyEngine {
     }
     if (evaluation.requiresApproval && !batchApprovalId) {
       const channelSend = await reviewDefaultChannelSend(request, this.storage.integrationConnections);
+      const boundPreview = restriction?.kind === "review" ? restriction.preview : undefined;
       let invocationAuditPayload: Record<string, unknown> | undefined;
       let invocationOutcome: "approval_required" | "blocked" = "approval_required";
       let invocationPolicyReason = evaluation.policyReason;
@@ -1018,6 +1020,7 @@ export class ToolPolicyEngine {
           payload: request.args,
           preview: {
             ...(channelSend?.preview ?? this.buildApprovalPreview(request, identity, options.mcpReadOnlyHint)),
+            ...boundPreview,
             ...(evaluation.outsideRootWrite ? { outsideRootWrite: evaluation.outsideRootWrite } : {}),
             // Display only: tells the operator this read leaves every trusted root, so it is not mistaken
             // for an ordinary workspace read.
@@ -1025,7 +1028,10 @@ export class ToolPolicyEngine {
               ? { outsideRootRead: true }
               : {}),
           },
-          linkage: buildToolApprovalLinkage(request, evaluation),
+          linkage:
+            boundPreview && request.turnId
+              ? { ...buildToolApprovalLinkage(request, evaluation), turnId: request.turnId }
+              : buildToolApprovalLinkage(request, evaluation),
         },
         async (createdApproval) => {
           if (!isDeepStrictEqual(createdApproval.payload, request.args)) {
@@ -1041,6 +1047,12 @@ export class ToolPolicyEngine {
             Object.entries(channelSend.preview).some(([key, value]) => createdApproval.preview[key] !== value)
           ) {
             throw new Error("The approved channel send preview must match its bound destination and message.");
+          }
+          if (
+            boundPreview &&
+            Object.entries(boundPreview).some(([key, value]) => !isDeepStrictEqual(createdApproval.preview[key], value))
+          ) {
+            throw new Error("The approval preview must match the bound executable request.");
           }
           await this.storage.pendingApprovalActions.upsertPending({
             approvalId: createdApproval.approvalId,

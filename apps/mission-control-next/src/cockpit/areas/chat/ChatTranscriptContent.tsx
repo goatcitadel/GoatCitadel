@@ -38,6 +38,7 @@ import { ChatClampedUserMessage, turnAccessibleName } from "./ChatClampedUserMes
 import { ChatRunCard } from "./ChatRunCard";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { ChatTurnDetails } from "./ChatTurnDetails";
+import { ChatGeneratedMedia, getGeneratedMedia } from "./ChatGeneratedMedia";
 import { turnReadsDraft, type TurnActions } from "./use-turn-actions";
 import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
@@ -114,6 +115,7 @@ export const Turn = memo(function Turn({
   onNewConversation?: () => void;
 }) {
   const assistantText = previewText ?? turn.assistantMessage?.content ?? "";
+  const generatedMedia = getGeneratedMedia(turn.generatedArtifacts);
   const failed = turn.trace.status === "failed";
   const partial = turn.trace.status === "partial";
   const stopped = turn.trace.status === "cancelled";
@@ -166,7 +168,7 @@ export const Turn = memo(function Turn({
           </ul>
         ) : null}
       </div>
-      {assistantText || streaming || turn.thinking?.trim() ? (
+      {assistantText || streaming || turn.thinking?.trim() || generatedMedia?.length ? (
         <div className="max-w-full">
           <h2 className="sr-only">Assistant reply</h2>
           <div className="mb-2 flex items-center gap-2">
@@ -208,6 +210,7 @@ export const Turn = memo(function Turn({
           ) : streaming && !turn.thinking?.trim() ? (
             <p className="text-sm text-fg-muted">Preparing response…</p>
           ) : null}
+          {generatedMedia?.length ? <ChatGeneratedMedia artifacts={generatedMedia} /> : null}
           {stopped && assistantText && !streaming ? (
             <p className="mt-1 text-xs text-fg-muted" role="note">
               Stopped — partial answer

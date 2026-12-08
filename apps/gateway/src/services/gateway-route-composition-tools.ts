@@ -16,6 +16,11 @@ import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gatew
 import { DEFAULT_WORKSPACE_ID, getLlmConfigForGateway } from "./gateway-route-composition-shared.js";
 import { updateLlmConfigWithTransportReceipt } from "./provider-transport-receipt.js";
 import { readMcpServerTestEvidence } from "./mcp-server-test-evidence.js";
+import {
+  approveVideoFollowUps,
+  resolveVideoPreapprovalScope,
+  projectVideoPreapprovalGrantUses,
+} from "./media-generation/video-generation-preapproval.js";
 
 export function composeMcpAdministration(
   store: Pick<
@@ -87,6 +92,37 @@ export function composeToolsMcpRouteDependencies(
 
   return {
     llm: {
+      approveVideoFollowUps: async (input: {
+        sessionId: string;
+        approvalId: string;
+        actorId: string;
+        requestHash: string;
+      }) => {
+        await gateway.requireFeatureEnabled("chatVideoGenerationV1Enabled");
+        return approveVideoFollowUps(
+          {
+            storage: gateway.storage,
+            resolveScope: async (request) => {
+              const scope = await resolveVideoPreapprovalScope(
+                gateway.storage,
+                request,
+                gateway.config.assistant.deploymentProfile === "remote_hardened",
+              );
+              if (!scope) return undefined;
+              const access = await gateway.policyEngine.inspectAccess(request);
+              return access.allowed && !access.requiresApproval && !access.wardEffect ? scope : undefined;
+            },
+            approveOnce: async (sessionId, approvalId, actorId) => {
+              await gateway.approvalRuntime.resolveChatToolApproval(sessionId, approvalId, "approve", {
+                allowScope: "once",
+                resolvedBy: actorId,
+              });
+            },
+          },
+          input,
+        );
+      },
+
       createChatCompletion: (request, attribution) => gateway.createChatCompletion(request, attribution),
       generateImage: (input, attribution) => gateway.llmService.generateImage(input, attribution),
       getOpenAICodexOAuthStatus: () => gateway.llmService.getOpenAICodexOAuthStatus(),
@@ -252,7 +288,11 @@ export function composeToolsMcpRouteDependencies(
       listActiveLocalOperatorOverrides: (operatorId) => gateway.listActiveLocalOperatorOverrides(operatorId),
       listSwitchedOffToolNames: () => policyEngine.listSwitchedOffToolNames(),
       listToolCatalog: () => policyEngine.listCatalog(),
-      listToolGrants: (scope, scopeRef, limit) => gateway.approvalRuntime.listToolGrants(scope, scopeRef, limit),
+      listToolGrants: async (scope, scopeRef, limit) =>
+        projectVideoPreapprovalGrantUses(
+          gateway.storage,
+          await gateway.approvalRuntime.listToolGrants(scope, scopeRef, limit),
+        ),
       resolveToolPolicyContext: (input) => gateway.resolveToolPolicyContext(input),
       revokeLocalOperatorOverride: (overrideId, revokedBy) =>
         gateway.revokeLocalOperatorOverride(overrideId, revokedBy),

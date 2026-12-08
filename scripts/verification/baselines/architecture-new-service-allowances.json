@@ -3381,6 +3381,118 @@
       "evidence": "gmail-trigger-poller.test.ts verifies pre-activation watermark and history recovery behavior.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-codex.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-fal.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-legacy.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-openrouter.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-paid.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-provider-results.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/image-providers.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.1 separates image provider dispatch and normalization from the existing LLM transport owner.",
+      "evidence": "llm-service.image-providers.test.ts and the existing image-provider regressions cover legacy wire parity, guarded paid dispatch, and image evidence.",
+      "maxHostCallbacks": 2,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/chat-image-tool.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.2 keeps scoped attachment IO and image dispatch behind the Gateway tool host.",
+      "evidence": "chat-image-tool.test.ts and chat-attachment-service.test.ts cover provider selection, scoped references, the daily budget and persisted content hashes.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/video-providers.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.3 normalizes the three fixed video provider job protocols.",
+      "evidence": "video-providers.test.ts covers submit, poll, operation IDs and excluded providers.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/video-generation-workflow.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.3 owns provider job checkpoint transitions and local status evidence.",
+      "evidence": "video-generation-workflow.test.ts closes and reopens SQLite and checks polling and ambiguous-submit recovery.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 21
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/durable-video-generation-executor.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.3 binds video job checkpoints to the canonical durable lease, authorization, and completion owners.",
+      "evidence": "video-generation-workflow.test.ts covers restart and quarantine of ambiguous submissions.",
+      "maxHostCallbacks": 5,
+      "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/channel-video-delivery.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.3 sizes video before hydration and builds a scoped Cockpit fallback.",
+      "evidence": "channel-attachment-payload.test.ts covers oversized and foreign-session video.",
+      "maxHostCallbacks": 1,
+      "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/video-generation-governance.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.4 owns provider opt-in, quoted request binding and approval revalidation through Gateway ports.",
+      "evidence": "video-generation-governance.test.ts covers canonical approvals, policy floors, and preapproval dispatch revalidation.",
+      "maxHostCallbacks": 6,
+      "maxDependencyMemberAccesses": 10
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/video-generation-preapproval.ts",
+      "planStep": "C0",
+      "reason": "F10 Task 10.4 binds bounded follow-up authorization to the approval, operator, and durable job slots.",
+      "evidence": "video-generation-governance.test.ts and video-generation-workflow.test.ts cover audited grants and concurrent reservation limits.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 12
     }
   ]
 }

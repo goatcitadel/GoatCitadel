@@ -103,6 +103,14 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
     description:
       "When on, a change you save through the Settings forms, a connector you install from Capabilities, or a skill you switch on from Capabilities applies right away instead of waiting for your approval, and a skill you install from Capabilities installs and switches on without asking. Credential changes and change requests from Chat still need approval. Turning a skill off, or pausing one that is on, from Capabilities applies right away even when this is off.",
   },
+  chatVideoGenerationV1Enabled: {
+    label: "Video generation in Chat",
+    description: "Let Chat generate video using an operator-selected provider.",
+  },
+  chatImageGenerationToolV1Enabled: {
+    label: "Image generation in Chat",
+    description: "Let Chat generate images using a configured provider.",
+  },
   canvasWidgetsV1Enabled: { label: "Canvas widgets", description: "Show Canvas widgets in Chat." },
   canvasHtmlWidgetsV1Enabled: {
     label: "Interactive HTML widgets",
