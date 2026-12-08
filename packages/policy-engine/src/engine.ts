@@ -599,8 +599,9 @@ export class ToolPolicyEngine {
     return this.storage.toolGrants.list(scope, scopeRef, limit);
   }
 
-  public async listActiveGrants(scope?: ToolGrantScope, scopeRef?: string, limit = 200): Promise<ToolGrantRecord[]> {
-    return (await this.storage.toolGrants.listActive(scope, scopeRef)).slice(0, limit);
+  /** Every active grant in the scope, held for the caller's transaction so a replacement misses none. */
+  public lockActiveGrantsForReplacement(scope: ToolGrantScope, scopeRef: string): Promise<ToolGrantRecord[]> {
+    return this.storage.toolGrants.lockActiveForReplacement(scope, scopeRef);
   }
 
   public createGrant(input: ToolGrantCreateInput, ttlMs?: number): Promise<ToolGrantRecord> {

@@ -121,7 +121,7 @@ function createHost(db: Storage) {
     storage,
     policyEngine: {
       listGrants: vi.fn(() => []),
-      listActiveGrants: vi.fn(() => []),
+      lockActiveGrantsForReplacement: vi.fn(() => []),
       describeOutsideRootWriteApproval: vi.fn(async () => undefined),
       mintOutsideRootWriteGrant: vi.fn(),
       createGrant: vi.fn(),

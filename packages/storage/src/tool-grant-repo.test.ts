@@ -314,6 +314,18 @@ describe("ToolGrantRepository", () => {
     assert.equal(manual.argsSha256, undefined);
   });
 
+  it("locks and lists every active grant in the scope, however many there are", () => {
+    const repo = createRepo();
+    const input = { toolPattern: "http.get", decision: "allow", scope: "workspace", createdBy: "operator" } as const;
+    const oldest = repo.create({ ...input, scopeRef: "default" }, "2026-01-01T00:00:00.000Z");
+    for (let index = 0; index < 500; index += 1) repo.create({ ...input, scopeRef: "default" });
+    repo.create({ ...input, scopeRef: "other" });
+
+    const active = repo.lockActiveForReplacement("workspace", "default");
+    assert.equal(active.length, 501);
+    assert.ok(active.some(({ grantId }) => grantId === oldest.grantId));
+  });
+
   it("grant records lastUsedAt and useCount", () => {
     const repo = createRepo();
     const grant = repo.create({ toolPattern: "fs.read", decision: "allow", scope: "global", createdBy: "operator" });
