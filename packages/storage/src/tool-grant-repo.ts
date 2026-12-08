@@ -75,16 +75,17 @@ export class ToolGrantRepository {
         AND (uses_remaining IS NULL OR uses_remaining > 0)
       LIMIT 1
     `);
-    // In PostgreSQL a locked row can expire while SELECT FOR UPDATE is waiting.
-    // Materialize the locked row before evaluating its expiry.
+    // A PostgreSQL row can expire while waiting for its lock. Evaluate expiry
+    // only after materializing the row under lock, for both reads and updates.
+    const lockGrantSql = `WITH locked_grant AS MATERIALIZED (
+      SELECT * FROM tool_grants WHERE grant_id = @grantId AND revoked_at IS NULL FOR UPDATE
+    )`;
+    const lockedGrantIsActive = `SELECT * FROM locked_grant WHERE expires_at IS NULL OR ${expiryIsActive}`;
     this.lockReservedUseStmt = db.prepare(
       db.dialect === "postgres"
-        ? `WITH locked_grant AS MATERIALIZED (
-            SELECT * FROM tool_grants WHERE grant_id = ? AND revoked_at IS NULL FOR UPDATE
-          )
-          SELECT * FROM locked_grant WHERE expires_at IS NULL OR ${expiryIsActive}`
+        ? `${lockGrantSql} ${lockedGrantIsActive}`
         : `SELECT * FROM tool_grants
-           WHERE grant_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR ${expiryIsActive})`,
+           WHERE grant_id = @grantId AND revoked_at IS NULL AND (expires_at IS NULL OR ${expiryIsActive})`,
     );
     this.revokeStmt = db.prepare(`
       UPDATE tool_grants
@@ -93,6 +94,7 @@ export class ToolGrantRepository {
       WHERE grant_id = @grantId AND revoked_at IS NULL
     `);
     this.consumeStmt = db.prepare(`
+      ${db.dialect === "postgres" ? lockGrantSql : ""}
       UPDATE tool_grants
       SET uses_remaining = CASE
         WHEN grant_type = 'one_time' THEN uses_remaining - 1
@@ -103,7 +105,7 @@ export class ToolGrantRepository {
       WHERE grant_id = @grantId
         AND decision = 'allow'
         AND revoked_at IS NULL
-        AND (expires_at IS NULL OR ${expiryIsActive})
+        AND ${db.dialect === "postgres" ? `EXISTS (${lockedGrantIsActive})` : `(expires_at IS NULL OR ${expiryIsActive})`}
         AND (
           grant_type <> 'one_time'
           OR (uses_remaining IS NOT NULL AND uses_remaining > 0)
@@ -205,7 +207,7 @@ export class ToolGrantRepository {
 
   /** In a caller-owned transaction. Includes a spent grant for one exact retained use. */
   public lockUnrevokedGrantForReservedUse(grantId: string): ToolGrantRecord | undefined {
-    const row = this.lockReservedUseStmt.get(grantId);
+    const row = this.lockReservedUseStmt.get({ grantId });
     assertToolGrantRow(row);
     return row ? mapRow(row) : undefined;
   }

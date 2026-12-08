@@ -128,32 +128,42 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
   }),
 );
 
-test("PostgreSQL refuses a reserved grant that expires while waiting for its lock", { skip: !connectionString }, () =>
-  withDatabase(async (db, _connect, url) => {
-    applyPostgresMigrationsSync(db);
-    const repo = new ToolGrantRepository(db);
-    const pool = new Pool({ connectionString: url, max: 1 });
-    const locker = await pool.connect();
-    try {
-      const grant = repo.createTtlForDuration(
-        { toolPattern: "tests.run", decision: "allow", scope: "global", createdBy: "operator" },
-        2_000,
-      );
-      await locker.query("BEGIN");
-      await locker.query("SELECT grant_id FROM tool_grants WHERE grant_id = $1 FOR UPDATE", [grant.grantId]);
-      assert.ok(repo.findActive(grant.grantId));
-
-      const release = locker.query("SELECT pg_sleep(3); COMMIT");
+test(
+  "PostgreSQL refuses grant reads and consumption when a lock wait crosses expiry",
+  { skip: !connectionString },
+  () =>
+    withDatabase(async (db, _connect, url) => {
+      applyPostgresMigrationsSync(db);
+      const repo = new ToolGrantRepository(db);
+      const pool = new Pool({ connectionString: url, max: 1 });
+      const locker = await pool.connect();
       try {
-        const reserved = db.transaction("immediate", () => repo.lockUnrevokedGrantForReservedUse(grant.grantId));
-        assert.equal(reserved, undefined);
+        for (const operation of ["reserve", "consume"] as const) {
+          const grant = repo.createTtlForDuration(
+            { toolPattern: "tests.run", decision: "allow", scope: "global", createdBy: "operator" },
+            2_000,
+          );
+          await locker.query("BEGIN");
+          await locker.query("SELECT grant_id FROM tool_grants WHERE grant_id = $1 FOR UPDATE", [grant.grantId]);
+          assert.ok(repo.findActive(grant.grantId));
+
+          const release = locker.query("SELECT pg_sleep(3); COMMIT");
+          try {
+            if (operation === "reserve") {
+              const reserved = db.transaction("immediate", () => repo.lockUnrevokedGrantForReservedUse(grant.grantId));
+              assert.equal(reserved, undefined);
+            } else {
+              assert.equal(repo.consumeOne(grant.grantId), false);
+              assert.equal(repo.get(grant.grantId).useCount, 0);
+            }
+          } finally {
+            await release;
+          }
+        }
       } finally {
-        await release;
+        await locker.query("ROLLBACK");
+        locker.release();
+        await pool.end();
       }
-    } finally {
-      await locker.query("ROLLBACK");
-      locker.release();
-      await pool.end();
-    }
-  }),
+    }),
 );

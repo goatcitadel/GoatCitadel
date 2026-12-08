@@ -50,8 +50,7 @@ export function createGatewayVideoGovernance({
       getGrant: (id) => findVideoPreapprovalGrant(storage, id),
       getTerms: (grants) => readVideoPreapprovalTerms(storage, grants),
       getRuns: (ids) => storage.durableRuns.getRunsByIds(ids),
-      hasSubmitted: async (id) =>
-        Boolean(await storage.durableRuns.getLatestCheckpointByKind(id, "video_operation_submitted")),
+      findActiveGrant: (id) => storage.toolGrants.findActive(id),
       canDispatch: async (run, payload, actorId) => {
         if (remoteHardened()) return false;
         const session = await storage.chatSessionMeta.get(payload.sessionId);

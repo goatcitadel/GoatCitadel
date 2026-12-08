@@ -206,7 +206,7 @@ describe("video generation governance", () => {
         getGrant: (id) => storage.toolGrants.get(id),
         getTerms: (grants) => readVideoPreapprovalTerms(storage, grants),
         getRuns: (ids) => storage.durableRuns.getRunsByIds(ids),
-        hasSubmitted: async () => false,
+        findActiveGrant: (id) => storage.toolGrants.findActive(id),
         canDispatch,
       },
     });
@@ -254,8 +254,20 @@ describe("video generation governance", () => {
     resolveScope.mockResolvedValue(undefined);
     expect(await governance.inspect(invoke, "proposal")).toMatchObject({ kind: "review" });
     resolveScope.mockResolvedValue(scope);
-    raw.toolGrants.revoke(grant.grantId, undefined, scope.actorId);
     canDispatch.mockResolvedValue(true);
+    const hostClock = vi.spyOn(Date, "now");
+    try {
+      hostClock.mockReturnValue(Date.parse("2099-01-01T00:00:00Z"));
+      await expect(governance.assertRunAuthority(run)).resolves.toBeUndefined();
+      raw.db
+        .prepare("UPDATE tool_grants SET expires_at = ? WHERE grant_id = ?")
+        .run("2000-01-01T00:00:00.000Z", grant.grantId);
+      hostClock.mockReturnValue(Date.parse("1900-01-01T00:00:00Z"));
+      await expect(governance.assertRunAuthority(run)).rejects.toThrow(/expired/);
+    } finally {
+      hostClock.mockRestore();
+    }
+    raw.toolGrants.revoke(grant.grantId, undefined, scope.actorId);
     await expect(governance.assertRunAuthority(run)).rejects.toThrow(/revoked/);
     await expect(governance.assertRunAuthority(run, true)).resolves.toBeUndefined();
     expect(await governance.inspect(invoke, "proposal")).toMatchObject({ kind: "review" });

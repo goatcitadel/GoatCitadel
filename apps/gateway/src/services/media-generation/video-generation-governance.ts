@@ -73,7 +73,7 @@ interface GovernancePorts {
     getGrant(id: string): Promise<ToolGrantRecord | undefined>;
     getTerms(grants: ToolGrantRecord[]): Promise<Map<string, VideoPreapprovalTerms>>;
     getRuns(ids: string[]): Promise<Map<string, DurableRunRecord>>;
-    hasSubmitted(runId: string): Promise<boolean>;
+    findActiveGrant(id: string): Promise<ToolGrantRecord | undefined>;
     canDispatch(run: DurableRunRecord, payload: VideoWorkflowPayload, actorId: string): Promise<boolean>;
   };
 }
@@ -202,13 +202,12 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
         throw new Error("The reserved video no longer matches its follow-up authorization.");
       }
       // The provider already accepted this operation. Retain its durable handle and finish retrieving the paid result.
-      if (operationSubmitted || (await preapproval.hasSubmitted(run.runId))) return;
+      if (operationSubmitted) return;
       if (
         !(await canSubmitWithProvider(payload.providerId)) ||
-        grant.revokedAt ||
         !grant.expiresAt ||
-        Date.parse(grant.expiresAt) <= Date.now() ||
-        !(await preapproval.canDispatch(run, payload, terms.actorId))
+        !(await preapproval.canDispatch(run, payload, terms.actorId)) ||
+        !(await preapproval.findActiveGrant(grant.grantId))
       ) {
         throw new Error("The follow-up video authorization expired, was revoked, or requires approval.");
       }
