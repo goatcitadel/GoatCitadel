@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { SHIPPED_SKILL_PACKS } from "@goatcitadel/contracts";
 import type {
   ApprovalListResponse,
   ApprovalRequest,
@@ -680,7 +681,7 @@ describe("composeCapabilitySkills discover", () => {
       undefined,
       100,
     );
-    expect(response.items.map((item) => item.id)).toEqual(["pack:himalaya", "pack:github-cli"]);
+    expect(response.items.map((item) => item.id)).toEqual(SHIPPED_SKILL_PACKS.map((pack) => `pack:${pack.packId}`));
   });
 
   it("marks a source installing from the same installs the Skills tab lists", async () => {
