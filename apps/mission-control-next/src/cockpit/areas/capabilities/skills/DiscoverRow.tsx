@@ -33,7 +33,7 @@ export function DiscoverRow({ item, onInstall, onContinue, onView, onViewDetails
       <div
         className={
           nativeTrello
-            ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+            ? "cockpit-discover-connector-grid grid min-w-0 items-start gap-3"
             : "flex min-w-0 items-start gap-3"
         }
       >
