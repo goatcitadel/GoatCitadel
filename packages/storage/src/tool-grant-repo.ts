@@ -18,6 +18,10 @@ interface ToolGrantRow {
   revoked_at: string | null;
   revoked_by: string | null;
   uses_remaining: number | null;
+  source_approval_id: string | null;
+  args_sha256: string | null;
+  last_used_at: string | null;
+  use_count: number;
 }
 
 export class ToolGrantRepository {
@@ -53,10 +57,12 @@ export class ToolGrantRepository {
     this.createStmt = db.prepare(`
       INSERT INTO tool_grants (
         grant_id, tool_pattern, decision, scope, scope_ref, grant_type, constraints_json,
-        created_by, created_at, expires_at, revoked_at, revoked_by, uses_remaining
+        created_by, created_at, expires_at, revoked_at, revoked_by, uses_remaining,
+        source_approval_id, args_sha256
       ) VALUES (
         @grantId, @toolPattern, @decision, @scope, @scopeRef, @grantType, @constraintsJson,
-        @createdBy, @createdAt, @expiresAt, NULL, NULL, @usesRemaining
+        @createdBy, @createdAt, @expiresAt, NULL, NULL, @usesRemaining,
+        @sourceApprovalId, @argsSha256
       )
     `);
     this.getStmt = db.prepare("SELECT * FROM tool_grants WHERE grant_id = ?");
@@ -85,7 +91,9 @@ export class ToolGrantRepository {
       SET uses_remaining = CASE
         WHEN grant_type = 'one_time' THEN uses_remaining - 1
         ELSE uses_remaining
-      END
+      END,
+          last_used_at = ${databaseNowText},
+          use_count = use_count + 1
       WHERE grant_id = @grantId
         AND decision = 'allow'
         AND revoked_at IS NULL
@@ -137,6 +145,8 @@ export class ToolGrantRepository {
         createdAt: now,
         expiresAt: lifetime.expiresAt,
         usesRemaining: lifetime.usesRemaining,
+        sourceApprovalId: input.sourceApprovalId ?? null,
+        argsSha256: input.argsSha256 ?? null,
       });
       return this.get(grantId);
     });
@@ -372,7 +382,11 @@ function isToolGrantRow(value: unknown): value is ToolGrantRow {
     (typeof value.expires_at === "string" || value.expires_at === null) &&
     (typeof value.revoked_at === "string" || value.revoked_at === null) &&
     (typeof value.revoked_by === "string" || value.revoked_by === null) &&
-    (typeof value.uses_remaining === "number" || value.uses_remaining === null)
+    (typeof value.uses_remaining === "number" || value.uses_remaining === null) &&
+    (typeof value.source_approval_id === "string" || value.source_approval_id === null) &&
+    (typeof value.args_sha256 === "string" || value.args_sha256 === null) &&
+    (typeof value.last_used_at === "string" || value.last_used_at === null) &&
+    typeof value.use_count === "number"
   );
 }
 
@@ -397,6 +411,10 @@ function mapRow(row: ToolGrantRow): ToolGrantRecord {
     revokedAt: row.revoked_at ?? undefined,
     revokedBy: row.revoked_by ?? undefined,
     usesRemaining: row.uses_remaining ?? undefined,
+    sourceApprovalId: row.source_approval_id ?? undefined,
+    argsSha256: row.args_sha256 ?? undefined,
+    lastUsedAt: row.last_used_at ?? undefined,
+    useCount: row.use_count,
   };
 }
 

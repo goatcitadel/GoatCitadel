@@ -34,7 +34,7 @@ test("SQLite fresh and pre-trigger upgrade converge and enforce trigger constrai
   predecessor.exec(`
     DROP TABLE IF EXISTS trigger_deliveries;
     DROP TABLE IF EXISTS trigger_records;
-    DELETE FROM schema_migrations WHERE version IN (292, 293);
+    DELETE FROM schema_migrations WHERE version >= 292;
     UPDATE memory_recall_state SET generation = 42 WHERE singleton = 1;
   `);
   assert.equal(ledger(predecessor).at(-1)?.version, 291);
@@ -45,7 +45,7 @@ test("SQLite fresh and pre-trigger upgrade converge and enforce trigger constrai
   for (const db of [fresh, upgraded]) {
     assert.deepEqual(
       ledger(db)
-        .slice(-2)
+        .filter(({ version }) => version === 292 || version === 293)
         .map(({ version, name }) => [version, name]),
       [
         [292, "trigger_storage"],

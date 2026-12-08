@@ -3,10 +3,12 @@ import { ChevronDown } from "lucide-react";
 import {
   chatToolGrantDurationsFor,
   isGoogleWorkspaceReadTool,
+  type ApprovalRequest,
   type ChatToolGrantDuration,
   type ChatToolRepeatGrantScope,
 } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
+import { rememberedSubject } from "./remembered-subject";
 
 export type ChatAllowanceChoice = ChatToolGrantDuration | ChatToolRepeatGrantScope;
 
@@ -17,7 +19,7 @@ const ALLOWANCE_LABELS: Record<ChatAllowanceChoice, string> = {
   "24h": "24 hours",
   "7d": "7 days",
   session: "Don't ask me again for this thread",
-  workspace: "Don't ask me again for this workspace",
+  workspace: "Don't ask me again for this workspace (30 days)",
 };
 
 export function useChatAllowanceControls(
@@ -25,8 +27,10 @@ export function useChatAllowanceControls(
   offerRepeatGrant: boolean,
   pending: boolean,
   approve: (choice: ChatAllowanceChoice) => void,
-  toolName: string,
+  approval: Pick<ApprovalRequest, "kind" | "preview">,
 ) {
+  const toolName = approval.kind;
+  const subject = rememberedSubject(approval);
   const [choice, setChoice] = useState<ChatAllowanceChoice>();
   const grantPanelId = useId();
   const googleRead = isGoogleWorkspaceReadTool(toolName);
@@ -54,10 +58,10 @@ export function useChatAllowanceControls(
               {googleRead
                 ? `Approve this request and allow future reads from the same Google sign-in in this thread for ${ALLOWANCE_LABELS[selected]}.`
                 : selected === "workspace"
-                  ? "Approve this request and allow future calls to this tool across this workspace until you end the allowance."
+                  ? `Approve this request and allow ${subject} across this workspace for 30 days, or until you end the allowance.`
                   : selected === "session"
-                    ? "Approve this request and allow future calls to this tool in this thread until you end the allowance."
-                    : `Approve this request and allow future calls to this tool in this thread for ${ALLOWANCE_LABELS[selected]}.`}{" "}
+                    ? `Approve this request and allow ${subject} in this thread until you end the allowance.`
+                    : `Approve this request and allow ${subject} in this thread for ${ALLOWANCE_LABELS[selected]}.`}{" "}
               Policy and required safety checks still apply.
             </p>
             <div className="flex flex-wrap items-end gap-2">
@@ -77,7 +81,7 @@ export function useChatAllowanceControls(
                     ))}
                   </optgroup>
                   {offerRepeatGrant ? (
-                    <optgroup label="Until you end the allowance">
+                    <optgroup label="Without asking again">
                       <option value="session">{ALLOWANCE_LABELS.session}</option>
                       <option value="workspace">{ALLOWANCE_LABELS.workspace}</option>
                     </optgroup>

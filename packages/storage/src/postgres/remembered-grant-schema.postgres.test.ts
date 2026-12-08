@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { Pool } from "pg";
+import { ToolGrantRepository } from "../tool-grant-repo.js";
+import { POSTGRES_MIGRATIONS } from "./migrations.js";
+import { applyPostgresMigrationsSync } from "./migrator.js";
+import { PostgresSyncDatabaseClient } from "./sync.js";
+
+const connectionString = process.env.GOATCITADEL_TEST_POSTGRES_URL?.trim();
+const COLUMNS = ["args_sha256", "last_used_at", "source_approval_id", "use_count"];
+
+const catalog = (db: PostgresSyncDatabaseClient) =>
+  db
+    .prepare(
+      `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'tool_grants'
+         AND column_name IN ('args_sha256', 'last_used_at', 'source_approval_id', 'use_count')
+       ORDER BY column_name`,
+    )
+    .all<{ column_name: string }>();
+
+async function withDatabase<T>(action: (db: PostgresSyncDatabaseClient) => T): Promise<T> {
+  assert.ok(connectionString);
+  const database = `gc_remembered_grant_${randomUUID().replaceAll("-", "")}`;
+  const admin = new Pool({ connectionString, max: 1 });
+  const url = new URL(connectionString);
+  url.pathname = `/${database}`;
+  try {
+    await admin.query(`CREATE DATABASE "${database}"`);
+    const db = new PostgresSyncDatabaseClient({ database, connectionString: url.toString() });
+    try {
+      return action(db);
+    } finally {
+      db.close();
+      await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+    }
+  } finally {
+    await admin.end();
+  }
+}
+
+test("PostgreSQL fresh and upgraded tool grants match and record their uses", { skip: !connectionString }, async () => {
+  const run = (upgraded: boolean) =>
+    withDatabase((db) => {
+      if (upgraded) {
+        applyPostgresMigrationsSync(db, {
+          migrations: POSTGRES_MIGRATIONS.filter(({ version }) => version <= 246),
+        });
+        // An install that was bootstrapped before these columns existed has none of them.
+        for (const column of COLUMNS) db.exec(`ALTER TABLE tool_grants DROP COLUMN IF EXISTS ${column}`);
+        assert.deepEqual(catalog(db), []);
+      }
+      applyPostgresMigrationsSync(db);
+      const repo = new ToolGrantRepository(db);
+      const grant = repo.createTtlForDuration(
+        {
+          toolPattern: "tests.run",
+          decision: "allow",
+          scope: "workspace",
+          scopeRef: "default",
+          createdBy: "operator",
+          sourceApprovalId: "approval-1",
+          argsSha256: "a".repeat(64),
+        },
+        60_000,
+      );
+      assert.equal(grant.useCount, 0);
+      assert.equal(repo.consumeOne(grant.grantId), true);
+      const used = repo.get(grant.grantId);
+      assert.equal(used.useCount, 1);
+      assert.equal(used.sourceApprovalId, "approval-1");
+      assert.ok(Number.isFinite(Date.parse(used.lastUsedAt ?? "")));
+      repo.revoke(grant.grantId, undefined, "operator");
+      assert.equal(repo.consumeOne(grant.grantId), false);
+      assert.equal(repo.get(grant.grantId).useCount, 1);
+      return catalog(db);
+    });
+  const fresh = await run(false);
+  assert.deepEqual(
+    fresh.map(({ column_name }) => column_name),
+    COLUMNS,
+  );
+  assert.deepEqual(await run(true), fresh);
+});

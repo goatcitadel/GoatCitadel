@@ -1009,6 +1009,31 @@ describe("Chat Auto durable execution boundary", () => {
     expect(deleteExactTarget).not.toHaveBeenCalled();
   });
 
+  it("a concurrent use does not void a reserved grant", async () => {
+    const { engine, invoke, file, raw, policyConfig, approve, deleteExactTarget } = await setup({ adapter: true });
+    policyConfig.tools.allow = [];
+    const grant = raw.toolGrants.create({
+      toolPattern: "fs.delete",
+      decision: "allow",
+      scope: "session",
+      scopeRef: sessionId,
+      grantType: "persistent",
+      createdBy: operatorId,
+    });
+    const first = await engine.invoke(invoke("fs.delete", { path: file }));
+    approve(first.approvalId!);
+    const lock = raw.toolGrants.lockUnrevokedGrantForReservedUse.bind(raw.toolGrants);
+    let lockCount = 0;
+    vi.spyOn(raw.toolGrants, "lockUnrevokedGrantForReservedUse").mockImplementation((id) => {
+      if (++lockCount === 2) raw.toolGrants.consumeOne(id);
+      return lock(id);
+    });
+    expect(await engine.executeApprovedAction(first.approvalId!)).toMatchObject({ outcome: "executed" });
+    expect(lockCount).toBe(2);
+    expect(raw.toolGrants.get(grant.grantId).useCount).toBe(2);
+    expect(deleteExactTarget).toHaveBeenCalledOnce();
+  });
+
   it("refuses unsupported deletions before creating an approval", async () => {
     const { engine, invoke, file, project, deleteExactTarget } = await setup();
     for (const request of [

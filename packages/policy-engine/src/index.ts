@@ -51,6 +51,7 @@ export * from "./errand-browser/errand-browser.js";
 export * from "./errand-browser/errand-overlay.js";
 export * from "./errand-browser/errand-surface.js";
 export * from "./tool-patterns.js";
+export { hashToolArgs, isRememberedGrant } from "./remembered-grant.js";
 export * from "./safe-env-name.js";
 export type { FirecrawlOperatorEndpoint } from "./firecrawl-endpoint.js";
 export * from "./ingestion-backends.js";

@@ -130,11 +130,15 @@ it("keeps Chat allowance scopes and revocations effective across Gateway restart
     });
     expect(grant).toMatchObject({
       toolPattern: toolName,
-      grantType: "persistent",
+      grantType: scope === "session" ? "persistent" : "ttl",
       decision: "allow",
       scope,
       scopeRef: scope === "session" ? chat.sessionId : chat.workspaceId,
+      sourceApprovalId: pending.approvalId,
     });
+    const days = (Date.parse(grant.expiresAt ?? "") - Date.parse(grant.createdAt)) / 86_400_000;
+    if (scope === "workspace") expect(days).toBeCloseTo(30, 2);
+    else expect(grant.expiresAt).toBeUndefined();
     const resumed = await readTurn(chat, pending.content, "completed", true);
     expect(resumed.turnId).toBe(pending.turn.turnId);
     expect(resumed.toolRuns.find((run) => run.toolName === toolName)?.status).toBe("executed");

@@ -928,6 +928,37 @@ describe("ChatTurnAgentRunner frozen capability profiles", () => {
     });
   });
 
+  it("still runs a call the operator remembered after the profile was frozen", async () => {
+    const createChatCompletion = vi
+      .fn()
+      .mockResolvedValueOnce(namedToolCallCompletion("browser.search", { query: "release notes" }))
+      .mockResolvedValue({
+        model: "model-a",
+        choices: [{ index: 0, message: { role: "assistant", content: "Done." } }],
+      });
+    const invokeTool = vi.fn(async () => ({ outcome: "executed", result: { results: [] } }) as never);
+    const profile = buildProfile({ requiresApproval: true });
+    const runner = new ChatTurnAgentRunner({
+      storage: createProfileStorage(profile) as never,
+      listToolCatalog: () => createToolCatalog(["browser.search"]),
+      listCapabilityCatalog: () => liveCallableCatalog(profile),
+      createChatCompletion,
+      invokeTool,
+      // The engine applies a remembered grant only to a request that names its turn.
+      evaluateToolAccess: vi.fn((request: { turnId?: string }) => ({
+        allowed: true,
+        requiresApproval: !request.turnId,
+        reasonCodes: [],
+      })),
+    });
+
+    await runner.run(buildInput(profile));
+
+    expect(invokeTool).toHaveBeenCalledWith(
+      expect.objectContaining({ toolName: "browser.search", turnId: expect.any(String) }),
+    );
+  });
+
   it.each(["missing", "withdrawn"] as const)("rejects %s mesh authority before model dispatch", async (authority) => {
     const profile = buildProfile({ meshTool: true });
     const createChatCompletion = vi.fn();

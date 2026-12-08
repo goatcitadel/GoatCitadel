@@ -1013,18 +1013,20 @@ test("current registries and checked-in manifest cover every migration exactly",
 
   // These reviewed literals are intentionally independent from the generated
   // manifest so an accidental registry-plus-manifest edit cannot self-certify.
-  assert.equal(sqlite.migrations.length, 293);
-  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 293]);
-  assert.equal(postgres.migrations.length, 246);
-  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 246]);
-  assert.equal(sqlite.migrations.at(-1)?.name, "trigger_storage_convergence");
-  assert.equal(postgres.migrations.at(-1)?.name, "trigger_storage_convergence");
-  assert.equal(sqlite.migrations.at(-2)?.name, "trigger_storage");
-  assert.equal(postgres.migrations.at(-2)?.name, "trigger_storage");
-  assert.equal(sqlite.migrations.at(-3)?.name, "chat_stream_sequence_reconcile");
-  assert.equal(postgres.migrations.at(-3)?.name, "chat_stream_sequence_reconcile");
-  assert.equal(sqlite.migrations.at(-4)?.name, "chat_stream_sequence_backfill");
-  assert.equal(postgres.migrations.at(-4)?.name, "chat_stream_sequence_backfill");
+  assert.equal(sqlite.migrations.length, 294);
+  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 294]);
+  assert.equal(postgres.migrations.length, 247);
+  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 247]);
+  assert.equal(sqlite.migrations.at(-1)?.name, "remembered_approval_grants");
+  assert.equal(postgres.migrations.at(-1)?.name, "remembered_approval_grants");
+  assert.equal(sqlite.migrations.at(-2)?.name, "trigger_storage_convergence");
+  assert.equal(postgres.migrations.at(-2)?.name, "trigger_storage_convergence");
+  assert.equal(sqlite.migrations.at(-3)?.name, "trigger_storage");
+  assert.equal(postgres.migrations.at(-3)?.name, "trigger_storage");
+  assert.equal(sqlite.migrations.at(-4)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(postgres.migrations.at(-4)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(sqlite.migrations.at(-5)?.name, "chat_stream_sequence_backfill");
+  assert.equal(postgres.migrations.at(-5)?.name, "chat_stream_sequence_backfill");
   assert.equal(sqlite.migrations.find((record) => record.version === 288)?.name, "learning_schema_convergence");
   assert.equal(postgres.migrations.find((record) => record.version === 241)?.name, "learning_schema_convergence");
   assert.equal(sqlite.migrations.find((record) => record.version === 287)?.name, "canonical_memory_note_origins");
@@ -1188,6 +1190,10 @@ test("current registries and checked-in manifest cover every migration exactly",
   assert.equal(
     postgres.migrations.find((record) => record.version === 246)?.runtimeIntegritySha256,
     "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44",
+  );
+  assert.equal(
+    postgres.migrations.find((record) => record.version === 247)?.runtimeIntegritySha256,
+    "55599dcade8053c8ad638d34580ec4a789b2aab7b088d66a8c9cd3bbf6089e06",
   );
   assert.equal(postgres.migrations.find((record) => record.version === 2)?.sqlPayloadSha256, undefined);
   assert.deepEqual(

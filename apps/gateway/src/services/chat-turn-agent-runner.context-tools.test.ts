@@ -45,13 +45,20 @@ function input(overrides: Partial<ChatTurnAgentRunnerInput> = {}): ChatTurnAgent
   };
 }
 
-function runner(featureEnabled: boolean): ChatTurnAgentRunner {
+function runner(
+  featureEnabled: boolean,
+  evaluateToolAccess: ChatTurnAgentRunnerDeps["evaluateToolAccess"] = vi.fn(() => ({
+    allowed: true,
+    requiresApproval: false,
+    reasonCodes: [],
+  })),
+): ChatTurnAgentRunner {
   const deps: ChatTurnAgentRunnerDeps = {
     storage: createMockStorage() as ChatTurnAgentRunnerDeps["storage"],
     listToolCatalog: catalog,
     createChatCompletion: vi.fn(),
     invokeTool: vi.fn(),
-    evaluateToolAccess: vi.fn(() => ({ allowed: true, requiresApproval: false, reasonCodes: [] })),
+    evaluateToolAccess,
     attachedContextToolsV1Enabled: () => featureEnabled,
   };
   return new ChatTurnAgentRunner(deps);
@@ -69,6 +76,12 @@ describe("ChatTurnAgentRunner attached-context capability exposure", () => {
         reasonCodes: [],
       })),
     );
+  });
+
+  it("names the turn when it probes, so the frozen posture counts remembered approvals", async () => {
+    const evaluateToolAccess = vi.fn(() => ({ allowed: true, requiresApproval: false, reasonCodes: [] }));
+    await runner(true, evaluateToolAccess).resolveCapabilityToolSchema(input());
+    expect(evaluateToolAccess).toHaveBeenCalledWith(expect.objectContaining({ turnId: input().turnId }));
   });
 
   it("does not expose the tools without routed references or while the gate is disabled", async () => {

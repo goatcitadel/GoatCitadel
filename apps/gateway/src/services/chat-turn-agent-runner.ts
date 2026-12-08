@@ -7658,6 +7658,7 @@ export class ChatTurnAgentRunner {
             const request = {
               toolName: tool.toolName,
               sessionId: input.sessionId,
+              turnId: input.turnId,
               agentId: "assistant",
               taskId: input.policyTaskId,
               runId: input.policyRunId,
@@ -7980,6 +7981,8 @@ export class ChatTurnAgentRunner {
     }
     let current: Awaited<ReturnType<ChatToolAccessProbe>>;
     try {
+      // No turnId: an approval remembered for this call must not read as a broadened posture. The invocation
+      // itself carries the turn, so the engine still applies the remembered grant there.
       const probeRequest = {
         toolName: tool.toolName,
         sessionId: input.sessionId,

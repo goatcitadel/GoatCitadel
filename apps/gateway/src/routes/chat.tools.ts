@@ -97,6 +97,11 @@ export function registerChatToolRoutes(fastify: FastifyInstance): void {
     if (!body.success) {
       return reply.code(400).send({ error: body.error.flatten() });
     }
+    // Remembering an approval needs the same authority here as on the dedicated routes below.
+    if (body.data.allowScope && body.data.allowScope !== "once" && !body.data.writeGrant) {
+      await fastify.requireOperatorAuth(request, reply);
+      if (reply.sent) return reply;
+    }
     try {
       const result = await fastify.services.chatTools.resolveChatToolApproval(
         body.data.sessionId,

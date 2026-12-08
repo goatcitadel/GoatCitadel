@@ -18,10 +18,31 @@ function createGrant(
     expiresAt: input.expiresAt,
     revokedAt: input.revokedAt,
     usesRemaining: input.usesRemaining,
+    sourceApprovalId: input.sourceApprovalId,
+    argsSha256: input.argsSha256,
   };
 }
 
 describe("buildDelegatedSessionToolGrantCopies", () => {
+  it("never copies a remembered approval, whose limits a copy would lose", () => {
+    const remembered = { decision: "allow" as const, sourceApprovalId: "approval-1" };
+    const copies = buildDelegatedSessionToolGrantCopies({
+      parentSessionId: "parent-session",
+      childSessionId: "child-session",
+      parentGrants: [
+        createGrant({ ...remembered, grantId: "tests", toolPattern: "tests.run", argsSha256: "a".repeat(64) }),
+        createGrant({
+          ...remembered,
+          grantId: "page",
+          toolPattern: "http.get",
+          constraints: { allowedHosts: ["docs.example.com"] },
+        }),
+        createGrant({ grantId: "operator-made", toolPattern: "http.get", decision: "allow" }),
+      ],
+    });
+    expect(copies.map(({ toolPattern, constraints }) => [toolPattern, constraints])).toEqual([["http.get", undefined]]);
+  });
+
   it("inherits active durable session grants into delegated child sessions", () => {
     const copies = buildDelegatedSessionToolGrantCopies({
       parentSessionId: "parent-session",

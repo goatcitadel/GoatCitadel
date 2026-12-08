@@ -15531,6 +15531,19 @@ CREATE INDEX idx_durable_runs_learning_foreground_status
     sql: TRIGGER_STORAGE_CONVERGENCE_POSTGRES_SQL,
     integritySha256: "5b60b1e0f15e173e0350a36c6773ed5591ca64e34130992cec989de55aa5da44",
   },
+  {
+    // Written as the generated bootstrap renders these columns, so fresh and upgraded schemas match.
+    version: 247,
+    name: "remembered_approval_grants",
+    sql: `
+ALTER TABLE tool_grants
+  ADD COLUMN IF NOT EXISTS source_approval_id TEXT,
+  ADD COLUMN IF NOT EXISTS args_sha256 TEXT,
+  ADD COLUMN IF NOT EXISTS last_used_at TEXT,
+  ADD COLUMN IF NOT EXISTS use_count BIGINT NOT NULL DEFAULT 0;
+    `,
+    integritySha256: "55599dcade8053c8ad638d34580ec4a789b2aab7b088d66a8c9cd3bbf6089e06",
+  },
 ];
 
 function buildWorkspacePathBridgePosixFlavorPostgresSql(): string {

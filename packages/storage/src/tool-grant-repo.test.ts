@@ -300,6 +300,61 @@ describe("ToolGrantRepository", () => {
     }
   });
 
+  it("keeps the source approval and argument binding", () => {
+    const repo = createRepo();
+    const input = { toolPattern: "tests.run", decision: "allow", scope: "session", scopeRef: "s" } as const;
+    const bound = repo.createTtlForDuration(
+      { ...input, createdBy: "operator", sourceApprovalId: "approval-1", argsSha256: "a".repeat(64) },
+      60_000,
+    );
+    assert.equal(repo.get(bound.grantId).sourceApprovalId, "approval-1");
+    assert.equal(repo.get(bound.grantId).argsSha256, "a".repeat(64));
+    const manual = repo.create({ ...input, createdBy: "operator" });
+    assert.equal(manual.sourceApprovalId, undefined);
+    assert.equal(manual.argsSha256, undefined);
+  });
+
+  it("grant records lastUsedAt and useCount", () => {
+    const repo = createRepo();
+    const grant = repo.create({ toolPattern: "fs.read", decision: "allow", scope: "global", createdBy: "operator" });
+    assert.equal(grant.useCount, 0);
+    assert.equal(grant.lastUsedAt, undefined);
+    assert.equal(repo.consumeOne(grant.grantId), true);
+    assert.equal(repo.consumeOne(grant.grantId), true);
+    const used = repo.get(grant.grantId);
+    assert.equal(used.useCount, 2);
+    assert.ok(Math.abs(Date.parse(used.lastUsedAt ?? "") - Date.now()) < 60_000);
+  });
+
+  it("a revoked grant records no use", () => {
+    const repo = createRepo();
+    const grant = repo.create({ toolPattern: "fs.read", decision: "allow", scope: "global", createdBy: "operator" });
+    repo.revoke(grant.grantId, undefined, "operator");
+    assert.equal(repo.consumeOne(grant.grantId), false);
+    assert.equal(repo.get(grant.grantId).useCount, 0);
+    assert.equal(repo.get(grant.grantId).lastUsedAt, undefined);
+  });
+
+  it("upgraded database gains the remembered-grant columns", () => {
+    const dbPath = tempDbs.path("goatcitadel-tool-grants-upgrade");
+    const previous = tempDbs.open({ dbPath });
+    const grant = new ToolGrantRepository(previous).create({
+      toolPattern: "fs.read",
+      decision: "allow",
+      scope: "global",
+      createdBy: "operator",
+    });
+    for (const column of ["source_approval_id", "args_sha256", "last_used_at", "use_count"]) {
+      previous.exec(`ALTER TABLE tool_grants DROP COLUMN ${column}`);
+    }
+    previous.exec("DELETE FROM schema_migrations WHERE version = 294");
+    previous.close();
+    const repo = createRepoAtPath(dbPath);
+    assert.equal(repo.get(grant.grantId).useCount, 0);
+    assert.equal(repo.consumeOne(grant.grantId), true);
+    assert.equal(repo.get(grant.grantId).useCount, 1);
+  });
+
   it("rechecks revocation in the consume UPDATE after a stale read", () => {
     const dbPath = tempDbs.path("goatcitadel-tool-grants-race");
     const consumer = createRepoAtPath(dbPath);

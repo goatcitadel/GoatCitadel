@@ -123,8 +123,19 @@ it.each([
   { tool: "memory.search", preset: "8h", trigger: "More approval options", longer: [] },
   { tool: "memory.search", preset: "session", trigger: "More approval options", longer: [] },
   { tool: "memory.search", preset: "workspace", trigger: "More approval options", longer: [] },
+  { tool: "http.get", preset: "workspace", trigger: "More approval options", longer: [] },
+  { tool: "tests.run", preset: "session", trigger: "More approval options", longer: [] },
   { tool: "calendar.list", preset: "7d", trigger: "More approval options", longer: ["24 hours", "7 days"] },
 ])("shows and submits the $preset allowance for $tool", async ({ tool, preset, trigger, longer }) => {
+  const subject =
+    {
+      "http.get": "future calls to this tool on docs.example.com",
+      "tests.run": "future calls to this tool with exactly the same settings",
+    }[tool] ?? "future calls to this tool";
+  const rememberFacts = {
+    "http.get": { floors: [], hosts: ["docs.example.com"] },
+    "tests.run": { floors: [], argsSha256: "a".repeat(64) },
+  }[tool];
   const calendar = tool === "calendar.list";
   const repeat = preset === "session" || preset === "workspace";
   const scopeRef = preset === "workspace" ? "default" : "chat-1";
@@ -139,6 +150,7 @@ it.each([
       ...(calendar
         ? { target: "Google Calendar events", source: "Google connection: test-google", googleReadSignInBound: true }
         : { query: "notes", target: "Memory" }),
+      ...(rememberFacts ? { rememberFacts } : {}),
     },
     linkage: {
       actionType: "tool.invoke",
@@ -158,8 +170,8 @@ it.each([
       decision: "allow",
       scope: preset === "workspace" ? "workspace" : "session",
       scopeRef,
-      grantType: repeat ? "persistent" : "ttl",
-      expiresAt: repeat ? undefined : "2099-01-01T00:00:00Z",
+      grantType: preset === "session" ? "persistent" : "ttl",
+      expiresAt: preset === "session" ? undefined : "2099-01-01T00:00:00Z",
     },
   });
   const render = (sessionId: string) =>
@@ -190,27 +202,36 @@ it.each([
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   const duration = container.querySelector("select")!;
   expect(Array.from(duration.querySelectorAll("optgroup"), (group) => group.label)).toEqual(
-    calendar ? ["For a set time in this thread"] : ["For a set time in this thread", "Until you end the allowance"],
+    calendar ? ["For a set time in this thread"] : ["For a set time in this thread", "Without asking again"],
   );
   expect(Array.from(duration.options, (option) => option.text)).toEqual([
     "15 minutes",
     "1 hour",
     "8 hours",
     ...longer,
-    ...(calendar ? [] : ["Don't ask me again for this thread", "Don't ask me again for this workspace"]),
+    ...(calendar ? [] : ["Don't ask me again for this thread", "Don't ask me again for this workspace (30 days)"]),
   ]);
   await act(async () => {
     duration.value = preset;
     duration.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(container.querySelector('[aria-label="Tool allowance"]')?.textContent).toContain(
-    repeat ? "until you end the allowance" : calendar ? "for 7 days" : "for 8 hours",
+    {
+      session: `${subject} in this thread until you end the allowance`,
+      workspace: `${subject} across this workspace for 30 days`,
+      "7d": "for 7 days",
+      "8h": `${subject} in this thread for 8 hours`,
+    }[preset],
   );
   expect(approveAllowance).not.toHaveBeenCalled();
   await act(async () => button("Approve and allow").click());
   await vi.waitFor(() =>
     expect(onTemporaryGrantResolved).toHaveBeenCalledWith(
-      expect.stringContaining(repeat ? "until you end the allowance" : "allowed in this Chat until"),
+      expect.stringMatching(
+        new RegExp(
+          `^Approved\\. This ${preset === "workspace" ? "workspace" : "thread"} allows ${subject} until ${preset === "session" ? "you end" : ".*(2098|2099)"}`,
+        ),
+      ),
       expect.objectContaining({ scopeRef }),
     ),
   );

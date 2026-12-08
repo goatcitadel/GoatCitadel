@@ -47,6 +47,7 @@ import type { FirecrawlOperatorEndpoint } from "./firecrawl-endpoint.js";
 import { readCodeModeRequestArgs } from "./tool-executor/code-mode-request-args.js";
 import { collectLeakDetections, sanitizeForModel } from "./tool-security.js";
 import { matchesToolPattern } from "./tool-patterns.js";
+import { isRememberedGrant } from "./remembered-grant.js";
 import { parseCapabilityDescribeArgs, parseCapabilitySearchArgs } from "./capability-search-args.js";
 import {
   BROWSER_ERRAND_TOOL_NAME,
@@ -1844,8 +1845,9 @@ async function resolveExecutionGrantAllowedHosts(
     const grantHosts = matchedGrant?.constraints?.allowedHosts?.map((host) => host.trim()).filter(Boolean);
     return grantHosts && grantHosts.length > 0 ? grantHosts : undefined;
   }
+  // A remembered approval for one site says nothing about a request the operator approved for another.
   const matchingGrant = (await resolveMatchingAllowGrants(request, storage)).find(
-    (grant) => (grant.constraints?.allowedHosts?.length ?? 0) > 0,
+    (grant) => !isRememberedGrant(grant) && (grant.constraints?.allowedHosts?.length ?? 0) > 0,
   );
   const grantHosts = matchingGrant?.constraints?.allowedHosts?.map((host) => host.trim()).filter(Boolean);
   return grantHosts && grantHosts.length > 0 ? grantHosts : undefined;

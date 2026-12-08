@@ -7621,6 +7621,16 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       { version: 291, name: "chat_stream_sequence_reconcile", up: reconcileChatStreamSequenceState },
       { version: 292, name: "trigger_storage", up: createTriggerSchema },
       { version: 293, name: "trigger_storage_convergence", up: () => undefined },
+      {
+        version: 294,
+        name: "remembered_approval_grants",
+        up: (db) => {
+          addColumnIfMissingIfTableExists(db, "tool_grants", "source_approval_id", "TEXT");
+          addColumnIfMissingIfTableExists(db, "tool_grants", "args_sha256", "TEXT");
+          addColumnIfMissingIfTableExists(db, "tool_grants", "last_used_at", "TEXT");
+          addColumnIfMissingIfTableExists(db, "tool_grants", "use_count", "INTEGER NOT NULL DEFAULT 0");
+        },
+      },
     ],
   },
 ];

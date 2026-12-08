@@ -5865,6 +5865,39 @@ describe("executeTool", () => {
     }
   });
 
+  it.each([
+    ["approval-0", true],
+    [undefined, false],
+  ])("limits an approved request to another grant's hosts only when an operator wrote it (%s)", async (from, runs) => {
+    mocked.isBrowserToolName.mockReturnValue(false);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response("ok", { status: 200 })) as unknown as typeof fetch;
+    const grant = {
+      grantId: "grant-other-host",
+      toolPattern: "http.get",
+      decision: "allow",
+      scope: "session",
+      scopeRef: "sess-http",
+      grantType: "persistent",
+      constraints: { allowedHosts: ["other.example"] },
+      createdBy: "test",
+      createdAt: new Date().toISOString(),
+      sourceApprovalId: from,
+    };
+    const storage = { toolGrants: { listActive: vi.fn(() => [grant]) } } as unknown as Storage & AsyncStorage;
+    try {
+      const execution = executeTool(
+        { toolName: "http.get", args: { url: "https://example.com/data" }, agentId: "agent", sessionId: "sess-http" },
+        policyConfig,
+        storage,
+      );
+      if (runs) await expect(execution).resolves.toMatchObject({ body: "ok" });
+      else await expect(execution).rejects.toThrow();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("caches native ingested documents and searches attributed chunks", async () => {
     mocked.isBrowserToolName.mockReturnValue(false);
     const { storage } = createExecutorKnowledgeHarness();

@@ -15,6 +15,7 @@ export type * from "./runtime-lifecycle.js";
 export * from "./runtime-decision-trace.js";
 export * from "./policy.js";
 export * from "./approvals.js";
+export * from "./approval-rememberability.js";
 export type * from "./operator-inbox.js";
 export type * from "./skills.js";
 export * from "./skill-governance.js";

@@ -167,6 +167,21 @@ describe("chat tool routes", () => {
     expect(failedDenial.json()).toEqual({ error: "approval already resolved" });
   });
 
+  it.each(["session", "workspace"])("needs an operator to remember an approval for the %s", async (allowScope) => {
+    const resolveChatToolApproval = vi.fn(async () => ({ allowScope: "once", resumed: true }));
+    const gateway = createApp({ resolveChatToolApproval });
+    const send = (scope: string) =>
+      gateway.inject({
+        method: "POST",
+        url: "/api/v1/chat/tools/approve",
+        payload: { sessionId: "session-1", approvalId: "approval-1", allowScope: scope },
+        headers: { authorization: "non-operator" },
+      });
+    expect((await send(allowScope)).statusCode).toBe(403);
+    expect(resolveChatToolApproval).not.toHaveBeenCalled();
+    expect((await send("once")).statusCode).toBe(200);
+  });
+
   it("passes a strict outside-root folder choice through and rejects malformed ones", async () => {
     const resolveChatToolApproval = vi.fn(async (_sessionId, _approvalId, _decision, options) => ({
       allowScope: options?.allowScope ?? "once",
