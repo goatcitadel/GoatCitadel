@@ -45,11 +45,15 @@ export function hardenMermaidSvg(svg: string): string {
   try {
     const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
     const root = parsed.documentElement;
-    if (!root || parsed.getElementsByTagName("parsererror").length > 0) {
+    if (
+      root?.localName !== "svg" ||
+      root.namespaceURI !== "http://www.w3.org/2000/svg" ||
+      parsed.getElementsByTagName("parsererror").length > 0
+    ) {
       throw new Error(UNCHECKED_SVG_MESSAGE);
     }
     root.querySelectorAll("script, foreignObject").forEach((node) => node.remove());
-    root.querySelectorAll("*").forEach((element) => {
+    for (const element of [root, ...Array.from(root.querySelectorAll("*"))]) {
       for (const attribute of Array.from(element.attributes)) {
         const name = attribute.name.toLowerCase();
         if (name.startsWith("on")) {
@@ -64,7 +68,7 @@ export function hardenMermaidSvg(svg: string): string {
           }
         }
       }
-    });
+    }
     cleaned = new XMLSerializer().serializeToString(root);
   } catch {
     throw new Error(UNCHECKED_SVG_MESSAGE);

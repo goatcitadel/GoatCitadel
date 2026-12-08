@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { WardEffect } from "./citadel-wards.js";
 import type { ContextSourceAttribution } from "./ingestion.js";
 import type { ToolExecutionTrustLevel } from "./internal-tooling.js";
@@ -44,6 +45,37 @@ export interface ToolGrantConstraints {
   /** The approval a folder grant was minted from; each approval mints at most one. */
   writeRootsApprovalId?: string;
 }
+
+const grantConstraintText = z.string().min(1);
+
+/** The persisted shape includes server-only constraints that public grant creation cannot accept. */
+export const storedToolGrantConstraintsSchema = z.strictObject({
+  googleRead: z
+    .strictObject({
+      workspaceId: grantConstraintText,
+      sessionId: grantConstraintText,
+      connectionId: grantConstraintText,
+      signInId: grantConstraintText,
+      calendarId: grantConstraintText.optional(),
+    })
+    .optional(),
+  allowedHosts: z.array(grantConstraintText).optional(),
+  allowedPaths: z.array(grantConstraintText).optional(),
+  referenceRoots: z
+    .array(
+      z.strictObject({
+        label: grantConstraintText,
+        rootPath: grantConstraintText,
+        access: z.literal("read_only"),
+      }),
+    )
+    .optional(),
+  maxWritesPerHour: z.number().optional(),
+  maxCallsPerHour: z.number().optional(),
+  mutationAllowed: z.boolean().optional(),
+  writeRoots: z.array(grantConstraintText).optional(),
+  writeRootsApprovalId: grantConstraintText.optional(),
+}) satisfies z.ZodType<ToolGrantConstraints>;
 
 export interface ToolGrantRecord {
   grantId: string;

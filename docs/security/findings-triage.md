@@ -421,6 +421,14 @@ The [child process regression](../../apps/gateway/src/services/code-mode-child-s
 verifies that aliases and computed keys still read `undefined`. Keep the source check focused on
 syntax it can inspect directly. Code Mode runs trusted code and the guest VM is a hardening layer.
 
+### 2026-12-08 delegated grant expiry finding
+
+`GatewayService.inheritDelegatedSessionToolGrants` supplies both parent and child grants
+from `ToolGrantRepository.listActive`. The repository compares expiry against the
+database clock before the copy helper sees either list. An expired parent grant
+cannot be inherited, and an expired child deny cannot suppress an inherited allow.
+The repository also checks a copied TTL again when it is written.
+
 ### There is no way to dismiss an AI finding
 
 Unlike Standard findings, which carry a per-row **Dismiss** button, the AI findings surface offers

@@ -107,6 +107,7 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
           scope: "workspace",
           scopeRef: "default",
           createdBy: "operator",
+          constraints: { allowedHosts: ["docs.example.com"] },
           sourceApprovalId: "approval-1",
         });
       });
@@ -114,6 +115,13 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
         lockSecond("default").map(({ grantId }) => grantId),
         [grant.grantId],
       );
+      assert.deepEqual(second.findActive(grant.grantId)?.constraints, { allowedHosts: ["docs.example.com"] });
+      db.prepare("UPDATE tool_grants SET constraints_json = ? WHERE grant_id = ?").run(
+        '{"allowedHosts":true}',
+        grant.grantId,
+      );
+      assert.throws(() => second.findActive(grant.grantId), /Invalid stored tool grant constraints/);
+      assert.throws(() => lockSecond("default"), /Invalid stored tool grant constraints/);
     } finally {
       other.close();
     }

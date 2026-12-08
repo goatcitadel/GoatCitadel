@@ -42,7 +42,7 @@ describe("hardenMermaidSvg", () => {
   });
   it("strips script elements, foreignObject, and inline event handlers", () => {
     const hardened = hardenMermaidSvg(
-      '<svg xmlns="http://www.w3.org/2000/svg">' +
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="" viewBox="0 0 10 10">' +
         "<script>alert(1)</script>" +
         '<foreignObject><body xmlns="http://www.w3.org/1999/xhtml">x</body></foreignObject>' +
         '<rect onclick="alert(2)" width="10" height="10"/>' +
@@ -51,8 +51,17 @@ describe("hardenMermaidSvg", () => {
     expect(hardened).not.toContain("<script");
     expect(hardened).not.toContain("foreignObject");
     expect(hardened).not.toContain("onclick");
+    expect(hardened).not.toContain("onload");
+    expect(hardened).toContain('viewBox="0 0 10 10"');
     expect(hardened).toContain("<rect");
   });
+
+  it.each(['<g xmlns="http://www.w3.org/2000/svg"/>', '<svg xmlns="urn:unrelated"/>'])(
+    "rejects a document without an SVG root",
+    (svg) => {
+      expect(() => hardenMermaidSvg(svg)).toThrow(/could not be checked/);
+    },
+  );
 
   it("removes javascript: hrefs while keeping safe link targets", () => {
     const hardened = hardenMermaidSvg(

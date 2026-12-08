@@ -165,7 +165,6 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
       const { videoAuthorizationId, videoPreapprovalGrantId, videoRequestHash, turnId, toolRunId } = run.metadata ?? {};
       if (
         !payload ||
-        !(await ports.enabled()) ||
         (typeof videoAuthorizationId !== "string" && typeof videoPreapprovalGrantId !== "string") ||
         typeof turnId !== "string" ||
         typeof toolRunId !== "string"
@@ -176,7 +175,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
       const quote = quoteFor(payload);
       const hash = requestHash(payload, identity, quote);
       if (typeof videoAuthorizationId === "string") {
-        if (selectedProvider() !== payload.providerId)
+        if (!operationSubmitted && (!(await ports.enabled()) || selectedProvider() !== payload.providerId))
           throw new Error("Video provider selection is no longer available.");
         await assertApproval(videoAuthorizationId, identity, quote, hash);
         return;
@@ -203,6 +202,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
       // The provider already accepted this operation. Retain its durable handle and finish retrieving the paid result.
       if (operationSubmitted || (await preapproval.hasSubmitted(run.runId))) return;
       if (
+        !(await ports.enabled()) ||
         selectedProvider() !== payload.providerId ||
         grant.revokedAt ||
         !grant.expiresAt ||

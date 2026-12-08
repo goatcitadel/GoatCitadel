@@ -900,6 +900,24 @@ describe("GatewayService.runChatDelegation", () => {
       constraints: { allowedHosts: ["docs.example.test"] },
       createdBy: "operator-fixture",
     });
+    toolGrantRepository.create({
+      toolPattern: "browser.search",
+      decision: "deny",
+      scope: "session",
+      scopeRef: "delegate-session-1",
+      grantType: "ttl",
+      expiresAt: "2000-01-01T00:00:00.000Z",
+      createdBy: "operator-fixture",
+    });
+    toolGrantRepository.create({
+      toolPattern: "browser.navigate",
+      decision: "allow",
+      scope: "session",
+      scopeRef: "sess-1",
+      grantType: "ttl",
+      expiresAt: "2000-01-01T00:00:00.000Z",
+      createdBy: "operator-fixture",
+    });
     const delegatedScope = {
       rootPath: "C:/workspace",
       approvedPaths: ["C:/workspace/src"],
@@ -930,6 +948,9 @@ describe("GatewayService.runChatDelegation", () => {
       "delegated-work-result-envelope",
     );
     const restartedRepository = toolGrantRepository.reconstruct();
+    expect(restartedRepository.listActive("session", "delegate-session-1")).not.toContainEqual(
+      expect.objectContaining({ toolPattern: "browser.navigate" }),
+    );
     expect(restartedRepository.listActive("session", "delegate-session-1")).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

@@ -117,6 +117,7 @@ export type * from "./ui-change-risk.js";
 export * from "./agents.js";
 export * from "./tools.js";
 export type * from "./tool-grants.js";
+export { storedToolGrantConstraintsSchema } from "./tool-grants.js";
 export type * from "./tool-catalog.js";
 export * from "./tool-groups.js";
 export * from "./tool-effect-truth.js";

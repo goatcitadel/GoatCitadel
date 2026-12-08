@@ -1,7 +1,8 @@
 import path from "node:path";
-import { Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TempSqliteFiles } from "../../../../../packages/storage/src/temp-sqlite.test-support.js";
+import { createDurableVideoWorkflowExecutor } from "./durable-video-generation-executor.js";
 import {
   executeVideoGeneration,
   readVideoGenerationStatus,
@@ -89,19 +90,36 @@ describe("durable video workflow", () => {
       status: "completed",
       result: { url: "https://v3.fal.media/clip.mp4", providerAuth: false },
     }));
-    await expect(executeVideoGeneration(second.durableRuns.getRun(run.runId), restarted)).resolves.toMatchObject({
-      jobId: run.runId,
+    const claimed = second.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+      runId: run.runId,
+      workerId: "restarted-worker",
+      leaseDurationMs: 60_000,
+    });
+    if (!claimed) throw new Error("Could not claim the retained video job.");
+    const assertVideoAuthority = vi.fn(async (_run, submitted?: boolean) => {
+      if (!submitted) throw new Error("Video provider selection changed.");
+    });
+    const executor = createDurableVideoWorkflowExecutor({
+      storage: createSqliteAsyncStorage(second),
+      videoPorts: () => restarted,
+      assertVideoAuthority,
+      recordDurableTimelineEvent: async () => undefined,
+      publishRealtime: async () => undefined,
+    });
+    await executor.execute(claimed);
+    expect(assertVideoAuthority.mock.calls.map(([, submitted]) => submitted)).toEqual([true, true, true]);
+    expect(second.durableRuns.getRun(run.runId).status).toBe("completed");
+    expect(restarted.submit).not.toHaveBeenCalled();
+    expect(restarted.poll).toHaveBeenCalledWith(provider, undefined);
+    await expect(
+      readVideoGenerationStatus(run, { workspaceId: "workspace", sessionId: "session" }, restarted),
+    ).resolves.toMatchObject({
       status: "completed",
       evidence: {
         persistedArtifact: { attachmentId: "attachment", sizeBytes: 128 },
         modelUsageEventIds: ["usage-1"],
       },
     });
-    expect(restarted.submit).not.toHaveBeenCalled();
-    expect(restarted.poll).toHaveBeenCalledWith(provider, undefined);
-    await expect(
-      readVideoGenerationStatus(run, { workspaceId: "workspace", sessionId: "session" }, restarted),
-    ).resolves.toMatchObject({ status: "completed", evidence: { persistedArtifact: { attachmentId: "attachment" } } });
     await expect(
       readVideoGenerationStatus(run, { workspaceId: "workspace", sessionId: "other" }, restarted),
     ).rejects.toThrow(/unavailable/i);

@@ -28,12 +28,12 @@ const invoke: ToolInvokeRequest = {
 };
 
 function fixture() {
-  const options: { providerId?: "openrouter" | "google" } = {};
+  const options: { providerId?: "openrouter" | "google"; enabled?: boolean } = {};
   const approval = vi.fn<() => Promise<ApprovalRequest>>();
   const authority = createVideoGenerationGovernance({
     settings: () => options,
     providerReady: () => true,
-    enabled: async () => true,
+    enabled: async () => options.enabled ?? true,
     getApproval: approval,
   });
   return { authority, approval, options };
@@ -352,10 +352,27 @@ describe("video generation governance", () => {
     await expect(
       authority.authorizeStart({ ...invoke, toolRunId: "different", approvedByApprovalId: "approval" }, payload),
     ).rejects.toThrow(/approval/i);
+    const raw = stores.open();
+    const run = raw.durableRuns.createRun({
+      workflowKey: "media.video.generate",
+      payload,
+      metadata: { videoAuthorizationId: "approval", turnId: invoke.turnId, toolRunId: invoke.toolRunId },
+    });
+    await expect(authority.assertRunAuthority(run)).resolves.toBeUndefined();
     options.providerId = "google";
     await expect(authority.authorizeStart({ ...invoke, approvedByApprovalId: "approval" }, payload)).rejects.toThrow(
       /selection/i,
     );
+    await expect(authority.assertRunAuthority(run)).rejects.toThrow(/selection/i);
+    await expect(authority.assertRunAuthority(run, true)).resolves.toBeUndefined();
+
+    options.providerId = "openrouter";
+    options.enabled = false;
+    await expect(authority.assertRunAuthority(run)).rejects.toThrow(/selection/i);
+    await expect(authority.assertRunAuthority(run, true)).resolves.toBeUndefined();
+    await expect(
+      authority.assertRunAuthority({ ...run, metadata: { ...run.metadata, toolRunId: "different" } }, true),
+    ).rejects.toThrow(/approval/i);
   });
 
   it("does not accept a caller's claimed approval", async () => {

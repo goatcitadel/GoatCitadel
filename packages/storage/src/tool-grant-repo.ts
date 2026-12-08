@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
 import type { ToolGrantCreateInput, ToolGrantRecord, ToolGrantScope, ToolGrantType } from "@goatcitadel/contracts";
-import { NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import { NotFoundError, storedToolGrantConstraintsSchema, ValidationError } from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
 interface ToolGrantRow {
@@ -408,6 +408,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function mapRow(row: ToolGrantRow): ToolGrantRecord {
+  let constraints: ToolGrantRecord["constraints"];
+  if (row.constraints_json !== null) {
+    const parsed = storedToolGrantConstraintsSchema.safeParse(safeJsonParse<unknown>(row.constraints_json, null));
+    if (!parsed.success) {
+      // Refuse to use damaged authority. Dropping a row could remove an explicit deny.
+      throw new ValidationError({
+        code: "FIELD_INVALID",
+        field: "constraints_json",
+        message: "Invalid stored tool grant constraints.",
+      });
+    }
+    constraints = parsed.data;
+  }
   return {
     grantId: row.grant_id,
     toolPattern: row.tool_pattern,
@@ -415,9 +428,7 @@ function mapRow(row: ToolGrantRow): ToolGrantRecord {
     scope: row.scope,
     scopeRef: row.scope_ref,
     grantType: row.grant_type,
-    constraints: row.constraints_json
-      ? safeJsonParse<ToolGrantRecord["constraints"]>(row.constraints_json, undefined)
-      : undefined,
+    constraints,
     createdBy: row.created_by,
     createdAt: row.created_at,
     expiresAt: row.expires_at ?? undefined,

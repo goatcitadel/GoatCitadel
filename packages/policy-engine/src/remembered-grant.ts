@@ -46,9 +46,6 @@ export function buildApprovalRememberFacts(
     const floor = FLOOR_BY_REASON_CODE.get(code);
     if (floor) floors.add(floor);
   }
-  // Content read earlier in the turn may have chosen this request, so it is not a choice to remember.
-  const trust = resolveToolTrustLevel(request);
-  if (trust === "untrusted_external" || trust === "mixed_untrusted") floors.add("untrusted_content");
   // A URL can name the host "*", which host matching reads as every site.
   const exactHosts = context.hosts.every((host) => host.length > 0 && !/[*\s]/u.test(host));
   return {
@@ -102,7 +99,8 @@ function originFloors(
   if (policyContext?.authActorSource === "a2a_peer" || policyContext?.authActorSource === "mesh_node") {
     floors.push("remote_peer");
   }
-  if (policyContext?.sourceTrustLevel === "untrusted_external") floors.push("untrusted_content");
+  const trust = resolveToolTrustLevel(request);
+  if (trust === "untrusted_external" || trust === "mixed_untrusted") floors.push("untrusted_content");
   if (remoteHardened) floors.push("remote_hardened");
   return floors;
 }

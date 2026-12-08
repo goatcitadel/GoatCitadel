@@ -20,6 +20,28 @@ function createRepoAtPath(dbPath: string): ToolGrantRepository {
 }
 
 describe("ToolGrantRepository", () => {
+  it("fails closed when stored constraints cannot be decoded", () => {
+    const db = tempDbs.open({ dbPath: tempDbs.path("goatcitadel-tool-grants") });
+    const repo = new ToolGrantRepository(db);
+    const grant = repo.create({
+      toolPattern: "http.get",
+      decision: "allow",
+      scope: "session",
+      scopeRef: "session-1",
+      createdBy: "operator",
+      constraints: { allowedHosts: ["docs.example.com"] },
+    });
+    assert.deepEqual(repo.findActive(grant.grantId)?.constraints, grant.constraints);
+
+    const update = db.prepare("UPDATE tool_grants SET constraints_json = ? WHERE grant_id = ?");
+    for (const invalid of ["", "{", "null", "[]", '{"allowedHosts":true}', '{"allowedHost":["docs.example.com"]}']) {
+      update.run(invalid, grant.grantId);
+      assert.throws(() => repo.get(grant.grantId), /Invalid stored tool grant constraints/);
+      assert.throws(() => repo.findActive(grant.grantId), /Invalid stored tool grant constraints/);
+      assert.throws(() => repo.listActive("session", "session-1"), /Invalid stored tool grant constraints/);
+    }
+  });
+
   it("creates scoped grants with defaults and lists them back", () => {
     const repo = createRepo();
 

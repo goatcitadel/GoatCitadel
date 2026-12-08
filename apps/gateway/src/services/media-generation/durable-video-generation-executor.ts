@@ -26,7 +26,10 @@ export function createDurableVideoWorkflowExecutor(host: DurableVideoGenerationW
         : { recoverable: false, reason: "Durable video generation payload is invalid." },
     execute: async (run, context) => {
       context?.signal?.throwIfAborted();
-      await host.assertVideoAuthority(run);
+      let operationSubmitted = Boolean(
+        await host.storage.durableRuns.getLatestCheckpointByKind(run.runId, "video_operation_submitted"),
+      );
+      await host.assertVideoAuthority(run, operationSubmitted);
       const result = await executeVideoGeneration(
         run,
         {
@@ -35,13 +38,15 @@ export function createDurableVideoWorkflowExecutor(host: DurableVideoGenerationW
             (await host.storage.durableRuns.getLatestCheckpointByKind(runId, kind))?.state,
           checkpoint: async (runId, checkpointKind, state) => {
             context?.signal?.throwIfAborted();
-            await host.assertVideoAuthority(run, checkpointKind === "video_operation_submitted");
+            const recordsSubmission = checkpointKind === "video_operation_submitted";
+            await host.assertVideoAuthority(run, operationSubmitted || recordsSubmission);
             await runDurableCompletionTransaction(host, async () => {
               if (!(await lockExpectedFreshExecutionLease(host, run))) {
                 throw new Error("Durable video worker no longer owns this job.");
               }
               await host.storage.durableRuns.createCheckpoint({ runId, checkpointKind, state });
             });
+            operationSubmitted ||= recordsSubmission;
           },
         },
         context?.signal,

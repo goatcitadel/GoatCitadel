@@ -77,6 +77,21 @@ describe("remembered grants", () => {
     expect(access).toMatchObject({ allowed: false, reasonCodes: ["grant_constraints_block"] });
   });
 
+  it.each(["untrusted_external", "mixed_untrusted"] as const)(
+    "asks again before a page read influenced by %s content",
+    async (trustLevel) => {
+      const { engine } = harness([remembered()]);
+      for (const input of [
+        request({ trustLevel }),
+        request({ sourceAttribution: [{ sourceType: "url", sourceRef: PAGE, trustLevel }] }),
+      ]) {
+        const access = await engine.evaluateAccess(input);
+        expect(access).toMatchObject(ASKS);
+        expect(access.matchedGrantId).toBeUndefined();
+      }
+    },
+  );
+
   it("a remembered command asks again when its arguments change", async () => {
     const args = { manager: "pnpm", filter: "web" };
     const { engine } = harness([

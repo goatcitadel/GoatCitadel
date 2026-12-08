@@ -3443,10 +3443,7 @@ export class GatewayService {
         ? {
             [VIDEO_GENERATION_WORKFLOW]: createDurableVideoWorkflowExecutor({
               ...durableCompletion,
-              assertVideoAuthority: async (run, operationSubmitted) => {
-                await this.requireFeatureEnabled("chatVideoGenerationV1Enabled");
-                await videoAuthority.assertRunAuthority(run, operationSubmitted);
-              },
+              assertVideoAuthority: videoAuthority.assertRunAuthority,
               videoPorts: (run) => {
                 const scope = readVideoWorkflowPayload(run);
                 if (!scope) throw new Error("Durable video generation payload is invalid.");
@@ -3471,7 +3468,7 @@ export class GatewayService {
                         ),
                     ),
                   poll: async (handle, signal) => {
-                    await assertAuthority();
+                    await videoAuthority.assertRunAuthority(run, true);
                     return this.llmService.pollVideoGeneration(handle, signal);
                   },
                   wait: (ms, signal) => waitForVideoPoll(ms, undefined, { signal }),
@@ -3479,7 +3476,7 @@ export class GatewayService {
                     const session = await this.requireChatSession(target.sessionId);
                     if ((session.workspaceId ?? "default") !== target.workspaceId)
                       throw new Error("Video Chat scope changed.");
-                    await assertAuthority();
+                    await videoAuthority.assertRunAuthority(run, true);
                     const response = await this.llmService.openVideoGenerationResult(target.providerId, result, signal);
                     const turnId = run.metadata?.turnId;
                     if (typeof turnId !== "string") throw new Error("Video Chat turn is unavailable.");
