@@ -209,6 +209,134 @@
       "riskTier": "high",
       "expectedTests": ["scripts/check-skill-catalog.mjs"],
       "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:one-three-one-rule",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:decision-questionnaire",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:creative-ideation",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:simple-english",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:excalidraw",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:concept-diagrams",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:architecture-diagram",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:code-wiki",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:pr-lens",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:ast-grep",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:node-inspect-debugger",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:python-debugpy",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:rest-graphql-debug",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:spike",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:adversarial-ux-test",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:excel-author",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
     }
   ]
 }
