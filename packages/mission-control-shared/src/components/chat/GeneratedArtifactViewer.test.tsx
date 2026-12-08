@@ -77,6 +77,17 @@ describe("hardenMermaidSvg", () => {
     expect(hardened).toContain('href="#shape"');
   });
 
+  it("removes SVG animation elements before a diagram can change its links", () => {
+    const hardened = hardenMermaidSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="#shape"><text>Details</text>' +
+        '<animate attributeName="href" to="#another-shape"/><set attributeName="href" to="#another-shape"/>' +
+        "</a></svg>",
+    );
+    expect(hardened).toContain('href="#shape"');
+    expect(hardened).toContain("Details");
+    expect(hardened).not.toMatch(/<animate|<set/);
+  });
+
   it("fails closed when the rendered SVG cannot be parsed", () => {
     expect(() => hardenMermaidSvg('<svg xmlns="http://www.w3.org/2000/svg"><a onclick="x()">')).toThrow(
       /could not be checked/,

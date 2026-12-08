@@ -52,7 +52,10 @@ export function hardenMermaidSvg(svg: string): string {
     ) {
       throw new Error(UNCHECKED_SVG_MESSAGE);
     }
-    root.querySelectorAll("script, foreignObject").forEach((node) => node.remove());
+    // Strip SMIL elements that can rewrite attributes after static validation.
+    root
+      .querySelectorAll("script, foreignObject, animate, animateMotion, animateTransform, set, discard")
+      .forEach((node) => node.remove());
     for (const element of [root, ...Array.from(root.querySelectorAll("*"))]) {
       for (const attribute of Array.from(element.attributes)) {
         const name = attribute.name.toLowerCase();

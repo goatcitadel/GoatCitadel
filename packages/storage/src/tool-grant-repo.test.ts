@@ -298,27 +298,25 @@ describe("ToolGrantRepository", () => {
     }
   });
 
-  it("issues fixed-duration TTL grants from database time under fast and slow host clocks", () => {
+  it("issues fixed-duration TTL grants from database time under fast and slow host clocks", ({ mock }) => {
     const repo = createRepo();
     const originalDateNow = Date.now;
+    mock.timers.enable({ apis: ["Date"] });
 
-    try {
-      for (const skewedNow of [0, Date.parse("2099-01-01T00:00:00.000Z")]) {
-        Date.now = () => skewedNow;
-        const grant = repo.createTtlForDuration(
-          {
-            toolPattern: `internal.${skewedNow}`,
-            decision: "allow",
-            scope: "global",
-            createdBy: "system",
-          },
-          5 * 60_000,
-        );
-        assert.equal(Date.parse(grant.expiresAt!) - Date.parse(grant.createdAt), 5 * 60_000);
-        assert.ok(Math.abs(Date.parse(grant.createdAt) - originalDateNow()) < 5_000);
-      }
-    } finally {
-      Date.now = originalDateNow;
+    for (const skewedNow of [0, Date.parse("2099-01-01T00:00:00.000Z")]) {
+      mock.timers.setTime(skewedNow);
+      assert.equal(new Date().getTime(), skewedNow);
+      const grant = repo.createTtlForDuration(
+        {
+          toolPattern: `internal.${skewedNow}`,
+          decision: "allow",
+          scope: "global",
+          createdBy: "system",
+        },
+        5 * 60_000,
+      );
+      assert.equal(Date.parse(grant.expiresAt!) - Date.parse(grant.createdAt), 5 * 60_000);
+      assert.ok(Math.abs(Date.parse(grant.createdAt) - originalDateNow()) < 5_000);
     }
   });
 

@@ -83,6 +83,8 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
     const id = ports.settings()?.providerId;
     return id && getVideoProviderDescriptor(id) && ports.providerReady(id) ? id : undefined;
   };
+  const canSubmitWithProvider = async (id: VideoGenerationProviderId) =>
+    (await ports.enabled()) && selectedProvider() === id;
 
   async function assertApproval(id: string, identity: Identity, quote: Quote, hash: string): Promise<void> {
     const approval = await ports.getApproval(id);
@@ -118,7 +120,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
     const identity = identityFor(request);
     const preapproval = ports.preapproval;
     const scope = reviewedScope ?? (await eligibleScope(request));
-    if (!identity || !preapproval || !scope || selectedProvider() !== payload.providerId || !(await ports.enabled())) {
+    if (!identity || !preapproval || !scope || !(await canSubmitWithProvider(payload.providerId))) {
       return undefined;
     }
     const quote = quoteFor(payload);
@@ -149,7 +151,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
     findFollowUp,
     authorizeStart: async (request, payload) => {
       const identity = identityFor(request);
-      if (!identity || !(await ports.enabled()) || selectedProvider() !== payload.providerId) {
+      if (!identity || !(await canSubmitWithProvider(payload.providerId))) {
         throw new Error("Video provider selection is unavailable for this Chat.");
       }
       const quote = quoteFor(payload);
@@ -175,7 +177,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
       const quote = quoteFor(payload);
       const hash = requestHash(payload, identity, quote);
       if (typeof videoAuthorizationId === "string") {
-        if (!operationSubmitted && (!(await ports.enabled()) || selectedProvider() !== payload.providerId))
+        if (!operationSubmitted && !(await canSubmitWithProvider(payload.providerId)))
           throw new Error("Video provider selection is no longer available.");
         await assertApproval(videoAuthorizationId, identity, quote, hash);
         return;
@@ -202,8 +204,7 @@ export function createVideoGenerationGovernance(ports: GovernancePorts) {
       // The provider already accepted this operation. Retain its durable handle and finish retrieving the paid result.
       if (operationSubmitted || (await preapproval.hasSubmitted(run.runId))) return;
       if (
-        !(await ports.enabled()) ||
-        selectedProvider() !== payload.providerId ||
+        !(await canSubmitWithProvider(payload.providerId)) ||
         grant.revokedAt ||
         !grant.expiresAt ||
         Date.parse(grant.expiresAt) <= Date.now() ||

@@ -75,11 +75,17 @@ export class ToolGrantRepository {
         AND (uses_remaining IS NULL OR uses_remaining > 0)
       LIMIT 1
     `);
-    this.lockReservedUseStmt = db.prepare(`
-      SELECT * FROM tool_grants
-      WHERE grant_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR ${expiryIsActive})
-      ${db.dialect === "postgres" ? "FOR UPDATE" : ""}
-    `);
+    // In PostgreSQL a locked row can expire while SELECT FOR UPDATE is waiting.
+    // Materialize the locked row before evaluating its expiry.
+    this.lockReservedUseStmt = db.prepare(
+      db.dialect === "postgres"
+        ? `WITH locked_grant AS MATERIALIZED (
+            SELECT * FROM tool_grants WHERE grant_id = ? AND revoked_at IS NULL FOR UPDATE
+          )
+          SELECT * FROM locked_grant WHERE expires_at IS NULL OR ${expiryIsActive}`
+        : `SELECT * FROM tool_grants
+           WHERE grant_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR ${expiryIsActive})`,
+    );
     this.revokeStmt = db.prepare(`
       UPDATE tool_grants
       SET revoked_at = @revokedAt,
