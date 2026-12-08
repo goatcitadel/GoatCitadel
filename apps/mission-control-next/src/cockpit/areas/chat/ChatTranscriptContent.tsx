@@ -30,10 +30,10 @@ import {
   DeferredCodeModeRequestCard,
   DeferredBrowserErrandCards,
   DeferredChatLeaf,
-  DeferredChatLearningDisclosure,
   DeferredChatChangePlanReceipt,
   DeferredChatStreamErrorNotice,
 } from "./DeferredChatLeaves";
+import { DeferredChatLearning } from "./DeferredChatLearning";
 import { ChatClampedUserMessage, turnAccessibleName } from "./ChatClampedUserMessage";
 import { ChatRunCard } from "./ChatRunCard";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
@@ -302,7 +302,7 @@ export const Turn = memo(function Turn({
         />
       ) : null}
       {skillCapture.control}
-      <DeferredChatLearningDisclosure
+      <DeferredChatLearning
         turn={turn}
         workspaceId={actions.workspaceId}
         streaming={streaming}

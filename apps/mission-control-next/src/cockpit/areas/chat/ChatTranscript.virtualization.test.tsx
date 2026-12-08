@@ -17,6 +17,7 @@ const loader = vi.hoisted(() => ({
 }));
 const preview = vi.hoisted(() => ({ value: null as { turnId: string; visibleText: string } | null }));
 const mutations = vi.hoisted(() => ({ resolve: vi.fn() }));
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (original) => ({
   ...(await original<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),
   fetchApproval: vi.fn().mockResolvedValue({

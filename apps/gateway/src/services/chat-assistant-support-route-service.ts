@@ -1,15 +1,22 @@
-import { ServiceUnavailableError, type AssistantSetupReviewInput } from "@goatcitadel/contracts";
+import {
+  ServiceUnavailableError,
+  type AssistantSetupReviewInput,
+  type ChatLearnedSkillChange,
+  type ChatLearnedSkillsResponse,
+} from "@goatcitadel/contracts";
 import type { AssistantReadinessService } from "./assistant-readiness-service.js";
 import type { ChatContinuationService } from "./chat-continuation-service.js";
 import type { ChatLearningReceiptService } from "./chat-learning-receipt-service.js";
 import type { FollowThroughProjectionService } from "./follow-through-projection-service.js";
 import type { FollowThroughSetupService } from "./follow-through-setup-service.js";
+import type { LearnedSkillChangeInput, LearnedSkillChatService } from "./learned-skill-chat-service.js";
 
 interface ChatAssistantSupportRouteDependencies {
   assistantReadiness?: Pick<AssistantReadinessService, "getAssistantReadiness"> &
     Partial<Pick<AssistantReadinessService, "prepareSetup">>;
   followThrough?: Pick<FollowThroughProjectionService, "listFollowThrough" | "requestFollowThroughAction">;
   learningReceipt?: Pick<ChatLearningReceiptService, "getTurnLearningReceipt">;
+  learnedSkills?: Pick<LearnedSkillChatService, "list" | "change">;
   continuations?: Pick<ChatContinuationService, "inspect" | "prepare">;
   followThroughSetup?: Pick<FollowThroughSetupService, "inspect" | "create">;
 }
@@ -38,6 +45,14 @@ export class ChatAssistantSupportRouteService {
       turnId,
       workspaceId,
     );
+  }
+
+  public async listLearnedSkills(sessionId: string, workspaceId?: string): Promise<ChatLearnedSkillsResponse> {
+    return await requireOwner(this.deps.learnedSkills, "Learned skills", "are").list(sessionId, workspaceId);
+  }
+
+  public async changeLearnedSkill(input: LearnedSkillChangeInput, on: boolean): Promise<ChatLearnedSkillChange> {
+    return await requireOwner(this.deps.learnedSkills, "Learned skills", "are").change(input, on);
   }
 
   public listFollowThrough(sessionId: string, workspaceId?: string) {

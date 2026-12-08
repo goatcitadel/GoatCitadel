@@ -7783,8 +7783,6 @@ describe("workspace skill choices in turns", () => {
     // Even named outright, a left-out skill is never selected for the turn.
     const selection = await select(["bundled:alpha", "bundled:beta", selfAuthored], WORKSPACE);
     expect(skillIds(selection.selected)).toEqual(chosen);
-    // The base prompt's index lists only the install's chosen skills; it has never listed self-authored ones.
-    expect(catalogSkillIds(await turnSkills.listInstalledCatalog("callable", WORKSPACE))).toEqual(["bundled:alpha"]);
     // Operator views stay install-wide.
     expect(skillIds(await harness.service.listSkills())).toEqual(["bundled:alpha", "bundled:beta"]);
   });
@@ -7804,9 +7802,6 @@ describe("workspace skill choices in turns", () => {
     expect(skillIds(await turnSkills.listSkills(WORKSPACE))).toEqual(everything);
     expect(await turnSkills.listCatalog("callable", WORKSPACE)).toEqual(
       await harness.service.listCatalog("callable", "ALL", WORKSPACE),
-    );
-    expect(await turnSkills.listInstalledCatalog("callable", WORKSPACE)).toEqual(
-      await harness.service.listCatalog("callable"),
     );
     expect(skillIds((await select(["bundled:alpha", "bundled:beta", selfAuthored], WORKSPACE)).selected)).toEqual(
       everything,

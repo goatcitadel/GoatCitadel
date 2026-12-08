@@ -50,7 +50,7 @@ export interface ChatFeatureAdmissionHost {
   assertTurnAdmissionWrite(admission: ActiveTurnAdmission): Promise<void>;
   isFeatureEnabled(flag: string): Promise<boolean>;
   getSkillSelectionMode(): Promise<"legacy" | "shadow" | "ranked">;
-  resolveSkills(content: string, workspaceId: string): Promise<SkillActivationDecision>;
+  resolveSkills(content: string, workspaceId: string, sessionId: string): Promise<SkillActivationDecision>;
   listCallable(workspaceId: string): Promise<CapabilityCatalogEntry[]>;
   listLifecycle(): Promise<SkillLifecycleRecord[]>;
   listLoadedSkills(workspaceId: string): Promise<Array<{ skillId: string; dir: string }>>;
@@ -199,7 +199,7 @@ export async function resolveChatFeatureAdmission(
   // Drafting has no tool execution. Skill mentions in the quoted workflow are evidence of past work.
   if (!input.content.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER) && (await isEnabled("chatSkillInstructionsV1Enabled"))) {
     const workspaceId = input.admission.identity.workspaceId;
-    const decision = await host.resolveSkills(input.content, workspaceId);
+    const decision = await host.resolveSkills(input.content, workspaceId, input.admission.identity.sessionId);
     const selectedIds = new Set(
       decision.selected.filter((skill) => !skill.requiresConfirmation).map((skill) => skill.skillId),
     );

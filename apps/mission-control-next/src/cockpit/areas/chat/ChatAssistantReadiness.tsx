@@ -6,7 +6,9 @@ const reasons: Record<string, string> = {
   session_memory_off: "Memory is turned off for this conversation.",
   reviewed_memory_available: "Reviewed lessons can be recalled in this workspace.",
   skill_drafts_disabled: "Automatic skill drafting is off.",
-  drafts_require_evaluation_and_review: "Drafts stay inactive until evaluation and your review.",
+  checked_drafts_switch_on:
+    "Skills learned from your own chats switch on after the safety checks. Others wait for your review.",
+  drafts_require_review: "Drafts stay off until you switch them on.",
   provider_unavailable: "Set up a ready background model to suggest lessons.",
   budget_exhausted: "The background learning budget is used up.",
   budget_reserved: "Budget is held by unsettled background work.",

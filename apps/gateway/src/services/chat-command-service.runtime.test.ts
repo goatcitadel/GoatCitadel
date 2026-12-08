@@ -522,7 +522,7 @@ describe("chat command runtime dispatch", () => {
       {
         ok: true,
         learning: { outcome: "candidate_created", callable: false, memoryMutation: false },
-        message: expect.stringContaining("Staged inactive learned candidate"),
+        message: expect.stringContaining("It stays off until you switch it on"),
       },
     );
     expect(deps.createSkillLearningHistoryDryRun).toHaveBeenCalledWith({
@@ -537,6 +537,21 @@ describe("chat command runtime dispatch", () => {
       actor: { actorId: "operator-learn", authActorSource: "loopback" },
       idempotencyKey: undefined,
     });
+  });
+
+  it.each([
+    [{ status: "switched_on" as const }, /^Learned from your corrections in 3 chats, and switched on\.[\s\S]*Undo/u],
+    [
+      { status: "asks" as const, reason: "outside_content" as const },
+      /It stays off until you switch it on[\s\S]*used a web page, a file or other outside content/u,
+    ],
+  ])("tells the operator what /learn did: %o", async (activation, message) => {
+    const deps = createDeps();
+    const learning = await deps.applySkillLearningHistorySelection({} as never);
+    vi.mocked(deps.applySkillLearningHistorySelection).mockResolvedValue({ ...learning, activation });
+    const result = await parseChatCommand(deps, "session-1", "/learn apply token", { authActorId: "operator" });
+    expect(result.message).toMatch(message);
+    expect(result.message).not.toContain(learning.candidateId);
   });
 
   it("defaults /undo to one turn, bounds the count, and stamps the operator", async () => {

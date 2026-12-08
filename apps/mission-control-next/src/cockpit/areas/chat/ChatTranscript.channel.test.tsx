@@ -12,6 +12,7 @@ import type { ChannelConversationContext } from "./channel-conversation";
 import { ChannelConversationScope } from "./channel-conversation-scope";
 
 const api = vi.hoisted(() => ({ markChatSessionRead: vi.fn() }));
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/chat")>()),
   markChatSessionRead: api.markChatSessionRead,

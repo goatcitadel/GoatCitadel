@@ -1499,7 +1499,8 @@ export class SkillStateService {
       });
   }
 
-  private async readSkillStateMetadata(): Promise<
+  /** Pins and uses by skill id, also for skills without a state row. */
+  async readSkillStateMetadata(): Promise<
     Record<string, { pinned?: boolean; usageCount?: number; lastUsedAt?: string }>
   > {
     return normalizeSkillStateMetadata(

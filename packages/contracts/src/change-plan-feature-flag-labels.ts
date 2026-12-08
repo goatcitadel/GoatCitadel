@@ -54,7 +54,12 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
   backgroundSkillDraftsV1Enabled: {
     label: "Background skill drafts",
     description:
-      "When on, successful private conversations may produce inactive skill drafts for your review. Evaluation and activation remain separate decisions.",
+      "When on, successful private conversations may produce skill drafts. A draft stays off until it is switched on, by you or by the automatic setting.",
+  },
+  learnedSkillsAutoActivateV1Enabled: {
+    label: "Switch on learned skills automatically",
+    description:
+      "When on, a skill learned from your own private chats switches on by itself if it passes the safety checks and used nothing from outside. Chat shows a notice with Undo. When off, you switch each one on. Shared remote installs always ask.",
   },
   memoryMaintenanceV1Enabled: {
     label: "Memory maintenance",

@@ -23,6 +23,8 @@ export interface AssistantReadinessDeps {
         configRevision: number;
         memoryEnabled: boolean;
         flags: Record<string, boolean | undefined>;
+        /** Learned skills that pass the safety checks switch on without asking. */
+        learnedSkillsSwitchOn?: boolean;
         /** "word_match_only" whenever no real embedding provider is active. */
         memoryMatchMode?: MemoryMatchMode;
       }
@@ -123,7 +125,7 @@ export class AssistantReadinessService {
       state: learning.canDraftSkill ? "ready" : (prerequisite?.state ?? learning.skill.state),
       scope: "workspace",
       reasons: learning.canDraftSkill
-        ? ["drafts_require_evaluation_and_review"]
+        ? [state.learnedSkillsSwitchOn ? "checked_drafts_switch_on" : "drafts_require_review"]
         : [prerequisite?.reasonCode ?? learning.skill.reasonCode ?? "not_ready"],
     };
     if (!state.flags.backgroundSkillDraftsV1Enabled)

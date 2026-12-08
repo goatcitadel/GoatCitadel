@@ -36,6 +36,10 @@ export function createAssistantReadinessForGateway(
         configRevision: gateway.readSettingsRevision(),
         memoryEnabled: config.assistant.memory.enabled,
         flags: { ...flags },
+        learnedSkillsSwitchOn:
+          flags.learnedSkillsAutoActivateV1Enabled === true &&
+          flags.autonomyV1Disabled !== true &&
+          config.assistant.deploymentProfile !== "remote_hardened",
         memoryMatchMode: embeddingMode.matchMode,
       };
     },

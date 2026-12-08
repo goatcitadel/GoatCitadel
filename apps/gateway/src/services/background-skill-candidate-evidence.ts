@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   ConflictError,
@@ -10,18 +9,18 @@ import {
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { parseSkillMarkdown } from "@goatcitadel/skills";
 import { readCandidateSkillArtifacts } from "./candidate-skill-artifact-review.js";
+import { listCandidateSwitches } from "./learned-skill-lifecycle.js";
 import { assertBackgroundSkillSourcesCurrent } from "./background-skill-draft-service.js";
-type EvidenceStorage = Pick<
+export type BackgroundSkillEvidenceStorage = Pick<
   AsyncStorage,
   | "candidateSkillVersions"
   | "skillAggregateRevisions"
   | "backgroundLearningJobs"
   | "chatTurnTraces"
   | "chatToolRuns"
-  | "skillEvaluationRuns"
+  | "governedLifecycleEvents"
 >;
-type EvidenceDeps = { storage: EvidenceStorage; rootDir: string; candidateRoot: string };
-const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+type EvidenceDeps = { storage: BackgroundSkillEvidenceStorage; rootDir: string; candidateRoot: string };
 export async function readBackgroundSkillEvaluationTarget(deps: EvidenceDeps, version: CandidateSkillVersionRecord) {
   if (
     version.sourceKind !== "background_workflow" ||
@@ -97,34 +96,18 @@ export async function resolveBackgroundSkillEvaluationTarget(deps: EvidenceDeps,
   const version = await deps.storage.candidateSkillVersions.find(skillId.slice("candidate-version:".length));
   return version ? readBackgroundSkillEvaluationTarget(deps, version) : undefined;
 }
-export async function assertBackgroundSkillEvaluationCurrent(
+/** Approval needs the exact drafted files and the same finished work behind them. It does not need an evaluation. */
+export async function assertBackgroundSkillSourcesUnchanged(
   deps: EvidenceDeps,
   version: CandidateSkillVersionRecord,
 ): Promise<void> {
   if (version.sourceKind !== "background_workflow") return;
-  const { skill, binding } = await readBackgroundSkillEvaluationTarget(deps, version);
-  const runs = await deps.storage.skillEvaluationRuns.listBySkill(skill.skillId);
-  const eligible = runs.some(
-    (run) =>
-      run.status === "completed" &&
-      run.accepted &&
-      run.candidateBinding &&
-      run.candidateBinding.candidateId === binding.candidateId &&
-      run.candidateBinding.versionId === binding.versionId &&
-      (run.candidateBinding.revision === binding.revision ||
-        ["approved", "trusted"].includes(version.lifecycleState)) &&
-      run.candidateBinding.instructionSha256 === binding.instructionSha256 &&
-      run.candidateBinding.manifestSha256 === binding.manifestSha256 &&
-      run.candidateBinding.sourceFingerprint === binding.sourceFingerprint &&
-      run.baselineResult.instructionHash === hash(skill.instructionBody) &&
-      run.baselineResult.score.passRate >= run.targetPassRate &&
-      run.scenarios.length >= 2 &&
-      new Set(run.scenarios.map((item) => item.prompt.trim().toLowerCase())).size >= 2 &&
-      run.scenarios.some((item) => item.tags?.includes("held_out")),
-  );
-  if (!eligible)
-    throw new ConflictError({
-      message:
-        "Evaluate this exact draft with a distinct held-out example before requesting activation. Static coverage is separate from observed task success.",
-    });
+  // Switching an approved draft back on reuses the review it already had; its chat may be long gone. The caller still
+  // checks every file's hash.
+  if (version.lifecycleState === "revoked") {
+    const switches = await listCandidateSwitches(deps.storage, version.candidateId);
+    if (switches.some((event) => event.operation === "candidate_promoted" && event.sourceId === version.versionId))
+      return;
+  }
+  await readBackgroundSkillEvaluationTarget(deps, version);
 }

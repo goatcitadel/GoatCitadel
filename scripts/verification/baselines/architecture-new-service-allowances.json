@@ -1609,9 +1609,9 @@
     {
       "planStep": "C2",
       "path": "apps/gateway/src/services/candidate-skill-catalog-service.ts",
-      "maxDependencyMemberAccesses": 6,
+      "maxDependencyMemberAccesses": 7,
       "maxHostCallbacks": 0,
-      "reason": "Project approved candidate instructions only into the owning workspace catalog and delegate exact artifact review. Preserve lifecycle matching, disabled state, revision fallback and sequential loading. Shared pure callable/projection checks remain single-source. Measured six-access allowance; capability owner returns from 265 to unchanged original 259.",
+      "reason": "Project approved candidate instructions only into the owning workspace catalog and delegate exact artifact review. Preserve lifecycle matching, disabled state, revision fallback and sequential loading. Shared pure callable/projection checks remain single-source. Measured six-access allowance; capability owner returns from 265 to unchanged original 259. F5 adds one read that labels skills switched on automatically.",
       "evidence": ".tmp/candidate-catalog-extraction-tests.log: all 114 tests in three suites passed on the original process in 184.99 seconds, including three new projection tests. Final Gateway typecheck, lint, seven allowance checks and docs checks pass."
     },
     {
@@ -2977,10 +2977,10 @@
     {
       "path": "apps/gateway/src/services/chat-assistant-support-route-service.ts",
       "planStep": "C0",
-      "reason": "Dispatches the dedicated readiness, setup, follow-through, recovery and receipt endpoints through typed owners.",
+      "reason": "Dispatches the dedicated readiness, setup, follow-through, recovery and receipt endpoints through typed owners. F5 adds the learned-skill list and change endpoints.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 9
+      "maxDependencyMemberAccesses": 11
     },
     {
       "path": "apps/gateway/src/services/chat-continuation-composition.ts",
@@ -3009,10 +3009,10 @@
     {
       "path": "apps/gateway/src/services/chat-learning-receipt-composition.ts",
       "planStep": "C0",
-      "reason": "Gives the receipt reader scoped session, memory policy and runtime feature access.",
+      "reason": "Gives the receipt reader scoped session, memory policy and runtime feature access. F5 wires the learned-skill Chat owner here.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 7
+      "maxDependencyMemberAccesses": 14
     },
     {
       "path": "apps/gateway/src/services/chat-learning-receipt-service.ts",
@@ -3089,10 +3089,10 @@
     {
       "path": "apps/gateway/src/services/gateway/background-learning-queue-runtime.ts",
       "planStep": "C0",
-      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications.",
+      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications. F5 adds one call that checks committed skill drafts for activation.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 17
+      "maxDependencyMemberAccesses": 18
     },
     {
       "path": "apps/gateway/src/services/gateway/cron-agent-workspace-scope.ts",
@@ -3517,6 +3517,46 @@
       "evidence": "Focused artifact and attachment tests cover media scope, persistence, and Library filtering.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/learned-skill-assessment.ts",
+      "planStep": "C0",
+      "reason": "F5 gathers the stored facts the learned-skill safety floor decides on.",
+      "evidence": "learned-skill-assessment.test.ts covers sources, scan, permissions, names and correction provenance.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 7
+    },
+    {
+      "path": "apps/gateway/src/services/learned-skill-auto-activation-service.ts",
+      "planStep": "C0",
+      "reason": "F5 switches checked learned skills on through the existing candidate approval, recovers after a restart and archives unused ones.",
+      "evidence": "learned-skill-auto-activation-service.test.ts and learned-skills.integration.test.ts cover the floor, races, declined skills, recovery and archiving.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 17
+    },
+    {
+      "path": "apps/gateway/src/services/learned-skill-chat-service.ts",
+      "planStep": "C0",
+      "reason": "F5 lists a chat's learned skills and applies Undo and Switch on through the existing candidate approval.",
+      "evidence": "learned-skill-chat-service.test.ts, chat.learned-skills.test.ts and learned-skills.integration.test.ts cover scope, repeats and conflicts.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 16
+    },
+    {
+      "path": "apps/gateway/src/services/learned-skill-lifecycle.ts",
+      "planStep": "C0",
+      "reason": "F5 keeps the shared reading of who switched a learned skill on in one place.",
+      "evidence": "learned-skill-chat-service.test.ts and candidate-skill-catalog-service.test.ts cover automatic and operator switches.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/workspace-turn-skills.ts",
+      "planStep": "C0",
+      "reason": "F5 reads a session and its stored origin to keep automatically switched-on skills in the operator's private chats and schedules.",
+      "evidence": "workspace-turn-skills.test.ts covers private, group, channel, scheduled and delegated sessions.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
     }
   ]
 }

@@ -2,7 +2,10 @@ import { composeChatArtifactRenderDependencies } from "./gateway-route-compositi
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
-import { createChatLearningReceiptForGateway } from "./chat-learning-receipt-composition.js";
+import {
+  createChatLearningReceiptForGateway,
+  createLearnedSkillChatForGateway,
+} from "./chat-learning-receipt-composition.js";
 import { createChatContinuationForGateway } from "./chat-continuation-composition.js";
 import { createFollowThroughSetupForGateway } from "./follow-through-setup-composition.js";
 import fs from "node:fs/promises";
@@ -56,6 +59,7 @@ export function composeChatAssistantSupport(gateway: GatewayRouteCompositionPort
     assistantReadiness: createAssistantReadinessForGateway(gateway),
     followThrough: createFollowThroughForGateway(gateway),
     learningReceipt: createChatLearningReceiptForGateway(gateway),
+    learnedSkills: createLearnedSkillChatForGateway(gateway),
     continuations: createChatContinuationForGateway(gateway, gateway.chatAssistant.setupPlans),
     followThroughSetup: createFollowThroughSetupForGateway(gateway),
   });

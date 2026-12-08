@@ -130,7 +130,7 @@ import {
   reportCapabilityScopeFault,
 } from "./capability-scope-resolver.js";
 import type { EffectiveCapabilitySet } from "./capability-scope-resolver.js";
-import { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
+import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
   resolveChatFeatureAdmission,
@@ -535,6 +535,7 @@ import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
 import { ObsidianVaultService } from "./obsidian-vault-service.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
+import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import { SkillLearningService } from "./skill-learning-service.js";
 import {
   SkillStateService,
@@ -1184,6 +1185,7 @@ export class GatewayService {
   private readonly skillHubLifecycleService: SkillHubLifecycleService;
   private readonly skillHubReviewService: SkillHubReviewService;
   private readonly skillLearningService: SkillLearningService;
+  private readonly learnedSkills: LearnedSkillAutoActivationService;
   private readonly taskLifecycleService: TaskLifecycleService;
   private readonly mcpOAuthTokenService: McpOAuthTokenService;
   private readonly mcpStaticEnvironment: McpStaticEnvironmentService;
@@ -1714,12 +1716,25 @@ export class GatewayService {
       resolver: this.capabilityScopeResolver,
       resolveCitadelId: async (workspaceId) =>
         (await this.storage.workspaces?.find(workspaceId))?.citadelId ?? DEFAULT_CITADEL_ID,
+      isPrivateSession: (sessionId) => isOperatorPrivateSession(this.storage, sessionId),
       onError: reportCapabilityScopeFault((input) => this.recordDevDiagnostic(input)),
     });
-    this.skillLearningService = new SkillLearningService({
+    const skillCandidateFiles = {
+      storage: this.storage,
       rootDir: config.rootDir,
       candidateRoot: config.assistant.capabilities.candidateRoot,
-      storage: this.storage,
+    };
+    this.learnedSkills = new LearnedSkillAutoActivationService({
+      ...skillCandidateFiles,
+      capabilities: this.capabilitySystemService,
+      readSkillUse: () => this.skillStateService.readSkillStateMetadata(),
+      resolveApproval: (approvalId, input) => this.resolveApproval(approvalId, input),
+      readFeatureFlags: () => this.readFeatureFlags(),
+      deploymentProfile: () => this.config.assistant.deploymentProfile,
+      onError: (candidateId, error) => log.error("learned skill could not switch on", { candidateId, error }),
+    });
+    this.skillLearningService = new SkillLearningService({
+      ...skillCandidateFiles,
       readEffectiveConfigRevision: () => {
         this.configGenerationService.assertRuntimeReadsReady();
         return this.configGenerationService.getRevision();
@@ -2847,6 +2862,7 @@ export class GatewayService {
       codeMode: this.capabilitySystemService,
       profiles: this.storage.chatTurnCapabilityProfiles,
       lifecycle: this.storage.skillLifecycle,
+      recordSkillUsage: (skillIds) => this.skillStateService.recordSkillUsage(skillIds),
     });
     this.toolInvocationCoordinator = new ToolInvocationCoordinatorService({
       assertChatToolDispatchAllowed: (request) => this.chatTurnControl.assertToolDispatchAllowed(request),
@@ -3277,11 +3293,6 @@ export class GatewayService {
         await this.publishRealtime(eventType, source, payload ?? {}),
       recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
     });
-    const backgroundSkillDrafts = new BackgroundSkillDraftService({
-      storage: this.storage,
-      rootDir: config.rootDir,
-      candidateRoot: config.assistant.capabilities.candidateRoot,
-    });
     this.backgroundLearningReadiness = new BackgroundLearningReadinessRuntime({
       storage: this.storage,
       readFeatureFlags: () => this.readFeatureFlags(),
@@ -3301,7 +3312,8 @@ export class GatewayService {
       llm: this.llmService,
       hasForegroundExecution: () => this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution(),
       memory: this.memoryLifecycleService,
-      skillDrafts: backgroundSkillDrafts,
+      skillDrafts: new BackgroundSkillDraftService(skillCandidateFiles),
+      learnedSkills: this.learnedSkills,
       publishRealtime: (eventType, source, payload) => this.publishRealtime(eventType, source, payload),
     });
     this.durableOperatorService = new DurableOperatorService({
@@ -3600,6 +3612,7 @@ export class GatewayService {
           findByIdempotencyKey: (...args) => this.evolutionControlPlaneService.findByIdempotencyKey(...args),
         },
         readLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input, { passive: true }),
+        learnedSkills: this.learnedSkills,
       },
       chatCompactionBreakerActionService: this.chatCompactionBreakerActionService,
       chatMessageRouteRuntimeHost: this.buildChatMessageRouteRuntimeHost(),
@@ -5532,6 +5545,7 @@ export class GatewayService {
             this.engineeringLearningService.refreshAll(),
           ),
       },
+      { label: "learned skills", run: () => this.learnedSkills.runMaintenance() },
       { label: "runtime repair sweep", run: () => this.routeServices?.runtimeRepairs?.runIfDue() },
       {
         label: "channel deliveries",
@@ -7108,16 +7122,16 @@ export class GatewayService {
     };
   }
 
-  public learnSkillFromLatestTurn(input: Parameters<SkillLearningService["learnFromLatestTurn"]>[0]) {
-    return this.skillLearningService.learnFromLatestTurn(input);
+  public async learnSkillFromLatestTurn(input: Parameters<SkillLearningService["learnFromLatestTurn"]>[0]) {
+    return await this.learnedSkills.settleLearning(await this.skillLearningService.learnFromLatestTurn(input));
   }
 
   public createSkillLearningHistoryDryRun(input: Parameters<SkillLearningService["createHistoryDryRun"]>[0]) {
     return this.skillLearningService.createHistoryDryRun(input);
   }
 
-  public applySkillLearningHistorySelection(input: Parameters<SkillLearningService["applyHistorySelection"]>[0]) {
-    return this.skillLearningService.applyHistorySelection(input);
+  public async applySkillLearningHistorySelection(input: Parameters<SkillLearningService["applyHistorySelection"]>[0]) {
+    return await this.learnedSkills.settleLearning(await this.skillLearningService.applyHistorySelection(input));
   }
 
   public async runChatResearch(
@@ -7641,7 +7655,8 @@ export class GatewayService {
         // execution time; never recompute this binding from raw storage.
         resolveToolCallBeforeInterposition: (workspaceId) =>
           this.hooksService.getToolCallBeforeInterposition(workspaceId),
-        listCapabilityCatalog: (scope) => this.workspaceTurnSkills.listCatalog(scope, input.workspaceId),
+        listCapabilityCatalog: (scope) =>
+          this.workspaceTurnSkills.listCatalog(scope, input.workspaceId, input.sessionId),
         resolveToolSchema: (runnerInput, nativeTools, meshTools) =>
           this.turnRuntime.resolveCapabilityToolSchema(runnerInput, nativeTools, meshTools),
         resolveMeshToolSchemas: (hookInput) => resolveMeshChatToolSchemas(this.meshChatBindingDeps(), hookInput),
@@ -7678,7 +7693,8 @@ export class GatewayService {
         resolveActivatedSkills: ({ content, trustedSkills }) =>
           buildChatRuntimeSkillReceipts(
             {
-              resolveSkills: (text, workspaceId) => this.resolveSkillActivationForRuntime({ text }, false, workspaceId),
+              resolveSkills: (text, workspaceId) =>
+                this.resolveSkillActivationForRuntime({ text }, false, workspaceId, input.sessionId),
               listLifecycle: () => this.storage.skillLifecycle.list(),
               contextDocs: (workspaceId) => this.createWorkspaceSkillContextDocReader(workspaceId),
             },
@@ -7799,8 +7815,7 @@ export class GatewayService {
       assertTurnAdmissionWrite: (admission) => this.assertTurnAdmissionWrite(admission),
       isFeatureEnabled: (flag) => this.isFeatureEnabled(flag as keyof RuntimeSettings["features"]),
       getSkillSelectionMode: async () => (await this.getSkillActivationPolicy()).selectionMode ?? "legacy",
-      resolveSkills: (content, workspaceId) =>
-        this.resolveSkillActivationForRuntime({ text: content }, false, workspaceId),
+      resolveSkills: (text, ...scope) => this.resolveSkillActivationForRuntime({ text }, false, ...scope),
       listCallable: (workspaceId) => this.workspaceTurnSkills.listCatalog("callable", workspaceId),
       listLifecycle: () => this.storage.skillLifecycle.list(),
       contextDocs: (workspaceId) => this.createWorkspaceSkillContextDocReader(workspaceId),
@@ -10634,7 +10649,7 @@ export class GatewayService {
    */
   public async resolveBasePromptCapabilityCatalog(scope?: BasePromptCatalogScope): Promise<BaseAgentPromptToolset> {
     try {
-      const catalog = await this.workspaceTurnSkills.listInstalledCatalog("callable", scope?.workspaceId);
+      const catalog = await this.workspaceTurnSkills.listCatalog("callable", scope?.workspaceId, scope?.sessionId);
       const toolNames: string[] = [];
       const skills: BaseAgentPromptSkill[] = [];
       for (const entry of catalog) {
@@ -10643,8 +10658,8 @@ export class GatewayService {
           continue;
         }
         if (entry.kind === "skill") {
-          const summary = entry.summary?.trim();
-          skills.push(summary ? { name: entry.title, summary } : { name: entry.title });
+          const summary = entry.summary?.trim() || undefined;
+          skills.push({ name: entry.title, summary, own: entry.category === "self_generated" });
         }
       }
       const safeWriteDir = path.resolve(this.config.rootDir, this.config.assistant.workspaceDir, "goatcitadel_out");
@@ -10781,7 +10796,7 @@ export class GatewayService {
     return await this.resolveSkillActivationForRuntime(input, true);
   }
 
-  private async resolveSkillActivationForRuntime(input: SkillResolveInput, recordUsage: boolean, workspaceId?: string) {
+  private resolveSkillActivationForRuntime(input: SkillResolveInput, record: boolean, ...scope: [string?, string?]) {
     return resolveChatRuntimeSkillSelection(
       {
         getSkillActivationPolicy: () => this.getSkillActivationPolicy(),
@@ -10790,8 +10805,8 @@ export class GatewayService {
         storage: this.storage,
       },
       input,
-      recordUsage,
-      workspaceId,
+      record,
+      ...scope,
     );
   }
 

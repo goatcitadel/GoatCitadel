@@ -1,14 +1,18 @@
 import { DEFAULT_CITADEL_ID } from "@goatcitadel/contracts";
 import type { CapabilityCatalogEntry, CapabilityCatalogScope, SkillListItem } from "@goatcitadel/contracts";
+import type { AsyncStorage } from "@goatcitadel/storage";
 import type { CapabilityScopeResolver, EffectiveCapabilitySet } from "./capability-scope-resolver.js";
 import type { CapabilitySystemService } from "./capability-system-service.js";
+import { LEARNED_AUTOMATICALLY_TRUST_LABEL } from "./learned-skill-lifecycle.js";
 
 /** Where a workspace's skill choices come from: its own selection and its Citadel's. */
 export interface WorkspaceSkillChoiceSources {
   resolver: Pick<CapabilityScopeResolver, "resolveSkills">;
   /** The workspace's Citadel, read the same way the capability scope routes and the MCP scope gate read it. */
   resolveCitadelId(workspaceId: string): Promise<string>;
-  /** Reports a fault reading the workspace's Citadel (`reportCapabilityScopeFault`). */
+  /** Whether only the operator reads a session (`isOperatorPrivateSession`). Without it, no session counts as private. */
+  isPrivateSession?: (sessionId: string) => Promise<boolean>;
+  /** Reports a fault reading the session or the workspace's Citadel (`reportCapabilityScopeFault`). */
   onError?: (error: unknown) => void;
 }
 
@@ -30,14 +34,30 @@ export async function resolveWorkspaceSkillChoices(
   return await sources.resolver.resolveSkills(citadelId || DEFAULT_CITADEL_ID, workspaceId);
 }
 
+/**
+ * The operator's own Chat conversation, or a schedule they made. Groups, channel conversations, other agents' sessions
+ * and delegated work are not.
+ */
+export async function isOperatorPrivateSession(
+  storage: Pick<AsyncStorage, "sessions" | "chatSessionMeta">,
+  sessionId: string,
+): Promise<boolean> {
+  const session = (await storage.sessions.listBySessionIds([sessionId])).get(sessionId);
+  if (session?.channel !== "mission" || session.kind !== "dm") return false;
+  if (session.account === "scheduler") return true;
+  // Chats from before origins were stored have none.
+  return ((await storage.chatSessionMeta.get(sessionId))?.origin ?? "operator") === "operator";
+}
+
 export type TurnSkillCatalogSource = Pick<CapabilitySystemService, "listSkills" | "listCatalog">;
 
 /**
- * The skills a workspace's turns may load or call. Chat turns, scheduled turns, feature and mesh admission, skill
- * discovery and remote workers all read through here, so a skill the workspace's choices leave out is neither
+ * The skills a workspace's turns may load or call. Chat turns, scheduled turns, feature and mesh admission, the base
+ * prompt's skill index, skill discovery and remote workers all read through here, so a skill the workspace's choices leave out is neither
  * loaded nor callable there. Its own approved self-authored skills always count as chosen, because no selection can
  * name them (`CapabilitySystemService.listSkills`). Lifecycle, each skill's own switch, deny-wins policy and
- * approvals still apply on top. Without a workspace the reads stay install-wide, as before. Operator views (the
+ * approvals still apply on top. With a session, a skill that switched on by itself is left out unless that session is
+ * private to the operator: it was learned in a private chat, and nobody approved it for other readers. Without a workspace the reads stay install-wide, as before. Operator views (the
  * skill and catalog routes, the Skills tab, Library) read `CapabilitySystemService` directly.
  */
 export class WorkspaceTurnSkills {
@@ -46,24 +66,34 @@ export class WorkspaceTurnSkills {
     private readonly choices: WorkspaceSkillChoiceSources,
   ) {}
 
-  public async listSkills(workspaceId?: string): Promise<SkillListItem[]> {
+  public async listSkills(workspaceId?: string, sessionId?: string): Promise<SkillListItem[]> {
     if (workspaceId === undefined) return await this.catalog.listSkills();
-    return await this.catalog.listSkills(await resolveWorkspaceSkillChoices(this.choices, workspaceId), workspaceId);
-  }
-
-  public async listCatalog(scope: CapabilityCatalogScope, workspaceId?: string): Promise<CapabilityCatalogEntry[]> {
-    if (workspaceId === undefined) return await this.catalog.listCatalog(scope);
     const chosen = await resolveWorkspaceSkillChoices(this.choices, workspaceId);
-    return await this.catalog.listCatalog(scope, chosen, workspaceId);
+    return await this.keepForSession(await this.catalog.listSkills(chosen, workspaceId), sessionId);
   }
 
-  /** The base prompt's skill index: the install's skills the workspace has chosen, without its self-authored ones,
-   *  which that index has never listed. */
-  public async listInstalledCatalog(
+  public async listCatalog(
     scope: CapabilityCatalogScope,
     workspaceId?: string,
+    sessionId?: string,
   ): Promise<CapabilityCatalogEntry[]> {
     if (workspaceId === undefined) return await this.catalog.listCatalog(scope);
-    return await this.catalog.listCatalog(scope, await resolveWorkspaceSkillChoices(this.choices, workspaceId));
+    const chosen = await resolveWorkspaceSkillChoices(this.choices, workspaceId);
+    return await this.keepForSession(await this.catalog.listCatalog(scope, chosen, workspaceId), sessionId);
+  }
+
+  private async keepForSession<T extends { trustLabel?: string }>(items: T[], sessionId?: string): Promise<T[]> {
+    const isPrivateOnly = (item: T) => item.trustLabel === LEARNED_AUTOMATICALLY_TRUST_LABEL;
+    if (sessionId === undefined || !items.some(isPrivateOnly) || (await this.isPrivate(sessionId))) return items;
+    return items.filter((item) => !isPrivateOnly(item));
+  }
+
+  private async isPrivate(sessionId: string): Promise<boolean> {
+    try {
+      return (await this.choices.isPrivateSession?.(sessionId)) ?? false;
+    } catch (error) {
+      this.choices.onError?.(error);
+      return false;
+    }
   }
 }

@@ -1,6 +1,6 @@
 import { operatorSkillScanVerdict } from "./operator-skill-scan.js";
 import { applyReleaseBoundSkillRetrust } from "./release-bound-skill-retrust-owner.js";
-import { assertBackgroundSkillEvaluationCurrent } from "./background-skill-candidate-evidence.js";
+import { assertBackgroundSkillSourcesUnchanged } from "./background-skill-candidate-evidence.js";
 import {
   assertReplayPinUnchanged,
   CODE_MODE_AIDER_REPLAY_SNAPSHOT_KEY,
@@ -4550,7 +4550,7 @@ export class CapabilitySystemService {
   }
 
   private async verifyCandidateVersionArtifacts(version: CandidateSkillVersionRecord): Promise<void> {
-    await assertBackgroundSkillEvaluationCurrent(
+    await assertBackgroundSkillSourcesUnchanged(
       { storage: this.options.storage, rootDir: this.options.rootDir, candidateRoot: this.candidateRoot },
       version,
     );

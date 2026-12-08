@@ -14,6 +14,7 @@ import { ChatTranscript } from "./ChatTranscript";
 
 const renders = vi.hoisted(() => ({ byContent: new Map<string, number>(), details: new Map<string, number>() }));
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./NativeMessageRenderer", () => ({
   NativeMessageRenderer: ({ content }: { content: string }) => {
     renders.byContent.set(content, (renders.byContent.get(content) ?? 0) + 1);

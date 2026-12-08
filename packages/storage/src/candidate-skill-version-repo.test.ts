@@ -89,6 +89,57 @@ describe("CandidateSkillVersionRepository", () => {
     repo.updateLifecycleState("first", "revoked", "2026-03-26T00:03:00.000Z");
     assert.deepEqual(repo.listApprovedInstructions("alpha"), []);
   });
+  it("lists approved instructions from every kind that stages them, and from no other", () => {
+    const { repo } = createStore();
+    const listed = [
+      "background_workflow",
+      "capability_pack",
+      "history_workshop",
+      "learned_correction",
+      "workflow_capture",
+    ];
+    for (const sourceKind of [...listed, "manual"] as Array<CandidateSkillVersionRecord["sourceKind"]>) {
+      repo.upsert(
+        version({
+          candidateId: sourceKind,
+          versionId: sourceKind,
+          sourceKind,
+          workspaceId: "alpha",
+          sourceFingerprint: createHash("sha256").update(sourceKind).digest("hex"),
+          createdByActorId: "operator",
+          programArtifact: undefined,
+          schemaArtifact: undefined,
+          originatingRunId: undefined,
+          wrapperManifestHash: undefined,
+        }),
+      );
+      repo.updateLifecycleState(sourceKind, "approved", "2026-03-26T00:02:00.000Z");
+    }
+    assert.deepEqual(
+      repo
+        .listApprovedInstructions("alpha")
+        .map((item) => item.versionId)
+        .sort(),
+      listed,
+    );
+    const learned = ["background_workflow", "history_workshop", "learned_correction"];
+    repo.updateLifecycleState("background_workflow", "revoked", "2026-03-26T00:03:00.000Z");
+    assert.deepEqual(
+      repo
+        .listLearned("alpha")
+        .map((item) => item.versionId)
+        .sort(),
+      learned,
+    );
+    assert.deepEqual(repo.listLearned("beta"), []);
+    repo.updateLifecycleState("learned_correction", "trusted", "2026-03-26T00:01:00.000Z");
+    const switchedOn = () => repo.listSwitchedOnLearned(1).map((item) => item.versionId);
+    assert.deepEqual(switchedOn(), ["learned_correction"]);
+    assert.deepEqual(
+      repo.listSwitchedOnLearned().map((item) => item.versionId),
+      ["learned_correction", "history_workshop"],
+    );
+  });
   it("inserts, lists, and updates candidate skill lifecycle state", () => {
     const { repo } = createStore();
     const first = repo.upsert(version());

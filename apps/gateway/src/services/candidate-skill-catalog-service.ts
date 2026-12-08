@@ -9,11 +9,15 @@ import {
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { loadApprovedCandidateSkill } from "./candidate-runtime-skills.js";
+import { isLearnedSkill, wasSwitchedOnAutomatically } from "./learned-skill-lifecycle.js";
 import { readCandidateSkillArtifacts } from "./candidate-skill-artifact-review.js";
 
 interface CandidateSkillCatalogDependencies {
   rootDir: string;
-  storage: Pick<AsyncStorage, "candidateSkillVersions" | "skillLifecycle" | "skillAggregateRevisions">;
+  storage: Pick<
+    AsyncStorage,
+    "candidateSkillVersions" | "governedLifecycleEvents" | "skillLifecycle" | "skillAggregateRevisions"
+  >;
 }
 
 /** An approved bundle that no longer loads, as observed by the latest catalog build; never persisted. */
@@ -45,7 +49,13 @@ export async function listWorkspaceCandidateSkills(
   for (const version of await deps.storage.candidateSkillVersions.listApprovedInstructions(workspaceId, 200)) {
     let loaded: Awaited<ReturnType<typeof loadApprovedCandidateSkill>>;
     try {
-      loaded = await loadApprovedCandidateSkill({ rootDir: deps.rootDir, candidateRoot, version, workspaceId });
+      loaded = await loadApprovedCandidateSkill({
+        rootDir: deps.rootDir,
+        candidateRoot,
+        version,
+        workspaceId,
+        switchedOnAutomatically: isLearnedSkill(version) && (await wasSwitchedOnAutomatically(deps.storage, version)),
+      });
     } catch (error) {
       quarantined.push({
         candidateId: version.candidateId,

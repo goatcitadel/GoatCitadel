@@ -89,7 +89,7 @@ export class BackgroundSkillDraftService {
       createdByActorId: "system:background-learning",
       originatingRunId: job.runId,
       title: validation.inferredSkillName ?? candidateId,
-      summary: "Draft from completed work. Evaluation and operator review are required before activation.",
+      summary: "Drafted from completed work. It stays off until it is switched on.",
       bundleRoot: path.relative(this.deps.rootDir, bundlePath).replaceAll("\\", "/"),
       lifecycleState: "candidate",
       manifestArtifact: artifact("manifest.json", "application/json"),

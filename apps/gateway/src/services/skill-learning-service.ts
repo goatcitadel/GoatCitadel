@@ -32,6 +32,7 @@ import {
   type AsyncStorage as Storage,
 } from "@goatcitadel/storage";
 
+import { learnedSkillText, legacyLearnedSkillText, type LearnedSkillText } from "./learned-skill-text.js";
 import { SECRET_CONTENT_PATTERN, validateSkillContent } from "./skill-content-validation.js";
 
 const MAX_CORRECTION_BYTES = 64 * 1024;
@@ -698,7 +699,12 @@ export class SkillLearningService {
       fingerprint: identity.fingerprint,
       minimumDistinctSessions: MINIMUM_DISTINCT_SESSIONS,
     });
-    const skillMarkdown = buildLearnedSkillMarkdown(identity.title, correctionContent, identity.targetKey);
+    const text = learnedSkillText({
+      title: identity.title,
+      correction: correctionContent,
+      targetKey: identity.targetKey,
+    });
+    const skillMarkdown = text.markdown;
     const validation = validateSkillContent({ skillMarkdown });
     const assessment = assessSkillLearningEvidence({
       workspaceMatches: (await this.resolveWorkspace(input.sessionId)).workspaceId === input.workspaceId,
@@ -822,7 +828,7 @@ export class SkillLearningService {
           supportingEvidenceIds: supportingEvidence.map((item) => item.evidenceId),
           distinctSessionCount: prospectiveSessions.size,
         });
-        candidate = buildCandidateRecord(this.options.rootDir, input, identity, candidateArtifacts);
+        candidate = buildCandidateRecord(this.options.rootDir, input, identity, candidateArtifacts, text);
       }
 
       await this.options.storage.runImmediateTransaction(async () => {
@@ -876,6 +882,7 @@ export class SkillLearningService {
               assessment,
               prospectiveRecurrence,
               candidateArtifacts as CandidateArtifacts,
+              text,
             );
             for (const lifecycleEvent of buildCandidateLifecycleJourneyEvents(
               input,
@@ -1261,8 +1268,9 @@ export class SkillLearningService {
     assessment: SkillLearningEvidenceAssessment,
     recurrence: SkillLearningRecurrenceSummary,
     candidateArtifacts: CandidateArtifacts,
+    text: LearnedSkillText,
   ): Promise<void> {
-    const expected = buildProposalRecord(input, identity, assessment, recurrence, candidateArtifacts);
+    const expected = buildProposalRecord(input, identity, assessment, recurrence, candidateArtifacts, text);
     const existing = await this.options.storage.capabilityProposals.find(identity.proposalId);
     if (existing && canonicalJsonString(existing) !== canonicalJsonString(expected)) {
       throw new ConflictError({ message: `Learning proposal ${identity.proposalId} conflicts with immutable replay.` });
@@ -1289,7 +1297,17 @@ export class SkillLearningService {
     assertJourneyReplayMatches(journeyEvent, input, identity, evidence);
     const candidate = await this.options.storage.candidateSkillVersions.find(identity.versionId);
     if (candidate) {
-      const skillMarkdown = buildLearnedSkillMarkdown(identity.title, input.correctionContent, identity.targetKey);
+      const textInput = {
+        title: identity.title,
+        correction: input.correctionContent,
+        targetKey: identity.targetKey,
+      };
+      const legacyText = legacyLearnedSkillText(textInput);
+      const text =
+        sha256Text(legacyText.markdown) === candidate.instructionArtifact.sha256
+          ? legacyText
+          : learnedSkillText(textInput);
+      const skillMarkdown = text.markdown;
       const validation = validateSkillContent({ skillMarkdown });
       const candidateDirectory = await this.resolveSafeArtifactDirectory([
         "candidates",
@@ -1379,7 +1397,7 @@ export class SkillLearningService {
           identity.createdAt,
         ),
       };
-      const expectedCandidate = buildCandidateRecord(this.options.rootDir, input, identity, artifacts);
+      const expectedCandidate = buildCandidateRecord(this.options.rootDir, input, identity, artifacts, text);
       if (
         canonicalJsonString(immutableCandidateProjection(expectedCandidate)) !==
         canonicalJsonString(immutableCandidateProjection(candidate))
@@ -1396,6 +1414,7 @@ export class SkillLearningService {
         { poisoningStatus: evidence.poisoningStatus, blockerCodes: evidence.blockerCodes },
         { distinctSessionCount },
         artifacts,
+        text,
       );
       if (
         canonicalJsonString(immutableProposalProjection(proposal)) !==
@@ -1515,6 +1534,7 @@ function buildCandidateRecord(
   input: PersistLearningInput,
   identity: LearningIdentity,
   artifacts: CandidateArtifacts,
+  text: LearnedSkillText,
 ): CandidateSkillVersionRecord {
   return {
     candidateId: identity.candidateId,
@@ -1525,7 +1545,7 @@ function buildCandidateRecord(
     sourceFingerprint: identity.fingerprint,
     createdByActorId: input.actorId,
     title: identity.title,
-    summary: "Governed correction-derived candidate; inactive until separate evaluation, approval, and promotion.",
+    summary: text.candidateSummary,
     bundleRoot: normalizeRelPath(path.relative(rootDir, artifacts.bundlePath)),
     lifecycleState: "candidate",
     manifestArtifact: artifacts.manifest,
@@ -1542,13 +1562,14 @@ function buildProposalRecord(
   assessment: { poisoningStatus: SkillLearningPoisoningStatus; blockerCodes: readonly string[] },
   recurrence: Pick<SkillLearningRecurrenceSummary, "distinctSessionCount">,
   candidateArtifacts: CandidateArtifacts,
+  text: LearnedSkillText,
 ): CapabilityProposalRecord {
   return {
     proposalId: identity.proposalId,
     proposalKind: "skill",
     status: "proposed",
     title: `Review learned candidate: ${identity.title}`,
-    summary: "Inactive learned skill candidate awaiting separate evaluation, approval, and promotion.",
+    summary: text.proposalSummary,
     candidateId: identity.candidateId,
     activationTargetId: identity.candidateId,
     payload: {
@@ -1582,7 +1603,7 @@ function buildProposalRecord(
       governance: {
         callable: false,
         memoryMutation: false,
-        evaluationRequired: true,
+        evaluationRequired: text.evaluationRequired,
         approvalRequired: true,
         promotionRequired: true,
       },
@@ -2028,39 +2049,15 @@ function buildCapabilityArtifact(
   };
 }
 
-function buildLearnedSkillMarkdown(title: string, correction: string, targetKey: string): string {
-  const skillName = `learned-${sha256Text(targetKey).slice(0, 12)}`;
-  return [
-    "---",
-    `name: ${skillName}`,
-    `description: Governed candidate instructions for ${yamlScalar(title)}; review is required before use.`,
-    "---",
-    "",
-    `# ${title}`,
-    "",
-    "## When to use",
-    "",
-    "Use only after this inactive candidate has completed separate evaluation, approval, and promotion.",
-    "",
-    "## Instructions",
-    "",
-    correction,
-    "",
-    "## Boundaries",
-    "",
-    "- This candidate is not callable in its current lifecycle state.",
-    "- This candidate does not create or update durable memory.",
-    "- Any future activation remains subject to normal policy and approval checks.",
-    "",
-  ].join("\n");
-}
+/** How the auth plugin names a token sign-in: a short hash, never the token. It reads like "token: <secret>". */
+const TOKEN_FINGERPRINT_ACTOR = /^token:[0-9a-f]{16}$/u;
 
 function requireAuthenticatedOperator(actor: SkillLearningActor): string {
   const actorId = normalizeIdentity(actor.actorId, "authenticated actor ID", 256);
   if (!actor.authActorSource || !AUTHENTICATED_OPERATOR_SOURCES.has(actor.authActorSource)) {
     throw new ConflictError({ message: "Skill learning requires an authenticated operator action." });
   }
-  if (containsSecretLikeContent(actorId)) {
+  if (!TOKEN_FINGERPRINT_ACTOR.test(actorId) && containsSecretLikeContent(actorId)) {
     throw new ConflictError({ message: "Skill learning rejects secret-like authenticated actor identifiers." });
   }
   return actorId;
@@ -2602,10 +2599,6 @@ function normalizeLimit(value: number | undefined, min: number, max: number, fal
 
 function sha256Text(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function yamlScalar(value: string): string {
-  return JSON.stringify(value.replace(/[\r\n]+/gu, " "));
 }
 
 function previewText(value: string): string {
