@@ -59,6 +59,12 @@ export interface ToolGrantRecord {
   revokedAt?: string;
   revokedBy?: string;
   usesRemaining?: number;
+  /** The Chat approval this grant was made from. Absent for grants made in Settings. */
+  sourceApprovalId?: string;
+  /** SHA-256 of the only arguments this grant covers, as canonical JSON. */
+  argsSha256?: string;
+  lastUsedAt?: string;
+  useCount?: number;
 }
 
 export interface ToolGrantCreateInput {
@@ -71,6 +77,9 @@ export interface ToolGrantCreateInput {
   createdBy: string;
   expiresAt?: string;
   usesRemaining?: number;
+  /** Server-only. Grant routes must never accept these from a client. */
+  sourceApprovalId?: string;
+  argsSha256?: string;
 }
 
 export interface ToolAccessDecision {
@@ -92,6 +101,8 @@ export interface ToolAccessEvaluateRequest {
   chamberId?: string;
   taskId?: string;
   runId?: string;
+  /** Server-authored active turn. Remembered approvals apply only to a request that has one. */
+  turnId?: string;
   args?: Record<string, unknown>;
   /** Internal. Bound by the Gateway from the currently connected Google sign-in. */
   googleReadSignInId?: string;

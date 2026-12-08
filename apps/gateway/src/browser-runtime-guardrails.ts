@@ -197,8 +197,12 @@ export function createBrowserPolicyHooks(
     "assertAccess"
   >,
   autoActions: Pick<import("./services/chat-auto-action-policy.js").ChatAutoActionPolicy, "inspect">,
-): Pick<ToolPolicyEngineRuntimeHooks, "resolveExecutionRestriction" | "assertBrowserSessionAccess"> {
+): Pick<
+  ToolPolicyEngineRuntimeHooks,
+  "isRemoteHardened" | "resolveExecutionRestriction" | "assertBrowserSessionAccess"
+> {
   return {
+    isRemoteHardened: () => readProfile() === "remote_hardened",
     resolveExecutionRestriction: async (request, stage, approvalId) =>
       resolveBrowserStorageRestriction(readProfile(), request) ?? autoActions.inspect(request, stage, approvalId),
     assertBrowserSessionAccess: (check) =>

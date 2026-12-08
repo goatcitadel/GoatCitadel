@@ -130,16 +130,19 @@ test(
           } else {
             const client = new PostgresDatabaseClient(options);
             try {
-              assert.equal((await runPostgresMigrations(client)).latestVersion, 246);
+              assert.equal((await runPostgresMigrations(client)).latestVersion, POSTGRES_MIGRATIONS.at(-1)?.version);
             } finally {
               await client.close();
             }
           }
           const applied = ledger(db);
-          assert.deepEqual(applied.slice(-2), [
-            [245, "trigger_storage"],
-            [246, "trigger_storage_convergence"],
-          ]);
+          assert.deepEqual(
+            applied.filter(([version]) => version === 245 || version === 246),
+            [
+              [245, "trigger_storage"],
+              [246, "trigger_storage_convergence"],
+            ],
+          );
           insertTrigger(db, "a");
           insertTrigger(db, "b");
           assert.throws(() => insertTrigger(db, "c", "unknown"), /trigger_records_kind_check/i);
@@ -206,7 +209,7 @@ for (const duplicates of [false, true]) {
           );
         } else {
           applyPostgresMigrationsSync(db);
-          assert.equal(ledger(db).at(-1)?.[0], 246);
+          assert.equal(ledger(db).at(-1)?.[0], POSTGRES_MIGRATIONS.at(-1)?.version);
           assert.equal(
             db.prepare("SELECT delivery_id FROM trigger_deliveries").get<{ delivery_id: string }>()?.delivery_id,
             "one",

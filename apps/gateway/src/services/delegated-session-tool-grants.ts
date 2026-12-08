@@ -1,4 +1,5 @@
 import type { ToolGrantConstraints, ToolGrantCreateInput, ToolGrantRecord } from "@goatcitadel/contracts";
+import { isRememberedGrant } from "@goatcitadel/policy-engine";
 
 export function buildDelegatedSessionToolGrantCopies(input: {
   parentSessionId: string;
@@ -31,6 +32,8 @@ export function buildDelegatedSessionToolGrantCopies(input: {
       // Folder grants for writes outside the write roots belong to the session
       // the operator approved; a delegated child never inherits them.
       .filter((grant) => grant.constraints?.writeRoots === undefined)
+      // A remembered approval covers only the Chat it was made in. A copy would also lose its limits.
+      .filter((grant) => !isRememberedGrant(grant))
       // Google read allowances belong to the exact Chat that was reviewed.
       .filter((grant) => grant.constraints?.googleRead === undefined)
       .filter(

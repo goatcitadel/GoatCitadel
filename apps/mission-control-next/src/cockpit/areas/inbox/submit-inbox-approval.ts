@@ -12,6 +12,7 @@ import { runPrepareApprove, type PrepareApprove } from "./prepare-approve";
 import type { SpecialistEvidence } from "./specialist-approval-evidence";
 import { specialistEvidenceKey } from "./specialist-approval-key";
 import type { ChatAllowanceChoice } from "./use-chat-allowance-controls";
+import { rememberedSubject } from "./remembered-subject";
 
 type Submission = {
   approval: ApprovalRequest;
@@ -157,16 +158,17 @@ export async function submitInboxApproval({
           grant.scopeRef !== scopeRef ||
           grant.toolPattern !== approval.kind ||
           grant.decision !== "allow" ||
-          (repeat
+          // Only a thread's "don't ask again" has no end date.
+          (choice === "session"
             ? grant.grantType !== "persistent" || Boolean(grant.expiresAt)
             : grant.grantType !== "ttl" || !Number.isFinite(expires)))
       ) {
         throw new Error("The recorded allowance does not match the selected scope and tool.");
       }
       const message = grant
-        ? repeat
-          ? `Approved. This tool is allowed in this ${scope === "workspace" ? "workspace" : "thread"} until you end the allowance.`
-          : `Approved. This tool is allowed in this Chat until ${formatAbsoluteTime(expires)}.`
+        ? `Approved. This ${scope === "workspace" ? "workspace" : "thread"} allows ${rememberedSubject(approval)} until ${
+            choice === "session" ? "you end the allowance" : formatAbsoluteTime(expires)
+          }.`
         : repeat
           ? "Approved once. The recurring allowance could not be created."
           : "Approved once. The temporary allowance could not be created.";

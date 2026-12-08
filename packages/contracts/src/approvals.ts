@@ -1,3 +1,4 @@
+import { classifyApprovalRememberability } from "./approval-rememberability.js";
 import type { McpElicitationRequest } from "./mcp.js";
 import type { RemoteWorkerNativeFileStaging } from "./remote-worker-native-file-staging.js";
 
@@ -150,18 +151,12 @@ export function isGoogleWorkspaceReadTool(toolName: string): toolName is "gmail.
   return toolName === "gmail.read" || toolName === "calendar.list";
 }
 
-/** Tools whose ordinary approval prompts may be covered by a grant for this Chat. */
+/** Whether this approval can open an allowance in the Chat that raised it. */
 export function canOfferChatToolGrant(approval: ApprovalRequest, sessionId: string, workspaceId: string): boolean {
-  const googleRead = isGoogleWorkspaceReadTool(approval.kind);
   return (
     approval.status === "pending" &&
-    (approval.riskLevel === "safe" || approval.riskLevel === "caution") &&
-    (googleRead
-      ? approval.preview.googleReadSignInBound === true
-      : ["memory.search", "memory.read", "docs.search"].includes(approval.kind)) &&
-    approval.preview?.reviewKind === "knowledge.operation" &&
+    classifyApprovalRememberability(approval) !== "none" &&
     approval.preview.toolName === approval.kind &&
-    !approval.mcpElicitation &&
     approval.linkage?.actionType === "tool.invoke" &&
     approval.linkage.toolName === approval.kind &&
     approval.linkage.sessionId === sessionId &&
@@ -180,7 +175,9 @@ export function canOfferChatToolRepeatGrant(
   sessionId: string,
   workspaceId: string,
 ): boolean {
-  return !isGoogleWorkspaceReadTool(approval.kind) && canOfferChatToolGrant(approval, sessionId, workspaceId);
+  return (
+    classifyApprovalRememberability(approval) === "repeat" && canOfferChatToolGrant(approval, sessionId, workspaceId)
+  );
 }
 
 /**

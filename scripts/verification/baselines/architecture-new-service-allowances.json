@@ -3381,6 +3381,14 @@
       "evidence": "gmail-trigger-poller.test.ts verifies pre-activation watermark and history recovery behavior.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/chat-remembered-approval.ts",
+      "planStep": "C0",
+      "reason": "F4 Task 4 owns the only path that turns a Chat approval into a remembered grant, replacing the unlimited branch in approval-lifecycle-service.ts.",
+      "evidence": "chat-remembered-approval.test.ts and approval-lifecycle-service.test.ts cover refusals before resolution, exact host and argument limits, the 30-day workspace expiry, and renewal.",
+      "maxHostCallbacks": 4,
+      "maxDependencyMemberAccesses": 5
     }
   ]
 }

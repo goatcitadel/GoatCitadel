@@ -13,12 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   APPROVAL_EXPIRY_ACTOR_ID,
-  CHAT_TOOL_GRANT_DURATION_MS,
   buildToolEffectEvidence,
-  canOfferChatToolGrant,
-  chatToolGrantDurationsFor,
-  canOfferChatToolRepeatGrant,
-  isGoogleWorkspaceReadTool,
   MESH_CAPABILITY_ACTIVATION_APPROVAL_KIND,
   canonicalJsonString,
   assertMeshCapabilityActivationApprovalPayload,
@@ -74,14 +69,9 @@ import {
   resolveOutsideRootWriteApprovalChoice,
   type ChatApprovalWriteGrantChoice,
 } from "./chat-approval-write-grant.js";
-import { createGoogleReadAllowanceCommit, readGoogleReadGrantScope } from "./chat-google-read-allowance.js";
-import {
-  CHAT_TOOL_BATCH,
-  isOfficialResearchSearchInvocation,
-  resolveOfficialSearchProviders,
-  type ApprovalCreateAuthority,
-  type ToolPolicyEngine,
-} from "@goatcitadel/policy-engine";
+import { createGoogleReadAllowanceCommit } from "./chat-google-read-allowance.js";
+import { mintRememberedApproval, planRememberedApproval } from "./chat-remembered-approval.js";
+import { CHAT_TOOL_BATCH, type ApprovalCreateAuthority, type ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
 export class ApprovalExpiredAfterCommitError extends ValidationError {
@@ -1545,44 +1535,15 @@ export async function resolveChatToolApproval(
   const requestedAllowScope = decision === "approve" ? (repeatScope ?? options?.allowScope ?? "once") : "once";
   const allowScope = approval.kind === CHAT_TOOL_BATCH || isCodeModeApproval(approval) ? "once" : requestedAllowScope;
   const resolvedBy = options?.resolvedBy?.trim() || "operator";
-  const toolPattern = turn?.toolName ?? existingInlineApproval?.toolName ?? approval.kind;
   const duration = options?.temporaryGrantDuration;
-  let googleRead: import("@goatcitadel/contracts").GoogleReadGrantScope | undefined;
-  let repeatWorkspaceId: string | undefined;
-  if (repeatScope) {
-    repeatWorkspaceId = await readChatApprovalWorkspace(host, sessionId);
-    if (
-      decision !== "approve" ||
-      allowScope !== repeatScope ||
-      duration ||
-      options?.writeGrant ||
-      !repeatWorkspaceId ||
-      !canOfferChatToolRepeatGrant(approval, sessionId, repeatWorkspaceId) ||
-      !turn ||
-      turn.toolName !== approval.kind ||
-      turn.turnId !== approval.linkage?.turnId
-    ) {
-      throw new ValidationError({ message: "This approval cannot open a recurring tool allowance." });
-    }
-  }
-  if (duration) {
-    const workspaceId = await readChatApprovalWorkspace(host, sessionId);
-    if (
-      decision !== "approve" ||
-      allowScope !== "session" ||
-      options.writeGrant ||
-      !chatToolGrantDurationsFor(approval.kind).includes(duration) ||
-      !workspaceId ||
-      !canOfferChatToolGrant(approval, sessionId, workspaceId) ||
-      !turn ||
-      turn.toolName !== approval.kind ||
-      turn.turnId !== approval.linkage?.turnId
-    ) {
-      throw new ValidationError({ message: "This approval cannot open a temporary allowance for this Chat." });
-    }
-    if (isGoogleWorkspaceReadTool(approval.kind)) {
-      googleRead = await readGoogleReadGrantScope(host, approval, approvalId, sessionId, workspaceId, turn.turnId);
-    }
+  if (
+    (repeatScope || duration) &&
+    (decision !== "approve" ||
+      allowScope !== (repeatScope ?? "session") ||
+      (repeatScope && duration) ||
+      options?.writeGrant)
+  ) {
+    throw new ValidationError({ message: "This approval can't be remembered. Approve it once instead." });
   }
   let grant: ToolGrantRecord | undefined;
   let grantError: string | undefined;
@@ -1595,18 +1556,17 @@ export async function resolveChatToolApproval(
     allowScope,
     writeGrant: options?.writeGrant,
   });
-  const persistentGrantScope =
-    !duration && !outsideRootWrite && decision === "approve" && allowScope !== "once"
-      ? allowScope === "workspace"
-        ? ("workspace" as const)
-        : ("session" as const)
+  const remembered =
+    decision === "approve" && allowScope !== "once" && !outsideRootWrite
+      ? await planRememberedApproval(host, {
+          approval,
+          sessionId,
+          scope: allowScope,
+          duration,
+          toolRun: turn,
+          createdBy: resolvedBy,
+        })
       : undefined;
-  if (persistentGrantScope && !toolPattern?.trim()) {
-    throw new Error(`Approval ${approvalId} does not expose a tool pattern for persistent allow.`);
-  }
-  const officialSearchAllowedHosts = persistentGrantScope
-    ? resolveOfficialSearchApprovalGrantHosts(approval, toolPattern)
-    : undefined;
   const resolutionInput = {
     decision,
     resolvedBy,
@@ -1617,8 +1577,8 @@ export async function resolveChatToolApproval(
         : buildChatApprovalResolutionNote(decision, allowScope),
   };
   const allowance =
-    duration && googleRead
-      ? createGoogleReadAllowanceCommit(host, { duration, scope: googleRead, toolPattern, resolvedBy })
+    duration && remembered?.input.constraints?.googleRead
+      ? createGoogleReadAllowanceCommit(host, duration, remembered.input)
       : undefined;
   const resolution = await host.resolveApproval(
     approvalId,
@@ -1627,46 +1587,9 @@ export async function resolveChatToolApproval(
   );
   if (allowance) {
     ({ grant, grantError } = await allowance.finish());
-  }
-  if (duration && !allowance) {
-    // Only the canonical winning decision can mint this grant. Do not reuse
-    // an existing grant or copy this allowance to a parent or workspace.
-    try {
-      grant = await createToolGrant(
-        host,
-        {
-          toolPattern,
-          decision: "allow",
-          scope: "session",
-          scopeRef: sessionId,
-          createdBy: resolvedBy,
-        },
-        CHAT_TOOL_GRANT_DURATION_MS[duration],
-      );
-    } catch {
-      grantError = "The temporary allowance could not be created.";
-    }
-  }
-  let persistentGrantRequest:
-    | {
-        scope: "session" | "workspace";
-        scopeRefs: string[];
-      }
-    | undefined;
-  if (persistentGrantScope) {
-    try {
-      persistentGrantRequest = {
-        scope: persistentGrantScope,
-        scopeRefs:
-          repeatScope && repeatWorkspaceId
-            ? [repeatScope === "workspace" ? repeatWorkspaceId : sessionId]
-            : persistentGrantScope === "workspace"
-              ? [await resolveChatApprovalWorkspaceScopeRef(host, resolution.approval, sessionId)]
-              : await resolveChatApprovalSessionGrantScopeRefs(host, resolution.approval, sessionId),
-      };
-    } catch (error) {
-      grantError = error instanceof Error ? error.message : String(error);
-    }
+  } else if (remembered) {
+    // Only the canonical winning decision reaches this point, so only it can be remembered.
+    ({ grant, grantError } = await mintRememberedApproval(host, remembered));
   }
   if (outsideRootWrite && options?.writeGrant && decision === "approve" && allowScope !== "once") {
     try {
@@ -1688,46 +1611,6 @@ export async function resolveChatToolApproval(
       grantError = folderGrant.grantError;
     } catch (error) {
       grantError = error instanceof Error ? error.message : String(error);
-    }
-  }
-  if (persistentGrantRequest) {
-    for (const scopeRef of persistentGrantRequest.scopeRefs) {
-      try {
-        const nextGrant =
-          (await findExistingGrant(
-            host,
-            persistentGrantRequest.scope,
-            scopeRef,
-            toolPattern,
-            officialSearchAllowedHosts,
-            Boolean(repeatScope),
-          )) ??
-          (await createToolGrant(host, {
-            toolPattern,
-            decision: "allow",
-            scope: persistentGrantRequest.scope,
-            scopeRef,
-            grantType: "persistent",
-            createdBy: resolvedBy,
-            ...(officialSearchAllowedHosts ? { constraints: { allowedHosts: officialSearchAllowedHosts } } : {}),
-          }));
-        grant ??= nextGrant;
-      } catch (error) {
-        const recoveredGrant = await findExistingGrant(
-          host,
-          persistentGrantRequest.scope,
-          scopeRef,
-          toolPattern,
-          officialSearchAllowedHosts,
-          Boolean(repeatScope),
-        ).catch(() => undefined);
-        if (recoveredGrant) {
-          grant ??= recoveredGrant;
-          continue;
-        }
-        grantError = error instanceof Error ? error.message : String(error);
-        break;
-      }
     }
   }
   const resume = resolution.resolutionEffects?.chatTurnResume ?? { resumed: false as const };
@@ -1780,29 +1663,6 @@ function buildChatApprovalResolutionNote(
   return "Approved from chat inline control.";
 }
 
-async function resolveChatApprovalSessionGrantScopeRefs(
-  host: ApprovalLifecycleHost,
-  approval: ApprovalRequest,
-  sessionId: string,
-): Promise<string[]> {
-  const scopeRefs = new Set<string>([sessionId]);
-  const workspaceId =
-    typeof approval.linkage?.workspaceId === "string" && approval.linkage.workspaceId.trim()
-      ? approval.linkage.workspaceId.trim()
-      : undefined;
-  try {
-    const parent = (
-      await host.storage.chatDelegationSteps?.listParentsByChildSessionIds([sessionId], workspaceId)
-    )?.get(sessionId);
-    if (parent?.parentSessionId?.trim()) {
-      scopeRefs.add(parent.parentSessionId.trim());
-    }
-  } catch {
-    // Delegation lineage is best-effort for grant widening; the child-session grant remains authoritative.
-  }
-  return [...scopeRefs];
-}
-
 async function readChatApprovalWorkspace(host: ApprovalLifecycleHost, sessionId: string): Promise<string | undefined> {
   return (await host.storage.chatSessionMeta.get(sessionId))?.workspaceId;
 }
@@ -1830,48 +1690,4 @@ async function resolveChatApprovalWorkspaceScopeRef(
     workspaceId,
     sessionId,
   });
-}
-
-async function findExistingGrant(
-  host: ApprovalLifecycleHost,
-  scope: "session" | "workspace",
-  scopeRef: string,
-  toolPattern: string,
-  exactAllowedHosts?: string[],
-  requireUnconstrainedPersistent = false,
-): Promise<ToolGrantRecord | undefined> {
-  return (await host.policyEngine.listActiveGrants(scope, scopeRef, 500)).find(
-    (grant) =>
-      grant.decision === "allow" &&
-      grant.toolPattern === toolPattern &&
-      (!requireUnconstrainedPersistent || (grant.grantType === "persistent" && !grant.constraints)) &&
-      (exactAllowedHosts === undefined ||
-        haveSameExactHostSet(grant.constraints?.allowedHosts ?? [], exactAllowedHosts)),
-  );
-}
-
-function resolveOfficialSearchApprovalGrantHosts(approval: ApprovalRequest, toolPattern: string): string[] | undefined {
-  if (approval.kind !== "browser.search" || toolPattern !== "browser.search") {
-    return undefined;
-  }
-  if (!isOfficialResearchSearchInvocation(approval.payload)) {
-    return undefined;
-  }
-  const providers = resolveOfficialSearchProviders(approval.payload);
-  const hosts = providers.map((provider) => (provider === "brave" ? "api.search.brave.com" : "api.parallel.ai"));
-  if (hosts.length === 0) {
-    throw new Error(`Approval ${approval.approvalId} does not select a supported official search provider.`);
-  }
-  return [...new Set(hosts)].sort();
-}
-
-function haveSameExactHostSet(left: string[], right: string[]): boolean {
-  const normalize = (values: string[]) =>
-    [...new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean))].sort();
-  const normalizedLeft = normalize(left);
-  const normalizedRight = normalize(right);
-  return (
-    normalizedLeft.length === normalizedRight.length &&
-    normalizedLeft.every((value, index) => value === normalizedRight[index])
-  );
 }

@@ -3151,19 +3151,22 @@ describe("approval lifecycle service", () => {
     );
   });
 
-  it("keeps committed parent session grants when inline detail projection fails", async () => {
+  it("remembers only the Chat that asked, never its parent, even when inline detail projection fails", async () => {
     const approval: ApprovalRequest = {
       approvalId: "approval-child",
-      kind: "browser.search",
+      kind: "memory.search",
       riskLevel: "caution",
       status: "pending",
       payload: {
         sessionId: "child-session",
       },
-      preview: {},
+      preview: { toolName: "memory.search" },
       linkage: {
         sessionId: "child-session",
         workspaceId: "workspace-1",
+        turnId: "child-turn",
+        toolName: "memory.search",
+        actionType: "tool.invoke",
       },
       createdAt: "2026-04-09T12:00:00.000Z",
       explanationStatus: "not_requested",
@@ -3188,7 +3191,7 @@ describe("approval lifecycle service", () => {
             approvalId: "approval-child",
             sessionId: "child-session",
             turnId: "child-turn",
-            toolName: "browser.search",
+            toolName: "memory.search",
             status: "pending",
             reason: "Needs approval",
             createdAt: "2026-04-09T12:00:00.000Z",
@@ -3216,8 +3219,11 @@ describe("approval lifecycle service", () => {
           ),
         },
         chatToolRuns: {
-          findByApprovalId: vi.fn(() => undefined),
+          findByApprovalId: vi.fn(() => ({ turnId: "child-turn", toolName: "memory.search" })),
         },
+        chatSessionMeta: { get: vi.fn(() => ({ workspaceId: "workspace-1" })) },
+        approvalEvents: { listByApprovalId: vi.fn(() => []) },
+        runImmediateTransaction: vi.fn(async (callback: () => unknown) => await callback()),
       },
       policyEngine: {
         listGrants: vi.fn(() => []),
@@ -3255,14 +3261,10 @@ describe("approval lifecycle service", () => {
 
     expect(result.allowScope).toBe("session");
     expect(createGrant.mock.calls.map(([input]) => [input.scope, input.scopeRef, input.toolPattern])).toEqual([
-      ["session", "child-session", "browser.search"],
-      ["session", "parent-session", "browser.search"],
+      ["session", "child-session", "memory.search"],
     ]);
-    expect(callOrder).toEqual(["resolve", "grant:child-session", "grant:parent-session"]);
-    expect(host.storage.chatDelegationSteps.listParentsByChildSessionIds).toHaveBeenCalledWith(
-      ["child-session"],
-      "workspace-1",
-    );
+    expect(callOrder).toEqual(["resolve", "grant:child-session"]);
+    expect(host.storage.chatDelegationSteps.listParentsByChildSessionIds).not.toHaveBeenCalled();
     expect(host.storage.chatInlineApprovals.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         approvalId: "approval-child",
@@ -3278,13 +3280,20 @@ describe("approval lifecycle service", () => {
   it("rejects expired chat tool approvals before creating persistent grants", async () => {
     const approval = {
       approvalId: "approval-1",
-      kind: "shell.exec",
-      riskLevel: "danger" as const,
+      kind: "memory.search",
+      riskLevel: "safe" as const,
       status: "pending" as const,
       payload: {
         sessionId: "session-1",
       },
-      preview: {},
+      preview: { toolName: "memory.search" },
+      linkage: {
+        sessionId: "session-1",
+        workspaceId: "workspace-1",
+        turnId: "turn-1",
+        toolName: "memory.search",
+        actionType: "tool.invoke",
+      },
       createdAt: "2020-04-09T12:00:00.000Z",
       expiresAt: "2020-04-09T12:01:00.000Z",
       explanationStatus: "not_requested" as const,
@@ -3300,7 +3309,7 @@ describe("approval lifecycle service", () => {
             approvalId: "approval-1",
             sessionId: "session-1",
             turnId: "turn-1",
-            toolName: "shell.exec",
+            toolName: "memory.search",
             status: "pending",
             reason: "Needs approval",
             createdAt: "2020-04-09T12:00:00.000Z",
@@ -3309,8 +3318,9 @@ describe("approval lifecycle service", () => {
           upsert: vi.fn(),
         },
         chatToolRuns: {
-          findByApprovalId: vi.fn(() => undefined),
+          findByApprovalId: vi.fn(() => ({ turnId: "turn-1", toolName: "memory.search" })),
         },
+        approvalEvents: { listByApprovalId: vi.fn(() => []) },
         chatSessionMeta: {
           get: vi.fn(() => ({ workspaceId: "workspace-1" })),
         },
@@ -3704,136 +3714,6 @@ describe("approval lifecycle service", () => {
     expect(executeApprovedPendingAction).toHaveBeenCalledTimes(1);
     expect(host.wakeDurableRun).toHaveBeenCalledTimes(1);
   });
-
-  it("does not create an official-search grant for approve-once replay", async () => {
-    const host = createOfficialSearchApprovalHarness({ providers: ["brave"] });
-    const result = await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "once",
-      resolvedBy: "operator-test",
-    });
-    expect(result.allowScope).toBe("once");
-    expect(host.policyEngine.createGrant).not.toHaveBeenCalled();
-  });
-
-  it("creates an exact host-constrained session grant from immutable official-search args", async () => {
-    const host = createOfficialSearchApprovalHarness({ providers: ["brave"], engine: "parallel" });
-    await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "session",
-      resolvedBy: "operator-test",
-    });
-    expect(host.policyEngine.createGrant).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolPattern: "browser.search",
-        scope: "session",
-        scopeRef: "session-1",
-        constraints: { allowedHosts: ["api.search.brave.com"] },
-      }),
-    );
-  });
-
-  it.each([
-    ["uppercase backend", { backend: "OFFICIAL" }, ["api.search.brave.com"]],
-    ["singular engine", { backend: undefined, engine: "parallel" }, ["api.parallel.ai"]],
-    ["providers-only", { backend: undefined, providers: ["brave"] }, ["api.search.brave.com"]],
-  ] as const)("creates exact official-search grant hosts for %s selection", async (_label, selection, allowedHosts) => {
-    const host = createOfficialSearchApprovalHarness(selection as Record<string, unknown>);
-    await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "session",
-      resolvedBy: "operator-test",
-    });
-    expect(host.policyEngine.createGrant).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolPattern: "browser.search",
-        constraints: { allowedHosts: [...allowedHosts] },
-      }),
-    );
-  });
-
-  it("does not misclassify an unrelated persistent approval with a providers array", async () => {
-    const host = createApprovalHarness({
-      approvalKind: "http.get",
-      approvalPayload: { sessionId: "session-1", url: "https://example.com", providers: ["brave"] },
-      chatToolName: "http.get",
-    });
-    const approval = host.storage.approvals.get("approval-1");
-    host.resolveApproval.mockResolvedValue({
-      approval: { ...approval, status: "approved", resolvedBy: "operator-test" },
-      resolutionEffects: { proactiveRunIds: [], chatTurnResume: { resumed: false } },
-    } as never);
-    await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "session",
-      resolvedBy: "operator-test",
-    });
-    const grantInput = host.policyEngine.createGrant.mock.calls[0]?.[0];
-    expect(grantInput).toMatchObject({ toolPattern: "http.get", scope: "session" });
-    expect(grantInput).not.toHaveProperty("constraints");
-  });
-
-  it("creates one combined exact-host workspace grant for research mode defaults", async () => {
-    const host = createOfficialSearchApprovalHarness({ mode: "research" });
-    await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "workspace",
-      resolvedBy: "operator-test",
-    });
-    expect(host.policyEngine.createGrant).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolPattern: "browser.search",
-        scope: "workspace",
-        scopeRef: "workspace-1",
-        constraints: { allowedHosts: ["api.parallel.ai", "api.search.brave.com"] },
-      }),
-    );
-  });
-
-  it("reuses only an active grant with the exact official-search host set", async () => {
-    const host = createOfficialSearchApprovalHarness({ mode: "research" });
-    const existing = {
-      grantId: "grant-existing",
-      toolPattern: "browser.search",
-      decision: "allow" as const,
-      scope: "workspace" as const,
-      scopeRef: "workspace-1",
-      grantType: "persistent" as const,
-      constraints: { allowedHosts: ["api.search.brave.com", "api.parallel.ai"] },
-      createdBy: "operator-test",
-      createdAt: "2026-07-14T00:00:00.000Z",
-    };
-    host.policyEngine.listActiveGrants.mockReturnValue([existing] as never);
-    const result = await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "workspace",
-      resolvedBy: "operator-test",
-    });
-    expect(result.grant?.grantId).toBe("grant-existing");
-    expect(host.policyEngine.createGrant).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["unconstrained", undefined],
-    ["partial", { allowedHosts: ["api.search.brave.com"] }],
-    ["extra", { allowedHosts: ["api.search.brave.com", "api.parallel.ai", "example.com"] }],
-  ] as const)("does not reuse an %s persistent grant for official-search consent", async (_label, constraints) => {
-    const host = createOfficialSearchApprovalHarness({ mode: "research" });
-    host.policyEngine.listActiveGrants.mockReturnValue([
-      {
-        grantId: "grant-wrong",
-        toolPattern: "browser.search",
-        decision: "allow",
-        scope: "workspace",
-        scopeRef: "workspace-1",
-        grantType: "persistent",
-        constraints,
-        createdBy: "operator-test",
-        createdAt: "2026-07-14T00:00:00.000Z",
-      },
-    ] as never);
-    await resolveChatToolApproval(host, "session-1", "approval-1", "approve", {
-      allowScope: "workspace",
-      resolvedBy: "operator-test",
-    });
-    expect(host.policyEngine.createGrant).toHaveBeenCalledWith(
-      expect.objectContaining({ constraints: { allowedHosts: ["api.parallel.ai", "api.search.brave.com"] } }),
-    );
-  });
 });
 
 function createMeshActivationApprovalPayload() {
@@ -4176,29 +4056,6 @@ function createApprovalHarness(input?: {
   return host as typeof host & ApprovalLifecycleHost & ApprovalRemoteActionContext;
 }
 
-function createOfficialSearchApprovalHarness(searchArgs: Record<string, unknown>) {
-  const host = createApprovalHarness({
-    approvalKind: "browser.search",
-    approvalPayload: { sessionId: "session-1", query: "current evidence", backend: "official", ...searchArgs },
-    chatToolName: "browser.search",
-  });
-  const approval = host.storage.approvals.get("approval-1");
-  host.resolveApproval.mockResolvedValue({
-    approval: { ...approval, status: "approved", resolvedBy: "operator-test" },
-    resolutionEffects: { proactiveRunIds: [], chatTurnResume: { resumed: false } },
-  } as never);
-  host.policyEngine.createGrant.mockImplementation(
-    (input: ToolGrantCreateInput) =>
-      ({
-        grantId: `grant-${input.scope}-${input.scopeRef}`,
-        ...input,
-        grantType: input.grantType ?? "persistent",
-        createdAt: "2026-07-14T00:00:00.000Z",
-      }) as never,
-  );
-  return host;
-}
-
 function createRemoteActionTokenRecord(tokenId: string) {
   return {
     tokenId,
@@ -4535,11 +4392,11 @@ describe("resolveChatToolApproval temporary tool allowance", () => {
         scopeRef: "session-1",
         decision: "allow",
         createdBy: "operator",
+        sourceApprovalId: "approval-1",
       },
       minutes * 60_000,
     );
     expect(result).toMatchObject({ resumed: true, resumedTurnId: "turn-1", grant: { grantId: "grant-1" } });
-    expect(host.policyEngine.listActiveGrants).not.toHaveBeenCalled();
   });
 
   it.each(["other Chat", "other workspace", "danger", "denied"] as const)(
@@ -4563,7 +4420,7 @@ describe("resolveChatToolApproval temporary tool allowance", () => {
   it.each([
     ["session", "session-1"],
     ["workspace", "workspace-1"],
-  ] as const)("creates one persistent grant at the exact %s scope", async (scope, scopeRef) => {
+  ] as const)("remembers one grant at the exact %s scope", async (scope, scopeRef) => {
     const { host, createGrant } = setup();
     const listParents = vi.fn(() => new Map([["session-1", { parentSessionId: "parent-session" }]]));
     Object.assign(host.storage.chatDelegationSteps, { listParentsByChildSessionIds: listParents });
@@ -4577,7 +4434,7 @@ describe("resolveChatToolApproval temporary tool allowance", () => {
       decision: "allow",
       scope,
       scopeRef,
-      grantType: "persistent",
+      sourceApprovalId: "approval-1",
     });
     expect(result).toMatchObject({ allowScope: scope, resumed: true, grant: { scope, scopeRef } });
   });

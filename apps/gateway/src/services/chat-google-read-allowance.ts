@@ -4,6 +4,7 @@ import {
   type ApprovalRequest,
   type ChatToolGrantDuration,
   type GoogleReadGrantScope,
+  type ToolGrantCreateInput,
   type ToolGrantRecord,
 } from "@goatcitadel/contracts";
 import type { ApprovalLifecycleHost } from "./approval-lifecycle-service.js";
@@ -52,9 +53,9 @@ export async function readGoogleReadGrantScope(
 
 export function createGoogleReadAllowanceCommit(
   host: Pick<ApprovalLifecycleHost, "storage" | "policyEngine" | "publishRealtime">,
-  input: { duration: ChatToolGrantDuration; scope: GoogleReadGrantScope; toolPattern: string; resolvedBy: string },
+  duration: ChatToolGrantDuration,
+  input: ToolGrantCreateInput,
 ) {
-  const { duration, scope, toolPattern, resolvedBy } = input;
   let grant: ToolGrantRecord | undefined;
   let grantError: string | undefined;
   const context: ApprovalResolutionContext = {
@@ -62,17 +63,7 @@ export function createGoogleReadAllowanceCommit(
       try {
         // Roll back a failed mint without losing the approved one-time read.
         const receipt = await host.storage.runImmediateTransaction(async () => {
-          const created = await host.policyEngine.createGrant(
-            {
-              toolPattern,
-              decision: "allow",
-              scope: "session",
-              scopeRef: scope.sessionId,
-              createdBy: resolvedBy,
-              constraints: { googleRead: scope, mutationAllowed: false },
-            },
-            CHAT_TOOL_GRANT_DURATION_MS[duration],
-          );
+          const created = await host.policyEngine.createGrant(input, CHAT_TOOL_GRANT_DURATION_MS[duration]);
           if (!created.expiresAt) throw new Error("The temporary Google read allowance is missing its expiry.");
           return { created, expiresAt: created.expiresAt };
         });

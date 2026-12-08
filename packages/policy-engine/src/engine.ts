@@ -97,6 +97,7 @@ import {
   type ToolRegistry,
 } from "./tool-registry.js";
 import { matchesAnyToolPattern, matchesToolPattern } from "./tool-patterns.js";
+import { buildApprovalRememberFacts, isRememberedGrant, rememberedGrantApplies } from "./remembered-grant.js";
 import {
   readMcpToolPolicyBinding,
   readMcpPolicyTargetFromWrapper,
@@ -341,6 +342,16 @@ function isOfficialSearchRequest(request: Pick<ToolAccessEvaluateRequest, "toolN
   return request.toolName === "browser.search" && isOfficialResearchSearchInvocation(request.args ?? {});
 }
 
+function officialSearchHosts(request: Pick<ToolAccessEvaluateRequest, "args">): string[] {
+  return [
+    ...new Set(
+      resolveOfficialSearchProviders(request.args ?? {}).map((provider) =>
+        new URL(OFFICIAL_SEARCH_PROVIDER_URLS[provider]).hostname.toLowerCase(),
+      ),
+    ),
+  ].sort();
+}
+
 interface GrantDecision {
   decision: "allow" | "deny";
   grant: ToolGrantRecord;
@@ -357,6 +368,8 @@ const WRITE_ROOT_GRANT_INAPPLICABLE = "write-root grant does not apply to this r
 const GOOGLE_READ_GRANT_INAPPLICABLE = "Google read grant does not apply to this request";
 
 export interface ToolPolicyEngineRuntimeHooks extends ToolExecutorRuntimeHooks {
+  /** True on the `remote_hardened` profile, where approvals are never remembered. */
+  isRemoteHardened?: () => boolean;
   /** An operator-configured, expiring replacement for the blanket MCP deny in one fixture Chat. */
   matchesLocalMcpFixture?: (request: ToolAccessEvaluateRequest, serverId: string) => Promise<boolean>;
   /** Additional Gateway restrictions, evaluated on both fresh and approved execution paths. */
@@ -1011,6 +1024,7 @@ export class ToolPolicyEngine {
       let invocationAuditPayload: Record<string, unknown> | undefined;
       let invocationOutcome: "approval_required" | "blocked" = "approval_required";
       let invocationPolicyReason = evaluation.policyReason;
+      const rememberFacts = await this.describeRememberFacts(request, evaluation);
       const approval = await this.approvals.create(
         {
           kind: request.toolName,
@@ -1024,6 +1038,8 @@ export class ToolPolicyEngine {
             ...(evaluation.reasonCodes.includes("outside_roots_read_requires_approval")
               ? { outsideRootRead: true }
               : {}),
+            // Display only, like the line above: the Gateway mints from the registration event below.
+            ...(rememberFacts ? { rememberFacts } : {}),
           },
           linkage: buildToolApprovalLinkage(request, evaluation),
         },
@@ -1071,6 +1087,7 @@ export class ToolPolicyEngine {
               matchedGrantId: evaluation.matchedGrantId,
               reasonCodes: evaluation.reasonCodes,
               wardEffect: evaluation.wardEffect,
+              ...(rememberFacts ? { rememberFacts } : {}),
               ...(evaluation.outsideRootWrite ? { outsideRootWrite: evaluation.outsideRootWrite } : {}),
               // Only from a minted marker; executeApprovedAction re-mints from it (P2-R4a).
               ...ownDeliveryRegistrationFact(options.ownDelivery),
@@ -2228,6 +2245,28 @@ export class ToolPolicyEngine {
     return evaluateWardsForActions(await citadelRepo.listWards(citadelId), actions);
   }
 
+  private async describeRememberFacts(request: ToolInvokeRequest, evaluation: AccessEvaluation) {
+    const hosts = isOfficialSearchRequest(request)
+      ? officialSearchHosts(request)
+      : request.toolName === "browser.search"
+        ? []
+        : (await extractGrantHostCandidates(request, this.storage, this.runtimeHooks.resolveFirecrawlEndpoint?.()))
+            .hosts;
+    return buildApprovalRememberFacts(request, evaluation, {
+      remoteHardened: this.runtimeHooks.isRemoteHardened?.() === true,
+      readsOutsideRoots: this.readsOutsideRoots(request),
+      hosts,
+    });
+  }
+
+  /** True whatever the read access mode is: full-disk reads can run, but are never remembered. */
+  private readsOutsideRoots(request: ToolAccessEvaluateRequest): boolean {
+    const { sandbox } = this.config;
+    return extractReadPathCandidates(request).some(
+      (target) => !resolveReadPathAccess(target, toolReadableWriteRoots(sandbox), sandbox.readOnlyRoots).withinRoots,
+    );
+  }
+
   private async resolveGrantDecision(
     request: ToolAccessEvaluateRequest,
     toolDef?: ToolDefinition,
@@ -2280,12 +2319,24 @@ export class ToolPolicyEngine {
       if (grant.decision !== "allow") {
         continue;
       }
+      const remembered = isRememberedGrant(grant);
+      if (
+        remembered &&
+        !rememberedGrantApplies(grant, request, {
+          remoteHardened: this.runtimeHooks.isRemoteHardened?.() === true,
+          readsOutsideRoots: this.readsOutsideRoots(request),
+        })
+      ) {
+        continue;
+      }
       const constraintsError = await this.applyGrantConstraints(request, grant, toolDef, policyToolName, reservation);
       if (!constraintsError) {
         allowedGrants.push(grant);
         continue;
       }
+      // A remembered approval that does not fit asks again. Only a grant the operator wrote can refuse.
       if (
+        remembered ||
         constraintsError === HOST_CONSTRAINED_BROWSER_SEARCH_GRANT_INAPPLICABLE ||
         constraintsError === WRITE_ROOT_GRANT_INAPPLICABLE ||
         constraintsError === GOOGLE_READ_GRANT_INAPPLICABLE
@@ -2669,13 +2720,7 @@ export class ToolPolicyEngine {
     request: ToolAccessEvaluateRequest,
     allowGrants: ToolGrantRecord[] | undefined,
   ): ToolGrantRecord | undefined {
-    const requiredHosts = [
-      ...new Set(
-        resolveOfficialSearchProviders(request.args ?? {}).map((provider) =>
-          new URL(OFFICIAL_SEARCH_PROVIDER_URLS[provider]).hostname.toLowerCase(),
-        ),
-      ),
-    ].sort();
+    const requiredHosts = officialSearchHosts(request);
     if (requiredHosts.length === 0) {
       return undefined;
     }
@@ -2861,7 +2906,7 @@ export class ToolPolicyEngine {
         const reservedGrant = reservation.grant;
         if (reservedGrant) {
           const grant = await this.storage.toolGrants.lockUnrevokedGrantForReservedUse(reservedGrant.grantId);
-          if (!isDeepStrictEqual(grant, reservedGrant)) return false;
+          if (!grant || !isDeepStrictEqual(withoutUseCounters(grant), withoutUseCounters(reservedGrant))) return false;
         }
         const current = await this.evaluateAccessInternal(request, options, reservation);
         return (
@@ -3480,6 +3525,12 @@ function buildScopeCandidates(request: ToolAccessEvaluateRequest): ScopeCandidat
   }
   out.push({ scope: "global", scopeRef: "global" });
   return out;
+}
+
+/** Another request using the same grant moves its counters without changing what it allows. */
+function withoutUseCounters(grant: ToolGrantRecord): ToolGrantRecord {
+  const { lastUsedAt: _lastUsedAt, useCount: _useCount, ...authority } = grant;
+  return authority;
 }
 
 function isBatchReviewableAccess(access: AccessEvaluation): boolean {

@@ -348,7 +348,7 @@ function ApprovalDecisionReview({
     offerRepeatGrant,
     Boolean(attempt),
     (duration) => void decide("approve", duration),
-    approval.kind,
+    approval,
   );
   if (scopeChanged)
     return (

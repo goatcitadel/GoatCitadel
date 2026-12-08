@@ -937,11 +937,12 @@ describe("Postgres migration ledger compatibility", () => {
     // v230/v231 add the four Auto mode and managed-file tables (25 columns, two indexes).
     // v242 adds the two-column chat stream sequence state table. v243 and v244 only update data.
     // v245 and v246 add two trigger tables, 19 columns, and three indexes.
+    // v247 adds four remembered-approval columns to tool_grants.
     // Keep independent drift tripwires for the complete current shape.
     assert.equal(manifest.tables.length, 385);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_243,
+      5_247,
     );
     assert.equal(manifest.indexes.length, 790);
     assert.deepEqual(

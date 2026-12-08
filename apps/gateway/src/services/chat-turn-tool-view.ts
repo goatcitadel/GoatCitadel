@@ -47,6 +47,7 @@ export interface ChatTurnToolView {
 
 const HIDDEN: ChatTurnToolVisibility = { visible: false };
 
+// No turnId: a remembered approval must not read as a loosened posture, which would hide the tool for the turn.
 function probeRequest(request: ToolInvokeRequest, toolName: string, workspaceId: string): ToolAccessEvaluateRequest {
   return {
     toolName,
