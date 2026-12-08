@@ -230,3 +230,7 @@ Cockpit **Work › Automation designer › Triggers** connects a signed webhook 
 The Gateway deduplicates deliveries durably. It stores redacted payloads as untrusted evidence and can include only operator-selected fields as quoted data. The reviewed job still owns the prompt, permission profile, and delivery destination. Runs use the scheduled Chat policy and approval path. Each trigger has a run cap that resets at midnight UTC. Cockpit shows recent accepted, duplicate, and rejected deliveries and their reasons.
 
 `inboundTriggersV1Enabled` defaults to on. Turning it off in **Settings › Advanced › Feature switches** stops new webhook intake and Gmail polls and pauses pending trigger dispatch. Saved trigger settings and delivery history are retained.
+
+## Reviewed skill packs
+
+The first F13 cohort adds 16 governed import packs to **Capabilities › Skills › Discover**. The packs ship as Markdown and license materials with pinned source and file hashes. Discover shows operator-managed prerequisites in the review panel. Skill Hub reviews each pack before the existing install-inactive and activation approvals govern when it becomes callable.

@@ -1,4 +1,5 @@
 import { createSkillImportSettings } from "./skill-import-settings.test-support.js";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +16,28 @@ import { SkillHubReviewService } from "./skill-hub-review-service.js";
 import { SkillImportService } from "./skill-import-service.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
-const packRoot = path.join(repoRoot, "skills", "import-packs");
+const packRoot = process.env.GOATCITADEL_TEST_SHIPPED_PACK_ROOT ?? path.join(repoRoot, "skills", "import-packs");
+
+const LEGACY_PACK_IDS = ["github-cli", "himalaya"];
+const F13_PACK_IDS = [
+  "one-three-one-rule",
+  "decision-questionnaire",
+  "creative-ideation",
+  "simple-english",
+  "excalidraw",
+  "concept-diagrams",
+  "architecture-diagram",
+  "code-wiki",
+  "pr-lens",
+  "ast-grep",
+  "node-inspect-debugger",
+  "python-debugpy",
+  "rest-graphql-debug",
+  "spike",
+  "adversarial-ux-test",
+  "excel-author",
+];
+const EXPECTED_PACK_IDS = [...LEGACY_PACK_IDS, ...F13_PACK_IDS].sort();
 
 let rootDir: string;
 let storage: Storage;
@@ -57,11 +79,39 @@ describe("shipped skill packs", { timeout: 120_000 }, () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    expect(directories).toEqual(SHIPPED_SKILL_PACKS.map((pack) => pack.packId).sort());
+    expect(SHIPPED_SKILL_PACKS.map((pack) => pack.packId).sort()).toEqual(EXPECTED_PACK_IDS);
+    expect(directories).toEqual(EXPECTED_PACK_IDS);
     for (const pack of SHIPPED_SKILL_PACKS) {
       for (const file of ["SKILL.md", "LICENSE", "UPSTREAM.md"]) {
         await expect(fs.stat(path.join(packRoot, pack.packId, file))).resolves.toBeTruthy();
       }
+    }
+  });
+
+  it.each(F13_PACK_IDS)("%s identifies and hashes every shipped file in its pack", async (packId) => {
+    const packDir = path.join(packRoot, packId);
+    const files = await fs.readdir(packDir, { withFileTypes: true });
+    for (const file of files) {
+      expect(file.isFile(), file.name).toBe(true);
+      expect(file.name).toMatch(/^(?:[a-zA-Z0-9_-]+\.md|(?:LICENSE|NOTICE)(?:\.txt)?)$/u);
+    }
+    const skill = await fs.readFile(path.join(packDir, "SKILL.md"), "utf8");
+    expect(skill.split(/\r?\n/u).slice(0, 2)).toEqual(["---", `name: ${packId}`]);
+    const provenance = await fs.readFile(path.join(packDir, "UPSTREAM.md"), "utf8");
+    expect(provenance).toMatch(/Upstream commit: `[a-f0-9]{40}`/u);
+    expect(provenance).toMatch(/License: (?:MIT|Apache-2\.0)/u);
+    expect(provenance).toMatch(/## Original source SHA-256\r?\n[\s\S]+?`[a-f0-9]{64}`/u);
+    const shipped = provenance.split("## Shipped files SHA-256")[1] ?? "";
+    const hashes = [...shipped.matchAll(/^\| `([a-zA-Z0-9_.-]+)` \| `([a-f0-9]{64})` \|$/gmu)];
+    expect(hashes.map(([, name]) => name).sort()).toEqual(
+      files
+        .filter((file) => file.name !== "UPSTREAM.md")
+        .map((file) => file.name)
+        .sort(),
+    );
+    for (const [, name, digest] of hashes) {
+      const bytes = await fs.readFile(path.join(packDir, name!));
+      expect(createHash("sha256").update(bytes).digest("hex"), name).toBe(digest);
     }
   });
 
@@ -84,8 +134,8 @@ describe("shipped skill packs", { timeout: 120_000 }, () => {
       // The SKILL.md name the operator resolves the approved skill id from; the pack folder's key ends in a hash.
       expect(reviewed.snapshot.provenance).toMatchObject({ skillName: packId });
       expect(reviewed.snapshot.permissionEnvelope).toMatchObject({
-        toolIds: expect.arrayContaining(["tool:shell.exec"]),
         scripts: [],
+        ...(LEGACY_PACK_IDS.includes(packId) ? { toolIds: expect.arrayContaining(["tool:shell.exec"]) } : {}),
       });
     },
   );
@@ -106,6 +156,9 @@ describe("shipped skill packs", { timeout: 120_000 }, () => {
         actorId: "operator:alice",
       }),
     ).rejects.toThrow("not both");
+    await expect(
+      service.reviewSource({ workspaceId: "w", packId: "trello", idempotencyKey: "k4", actorId: "operator:alice" }),
+    ).rejects.toThrow("Unknown shipped skill pack.");
     const withoutRoot = new SkillHubReviewService({
       storage: createSqliteAsyncStorage(storage),
       artifactStore: new SkillHubArtifactStore(path.join(rootDir, "artifacts-2")),

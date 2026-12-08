@@ -113,6 +113,22 @@ export const SHIPPED_SKILL_CATEGORIES: Readonly<Record<string, SkillCategoryId>>
   "bundled:goatcitadel-native-safe-self-improvement": "operations",
   "extra:citadel-mason": "operations",
   "bundled:personal-assistant": "personal",
+  "extra:one-three-one-rule": "planning",
+  "extra:decision-questionnaire": "planning",
+  "extra:creative-ideation": "design",
+  "extra:simple-english": "writing",
+  "extra:excalidraw": "design",
+  "extra:concept-diagrams": "design",
+  "extra:architecture-diagram": "design",
+  "extra:code-wiki": "writing",
+  "extra:pr-lens": "coding",
+  "extra:ast-grep": "coding",
+  "extra:node-inspect-debugger": "coding",
+  "extra:python-debugpy": "coding",
+  "extra:rest-graphql-debug": "coding",
+  "extra:spike": "coding",
+  "extra:adversarial-ux-test": "design",
+  "extra:excel-author": "operations",
 };
 
 /**

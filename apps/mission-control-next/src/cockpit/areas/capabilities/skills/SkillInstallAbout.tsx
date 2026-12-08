@@ -1,12 +1,11 @@
-import { findShippedSkillPack, type CapabilitySkillInstall } from "@goatcitadel/contracts";
+import { findShippedSkillPack, type CapabilitySkillInstall, type ShippedSkillPack } from "@goatcitadel/contracts";
 import { Section } from "../../../ui/Section";
 import { TechnicalDetails } from "../../../ui/TechnicalDetails";
 import { blockerLines } from "./skill-check-copy";
 import { asksForLines, SKIP_OFF_NEXT, SKIP_ON_NEXT } from "./skill-install-view";
 
 /** Where the checked skill comes from: one of GoatCitadel's packs with its program and origin, or a Git host. */
-function SourceLines({ install }: { install: CapabilitySkillInstall }) {
-  const { source } = install;
+function SourceLines({ source, pack }: { source: CapabilitySkillInstall["source"]; pack?: ShippedSkillPack }) {
   if (source.kind === "git") {
     return (
       <>
@@ -18,24 +17,25 @@ function SourceLines({ install }: { install: CapabilitySkillInstall }) {
       </>
     );
   }
-  const pack = findShippedSkillPack(source.packId);
   return (
     <>
       <p>A skill pack that ships with GoatCitadel</p>
       {pack ? (
         <>
-          <p>
-            Needs the{" "}
-            <a
-              href={pack.setupUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent underline-offset-2 hover:underline"
-            >
-              {pack.requiresCli}
-            </a>{" "}
-            program on the computer running GoatCitadel.
-          </p>
+          {pack.requiresCli && pack.setupUrl ? (
+            <p>
+              Needs the{" "}
+              <a
+                href={pack.setupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent underline-offset-2 hover:underline"
+              >
+                {pack.requiresCli}
+              </a>{" "}
+              program on the computer running GoatCitadel.
+            </p>
+          ) : null}
           <p>
             Adapted from {pack.upstream} ({pack.license})
           </p>
@@ -71,6 +71,8 @@ function CheckLines({ install }: { install: CapabilitySkillInstall }) {
  * last line out.
  */
 export function SkillInstallAbout({ install, skip }: { install: CapabilitySkillInstall; skip: boolean | undefined }) {
+  const pack = install.source.kind === "pack" ? findShippedSkillPack(install.source.packId) : undefined;
+  const requirements = pack?.requirements;
   return (
     <div className="space-y-4 text-sm text-fg-secondary">
       {install.description ? (
@@ -80,9 +82,32 @@ export function SkillInstallAbout({ install, skip }: { install: CapabilitySkillI
       ) : null}
       <Section title="Where it comes from" headingLevel={3}>
         <div className="space-y-1">
-          <SourceLines install={install} />
+          <SourceLines source={install.source} pack={pack} />
         </div>
       </Section>
+      {requirements?.length ? (
+        <Section title="Needs on this computer" headingLevel={3}>
+          <ul className="list-inside list-disc space-y-1">
+            {requirements.map(({ label, setupUrl }) => (
+              <li key={label}>
+                {setupUrl ? (
+                  <a
+                    href={setupUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent underline underline-offset-2"
+                  >
+                    {label}
+                  </a>
+                ) : (
+                  label
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1">Set these up on the computer running GoatCitadel.</p>
+        </Section>
+      ) : null}
       <Section title="What it asks for" headingLevel={3}>
         <ul className="space-y-1">
           {asksForLines(install.asksFor).map((line) => (

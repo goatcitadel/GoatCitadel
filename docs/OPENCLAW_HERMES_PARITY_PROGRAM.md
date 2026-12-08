@@ -402,3 +402,11 @@ This table records historical tranche results. The phase tables above carry the 
 | Workstream | Capability | Evidence scope |
 |---|---|---|
 | `F3` | Up to three ordered backup models per Cockpit conversation | Ordered preference and legacy readback, per-attempt Gateway policy and consent, cooldown, and Cockpit editor coverage. See [Ordered Chat backup models](./1_0_CONTRACT.md#ordered-chat-backup-models). |
+
+| `F13` | Hand-picked skills | First cohort adds 16 reviewed packs. The remaining 11 packs and the native Trello recommendation follow in the next PR. |
+
+### F13 first cohort
+
+The first cohort includes `one-three-one-rule`, `decision-questionnaire`, `creative-ideation`, `simple-english`, `excalidraw`, `concept-diagrams`, `architecture-diagram`, `code-wiki`, `pr-lens`, `ast-grep`, `node-inspect-debugger`, `python-debugpy`, `rest-graphql-debug`, `spike`, `adversarial-ux-test`, `excel-author`. Each pack includes its license, any required attribution notice, and a provenance record with pinned source and original and shipped file hashes. The Gateway uses the existing Skill Hub pack review and approval flow. The pack tests check the installed inventory, provenance file hashes and inactive candidate status. Excel author carries the Apache-2.0 license and operator-managed Python and openpyxl prerequisites.
+
+The complete F13 working tree passed a 98-test packaging, Discover and review proof using the production copy and seeding functions with disposable profiles. This first cohort keeps the Recommended section and Humanizer policy presentation for the follow-up. Hosted bundle and installed-runtime proof remain pending.
