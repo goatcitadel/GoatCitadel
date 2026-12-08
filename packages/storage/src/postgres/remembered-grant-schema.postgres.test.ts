@@ -20,7 +20,9 @@ const catalog = (db: PostgresSyncDatabaseClient) =>
     )
     .all<{ column_name: string }>();
 
-async function withDatabase<T>(action: (db: PostgresSyncDatabaseClient) => T): Promise<T> {
+async function withDatabase<T>(
+  action: (db: PostgresSyncDatabaseClient, connect: () => PostgresSyncDatabaseClient) => T,
+): Promise<T> {
   assert.ok(connectionString);
   const database = `gc_remembered_grant_${randomUUID().replaceAll("-", "")}`;
   const admin = new Pool({ connectionString, max: 1 });
@@ -28,9 +30,10 @@ async function withDatabase<T>(action: (db: PostgresSyncDatabaseClient) => T): P
   url.pathname = `/${database}`;
   try {
     await admin.query(`CREATE DATABASE "${database}"`);
-    const db = new PostgresSyncDatabaseClient({ database, connectionString: url.toString() });
+    const connect = () => new PostgresSyncDatabaseClient({ database, connectionString: url.toString() });
+    const db = connect();
     try {
-      return action(db);
+      return action(db, connect);
     } finally {
       db.close();
       await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
@@ -83,3 +86,36 @@ test("PostgreSQL fresh and upgraded tool grants match and record their uses", { 
   );
   assert.deepEqual(await run(true), fresh);
 });
+
+test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !connectionString }, () =>
+  withDatabase((db, connect) => {
+    applyPostgresMigrationsSync(db);
+    const other = connect();
+    try {
+      other.exec("SET lock_timeout = '250ms'");
+      const first = new ToolGrantRepository(db);
+      const second = new ToolGrantRepository(other);
+      const lockSecond = (scopeRef: string) =>
+        other.transaction("immediate", () => second.lockActiveForReplacement("workspace", scopeRef));
+      const grant = db.transaction("immediate", () => {
+        assert.deepEqual(first.lockActiveForReplacement("workspace", "default"), []);
+        assert.throws(() => lockSecond("default"), /lock timeout/u);
+        assert.deepEqual(lockSecond("elsewhere"), []);
+        return first.create({
+          toolPattern: "http.get",
+          decision: "allow",
+          scope: "workspace",
+          scopeRef: "default",
+          createdBy: "operator",
+          sourceApprovalId: "approval-1",
+        });
+      });
+      assert.deepEqual(
+        lockSecond("default").map(({ grantId }) => grantId),
+        [grant.grantId],
+      );
+    } finally {
+      other.close();
+    }
+  }),
+);

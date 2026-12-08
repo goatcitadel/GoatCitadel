@@ -12,16 +12,19 @@ import {
   type ToolGrantCreateInput,
   type ToolGrantRecord,
 } from "@goatcitadel/contracts";
+import { logger } from "@goatcitadel/gateway-core";
 import { isRememberedGrant } from "@goatcitadel/policy-engine";
 import type { ApprovalLifecycleHost } from "./approval-lifecycle-service.js";
 import { publishToolGrantCreated } from "./chat-approval-write-grant.js";
 import { readGoogleReadGrantScope } from "./chat-google-read-allowance.js";
 
+const log = logger.child("chat-remembered-approval");
+
 /** A workspace covers every Chat in it, so its remembered approvals run out. Chat ones last until ended. */
 export const WORKSPACE_REMEMBERED_GRANT_MS = 30 * 24 * 60 * 60_000;
 
 export interface RememberedApprovalPlan {
-  input: ToolGrantCreateInput;
+  input: ToolGrantCreateInput & { scopeRef: string };
   ttlMs?: number;
 }
 
@@ -105,14 +108,20 @@ export async function mintRememberedApproval(
   let minted: { grant: ToolGrantRecord; replaced: ToolGrantRecord[] };
   try {
     minted = await storage.runImmediateTransaction(async () => {
-      const replaced = (await policyEngine.listActiveGrants(input.scope, input.scopeRef, 500)).filter((grant) =>
-        remembersSameThing(grant, input),
-      );
+      const active = await policyEngine.lockActiveGrantsForReplacement(input.scope, input.scopeRef);
+      const replaced = active.filter((grant) => remembersSameThing(grant, input));
       const grant = await policyEngine.createGrant(input, ...(ttlMs === undefined ? [] : [ttlMs]));
       for (const { grantId } of replaced) await policyEngine.revokeGrant(grantId, input.createdBy);
       return { grant, replaced };
     });
-  } catch {
+  } catch (error) {
+    // The logger redacts secrets in both the message and the stack.
+    log.error("an approval was resolved but could not be remembered", {
+      approvalId: input.sourceApprovalId,
+      toolName: input.toolPattern,
+      scope: input.scope,
+      err: error,
+    });
     return { grantError: "This request was approved, but the approval could not be remembered." };
   }
   await publishToolGrantCreated(publish, minted.grant);

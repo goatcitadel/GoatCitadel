@@ -1367,6 +1367,31 @@ describe("approval lifecycle service", () => {
     expect(host.storage.approvals.create).not.toHaveBeenCalled();
   });
 
+  it.each([{ floors: [], hosts: ["docs.example.com"] }, undefined])(
+    "keeps what the engine said can be remembered when a hook changes the preview (%j)",
+    async (rememberFacts) => {
+      const host = createApprovalHarness();
+      host.hooksService.runInlineHooks = vi.fn(async (input: { trigger: string }) => ({
+        blockedBy: undefined,
+        patch:
+          input.trigger === "approval.create.before"
+            ? { previewMerge: { note: "from hook", rememberFacts: { floors: [], hosts: ["other.example.com"] } } }
+            : undefined,
+      })) as never;
+      await createApproval(host, {
+        kind: "http.get",
+        riskLevel: "caution",
+        payload: { sessionId: "session-1" },
+        preview: { toolName: "http.get", ...(rememberFacts ? { rememberFacts } : {}) },
+      });
+      expect(vi.mocked(host.storage.approvals.create).mock.calls[0]?.[0].preview).toEqual({
+        toolName: "http.get",
+        note: "from hook",
+        ...(rememberFacts ? { rememberFacts } : {}),
+      });
+    },
+  );
+
   it("fires approval.request.before then approval.create.before in order on happy path", async () => {
     const host = createApprovalHarness();
     const seenTriggers: string[] = [];
@@ -3011,7 +3036,7 @@ describe("approval lifecycle service", () => {
       },
       policyEngine: {
         listGrants: vi.fn(() => []),
-        listActiveGrants: vi.fn(() => []),
+        lockActiveGrantsForReplacement: vi.fn(() => []),
         describeOutsideRootWriteApproval: vi.fn(
           async (_approvalId: string): Promise<OutsideRootWriteApprovalDetails | undefined> => undefined,
         ),
@@ -3111,7 +3136,7 @@ describe("approval lifecycle service", () => {
       },
       policyEngine: {
         listGrants: vi.fn(() => []),
-        listActiveGrants: vi.fn(() => []),
+        lockActiveGrantsForReplacement: vi.fn(() => []),
         describeOutsideRootWriteApproval: vi.fn(
           async (_approvalId: string): Promise<OutsideRootWriteApprovalDetails | undefined> => undefined,
         ),
@@ -3227,7 +3252,7 @@ describe("approval lifecycle service", () => {
       },
       policyEngine: {
         listGrants: vi.fn(() => []),
-        listActiveGrants: vi.fn(() => []),
+        lockActiveGrantsForReplacement: vi.fn(() => []),
         describeOutsideRootWriteApproval: vi.fn(
           async (_approvalId: string): Promise<OutsideRootWriteApprovalDetails | undefined> => undefined,
         ),
@@ -3327,7 +3352,7 @@ describe("approval lifecycle service", () => {
       },
       policyEngine: {
         listGrants: vi.fn(() => []),
-        listActiveGrants: vi.fn(() => []),
+        lockActiveGrantsForReplacement: vi.fn(() => []),
         describeOutsideRootWriteApproval: vi.fn(
           async (_approvalId: string): Promise<OutsideRootWriteApprovalDetails | undefined> => undefined,
         ),
@@ -3991,7 +4016,7 @@ function createApprovalHarness(input?: {
     },
     policyEngine: {
       listGrants: vi.fn(() => []),
-      listActiveGrants: vi.fn(() => []),
+      lockActiveGrantsForReplacement: vi.fn(() => []),
       describeOutsideRootWriteApproval: vi.fn(
         async (_approvalId: string): Promise<OutsideRootWriteApprovalDetails | undefined> => undefined,
       ),

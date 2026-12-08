@@ -61,7 +61,7 @@ function setup(
     },
     policyEngine: {
       describeOutsideRootWriteApproval: async () => undefined,
-      listActiveGrants: async () => options.grants ?? [],
+      lockActiveGrantsForReplacement: async () => options.grants ?? [],
       createGrant,
       revokeGrant,
     },
@@ -170,10 +170,17 @@ describe("remembering a Chat approval", () => {
 
   it("reports a failed save while the approval stands", async () => {
     const { approve, createGrant, resolveApproval } = setup("http.get", { facts: PAGE_FACTS });
-    createGrant.mockRejectedValueOnce(new Error("disk full"));
+    const secret = `Bearer ${"a1B2".repeat(10)}`;
+    createGrant.mockRejectedValueOnce(new Error(`disk full ${secret}`));
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const result = await approve("session");
     expect(resolveApproval).toHaveBeenCalledOnce();
     expect(result.grant).toBeUndefined();
     expect(result.grantError).toBe("This request was approved, but the approval could not be remembered.");
+    const logged = stderr.mock.calls.map(([line]) => String(line)).join("");
+    stderr.mockRestore();
+    expect(logged).toContain("approval-1");
+    expect(logged).toContain("disk full");
+    expect(logged).not.toContain(secret);
   });
 });

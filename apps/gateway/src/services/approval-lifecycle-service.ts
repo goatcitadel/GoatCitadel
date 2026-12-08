@@ -140,7 +140,7 @@ export interface ApprovalLifecycleHost {
   readonly policyEngine: Pick<
     ToolPolicyEngine,
     | "listGrants"
-    | "listActiveGrants"
+    | "lockActiveGrantsForReplacement"
     | "createGrant"
     | "revokeGrant"
     | "executeApprovedAction"
@@ -637,6 +637,12 @@ export async function resolveApprovalsBulk(
   };
 }
 
+/** Only the policy engine says what an approval can be remembered for, so the operator reads what a grant covers. */
+function withoutRememberFacts(previewMerge: Record<string, unknown> = {}): Record<string, unknown> {
+  const { rememberFacts: _rememberFacts, ...merge } = previewMerge;
+  return merge;
+}
+
 export async function createApproval(
   host: ApprovalLifecycleHost,
   input: ApprovalCreateInput,
@@ -723,7 +729,7 @@ export async function createApproval(
         },
         preview: {
           ...input.preview,
-          ...(beforeHook.patch.previewMerge ?? {}),
+          ...withoutRememberFacts(beforeHook.patch.previewMerge),
         },
         expiresAt: beforeHook.patch.expiresAt !== undefined ? beforeHook.patch.expiresAt : input.expiresAt,
       }

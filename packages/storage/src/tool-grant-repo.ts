@@ -263,6 +263,19 @@ export class ToolGrantRepository {
     return rows.map(mapRow);
   }
 
+  /**
+   * In a caller-owned transaction. Holds the scope until it ends, so two Gateways sharing PostgreSQL replace
+   * grants one at a time. SQLite's immediate transaction already does this.
+   */
+  public lockActiveForReplacement(scope: ToolGrantScope, scopeRef: string): ToolGrantRecord[] {
+    if (this.db.dialect === "postgres") {
+      this.db
+        .prepare("SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 911)) AS locked")
+        .get({ lockKey: JSON.stringify(["tool-grant-replacement", scope, scopeRef]) });
+    }
+    return this.listActive(scope, scopeRef);
+  }
+
   public revoke(grantId: string, revokedAt = new Date().toISOString(), revokedBy?: string): boolean {
     const normalizedRevokedBy = revokedBy?.trim();
     if (!normalizedRevokedBy) {
