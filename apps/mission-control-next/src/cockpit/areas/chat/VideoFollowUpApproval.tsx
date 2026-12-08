@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApprovalRequest, ToolGrantRecord } from "@goatcitadel/contracts";
 import { approvalTargetLine } from "@goatcitadel/contracts/approval-target";
 import { approveVideoFollowUps } from "@goatcitadel/mission-control-shared/api/chat";
@@ -35,6 +35,10 @@ export function VideoFollowUpApproval({
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
   const { approvalId } = approval;
   const attempt = useInboxApprovalAttempt(workspaceId, approvalId);
   const quoteLabel = approvalTargetLine(approval.kind, approval.preview);
@@ -148,7 +152,7 @@ export function VideoFollowUpApproval({
           <p className="font-semibold text-fg">Estimated total up to {currency.format(estimate * 3)} USD.</p>
           <p>End the authorization in Tool Grants.</p>
           {error ? (
-            <p role="alert" className="text-status-failed">
+            <p ref={errorRef} tabIndex={-1} className="text-status-failed">
               {error}
             </p>
           ) : null}

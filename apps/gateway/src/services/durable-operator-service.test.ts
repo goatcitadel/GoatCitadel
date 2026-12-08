@@ -56,8 +56,8 @@ describe("DurableOperatorService", () => {
       .mockResolvedValueOnce(run("completed"));
     deps.durableRunService.retryDurableRun.mockResolvedValueOnce(run("queued")).mockResolvedValueOnce(run("failed"));
 
-    expect(await service.createRun({ kind: "test" } as never)).toEqual(run("queued"));
-    expect(await service.createRun({ kind: "test" } as never)).toEqual(run("completed"));
+    expect(await service.createRun({ workflowKey: "test" })).toEqual(run("queued"));
+    expect(await service.createRun({ workflowKey: "test" })).toEqual(run("completed"));
     expect(await service.retryRun("run-1")).toEqual(run("queued"));
     expect(await service.retryRun("run-2", "operator_fix", "admin")).toEqual(run("failed"));
 

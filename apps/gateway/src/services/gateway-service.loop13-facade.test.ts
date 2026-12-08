@@ -575,7 +575,12 @@ describe("GatewayService Loop 13 approval, tool, and durable facades", () => {
       .mockRejectedValueOnce(new Error("Approve the video first"))
       .mockResolvedValueOnce("approval-1");
     Object.assign(gateway, {
-      videoGenerationAuthority: { selectedProvider: () => "openrouter", authorizeStart, assertRunAuthority: vi.fn() },
+      videoGenerationAuthority: {
+        selectedProvider: () => "openrouter",
+        findFollowUp: vi.fn(async () => undefined),
+        authorizeStart,
+        assertRunAuthority: vi.fn(),
+      },
     });
     expect(gateway.listToolCatalog()).toMatchObject([{ toolName: "video.generate" }]);
     await expect(invoke(request)).rejects.toThrow(/approve the video/i);

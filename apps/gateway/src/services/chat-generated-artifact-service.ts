@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type {
-  ChatAttachmentRecord,
   ChatGeneratedArtifactKind,
   ChatGeneratedArtifactMediaFilter,
   ChatGeneratedArtifactRecord,
@@ -18,34 +17,6 @@ export interface ChatGeneratedArtifactDependencies {
   requireChatSession(sessionId: string): Promise<ChatSessionRecord>;
 }
 
-/** Index a generated result only after the Chat attachment has been stored. */
-export async function recordGeneratedMediaArtifact(
-  storage: Pick<Storage, "chatGeneratedArtifacts">,
-  attachment: ChatAttachmentRecord,
-  turnId: string,
-  kind: "image" | "video",
-  durationSeconds?: number,
-): Promise<void> {
-  const { attachmentId, sessionId, workspaceId, projectId, fileName, mimeType, sizeBytes, sha256, createdAt } =
-    attachment;
-  const content = JSON.stringify({ attachmentId, fileName, mimeType, sizeBytes, sha256, durationSeconds });
-  await storage.chatGeneratedArtifacts.create({
-    artifactId: `media-${attachmentId}`,
-    sessionId,
-    workspaceId,
-    projectId,
-    turnId,
-    kind,
-    title: fileName,
-    content,
-    contentHash: createHash("sha256").update(content).digest("hex"),
-    sourceSurface: "chat",
-    version: 1,
-    createdAt,
-    updatedAt: createdAt,
-  });
-}
-
 export async function listChatGeneratedArtifacts(
   deps: ChatGeneratedArtifactDependencies,
   input: {
@@ -58,25 +29,25 @@ export async function listChatGeneratedArtifacts(
     limit?: number;
   } = {},
 ): Promise<ChatGeneratedArtifactRecord[]> {
-  if (input.sessionId?.trim()) {
-    await deps.requireChatSession(input.sessionId.trim());
-    const bySession = input.mediaType
-      ? await deps.storage.chatGeneratedArtifacts.listVisible({
-          sessionId: input.sessionId.trim(),
-          mediaType: input.mediaType,
-          kind: input.kind,
-          limit: input.limit ?? 300,
-        })
-      : await deps.storage.chatGeneratedArtifacts.listBySession(input.sessionId.trim(), input.limit ?? 300);
-    return bySession.map(withDesignAdvisories);
+  const sessionId = input.sessionId?.trim() || undefined;
+  if (sessionId) {
+    await deps.requireChatSession(sessionId);
+    if (!input.mediaType) {
+      const bySession = await deps.storage.chatGeneratedArtifacts.listBySession(sessionId, input.limit ?? 300);
+      return bySession.map(withDesignAdvisories);
+    }
   }
   const visible = await deps.storage.chatGeneratedArtifacts.listVisible({
-    workspaceId: input.workspaceId?.trim() || undefined,
-    projectId: input.projectId?.trim() || undefined,
-    sourceSurface: input.sourceSurface,
+    ...(sessionId
+      ? { sessionId }
+      : {
+          workspaceId: input.workspaceId?.trim() || undefined,
+          projectId: input.projectId?.trim() || undefined,
+          sourceSurface: input.sourceSurface,
+        }),
     kind: input.kind,
     mediaType: input.mediaType,
-    limit: input.limit ?? 500,
+    limit: input.limit ?? (sessionId ? 300 : 500),
   });
   return visible.map(withDesignAdvisories);
 }

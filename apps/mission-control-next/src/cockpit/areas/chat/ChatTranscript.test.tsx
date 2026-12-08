@@ -1421,6 +1421,7 @@ describe("ChatTranscript", () => {
         </InspectorProvider>,
       ),
     );
+    await act(async () => vi.dynamicImportSettled());
     const results = container.querySelector('[aria-label="Generated media"]');
     expect(results?.textContent).toContain("lake.png");
     expect(results?.textContent).toContain("lake.mp4");

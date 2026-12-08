@@ -38,7 +38,7 @@ import { ChatClampedUserMessage, turnAccessibleName } from "./ChatClampedUserMes
 import { ChatRunCard } from "./ChatRunCard";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { ChatTurnDetails } from "./ChatTurnDetails";
-import { ChatGeneratedMedia, getGeneratedMedia } from "./ChatGeneratedMedia";
+import { DeferredGeneratedMedia } from "./DeferredChatMedia";
 import { turnReadsDraft, type TurnActions } from "./use-turn-actions";
 import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
@@ -115,7 +115,7 @@ export const Turn = memo(function Turn({
   onNewConversation?: () => void;
 }) {
   const assistantText = previewText ?? turn.assistantMessage?.content ?? "";
-  const generatedMedia = getGeneratedMedia(turn.generatedArtifacts);
+
   const failed = turn.trace.status === "failed";
   const partial = turn.trace.status === "partial";
   const stopped = turn.trace.status === "cancelled";
@@ -210,7 +210,7 @@ export const Turn = memo(function Turn({
           ) : streaming && !turn.thinking?.trim() ? (
             <p className="text-sm text-fg-muted">Preparing response…</p>
           ) : null}
-          {generatedMedia?.length ? <ChatGeneratedMedia artifacts={generatedMedia} /> : null}
+          <DeferredGeneratedMedia turnId={turn.turnId} artifacts={turn.generatedArtifacts} />
           {stopped && assistantText && !streaming ? (
             <p className="mt-1 text-xs text-fg-muted" role="note">
               Stopped — partial answer

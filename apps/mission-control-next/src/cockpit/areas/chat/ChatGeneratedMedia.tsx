@@ -49,10 +49,6 @@ export function GeneratedMediaPreview({
   );
 }
 
-export function getGeneratedMedia(artifacts?: readonly ChatGeneratedArtifactReference[]) {
-  return artifacts?.filter((artifact) => artifact.media && (artifact.kind === "image" || artifact.kind === "video"));
-}
-
 export function ChatGeneratedMedia({ artifacts }: { artifacts: readonly ChatGeneratedArtifactReference[] }) {
   return (
     <ul aria-label="Generated media" className="mt-3 grid max-w-lg gap-3">

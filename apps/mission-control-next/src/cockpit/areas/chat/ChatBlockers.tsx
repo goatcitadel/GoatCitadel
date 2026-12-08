@@ -10,7 +10,7 @@ import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/thre
 import { useEffect, useRef, useState } from "react";
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { ChatApprovalRenderer } from "./ChatApprovalRenderer";
-import { VideoFollowUpApproval } from "./VideoFollowUpApproval";
+import { DeferredVideoFollowUpApproval } from "./DeferredChatMedia";
 import { approvalExpiryLabel } from "../inbox/approval-preview";
 import { useGatewayUnavailable } from "../../app/gateway-unavailable-context";
 import { approvalExpiredUnresolved } from "../inbox/approval-settlement";
@@ -356,7 +356,7 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
             connectionLost={gatewayUnavailable}
           />
           {reviewedApproval?.kind === "video.generate" && props.selectedSessionId ? (
-            <VideoFollowUpApproval
+            <DeferredVideoFollowUpApproval
               key={reviewedApproval.approvalId}
               approval={reviewedApproval}
               workspaceId={workspaceId}

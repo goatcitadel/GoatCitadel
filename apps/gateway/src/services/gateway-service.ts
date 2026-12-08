@@ -485,13 +485,9 @@ import {
   type VideoGenerationAuthority,
 } from "./media-generation/video-generation-workflow.js";
 import { createDurableVideoWorkflowExecutor } from "./media-generation/durable-video-generation-executor.js";
-import { createVideoGenerationGovernance } from "./media-generation/video-generation-governance.js";
-import {
-  claimVideoPreapprovalSlot,
-  findVideoPreapprovalGrant,
-  readVideoPreapprovalTerms,
-  resolveVideoPreapprovalScope,
-} from "./media-generation/video-generation-preapproval.js";
+import { createGatewayVideoGovernance } from "./media-generation/gateway-video-governance.js";
+import { claimVideoPreapprovalSlot } from "./media-generation/video-generation-preapproval.js";
+import { recordGeneratedMediaArtifact } from "./media-generation/generated-media-artifact.js";
 import { setTimeout as waitForVideoPoll } from "node:timers/promises";
 import * as chatThreadKnowledgeService from "./chat-thread-knowledge-service.js";
 import * as chatToolArtifactService from "./chat-tool-artifact-service.js";
@@ -1487,70 +1483,13 @@ export class GatewayService {
     this.chatAutoActions = createGatewayChatAutoActions(config, this.storage, (request) =>
       this.policyEngine.inspectAccess(request),
     );
-    const videoGovernance = createVideoGenerationGovernance({
+    const videoGovernance = createGatewayVideoGovernance({
+      storage: this.storage,
       settings: () => this.config.videoGeneration,
       providerReady: (id) => this.llmService.isVideoProviderReady(id),
       enabled: () => this.isFeatureEnabled("chatVideoGenerationV1Enabled"),
-      getApproval: (id) => this.storage.approvals.get(id),
-      preapproval: {
-        resolveScope: (request) =>
-          resolveVideoPreapprovalScope(
-            this.storage,
-            request,
-            this.config.assistant.deploymentProfile === "remote_hardened",
-          ),
-        canOffer: async (request) => {
-          const access = await this.policyEngine.inspectAccess(request);
-          return access.allowed && !access.requiresApproval && !access.wardEffect;
-        },
-        listActive: (sessionId) => this.storage.toolGrants.listActive("session", sessionId),
-        getGrant: (id) => findVideoPreapprovalGrant(this.storage, id),
-        getTerms: (grants) => readVideoPreapprovalTerms(this.storage, grants),
-        getRuns: (ids) => this.storage.durableRuns.getRunsByIds(ids),
-        hasSubmitted: async (id) =>
-          Boolean(await this.storage.durableRuns.getLatestCheckpointByKind(id, "video_operation_submitted")),
-        canDispatch: async (run, payload, actorId) => {
-          if (this.config.assistant.deploymentProfile === "remote_hardened") return false;
-          const session = await this.storage.chatSessionMeta.get(payload.sessionId);
-          if (session?.workspaceId !== payload.workspaceId || session.lifecycleStatus !== "active") return false;
-          const subject = run.metadata?.videoPreapprovalSubject;
-          if (
-            typeof subject !== "object" ||
-            !subject ||
-            !("agentId" in subject) ||
-            typeof subject.agentId !== "string" ||
-            !("actorId" in subject) ||
-            subject.actorId !== actorId
-          )
-            return false;
-          const access = await this.policyEngine.inspectAccess({
-            toolName: "video.generate",
-            agentId: subject.agentId,
-            sessionId: payload.sessionId,
-            workspaceId: payload.workspaceId,
-            surface: "chat",
-            citadelId: "citadelId" in subject && typeof subject.citadelId === "string" ? subject.citadelId : undefined,
-            permissionProfileId:
-              "permissionProfileId" in subject && typeof subject.permissionProfileId === "string"
-                ? subject.permissionProfileId
-                : undefined,
-            args: {
-              action: "start",
-              prompt: payload.prompt,
-              durationSeconds: payload.durationSeconds,
-              aspectRatio: payload.aspectRatio,
-            },
-            trustLevel: "trusted_operator",
-            policyContext: {
-              surface: "chat",
-              authActorId: actorId,
-              workspaceId: payload.workspaceId,
-              sessionId: payload.sessionId,
-            },
-          });
-          return access.allowed && !access.requiresApproval && !access.wardEffect;
-        },
-      },
+      remoteHardened: () => this.config.assistant.deploymentProfile === "remote_hardened",
+      inspectAccess: (request) => this.policyEngine.inspectAccess(request),
     });
     this.videoGenerationAuthority = videoGovernance;
     const browserPolicyHooks = createBrowserPolicyHooks(
@@ -3549,7 +3488,7 @@ export class GatewayService {
                       target.sessionId,
                       response,
                     );
-                    await chatGeneratedArtifactService.recordGeneratedMediaArtifact(
+                    await recordGeneratedMediaArtifact(
                       this.storage,
                       attachment,
                       turnId,
@@ -9727,12 +9666,7 @@ export class GatewayService {
       uploadAttachment: async (input) => {
         if (!request.turnId) throw new Error("Image Chat turn is unavailable.");
         const attachment = await chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input);
-        await chatGeneratedArtifactService.recordGeneratedMediaArtifact(
-          this.storage,
-          attachment,
-          request.turnId,
-          "image",
-        );
+        await recordGeneratedMediaArtifact(this.storage, attachment, request.turnId, "image");
         return attachment;
       },
       generate: (input, attribution) =>

@@ -3493,6 +3493,22 @@
       "evidence": "video-generation-governance.test.ts and video-generation-workflow.test.ts cover audited grants and concurrent reservation limits.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 12
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/gateway-video-governance.ts",
+      "planStep": "C0",
+      "reason": "F10 isolates video offer, dispatch policy, and grant projection wiring from existing Gateway owners.",
+      "evidence": "Video-generation governance and LLM route tests cover how the isolated policy and route owners are used.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 14
+    },
+    {
+      "path": "apps/gateway/src/services/media-generation/generated-media-artifact.ts",
+      "planStep": "C0",
+      "reason": "F10 indexes saved attachments through the existing generated artifact repository.",
+      "evidence": "Focused artifact and attachment tests cover media scope, persistence, and Library filtering.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
     }
   ]
 }

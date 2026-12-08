@@ -177,6 +177,7 @@ describe("Chat blockers", () => {
       expect(api.approveVideoFollowUps).not.toHaveBeenCalled();
       return;
     }
+    await vi.waitFor(() => expect(findButton("Approve and allow 2 more…")).toBeTruthy());
     api.approveVideoFollowUps.mockImplementation(async () => {
       api.fetchApproval.mockResolvedValue({ ...record, status: "approved" });
       return { ok: true, approvalId: record.approvalId, grantError: "Follow-up authorization could not be saved." };
