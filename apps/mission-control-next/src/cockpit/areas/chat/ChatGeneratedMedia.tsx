@@ -51,11 +51,11 @@ export function GeneratedMediaPreview({
 
 export function ChatGeneratedMedia({ artifacts }: { artifacts: readonly ChatGeneratedArtifactReference[] }) {
   return (
-    <ul aria-label="Generated media" className="mt-3 grid max-w-lg gap-3">
+    <ul aria-label="Generated media" className="mt-3 max-w-lg divide-y divide-line-subtle border-y border-line-subtle">
       {artifacts.map(({ artifactId, kind, media }) => {
         if (!media || (kind !== "image" && kind !== "video")) return null;
         return (
-          <li key={artifactId} className="min-w-0 rounded-lg border border-line-subtle bg-raised p-3">
+          <li key={artifactId} className="min-w-0 py-3">
             <GeneratedMediaPreview kind={kind} media={media} />
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <div className="min-w-0">

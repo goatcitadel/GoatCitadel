@@ -111,7 +111,7 @@ afterEach(() => {
 });
 
 describe("Chat blockers", () => {
-  it.each(["once", "follow-ups"])("shows the video estimate and lets the operator approve %s", async (choice) => {
+  it.each(["once", "follow-ups", "missing quote"])("reviews video approval with %s", async (choice) => {
     const requestHash = "a".repeat(64);
     const record: ApprovalRequest = {
       approvalId: `video-approval-${choice}`,
@@ -124,12 +124,15 @@ describe("Chat blockers", () => {
         summary: "OpenRouter video estimated at $3.20 USD",
         videoPreapprovalOffered: true,
         videoRequestHash: requestHash,
-        videoGeneration: {
-          providerId: "openrouter",
-          model: "google/veo-3.1",
-          durationSeconds: 8,
-          estimatedCostUsd: 3.2,
-        },
+        videoGeneration:
+          choice === "missing quote"
+            ? undefined
+            : {
+                providerId: "openrouter",
+                model: "google/veo-3.1",
+                durationSeconds: 8,
+                estimatedCostUsd: 3.2,
+              },
       },
       linkage: {
         workspaceId: "default",
@@ -167,6 +170,13 @@ describe("Chat blockers", () => {
         </QueryClientProvider>,
       ),
     );
+    if (choice === "missing quote") {
+      await vi.waitFor(() => expect(findButton("Deny")?.disabled).toBe(false));
+      await act(async () => vi.dynamicImportSettled());
+      expect(findButton("Approve once")).toBeUndefined();
+      expect(findButton("Approve and allow 2 more…")).toBeUndefined();
+      return;
+    }
     await vi.waitFor(() => {
       expect(container.textContent).toContain("OpenRouter · google/veo-3.1 · 8s · estimated $3.20 USD");
       expect(findButton("Approve once")?.disabled).toBe(false);

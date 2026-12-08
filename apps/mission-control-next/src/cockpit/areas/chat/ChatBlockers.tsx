@@ -5,7 +5,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import type { ChatThreadTurnRecord, ToolGrantRecord } from "@goatcitadel/contracts";
-import { approvalTargetLine } from "@goatcitadel/contracts/approval-target";
+
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { useEffect, useRef, useState } from "react";
 import { AttachmentImage } from "../../ui/AttachmentImage";
@@ -292,13 +292,11 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
             inlineDangerReview
             reviewAgain={Boolean(rereview)}
             withholdApprove={Boolean(
-              (reviewedApproval?.kind === "video.generate" &&
-                !approvalTargetLine(reviewedApproval.kind, reviewedApproval.preview)) ||
-              (rereview &&
-                (rereview.phase !== "ready" ||
-                  reviewedApproval?.preview?.reviewKind !== "mcp.operation" ||
-                  typeof reviewedApproval.preview.requestArguments !== "string" ||
-                  reviewedApproval.riskLevel !== "danger")),
+              rereview &&
+              (rereview.phase !== "ready" ||
+                reviewedApproval?.preview?.reviewKind !== "mcp.operation" ||
+                typeof reviewedApproval.preview.requestArguments !== "string" ||
+                reviewedApproval.riskLevel !== "danger"),
             )}
             specialistEvidence={specialistEvidence}
             recordPending={recordQuery.isPending && !recordQuery.isError}
