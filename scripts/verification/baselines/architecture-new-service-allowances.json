@@ -3517,6 +3517,14 @@
       "evidence": "Focused artifact and attachment tests cover media scope, persistence, and Library filtering.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/recommended-skill-catalog.ts",
+      "planStep": "C0",
+      "reason": "F13 Task 13.2 reads and validates the bounded shipped Recommended skills manifest.",
+      "evidence": "recommended-skill-catalog.test.ts covers the shipped inventory and invalid manifest boundaries.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

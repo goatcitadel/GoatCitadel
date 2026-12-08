@@ -1,5 +1,8 @@
 import type { CapabilitySkillDiscoverItem } from "@goatcitadel/contracts";
+import { connectorSetupHref } from "../../../app/routes";
+import { cn } from "../../../lib/cn";
 import { Button } from "../../../ui/Button";
+import { NativeOwnerLink } from "../../../ui/NativeOwnerLink";
 import { StatusBadge } from "../../../ui/StatusBadge";
 import { TechnicalDetails } from "../../../ui/TechnicalDetails";
 import { LetterIcon } from "../LetterIcon";
@@ -23,21 +26,38 @@ export interface DiscoverRowProps {
  */
 export function DiscoverRow({ item, onInstall, onContinue, onView, onViewDetails }: DiscoverRowProps) {
   const state = presentDiscoverState(item.state);
-  const action = discoverAction(item);
+  const nativeTrello = item.recommendation?.connectorId === "productivity.trello";
+  const action = nativeTrello ? { kind: "none" as const } : discoverAction(item);
   return (
     <li className="relative min-w-0 rounded-lg border border-line-subtle bg-raised p-3">
-      <div className="flex min-w-0 items-start gap-3">
+      <div
+        className={
+          nativeTrello
+            ? "cockpit-discover-connector-grid grid min-w-0 items-start gap-3"
+            : "flex min-w-0 items-start gap-3"
+        }
+      >
         <LetterIcon name={item.name} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <h3 className="min-w-0 truncate text-base font-semibold text-fg">{item.name}</h3>
-            <span className="shrink-0 text-xs text-fg-muted">From {item.providerLabel}</span>
+            <span className="text-xs text-fg-muted">
+              {nativeTrello ? "Native connector" : `From ${item.providerLabel}`}
+            </span>
           </div>
-          {item.description ? <p className="mt-0.5 truncate text-sm text-fg-secondary">{item.description}</p> : null}
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <StatusBadge status={state} />
-            {item.state === "view_only" ? <span className="text-sm text-fg-secondary">{VIEW_ONLY_NOTE}</span> : null}
-          </div>
+          {item.description ? (
+            <p className={cn("mt-0.5 text-sm text-fg-secondary", item.recommendation ? "break-words" : "truncate")}>
+              {item.description}
+            </p>
+          ) : null}
+          {!nativeTrello ? (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <StatusBadge status={state} />
+              {item.state === "view_only" && !item.recommendation ? (
+                <span className="text-sm text-fg-secondary">{VIEW_ONLY_NOTE}</span>
+              ) : null}
+            </div>
+          ) : null}
           {item.listingUrl && action.kind !== "details" ? (
             <div className="mt-1">
               <TechnicalDetails>
@@ -46,6 +66,15 @@ export function DiscoverRow({ item, onInstall, onContinue, onView, onViewDetails
             </div>
           ) : null}
         </div>
+        {nativeTrello ? (
+          <NativeOwnerLink
+            href={connectorSetupHref("integrations")}
+            scope={item.id}
+            className="col-start-2 max-w-full rounded-md border border-line-control px-2.5 py-1.5 text-sm font-medium sm:col-start-3 sm:row-start-1"
+          >
+            Open Trello connection
+          </NativeOwnerLink>
+        ) : null}
         {/* The name comes last so the accessible name starts with the visible word. */}
         {action.kind === "install" ? (
           <Button size="sm" variant="primary" aria-label={`Install ${item.name}`} onClick={() => onInstall(item)}>

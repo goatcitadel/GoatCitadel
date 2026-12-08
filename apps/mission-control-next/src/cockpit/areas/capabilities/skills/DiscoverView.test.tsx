@@ -101,6 +101,22 @@ const CURATED = offer({
 });
 
 const PLAIN = [HIMALAYA, GITHUB, STAGED, REVIEW, CURATED];
+const TRELLO = offer({
+  id: "connector:productivity.trello",
+  name: "Trello",
+  category: "planning",
+  state: "view_only",
+  recommendation: { order: 27, connectorId: "productivity.trello" },
+});
+const HUMANIZER = offer({
+  id: "pack:humanizer",
+  name: "Humanizer",
+  description: "Installation requires conditional review in Skill Hub.",
+  category: "writing",
+  state: "view_only",
+  recommendation: { order: 7 },
+});
+const RECOMMENDED = [TRELLO, REVIEW, HUMANIZER, { ...HIMALAYA, recommendation: { order: 0 } }, GITHUB];
 
 function discoverOf(
   items: readonly CapabilitySkillDiscoverItem[] = PLAIN,
@@ -271,6 +287,49 @@ describe("Discover", () => {
     expect(container.querySelector('[role="search"] label')?.textContent).toBe("Skills search");
     expect(searchBox().placeholder).toBe('Try "coding"');
     expect(section("Suggested skills")?.querySelector("ul")?.className).toBe("grid grid-cols-1 gap-2 sm:grid-cols-2");
+  });
+
+  it("groups the recommended rows in catalog order, keeping the existing source filter", async () => {
+    api.fetchCapabilitySkillDiscover.mockResolvedValue(discoverOf(RECOMMENDED));
+    await render();
+
+    const recommended = section("Recommended")!;
+    expect(recommended.textContent).toContain("3 recommendations");
+    expect([...recommended.querySelectorAll("h3")].map((heading) => heading.textContent)).toEqual([
+      "Himalaya",
+      "Humanizer",
+      "Trello",
+    ]);
+    expect(names()).toEqual(["Himalaya", "Humanizer", "Trello", "Design review", "GitHub CLI"]);
+    expect(rowOf("Humanizer").textContent).toContain("Installation requires conditional review");
+    expect(button("Install Humanizer")).toBeUndefined();
+    expect(button("View details for Humanizer")).toBeDefined();
+    const trello = rowOf("Trello");
+    expect(trello.textContent).toContain("Native connector");
+    expect(trello.textContent).not.toContain("View only");
+    expect(trello.querySelector("a")?.textContent).toBe("Open Trello connection");
+    expect(trello.querySelector("button")).toBeNull();
+
+    await click(button("AgentSkill"));
+    expect(section("Recommended")).toBeUndefined();
+    expect(names()).toEqual(["Design review"]);
+  });
+
+  it("shows matching recommendations once under Search results", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    api.fetchCapabilitySkillDiscover.mockImplementation(async (_workspaceId: string, options: { q?: string }) =>
+      options.q ? discoverOf([TRELLO], { query: options.q }) : discoverOf(RECOMMENDED),
+    );
+    await act(async () => root.render(tabElement()));
+    await advance(0);
+    await type("trello");
+    await advance(400);
+    await advance(0);
+
+    expect(section("Recommended")).toBeUndefined();
+    expect(section("Search results")?.querySelectorAll("li")).toHaveLength(1);
+    expect(names()).toEqual(["Trello"]);
+    expect(section("Search results")?.textContent).toContain("1 result");
   });
 
   it("searches after a pause, from two characters", async () => {

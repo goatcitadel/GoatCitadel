@@ -129,6 +129,17 @@ export const SHIPPED_SKILL_CATEGORIES: Readonly<Record<string, SkillCategoryId>>
   "extra:spike": "coding",
   "extra:adversarial-ux-test": "design",
   "extra:excel-author": "operations",
+  "extra:humanizer": "writing",
+  "extra:docker-management": "operations",
+  "extra:fastmcp": "automation",
+  "extra:rss-feeds": "research",
+  "extra:arxiv": "research",
+  "extra:domain-intel": "research",
+  "extra:meeting-action-items": "planning",
+  "extra:document-to-action-items": "planning",
+  "extra:weekly-review-planning": "planning",
+  "extra:maps": "personal",
+  "extra:weather": "personal",
 };
 
 /**

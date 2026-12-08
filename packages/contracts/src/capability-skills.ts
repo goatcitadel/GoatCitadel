@@ -414,6 +414,8 @@ export interface CapabilitySkillDiscoverItem {
   /** `GoatCitadel` for the packs; else the provider's own name, such as `AgentSkill`. */
   providerLabel: string;
   state: CapabilitySkillDiscoverState;
+  /** Position in the shipped Recommended catalog, with the native connector ID where applicable. */
+  recommendation?: { order: number; connectorId?: "productivity.trello" };
   /**
    * What an install checks. Only a pack, or an `https` address on one of `TRUSTED_GIT_FORGE_HOSTS` whose entry is
    * installable, has one; every other item is only a listing and has none.
