@@ -297,6 +297,27 @@ describe("Install panel: what the operator judges", () => {
     expect(section("What it does")?.textContent).toContain("Read, search, organise and send mail.");
   });
 
+  it("shows prerequisites for a new pack separately from provenance and requested access", async () => {
+    server = checked({ name: "Excel author", source: { kind: "pack", packId: "excel-author" } });
+    await render();
+
+    const requirements = section("Needs on this computer")!;
+    expect([...requirements.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["Python", "openpyxl"]);
+    expect(section("Where it comes from")?.textContent).toContain("Apache-2.0");
+    expect(requirements.textContent).toContain("Set these up on the computer running GoatCitadel.");
+  });
+
+  it("keeps provenance for a prose-only pack without an empty prerequisites section", async () => {
+    server = checked({ name: "Simple English", source: { kind: "pack", packId: "simple-english" }, asksFor: NO_ASKS });
+    await render();
+
+    expect(section("Where it comes from")?.textContent).toContain(
+      "Hermes Agent optional-skills/creative/simple-english",
+    );
+    expect(headings()).not.toContain("Needs on this computer");
+    expect(lines("What it asks for")).toEqual(["Nothing beyond its instructions"]);
+  });
+
   it("omits What it does when the source has no description", async () => {
     server = checked({
       name: "acme-skills",

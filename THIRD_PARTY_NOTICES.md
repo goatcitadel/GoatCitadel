@@ -125,3 +125,26 @@ SOFTWARE.
 | --- | --- | --- | --- |
 | `apps/mission-control-next/public/canvas-widget-frame.html` | `apps/desktop/src/components/assistant-ui/inline-preview-directive.tsx` | `11e2cf1c76` | Adapted the per-mount token for isolated frame sizing. |
 | `packages/memory-core/src/trivial-prompt.ts` | `agent/memory_provider.py` | `11e2cf1c76` | Python regex translated to TypeScript. |
+
+## F13 skill import packs
+
+GoatCitadel distributes adapted Markdown instructions from the sources below. Each pack includes its license and an UPSTREAM.md with the source revision, modifications and file hashes. Additional notices travel with the packs that use separately licensed material.
+
+| Vendored path | Pinned source | License |
+| --- | --- | --- |
+| `skills/import-packs/one-three-one-rule` | [Hermes Agent optional-skills/communication/one-three-one-rule/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/communication/one-three-one-rule/SKILL.md) | MIT |
+| `skills/import-packs/decision-questionnaire` | [Hermes Agent optional-skills/productivity/decision-questionnaire/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/productivity/decision-questionnaire/SKILL.md) | MIT |
+| `skills/import-packs/creative-ideation` | [Hermes Agent optional-skills/creative/creative-ideation/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/creative/creative-ideation/SKILL.md) | MIT |
+| `skills/import-packs/simple-english` | [Hermes Agent optional-skills/creative/simple-english/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/creative/simple-english/SKILL.md) | MIT |
+| `skills/import-packs/excalidraw` | [Hermes Agent optional-skills/creative/excalidraw/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/creative/excalidraw/SKILL.md) | MIT |
+| `skills/import-packs/concept-diagrams` | [Hermes Agent optional-skills/creative/concept-diagrams/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/creative/concept-diagrams/SKILL.md) | MIT |
+| `skills/import-packs/architecture-diagram` | [Hermes Agent skills/creative/architecture-diagram/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/skills/creative/architecture-diagram/SKILL.md) | MIT |
+| `skills/import-packs/code-wiki` | [Hermes Agent optional-skills/software-development/code-wiki/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/code-wiki/SKILL.md) | MIT |
+| `skills/import-packs/pr-lens` | [Hermes Agent optional-skills/software-development/pr-lens/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/pr-lens/SKILL.md) | MIT |
+| `skills/import-packs/ast-grep` | [Hermes Agent optional-skills/software-development/ast-grep/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/ast-grep/SKILL.md) | MIT |
+| `skills/import-packs/node-inspect-debugger` | [Hermes Agent optional-skills/software-development/node-inspect-debugger/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/node-inspect-debugger/SKILL.md) | MIT |
+| `skills/import-packs/python-debugpy` | [Hermes Agent optional-skills/software-development/python-debugpy/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/python-debugpy/SKILL.md) | MIT |
+| `skills/import-packs/rest-graphql-debug` | [Hermes Agent optional-skills/software-development/rest-graphql-debug/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/software-development/rest-graphql-debug/SKILL.md) | MIT |
+| `skills/import-packs/spike` | [Hermes Agent skills/software-development/spike/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/skills/software-development/spike/SKILL.md) | MIT |
+| `skills/import-packs/adversarial-ux-test` | [Hermes Agent optional-skills/dogfood/adversarial-ux-test/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/dogfood/adversarial-ux-test/SKILL.md) | MIT |
+| `skills/import-packs/excel-author` | [Hermes Agent optional-skills/finance/excel-author/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/optional-skills/finance/excel-author/SKILL.md) | Apache-2.0 |
