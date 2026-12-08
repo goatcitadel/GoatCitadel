@@ -7,7 +7,7 @@ import {
 import {
   allProvidersAnswered,
   buildListingItems,
-  buildPackItems,
+  buildLocalSkillItems,
   indexInstalledSources,
   indexInstalling,
   providerLabelsOf,
@@ -15,6 +15,7 @@ import {
 } from "./capability-skill-discover-projection.js";
 import { createUsageCache, type UsageCache } from "./capability-usage-cache.js";
 import { projectImportProvenanceReferencesForPublic } from "./import-provenance-public-projection.js";
+import type { RecommendedSkillEntry } from "./recommended-skill-catalog.js";
 import type { InstalledSkillSource, SkillSourceCatalog, SkillSourceReadOptions } from "./skill-import-service.js";
 
 /** How long the marketplaces' answer is kept before they are asked again. */
@@ -42,6 +43,9 @@ export interface CapabilitySkillDiscoverSources {
 export interface CapabilitySkillDiscoverOptions {
   /** The clock the marketplaces' cache counts its 10 minutes on. */
   now?: () => Date;
+  readRecommendedSkills?: () => Promise<readonly RecommendedSkillEntry[]>;
+  /** The caller logs a fixed message without manifest text, paths, or raw errors. */
+  reportRecommendationFailure?: () => void;
   /** Logs an installs read that failed without logging itself (anything but `ServiceUnavailableError`), once. */
   reportFailure?: (error: unknown) => void;
 }
@@ -64,12 +68,13 @@ class UnkeptCatalog extends Error {
  */
 export class CapabilitySkillDiscoverService {
   private readonly marketplaces: UsageCache<SkillSourceCatalog>;
+  private recommendedSkills?: Promise<readonly RecommendedSkillEntry[]>;
   private readonly now: () => Date;
   private readonly reportFailure: ((error: unknown) => void) | undefined;
 
   public constructor(
     private readonly sources: CapabilitySkillDiscoverSources,
-    options: CapabilitySkillDiscoverOptions = {},
+    private readonly options: CapabilitySkillDiscoverOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
     this.reportFailure = options.reportFailure;
@@ -92,9 +97,10 @@ export class CapabilitySkillDiscoverService {
     request: { query?: string; refresh?: boolean } = {},
   ): Promise<CapabilitySkillDiscoverResponse> {
     const query = request.query?.trim().toLowerCase() || undefined;
-    const [catalog, installs] = await Promise.all([
+    const [catalog, installs, recommendations] = await Promise.all([
       query ? this.readMarketplaces(request.refresh === true) : this.sources.readSourceCatalog({ network: false }),
       this.readInstalls(workspaceId),
+      this.readRecommendations(),
     ]);
     // The same public projection the skill sources route applies: a listing's address can carry a credential.
     const listed = projectImportProvenanceReferencesForPublic(
@@ -108,10 +114,23 @@ export class CapabilitySkillDiscoverService {
     return {
       // The term as the source owner read it, through the same public projection the skill sources route echoes it with.
       ...(listed.query ? { query: listed.query } : {}),
-      items: [...buildPackItems(context, query), ...buildListingItems(listed.items, context)],
+      items: [...buildLocalSkillItems(context, query, recommendations), ...buildListingItems(listed.items, context)],
       unavailableProviders: unavailableProviderLabels(listed.providers),
       generatedAt: this.now().toISOString(),
     };
+  }
+
+  /** Share the first read across requests and keep a valid catalog for this Gateway's lifetime. */
+  private readRecommendations(): Promise<readonly RecommendedSkillEntry[]> {
+    const read = this.options.readRecommendedSkills;
+    if (!read) return Promise.resolve([]);
+    return (this.recommendedSkills ??= Promise.resolve()
+      .then(read)
+      .catch(() => {
+        this.recommendedSkills = undefined;
+        this.options.reportRecommendationFailure?.();
+        return [];
+      }));
   }
 
   /** The kept marketplace answer, or a fresh one. An answer with a marketplace down is used once and not kept. */

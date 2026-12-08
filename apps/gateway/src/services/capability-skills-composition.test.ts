@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { SHIPPED_SKILL_PACKS } from "@goatcitadel/contracts";
 import type {
@@ -330,6 +331,20 @@ describe("composeCapabilitySkills", () => {
       "extra:github-cli": "built_in",
       "extra:himalaya": "imported",
     });
+  });
+
+  it("loads recommendations from the installed pack root without starting Skill Hub review", async () => {
+    const parts = owners({ rootDir: fileURLToPath(new URL("../../../../", import.meta.url)) });
+    const response = await composeCapabilitySkills(parts).discover.list("workspace-a");
+
+    expect(response.items.filter((item) => item.recommendation)).toHaveLength(28);
+    expect(response.items.find((item) => item.id === "connector:productivity.trello")).toMatchObject({
+      state: "view_only",
+      recommendation: { order: 27, connectorId: "productivity.trello" },
+    });
+    expect(parts.skillSources.readSourceCatalog).toHaveBeenCalledExactlyOnceWith({ network: false });
+    expect(parts.skillHub.reviewSkillHubSource).not.toHaveBeenCalled();
+    expect(parts.skillHub.createSkillHubApproval).not.toHaveBeenCalled();
   });
 
   it("knows GatewayService loads extra skills from skills/extra alone and packs from skills/import-packs", () => {
@@ -682,6 +697,7 @@ describe("composeCapabilitySkills discover", () => {
       100,
     );
     expect(response.items.map((item) => item.id)).toEqual(SHIPPED_SKILL_PACKS.map((pack) => `pack:${pack.packId}`));
+    expect(response.items.every((item) => item.recommendation === undefined)).toBe(true);
   });
 
   it("marks a source installing from the same installs the Skills tab lists", async () => {

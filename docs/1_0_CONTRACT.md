@@ -234,3 +234,9 @@ The Gateway deduplicates deliveries durably. It stores redacted payloads as untr
 ## Reviewed skill packs
 
 The first F13 cohort adds 16 governed import packs to **Capabilities › Skills › Discover**. The packs ship as Markdown and license materials with pinned source and file hashes. Discover shows operator-managed prerequisites in the review panel. Skill Hub reviews each pack before the existing install-inactive and activation approvals govern when it becomes callable.
+
+## Recommended skills
+
+Cockpit **Capabilities › Skills › Discover** lists 28 recommendations in the order reviewed for 1.0. The catalog includes 27 shipped import packs and the existing Trello connection. Trello opens the native connector setup. The two older CLI packs remain in Discover.
+
+The packs contain adapted Markdown and license materials. Each pack records pinned source revisions, changes, and SHA-256 hashes for original and shipped files. Operator-managed prerequisites are shown in the review panel. The Gateway reviews each pack through Skill Hub, then the existing install-inactive and activation approvals govern when it becomes callable. Humanizer remains visible for inspection with installation blocked by the existing review policy for wording that could obscure safety, policy, or runtime meaning.

@@ -167,6 +167,7 @@ async function type(value: string) {
 }
 
 beforeEach(() => {
+  prefs.activeWorkspaceId = "ws-1";
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
     matches: false,
@@ -224,6 +225,34 @@ afterEach(() => {
 });
 
 describe("Opening the install panel", () => {
+  it("navigates directly to Trello’s native connection without asking Skill Hub to install anything", async () => {
+    api.fetchCapabilitySkillDiscover.mockResolvedValue({
+      items: [
+        {
+          id: "connector:productivity.trello",
+          name: "Trello",
+          description: "Work with boards and cards.",
+          category: "planning",
+          provider: "goatcitadel",
+          providerLabel: "GoatCitadel",
+          state: "view_only",
+          recommendation: { order: 27, connectorId: "productivity.trello" },
+        },
+      ],
+      unavailableProviders: [],
+      generatedAt: "",
+    });
+    await renderTab("/capabilities/skills?view=discover&shell=cockpit");
+    const link = [...container.querySelectorAll("a")].find((entry) => entry.textContent === "Open Trello connection");
+    await press(link);
+
+    expect(address()).toBe("/capabilities/connectors/advanced?shell=cockpit");
+    expect(window.location.hash).toBe("#integration-connections");
+    expect(prefs.activeWorkspaceId).toBe("ws-1");
+    expect(api.reviewCapabilitySkill).not.toHaveBeenCalled();
+    expect(api.requestCapabilitySkillOperation).not.toHaveBeenCalled();
+  });
+
   it("checks a Discover source in the panel, then names the check in the address", async () => {
     let answer!: (install: CapabilitySkillInstall) => void;
     api.reviewCapabilitySkill.mockImplementation(
@@ -232,6 +261,11 @@ describe("Opening the install panel", () => {
           answer = resolve;
         }),
     );
+    api.fetchCapabilitySkillDiscover.mockResolvedValue({
+      items: [{ ...HIMALAYA, recommendation: { order: 0 } }],
+      unavailableProviders: [],
+      generatedAt: "",
+    });
     await renderTab("/capabilities/skills?view=discover&shell=cockpit");
     await press(button("Install Himalaya"));
 
@@ -251,6 +285,35 @@ describe("Opening the install panel", () => {
     expect(inspectorNamed("Himalaya")).not.toBeNull();
     expect(button("Install and switch on", body())).toBeDefined();
     expect(api.reviewCapabilitySkill).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a recommended review on workspace switch and ignores the previous check's late response", async () => {
+    let answer!: (install: CapabilitySkillInstall) => void;
+    api.reviewCapabilitySkill.mockImplementation(
+      () =>
+        new Promise<CapabilitySkillInstall>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    api.fetchCapabilitySkillDiscover.mockImplementation(async (workspaceId: string) => ({
+      items: [{ ...HIMALAYA, recommendation: { order: 0 } }, ...(workspaceId === "ws-1" ? [STAGED] : [])],
+      unavailableProviders: [],
+      generatedAt: "",
+    }));
+    await renderTab("/capabilities/skills?view=discover&shell=cockpit");
+    await press(button("Install Himalaya"));
+    expect(inspectorNamed("Himalaya")).not.toBeNull();
+
+    prefs.activeWorkspaceId = "ws-2";
+    await renderTab(address());
+    expect(body()).toBeNull();
+    expect(button("Continue GitHub CLI")).toBeUndefined();
+
+    await act(async () => answer(checked()));
+    await settle();
+    expect(body()).toBeNull();
+    expect(address()).toBe("/capabilities/skills?view=discover&shell=cockpit");
+    expect(api.requestCapabilitySkillOperation).not.toHaveBeenCalled();
   });
 
   it("reopens an install from its address and closes back to the view it came from", async () => {

@@ -33,6 +33,7 @@ import { CapabilitySkillDiscoverService } from "./capability-skill-discover-serv
 import { CapabilitySkillUsageService } from "./capability-skill-usage-service.js";
 import type { ShippedSkillDirs } from "./capability-skills-projection.js";
 import { CapabilitySkillsService, type CapabilitySkillsSource } from "./capability-skills-service.js";
+import { readRecommendedSkillCatalog } from "./recommended-skill-catalog.js";
 import type {
   CreateSkillHubOperatorApprovalInput,
   CreateSkillHubOperatorApprovalResponse,
@@ -223,7 +224,8 @@ export function composeCapabilitySkills({
   skillSources,
 }: CapabilitySkillsOwners): CapabilitySkills {
   const readApprovalSkipSetting = () => features.isFeatureEnabled("settingsApprovalSkipEnabled");
-  const shipped = shippedSkillDirs(rootDir);
+  const packRoot = path.resolve(rootDir, "skills", "import-packs");
+  const shipped = shippedSkillDirs(packRoot);
   const skillsService = new CapabilitySkillsService(
     {
       // Every skill, whatever the workspace's choices, so the operator can see and switch the ones they leave out;
@@ -291,7 +293,11 @@ export function composeCapabilitySkills({
         // failed Skill Hub read itself, so Discover logs only what else it throws.
         listInstalls: async (workspaceId) => (await skillsService.installs(workspaceId)).installs,
       },
-      { reportFailure: (error) => reportFailedRead("skill_hub", error) },
+      {
+        reportFailure: (error) => reportFailedRead("skill_hub", error),
+        readRecommendedSkills: () => readRecommendedSkillCatalog(packRoot),
+        reportRecommendationFailure: () => log.warn("the recommended skill catalog could not be read"),
+      },
     ),
     revokeSkillForPluginUninstall: (input) => actions.revokeForPluginUninstall(input),
   };
@@ -301,8 +307,7 @@ export function composeCapabilitySkills({
  * The folder Skill Hub's pack review resolves each shipped pack to (`path.join(path.resolve(packRoot), packId)`), which
  * an install records as its source.
  */
-function shippedSkillDirs(rootDir: string): ShippedSkillDirs {
-  const packRoot = path.resolve(path.join(rootDir, "skills", "import-packs"));
+function shippedSkillDirs(packRoot: string): ShippedSkillDirs {
   return {
     packs: new Set(SHIPPED_SKILL_PACKS.map((pack) => path.join(packRoot, pack.packId))),
   };
