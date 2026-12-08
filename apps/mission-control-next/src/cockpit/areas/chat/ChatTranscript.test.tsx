@@ -1378,6 +1378,57 @@ describe("ChatTranscript", () => {
     expect(container.textContent).toContain("Reported files");
   });
 
+  it("places saved images and videos in the assistant reply", async () => {
+    const recorded = turn("media-turn", true);
+    const artifact = {
+      sourceSurface: "chat" as const,
+      version: 1,
+      createdAt: "2026-09-28T00:00:00Z",
+    };
+    recorded.generatedArtifacts = [
+      {
+        ...artifact,
+        artifactId: "image",
+        kind: "image",
+        title: "Lake",
+        media: {
+          attachmentId: "image-attachment",
+          fileName: "lake.png",
+          mimeType: "image/png",
+          sizeBytes: 20,
+          sha256: "a".repeat(64),
+        },
+      },
+      {
+        ...artifact,
+        artifactId: "video",
+        kind: "video",
+        title: "Lake clip",
+        media: {
+          attachmentId: "video-attachment",
+          fileName: "lake.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 50 * 1024 * 1024,
+          sha256: "b".repeat(64),
+          durationSeconds: 5,
+        },
+      },
+    ];
+    await act(async () =>
+      renderWithProviders(
+        <InspectorProvider>
+          <ChatTranscript props={sessionProps([recorded])} />
+        </InspectorProvider>,
+      ),
+    );
+    await act(async () => vi.dynamicImportSettled());
+    const results = container.querySelector('[aria-label="Generated media"]');
+    expect(results?.textContent).toContain("lake.png");
+    expect(results?.textContent).toContain("lake.mp4");
+    expect(results?.textContent).toContain("Load video preview");
+    expect(results?.querySelector('[aria-label="Download attachment lake.mp4"]')).toBeTruthy();
+  });
+
   it("opens a Gateway-recorded artifact from its turn", async () => {
     const recorded = turn("artifact-turn", true);
     recorded.generatedArtifacts = [

@@ -355,7 +355,7 @@ export interface DurableWorkflowExecutorRegistry {
   ): Promise<void>;
 }
 
-type DurableWorkflowCompletionHost = Pick<
+export type DurableWorkflowCompletionHost = Pick<
   DurableExecutionHost,
   "storage" | "publishRealtime" | "recordDurableTimelineEvent" | "recordImprovementDurableRunCompletion"
 >;
@@ -1184,7 +1184,7 @@ function buildDurableWorkflowExecutorsFromExecutionHost(
 
 // ---------- Workflow execution helpers ----------
 
-async function completeDurableWorkflowRun(
+export async function completeDurableWorkflowRun(
   host: DurableWorkflowCompletionHost,
   run: DurableRunRecord,
   checkpointState: Record<string, unknown>,
@@ -1231,7 +1231,7 @@ async function completeDurableWorkflowRun(
   return completed;
 }
 
-async function failDurableWorkflowRun(
+export async function failDurableWorkflowRun(
   host: DurableWorkflowCompletionHost,
   run: DurableRunRecord,
   checkpointState: Record<string, unknown>,
@@ -1279,7 +1279,7 @@ async function failDurableWorkflowRun(
   });
 }
 
-async function lockExpectedFreshExecutionLease(
+export async function lockExpectedFreshExecutionLease(
   host: DurableWorkflowCompletionHost,
   claimed: DurableRunRecord,
 ): Promise<DurableRunRecord | undefined> {
@@ -1312,7 +1312,7 @@ function publishDurableWorkflowProjectionSafely(
   });
 }
 
-async function runDurableCompletionTransaction<T>(
+export async function runDurableCompletionTransaction<T>(
   host: DurableWorkflowCompletionHost,
   callback: () => T | Promise<T>,
 ): Promise<Awaited<T>> {

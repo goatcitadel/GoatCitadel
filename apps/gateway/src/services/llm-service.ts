@@ -1,3 +1,15 @@
+import {
+  generateRegisteredImage,
+  getImageProviderDescriptor,
+  type PaidImageProviderId,
+} from "./media-generation/image-providers.js";
+import {
+  getVideoProviderDescriptor,
+  pollRegisteredVideo,
+  submitRegisteredVideo,
+  type VideoOperationHandle,
+  type VideoProviderSend,
+} from "./media-generation/video-providers.js";
 import { dispatchTrackedMultipartRequest } from "./llm-multipart-dispatch.js";
 /* eslint-disable max-lines -- LLM transport and provider normalization are intentionally centralized until provider seams are split further. */
 import { createHash, randomUUID } from "node:crypto";
@@ -15,11 +27,7 @@ import {
   type BeginModelUsageDispatchInput,
 } from "@goatcitadel/gateway-core";
 import { assertExistingPathRealpathAllowed, assertHostAllowed } from "@goatcitadel/policy-engine";
-import {
-  BoundedResponseReadError,
-  type BoundedResponseReadErrorCode,
-  readBoundedResponseText,
-} from "./bounded-response-reader.js";
+import { readBoundedResponseText } from "./bounded-response-reader.js";
 import { parseProviderJsonResponse } from "./llm-response-parsing.js";
 import { fetchLlmProvider } from "./llm-provider-fetch.js";
 import { modelSupportsDeferredToolLoading, stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
@@ -44,9 +52,10 @@ import type {
   ChatCompletionResponse,
   ChatThinkingLevel,
   ChatProviderFailureRecord,
-  ImageAssetInput,
   ImageGenerationRequest,
   ImageGenerationResponse,
+  VideoGenerationProviderId,
+  VideoGenerationRequest,
   LlmProviderRequestAuthConfig,
   LlmProviderRequestConfig,
   LlmProviderRequestProxyAuthConfig,
@@ -73,7 +82,6 @@ import {
   ConflictError,
   describeAwsAuthModeApiStyleMismatch,
   describeClaudeCodeCliApiStyleMismatch,
-  ExternalServiceError,
   findProviderTemplate,
   inferProviderForModelId,
   isSubscriptionAuthMode,
@@ -172,6 +180,7 @@ export interface LlmRuntimeUpdateInput {
 }
 
 type ResolvedProvider = LlmProviderResolution & {
+  apiKeyFromKeychain?: true;
   credentialType?: GoogleCloudCredentialType;
   credentialSource?: GoogleCloudCredentialSource;
 };
@@ -1834,8 +1843,9 @@ export class LlmService {
     const local = isLocalBillingProvider(provider.providerId);
     const requestAuth = provider.request?.auth;
     const requestAuthSource = resolveRequestAuthSource(requestAuth);
-    const source =
-      resolved.credentialType === "adc"
+    const source = resolved.apiKeyFromKeychain
+      ? "keychain"
+      : resolved.credentialType === "adc"
         ? "adc"
         : resolved.credentialType === "service_account"
           ? resolved.credentialSource === "env"
@@ -1860,267 +1870,211 @@ export class LlmService {
     request: ImageGenerationRequest,
     attributionInput: ModelUsageAttributionContext = {},
   ): Promise<ImageGenerationResponse> {
-    const prompt = request.prompt.trim();
-    if (!prompt) {
-      throw new Error("images requires a non-empty prompt");
-    }
     const attribution = normalizeModelUsageAttribution(
       this.dispatchGuardScope.applyLineage(attributionInput),
       "image_generation",
     );
+    return await generateRegisteredImage(request, attribution, {
+      selectLegacyProvider: (id) => this.selectConfiguredProvider(id),
+      resolveLegacyProvider: async (id) => {
+        const resolved = await this.resolveProvider(id, { requireAuth: true });
+        this.assertProviderHostAllowed(resolved.provider.baseUrl);
+        return resolved;
+      },
+      resolvePaidProvider: (id) => this.resolvePaidImageProvider(id),
+      buildRequestTarget: (resolved, purpose, endpoint, bodyKind) =>
+        this.buildRequestTarget(resolved, purpose, endpoint, bodyKind),
+      postJson: (input) => this.postTrackedJsonRequest(input),
+      postMultipart: (input) => this.postTrackedMultipartRequest(input),
+      selectCodexCoordinator: (provider) => this.resolveRequestModel(provider),
+      codexEventLimit: (provider, model) =>
+        usesOpenAICodexResponsesLite(provider, model) ? MAX_PROVIDER_SSE_EVENTS : 512,
+      resolveTimeout: resolveChatCompletionTimeoutMs,
+      buildHttpError,
+      observeUsage: observeProviderPayloadUsage,
+      observeFailureUsage: observeProviderFailureUsage,
+      attachUsageEvidence: attachProviderUsageEvidence,
+    });
+  }
 
-    const resolved = await this.resolveProvider(request.providerId, { requireAuth: true });
-    this.assertProviderHostAllowed(resolved.provider.baseUrl);
-    if (!supportsImageGenerationProvider(resolved.provider.providerId)) {
-      throw new Error("Image generation currently requires an OpenAI, OpenAI Codex, or Google-compatible provider.");
-    }
-
-    const model = request.model?.trim() || defaultImageModelForProvider(resolved.provider.providerId);
-    const operation =
-      Array.isArray(request.referenceImages) && request.referenceImages.length > 0 ? "edit" : "generate";
-
-    if (isOpenAICodexProvider(resolved.provider)) {
-      const response = await this.generateOpenAICodexImage(request, resolved, model, operation, attribution);
-      return attachImageGenerationEvidence(response, request, {
-        providerId: resolved.provider.providerId,
-        model,
-        operation,
-        prompt,
-      });
-    }
-
-    if (operation === "edit") {
-      const target = this.buildRequestTarget(
-        resolved,
-        "chat",
-        `${resolved.provider.baseUrl}/images/edits`,
-        "multipart",
-      );
-      const formData = new FormData();
-      formData.set("model", model);
-      formData.set("prompt", prompt);
-      if (request.n !== undefined) formData.set("n", String(request.n));
-      if (request.responseFormat && supportsImageResponseFormat(model)) {
-        formData.set("response_format", request.responseFormat);
-      }
-      if (request.quality) formData.set("quality", request.quality);
-      if (request.background) formData.set("background", request.background);
-      if (request.outputFormat) formData.set("output_format", request.outputFormat);
-      if (request.moderation) formData.set("moderation", request.moderation);
-      if (request.size) formData.set("size", request.size);
-
-      const imageField = (request.referenceImages?.length ?? 0) > 1 ? "image[]" : "image";
-      for (const image of request.referenceImages ?? []) {
-        formData.append(imageField, decodeImageAssetToBlob(image), image.fileName ?? "reference.png");
-      }
-      if (request.maskImage) {
-        formData.set("mask", decodeImageAssetToBlob(request.maskImage), request.maskImage.fileName ?? "mask.png");
-      }
-
-      const timeoutMs = resolveChatCompletionTimeoutMs(request.timeoutMs, 120000);
-      const dispatched = await this.postTrackedMultipartRequest({
-        resolved,
-        model,
-        requestedProviderId: attribution.requestedProviderId ?? request.providerId,
-        requestedModelId: attribution.requestedModelId ?? request.model,
+  /** Called by the video workflow after its operator authorization has been verified. */
+  public async submitVideoGeneration(
+    request: VideoGenerationRequest,
+    attributionInput: ModelUsageAttributionContext,
+    signal?: AbortSignal,
+  ): Promise<{ handle: VideoOperationHandle; usageEventIds: string[] }> {
+    const attribution = normalizeModelUsageAttribution(
+      this.dispatchGuardScope.applyLineage(attributionInput),
+      "video_generation",
+    );
+    const provider = await this.resolveVideoProvider(request.providerId);
+    const usageEventIds: string[] = [];
+    const handle = await submitRegisteredVideo(request, async (operation) => {
+      this.assertProviderHostAllowed(operation.url);
+      const target = this.buildRequestTarget(provider, "chat", operation.url);
+      const dispatched = await this.postTrackedJsonRequest({
+        resolved: provider,
+        model: provider.provider.defaultModel,
         attribution,
-        transportAttemptIndex: 0,
         target,
-        formData,
-        timeoutMs,
+        transportAttemptIndex: 0,
+        payload: operation.body ?? {},
+        requestedProviderId: request.providerId,
+        requestedModelId: request.model,
+        timeoutMs: 30_000,
+        signal,
       });
       try {
-        if (isRedirect(dispatched.response.status)) {
-          throw new Error(`image edit blocked redirect (${dispatched.response.status})`);
-        }
         if (!dispatched.response.ok) {
-          throw new Error(await buildHttpError("image edit", dispatched.response));
+          await dispatched.response.body?.cancel();
+          throw new Error(`Video provider rejected submission (${dispatched.response.status}).`);
         }
-        const json = await parseProviderJsonResponse("image edit", dispatched.response);
-        observeProviderPayloadUsage(
-          dispatched.usage,
-          isRecord(json.usage) ? json.usage : undefined,
-          firstNonEmptyString(json.model),
-          { providerId: resolved.provider.providerId, model },
-        );
-        const imageResponse = adaptImageGenerationResponse(json, {
-          providerId: resolved.provider.providerId,
-          model,
-          operation,
-        });
-        const terminal = await dispatched.usage?.succeed();
-        const withUsage = terminal ? { ...imageResponse, modelUsageEventIds: [terminal.eventId] } : imageResponse;
-        return attachImageGenerationEvidence(withUsage, request, {
-          providerId: resolved.provider.providerId,
-          model,
-          operation,
-          prompt,
-        });
+        const response = await parseProviderJsonResponse("video submission", dispatched.response);
+        const event = await dispatched.usage?.succeed();
+        if (event) usageEventIds.push(event.eventId);
+        return response;
       } catch (error) {
         if (error instanceof ModelUsageSettlementError) throw error;
         await dispatched.usage?.fail(error);
         throw error;
       }
-    }
-
-    const target = this.buildRequestTarget(resolved, "chat", `${resolved.provider.baseUrl}/images/generations`);
-    const payload: Record<string, unknown> = {
-      model,
-      prompt,
-    };
-    if (request.n !== undefined) payload.n = request.n;
-    if (request.size) payload.size = request.size;
-    if (request.quality) payload.quality = request.quality;
-    if (request.background) payload.background = request.background;
-    if (request.outputFormat) payload.output_format = request.outputFormat;
-    if (request.responseFormat && supportsImageResponseFormat(model)) {
-      payload.response_format = request.responseFormat;
-    }
-    if (request.moderation) payload.moderation = request.moderation;
-
-    const timeoutMs = resolveChatCompletionTimeoutMs(request.timeoutMs, 120000);
-    const dispatched = await this.postTrackedJsonRequest({
-      resolved,
-      model,
-      requestedProviderId: attribution.requestedProviderId ?? request.providerId,
-      requestedModelId: attribution.requestedModelId ?? request.model,
-      attribution,
-      transportAttemptIndex: 0,
-      target,
-      payload,
-      timeoutMs,
     });
-    try {
-      if (isRedirect(dispatched.response.status)) {
-        throw new Error(`image generation blocked redirect (${dispatched.response.status})`);
-      }
-      if (!dispatched.response.ok) {
-        throw new Error(await buildHttpError("image generation", dispatched.response));
-      }
-      const json = await parseProviderJsonResponse("image generation", dispatched.response);
-      observeProviderPayloadUsage(
-        dispatched.usage,
-        isRecord(json.usage) ? json.usage : undefined,
-        firstNonEmptyString(json.model),
-        { providerId: resolved.provider.providerId, model },
-      );
-      const imageResponse = adaptImageGenerationResponse(json, {
-        providerId: resolved.provider.providerId,
-        model,
-        operation,
-      });
-      const terminal = await dispatched.usage?.succeed();
-      const withUsage = terminal ? { ...imageResponse, modelUsageEventIds: [terminal.eventId] } : imageResponse;
-      return attachImageGenerationEvidence(withUsage, request, {
-        providerId: resolved.provider.providerId,
-        model,
-        operation,
-        prompt,
-      });
-    } catch (error) {
-      if (error instanceof ModelUsageSettlementError) throw error;
-      await dispatched.usage?.fail(error);
-      throw error;
-    }
+    return { handle, usageEventIds };
   }
 
-  private async generateOpenAICodexImage(
-    request: ImageGenerationRequest,
-    resolved: ResolvedProvider,
-    model: string,
-    operation: "generate" | "edit",
-    attribution: ModelUsageAttributionContext,
-  ): Promise<ImageGenerationResponse> {
-    const referenceImages = request.referenceImages ?? [];
-    if (referenceImages.length > 5) {
-      throw new Error("OpenAI Codex image generation supports at most 5 reference images.");
-    }
-    if (request.maskImage) {
-      throw new Error("OpenAI Codex image generation does not support mask images in v1.");
-    }
-    const count = request.n ?? 1;
-    if (!Number.isInteger(count) || count < 1 || count > 4) {
-      throw new Error("OpenAI Codex image generation supports 1 to 4 results.");
-    }
-
-    const target = this.buildRequestTarget(resolved, "responses", `${resolved.provider.baseUrl}/responses`);
-    target.headers.Accept = "text/event-stream";
-    const coordinatorModel = this.resolveRequestModel(resolved.provider);
-    const timeoutMs = resolveChatCompletionTimeoutMs(request.timeoutMs, 180000);
-    const data: ImageGenerationResponse["data"] = [];
-    const eventIds: string[] = [];
-    const content: Array<Record<string, unknown>> = [
-      { type: "input_text", text: request.prompt.trim() },
-      ...referenceImages.map((image) => ({
-        type: "input_image",
-        image_url: toImageDataUrl(image),
-        detail: "auto",
-      })),
-    ];
-
-    // A recovered dispatch (e.g. a token refresh retry) consumes extra transport
-    // indexes, so each image starts after the last index the previous one used.
-    let transportAttemptIndex = 0;
-    for (let index = 0; index < count; index += 1) {
-      let dispatched: LlmTrackedJsonDispatch;
-      try {
-        dispatched = await this.postTrackedJsonRequest({
-          resolved,
-          model,
-          requestedProviderId: attribution.requestedProviderId ?? request.providerId,
-          requestedModelId: attribution.requestedModelId ?? request.model,
-          attribution,
-          transportAttemptIndex,
-          target,
-          payload: buildOpenAICodexImagePayload(request, model, content, coordinatorModel),
-          timeoutMs,
-        });
-      } catch (error) {
-        if (error instanceof ModelUsageSettlementError) throw error;
-        throw normalizeOpenAICodexImageResponseError(error);
+  public async pollVideoGeneration(handle: VideoOperationHandle, signal?: AbortSignal) {
+    const provider = await this.resolveVideoProvider(handle.providerId);
+    return await pollRegisteredVideo(handle, async (operation: Parameters<VideoProviderSend>[0]) => {
+      this.assertProviderHostAllowed(operation.url);
+      const target = this.buildRequestTarget(provider, "chat", operation.url);
+      const timeout = AbortSignal.timeout(30_000);
+      const response = await fetchLlmProvider(target.url, {
+        method: "GET",
+        headers: target.headers,
+        redirect: "manual",
+        dispatcher: target.dispatcher,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Video provider rejected status polling (${response.status}).`);
       }
-      transportAttemptIndex = (dispatched.lastTransportAttemptIndex ?? transportAttemptIndex) + 1;
-      eventIds.push(...(dispatched.priorModelUsageEventIds ?? []));
-      if (dispatched.usage) eventIds.push(dispatched.usage.eventId);
-      try {
-        if (isRedirect(dispatched.response.status)) {
-          throw new Error(`OpenAI Codex image generation blocked redirect (${dispatched.response.status})`);
-        }
-        if (!dispatched.response.ok) {
-          throw new Error(await buildHttpError("OpenAI Codex image generation", dispatched.response));
-        }
-        const adapted = await adaptOpenAICodexImageResponse(
-          dispatched.response,
-          model,
-          timeoutMs,
-          usesOpenAICodexResponsesLite(resolved.provider, coordinatorModel)
-            ? MAX_PROVIDER_SSE_EVENTS
-            : MAX_CODEX_IMAGE_SSE_EVENTS,
-        );
-        data.push(...adapted.data);
-        observeProviderPayloadUsage(dispatched.usage, adapted.usage, adapted.model, {
-          providerId: resolved.provider.providerId,
-          model,
-        });
-        await dispatched.usage?.succeed();
-      } catch (error) {
-        if (error instanceof ModelUsageSettlementError) throw error;
-        const surfacedError = normalizeOpenAICodexImageResponseError(error);
-        observeProviderFailureUsage(dispatched.usage, surfacedError, {
-          providerId: resolved.provider.providerId,
-          model,
-        });
-        await dispatched.usage?.fail(surfacedError);
-        throw surfacedError;
-      }
-    }
+      return parseProviderJsonResponse("video status", response);
+    });
+  }
 
+  public async openVideoGenerationResult(
+    providerId: VideoGenerationProviderId,
+    result: { url: string; providerAuth: boolean },
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const descriptor = getVideoProviderDescriptor(providerId);
+    const url = URL.parse(result.url);
+    if (!descriptor || !url || url.protocol !== "https:" || url.username || url.password || url.hash) {
+      throw new Error("Video provider returned an invalid result location.");
+    }
+    const trustedApi =
+      result.providerAuth &&
+      url.origin === descriptor.apiOrigin &&
+      ((providerId === "google" && /^\/v1beta\/files\/[A-Za-z0-9_-]+:download$/u.test(url.pathname)) ||
+        (providerId === "openrouter" && /^\/api\/v1\/videos\/[A-Za-z0-9_-]+\/content$/u.test(url.pathname)));
+    if (result.providerAuth && !trustedApi) throw new Error("Video provider returned an invalid credential target.");
+
+    const timeout = AbortSignal.timeout(120_000);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const openUncredentialed = async (target: URL): Promise<Response> => {
+      if (target.protocol !== "https:" || target.username || target.password || target.hash) {
+        throw new Error("Video download requires HTTPS without embedded credentials.");
+      }
+      assertHostAllowed(target.href, this.networkAllowlist);
+      return await fetchLlmProvider(target.href, {
+        redirect: "manual",
+        dispatcher: this.resolveRequestDispatcher(target, undefined, undefined),
+        signal: requestSignal,
+      });
+    };
+    if (!trustedApi) return openUncredentialed(url);
+
+    this.assertProviderHostAllowed(url.href);
+    const resolved = await this.resolveVideoProvider(providerId);
+    const target = this.buildRequestTarget(resolved, "chat", url.href);
+    const response = await fetchLlmProvider(target.url, {
+      headers: target.headers,
+      redirect: "manual",
+      dispatcher: target.dispatcher,
+      signal: requestSignal,
+    });
+    if (response.status < 300 || response.status >= 400) return response;
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    const redirect = location ? URL.parse(location, url) : null;
+    if (!redirect) throw new Error("Video provider returned an invalid download redirect.");
+    return openUncredentialed(redirect);
+  }
+
+  public isVideoProviderReady(id: VideoGenerationProviderId): boolean {
+    const descriptor = getVideoProviderDescriptor(id);
+    const provider = this.listProviders({ includeKnownKeychainPresence: true, useCache: true }).find(
+      (entry) => entry.providerId === id,
+    );
+    const origin = provider && URL.parse(provider.baseUrl)?.origin;
+    return Boolean(provider?.hasKeychainSecret && origin && descriptor?.configuredOrigins.includes(origin));
+  }
+
+  private async resolveVideoProvider(id: VideoGenerationProviderId): Promise<ResolvedProvider> {
+    const descriptor = getVideoProviderDescriptor(id);
+    const configured = this.selectConfiguredProvider(id);
+    if (!descriptor || !descriptor.configuredOrigins.includes(new URL(configured.baseUrl).origin)) {
+      throw new Error("Video generation requires an official configured provider endpoint.");
+    }
+    const { value } = await this.readKeychainApiKeyAsync(id, { offThreadOnly: false });
+    if (!value?.trim()) throw new Error("Save the selected video provider's key in the keychain.");
+    const request: LlmProviderRequestConfig | undefined =
+      id === "openrouter"
+        ? undefined
+        : {
+            auth:
+              id === "google"
+                ? { type: "header", headerName: "x-goog-api-key" }
+                : { type: "header", headerName: "Authorization", scheme: "Key" },
+          };
     return {
-      providerId: resolved.provider.providerId,
-      model,
-      operation,
-      data: data.slice(0, 4),
-      ...(eventIds.length > 0 ? { modelUsageEventIds: eventIds } : {}),
+      provider: {
+        providerId: id,
+        label: configured.label,
+        baseUrl: descriptor.apiOrigin,
+        apiStyle: "openai-chat-completions",
+        authMode: "api-key",
+        defaultModel: descriptor.model,
+        request,
+      },
+      apiKey: value.trim(),
+      apiKeyFromKeychain: true,
+    };
+  }
+
+  private async resolvePaidImageProvider(id: PaidImageProviderId): Promise<ResolvedProvider> {
+    const configured = this.selectConfiguredProvider(id);
+    const officialBase = id === "fal" ? "https://fal.run" : "https://openrouter.ai/api/v1";
+    // Generic LLM configuration stores a root URL with an appended /v1.
+    const configuredBase = id === "fal" ? `${officialBase}/v1` : officialBase;
+    if (configured.baseUrl !== officialBase && configured.baseUrl !== configuredBase) {
+      throw new Error("Paid image generation requires the official provider endpoint.");
+    }
+    this.assertProviderHostAllowed(officialBase);
+    const { value: apiKey } = await this.readKeychainApiKeyAsync(id, { offThreadOnly: false });
+    if (!apiKey?.trim()) throw new Error("Save a provider API key in the keychain before generating a paid image.");
+    return {
+      provider: {
+        providerId: id,
+        label: configured.label,
+        baseUrl: officialBase,
+        apiStyle: "openai-chat-completions",
+        authMode: "api-key",
+        defaultModel: getImageProviderDescriptor(id)!.defaultModel,
+      },
+      apiKey: apiKey.trim(),
+      apiKeyFromKeychain: true,
     };
   }
 
@@ -3181,10 +3135,7 @@ export class LlmService {
     }
   }
 
-  private async resolveProvider(
-    providerId?: string,
-    options: { requireAuth?: boolean } = {},
-  ): Promise<ResolvedProvider> {
+  private selectConfiguredProvider(providerId?: string): LlmProviderConfig {
     const selectedId = normalizeConfiguredProviderId(providerId) ?? this.activeProviderId;
     if (!selectedId) {
       throw new Error("No active LLM provider is configured. Select a provider first.");
@@ -3193,6 +3144,14 @@ export class LlmService {
     if (!provider) {
       throw new Error(`Unknown LLM provider: ${selectedId}`);
     }
+    return provider;
+  }
+
+  private async resolveProvider(
+    providerId?: string,
+    options: { requireAuth?: boolean } = {},
+  ): Promise<ResolvedProvider> {
+    const provider = this.selectConfiguredProvider(providerId);
 
     const authMode = resolveProviderAuthMode(provider);
     if (authMode === "google-service-account" || authMode === "google-adc") {
@@ -6387,533 +6346,6 @@ function randomToolCallId(): string {
   return `call_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function decodeImageAssetToBlob(input: { bytesBase64: string; mimeType?: string }): Blob {
-  const bytes = decodeStrictBase64(input.bytesBase64, "image asset");
-  const payload = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  return new Blob([payload], {
-    type: input.mimeType?.trim() || "image/png",
-  });
-}
-
-const OPENAI_CODEX_IMAGE_INSTRUCTIONS = "You are an image generation assistant.";
-const OPENAI_CODEX_IMAGE_RESPONSE_LABEL = "OpenAI Codex image generation";
-const MAX_CODEX_IMAGE_SSE_BYTES = 64 * 1024 * 1024;
-const MAX_CODEX_IMAGE_SSE_EVENTS = 512;
-const MAX_CODEX_IMAGE_BASE64_CHARS = 64 * 1024 * 1024;
-const MAX_IMAGE_DATA_URL_BASE64_CHARS = 64 * 1024 * 1024;
-const IMAGE_DATA_URL_PATTERN = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i;
-
-function buildOpenAICodexImagePayload(
-  request: ImageGenerationRequest,
-  model: string,
-  content: Array<Record<string, unknown>>,
-  coordinatorModel: string,
-): Record<string, unknown> {
-  const imageTool: Record<string, unknown> = {
-    type: "image_generation",
-    model,
-    size: request.size ?? "1024x1024",
-  };
-  if (request.quality) imageTool.quality = request.quality;
-  if (request.outputFormat) imageTool.output_format = request.outputFormat;
-  if (request.background) imageTool.background = request.background;
-
-  return {
-    model: coordinatorModel,
-    input: [
-      {
-        role: "user",
-        content,
-      },
-    ],
-    instructions: OPENAI_CODEX_IMAGE_INSTRUCTIONS,
-    tools: [imageTool],
-    tool_choice: { type: "image_generation" },
-    stream: true,
-    store: false,
-  };
-}
-
-function toImageDataUrl(image: ImageAssetInput): string {
-  const mimeType = image.mimeType?.trim() || "image/png";
-  assertStrictBase64(image.bytesBase64, "image asset");
-  return `data:${mimeType};base64,${image.bytesBase64}`;
-}
-
-async function adaptOpenAICodexImageResponse(
-  response: Response,
-  model: string,
-  timeoutMs: number,
-  maxEvents = MAX_CODEX_IMAGE_SSE_EVENTS,
-): Promise<{ data: ImageGenerationResponse["data"]; usage?: Record<string, unknown>; model?: string }> {
-  const body = await readBoundedResponseText(response, {
-    maxBytes: MAX_CODEX_IMAGE_SSE_BYTES,
-    timeoutMs,
-    label: OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-  });
-  if (!body.trim()) {
-    throw new BoundedResponseReadError(
-      "body_missing",
-      `${OPENAI_CODEX_IMAGE_RESPONSE_LABEL} response body was empty.`,
-      OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-    );
-  }
-  const events = parseOpenAICodexImageEvents(body, maxEvents);
-  const failure = events.find((event) => event.type === "response.failed" || event.type === "error");
-  if (failure) {
-    const failureResponse = isRecord(failure.response) ? failure.response : failure;
-    const error = isRecord(failure.error)
-      ? failure.error
-      : isRecord(failureResponse.error)
-        ? failureResponse.error
-        : undefined;
-    const message =
-      (typeof error?.message === "string" ? error.message : undefined) ??
-      (typeof failure.message === "string" ? failure.message : undefined) ??
-      "OpenAI Codex image generation failed";
-    throw attachProviderUsageEvidence(new Error(message), failureResponse);
-  }
-  const completedEvent = events.find((event) => event.type === "response.completed" && isRecord(event.response));
-  if (!completedEvent || !isRecord(completedEvent.response)) {
-    throw new BoundedResponseReadError(
-      "body_incomplete",
-      `OpenAI Codex image generation for ${model} ended before response.completed.`,
-      OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-    );
-  }
-
-  try {
-    const outputItemImages = events
-      .filter((event) => {
-        const item = isRecord(event.item) ? event.item : undefined;
-        return event.type === "response.output_item.done" && item?.type === "image_generation_call";
-      })
-      .map((event) => (isRecord(event.item) ? toOpenAICodexImageResult(event.item) : undefined))
-      .filter((item): item is ImageGenerationResponse["data"][number] => Boolean(item));
-
-    const completedImages = events
-      .filter((event) => event.type === "response.completed" && isRecord(event.response))
-      .flatMap((event) => {
-        const responsePayload = event.response as Record<string, unknown>;
-        const output = Array.isArray(responsePayload.output) ? responsePayload.output : [];
-        return output
-          .filter((item): item is Record<string, unknown> => isRecord(item) && item.type === "image_generation_call")
-          .map(toOpenAICodexImageResult)
-          .filter((item): item is ImageGenerationResponse["data"][number] => Boolean(item));
-      });
-
-    const results = outputItemImages.length > 0 ? outputItemImages : completedImages;
-    if (results.length === 0) {
-      throw new BoundedResponseReadError(
-        "body_no_payload",
-        `OpenAI Codex image generation returned no images for ${model}.`,
-        OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-      );
-    }
-    return {
-      data: results.slice(0, 4),
-      ...(isRecord(completedEvent.response.usage) ? { usage: completedEvent.response.usage } : {}),
-      ...(firstNonEmptyString(completedEvent.response.model)
-        ? { model: firstNonEmptyString(completedEvent.response.model) }
-        : {}),
-    };
-  } catch (error) {
-    throw attachProviderUsageEvidence(
-      error instanceof Error ? error : new Error(String(error)),
-      completedEvent.response,
-    );
-  }
-}
-
-function parseOpenAICodexImageEvents(
-  body: string,
-  maxEvents = MAX_CODEX_IMAGE_SSE_EVENTS,
-): Array<Record<string, unknown>> {
-  const events: Array<Record<string, unknown>> = [];
-  for (const line of body.split(/\r?\n/)) {
-    if (!line.startsWith("data: ")) {
-      continue;
-    }
-    const data = line.slice(6).trim();
-    if (!data || data === "[DONE]") {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(data);
-      if (isRecord(parsed)) {
-        events.push(parsed);
-      }
-    } catch {
-      throw new BoundedResponseReadError(
-        "body_parse",
-        `${OPENAI_CODEX_IMAGE_RESPONSE_LABEL} response body contained malformed SSE JSON.`,
-        OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-      );
-    }
-    if (events.length > maxEvents) {
-      throw new BoundedResponseReadError(
-        "body_event_limit",
-        "OpenAI Codex image generation response exceeded event limit.",
-        OPENAI_CODEX_IMAGE_RESPONSE_LABEL,
-      );
-    }
-  }
-  return events;
-}
-
-function normalizeOpenAICodexImageResponseError(error: unknown): unknown {
-  if (error instanceof BoundedResponseReadError) {
-    return toOpenAICodexImageExternalServiceError(error.code);
-  }
-  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-    // OpenAI Codex image dispatch does not accept a caller cancellation signal;
-    // an abort while reading this response is therefore the governed request deadline.
-    return toOpenAICodexImageExternalServiceError("body_timeout");
-  }
-  return error;
-}
-
-function toOpenAICodexImageExternalServiceError(code: BoundedResponseReadErrorCode): ExternalServiceError {
-  const failureByCode: Record<BoundedResponseReadErrorCode, { message: string; reason: string; retryable: boolean }> = {
-    body_timeout: {
-      message: "OpenAI Codex image generation timed out before the provider finished sending the response.",
-      reason: "response_body_timeout",
-      retryable: true,
-    },
-    body_limit: {
-      message: "OpenAI Codex image generation returned a response larger than the supported limit.",
-      reason: "response_body_limit",
-      retryable: false,
-    },
-    body_parse: {
-      message: "OpenAI Codex image generation returned a malformed response.",
-      reason: "response_body_malformed",
-      retryable: true,
-    },
-    body_missing: {
-      message: "OpenAI Codex image generation returned an empty response.",
-      reason: "response_body_missing",
-      retryable: true,
-    },
-    body_incomplete: {
-      message: "OpenAI Codex image generation returned an incomplete response.",
-      reason: "response_body_incomplete",
-      retryable: true,
-    },
-    body_no_payload: {
-      message: "OpenAI Codex image generation returned no image payload.",
-      reason: "response_body_no_payload",
-      retryable: true,
-    },
-    body_event_limit: {
-      message: "OpenAI Codex image generation returned too many response events.",
-      reason: "response_body_event_limit",
-      retryable: false,
-    },
-  };
-  const failure = failureByCode[code];
-  return new ExternalServiceError(failure.message, {
-    service: "openai-codex",
-    operation: "image_generation",
-    reason: failure.reason,
-    retryable: failure.retryable,
-  });
-}
-
-function toOpenAICodexImageResult(item: Record<string, unknown>): ImageGenerationResponse["data"][number] | undefined {
-  const result = typeof item.result === "string" ? item.result : undefined;
-  if (!result) {
-    return undefined;
-  }
-  if (result.length > MAX_CODEX_IMAGE_BASE64_CHARS) {
-    throw new Error("OpenAI Codex image generation result exceeded size limit.");
-  }
-  assertStrictBase64(result, "OpenAI Codex image generation result");
-  return {
-    b64Json: result,
-    revisedPrompt: typeof item.revised_prompt === "string" ? item.revised_prompt : undefined,
-  };
-}
-
-function supportsImageGenerationProvider(providerId: string): boolean {
-  const normalized = providerId.trim().toLowerCase();
-  return normalized === "openai" || normalized === "openai-codex" || normalized === "google";
-}
-
-function defaultImageModelForProvider(providerId: string): string {
-  return providerId.trim().toLowerCase() === "google" ? "gemini-3.1-flash-image-preview" : "gpt-image-2";
-}
-
-function supportsImageResponseFormat(model: string): boolean {
-  return !model.toLowerCase().startsWith("gpt-image-2");
-}
-
-function adaptImageGenerationResponse(
-  payload: Record<string, unknown>,
-  context: {
-    providerId: string;
-    model: string;
-    operation: "generate" | "edit";
-  },
-): ImageGenerationResponse {
-  const items = Array.isArray(payload.data)
-    ? payload.data.filter(isRecord).map((item) => ({
-        b64Json: normalizeProviderImageBase64(item.b64_json, "image generation result"),
-        url: normalizeProviderImageUrl(item.url),
-        revisedPrompt: typeof item.revised_prompt === "string" ? item.revised_prompt : undefined,
-      }))
-    : [];
-  return {
-    providerId: context.providerId,
-    model: typeof payload.model === "string" ? payload.model : context.model,
-    created: typeof payload.created === "number" ? payload.created : undefined,
-    operation: context.operation,
-    data: items,
-  };
-}
-
-function attachImageGenerationEvidence(
-  response: ImageGenerationResponse,
-  request: ImageGenerationRequest,
-  context: {
-    providerId: string;
-    model: string;
-    operation: "generate" | "edit";
-    prompt: string;
-  },
-): ImageGenerationResponse {
-  const referenceImageHashes = (request.referenceImages ?? []).map(hashImageAssetInput);
-  const maskImageHash = request.maskImage ? hashImageAssetInput(request.maskImage) : undefined;
-  const promptHash = hashUtf8(context.prompt);
-  const requestHash = hashStableJson({
-    providerId: context.providerId,
-    model: context.model,
-    operation: context.operation,
-    promptHash,
-    referenceImageHashes,
-    maskImageHash,
-    n: request.n,
-    size: request.size,
-    quality: request.quality,
-    background: request.background,
-    outputFormat: request.outputFormat,
-    responseFormat: request.responseFormat,
-    moderation: request.moderation,
-  });
-  const evidenceId = `image-proof:${requestHash.slice(0, 24)}`;
-  const results = response.data.map((item, index) => buildImageResultEvidence(evidenceId, item, index));
-  const providerBacked = results.some((item) => item.status === "provider_backed" || item.status === "provider_url");
-
-  return {
-    ...response,
-    evidence: {
-      evidenceId,
-      owner: "gateway",
-      source: "provider_response",
-      timestamp: new Date().toISOString(),
-      providerId: response.providerId ?? context.providerId,
-      model: response.model ?? context.model,
-      operation: response.operation,
-      requestHash,
-      promptHash,
-      referenceImageHashes: referenceImageHashes.length > 0 ? referenceImageHashes : undefined,
-      maskImageHash,
-      resultCount: response.data.length,
-      status: providerBacked ? "provider_backed" : "no_results",
-      actionNeeded: providerBacked
-        ? "Persist the selected image artifact before claiming local artifact durability."
-        : "Provider returned no usable image result; retry or choose another provider.",
-      results,
-    },
-  };
-}
-
-function buildImageResultEvidence(
-  evidenceId: string,
-  item: ImageGenerationResponse["data"][number],
-  index: number,
-): NonNullable<ImageGenerationResponse["evidence"]>["results"][number] {
-  const revisedPromptHash = item.revisedPrompt ? hashUtf8(item.revisedPrompt) : undefined;
-  if (item.b64Json) {
-    const bytes = decodeStrictBase64(item.b64Json, "image generation result");
-    return {
-      evidenceId: `${evidenceId}:result:${index}`,
-      index,
-      source: "b64_json",
-      status: "provider_backed",
-      sha256: hashBuffer(bytes),
-      sizeBytes: bytes.length,
-      revisedPromptHash,
-      persistedArtifact: {
-        status: "inline_result",
-        actionNeeded: "Persist this inline image response as an artifact before durable local claims.",
-      },
-    };
-  }
-  if (item.url?.toLowerCase().startsWith("data:")) {
-    const parsed = parseImageDataUrl(item.url);
-    return {
-      evidenceId: `${evidenceId}:result:${index}`,
-      index,
-      source: "data_url",
-      status: "provider_backed",
-      sha256: hashBuffer(parsed.bytes),
-      sizeBytes: parsed.bytes.length,
-      mimeType: parsed.mimeType,
-      revisedPromptHash,
-      persistedArtifact: {
-        status: "inline_result",
-        actionNeeded: "Persist this inline image response as an artifact before durable local claims.",
-      },
-    };
-  }
-  if (item.url) {
-    const parsed = new URL(item.url);
-    return {
-      evidenceId: `${evidenceId}:result:${index}`,
-      index,
-      source: "url",
-      status: "provider_url",
-      urlHost: parsed.host,
-      urlHash: hashUtf8(item.url),
-      revisedPromptHash,
-      persistedArtifact: {
-        status: "external_url",
-        actionNeeded: "Download and hash through the artifact pipeline before durable local claims.",
-      },
-    };
-  }
-  return {
-    evidenceId: `${evidenceId}:result:${index}`,
-    index,
-    source: "b64_json",
-    status: "empty_result",
-    revisedPromptHash,
-    persistedArtifact: {
-      status: "not_persisted",
-      actionNeeded: "Provider result did not include image bytes or an image URL.",
-    },
-  };
-}
-
-function hashImageAssetInput(input: ImageAssetInput): string {
-  return hashBuffer(decodeStrictBase64(input.bytesBase64, "image asset"));
-}
-
-function parseImageDataUrl(dataUrl: string): { mimeType: string; bytes: Buffer } {
-  const match = IMAGE_DATA_URL_PATTERN.exec(dataUrl);
-  if (!match) {
-    throw new Error("image generation data URL must be a valid base64 data URL.");
-  }
-  return {
-    mimeType: match[1] ?? "application/octet-stream",
-    bytes: decodeStrictBase64(match[2] ?? "", "image generation data URL"),
-  };
-}
-
-function hashBuffer(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function hashUtf8(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function hashStableJson(value: unknown): string {
-  return hashUtf8(JSON.stringify(sortStableJson(value)));
-}
-
-function sortStableJson(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortStableJson);
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, item]) => [key, sortStableJson(item)]),
-  );
-}
-
-function normalizeProviderImageBase64(value: unknown, label: string): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const normalized = value.trim();
-  if (!normalized) {
-    return undefined;
-  }
-  if (normalized.length > MAX_CODEX_IMAGE_BASE64_CHARS) {
-    throw new Error(`${label} exceeded size limit.`);
-  }
-  assertStrictBase64(normalized, label);
-  return normalized;
-}
-
-function normalizeProviderImageUrl(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const normalized = value.trim();
-  if (!normalized) {
-    return undefined;
-  }
-  if (normalized.toLowerCase().startsWith("data:")) {
-    assertValidImageDataUrl(normalized, "image generation data URL");
-    return normalized;
-  }
-  try {
-    const parsed = new URL(normalized);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return normalized;
-    }
-  } catch {
-    // Intentionally fall through to report a stable validation error below.
-  }
-  throw new Error("Image generation result URL must be http(s) or a valid base64 data URL.");
-}
-
-function assertValidImageDataUrl(dataUrl: string, label: string): void {
-  if (dataUrl.length > MAX_IMAGE_DATA_URL_BASE64_CHARS + 64) {
-    throw new Error(`${label} exceeded size limit.`);
-  }
-  const match = IMAGE_DATA_URL_PATTERN.exec(dataUrl);
-  if (!match) {
-    throw new Error(`${label} must be a valid base64 data URL.`);
-  }
-  assertStrictBase64(match[2] ?? "", label);
-}
-
-function assertStrictBase64(value: string, label: string): void {
-  void decodeStrictBase64(value, label);
-}
-
-function decodeStrictBase64(value: string, label: string): Buffer {
-  const normalized = value.trim();
-  if (!normalized) {
-    throw new Error(`${label} base64 payload is empty.`);
-  }
-  const unpadded = normalized.replace(/=+$/, "");
-  const firstPaddingIndex = normalized.indexOf("=");
-  const paddingLength = normalized.match(/=+$/)?.[0].length ?? 0;
-  if (
-    normalized.length % 4 === 1 ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) ||
-    (firstPaddingIndex !== -1 && firstPaddingIndex < normalized.length - paddingLength)
-  ) {
-    throw new Error(`${label} must be valid base64.`);
-  }
-  const padded = `${unpadded}${"=".repeat((4 - (unpadded.length % 4)) % 4)}`;
-  const decoded = Buffer.from(padded, "base64");
-  if (decoded.length === 0 || decoded.toString("base64").replace(/=+$/, "") !== unpadded) {
-    throw new Error(`${label} must be valid base64.`);
-  }
-  return decoded;
-}
-
 function normalizeProviderMessages(
   messages: ChatCompletionRequest["messages"],
   model: string,
@@ -6993,8 +6425,8 @@ function inferProviderCapabilities(
     webSearch: hasWebSearch,
     reasoning: hasReasoning,
     reasoningEfforts: provider.providerId.trim().toLowerCase() === "vertex" ? ["low", "medium", "high"] : undefined,
-    imageGenerate: supportsImageGenerationProvider(provider.providerId),
-    imageEdit: supportsImageGenerationProvider(provider.providerId),
+    imageGenerate: getImageProviderDescriptor(provider.providerId)?.requiresExplicitSelection === false,
+    imageEdit: getImageProviderDescriptor(provider.providerId)?.operations.includes("edit") === true,
     ...(provider.capabilities ?? {}),
   };
   if (provider.apiStyle === "claude-code-cli") {

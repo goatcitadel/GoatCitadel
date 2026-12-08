@@ -16,6 +16,10 @@ import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gatew
 import { DEFAULT_WORKSPACE_ID, getLlmConfigForGateway } from "./gateway-route-composition-shared.js";
 import { updateLlmConfigWithTransportReceipt } from "./provider-transport-receipt.js";
 import { readMcpServerTestEvidence } from "./mcp-server-test-evidence.js";
+import {
+  createVideoApprovalRoute,
+  createVideoAwareToolGrantReader,
+} from "./media-generation/gateway-video-governance.js";
 
 export function composeMcpAdministration(
   store: Pick<
@@ -87,6 +91,7 @@ export function composeToolsMcpRouteDependencies(
 
   return {
     llm: {
+      approveVideoFollowUps: createVideoApprovalRoute(gateway),
       createChatCompletion: (request, attribution) => gateway.createChatCompletion(request, attribution),
       generateImage: (input, attribution) => gateway.llmService.generateImage(input, attribution),
       getOpenAICodexOAuthStatus: () => gateway.llmService.getOpenAICodexOAuthStatus(),
@@ -252,7 +257,7 @@ export function composeToolsMcpRouteDependencies(
       listActiveLocalOperatorOverrides: (operatorId) => gateway.listActiveLocalOperatorOverrides(operatorId),
       listSwitchedOffToolNames: () => policyEngine.listSwitchedOffToolNames(),
       listToolCatalog: () => policyEngine.listCatalog(),
-      listToolGrants: (scope, scopeRef, limit) => gateway.approvalRuntime.listToolGrants(scope, scopeRef, limit),
+      listToolGrants: createVideoAwareToolGrantReader(gateway),
       resolveToolPolicyContext: (input) => gateway.resolveToolPolicyContext(input),
       revokeLocalOperatorOverride: (overrideId, revokedBy) =>
         gateway.revokeLocalOperatorOverride(overrideId, revokedBy),

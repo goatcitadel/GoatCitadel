@@ -117,6 +117,39 @@ export function approvalTargetLine(
   preview: Record<string, unknown> | undefined,
 ): string | undefined {
   if (!preview) return undefined;
+  if (kind === "video.generate") {
+    const quote = preview.videoGeneration;
+    if (!quote || typeof quote !== "object" || Array.isArray(quote)) return undefined;
+    const { providerId, model, durationSeconds, estimatedCostUsd } = quote as Record<string, unknown>;
+    const provider =
+      providerId === "google"
+        ? "Google Veo"
+        : providerId === "fal"
+          ? "fal"
+          : providerId === "openrouter"
+            ? "OpenRouter"
+            : undefined;
+    if (
+      !provider ||
+      typeof model !== "string" ||
+      !/^[A-Za-z0-9_./-]{1,80}$/u.test(model) ||
+      redactSecretText(model).redactionCount > 0 ||
+      typeof durationSeconds !== "number" ||
+      !Number.isInteger(durationSeconds) ||
+      durationSeconds < 1 ||
+      durationSeconds > 15 ||
+      typeof estimatedCostUsd !== "number" ||
+      !Number.isFinite(estimatedCostUsd) ||
+      estimatedCostUsd < 0 ||
+      estimatedCostUsd > 1000
+    ) {
+      return undefined;
+    }
+    return withLabel(
+      "Video",
+      `${provider} · ${model} · ${durationSeconds}s · estimated $${estimatedCostUsd.toFixed(2)} USD`,
+    );
+  }
   const path = text(preview.path);
   if (path) {
     const flat = nonEmptyLines(redactSecretText(withoutInvisible(path.slice(0, TARGET_READ_LIMIT))).value).join(" ");

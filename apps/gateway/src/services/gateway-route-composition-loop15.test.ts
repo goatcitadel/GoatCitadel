@@ -555,7 +555,7 @@ describe("route composition loop 15 delegates", () => {
       input: { sessionId: "missing", toolName: "browser.search", workspaceId: "default" },
     });
     expect(deps.tools.listToolCatalog()).toEqual([{ name: "browser.search" }]);
-    expect(deps.tools.listToolGrants("session", "session-1", 9)).toEqual([
+    await expect(deps.tools.listToolGrants("session", "session-1", 9)).resolves.toEqual([
       { scope: "session", scopeRef: "session-1", limit: 9 },
     ]);
     expect(deps.tools.revokeToolGrant("grant-1", "operator-test")).toEqual({

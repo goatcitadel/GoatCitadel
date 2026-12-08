@@ -1,6 +1,7 @@
 import type { DatabaseClient } from "./db.js";
 import type {
   ChatGeneratedArtifactKind,
+  ChatGeneratedArtifactMediaFilter,
   ChatGeneratedArtifactRecord,
   ChatGeneratedArtifactSourceSurface,
 } from "@goatcitadel/contracts";
@@ -361,15 +362,21 @@ export class ChatGeneratedArtifactRepository {
 
   public listVisible(
     input: {
+      sessionId?: string;
       workspaceId?: string;
       projectId?: string;
       sourceSurface?: ChatGeneratedArtifactSourceSurface;
       kind?: ChatGeneratedArtifactKind;
+      mediaType?: ChatGeneratedArtifactMediaFilter;
       limit?: number;
     } = {},
   ): ChatGeneratedArtifactRecord[] {
     const clauses: string[] = [];
     const params: unknown[] = [];
+    if (input.sessionId?.trim()) {
+      clauses.push("session_id = ?");
+      params.push(input.sessionId.trim());
+    }
     if (input.workspaceId?.trim()) {
       clauses.push("workspace_id = ?");
       params.push(input.workspaceId.trim());
@@ -385,6 +392,12 @@ export class ChatGeneratedArtifactRepository {
     if (input.kind) {
       clauses.push("kind = ?");
       params.push(input.kind);
+    }
+    if (input.mediaType === "media") clauses.push("kind IN ('image', 'video')");
+    if (input.mediaType === "other") clauses.push("kind NOT IN ('image', 'video')");
+    if (input.mediaType === "image" || input.mediaType === "video") {
+      clauses.push("kind = ?");
+      params.push(input.mediaType);
     }
     const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = toChatGeneratedArtifactRows(

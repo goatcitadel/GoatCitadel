@@ -459,6 +459,22 @@ export const SHIPPED_FEATURE_CONTROLS = {
     switchable: true,
     firstRunGroup: "chat",
   },
+  chatImageGenerationToolV1Enabled: {
+    label: "Image generation in Chat",
+    description: "Let Chat generate images using a configured provider.",
+    usedIn: "Chat",
+    slug: "chat-image-generation",
+    switchable: true,
+    firstRunGroup: "chat",
+  },
+  chatVideoGenerationV1Enabled: {
+    label: "Video generation in Chat",
+    description: "Let Chat generate video using an operator-selected provider.",
+    usedIn: "Chat",
+    slug: "chat-video-generation",
+    switchable: true,
+    firstRunGroup: "chat",
+  },
   inboundTriggersV1Enabled: {
     label: "Inbound triggers",
     description: "Let signed webhooks and selected Gmail labels start reviewed jobs.",

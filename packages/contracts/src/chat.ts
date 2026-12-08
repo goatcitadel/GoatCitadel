@@ -236,12 +236,83 @@ export interface ChatSideChatContext {
   recentTurnLimit?: number;
 }
 
-export type ChatGeneratedArtifactKind = "markdown" | "html" | "mermaid" | "code" | "text" | "canvas";
+export type ChatGeneratedArtifactKind =
+  | "markdown"
+  | "html"
+  | "mermaid"
+  | "code"
+  | "text"
+  | "canvas"
+  | "image"
+  | "video";
+export type ChatGeneratedArtifactMediaFilter = "media" | "image" | "video" | "other";
+
+export interface ChatGeneratedMediaReference {
+  attachmentId: string;
+  fileName: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "video/mp4";
+  sizeBytes: number;
+  sha256: string;
+  durationSeconds?: number;
+}
+
+export function readGeneratedMediaReference(
+  artifact: Pick<ChatGeneratedArtifactRecord, "kind" | "content">,
+): ChatGeneratedMediaReference | undefined {
+  if ((artifact.kind !== "image" && artifact.kind !== "video") || artifact.content.length > 2048) return undefined;
+  try {
+    const decoded = JSON.parse(artifact.content) as Partial<ChatGeneratedMediaReference> | null;
+    if (
+      !decoded ||
+      typeof decoded.attachmentId !== "string" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(decoded.attachmentId) ||
+      typeof decoded.fileName !== "string" ||
+      !decoded.fileName ||
+      decoded.fileName.length > 255 ||
+      typeof decoded.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(decoded.sha256) ||
+      typeof decoded.sizeBytes !== "number" ||
+      !Number.isSafeInteger(decoded.sizeBytes) ||
+      decoded.sizeBytes < 1 ||
+      !decoded.mimeType ||
+      (artifact.kind === "video"
+        ? decoded.mimeType !== "video/mp4"
+        : !["image/png", "image/jpeg", "image/webp"].includes(decoded.mimeType))
+    )
+      return undefined;
+    const { attachmentId, fileName, mimeType, sizeBytes, sha256, durationSeconds } = decoded;
+    return {
+      attachmentId,
+      fileName,
+      mimeType,
+      sizeBytes,
+      sha256,
+      ...(artifact.kind === "video" &&
+      typeof durationSeconds === "number" &&
+      Number.isInteger(durationSeconds) &&
+      durationSeconds > 0 &&
+      durationSeconds <= 15
+        ? { durationSeconds }
+        : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function matchesGeneratedArtifactMediaFilter(
+  kind: ChatGeneratedArtifactKind,
+  filter?: ChatGeneratedArtifactMediaFilter,
+): boolean {
+  const media = kind === "image" || kind === "video";
+  return !filter || (filter === "media" ? media : filter === "other" ? !media : kind === filter);
+}
 
 export type ChatGeneratedArtifactSourceSurface = "chat" | "cowork" | "code";
 
 export interface ChatGeneratedArtifactReference {
   artifactId: string;
+  media?: ChatGeneratedMediaReference;
   kind: ChatGeneratedArtifactKind;
   title: string;
   projectId?: string;
@@ -259,6 +330,7 @@ export interface ChatGeneratedArtifactReference {
 
 export interface ChatGeneratedArtifactRecord {
   artifactId: string;
+  media?: ChatGeneratedMediaReference;
   sessionId: string;
   workspaceId?: string;
   projectId?: string;

@@ -338,6 +338,10 @@ export function ChatApprovalRenderer({
                 key={scope}
                 {...decisionProps}
                 approval={record}
+                withholdApprove={
+                  decisionProps.withholdApprove ||
+                  (record.kind === "video.generate" && !code.approvalTargetLine(record.kind, record.preview))
+                }
                 deferredIntent={matchingIntent}
                 focusAction={
                   decisionProps.focusAction ??

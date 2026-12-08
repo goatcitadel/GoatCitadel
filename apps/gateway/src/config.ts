@@ -43,6 +43,7 @@ import {
 } from "./services/config-generation-service.js";
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 import { normalizeLlamaCppEmbeddingConfig } from "./services/memory-embedding-model-catalog.js";
+import type { VideoGenerationSettings } from "./services/media-generation/video-generation-governance.js";
 
 const configLog = logger.child("config");
 
@@ -183,6 +184,8 @@ export interface FeatureFlagsConfig {
   documentEditingV1Enabled?: boolean;
   canvasWidgetsV1Enabled?: boolean;
   canvasHtmlWidgetsV1Enabled?: boolean;
+  chatImageGenerationToolV1Enabled?: boolean;
+  chatVideoGenerationV1Enabled?: boolean;
   inboundTriggersV1Enabled?: boolean;
   desktopErrandsV1Enabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
@@ -508,7 +511,34 @@ export interface BudgetConfig {
   };
 }
 
+export const DEFAULT_CHAT_VIDEO_ATTACHMENT_MAX_BYTES = 256 * 1024 * 1024;
+
+function readChatVideoAttachmentMaxBytes(value: string | undefined): number {
+  if (value === undefined) return DEFAULT_CHAT_VIDEO_ATTACHMENT_MAX_BYTES;
+  const bytes = Number(value);
+  if (
+    !/^\d+$/u.test(value) ||
+    !Number.isSafeInteger(bytes) ||
+    bytes < 1 ||
+    bytes > DEFAULT_CHAT_VIDEO_ATTACHMENT_MAX_BYTES
+  ) {
+    throw new RangeError("CHAT_VIDEO_ATTACHMENT_MAX_BYTES must be an integer from 1 to 268435456.");
+  }
+  return bytes;
+}
+
+function videoGenerationSettings(env: NodeJS.ProcessEnv): VideoGenerationSettings | undefined {
+  const providerId = env.GOATCITADEL_VIDEO_PROVIDER?.trim().toLowerCase();
+  if (!providerId) return undefined;
+  if (providerId !== "google" && providerId !== "fal" && providerId !== "openrouter") {
+    throw new Error("GOATCITADEL_VIDEO_PROVIDER must name google, fal, or openrouter.");
+  }
+  return { providerId };
+}
+
 export interface GatewayRuntimeConfig {
+  chatVideoAttachmentMaxBytes?: number;
+  videoGeneration?: VideoGenerationSettings;
   featureSources?: FeatureConfigSources;
   assistant: AssistantConfig;
   toolPolicy: ToolPolicyConfig;
@@ -653,6 +683,8 @@ export async function loadGatewayConfig(
   );
 
   const result: GatewayRuntimeConfig = {
+    chatVideoAttachmentMaxBytes: readChatVideoAttachmentMaxBytes(process.env.CHAT_VIDEO_ATTACHMENT_MAX_BYTES),
+    videoGeneration: videoGenerationSettings(process.env),
     featureSources,
     assistant,
     toolPolicy,
@@ -924,6 +956,8 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["documentEditingV1Enabled", process.env.GOATCITADEL_FEATURE_DOCUMENT_EDITING_V1_ENABLED],
     ["canvasWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_WIDGETS_V1_ENABLED],
     ["canvasHtmlWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_HTML_WIDGETS_V1_ENABLED],
+    ["chatImageGenerationToolV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_IMAGE_GENERATION_TOOL_V1_ENABLED],
+    ["chatVideoGenerationV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_VIDEO_GENERATION_V1_ENABLED],
     ["inboundTriggersV1Enabled", process.env.GOATCITADEL_FEATURE_INBOUND_TRIGGERS_V1_ENABLED],
     ["channelVoiceInboundV1Enabled", process.env.GOATCITADEL_FEATURE_CHANNEL_VOICE_INBOUND_V1_ENABLED],
     ["plannerFastPathV1Disabled", process.env.GOATCITADEL_FEATURE_PLANNER_FAST_PATH_V1_DISABLED],

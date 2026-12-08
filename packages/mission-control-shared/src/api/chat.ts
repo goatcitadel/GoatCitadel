@@ -119,6 +119,7 @@ export {
   approveChatTool,
   approveChatToolTemporarily,
   approveChatToolRepeatedly,
+  approveVideoFollowUps,
   denyChatTool,
   selectChatBranchTurn,
   createChatSpecialistCandidate,

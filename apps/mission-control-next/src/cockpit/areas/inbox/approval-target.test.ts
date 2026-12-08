@@ -19,6 +19,20 @@ describe("approvalTargetLine", () => {
     expect(code("x".repeat(200))!.length).toBe(160);
   });
 
+  it("shows provider, model, duration, and estimated cost in the existing Chat approval line", () => {
+    expect(
+      approvalTargetLine("video.generate", {
+        videoGeneration: {
+          providerId: "openrouter",
+          model: "google/veo-3.1",
+          durationSeconds: 8,
+          estimatedCostUsd: 3.2,
+        },
+      }),
+    ).toBe("Video: OpenRouter · google/veo-3.1 · 8s · estimated $3.20 USD");
+    expect(approvalTargetLine("video.generate", { videoGeneration: { providerId: "openrouter" } })).toBeUndefined();
+  });
+
   it("gives nothing when the preview names nothing", () => {
     expect(approvalTargetLine("documents.create", undefined)).toBeUndefined();
     expect(approvalTargetLine("documents.create", { path: "   " })).toBeUndefined();

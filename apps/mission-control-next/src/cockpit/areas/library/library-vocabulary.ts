@@ -103,6 +103,8 @@ const NOTE_LIFECYCLE: Record<PersonalOpsLifecycleStatus, string> = { active: "Ac
 export const noteLifecycleLabel = (value: PersonalOpsLifecycleStatus) => NOTE_LIFECYCLE[value];
 
 const ARTIFACT_KIND: Record<ChatGeneratedArtifactKind, string> = {
+  image: "Image",
+  video: "Video",
   markdown: "Markdown document",
   html: "HTML page",
   mermaid: "Diagram",

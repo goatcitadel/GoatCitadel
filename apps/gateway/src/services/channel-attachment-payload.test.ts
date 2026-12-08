@@ -1,5 +1,53 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolveChannelSendAttachments } from "./channel-attachment-payload.js";
+import { planChannelVideoDelivery } from "./channel-video-delivery.js";
+
+describe("video channel delivery", () => {
+  it("falls back to the scoped Cockpit link before reading oversized video bytes", async () => {
+    const attachmentId = "11111111-1111-4111-8111-111111111111";
+    const getChatAttachment = vi.fn(async () => ({
+      attachmentId,
+      sessionId: "session-1",
+      workspaceId: "workspace-1",
+      mediaType: "video" as const,
+      mimeType: "video/mp4",
+      sizeBytes: 300,
+      fileName: "clip.mp4",
+    }));
+    const result = await planChannelVideoDelivery(
+      {
+        attachmentIds: [attachmentId],
+        sessionId: "session-1",
+        workspaceId: "workspace-1",
+        cockpitOrigin: "https://cockpit.example.com",
+        inlineMaxBytes: 299,
+      },
+      getChatAttachment,
+    );
+    expect(result).toEqual({
+      attachmentIds: [],
+      attachments: undefined,
+      links: ["https://cockpit.example.com/chat?sessionId=session-1"],
+    });
+    const readBytes = vi.fn();
+    await resolveChannelSendAttachments(result, { readChatAttachmentContent: readBytes });
+    expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it("does not construct a link for another session's video", async () => {
+    await expect(
+      planChannelVideoDelivery(
+        {
+          attachmentIds: ["video"],
+          sessionId: "session-1",
+          cockpitOrigin: "https://cockpit.example.com",
+          inlineMaxBytes: 0,
+        },
+        async () => ({ sessionId: "other-session", mimeType: "video/mp4", sizeBytes: 10 }),
+      ),
+    ).rejects.toThrow(/session/i);
+  });
+});
 
 describe("resolveChannelSendAttachments", () => {
   it("hydrates uploaded attachment ids into inline comms attachments", async () => {

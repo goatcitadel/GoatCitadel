@@ -30,6 +30,8 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   "context.read_range": "Read part of this turn's context",
   "mcp.invoke": "Use a connector's tool",
   "canvas.show": "Show a Canvas widget",
+  "image.generate": "Generate an image",
+  "video.generate": "Generate a video",
   "desktop.errand": "Do an errand in a desktop app",
 
   // Files
