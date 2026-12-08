@@ -1,5 +1,6 @@
 import type {
   ImageAssetInput,
+  ImageGenerationPersistedArtifact,
   ImageGenerationRequest,
   ImageGenerationResponse,
   LlmProviderSummary,
@@ -162,7 +163,12 @@ export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageTo
   });
 
   request.signal?.throwIfAborted();
-  const images = [];
+  const images: Array<
+    ImageGenerationPersistedArtifact & {
+      fileName: string;
+      mimeType: NonNullable<ReturnType<typeof sniffRasterImageMime>>;
+    }
+  > = [];
   for (const [index, { bytes, mimeType }] of prepared.entries()) {
     const fileName = `generated-image-${index + 1}.${mimeType.slice("image/".length)}`;
     const { attachmentId, sha256 } = await deps.uploadAttachment({

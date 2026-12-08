@@ -180,7 +180,7 @@ export interface LlmRuntimeUpdateInput {
 }
 
 type ResolvedProvider = LlmProviderResolution & {
-  imageCredentialFromKeychain?: true;
+  apiKeyFromKeychain?: true;
   credentialType?: GoogleCloudCredentialType;
   credentialSource?: GoogleCloudCredentialSource;
 };
@@ -1843,7 +1843,7 @@ export class LlmService {
     const local = isLocalBillingProvider(provider.providerId);
     const requestAuth = provider.request?.auth;
     const requestAuthSource = resolveRequestAuthSource(requestAuth);
-    const source = resolved.imageCredentialFromKeychain
+    const source = resolved.apiKeyFromKeychain
       ? "keychain"
       : resolved.credentialType === "adc"
         ? "adc"
@@ -2049,8 +2049,7 @@ export class LlmService {
         request,
       },
       apiKey: value.trim(),
-      credentialSource: "keychain",
-      credentialType: "api_key",
+      apiKeyFromKeychain: true,
     };
   }
 
@@ -2075,7 +2074,7 @@ export class LlmService {
         defaultModel: getImageProviderDescriptor(id)!.defaultModel,
       },
       apiKey: apiKey.trim(),
-      imageCredentialFromKeychain: true,
+      apiKeyFromKeychain: true,
     };
   }
 
