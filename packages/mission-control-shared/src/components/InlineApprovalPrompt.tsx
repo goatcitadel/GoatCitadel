@@ -118,7 +118,7 @@ export function InlineApprovalPrompt({
       ? "Allow once resumes just this request. Session allow stops asking for the same thing in this chat until you end it. Workspace allow does the same in the current workspace for 30 days."
       : codeModeApproval
         ? "Allow once resumes only this approval. Persistent grants are not available for governed Code Mode runs."
-        : "Allow once resumes only this approval. This kind of request asks every time.";
+        : "Allow once resumes only this approval. Only one-time approval is available here.";
 
   return (
     <div className={`chat-approval-card${expiryState.expired ? " is-expired" : ""}${isLowTime ? " is-low-time" : ""}`}>

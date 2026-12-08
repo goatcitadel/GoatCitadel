@@ -163,7 +163,8 @@ it("undoes a remembered workspace approval and keeps keyboard focus on the resul
   expect(buttons()[0]!.getAttribute("aria-label")).toBe("Undo: Fetching from docs.example.com");
   buttons()[0]!.focus();
   await act(async () => buttons()[0]!.click());
-  await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Undone."));
+  await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toContain("Undone."));
+  expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
   expect(api.revokeToolGrant).toHaveBeenCalledExactlyOnceWith("site-grant");
 });
 

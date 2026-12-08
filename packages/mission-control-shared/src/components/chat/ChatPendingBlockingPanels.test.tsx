@@ -475,7 +475,7 @@ describe("chat pending blocking panels", () => {
     expect(labels).toContain("Deny");
     expect(labels).not.toContain("Allow in session");
     expect(labels).not.toContain("Allow in workspace");
-    expect(container?.textContent).toContain("This kind of request asks every time.");
+    expect(container?.textContent).toContain("Only one-time approval is available here.");
     expect(container?.textContent).not.toContain("Code Mode");
   });
 

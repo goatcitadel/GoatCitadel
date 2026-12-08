@@ -2,7 +2,7 @@ import type { ToolGrantRecord } from "@goatcitadel/contracts";
 import { Dialog } from "../../ui/Dialog";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
-import { TOOL_GRANT_DECISION_LABELS, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
+import { hasCountedUse, TOOL_GRANT_DECISION_LABELS, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
 import { ToolGrantUse } from "./ToolGrantSummary";
 import { useToolGrantScopeLabel } from "./use-tool-grant-scope";
 
@@ -46,7 +46,7 @@ export function ToolGrantDetails({ grant, onClose }: { grant: ToolGrantRecord | 
             </dd>
             <dt>Uses remaining</dt>
             <dd>{grant.usesRemaining ?? "Not counted"}</dd>
-            {grant.sourceApprovalId ? (
+            {hasCountedUse(grant) ? (
               <>
                 <dt>Use</dt>
                 <dd>

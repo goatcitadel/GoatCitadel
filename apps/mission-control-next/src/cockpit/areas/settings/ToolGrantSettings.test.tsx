@@ -230,6 +230,17 @@ it("filters to grants from Chat approvals and shows what each covers, its end an
         grantType: "ttl",
         expiresAt: "2099-01-06T12:00:00.000Z",
         constraints: { writeRoots: ["D:/reports"], writeRootsApprovalId: "approval-3" },
+        useCount: 0,
+      },
+      {
+        ...base,
+        grantId: "used-folder",
+        toolPattern: "fs.write",
+        grantType: "ttl",
+        expiresAt: "2099-01-06T12:00:00.000Z",
+        constraints: { writeRoots: ["D:/drafts"], writeRootsApprovalId: "approval-4" },
+        useCount: 2,
+        lastUsedAt: "2026-12-02T00:00:00.000Z",
       },
     ],
   });
@@ -237,24 +248,26 @@ it("filters to grants from Chat approvals and shows what each covers, its end an
   const text = (node: ReactTestRenderer["root"]): string =>
     node.children.map((child) => (typeof child === "string" ? child : text(child))).join("");
   const rows = () => view!.root.findAllByType("li").map(text);
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
   expect(button("All").props["aria-pressed"]).toBe(true);
 
   await act(async () => button("From Chat approvals").props.onClick({}));
   expect(button("From Chat approvals").props["aria-pressed"]).toBe(true);
-  const [site, tests, folder] = rows();
-  expect(rows()).toHaveLength(3);
+  const [site, tests, folder, usedFolder] = rows();
+  expect(rows()).toHaveLength(4);
   expect(site).toContain("Fetching from docs.example.com");
   expect(site).toMatch(/Workspace: This workspace · Expires .*2099.* · Used 12 times, last used /);
   expect(tests).toContain("Test runs with exactly the same settings");
   expect(tests).toContain("One chat · Until revoked · Not used yet");
   expect(tests).not.toContain("chat-secret-id");
-  // Folder grants also come from a Chat approval, but older ones were not counted, so no use is claimed.
+  // Folder grants made before counting began also read zero, so only a recorded use is shown.
   expect(folder).toContain("D:/reports");
   expect(folder).not.toContain("Not used yet");
+  expect(usedFolder).toContain("D:/drafts");
+  expect(usedFolder).toContain("Used 2 times, last used ");
 
   await act(async () => button("All").props.onClick({}));
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
 });
 
 it("marks a revoked Chat approval as revoked instead of showing when it would have ended", async () => {

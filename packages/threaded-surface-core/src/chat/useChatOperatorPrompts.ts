@@ -22,6 +22,9 @@ import {
 import type { ChatOutboundErrorSetter, ChatThreadCommitter } from "./useChatOutboundExecution.types";
 import { loadOperatorPromptActionCode } from "./load-operator-prompt-action-code";
 
+/** Waits before asking the queue again about an approval it did not answer for. */
+const REMEMBERABLE_RETRY_DELAYS_MS = [1_000, 4_000];
+
 type PromptActionCode = Awaited<ReturnType<typeof loadOperatorPromptActionCode>>;
 type PromptActionAttempt = { scopeCurrent: () => boolean };
 type PromptScope = {
@@ -285,21 +288,30 @@ export function useChatOperatorPrompts({
   useEffect(() => {
     if (!unansweredApprovalId || !unansweredSessionId) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const revision = getGatewayAccessRevision();
-    void fetchChatPendingApprovals(unansweredSessionId)
-      .then(({ items }) => {
-        const item = items.find((entry) => entry.approvalId === unansweredApprovalId);
-        if (!item || cancelled || revision !== getGatewayAccessRevision()) return;
-        setPendingApproval((current) =>
-          current?.approvalId === unansweredApprovalId
-            ? { ...current, rememberable: item.rememberable === true }
-            : current,
-        );
-      })
-      // Without an answer the prompt still offers "once" and "deny".
-      .catch(() => undefined);
+    const stale = () => cancelled || revision !== getGatewayAccessRevision();
+    const ask = async (attempt: number): Promise<void> => {
+      if (stale()) return;
+      // A failed read is retried like a queue that has not caught up. Until then the prompt offers "once" and "deny".
+      const response = await fetchChatPendingApprovals(unansweredSessionId).catch(() => undefined);
+      if (stale()) return;
+      const item = response?.items.find((entry) => entry.approvalId === unansweredApprovalId);
+      if (!item) {
+        const delay = REMEMBERABLE_RETRY_DELAYS_MS[attempt];
+        if (delay !== undefined) timer = setTimeout(() => void ask(attempt + 1), delay);
+        return;
+      }
+      setPendingApproval((current) =>
+        current?.approvalId === unansweredApprovalId
+          ? { ...current, rememberable: item.rememberable === true }
+          : current,
+      );
+    };
+    void ask(0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [scope, unansweredApprovalId, unansweredSessionId]);
 

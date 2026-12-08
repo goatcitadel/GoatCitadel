@@ -1,12 +1,12 @@
 import type { ToolGrantRecord } from "@goatcitadel/contracts";
 import { describeToolGrantAvailability } from "../../../features/native-routes/settings/helpers/permission-helpers";
 import { TimeText } from "../../ui/TimeText";
-import { isFromChatApproval, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
+import { hasCountedUse, isFromChatApproval, TOOL_GRANT_TYPE_LABELS } from "./tool-grant-labels";
 import { useToolGrantScopeLabel } from "./use-tool-grant-scope";
 
-/** Use is counted for every grant remembered from Chat. Older kinds may have been used before counting began. */
+/** How often a grant from Chat was used. Other grants may have been used before counting began. */
 export function ToolGrantUse({ grant }: { grant: ToolGrantRecord }) {
-  if (!grant.sourceApprovalId || grant.useCount === undefined) return <>Not counted</>;
+  if (!hasCountedUse(grant) || grant.useCount === undefined) return <>Not counted</>;
   if (grant.useCount === 0) return <>Not used yet</>;
   return (
     <>
@@ -36,7 +36,7 @@ export function ToolGrantSummary({ grant }: { grant: ToolGrantRecord }) {
       ) : (
         TOOL_GRANT_TYPE_LABELS[grant.grantType]
       )}
-      {grant.sourceApprovalId ? (
+      {hasCountedUse(grant) ? (
         <>
           {" · "}
           <ToolGrantUse grant={grant} />

@@ -18,6 +18,11 @@ export function isFromChatApproval(grant: ToolGrantRecord): boolean {
   return grant.decision === "allow" && Boolean(grant.sourceApprovalId || grant.constraints?.writeRootsApprovalId);
 }
 
+/** Folder grants made before counting began also read zero, so for those only a recorded use is worth showing. */
+export function hasCountedUse(grant: ToolGrantRecord): boolean {
+  return Boolean(grant.sourceApprovalId) || (isFromChatApproval(grant) && (grant.useCount ?? 0) > 0);
+}
+
 /** "session.status · Allow · Workspace": the pattern, then what it does and where. Never the grant ID. */
 export function describeToolGrant(grant: Pick<ToolGrantRecord, "toolPattern" | "decision" | "scope">): string {
   return [

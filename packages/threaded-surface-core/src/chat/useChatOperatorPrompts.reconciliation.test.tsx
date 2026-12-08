@@ -300,3 +300,41 @@ it("asks the queue whether an approval first seen in the thread can be remembere
   await act(async () => renderer.update(<ThreadHarness thread={waiting} />));
   expect(owner.pendingApproval).toMatchObject({ approvalId: "approval-thread", rememberable: true });
 });
+
+it("retries an unanswered live approval a few times, then stops once answered or out of tries", async () => {
+  vi.useFakeTimers();
+  try {
+    api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+    await act(async () => {
+      renderer = create(<Harness />);
+    });
+    api.fetchChatPendingApprovals
+      .mockClear()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ items: [], remainingCount: 0 })
+      .mockResolvedValue(rememberableQueue("approval-live"));
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-live", sessionId: "session-a" }));
+    expect(owner.pendingApproval?.rememberable).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(owner.pendingApproval).toEqual({
+      approvalId: "approval-live",
+      sessionId: "session-a",
+      rememberable: true,
+    });
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledTimes(3);
+
+    api.fetchChatPendingApprovals.mockClear().mockResolvedValue({ items: [], remainingCount: 0 });
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-missing", sessionId: "session-a" }));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledTimes(3);
+    expect(owner.pendingApproval?.approvalId).toBe("approval-missing");
+
+    api.fetchChatPendingApprovals.mockClear();
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-decided", sessionId: "session-a" }));
+    await act(async () => owner.setPendingApproval(null));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
