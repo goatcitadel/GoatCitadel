@@ -238,6 +238,19 @@ describe("archiving unused learned skills", () => {
     expect(await a.service.archiveUnused(new Date(a.start + 40 * DAY))).toHaveLength(1);
   });
 
+  it("counts a chat turn that loaded it on its own", async () => {
+    const a = await switchedOn();
+    const lastUsedAt = new Date(a.start + 20 * DAY).toISOString();
+    const turns = vi
+      .spyOn(a.f.storage.chatTurnCapabilityProfiles, "countSkillUsesSince")
+      .mockImplementation((since) => (lastUsedAt >= since ? [{ skillId: a.skillId, uses: 1, lastUsedAt }] : []));
+    // An older read of the skill must not hide the later turn.
+    a.uses[a.skillId] = { lastUsedAt: new Date(a.start + 5 * DAY).toISOString() };
+    expect(await a.service.archiveUnused(new Date(a.start + 50 * DAY - 1))).toEqual([]);
+    expect(turns).toHaveBeenLastCalledWith(new Date(a.start + 20 * DAY - 1).toISOString());
+    expect(await a.service.archiveUnused(new Date(a.start + 50 * DAY))).toHaveLength(1);
+  });
+
   it("keeps a pinned skill, and one a schedule names", async () => {
     const a = await switchedOn();
     const late = new Date(a.start + 90 * DAY);

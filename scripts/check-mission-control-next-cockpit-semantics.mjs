@@ -57,7 +57,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // polled match-mode line are not announced.
 // 908: count announcing elements once and exclude explicit aria-live="off".
 // The Subagents capability guidance is static status text and no longer announces.
-export const LIVE_REGION_BUDGET = 907;
+// 908: Chat's learned-skill notice announces why Undo or Switch on did not happen. Its title is not announced.
+export const LIVE_REGION_BUDGET = 908;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

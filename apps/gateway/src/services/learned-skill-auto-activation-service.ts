@@ -32,9 +32,10 @@ const UNUSED_ARCHIVE_MS = 30 * DAY_MS;
 const ARCHIVE_SCAN_LIMIT = 500;
 
 export interface LearnedSkillAutoActivationDeps extends LearnedSkillAssessmentDeps {
-  storage: LearnedSkillAssessmentDeps["storage"] & Pick<AsyncStorage, "approvals" | "capabilityProposals" | "cronJobs">;
+  storage: LearnedSkillAssessmentDeps["storage"] &
+    Pick<AsyncStorage, "approvals" | "capabilityProposals" | "chatTurnCapabilityProfiles" | "cronJobs">;
   capabilities: Pick<CapabilitySystemService, "promoteCandidate" | "revokeCandidate">;
-  /** Pins and last uses by runtime skill id. */
+  /** Pins, and when the model last opened a skill itself, by runtime skill id. */
   readSkillUse(): Promise<Record<string, { pinned?: boolean; lastUsedAt?: string }>>;
   resolveApproval(approvalId: string, input: ApprovalResolveInput): Promise<unknown>;
   readFeatureFlags(): Promise<{ learnedSkillsAutoActivateV1Enabled?: boolean; autonomyV1Disabled?: boolean }>;
@@ -150,7 +151,14 @@ export class LearnedSkillAutoActivationService {
     const { storage } = this.deps;
     const versions = await storage.candidateSkillVersions.listSwitchedOnLearned(ARCHIVE_SCAN_LIMIT);
     if (versions.length === 0) return [];
-    const [uses, jobs] = await Promise.all([this.deps.readSkillUse(), storage.cronJobs.list()]);
+    const since = new Date(now.getTime() - UNUSED_ARCHIVE_MS).toISOString();
+    const [uses, turns, jobs] = await Promise.all([
+      this.deps.readSkillUse(),
+      storage.chatTurnCapabilityProfiles.countSkillUsesSince(since),
+      storage.cronJobs.list(),
+    ]);
+    // A turn that had the skill's instructions added for it records the use only in its own profile.
+    const turnUses = new Map(turns.map((turn) => [turn.skillId, turn.lastUsedAt]));
     // Only these run work that can use a skill; the built-in "Curator Weekly Report" must not keep every weekly report.
     const schedules = jobs
       .filter((job) => job.action === "agent_turn" || job.action === "task")
@@ -164,7 +172,8 @@ export class LearnedSkillAutoActivationService {
       try {
         const switchedOn = await findSwitchOn(storage, version);
         if (switchedOn?.actorId !== LEARNED_SKILL_ACTOR_ID) continue;
-        const idleSince = Math.max(Date.parse(switchedOn.occurredAt), lastUsedAt ? Date.parse(lastUsedAt) : 0);
+        const seen = [switchedOn.occurredAt, lastUsedAt, turnUses.get(skillId)].flatMap((time) => time ?? []);
+        const idleSince = Math.max(...seen.map((time) => Date.parse(time)));
         if (now.getTime() - idleSince < UNUSED_ARCHIVE_MS) continue;
         if (await this.archive(version)) archived.push(version.candidateId);
       } catch (error) {

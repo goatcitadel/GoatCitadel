@@ -84,7 +84,7 @@ it("undoes with one click, ignores a double click and moves focus to the result"
   expect(text()).toContain("Chat won’t use it.");
   expect(api.changeChatLearnedSkill).toHaveBeenCalledExactlyOnceWith(scope, learned, "undo");
   expect(button()).toBeNull();
-  expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
+  expect(document.activeElement).toBe(container.querySelector('p[tabindex="-1"]'));
 });
 
 it.each([
@@ -103,7 +103,7 @@ it.each([
     expect.objectContaining({ versionId: "v1", revision: 2 }),
     "switch-on",
   );
-  expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
+  expect(document.activeElement).toBe(container.querySelector('p[tabindex="-1"]'));
 });
 
 it("keeps the notice and its button when Undo fails", async () => {
