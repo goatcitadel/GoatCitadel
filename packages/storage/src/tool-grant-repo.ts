@@ -276,12 +276,13 @@ export class ToolGrantRepository {
    * grants one at a time. SQLite's immediate transaction already does this.
    */
   public lockActiveForReplacement(scope: ToolGrantScope, scopeRef: string): ToolGrantRecord[] {
+    const normalizedScopeRef = normalizeScopeRef(scope, scopeRef);
     if (this.db.dialect === "postgres") {
       this.db
         .prepare("SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 911)) AS locked")
-        .get({ lockKey: JSON.stringify(["tool-grant-replacement", scope, scopeRef]) });
+        .get({ lockKey: JSON.stringify(["tool-grant-replacement", scope, normalizedScopeRef]) });
     }
-    return this.listActive(scope, scopeRef);
+    return this.listActive(scope, normalizedScopeRef);
   }
 
   public revoke(grantId: string, revokedAt = new Date().toISOString(), revokedBy?: string): boolean {

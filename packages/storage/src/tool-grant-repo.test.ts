@@ -341,9 +341,11 @@ describe("ToolGrantRepository", () => {
     for (let index = 0; index < 500; index += 1) repo.create({ ...input, scopeRef: "default" });
     repo.create({ ...input, scopeRef: "other" });
 
-    const active = repo.lockActiveForReplacement("workspace", "default");
+    const active = repo.lockActiveForReplacement("workspace", " default ");
     assert.equal(active.length, 501);
     assert.ok(active.some(({ grantId }) => grantId === oldest.grantId));
+    const global = repo.create({ ...input, scope: "global", scopeRef: "custom" });
+    assert.deepEqual(repo.lockActiveForReplacement("global", "another value"), [global]);
   });
 
   it("grant records lastUsedAt and useCount", () => {

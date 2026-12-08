@@ -95,12 +95,14 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
       other.exec("SET lock_timeout = '250ms'");
       const first = new ToolGrantRepository(db);
       const second = new ToolGrantRepository(other);
-      const lockSecond = (scopeRef: string) =>
-        other.transaction("immediate", () => second.lockActiveForReplacement("workspace", scopeRef));
+      const lockSecond = (scopeRef: string, scope: "global" | "workspace" = "workspace") =>
+        other.transaction("immediate", () => second.lockActiveForReplacement(scope, scopeRef));
       const grant = db.transaction("immediate", () => {
         assert.deepEqual(first.lockActiveForReplacement("workspace", "default"), []);
-        assert.throws(() => lockSecond("default"), /lock timeout/u);
+        assert.throws(() => lockSecond(" default "), /lock timeout/u);
         assert.deepEqual(lockSecond("elsewhere"), []);
+        assert.deepEqual(first.lockActiveForReplacement("global", "first"), []);
+        assert.throws(() => lockSecond("second", "global"), /lock timeout/u);
         return first.create({
           toolPattern: "http.get",
           decision: "allow",
@@ -112,7 +114,7 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
         });
       });
       assert.deepEqual(
-        lockSecond("default").map(({ grantId }) => grantId),
+        lockSecond(" default ").map(({ grantId }) => grantId),
         [grant.grantId],
       );
       assert.deepEqual(second.findActive(grant.grantId)?.constraints, { allowedHosts: ["docs.example.com"] });
