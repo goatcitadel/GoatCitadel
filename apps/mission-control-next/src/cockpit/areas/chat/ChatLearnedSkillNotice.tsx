@@ -107,7 +107,7 @@ function LearnedSkillNotice({
       await change.mutateAsync({ action: next, from: skill.state });
       if (isCurrent()) titleRef.current?.focus({ preventScroll: true });
     } catch {
-      // Shown below the notice; the button stays for another try.
+      // Already shown below the notice; the button stays for another try.
     } finally {
       busy.current = false;
     }
