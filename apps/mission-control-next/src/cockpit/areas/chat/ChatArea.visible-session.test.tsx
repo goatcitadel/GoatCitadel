@@ -15,6 +15,7 @@ const messaging = vi.hoisted(() => ({
   requests: [] as Array<{ workspaceId: string; enabled: boolean | undefined }>,
 }));
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 // The Conversations sheet mounts Messaging, which reads its own overview; this suite is not about it.
 vi.mock("./MessagingSection", () => ({ MessagingSection: () => null }));

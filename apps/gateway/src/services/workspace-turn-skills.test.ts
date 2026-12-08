@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_CITADEL_ID, type CapabilityScopeAssignment } from "@goatcitadel/contracts";
 import { CapabilityScopeResolver, type CapabilityScopeResolverDeps } from "./capability-scope-resolver.js";
-import { WorkspaceTurnSkills, type TurnSkillCatalogSource } from "./workspace-turn-skills.js";
+import { LEARNED_AUTOMATICALLY_TRUST_LABEL } from "./learned-skill-lifecycle.js";
+import { isOperatorPrivateSession, WorkspaceTurnSkills, type TurnSkillCatalogSource } from "./workspace-turn-skills.js";
 
 function catalog() {
   return {
@@ -40,6 +41,48 @@ function turnSkills(source: TurnSkillCatalogSource, scopeResolver: CapabilitySco
   return { skills: new WorkspaceTurnSkills(source, { resolver: scopeResolver, resolveCitadelId }), resolveCitadelId };
 }
 
+describe("skills learned in the operator's private chats", () => {
+  const learned = { skillId: "extra:reviewed-1", trustLabel: LEARNED_AUTOMATICALLY_TRUST_LABEL };
+  const approved = { skillId: "extra:reviewed-2", trustLabel: "Operator approved" };
+  function forSession(session: object | undefined, meta: object | undefined) {
+    const storage = {
+      sessions: { listBySessionIds: async () => new Map(session ? [["s", session]] : []) },
+      chatSessionMeta: { get: async () => meta },
+    } as unknown as Parameters<typeof isOperatorPrivateSession>[0];
+    const source = {
+      listSkills: async () => [learned, approved],
+      listCatalog: async () => [learned, approved],
+    } as unknown as TurnSkillCatalogSource;
+    return new WorkspaceTurnSkills(source, {
+      resolver: resolver([]),
+      resolveCitadelId: async () => "personal",
+      isPrivateSession: (sessionId) => isOperatorPrivateSession(storage, sessionId),
+    });
+  }
+  const chat = { channel: "mission", account: "operator", kind: "dm" };
+
+  it.each<[string, object, object]>([
+    ["a private chat", chat, { origin: "operator" }],
+    ["a private chat from before origins were stored", chat, {}],
+    ["a schedule the operator made", { ...chat, account: "scheduler" }, { origin: "system" }],
+  ])("are offered in %s", async (_name, session, meta) => {
+    const skills = forSession(session, meta);
+    expect(await skills.listSkills("workspace-a", "s")).toEqual([learned, approved]);
+    expect(await skills.listCatalog("callable", "workspace-a", "s")).toEqual([learned, approved]);
+  });
+
+  it.each<[string, object | undefined, object | undefined]>([
+    ["a group", { ...chat, kind: "group" }, { origin: "operator" }],
+    ["a channel conversation", { ...chat, channel: "telegram" }, {}],
+    ["another agent's session", chat, { origin: "system" }],
+    ["a session that isn't there", undefined, undefined],
+  ])("stay out of %s unless the operator approved them", async (_name, session, meta) => {
+    const skills = forSession(session, meta);
+    expect(await skills.listSkills("workspace-a", "s")).toEqual([approved]);
+    expect(await skills.listCatalog("callable", "workspace-a", "s")).toEqual([approved]);
+  });
+});
+
 describe("WorkspaceTurnSkills", () => {
   it("keeps reads without a workspace install-wide, as before", async () => {
     const source = catalog();
@@ -47,7 +90,7 @@ describe("WorkspaceTurnSkills", () => {
 
     await skills.listSkills();
     await skills.listCatalog("callable");
-    await skills.listInstalledCatalog("inspectable");
+    await skills.listCatalog("inspectable");
 
     expect(source.listSkills).toHaveBeenCalledWith();
     expect(source.listCatalog.mock.calls).toEqual([["callable"], ["inspectable"]]);
@@ -66,16 +109,11 @@ describe("WorkspaceTurnSkills", () => {
 
     await skills.listSkills("workspace-a");
     await skills.listCatalog("callable", "workspace-a");
-    await skills.listInstalledCatalog("callable", "workspace-a");
 
     const chosen = new Set(["bundled:alpha"]);
     expect(resolveCitadelId).toHaveBeenCalledWith("workspace-a");
     expect(source.listSkills).toHaveBeenCalledWith(chosen, "workspace-a");
-    // The base prompt's index never takes the workspace, so it never adds self-authored skills.
-    expect(source.listCatalog.mock.calls).toEqual([
-      ["callable", chosen, "workspace-a"],
-      ["callable", chosen],
-    ]);
+    expect(source.listCatalog.mock.calls).toEqual([["callable", chosen, "workspace-a"]]);
   });
 
   it("passes ALL for a workspace whose Citadel has not chosen either", async () => {

@@ -49,6 +49,7 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
     },
     profiles: { findByTurn: vi.fn(async () => undefined) },
     lifecycle: { list: vi.fn(async () => []) },
+    recordSkillUsage: vi.fn(async () => undefined),
   });
   const request = {
     toolName: "capabilities.explain",
@@ -62,5 +63,5 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
   expect(runtime.requireFeatureEnabled).not.toHaveBeenCalled();
   await knowledge.discovery.discover(request);
   expect(runtime.requireFeatureEnabled).toHaveBeenCalledWith("boundedToolExposureV1Enabled");
-  expect(listCatalog).toHaveBeenCalledWith("callable", "workspace");
+  expect(listCatalog).toHaveBeenCalledWith("callable", "workspace", "session");
 });

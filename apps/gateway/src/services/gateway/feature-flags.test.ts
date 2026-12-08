@@ -34,6 +34,7 @@ describe("shipped assistant learning feature flags", () => {
 
   it.each([
     ["background skill drafts", "backgroundSkillDraftsV1Enabled"],
+    ["learned skill switch-on", "learnedSkillsAutoActivateV1Enabled"],
     ["indexed corpus recall", "memoryCorpusRecallV1Enabled"],
   ] as const)("defaults %s on and respects independent changes", (_label, flag) => {
     const disabled = { ...defaults, [flag]: false };

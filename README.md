@@ -451,7 +451,7 @@ flowchart LR
 - Mission Control is an API client for Chat, Inbox, Work, Capabilities, Library, System, and Settings (and the Classic layout). It should not bypass gateway-owned runtime state.
 - Effective Citadel/workspace scope is resolved in the control plane before policy, memory, approvals, tool grants, and durable execution decisions.
 - Durable execution owns resumable mission-session work, approval wait/resume, recovery, retries, cancellation truth, and dead-letter handling.
-- Capability and skills catalogs split inspectable review state from callable runtime state. Inactive candidates and proposals are never callable.
+- Capability and skills catalogs split inspectable review state from callable runtime state. Inactive candidates and proposals are never callable. A skill learned only from your own private chats switches on by itself once it passes the safety checks; Chat shows a notice with Undo, and a setting turns this off.
 - Memory lifecycle is explicit, scoped, and operator-visible. Trace-derived memory remains proposal-first.
 - Deny-wins policy, Citadel Wards, approval gates, path jails, allowlists, auth boundaries, and tool grants remain authoritative.
 - Filesystem tools write only inside the runtime write jail and operator write roots that the operator opens in Settings. Deleting inside a root requires that root's own opt-in, and the runtime config, secrets, database (SQLite and bundled Postgres) and audit paths are never writable by tools. See [Filesystem Write Authority](docs/FILESYSTEM_WRITE_AUTHORITY.md).

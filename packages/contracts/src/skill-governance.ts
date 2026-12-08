@@ -1,4 +1,5 @@
 import { canonicalJsonString } from "./canonical-json.js";
+import type { CandidateSkillVersionRecord } from "./capabilities.js";
 
 export const SKILL_PERMISSION_ENVELOPE_VERSION = "goatcitadel.skill-permission-envelope.v1" as const;
 export const SKILL_PERMISSION_DIFF_VERSION = "goatcitadel.skill-permission-diff.v1" as const;
@@ -996,4 +997,81 @@ function isForbiddenGovernanceMetadataKey(value: string): boolean {
 
 function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export type LearnedSkillOrigin =
+  | { kind: "background_workflow" }
+  | { kind: "operator_correction"; poisoningStatus: SkillLearningPoisoningStatus; operatorAuthored: boolean };
+
+/** Facts the Gateway reads from stored records. A fact it can't establish is reported as the unsafe value. */
+export interface LearnedSkillAssessment {
+  sourcesCurrent: boolean;
+  privateOperatorChat: boolean;
+  /** A scheduled, triggered or heartbeat run took part in the source chat. */
+  unattendedSource: boolean;
+  /** Anything from outside the conversation reached the chat up to its last source turn. */
+  outsideContent: boolean;
+  scanVerdict: "clean" | "warn" | "block";
+  shadowsBundledName: boolean;
+}
+
+export type LearnedSkillFloorReason =
+  | "not_governed"
+  | "has_program"
+  | "adds_permissions"
+  | "sources_changed"
+  | "not_private_chat"
+  | "unattended_source"
+  | "outside_content"
+  | "scan_not_clean"
+  | "bundled_name"
+  | "correction_not_clean";
+
+/**
+ * Whether a learned skill may switch on without asking. Every condition must hold; the first that fails is the reason
+ * the operator is asked instead. Passing says the skill is contained, not that it is useful.
+ */
+export function canAutoActivateLearnedSkill(
+  version: Pick<
+    CandidateSkillVersionRecord,
+    "sourceKind" | "lineageStatus" | "lifecycleState" | "programArtifact" | "schemaArtifact"
+  >,
+  assessment: LearnedSkillAssessment,
+  envelope: SkillPermissionEnvelopeV1,
+  origin: LearnedSkillOrigin,
+): { ok: true } | { ok: false; reason: LearnedSkillFloorReason } {
+  const originMatches =
+    origin.kind === "background_workflow"
+      ? version.sourceKind === "background_workflow"
+      : version.sourceKind === "learned_correction" || version.sourceKind === "history_workshop";
+  const floor: ReadonlyArray<readonly [LearnedSkillFloorReason, boolean]> = [
+    ["not_governed", originMatches && version.lineageStatus === "governed" && version.lifecycleState === "candidate"],
+    ["has_program", !version.programArtifact && !version.schemaArtifact],
+    ["adds_permissions", isEmptyPermissionEnvelope(envelope)],
+    ["sources_changed", assessment.sourcesCurrent],
+    ["not_private_chat", assessment.privateOperatorChat],
+    ["unattended_source", !assessment.unattendedSource],
+    ["outside_content", !assessment.outsideContent],
+    ["scan_not_clean", assessment.scanVerdict === "clean"],
+    ["bundled_name", !assessment.shadowsBundledName],
+    [
+      "correction_not_clean",
+      origin.kind === "background_workflow" || (origin.operatorAuthored && origin.poisoningStatus === "clean"),
+    ],
+  ];
+  const failed = floor.find(([, holds]) => !holds);
+  return failed ? { ok: false, reason: failed[0] } : { ok: true };
+}
+
+function isEmptyPermissionEnvelope(envelope: SkillPermissionEnvelopeV1): boolean {
+  return [
+    envelope.toolIds,
+    envelope.environmentVariableNames,
+    envelope.networkOrigins,
+    envelope.filesystem.readScopes,
+    envelope.filesystem.writeScopes,
+    envelope.scripts,
+    envelope.dependencies.packages,
+    envelope.dependencies.nativeRequirements,
+  ].every((entries) => entries.length === 0);
 }

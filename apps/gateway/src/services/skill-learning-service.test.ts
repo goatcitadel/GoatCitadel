@@ -20,6 +20,8 @@ import { prepareAgentChatTurn, type ChatTurnPrepHost, type PreparedAgentChatTurn
 import { SessionControlRuntimeOwner } from "./session-control-runtime-owner.js";
 import { SessionControlService } from "./session-control-service.js";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
+import { loadApprovedCandidateSkill } from "./candidate-runtime-skills.js";
+import * as learnedSkillText from "./learned-skill-text.js";
 import { SkillLearningService, type SkillLearningActor } from "./skill-learning-service.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -274,6 +276,56 @@ describe("SkillLearningService HX-401", () => {
     );
   });
 
+  async function stageLearnedCandidate(prefix: string) {
+    const harness = await createHarness();
+    let staged;
+    for (const suffix of ["a", "b", "c"] as const) {
+      const sessionId = `${prefix}-${suffix}`;
+      seedCompletedTurn(harness.storage, sessionId, 1, `Answer ${suffix}.`);
+      staged = await harness.service.learnFromLatestTurn({ sessionId, correction: CLEAN_CORRECTION, actor: ACTOR });
+    }
+    harness.storage.candidateSkillVersions.updateLifecycleState(staged!.versionId!, "approved", iso(40));
+    const load = () =>
+      loadApprovedCandidateSkill({
+        rootDir: harness.root,
+        candidateRoot: path.join(harness.root, "data", "candidates"),
+        workspaceId: "default",
+        version: harness.storage.candidateSkillVersions.get(staged!.versionId!),
+      });
+    return { harness, versionId: staged!.versionId!, load };
+  }
+
+  it("loads an approved learned correction with instructions the model can follow", async () => {
+    const { harness, versionId, load } = await stageLearnedCandidate("session-load");
+
+    const loaded = await load();
+
+    expect(loaded?.skill.instructionBody).toContain(CLEAN_CORRECTION);
+    expect(loaded?.skill.instructionBody).not.toMatch(/candidate|not callable/iu);
+    expect(loaded?.skill.description).toContain("Release review");
+    expect(loaded?.skill.keywords).toContain("release review");
+    expect(
+      harness.storage.candidateSkillVersions.listApprovedInstructions("default").map((item) => item.versionId),
+    ).toEqual([versionId]);
+  });
+
+  it("keeps a correction staged with the old text off, and still replays it", async () => {
+    const current = vi
+      .spyOn(learnedSkillText, "learnedSkillText")
+      .mockImplementation(learnedSkillText.legacyLearnedSkillText);
+    const { harness, load } = await stageLearnedCandidate("session-legacy");
+    current.mockRestore();
+
+    expect(await load()).toBeUndefined();
+    await expect(
+      harness.service.learnFromLatestTurn({
+        sessionId: "session-legacy-c",
+        correction: CLEAN_CORRECTION,
+        actor: ACTOR,
+      }),
+    ).resolves.toMatchObject({ outcome: "candidate_created", replayed: true });
+  });
+
   it("fails replay when immutable proposal content is altered while allowing status to remain mutable", async () => {
     const harness = await createHarness();
     let staged;
@@ -412,6 +464,19 @@ describe("SkillLearningService HX-401", () => {
         journey: harness.storage.governanceJourneyEvents.listPage({ workspaceId: "default" }).items,
       }),
     ).not.toContain(secret);
+  });
+
+  it("accepts an operator signed in with the Gateway token, but not a raw token as the actor", async () => {
+    const harness = await createHarness();
+    seedCompletedTurn(harness.storage, "session-token", 1, "A response that needs correction.");
+    const learn = (actorId: string) =>
+      harness.service.learnFromLatestTurn({
+        sessionId: "session-token",
+        correction: "Release review: Always run the focused test suite before publishing changes.",
+        actor: { actorId, authActorSource: "token" },
+      });
+    await expect(learn("token:sk-proj-1234567890abcdefghijklmnop")).rejects.toThrow(/secret-like/);
+    await expect(learn("token:0123456789abcdef")).resolves.toMatchObject({ poisoningStatus: "clean" });
   });
 
   it("hashes secret-like and injection-shaped history actor IDs in every learning projection", async () => {

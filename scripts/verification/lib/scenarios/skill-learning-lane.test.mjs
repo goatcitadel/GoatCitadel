@@ -91,6 +91,8 @@ test("skill-learning lane emits its invariant matrix and every owned proof bound
     "background-learning-queue-service.test.ts",
     "background-skill-draft-service.test.ts",
     "skill-evaluation-service.test.ts",
+    "learned-skill-auto-activation-service.test.ts",
+    "learned-skill-chat-provenance.test.ts",
     "capability-candidate-lifecycle-scope.test.ts",
   ]) {
     assert.ok(commands[3].args.includes(`src/services/${file}`), `Missing governed background boundary: ${file}`);

@@ -4,6 +4,7 @@ import { BackgroundLearningQueueService } from "../background-learning-queue-ser
 import { estimateBackgroundReviewReservation, type BackgroundReviewService } from "../background-review-service.js";
 import type { BackgroundSkillDraftService } from "../background-skill-draft-service.js";
 import { collectChatContinuityLinks } from "../chat-continuity-links.js";
+import type { LearnedSkillAutoActivationService } from "../learned-skill-auto-activation-service.js";
 import type { LlmService } from "../llm-service.js";
 import type { MemoryLifecycleService } from "../memory-lifecycle-service.js";
 
@@ -21,6 +22,7 @@ interface BackgroundLearningQueueRuntimeDeps {
   hasForegroundExecution(): boolean;
   memory: Pick<MemoryLifecycleService, "prepareMemoryMaintenancePlan" | "proposeTraceMemoryCandidate">;
   skillDrafts: Pick<BackgroundSkillDraftService, "proposeBackgroundSkillDraft">;
+  learnedSkills: Pick<LearnedSkillAutoActivationService, "activateProposals">;
   publishRealtime(eventType: "system", source: "memory" | "skills", payload: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -125,6 +127,8 @@ export function createBackgroundLearningQueueRuntime(
       return [draft.proposalId];
     },
     publishCommittedProposals: async (input) => {
+      // Before the refresh below, so Chat reads each skill's final state.
+      await deps.learnedSkills.activateProposals(input.skillProposalIds);
       const signals = input.candidateIds.map((candidateId) =>
         deps.publishRealtime("system", "memory", {
           type: "memory_trace_candidate_proposed",

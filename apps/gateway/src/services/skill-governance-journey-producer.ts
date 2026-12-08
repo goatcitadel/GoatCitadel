@@ -824,6 +824,8 @@ export async function persistApprovedCapabilityCandidateEvidence(
   input: ApprovedCapabilityCandidateEvidenceInput,
 ): Promise<GovernedSkillLifecycleEvidence> {
   const candidateId = requireCanonicalId(input.candidateId, "candidate ID");
+  // GoatCitadel switches learned skills on and archives them itself; its own id is never an operator's.
+  const actorType = input.authority.actorId.startsWith("system:") ? "system" : "operator";
   const operation = CAPABILITY_ACTION_OPERATIONS[input.action];
   const eventId = `capability-lifecycle:${requireCanonicalId(input.authority.approvalId, "approval ID")}`;
   const changedVersionIds = [...input.changedVersionIds].sort(compareStrings);
@@ -846,7 +848,7 @@ export async function persistApprovedCapabilityCandidateEvidence(
     }),
     scopeKind: "global",
     actorId: input.authority.actorId,
-    actorType: "operator",
+    actorType,
     sourceRequired: true,
     approvalRequired: true,
     sourceKind: CAPABILITY_CANDIDATE_SOURCE_KIND,
@@ -865,7 +867,7 @@ export async function persistApprovedCapabilityCandidateEvidence(
     subjectId: candidateId,
     action: operation,
     actorId: input.authority.actorId,
-    actorType: "operator",
+    actorType,
     approvalId: input.authority.approvalId,
     fingerprint: record.materialSha256,
     sourceKind: CAPABILITY_CANDIDATE_SOURCE_KIND,

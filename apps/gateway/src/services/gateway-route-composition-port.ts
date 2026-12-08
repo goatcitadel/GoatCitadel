@@ -34,6 +34,7 @@ import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-servi
 import type { HooksService } from "./hooks-service.js";
 import type { ImprovementService } from "./improvement-service.js";
 import type { AutonomyControlService } from "./autonomy-control-service.js";
+import type { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import type { LlamaCppRuntimeService } from "./llama-cpp-runtime-service.js";
 import type { LlamaCppSetupService } from "./llama-cpp-setup-service.js";
 import type { LlmService } from "./llm-service.js";
@@ -72,6 +73,7 @@ type RouteDependencyMethod<
 > = GatewayRouteServiceDependencies[TDomain][TMethod];
 
 interface ChatAssistantRoutePort {
+  learnedSkills: Pick<LearnedSkillAutoActivationService, "whyOff">;
   changePlans: Pick<ChatChangePlanCompatibilityService, "create" | "list" | "confirm" | "cancel">;
   setupPlans: Pick<EvolutionControlPlaneService, "get" | "create" | "cancel" | "findReplay" | "findByIdempotencyKey">;
   readLearningReadiness(input: {

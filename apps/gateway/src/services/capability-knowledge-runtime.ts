@@ -1,3 +1,4 @@
+import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { CapabilityExplanationService, type CapabilityExplanationHost } from "./capability-explanation-service.js";
@@ -23,6 +24,7 @@ interface CapabilityKnowledgePorts {
   codeMode: Pick<CapabilityExplanationHost, "getCodeModeReadiness">;
   profiles: Pick<AsyncStorage["chatTurnCapabilityProfiles"], "findByTurn">;
   lifecycle: Pick<AsyncStorage["skillLifecycle"], "list">;
+  recordSkillUsage(skillIds: string[]): Promise<void>;
 }
 
 /** Read-only knowledge wiring; callbacks retain live configuration and workspace observations. */
@@ -64,11 +66,16 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
   const discovery = new ChatCapabilityDiscoveryService({
     ...shared,
     requireEnabled: () => ports.runtime.requireFeatureEnabled("boundedToolExposureV1Enabled"),
-    listSkills: (workspaceId) => ports.skills.listSkills(workspaceId),
+    listSkills: (...args) => ports.skills.listSkills(...args),
     listToolCatalog: toolView.listToolCatalog,
     inspectToolAccess: toolView.inspectToolAccess,
     getTurnProfile: toolView.getTurnProfile,
     listLifecycle: (...args: Parameters<ChatCapabilityDiscoveryHost["listLifecycle"]>) => ports.lifecycle.list(...args),
+    // The read already succeeded; a counter that can't be written must not take the instructions away.
+    recordSkillUse: (skillId) =>
+      ports.recordSkillUsage([skillId]).catch((error: unknown) => {
+        logger.warn("A skill's use could not be counted.", { skillId, error });
+      }),
   });
   return { explanation, discovery };
 }

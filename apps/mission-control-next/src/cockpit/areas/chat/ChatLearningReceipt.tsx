@@ -48,7 +48,7 @@ export function ChatLearningReceipt({
               Reusable workflow draft ·{" "}
               {proposal.state === "approved"
                 ? "Approved version. Check whether this version can be used."
-                : "Evaluation and review required"}
+                : "Draft. It stays off until it is switched on."}
             </p>
             <a className="underline" href={proposal.href}>
               Review skill version

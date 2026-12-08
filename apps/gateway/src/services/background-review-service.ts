@@ -85,7 +85,7 @@ export interface BackgroundReviewSkillSuggestion {
   shouldAuthor: boolean;
   /** Response-local description of the reusable procedure. Never persisted raw. */
   summary?: string;
-  /** Validated proposal instructions. Inactive until exact evaluation and review. */
+  /** Validated proposal instructions. Off until the exact version is approved. */
   draftMarkdown?: string;
 }
 

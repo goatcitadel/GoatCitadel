@@ -239,6 +239,7 @@ export interface RuntimeSettings {
     memoryConsolidationV1Enabled?: boolean;
     memoryCorpusRecallV1Enabled?: boolean;
     backgroundSkillDraftsV1Enabled?: boolean;
+    learnedSkillsAutoActivateV1Enabled?: boolean;
     /** Signed cron_job_executed evidence envelopes for scheduled runs. */
     cronEvidenceV1Enabled?: boolean;
     /** Allows background jobs to use a configured utility model. */

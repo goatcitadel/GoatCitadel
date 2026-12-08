@@ -38,6 +38,8 @@ export class CandidateSkillVersionRepository {
   private readonly getStmt;
   private readonly listStmt;
   private readonly listApprovedInstructionsStmt;
+  private readonly listLearnedStmt;
+  private readonly listSwitchedOnLearnedStmt;
   private readonly listByCandidateIdStmt;
   private readonly findLatestByCandidateIdStmt;
   private readonly updateLifecycleStateStmt;
@@ -67,10 +69,26 @@ export class CandidateSkillVersionRepository {
     this.listApprovedInstructionsStmt = db.prepare(`
       SELECT * FROM candidate_skill_versions
       WHERE workspace_id = @workspaceId
-        AND source_kind IN ('workflow_capture', 'capability_pack', 'background_workflow')
+        AND source_kind IN (
+          'workflow_capture', 'capability_pack', 'background_workflow', 'learned_correction', 'history_workshop'
+        )
         AND lifecycle_state IN ('approved', 'trusted')
         AND program_artifact_json IS NULL AND schema_artifact_json IS NULL
       ORDER BY updated_at DESC, version_id DESC
+      LIMIT @limit
+    `);
+    this.listLearnedStmt = db.prepare(`
+      SELECT * FROM candidate_skill_versions
+      WHERE workspace_id = @workspaceId
+        AND source_kind IN ('background_workflow', 'learned_correction', 'history_workshop')
+      ORDER BY created_at DESC, version_id DESC
+      LIMIT @limit
+    `);
+    this.listSwitchedOnLearnedStmt = db.prepare(`
+      SELECT * FROM candidate_skill_versions
+      WHERE source_kind IN ('background_workflow', 'learned_correction', 'history_workshop')
+        AND lifecycle_state IN ('approved', 'trusted')
+      ORDER BY updated_at ASC, version_id ASC
       LIMIT @limit
     `);
     this.listByCandidateIdStmt = db.prepare(`
@@ -168,6 +186,24 @@ export class CandidateSkillVersionRepository {
         workspaceId,
         limit: normalizeLimit(limit),
       }) as unknown as CandidateSkillVersionRow[]
+    ).map((row) => this.mapAndValidateRow(row));
+  }
+
+  /** A workspace's skills learned from chats, in every lifecycle state, newest first. */
+  public listLearned(workspaceId: string, limit = 200): CandidateSkillVersionRecord[] {
+    assertCanonicalIdentity(workspaceId, "workspace ID", 256);
+    return (
+      this.listLearnedStmt.all({
+        workspaceId,
+        limit: normalizeLimit(limit),
+      }) as unknown as CandidateSkillVersionRow[]
+    ).map((row) => this.mapAndValidateRow(row));
+  }
+
+  /** Every workspace's learned skills that are switched on, the longest unchanged first. */
+  public listSwitchedOnLearned(limit = 200): CandidateSkillVersionRecord[] {
+    return (
+      this.listSwitchedOnLearnedStmt.all({ limit: normalizeLimit(limit) }) as unknown as CandidateSkillVersionRow[]
     ).map((row) => this.mapAndValidateRow(row));
   }
 

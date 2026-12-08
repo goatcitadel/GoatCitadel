@@ -185,7 +185,7 @@ export class CapabilityExplanationService {
       }
     };
     const [catalog, connectors, prefs, profileRead] = await Promise.all([
-      read("the capability catalog", () => this.host.listCatalog("inspectable", workspaceId)),
+      read("the capability catalog", () => this.host.listCatalog("inspectable", workspaceId, session.sessionId)),
       read("connected services", () => this.host.listConnectors(workspaceId)),
       read("conversation settings", () => this.host.getSessionPrefs(session.sessionId)),
       request.turnId
