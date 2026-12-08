@@ -91,6 +91,8 @@ const render = () =>
       </QueryClientProvider>,
     ),
   );
+const recordedSourceSelect = () => container.querySelector('option[value="code"]')?.closest("select");
+
 it("exposes native recorded-source filtering, clears the prior preview, and retains exact route context", async () => {
   owner.search = owner.search.replace("projectId=old", "projectId=project%20%2F%3F%23");
   await render();
@@ -100,7 +102,7 @@ it("exposes native recorded-source filtering, clears the prior preview, and reta
     container.querySelector<HTMLButtonElement>('button[aria-label="Inspect Native artifact"]')!.click(),
   );
   expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-  const select = container.querySelector<HTMLSelectElement>("select")!;
+  const select = recordedSourceSelect()!;
   select.focus();
   await act(async () => {
     select.value = "code";
@@ -132,7 +134,7 @@ it("does not read an unsupported artifact directory source and offers an explici
   expect(owner.load).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Artifact source filter unavailable");
   expect(container.textContent).not.toContain("Loading artifacts");
-  expect(container.querySelector("select")?.value).toBe("unknown");
+  expect(recordedSourceSelect()?.value).toBe("unknown");
 });
 it("retains exact artifact/source/run identities and technical provenance in native destinations", async () => {
   const value = {

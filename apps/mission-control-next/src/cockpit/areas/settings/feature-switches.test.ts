@@ -7,7 +7,7 @@ describe("feature switches", () => {
     expect(FEATURE_SWITCHES.map((entry) => entry.flag)).toEqual(
       SHIPPED_FEATURE_FLAGS.filter((flag) => SHIPPED_FEATURE_CONTROLS[flag].switchable),
     );
-    expect(FEATURE_SWITCHES).toHaveLength(53);
+    expect(FEATURE_SWITCHES).toHaveLength(55);
     const establishedLabels = [
       "Memory administration",
       "Memory maintenance",
@@ -31,6 +31,12 @@ describe("feature switches", () => {
     expect(featureSwitchHref("canvasWidgetsV1Enabled")).toBe("/settings/advanced#feature-switch-canvas-widgets");
     expect(featureSwitchHref("canvasHtmlWidgetsV1Enabled")).toBe(
       "/settings/advanced#feature-switch-canvas-html-widgets",
+    );
+    expect(featureSwitchHref("chatImageGenerationToolV1Enabled")).toBe(
+      "/settings/advanced#feature-switch-chat-image-generation",
+    );
+    expect(featureSwitchHref("chatVideoGenerationV1Enabled")).toBe(
+      "/settings/advanced#feature-switch-chat-video-generation",
     );
     expect(featureSwitchHref("inboundTriggersV1Enabled")).toBe("/settings/advanced#feature-switch-inbound-triggers");
     expect(isFeatureSwitchFlag("inboundTriggersV1Enabled")).toBe(true);
