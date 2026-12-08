@@ -69,6 +69,18 @@ it("reads the canonical queue eagerly and declines a replaced prompt while its a
   expect(owner.approvalPending).toBe(false);
 });
 
+it("carries the Gateway's answer on whether the approval can be remembered", async () => {
+  const queue = pending();
+  api.fetchChatPendingApprovals.mockResolvedValue({
+    ...queue,
+    items: queue.items.map((item) => ({ ...item, rememberable: true })),
+  });
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  expect(owner.pendingApproval?.rememberable).toBe(true);
+});
+
 it("dispatches a current approval with the original owner and refreshes both canonical sessions", async () => {
   api.fetchChatPendingApprovals.mockResolvedValue(pending("session-child", "approval-child"));
   api.approveChatTool.mockResolvedValue({ resumed: true });
@@ -202,4 +214,127 @@ it("does not let a lagging thread snapshot reopen an approval the queue reports 
   // The background reload hands back a snapshot that has not caught up with the decision yet.
   await act(async () => renderer.update(<ThreadHarness thread={waitingThread()} />));
   expect(owner.pendingApproval).toBeNull();
+});
+
+const rememberableQueue = (approvalId: string) => {
+  const queue = pending("session-a", approvalId);
+  return { ...queue, items: queue.items.map((item) => ({ ...item, rememberable: true })) };
+};
+
+it("asks the queue whether an approval that arrived over the live stream can be remembered", async () => {
+  api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  api.fetchChatPendingApprovals.mockClear().mockResolvedValue(rememberableQueue("approval-live"));
+  const live = { approvalId: "approval-live", sessionId: "session-a", toolName: "http.get", reason: "Live text" };
+  await act(async () => owner.setPendingApproval(live));
+  expect(owner.pendingApproval).toEqual({ ...live, rememberable: true });
+  expect(api.fetchChatPendingApprovals).toHaveBeenCalledExactlyOnceWith("session-a");
+});
+
+it("keeps a live approval, without remember choices, when the queue has not caught up or cannot be read", async () => {
+  api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  api.fetchChatPendingApprovals.mockClear();
+  await act(async () => owner.setPendingApproval({ approvalId: "approval-live", sessionId: "session-a" }));
+  expect(owner.pendingApproval).toEqual({ approvalId: "approval-live", sessionId: "session-a" });
+  expect(api.fetchChatPendingApprovals).toHaveBeenCalledOnce();
+  api.fetchChatPendingApprovals.mockRejectedValue(new Error("offline"));
+  await act(async () => owner.setPendingApproval({ approvalId: "approval-next", sessionId: "session-a" }));
+  expect(owner.pendingApproval).toEqual({ approvalId: "approval-next", sessionId: "session-a" });
+  expect(api.fetchChatPendingApprovals).toHaveBeenCalledTimes(2);
+});
+
+it("never applies one live approval's answer to the approval that replaced it or after access changes", async () => {
+  api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  const finish: Array<(value: ReturnType<typeof rememberableQueue>) => void> = [];
+  api.fetchChatPendingApprovals.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+  await act(async () => owner.setPendingApproval({ approvalId: "approval-one", sessionId: "session-a" }));
+  await act(async () => owner.setPendingApproval({ approvalId: "approval-two", sessionId: "session-a" }));
+  expect(finish).toHaveLength(2);
+  await act(async () => finish[0]!(rememberableQueue("approval-one")));
+  expect(owner.pendingApproval).toEqual({ approvalId: "approval-two", sessionId: "session-a" });
+  notifyGatewayAccessChanged();
+  await act(async () => finish[1]!(rememberableQueue("approval-two")));
+  expect(owner.pendingApproval?.rememberable).toBeUndefined();
+});
+
+it("asks the queue whether an approval first seen in the thread can be remembered", async () => {
+  const waiting = {
+    sessionId: "session-a",
+    selectedTurnId: "turn-a",
+    turns: [
+      {
+        turnId: "turn-a",
+        toolRuns: [],
+        trace: {
+          status: "waiting_for_approval",
+          toolRuns: [{ toolName: "http.get", status: "approval_required", approvalId: "approval-thread" }],
+        },
+      },
+    ],
+  } as unknown as ChatThreadResponse;
+  function ThreadHarness({ thread }: { thread: ChatThreadResponse | null }) {
+    owner = useChatOperatorPrompts({
+      selectedSessionId: "session-a",
+      selectedSession: { sessionId: "session-a" } as ChatSessionRecord,
+      thread,
+      loadSessionCoreState: reload,
+      pushLocalNotice: notice,
+      setError: error,
+      commitThreadUpdate: commit,
+    });
+    return null;
+  }
+  api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+  await act(async () => {
+    renderer = create(<ThreadHarness thread={null} />);
+  });
+  api.fetchChatPendingApprovals.mockResolvedValue(rememberableQueue("approval-thread"));
+  await act(async () => renderer.update(<ThreadHarness thread={waiting} />));
+  expect(owner.pendingApproval).toMatchObject({ approvalId: "approval-thread", rememberable: true });
+});
+
+it("retries an unanswered live approval a few times, then stops once answered or out of tries", async () => {
+  vi.useFakeTimers();
+  try {
+    api.fetchChatPendingApprovals.mockResolvedValue({ items: [], remainingCount: 0 });
+    await act(async () => {
+      renderer = create(<Harness />);
+    });
+    api.fetchChatPendingApprovals
+      .mockClear()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ items: [], remainingCount: 0 })
+      .mockResolvedValue(rememberableQueue("approval-live"));
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-live", sessionId: "session-a" }));
+    expect(owner.pendingApproval?.rememberable).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(owner.pendingApproval).toEqual({
+      approvalId: "approval-live",
+      sessionId: "session-a",
+      rememberable: true,
+    });
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledTimes(3);
+
+    api.fetchChatPendingApprovals.mockClear().mockResolvedValue({ items: [], remainingCount: 0 });
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-missing", sessionId: "session-a" }));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledTimes(3);
+    expect(owner.pendingApproval?.approvalId).toBe("approval-missing");
+
+    api.fetchChatPendingApprovals.mockClear();
+    await act(async () => owner.setPendingApproval({ approvalId: "approval-decided", sessionId: "session-a" }));
+    await act(async () => owner.setPendingApproval(null));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.fetchChatPendingApprovals).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -82,7 +82,7 @@ it("ends the exact inline allowance once and refreshes the individual rows in Ch
     inline.click();
   });
   await vi.waitFor(() => {
-    expect(container.textContent).toContain("Allowance ended for");
+    expect(container.textContent).toContain("Undone. This approval is no longer remembered.");
     expect(rows()).toHaveLength(1);
   });
   expect(api.revokeToolGrant).toHaveBeenCalledExactlyOnceWith("memory-grant");
@@ -119,7 +119,7 @@ it("keeps the confirmed end receipt when refreshing allowances fails after the r
   await vi.waitFor(() => expect(buttons()).toHaveLength(1));
   api.fetchToolGrants.mockRejectedValueOnce(new Error("offline after revocation"));
   await act(async () => buttons()[0]!.click());
-  await vi.waitFor(() => expect(container.textContent).toContain("Allowance ended for"));
+  await vi.waitFor(() => expect(container.textContent).toContain("Undone."));
   expect(buttons()).toHaveLength(0);
   expect(container.textContent).not.toContain("Search memory is allowed");
   expect(api.revokeToolGrant).toHaveBeenCalledExactlyOnceWith(memoryGrant.grantId);
@@ -137,6 +137,50 @@ it("offers an inline retry when the receipt cannot check an allowance", async ()
   await vi.waitFor(() => expect(buttons()[0]?.textContent).toBe("Try again"));
   expect(container.textContent).not.toContain("Search memory is allowed");
   await act(async () => buttons()[0]!.click());
-  await vi.waitFor(() => expect(buttons()[0]?.textContent).toBe("End allowance"));
+  await vi.waitFor(() => expect(buttons()[0]?.textContent).toBe("Undo"));
   expect(api.revokeToolGrant).not.toHaveBeenCalled();
+});
+
+it("undoes a remembered workspace approval and keeps keyboard focus on the result", async () => {
+  const workspaceGrant: ToolGrantRecord = {
+    ...memoryGrant,
+    grantId: "site-grant",
+    toolPattern: "http.get",
+    scope: "workspace",
+    scopeRef: scope.workspaceId,
+    constraints: { allowedHosts: ["docs.example.com"] },
+    sourceApprovalId: "approval-1",
+  };
+  records = [workspaceGrant];
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ChatAllowanceReceipt {...scope} grant={workspaceGrant} message="Approved and remembered." />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(buttons()[0]?.textContent).toBe("Undo"));
+  expect(buttons()[0]!.getAttribute("aria-label")).toBe("Undo: Fetching from docs.example.com");
+  buttons()[0]!.focus();
+  await act(async () => buttons()[0]!.click());
+  await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toContain("Undone."));
+  expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
+  expect(api.revokeToolGrant).toHaveBeenCalledExactlyOnceWith("site-grant");
+});
+
+it("says in Chat details when an allowance covers only the same settings", async () => {
+  records = [{ ...memoryGrant, toolPattern: "tests.run", argsSha256: "a".repeat(64) }];
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ChatAllowances {...scope} />
+      </QueryClientProvider>,
+    ),
+  );
+  const details = container.querySelector("details")!;
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  await vi.waitFor(() => expect(rows()[0]?.textContent).toContain("Only with exactly the same settings"));
 });

@@ -120,18 +120,29 @@ it("denies in one neutral click, because denying is the safe choice", async () =
 });
 
 it.each([
-  { tool: "memory.search", preset: "8h", trigger: "More approval options", longer: [] },
-  { tool: "memory.search", preset: "session", trigger: "More approval options", longer: [] },
-  { tool: "memory.search", preset: "workspace", trigger: "More approval options", longer: [] },
-  { tool: "http.get", preset: "workspace", trigger: "More approval options", longer: [] },
-  { tool: "tests.run", preset: "session", trigger: "More approval options", longer: [] },
-  { tool: "calendar.list", preset: "7d", trigger: "More approval options", longer: ["24 hours", "7 days"] },
-])("shows and submits the $preset allowance for $tool", async ({ tool, preset, trigger, longer }) => {
-  const subject =
-    {
-      "http.get": "future calls to this tool on docs.example.com",
-      "tests.run": "future calls to this tool with exactly the same settings",
-    }[tool] ?? "future calls to this tool";
+  { tool: "memory.search", preset: "8h", choice: "8 hours", subject: "Memory searches" },
+  { tool: "memory.search", preset: "session", choice: "Always in this chat", subject: "Memory searches" },
+  { tool: "memory.search", preset: "workspace", choice: "Always in this workspace", subject: "Memory searches" },
+  {
+    tool: "http.get",
+    preset: "workspace",
+    choice: "Always in this workspace",
+    subject: "Fetching from docs.example.com",
+  },
+  {
+    tool: "tests.run",
+    preset: "session",
+    choice: "Always in this chat",
+    subject: "Test runs with exactly the same settings",
+  },
+  {
+    tool: "calendar.list",
+    preset: "7d",
+    choice: "7 days",
+    subject: "Calendar reads with the same Google sign-in",
+  },
+])("remembers $tool with one click on $choice", async ({ tool, preset, choice, subject }) => {
+  const trigger = "More approval options";
   const rememberFacts = {
     "http.get": { floors: [], hosts: ["docs.example.com"] },
     "tests.run": { floors: [], argsSha256: "a".repeat(64) },
@@ -196,40 +207,36 @@ it.each([
   expect(button("Deny")).toBeDefined();
   expect(button(trigger).closest('[aria-label="Approval decisions"]')).toBeNull();
   expect(button(trigger).getAttribute("aria-expanded")).toBe("false");
-  expect(container.querySelector("select")).toBeNull();
+  const choices = () => [...container.querySelectorAll<HTMLButtonElement>("button[data-allowance-choice]")];
+  expect(choices()).toEqual([]);
   await act(async () => button(trigger).click());
   expect(button(trigger).getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector('[role="dialog"]')).toBeNull();
-  const duration = container.querySelector("select")!;
-  expect(Array.from(duration.querySelectorAll("optgroup"), (group) => group.label)).toEqual(
-    calendar ? ["For a set time in this thread"] : ["For a set time in this thread", "Without asking again"],
+  expect(container.querySelector("select")).toBeNull();
+  expect(choices().map((entry) => entry.textContent)).toEqual(
+    calendar
+      ? ["15 minutes", "1 hour", "8 hours", "24 hours", "7 days"]
+      : [
+          `Always in this chat${subject}, until you end it`,
+          `Always in this workspace${subject}, for 30 days`,
+          "15 minutes",
+          "1 hour",
+          "8 hours",
+        ],
   );
-  expect(Array.from(duration.options, (option) => option.text)).toEqual([
-    "15 minutes",
-    "1 hour",
-    "8 hours",
-    ...longer,
-    ...(calendar ? [] : ["Don't ask me again for this thread", "Don't ask me again for this workspace (30 days)"]),
-  ]);
-  await act(async () => {
-    duration.value = preset;
-    duration.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(container.querySelector('[aria-label="Tool allowance"]')?.textContent).toContain(
-    {
-      session: `${subject} in this thread until you end the allowance`,
-      workspace: `${subject} across this workspace for 30 days`,
-      "7d": "for 7 days",
-      "8h": `${subject} in this thread for 8 hours`,
-    }[preset],
-  );
+  // What the timed choices cover is stated once beside them.
+  expect(container.querySelector('[aria-label="Remember this approval"]')?.textContent).toContain(subject);
   expect(approveAllowance).not.toHaveBeenCalled();
-  await act(async () => button("Approve and allow").click());
+  await act(async () =>
+    choices()
+      .find((entry) => entry.textContent?.startsWith(choice))!
+      .click(),
+  );
   await vi.waitFor(() =>
     expect(onTemporaryGrantResolved).toHaveBeenCalledWith(
       expect.stringMatching(
         new RegExp(
-          `^Approved\\. This ${preset === "workspace" ? "workspace" : "thread"} allows ${subject} until ${preset === "session" ? "you end" : ".*(2098|2099)"}`,
+          `^Approved and remembered: ${subject} in this ${preset === "workspace" ? "workspace" : "chat"}, until ${preset === "session" ? "you end it" : ".*(2098|2099)"}`,
         ),
       ),
       expect.objectContaining({ scopeRef }),
@@ -237,6 +244,47 @@ it.each([
   );
   expect(approveAllowance).toHaveBeenCalledExactlyOnceWith("chat-1", record.approvalId, preset);
   expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+
+it.each([
+  { why: "a shell command", kind: "shell.exec", riskLevel: "danger" as const, rememberFacts: { floors: [] } },
+  { why: "a file change", kind: "fs.write", riskLevel: "caution" as const, rememberFacts: { floors: [] } },
+  {
+    why: "a page read after outside content",
+    kind: "http.get",
+    riskLevel: "safe" as const,
+    rememberFacts: { floors: ["untrusted_content"], hosts: ["docs.example.com"] },
+  },
+])("hides the remember choices for $why", async ({ kind, riskLevel, rememberFacts }) => {
+  const record: ApprovalRequest = {
+    ...approval,
+    kind,
+    riskLevel,
+    preview: { ...approval.preview, toolName: kind, rememberFacts },
+    linkage: {
+      actionType: "tool.invoke",
+      toolName: kind,
+      sessionId: "chat-1",
+      workspaceId: "default",
+      turnId: "turn-1",
+    },
+  };
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ApprovalDecisionBar
+          approval={record}
+          workspaceId="default"
+          sessionId="chat-1"
+          onTemporaryGrantResolved={vi.fn()}
+          onInvalidated={vi.fn()}
+          onResolved={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  expect(button("Deny")).toBeDefined();
+  expect(button("More approval options")).toBeUndefined();
 });
 
 it("shows Expired before the missing-preview message", async () => {

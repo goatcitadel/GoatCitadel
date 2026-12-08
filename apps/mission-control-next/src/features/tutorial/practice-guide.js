@@ -107,7 +107,7 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
   hint.setAttribute("role", "tooltip");
   hint.innerHTML = `<h3>Allow this tool for a set time</h3>
   <p>In a regular Chat, this would approve the current search and let the same Chat use document search again for <strong>15 minutes</strong>, <strong>1 hour</strong>, or <strong>8 hours</strong>. GoatCitadel still applies your safety rules.</p>
-  <p>You can try the duration picker here. Select <strong>Approve once</strong> or <strong>Deny</strong> to make the practice decision.</p>`;
+  <p>These buttons are off in practice. Select <strong>Approve once</strong> or <strong>Deny</strong> to make the practice decision.</p>`;
   hint.hidden = true;
   card.hidden = true;
   focusRing.hidden = true;
@@ -335,16 +335,15 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
 
   function applyAllowance() {
     for (const button of document.querySelectorAll("#root button, [data-inspector-body] button")) {
-      const label = button.textContent.trim();
-      if (label === anchorHelp || label === "Approve and allow") {
+      if (isTimed(button)) {
         if (button.getAttribute("aria-describedby") !== hint.id) button.setAttribute("aria-describedby", hint.id);
-        if (label === "Approve and allow") {
+        if (button.dataset.allowanceChoice) {
           if (button.getAttribute("aria-disabled") !== "true") button.setAttribute("aria-disabled", "true");
           if (button.dataset.tutorialDisabled !== "true") button.dataset.tutorialDisabled = "true";
         }
       }
     }
-    const panel = document.querySelector('[aria-label="Temporary tool allowance"]');
+    const panel = document.querySelector('[aria-label="Remember this approval"]');
     if (panel !== lastAllowancePanel) {
       lastAllowancePanel = panel;
       panel?.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -450,7 +449,7 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     return target instanceof Element ? target.closest("button") : null;
   }
   function isTimed(button) {
-    return [anchorHelp, "Approve and allow"].includes(button?.textContent.trim());
+    return Boolean(button?.dataset.allowanceChoice) || button?.textContent.trim() === anchorHelp;
   }
   function navigate(index) {
     const step = steps[index];

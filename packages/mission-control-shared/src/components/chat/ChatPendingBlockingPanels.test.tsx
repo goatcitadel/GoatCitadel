@@ -391,8 +391,9 @@ describe("chat pending blocking panels", () => {
           pendingApproval={{
             approvalId: "approval-1",
             kind: "tool_call",
-            toolName: "filesystem.write",
-            reason: "Need to update a release note.",
+            toolName: "http.get",
+            rememberable: true,
+            reason: "Need to read the release notes.",
             riskLevel: "caution",
             remainingCount: 2,
             affectedResources: ["README.md"],
@@ -431,7 +432,8 @@ describe("chat pending blocking panels", () => {
           pendingApproval={{
             approvalId: "approval-2",
             kind: "tool_call",
-            toolName: "filesystem.write",
+            toolName: "http.get",
+            rememberable: true,
           }}
           onApprove={onApprove}
           onDeny={onDeny}
@@ -446,6 +448,7 @@ describe("chat pending blocking panels", () => {
     await act(async () => {
       workspaceEnabled?.click();
     });
+    expect(container?.textContent).toContain("in the current workspace for 30 days");
     const confirm = [...(container?.querySelectorAll("button") ?? [])].find(
       (item) => item.textContent === "Confirm workspace allow",
     );
@@ -453,6 +456,27 @@ describe("chat pending blocking panels", () => {
       confirm?.click();
     });
     expect(onApprove).toHaveBeenCalledWith("workspace");
+  });
+
+  it.each([false, undefined])("offers only one-time approval when rememberable is %s", async (rememberable) => {
+    await act(async () => {
+      root?.render(
+        <ChatPendingApprovalPanel
+          pending={false}
+          workspaceId="default"
+          pendingApproval={{ approvalId: "approval-shell", kind: "shell.exec", toolName: "shell.exec", rememberable }}
+          onApprove={vi.fn()}
+          onDeny={vi.fn()}
+        />,
+      );
+    });
+    const labels = [...(container?.querySelectorAll("button") ?? [])].map((item) => item.textContent);
+    expect(labels).toContain("Allow once");
+    expect(labels).toContain("Deny");
+    expect(labels).not.toContain("Allow in session");
+    expect(labels).not.toContain("Allow in workspace");
+    expect(container?.textContent).toContain("Only one-time approval is available here.");
+    expect(container?.textContent).not.toContain("Code Mode");
   });
 
   it("limits Code Mode approvals to one-time approval controls", async () => {

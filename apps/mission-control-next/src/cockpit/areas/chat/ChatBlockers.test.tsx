@@ -1141,7 +1141,7 @@ it.each([
         });
       });
     }
-    await act(async () => findButton("Approve and allow")!.click());
+    await act(async () => findButton("15 minutes")!.click());
     await vi.waitFor(() => expect(container.textContent).toContain(message));
     expect(container.textContent).not.toContain("This tool is allowed");
     if (outcome !== "denied") expect(container.textContent).not.toContain("Denied in another tab");

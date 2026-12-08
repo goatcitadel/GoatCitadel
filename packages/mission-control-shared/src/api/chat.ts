@@ -666,6 +666,7 @@ export async function fetchChatPendingApprovals(sessionId: string): Promise<{
     createdAt: string;
     stale: boolean;
     staleReason?: string;
+    rememberable?: boolean;
     details?: Record<string, unknown>;
   }>;
   activeApprovalId: string | null;
