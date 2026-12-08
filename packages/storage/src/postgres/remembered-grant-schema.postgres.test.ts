@@ -131,7 +131,7 @@ test("PostgreSQL replaces remembered grants one at a time per scope", { skip: !c
 );
 
 test(
-  "PostgreSQL refuses grant reads and consumption when a lock wait crosses expiry",
+  "PostgreSQL evaluates grant lifetime and use timestamps after acquiring the lock",
   { skip: !connectionString },
   () =>
     withDatabase(async (db, _connect, url) => {
@@ -162,6 +162,37 @@ test(
             await release;
           }
         }
+
+        const grant = repo.create({
+          toolPattern: "tests.timestamp-fixture",
+          decision: "allow",
+          scope: "global",
+          createdBy: "operator",
+        });
+        await locker.query("BEGIN");
+        await locker.query("SELECT grant_id FROM tool_grants WHERE grant_id = $1 FOR UPDATE", [grant.grantId]);
+        const firstUse = locker.query<{ last_used_at: string }>(`
+          SELECT pg_sleep(1);
+          UPDATE tool_grants
+          SET use_count = use_count + 1,
+              last_used_at = to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          WHERE tool_pattern = 'tests.timestamp-fixture'
+          RETURNING last_used_at;
+          COMMIT
+        `);
+        let consumed: boolean;
+        try {
+          consumed = repo.consumeOne(grant.grantId);
+        } finally {
+          await firstUse;
+        }
+        assert.equal(consumed, true);
+        const results = await firstUse;
+        assert.ok(Array.isArray(results));
+        const recordedFirst = Date.parse(results[1]?.rows[0]?.last_used_at);
+        const recordedSecond = repo.get(grant.grantId);
+        assert.equal(recordedSecond.useCount, 2);
+        assert.ok(Date.parse(recordedSecond.lastUsedAt ?? "") >= recordedFirst);
       } finally {
         await locker.query("ROLLBACK");
         locker.release();

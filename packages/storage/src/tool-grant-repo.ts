@@ -42,16 +42,21 @@ export class ToolGrantRepository {
     const databaseNow = db.dialect === "postgres" ? "statement_timestamp()" : "julianday('now')";
     const requestedExpiry =
       db.dialect === "postgres" ? "gc_try_parse_timestamptz(@expiresAt)" : "julianday(@expiresAt)";
+    const postgresTimestampFormat = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
     const databaseNowText =
       db.dialect === "postgres"
-        ? `to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+        ? `to_char(statement_timestamp() AT TIME ZONE 'UTC', ${postgresTimestampFormat})`
         : "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+    const lastUsedAtText =
+      db.dialect === "postgres"
+        ? `to_char(clock_timestamp() AT TIME ZONE 'UTC', ${postgresTimestampFormat})`
+        : databaseNowText;
     const databaseExpiryText =
       db.dialect === "postgres"
         ? `to_char(
             (statement_timestamp() + (CAST(@ttlMs AS DOUBLE PRECISION) * INTERVAL '1 millisecond'))
               AT TIME ZONE 'UTC',
-            'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+            ${postgresTimestampFormat}
           )`
         : "strftime('%Y-%m-%dT%H:%M:%fZ', julianday('now') + (CAST(@ttlMs AS REAL) / 86400000.0))";
     this.createStmt = db.prepare(`
@@ -100,7 +105,7 @@ export class ToolGrantRepository {
         WHEN grant_type = 'one_time' THEN uses_remaining - 1
         ELSE uses_remaining
       END,
-          last_used_at = ${databaseNowText},
+          last_used_at = ${lastUsedAtText},
           use_count = use_count + 1
       WHERE grant_id = @grantId
         AND decision = 'allow'
