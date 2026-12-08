@@ -27,6 +27,7 @@ const F13_PACK_IDS = [
   "excalidraw",
   "concept-diagrams",
   "architecture-diagram",
+  "humanizer",
   "code-wiki",
   "pr-lens",
   "ast-grep",
@@ -35,7 +36,17 @@ const F13_PACK_IDS = [
   "rest-graphql-debug",
   "spike",
   "adversarial-ux-test",
+  "docker-management",
+  "fastmcp",
+  "rss-feeds",
+  "arxiv",
+  "domain-intel",
+  "meeting-action-items",
+  "document-to-action-items",
+  "weekly-review-planning",
+  "maps",
   "excel-author",
+  "weather",
 ];
 const EXPECTED_PACK_IDS = [...LEGACY_PACK_IDS, ...F13_PACK_IDS].sort();
 
@@ -115,7 +126,7 @@ describe("shipped skill packs", { timeout: 120_000 }, () => {
     }
   });
 
-  it.each(SHIPPED_SKILL_PACKS.map((pack) => [pack.packId] as const))(
+  it.each(SHIPPED_SKILL_PACKS.filter((pack) => pack.packId !== "humanizer").map((pack) => [pack.packId] as const))(
     "%s passes production Skill Hub review as an inactive candidate",
     async (packId) => {
       const reviewed = await service.reviewSource({
@@ -139,6 +150,22 @@ describe("shipped skill packs", { timeout: 120_000 }, () => {
       });
     },
   );
+
+  it("keeps Humanizer blocked under the existing copy-editing review policy", async () => {
+    const reviewed = await service.reviewSource({
+      workspaceId: "workspace-1",
+      packId: "humanizer",
+      idempotencyKey: "pack-review-humanizer",
+      actorId: "operator:alice",
+    });
+    expect(reviewed.snapshot).toMatchObject({
+      operation: "review",
+      trustDisposition: "blocked",
+      blockerCodes: ["CONDITIONAL_REVIEW_REQUIRED"],
+      provenance: { skillName: "humanizer" },
+      permissionEnvelope: { toolIds: [], scripts: [] },
+    });
+  });
 
   it("rejects unknown packs, mixed sources and a Gateway without a pack root", async () => {
     await expect(

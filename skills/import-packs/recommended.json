@@ -1,0 +1,32 @@
+{
+  "entries": [
+    { "kind": "pack", "packId": "one-three-one-rule" },
+    { "kind": "pack", "packId": "decision-questionnaire" },
+    { "kind": "pack", "packId": "creative-ideation" },
+    { "kind": "pack", "packId": "simple-english" },
+    { "kind": "pack", "packId": "excalidraw" },
+    { "kind": "pack", "packId": "concept-diagrams" },
+    { "kind": "pack", "packId": "architecture-diagram" },
+    { "kind": "pack", "packId": "humanizer" },
+    { "kind": "pack", "packId": "code-wiki" },
+    { "kind": "pack", "packId": "pr-lens" },
+    { "kind": "pack", "packId": "ast-grep" },
+    { "kind": "pack", "packId": "node-inspect-debugger" },
+    { "kind": "pack", "packId": "python-debugpy" },
+    { "kind": "pack", "packId": "rest-graphql-debug" },
+    { "kind": "pack", "packId": "spike" },
+    { "kind": "pack", "packId": "adversarial-ux-test" },
+    { "kind": "pack", "packId": "docker-management" },
+    { "kind": "pack", "packId": "fastmcp" },
+    { "kind": "pack", "packId": "rss-feeds" },
+    { "kind": "pack", "packId": "arxiv" },
+    { "kind": "pack", "packId": "domain-intel" },
+    { "kind": "pack", "packId": "meeting-action-items" },
+    { "kind": "pack", "packId": "document-to-action-items" },
+    { "kind": "pack", "packId": "weekly-review-planning" },
+    { "kind": "pack", "packId": "maps" },
+    { "kind": "pack", "packId": "excel-author" },
+    { "kind": "pack", "packId": "weather" },
+    { "kind": "connector", "catalogId": "productivity.trello" }
+  ]
+}

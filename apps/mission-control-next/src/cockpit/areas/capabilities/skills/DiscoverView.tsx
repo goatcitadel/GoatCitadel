@@ -115,6 +115,32 @@ export function DiscoverView({
   const inconclusive = items.length === 0 && unavailable !== undefined;
   // The list's own term: the Gateway's echo for a list standing in, else the term asked for.
   const listTerm = searching ? response.query : term;
+  const recommendedCount = items.filter((item) => item.recommendation).length;
+  const lists = listTerm
+    ? [
+        {
+          title: "Search results",
+          entries: shown,
+          total: items.length,
+          countLabel: items.some((item) => item.recommendation?.connectorId) ? "result" : "skill",
+        },
+      ]
+    : [
+        {
+          title: "Recommended",
+          entries: shown
+            .filter((item) => item.recommendation)
+            .sort((left, right) => (left.recommendation?.order ?? 0) - (right.recommendation?.order ?? 0)),
+          total: recommendedCount,
+          countLabel: "recommendation",
+        },
+        {
+          title: "Suggested skills",
+          entries: shown.filter((item) => !item.recommendation),
+          total: items.length - recommendedCount,
+          countLabel: "skill",
+        },
+      ];
   return (
     <div className="space-y-4">
       {bar}
@@ -168,27 +194,32 @@ export function DiscoverView({
           }
         />
       ) : (
-        <Section
-          title={listTerm ? "Search results" : "Suggested skills"}
-          description={
-            shown.length === items.length
-              ? plural(items.length, "skill")
-              : `${shown.length.toLocaleString()} of ${plural(items.length, "skill")}`
-          }
-        >
-          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {shown.map((item) => (
-              <DiscoverRow
-                key={item.id}
-                item={item}
-                onInstall={onInstall}
-                onContinue={onContinue}
-                onView={onViewInstalled}
-                onViewDetails={onViewDetails}
-              />
-            ))}
-          </ul>
-        </Section>
+        lists
+          .filter(({ entries }) => entries.length > 0)
+          .map(({ title, entries, total, countLabel }) => (
+            <Section
+              key={title}
+              title={title}
+              description={
+                entries.length === total
+                  ? plural(total, countLabel)
+                  : `${entries.length.toLocaleString()} of ${plural(total, countLabel)}`
+              }
+            >
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {entries.map((item) => (
+                  <DiscoverRow
+                    key={item.id}
+                    item={item}
+                    onInstall={onInstall}
+                    onContinue={onContinue}
+                    onView={onViewInstalled}
+                    onViewDetails={onViewDetails}
+                  />
+                ))}
+              </ul>
+            </Section>
+          ))
       )}
     </div>
   );

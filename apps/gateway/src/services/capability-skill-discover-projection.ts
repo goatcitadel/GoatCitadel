@@ -12,6 +12,7 @@ import {
   type SkillSourceSearchRecord,
 } from "@goatcitadel/contracts";
 import { publicSource } from "./capability-skill-install-projection.js";
+import type { RecommendedSkillEntry } from "./recommended-skill-catalog.js";
 import { normalizeRepoReference, type InstalledSkillSource } from "./skill-import-service.js";
 
 const PACK_PROVIDER_LABEL = "GoatCitadel";
@@ -118,26 +119,75 @@ export function allProvidersAnswered(providers: readonly SkillSourceSearchRecord
   return unavailableProviderLabels(providers).length === 0;
 }
 
-/** Whether every word of a search term appears in the pack's id, name, summary or program. */
+/** Whether every word of a search term appears in the pack's id, name, summary or requirements. */
 export function packMatchesTerm(pack: ShippedSkillPack, term: string): boolean {
-  const haystack = `${pack.packId} ${pack.label} ${pack.summary} ${pack.requiresCli}`.toLowerCase();
+  const haystack = [
+    pack.packId,
+    pack.label,
+    pack.summary,
+    pack.requiresCli ?? "",
+    ...(pack.requirements?.map((requirement) => requirement.label) ?? []),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return matchesTerm(haystack, term);
+}
+
+function matchesTerm(haystack: string, term: string): boolean {
   return term.split(/\s+/u).every((word) => haystack.includes(word));
 }
 
-export function buildPackItems(context: DiscoverContext, term: string | undefined): CapabilitySkillDiscoverItem[] {
+export function buildLocalSkillItems(
+  context: DiscoverContext,
+  term: string | undefined,
+  recommendations: readonly RecommendedSkillEntry[],
+): CapabilitySkillDiscoverItem[] {
+  const packOrder = new Map<string, number>();
+  recommendations.forEach((entry, order) => {
+    if (entry.kind === "pack") packOrder.set(entry.packId, order);
+  });
+  const items = buildPackItems(context, term, packOrder);
+  const trelloOrder = recommendations.findIndex((entry) => entry.kind === "connector");
+  if (trelloOrder >= 0 && (term === undefined || matchesTerm("trello native connection boards cards", term))) {
+    items.push({
+      id: "connector:productivity.trello",
+      name: "Trello",
+      description: "Work with boards and cards through GoatCitadel’s native Trello connection.",
+      category: "planning",
+      provider: "goatcitadel",
+      providerLabel: PACK_PROVIDER_LABEL,
+      state: "view_only",
+      recommendation: { order: trelloOrder, connectorId: "productivity.trello" },
+    });
+  }
+  return items;
+}
+
+function buildPackItems(
+  context: DiscoverContext,
+  term: string | undefined,
+  packOrder: ReadonlyMap<string, number>,
+): CapabilitySkillDiscoverItem[] {
   return SHIPPED_SKILL_PACKS.filter((pack) => term === undefined || packMatchesTerm(pack, term)).map((pack) => {
     const installedName = context.installed.packs.get(pack.packId);
-    const installing = installedName ? undefined : context.installing.packs.get(pack.packId);
-    const state: CapabilitySkillDiscoverState = installedName ? "installed" : installing ? "installing" : "available";
+    // Skill Hub's existing copy-editing policy blocks new Humanizer installs.
+    const conditionalReview = pack.packId === "humanizer" && !installedName;
+    const installing = installedName || conditionalReview ? undefined : context.installing.packs.get(pack.packId);
+    let state: CapabilitySkillDiscoverState = installedName ? "installed" : installing ? "installing" : "available";
+    if (conditionalReview) state = "view_only";
+    const order = packOrder.get(pack.packId);
     return {
       id: `pack:${pack.packId}`,
       name: pack.label,
-      description: pack.summary,
+      description: conditionalReview
+        ? `${pack.summary} Installation requires conditional review in Skill Hub.`
+        : pack.summary,
       category: skillCategoryFor({ skillId: `extra:${pack.packId}`, tags: [] }),
       provider: "goatcitadel",
       providerLabel: PACK_PROVIDER_LABEL,
       state,
-      install: { kind: "pack", packId: pack.packId },
+      ...(order === undefined ? {} : { recommendation: { order } }),
+      ...(conditionalReview ? {} : { install: { kind: "pack", packId: pack.packId } }),
       ...(installedName ? { installedSkillId: `extra:${installedName}` } : {}),
       ...(installing ? { installSnapshotId: installing } : {}),
     };

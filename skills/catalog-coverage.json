@@ -337,6 +337,94 @@
       "riskTier": "medium",
       "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
       "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:humanizer",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:docker-management",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:fastmcp",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "medium",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:rss-feeds",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:arxiv",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:domain-intel",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:meeting-action-items",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:document-to-action-items",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:weekly-review-planning",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:maps",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
+    },
+    {
+      "skillId": "extra:weather",
+      "owner": "library",
+      "source": "extra",
+      "riskTier": "low",
+      "expectedTests": ["apps/gateway/src/services/skill-hub-shipped-packs.test.ts"],
+      "catalogExposure": "inspectable"
     }
   ]
 }

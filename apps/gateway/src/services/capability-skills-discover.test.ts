@@ -2,6 +2,7 @@ import { createSkillImportSettings } from "./skill-import-settings.test-support.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ServiceUnavailableError,
@@ -12,13 +13,18 @@ import {
 } from "@goatcitadel/contracts";
 import {
   CapabilitySkillDiscoverService,
+  type CapabilitySkillDiscoverOptions,
   type CapabilitySkillDiscoverSources,
 } from "./capability-skill-discover-service.js";
+import { readRecommendedSkillCatalog } from "./recommended-skill-catalog.js";
 import { SkillImportService, type InstalledSkillSource } from "./skill-import-service.js";
 
 const WORKSPACE = "default";
 const GOG_ID = "source:clawhub.ai/steipete/gog";
 const TEN_MINUTES_MS = 10 * 60 * 1000;
+const SHIPPED_PACK_ROOT =
+  process.env.GOATCITADEL_TEST_SHIPPED_PACK_ROOT ??
+  fileURLToPath(new URL("../../../../skills/import-packs", import.meta.url));
 
 function idsOf(items: readonly CapabilitySkillDiscoverItem[]): string[] {
   return items.map((item) => item.id);
@@ -130,7 +136,7 @@ describe("Capabilities skill discovery", () => {
   });
 
   /** A Discover service over a real source owner on this root, with the installs list and the clock given. */
-  function wire(options: { installs?: CapabilitySkillInstall[]; now?: () => Date } = {}) {
+  function wire(options: CapabilitySkillDiscoverOptions & { installs?: CapabilitySkillInstall[] } = {}) {
     const imports = new SkillImportService(rootDir, createSkillImportSettings());
     return new CapabilitySkillDiscoverService(
       {
@@ -139,7 +145,7 @@ describe("Capabilities skill discovery", () => {
         listInstalledSources: () => imports.listInstalledSources(),
         listInstalls: async () => options.installs ?? [],
       },
-      options.now ? { now: options.now } : {},
+      options,
     );
   }
 
@@ -159,6 +165,99 @@ describe("Capabilities skill discovery", () => {
     expect(listings.length).toBeGreaterThan(20);
     expect(listings.every((item) => item.state === "view_only" && item.install === undefined)).toBe(true);
     expect(listings.every((item) => typeof item.listingUrl === "string")).toBe(true);
+  });
+
+  it("marks all 28 selections once without a network request and keeps Humanizer view-only", async () => {
+    const { stub } = stubMarketplaces(() => {
+      throw new Error("Discover went online without a search term");
+    });
+    const response = await wire({
+      readRecommendedSkills: () => readRecommendedSkillCatalog(SHIPPED_PACK_ROOT),
+    }).list(WORKSPACE);
+
+    expect(stub).not.toHaveBeenCalled();
+    const recommended = response.items.filter((item) => item.recommendation);
+    expect(recommended).toHaveLength(28);
+    expect(new Set(idsOf(recommended)).size).toBe(28);
+    expect(recommended.map((item) => item.recommendation?.order).sort((a, b) => a! - b!)).toEqual(
+      Array.from({ length: 28 }, (_, index) => index),
+    );
+    expect(itemOf(response.items, "pack:one-three-one-rule").recommendation).toEqual({ order: 0 });
+    expect(itemOf(response.items, "pack:himalaya").recommendation).toBeUndefined();
+    expect(response.items.filter((item) => item.id.startsWith("source:")).every((item) => !item.recommendation)).toBe(
+      true,
+    );
+    const trello = itemOf(response.items, "connector:productivity.trello");
+    expect(trello).toMatchObject({
+      name: "Trello",
+      provider: "goatcitadel",
+      state: "view_only",
+      recommendation: { order: 27, connectorId: "productivity.trello" },
+    });
+    expect(trello.install).toBeUndefined();
+    expect(trello.installSnapshotId).toBeUndefined();
+    expect(trello.installedSkillId).toBeUndefined();
+    expect(idsOf(response.items)).not.toContain("pack:trello");
+    const humanizer = itemOf(response.items, "pack:humanizer");
+    expect(humanizer).toMatchObject({ state: "view_only", recommendation: { order: 7 } });
+    expect(humanizer.install).toBeUndefined();
+    expect(humanizer.description).toContain("conditional review");
+  });
+
+  it("finds a recommended pack by a prerequisite and keeps Trello searchable", async () => {
+    stubMarketplaces(() => ({
+      agentskill: { html: homePage("agentskill", []) },
+      skillsmp: { html: homePage("skillsmp", []) },
+    }));
+    const readRecommendedSkills = vi.fn(() => readRecommendedSkillCatalog(SHIPPED_PACK_ROOT));
+    const service = wire({ readRecommendedSkills });
+
+    const response = await service.list(WORKSPACE, { query: "openpyxl" });
+    expect(itemOf(response.items, "pack:excel-author").recommendation).toEqual({ order: 25 });
+    expect(idsOf(response.items)).not.toContain("connector:productivity.trello");
+    const trello = await service.list(WORKSPACE, { query: "  TRELLO  " });
+    expect(itemOf(trello.items, "connector:productivity.trello").recommendation).toMatchObject({ order: 27 });
+    expect(readRecommendedSkills).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks an in-flight recommended pack only in the workspace that owns its check", async () => {
+    const source = { kind: "pack", packId: "maps" } as const;
+    const service = new CapabilitySkillDiscoverService(
+      sourcesAnswering([], {
+        listInstalls: async (workspaceId) => (workspaceId === "one" ? [install(source)] : []),
+      }),
+      { readRecommendedSkills: () => readRecommendedSkillCatalog(SHIPPED_PACK_ROOT) },
+    );
+
+    const [one, two] = await Promise.all([service.list("one"), service.list("two")]);
+    expect(itemOf(one.items, "pack:maps")).toMatchObject({
+      state: "installing",
+      installSnapshotId: "skill-hub-review-1",
+      recommendation: { order: 24 },
+    });
+    const available = itemOf(two.items, "pack:maps");
+    expect(available).toMatchObject({ state: "available", install: source, recommendation: { order: 24 } });
+    expect(available.installSnapshotId).toBeUndefined();
+  });
+
+  it("keeps Discover usable if the catalog read fails, then retries and keeps a successful read", async () => {
+    const readRecommendedSkills = vi.fn(() => readRecommendedSkillCatalog(SHIPPED_PACK_ROOT));
+    readRecommendedSkills.mockRejectedValueOnce(new Error("untrusted catalog text and local path"));
+    const reportRecommendationFailure = vi.fn();
+    const service = new CapabilitySkillDiscoverService(sourcesAnswering([]), {
+      readRecommendedSkills,
+      reportRecommendationFailure,
+    });
+    const [first, concurrent] = await Promise.all([service.list(WORKSPACE), service.list(WORKSPACE)]);
+    expect(first.items.every((item) => !item.recommendation)).toBe(true);
+    expect(idsOf(concurrent.items)).toContain("pack:maps");
+    expect(itemOf(first.items, "pack:humanizer").install).toBeUndefined();
+    expect(readRecommendedSkills).toHaveBeenCalledTimes(1);
+    expect(reportRecommendationFailure).toHaveBeenCalledExactlyOnceWith();
+
+    expect(itemOf((await service.list(WORKSPACE)).items, "pack:maps").recommendation).toEqual({ order: 24 });
+    await service.list(WORKSPACE);
+    expect(readRecommendedSkills).toHaveBeenCalledTimes(2);
   });
 
   it("describes a pack with its label, summary, category and a GoatCitadel provider", async () => {
