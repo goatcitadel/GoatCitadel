@@ -1,6 +1,7 @@
 import { LIVE_VOICE_CONSULT_TOOL_NAME } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  bindLiveVoiceConversation,
   createLiveVoiceConsult,
   LIVE_VOICE_CONSULT_MAX_ANSWER_CHARS,
   LIVE_VOICE_CONSULT_MAX_REQUEST_CHARS,
@@ -177,5 +178,23 @@ describe("live voice consult", () => {
     const answer = JSON.parse(String(outputs()[0]?.output)).answer as string;
     expect(answer.length).toBeLessThanOrEqual(LIVE_VOICE_CONSULT_MAX_ANSWER_CHARS + 80);
     expect(answer).toMatch(/full answer is in Chat/);
+  });
+});
+
+describe("live voice conversation binding", () => {
+  it("refuses requests while another conversation is selected", () => {
+    const conversation = bindLiveVoiceConversation("chat-a");
+    expect(conversation.refusal("chat-a")).toBeNull();
+    expect(conversation.refusal("chat-b")).toMatch(/another conversation/i);
+    expect(conversation.refusal(null)).toMatch(/another conversation/i);
+  });
+
+  it("belongs to the conversation its first request created", () => {
+    const conversation = bindLiveVoiceConversation(null);
+    expect(conversation.refusal(null)).toBeNull();
+    conversation.adopt("chat-new");
+    conversation.adopt("chat-later");
+    expect(conversation.refusal("chat-new")).toBeNull();
+    expect(conversation.refusal("chat-later")).toMatch(/another conversation/i);
   });
 });

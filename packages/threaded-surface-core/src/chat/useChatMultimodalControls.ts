@@ -486,8 +486,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
       return;
     }
     lastSpokenMessageIdRef.current = latestAssistantMessageId;
-    // Talk mode reads its own replies aloud; this reply must not be read a second time.
-    if (talkLoop.talkActive) return;
+    // Talk mode and live voice read their own replies aloud; this reply must not be read a second time.
+    if (talkLoop.talkActive || liveVoiceActive) return;
     window.speechSynthesis.cancel();
     const reading = new AbortController();
     void speakChatReply(latestAssistantContent, reading.signal);
@@ -501,6 +501,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     latestAssistantStatus,
     speakResponsesEnabled,
     talkLoop.talkActive,
+    liveVoiceActive,
     voiceOutputAvailable,
   ]);
 
@@ -594,7 +595,12 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     setError(null);
     setLiveVoiceState("connecting");
     try {
-      const { createRealtimeVoiceOperation } = await loadRealtimeCode();
+      const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation }] = await Promise.all([
+        loadRealtimeCode(),
+        import("./live-voice-consult.js"),
+      ]);
+      const conversation = bindLiveVoiceConversation(selectedSessionId);
+      const selectedNow = () => currentInputRef.current.selectedSessionId ?? null;
       if (!isStartCurrent()) return;
       attempt.operation = createRealtimeVoiceOperation({
         sessionId: selectedSessionId,
@@ -607,7 +613,9 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
           const send = currentInputRef.current.sendVoiceText;
           const watcher = consultWatcherRef.current;
           if (!send || !watcher) return Promise.reject(new Error("Chat can't take spoken requests here."));
-          return watcher.sendTurn(send, request, signal);
+          const refusal = conversation.refusal(selectedNow());
+          if (refusal) return Promise.reject(new Error(refusal));
+          return watcher.sendTurn(send, request, signal).finally(() => conversation.adopt(selectedNow()));
         },
       });
       await attempt.operation.start();

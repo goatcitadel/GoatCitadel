@@ -169,3 +169,20 @@ export function createLiveVoiceConsult(input: LiveVoiceConsultInput) {
 
   return { handleEvent, stop };
 }
+
+const WRONG_CONVERSATION =
+  "Live voice belongs to another conversation. Ask the user to switch back to it, or restart live voice here.";
+
+/** Keeps live voice's requests in the conversation it started in, or the one its first request created. */
+export function bindLiveVoiceConversation(startedIn: string | null) {
+  let owner = startedIn;
+  return {
+    /** Why a request can't be sent while `selected` is open, or null when it can. */
+    refusal: (selected: string | null): string | null =>
+      owner !== null && selected !== owner ? WRONG_CONVERSATION : null,
+    /** Records the conversation a first request created; later calls change nothing. */
+    adopt: (selected: string | null) => {
+      if (owner === null) owner = selected;
+    },
+  };
+}

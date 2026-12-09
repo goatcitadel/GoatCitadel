@@ -385,6 +385,39 @@ describe("live voice first-use implementation", () => {
     expect(apiMocks.stopRealtimeVoiceSession).toHaveBeenCalledWith("voice-session-1");
   });
 
+  it("leaves a reply to live voice instead of reading it aloud a second time", async () => {
+    installRealtimeBrowserMocks();
+    await act(async () => {
+      renderer = create(<Harness />);
+    });
+    let start!: Promise<void>;
+    await act(async () => {
+      start = latest!.controls.handleToggleLiveVoice();
+    });
+    await act(async () => {
+      release();
+      await start;
+    });
+    expect(latest!.controls.liveVoiceState).toBe("listening");
+    speechSynthesis.cancel.mockClear();
+    await act(async () => {
+      renderer!.update(
+        <Harness latestAssistantMessageId="assistant-2" latestAssistantContent="Spoken by live voice" />,
+      );
+    });
+    expect(speechSynthesis.cancel).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await latest!.controls.handleToggleLiveVoice();
+    });
+    await act(async () => {
+      renderer!.update(
+        <Harness latestAssistantMessageId="assistant-3" latestAssistantContent="Read by the reply speaker" />,
+      );
+    });
+    expect(speechSynthesis.cancel).toHaveBeenCalled();
+  });
+
   it("settles busy and surfaces module-load failure without creating voice resources", async () => {
     const browser = installRealtimeBrowserMocks();
     await act(async () => {
