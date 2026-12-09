@@ -976,8 +976,12 @@ export class MediaVoiceService {
       state: "running",
       createdAt: now,
     });
-    // A repeated stop (a closing page, then a late Stop) is already done and must not touch a newer session.
-    if (payload.state === "stopped") return payload;
+    // A repeated stop is already done: it only finishes clearing a status that still names this session (an earlier
+    // stop whose status write failed), never a newer session's, and announces nothing.
+    if (payload.state === "stopped") {
+      await this.clearTalkStatusFor(talkSessionId, payload.mode, now, { whenUnset: false });
+      return payload;
+    }
     const stopped: VoiceTalkSessionRecord = {
       ...payload,
       state: "stopped",
@@ -996,22 +1000,25 @@ export class MediaVoiceService {
         updatedAt: now,
         talkSessionId,
       });
-    const settings = this.deps.storage.systemSettings;
-    const active = (await settings.get<{ activeSessionId?: string }>("voice_talk_status_v1"))?.value?.activeSessionId;
-    // Only the session the status names is cleared; another tab may have started a newer one since.
-    if (!active || active === talkSessionId) {
-      await settings.set("voice_talk_status_v1", {
-        activeSessionId: undefined,
-        state: "stopped",
-        mode: stopped.mode,
-        updatedAt: now,
-      });
-    }
+    await this.clearTalkStatusFor(talkSessionId, stopped.mode, now, { whenUnset: true });
     await this.deps.publishRealtime("system", "voice", {
       type: "voice_talk_stopped",
       talkSessionId,
     });
     return stopped;
+  }
+
+  /** Clears the active talk status only when it names this session; another tab may have started a newer one. */
+  private async clearTalkStatusFor(
+    talkSessionId: string,
+    mode: VoiceTalkSessionRecord["mode"],
+    now: string,
+    options: { whenUnset: boolean },
+  ): Promise<void> {
+    const settings = this.deps.storage.systemSettings;
+    const active = (await settings.get<{ activeSessionId?: string }>("voice_talk_status_v1"))?.value?.activeSessionId;
+    if (active ? active !== talkSessionId : !options.whenUnset) return;
+    await settings.set("voice_talk_status_v1", { activeSessionId: undefined, state: "stopped", mode, updatedAt: now });
   }
 
   public async updateTalkSessionLoopState(

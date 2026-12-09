@@ -133,4 +133,17 @@ describe("MediaVoiceService stopping talk", () => {
     expect(systemSettings.set).not.toHaveBeenCalled();
     expect(publishRealtime).not.toHaveBeenCalled();
   });
+
+  it("finishes clearing the active status when a stop is retried after the status write failed", async () => {
+    const { service, systemSettings, publishRealtime } = createHarness(
+      { ...running, state: "stopped", stoppedAt: "2026-12-08T10:05:00.000Z" },
+      "talk-1",
+    );
+    await expect(service.stopTalkSession("talk-1")).resolves.toMatchObject({ state: "stopped" });
+    expect(systemSettings.set).toHaveBeenCalledWith(
+      "voice_talk_status_v1",
+      expect.objectContaining({ activeSessionId: undefined, state: "stopped" }),
+    );
+    expect(publishRealtime).not.toHaveBeenCalled();
+  });
 });
