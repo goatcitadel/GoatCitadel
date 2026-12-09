@@ -31,6 +31,23 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
   });
 
+  it("ignores markers inside tilde fences and indented code blocks", () => {
+    const tilde = "Example:\n\n~~~text\n[[tts:text]]Keep this literal.[[/tts:text]]\n~~~";
+    expect(extractVoiceReplyTags(tilde)).toEqual({ text: tilde, tagged: false });
+    const indented = "Example:\n\n    [[tts:text]]Keep this literal.[[/tts:text]]\n    [[tts]]\n\nDone.";
+    expect(extractVoiceReplyTags(indented)).toEqual({ text: indented, tagged: false });
+    const tabbed = "\t[[tts]] literal";
+    expect(extractVoiceReplyTags(tabbed)).toEqual({ text: tabbed, tagged: false });
+    expect(hideVoiceReplyTags(tilde)).toBe(tilde);
+  });
+
+  it("still reads a tag in a paragraph that follows indented code", () => {
+    expect(extractVoiceReplyTags("Run:\n\n    make\n\nThat builds it. [[tts]]")).toEqual({
+      text: "Run:\n\n    make\n\nThat builds it.",
+      tagged: true,
+    });
+  });
+
   it("keeps code indentation and Markdown line breaks in a tagged reply", () => {
     const reply = "Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```\n[[tts]]";
     expect(extractVoiceReplyTags(reply).text).toBe("Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```");
