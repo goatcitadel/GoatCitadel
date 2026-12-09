@@ -48,13 +48,13 @@ function mapRealtimeEventToLiveVoiceState(eventType: string): LiveVoiceUiState |
   return null;
 }
 
-function parseRealtimeEventType(raw: MessageEvent["data"]): string | null {
+function parseRealtimeEvent(raw: MessageEvent["data"]): { type?: unknown } | null {
   if (typeof raw !== "string") {
     return null;
   }
   try {
-    const parsed = JSON.parse(raw) as { type?: unknown };
-    return typeof parsed.type === "string" ? parsed.type : null;
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "object" && parsed !== null ? (parsed as { type?: unknown }) : null;
   } catch {
     return null;
   }
@@ -68,6 +68,8 @@ export async function startBrowserRealtimeVoice(input: {
   onVoiceSessionCreated: (sessionId: string) => void;
   onMediaStreamCreated: (stream: MediaStream) => void;
   onConnectionCreated: (connection: LiveVoiceConnection) => void;
+  /** Every parsed server event, after the UI state has been updated from it. */
+  onServerEvent?: (event: unknown) => void;
 }): Promise<void> {
   input.abortIfCanceled();
   const token = await createRealtimeVoiceClientSecret({
@@ -101,11 +103,12 @@ export async function startBrowserRealtimeVoice(input: {
     dataChannel = peerConnection.createDataChannel("oai-events");
     dataChannel.onopen = () => input.setLiveVoiceState("listening");
     dataChannel.onmessage = (event) => {
-      const eventType = parseRealtimeEventType(event.data);
-      const nextState = eventType ? mapRealtimeEventToLiveVoiceState(eventType) : null;
+      const parsed = parseRealtimeEvent(event.data);
+      const nextState = typeof parsed?.type === "string" ? mapRealtimeEventToLiveVoiceState(parsed.type) : null;
       if (nextState) {
         input.setLiveVoiceState(nextState);
       }
+      if (parsed) input.onServerEvent?.(parsed);
     };
     dataChannel.onerror = () => input.setLiveVoiceState("error");
 
