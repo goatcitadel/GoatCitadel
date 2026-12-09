@@ -678,36 +678,30 @@ test("captures and locks runtime integrity digests for generated Postgres migrat
 
   assert.equal(registry.migrations[0]?.runtimeIntegritySha256, v81Digest);
   assert.equal(registry.migrations[1]?.runtimeIntegritySha256, v85Digest);
-  assert.deepEqual(
-    findPostgresRuntimeIntegrityErrors({
-      migrations: [
-        {
-          version: 81,
-          name: "scrub_legacy_remote_approval_bearers",
-          runtimeIntegritySha256: "4187b1a0cc73330480192ee66650990775c53c35fe2c54a01559ab4af6631b0a",
-        },
-        {
-          version: 85,
-          name: "scrub_legacy_remote_approval_bearers_from_effect_results",
-          runtimeIntegritySha256: "ef8cc376dbcba14eb6dd496d5cf14be19183096bafcab2ae57395dedae76df74",
-        },
-      ],
-    }),
-    [],
-  );
-  assert.match(
-    findPostgresRuntimeIntegrityErrors({
-      migrations: [
-        { version: 81, name: "scrub_legacy_remote_approval_bearers", runtimeIntegritySha256: v81Digest },
-        {
-          version: 85,
-          name: "scrub_legacy_remote_approval_bearers_from_effect_results",
-          runtimeIntegritySha256: v85Digest,
-        },
-      ],
-    })[0] ?? "",
-    /v81.*integrity/i,
-  );
+  const lockedMigrations = [
+    {
+      version: 81,
+      name: "scrub_legacy_remote_approval_bearers",
+      runtimeIntegritySha256: "4187b1a0cc73330480192ee66650990775c53c35fe2c54a01559ab4af6631b0a",
+    },
+    {
+      version: 85,
+      name: "scrub_legacy_remote_approval_bearers_from_effect_results",
+      runtimeIntegritySha256: "ef8cc376dbcba14eb6dd496d5cf14be19183096bafcab2ae57395dedae76df74",
+    },
+  ];
+  assert.deepEqual(findPostgresRuntimeIntegrityErrors({ migrations: lockedMigrations }), []);
+  for (const [version, invalidDigest] of [
+    [81, v81Digest],
+    [85, v85Digest],
+  ]) {
+    const migrations = lockedMigrations.map((migration) =>
+      migration.version === version ? { ...migration, runtimeIntegritySha256: invalidDigest } : migration,
+    );
+    const errors = findPostgresRuntimeIntegrityErrors({ migrations });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], new RegExp(`v${version} integrity digest changed`, "i"));
+  }
   assert.throws(
     () =>
       extractPostgresMigrationRegistry(
