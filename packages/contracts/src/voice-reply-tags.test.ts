@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractVoiceReplyTags, VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
+import { extractVoiceReplyTags, hideVoiceReplyTags, VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
 
 describe("extractVoiceReplyTags", () => {
   it("leaves an untagged reply alone", () => {
@@ -43,5 +43,32 @@ describe("VOICE_REPLY_TAGGED_HINT", () => {
   it("tells the model both forms", () => {
     expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts]]");
     expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts:text]]");
+  });
+
+  it("treats a spoken block the model never closed as spoken to the end", () => {
+    expect(extractVoiceReplyTags("Pasta tonight. [[tts:text]]We're having pasta.")).toEqual({
+      text: "Pasta tonight.",
+      tagged: true,
+      spoken: "We're having pasta.",
+    });
+  });
+});
+
+describe("hideVoiceReplyTags", () => {
+  it("returns an untagged reply unchanged", () => {
+    const reply = "Use `[[tts]]` to mark a reply.";
+    expect(hideVoiceReplyTags(reply)).toBe(reply);
+  });
+
+  it("shows the reply without its tags or hidden words", () => {
+    expect(hideVoiceReplyTags("[[tts]] Pasta tonight. [[tts:text]]We're having pasta.[[/tts:text]]")).toBe(
+      "Pasta tonight.",
+    );
+  });
+
+  it("hides a tag still arriving at the end of a streaming reply", () => {
+    expect(hideVoiceReplyTags("Pasta tonight. [[tt", { streaming: true })).toBe("Pasta tonight.");
+    expect(hideVoiceReplyTags("Pasta tonight. [[tts:text]]We're hav", { streaming: true })).toBe("Pasta tonight.");
+    expect(hideVoiceReplyTags("Pasta tonight. [[tt")).toBe("Pasta tonight. [[tt");
   });
 });

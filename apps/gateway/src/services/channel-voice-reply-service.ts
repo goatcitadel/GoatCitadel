@@ -1,5 +1,5 @@
 import type { ChannelAttachmentInput } from "@goatcitadel/contracts";
-import { VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
+import { VOICE_REPLY_TAGGED_HINT } from "@goatcitadel/contracts";
 
 /**
  * Channel voice replies (Competitive-gap program phase B2b).

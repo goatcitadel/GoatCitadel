@@ -17,7 +17,10 @@ export const VOICE_REPLY_TAGGED_HINT =
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)\[\[\s*\/\s*tts\s*:\s*text\s*\]\]/gi;
+// A block the model never closed runs to the end of the reply.
+const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\]|$)/gi;
+/** The start of a tag still arriving at the end of a streaming reply: `[[`, `[[tt`, `[[tts:te`, `[[/tts:text]`. */
+const PARTIAL_TAG_AT_END = /\[\[\s*\/?\s*(?:t(?:t(?:s(?:\s*(?::\s*(?:t(?:e(?:x(?:t\s*\]?)?)?)?)?|\]))?)?)?)?$/i;
 const MARKER = /\[\[\s*tts\s*\]\]/gi;
 
 export function extractVoiceReplyTags(reply: string): VoiceReplyTags {
@@ -49,4 +52,14 @@ export function extractVoiceReplyTags(reply: string): VoiceReplyTags {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   return spoken ? { text: tidy, tagged, spoken } : { text: tidy, tagged };
+}
+
+/**
+ * The reply as Chat shows it: no tags and no hidden spoken words. While a reply streams, a tag still arriving at the
+ * end is hidden too, so it never flashes on screen. Markers inside code stay as written.
+ */
+export function hideVoiceReplyTags(reply: string, options: { streaming?: boolean } = {}): string {
+  if (!reply.includes("[[")) return reply;
+  const shown = extractVoiceReplyTags(reply).text;
+  return options.streaming ? shown.replace(PARTIAL_TAG_AT_END, "").trimEnd() : shown;
 }

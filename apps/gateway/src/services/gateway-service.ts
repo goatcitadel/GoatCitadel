@@ -964,7 +964,7 @@ import {
   type OwnDeliveryOption,
 } from "./comms-service.js";
 import { buildChannelVoiceReplyAttachment, channelVoiceReplyInstruction } from "./channel-voice-reply-service.js";
-import { extractVoiceReplyTags } from "./voice-reply-tags.js";
+import { extractVoiceReplyTags } from "@goatcitadel/contracts";
 import { listChatModelSuggestions } from "./chat-model-suggestions.js";
 import { isVisibleMcpTemplateRecord } from "./mcp-template-visibility.js";
 import { MCP_SERVER_TEMPLATES } from "./mcp-server-templates.js";

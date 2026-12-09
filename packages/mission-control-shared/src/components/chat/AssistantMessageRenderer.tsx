@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, Copy, FileDown } from "lucide-react";
+import { hideVoiceReplyTags } from "@goatcitadel/contracts";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -55,6 +56,8 @@ const WORKSPACE_FILE_DOWNLOAD_PATH = "/api/v1/files/download";
 const WORKSPACE_FILE_OBJECT_URL_REVOKE_DELAY_MS = 5 * 60 * 1000;
 
 export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessageBody>[0]) {
+  // Copy takes the reply as shown, without spoken-reply tags.
+  const shownContent = props.role === "assistant" ? hideVoiceReplyTags(props.content) : props.content;
   return (
     <div
       className={cn(
@@ -64,7 +67,7 @@ export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessa
         props.className,
       )}
     >
-      <AssistantMessageContainer role={props.role} content={props.content} running={props.running}>
+      <AssistantMessageContainer role={props.role} content={shownContent} running={props.running}>
         <AssistantMessageBody {...props} />
       </AssistantMessageContainer>
     </div>
@@ -73,7 +76,7 @@ export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessa
 
 export function AssistantMessageBody({
   role,
-  content,
+  content: rawContent,
   running = false,
   streamPresentationMode = "smooth",
   streamTurnId,
@@ -94,6 +97,11 @@ export function AssistantMessageBody({
   // as StreamingMarkdown's splitIncremental below — and reset it when the
   // turn identity changes. Settled content keeps the one-shot path: it
   // normalizes once and the memo holds.
+  // Spoken-reply tags ("[[tts]]") are for the voice, never shown; one still arriving while streaming stays hidden too.
+  const content = useMemo(
+    () => (role === "assistant" ? hideVoiceReplyTags(rawContent, { streaming: running }) : rawContent),
+    [role, rawContent, running],
+  );
   const normalizeStateRef = useRef<IncrementalDisplayTextState | undefined>(undefined);
   const normalizeTurnRef = useRef<string | undefined>(undefined);
   // Smooth mode reveals a streaming reply at a steady pace; the paced text is always a prefix of `content`.

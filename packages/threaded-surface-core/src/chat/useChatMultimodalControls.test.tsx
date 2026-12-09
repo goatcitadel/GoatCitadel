@@ -374,6 +374,8 @@ describe("useChatMultimodalControls", () => {
     act(() => {
       latest!.controls.setSpeakResponsesEnabled(true);
     });
+    // The computer's voice is not installed here, so the browser's voice reads the reply.
+    apiMocks.synthesizeVoice.mockRejectedValueOnce(new Error("voice not installed"));
     await act(async () => {
       renderer.update(
         <Harness
@@ -385,6 +387,30 @@ describe("useChatMultimodalControls", () => {
       await flushAsyncEffects();
     });
     expect(speechSynthesis.speak).toHaveBeenCalledTimes(1);
+    await act(async () => renderer.unmount());
+  });
+
+  it("reads a reply with the computer's voice first, speaking only its spoken words", async () => {
+    apiMocks.synthesizeVoice.mockRejectedValueOnce(new Error("voice not installed"));
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness />);
+      await flushAsyncEffects();
+    });
+    await act(async () => {
+      renderer.update(
+        <Harness
+          latestAssistantMessageId="assistant-tagged"
+          latestAssistantContent={"[[tts]] Pasta tonight.\n\n[[tts:text]]We're having **pasta**.[[/tts:text]]"}
+          latestAssistantStatus="completed"
+        />,
+      );
+      await flushAsyncEffects();
+    });
+    expect(apiMocks.synthesizeVoice).toHaveBeenCalledWith({ text: "We're having pasta." });
+    // The computer's voice was unavailable, so the browser's voice read the same words.
+    expect(speechSynthesis.speak).toHaveBeenCalledTimes(1);
+    expect(speechSynthesis.speak.mock.calls[0]?.[0]).toMatchObject({ text: "We're having pasta." });
     await act(async () => renderer.unmount());
   });
 
