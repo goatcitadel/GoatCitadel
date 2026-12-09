@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  channelUploadsVoiceAudio,
   buildChannelVoiceReplyAttachment,
   channelVoiceReplyInstruction,
   readChannelVoiceReplyMode,
@@ -278,5 +279,12 @@ describe("tagged mode", () => {
       ),
     ).resolves.toMatchObject({ mimeType: "audio/ogg" });
     expect(tagged.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
+  });
+});
+
+describe("channelUploadsVoiceAudio", () => {
+  it("treats a Slack connection as a webhook when either webhook setting is filled in", () => {
+    expect(channelUploadsVoiceAudio("slack", { webhookUrl: "", webhookUrlEnv: "SLACK_HOOK" })).toBe(false);
+    expect(channelUploadsVoiceAudio("slack", { webhookUrl: "  ", botToken: "configured" })).toBe(true);
   });
 });

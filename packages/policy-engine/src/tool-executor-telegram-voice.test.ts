@@ -69,13 +69,23 @@ describe("Telegram voice replies", () => {
     const { result, calls } = await sendWith({
       title: "voice-reply.ogg",
       mimeType: "audio/ogg",
-      dataBase64: Buffer.from("OggS").toString("base64"),
+      dataBase64: Buffer.from("OggS opus page OpusHead").toString("base64"),
     });
     expect(result).toMatchObject({ status: "sent" });
     const voice = calls.find((call) => call.method === "sendVoice");
     expect(voice).toBeDefined();
     expect(voice!.form.get("voice")).toBeInstanceOf(Blob);
     expect(calls.some((call) => call.method === "sendDocument")).toBe(false);
+  });
+
+  it("sends Ogg audio that is not Opus as a file", async () => {
+    const { calls } = await sendWith({
+      title: "song.ogg",
+      mimeType: "audio/ogg",
+      dataBase64: Buffer.from("OggS vorbis page vorbis").toString("base64"),
+    });
+    expect(calls.some((call) => call.method === "sendDocument")).toBe(true);
+    expect(calls.some((call) => call.method === "sendVoice")).toBe(false);
   });
 
   it("still sends other audio as a file", async () => {

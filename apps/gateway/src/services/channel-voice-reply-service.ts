@@ -6,10 +6,10 @@ import { VOICE_REPLY_TAGGED_HINT } from "@goatcitadel/contracts";
  *
  * Given an assistant reply that is about to be delivered to a channel, decide
  * whether to additionally synthesize a TTS voice note and return it as an
- * inline audio attachment for the EXISTING outbound attachment lane
- * (`resolveChannelSendAttachments` + the rich-message planner in
- * `packages/gateway-core/src/channel-core.ts`). No new send transport exists:
- * the attachment rides the same `channel.send` invocation as the text.
+ * inline audio attachment for the existing outbound attachment lane. The
+ * voice note is sent as its own `channel.send` after the text reply was
+ * delivered (`channel-voice-note-delivery.ts`), so a voice note the channel
+ * refuses never costs the text.
  *
  * Invariants:
  * - The text reply is ALWAYS sent regardless of what happens here — audio is
@@ -128,8 +128,8 @@ export function channelUploadsVoiceAudio(channelKey: string, config: Record<stri
     return false;
   }
   if (normalizedKey === "slack") {
-    const webhook = config.webhookUrl ?? config.webhookUrlEnv;
-    return !(typeof webhook === "string" && webhook.trim());
+    // The Slack sender uses the webhook when either setting holds one, so either one means no file uploads.
+    return ![config.webhookUrl, config.webhookUrlEnv].some((value) => typeof value === "string" && value.trim());
   }
   return true;
 }

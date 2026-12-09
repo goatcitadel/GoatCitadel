@@ -8,7 +8,7 @@ export interface VoiceReplyTags {
   /** The reply as delivered, without tags. */
   text: string;
   tagged: boolean;
-  /** Words to read instead of the reply, from a `[[tts:text]]` block. */
+  /** Words to read instead of the reply, from the `[[tts:text]]` blocks. */
   spoken?: string;
 }
 
@@ -17,49 +17,57 @@ export const VOICE_REPLY_TAGGED_HINT =
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-// A block the model never closed runs to the end of the reply.
-const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\]|$)/gi;
-/** The start of a tag still arriving at the end of a streaming reply: `[[`, `[[tt`, `[[tts:te`, `[[/tts:text]`. */
-const PARTIAL_TAG_AT_END = /\[\[\s*\/?\s*(?:t(?:t(?:s(?:\s*(?::\s*(?:t(?:e(?:x(?:t\s*\]?)?)?)?)?|\]))?)?)?)?$/i;
-const MARKER = /\[\[\s*tts\s*\]\]/gi;
+// Code is set aside behind these private-use marks while tags are read, so nothing inside code is touched.
+const CODE_SLOT = /\uE000(\d+)\uE001/g;
+// A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
+const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
+const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
+const TAG_FORMS = ["[[tts]]", "[[tts:text]]", "[[/tts:text]]"];
+
+function readTags(reply: string, streaming: boolean): VoiceReplyTags {
+  if (!reply.includes("[[")) return { text: reply, tagged: false };
+  const code: string[] = [];
+  const masked = reply.includes("\uE000") ? reply : reply.replace(CODE, (span) => `\uE000${code.push(span) - 1}\uE001`);
+  const restore = (value: string) => value.replace(CODE_SLOT, (_slot, index: string) => code[Number(index)] ?? "");
+  let tagged = false;
+  const spokenParts: string[] = [];
+  let shown = masked
+    .replace(SPOKEN_BLOCK, (_block, words: string) => {
+      tagged = true;
+      const spokenWords = restore(words).trim();
+      if (spokenWords) spokenParts.push(spokenWords);
+      return "";
+    })
+    .replace(MARKER, () => {
+      tagged = true;
+      return "";
+    });
+  if (!tagged) return { text: reply, tagged: false };
+  // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
+  if (!streaming) shown = shown.replace(/\n{3,}/g, "\n\n");
+  const spoken = spokenParts.join(" ") || undefined;
+  const text = streaming ? restore(shown) : restore(shown).trim() || (spoken ?? "");
+  return spoken ? { text, tagged, spoken } : { text, tagged };
+}
 
 export function extractVoiceReplyTags(reply: string): VoiceReplyTags {
-  let tagged = false;
-  let spoken: string | undefined;
-  const untag = (prose: string) =>
-    prose
-      .replace(SPOKEN_BLOCK, (_block, words: string) => {
-        tagged = true;
-        spoken ??= words.trim() || undefined;
-        return "";
-      })
-      .replace(MARKER, () => {
-        tagged = true;
-        return "";
-      });
+  return readTags(reply, false);
+}
 
-  let text = "";
-  let last = 0;
-  for (const match of reply.matchAll(CODE)) {
-    text += untag(reply.slice(last, match.index)) + match[0];
-    last = match.index + match[0].length;
-  }
-  text += untag(reply.slice(last));
-  if (!tagged) return { text: reply, tagged: false };
-  const tidy = text
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-  return spoken ? { text: tidy, tagged, spoken } : { text: tidy, tagged };
+/** Drops the start of a tag still arriving at the end of a streaming reply: `[`, `[[`, `[[tt`, `[[/tts:te`. */
+function withoutTagStartAtEnd(text: string): string {
+  const start = text.endsWith("[") && !text.endsWith("[[") ? text.length - 1 : text.lastIndexOf("[[");
+  if (start < 0) return text;
+  const tail = text.slice(start).replace(/\s+/g, "").toLowerCase();
+  return TAG_FORMS.some((form) => form.startsWith(tail)) ? text.slice(0, start) : text;
 }
 
 /**
- * The reply as Chat shows it: no tags and no hidden spoken words. While a reply streams, a tag still arriving at the
- * end is hidden too, so it never flashes on screen. Markers inside code stay as written.
+ * The reply as Chat shows it: no tags and no hidden spoken words. While a reply streams, the start of a tag still
+ * arriving is held back, and what is shown only ever grows. Markers inside code stay as written.
  */
 export function hideVoiceReplyTags(reply: string, options: { streaming?: boolean } = {}): string {
-  if (!reply.includes("[[")) return reply;
-  const shown = extractVoiceReplyTags(reply).text;
-  return options.streaming ? shown.replace(PARTIAL_TAG_AT_END, "").trimEnd() : shown;
+  if (!reply.includes("[")) return reply;
+  if (!options.streaming) return readTags(reply, false).text;
+  return withoutTagStartAtEnd(readTags(reply, true).text);
 }

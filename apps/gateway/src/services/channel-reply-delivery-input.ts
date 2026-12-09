@@ -1,12 +1,10 @@
-import type { ChannelAttachmentInput, ChannelSendInput } from "@goatcitadel/contracts";
+import type { ChannelSendInput } from "@goatcitadel/contracts";
 
 export interface ChannelReplyDeliveryDetails {
   /** The assistant's answer, already trimmed. */
   assistantContent: string;
   /** Delivered ahead of the answer, such as the quoted desk question. */
   deliveryPrefix?: string;
-  /** The synthesized voice reply, sent with the text on the attachment lane. */
-  voiceReplyAttachment?: ChannelAttachmentInput;
   /** The provider message to reply to, when the channel gave one. */
   replyToMessageId?: string;
   /** The inbound message to fall back to when the channel gave no provider message id. */
@@ -26,12 +24,12 @@ export function buildChannelReplyDeliveryInput(
   sessionId: string,
   reply: ChannelReplyDeliveryDetails,
 ): ChannelSendInput & { idempotencyKey?: string } {
-  const { assistantContent, deliveryPrefix, voiceReplyAttachment } = reply;
+  const { assistantContent, deliveryPrefix } = reply;
   return {
     connectionId,
     target,
     message: deliveryPrefix ? `${deliveryPrefix}${assistantContent}` : assistantContent,
-    attachments: voiceReplyAttachment ? [voiceReplyAttachment] : undefined,
+    attachments: undefined,
     replyToMessageId: reply.replyToMessageId?.trim() || (reply.operatorAuthored ? undefined : reply.fallbackMessageId),
     sessionId,
     agentId: "assistant",

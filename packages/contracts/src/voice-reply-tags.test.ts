@@ -15,6 +15,7 @@ describe("extractVoiceReplyTags", () => {
       text: "Dinner is at seven.",
       tagged: true,
     });
+    expect(extractVoiceReplyTags("Dinner [[tts]] is at seven.").text).toBe("Dinner is at seven.");
   });
 
   it("speaks a tts text block without showing it", () => {
@@ -30,19 +31,33 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
   });
 
-  it("keeps the first spoken block when there are several", () => {
-    expect(extractVoiceReplyTags("Hi.[[tts:text]]One.[[/tts:text]][[tts:text]]Two.[[/tts:text]]")).toEqual({
-      text: "Hi.",
+  it("keeps code indentation and Markdown line breaks in a tagged reply", () => {
+    const reply = "Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```\n[[tts]]";
+    expect(extractVoiceReplyTags(reply).text).toBe("Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```");
+  });
+
+  it("reads a spoken block that contains code", () => {
+    expect(extractVoiceReplyTags("[[tts:text]]Run `ls` now.[[/tts:text]] Done.")).toEqual({
+      text: "Done.",
       tagged: true,
-      spoken: "One.",
+      spoken: "Run `ls` now.",
     });
   });
-});
 
-describe("VOICE_REPLY_TAGGED_HINT", () => {
-  it("tells the model both forms", () => {
-    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts]]");
-    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts:text]]");
+  it("reads every spoken block, in order", () => {
+    expect(extractVoiceReplyTags("Hi.[[tts:text]]One.[[/tts:text]] [[tts:text]]Two.[[/tts:text]]")).toEqual({
+      text: "Hi.",
+      tagged: true,
+      spoken: "One. Two.",
+    });
+  });
+
+  it("shows the spoken words when nothing else is left to show", () => {
+    expect(extractVoiceReplyTags("[[tts:text]]Pasta tonight.[[/tts:text]]")).toEqual({
+      text: "Pasta tonight.",
+      tagged: true,
+      spoken: "Pasta tonight.",
+    });
   });
 
   it("treats a spoken block the model never closed as spoken to the end", () => {
@@ -54,9 +69,16 @@ describe("VOICE_REPLY_TAGGED_HINT", () => {
   });
 });
 
+describe("VOICE_REPLY_TAGGED_HINT", () => {
+  it("tells the model both forms", () => {
+    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts]]");
+    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts:text]]");
+  });
+});
+
 describe("hideVoiceReplyTags", () => {
   it("returns an untagged reply unchanged", () => {
-    const reply = "Use `[[tts]]` to mark a reply.";
+    const reply = "Use `[[tts]]` to mark a reply. See [[Home]].";
     expect(hideVoiceReplyTags(reply)).toBe(reply);
   });
 
@@ -67,8 +89,21 @@ describe("hideVoiceReplyTags", () => {
   });
 
   it("hides a tag still arriving at the end of a streaming reply", () => {
-    expect(hideVoiceReplyTags("Pasta tonight. [[tt", { streaming: true })).toBe("Pasta tonight.");
-    expect(hideVoiceReplyTags("Pasta tonight. [[tts:text]]We're hav", { streaming: true })).toBe("Pasta tonight.");
+    expect(hideVoiceReplyTags("Pasta tonight. [[tt", { streaming: true })).toBe("Pasta tonight. ");
+    expect(hideVoiceReplyTags("Pasta tonight. [[tts:text]]We're hav", { streaming: true })).toBe("Pasta tonight. ");
     expect(hideVoiceReplyTags("Pasta tonight. [[tt")).toBe("Pasta tonight. [[tt");
+  });
+
+  it.each([
+    "See [[Home]] and arr[[0]] here.",
+    "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
+    "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",
+  ])("only ever grows while %j streams in", (reply) => {
+    let shown = "";
+    for (let end = 1; end <= reply.length; end += 1) {
+      const next = hideVoiceReplyTags(reply.slice(0, end), { streaming: true });
+      expect(next.startsWith(shown), `at ${end}: ${JSON.stringify(shown)} -> ${JSON.stringify(next)}`).toBe(true);
+      shown = next;
+    }
   });
 });

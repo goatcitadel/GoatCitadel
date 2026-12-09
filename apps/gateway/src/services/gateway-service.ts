@@ -963,7 +963,8 @@ import {
   type CommsInvokeResult,
   type OwnDeliveryOption,
 } from "./comms-service.js";
-import { buildChannelVoiceReplyAttachment, channelVoiceReplyInstruction } from "./channel-voice-reply-service.js";
+import { channelVoiceReplyInstruction } from "./channel-voice-reply-service.js";
+import { sendChannelVoiceNote } from "./channel-voice-note-delivery.js";
 import { extractVoiceReplyTags } from "@goatcitadel/contracts";
 import { listChatModelSuggestions } from "./chat-model-suggestions.js";
 import { isVisibleMcpTemplateRecord } from "./mcp-template-visibility.js";
@@ -5097,27 +5098,9 @@ export class GatewayService {
         const wasVoiceInbound = userMessage.content.trimStart().startsWith(VOICE_TRANSCRIPT_CONTENT_PREFIX);
         // Spoken-reply tags steer the voice note and are never delivered as text.
         const replyTags = extractVoiceReplyTags(assistantContent);
-        const voiceReplyAttachment =
-          voiceConnection &&
-          (await buildChannelVoiceReplyAttachment(
-            {
-              text: replyTags.spoken ?? replyTags.text,
-              channelKey: voiceConnection.key,
-              connectionConfig: voiceConnection.config,
-              connectionId: binding.connectionId,
-              wasVoiceInbound,
-              tagged: replyTags.tagged,
-            },
-            {
-              isChannelVoiceReplyEnabled: () => true,
-              synthesizeSpeech: (input) => this.mediaVoiceService.synthesizeSpeech(input),
-              recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
-            },
-          ));
         const replyInput = buildChannelReplyDeliveryInput(binding.connectionId, binding.target, sessionId, {
           assistantContent: replyTags.text,
           deliveryPrefix,
-          voiceReplyAttachment,
           replyToMessageId: deliveryReplyToMessageId,
           fallbackMessageId: deliveryFallbackMessageId,
           operatorAuthored: userMessage.sourceAuthority === "operator",
@@ -5132,6 +5115,25 @@ export class GatewayService {
             typeof deliveryResult.providerMessageId === "string" ? deliveryResult.providerMessageId : undefined,
           idempotencyKey: inboundDurableIdentity.deliveryIdempotencyKey,
         });
+        // The voice note follows the delivered text as its own message; it never holds up or fails the text.
+        if (voiceConnection) {
+          const voice = { channelKey: voiceConnection.key, connectionConfig: voiceConnection.config, wasVoiceInbound };
+          await sendChannelVoiceNote(
+            {
+              ...voice,
+              text: replyTags.spoken ?? replyTags.text,
+              connectionId: binding.connectionId,
+              tagged: replyTags.tagged,
+            },
+            replyInput,
+            {
+              synthesizeSpeech: (input) => this.mediaVoiceService.synthesizeSpeech(input),
+              recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
+              send: async (input) =>
+                void this.requireExecutedToolResult("channel.send", await this.commsSend(input, OWN_DELIVERY)),
+            },
+          );
+        }
       }
       return {
         ...response,
