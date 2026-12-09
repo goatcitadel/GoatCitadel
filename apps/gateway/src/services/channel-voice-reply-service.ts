@@ -1,5 +1,4 @@
 import type { ChannelAttachmentInput } from "@goatcitadel/contracts";
-import { planChannelRichMessageDelivery } from "@goatcitadel/gateway-core";
 
 /**
  * Channel voice replies (Competitive-gap program phase B2b).
@@ -15,9 +14,9 @@ import { planChannelRichMessageDelivery } from "@goatcitadel/gateway-core";
  * - The text reply is ALWAYS sent regardless of what happens here — audio is
  *   additive (accessibility + evidence). This module never throws; every
  *   failure path resolves to `undefined` plus a dev diagnostic.
- * - Gated behind the default-off `channelVoiceReplyV1Enabled` feature flag
- *   AND a per-connection `voiceReplyMode` preference (default "off"), so
- *   default behavior is byte-identical to today.
+ * - Gated behind the shipped-on `channelVoiceReplyV1Enabled` feature flag
+ *   AND a per-connection `voiceReplyMode` preference. An unset mode is
+ *   "inbound": a voice message gets a voice reply, a typed one gets text.
  *
  * Governance posture: TTS renders only the already-policy-gated assistant
  * reply. The text passed here has already cleared the outbound sanitizer and
@@ -25,15 +24,23 @@ import { planChannelRichMessageDelivery } from "@goatcitadel/gateway-core";
  * one would create a second, divergent policy surface.
  */
 
-export type ChannelVoiceReplyMode = "off" | "voice_on_voice" | "always";
+/** When a connection speaks its replies; the same modes as `VoiceTtsAutoMode`. */
+export type ChannelVoiceReplyMode = "off" | "always" | "inbound" | "tagged";
+
+export const DEFAULT_CHANNEL_VOICE_REPLY_MODE: ChannelVoiceReplyMode = "inbound";
 
 /**
- * Channels that accept inline audio as a native voice-style attachment in v1.
- * Other channels either lack an inline-audio lane or degrade audio to a
- * document/text fallback in their rich-message profile, which defeats the
- * purpose of a voice note.
+ * Channels whose sender uploads an inline audio file with the reply. The others
+ * (Matrix, QQBot, WeCom, Nextcloud Talk, Teams, Google Chat, LINE, ntfy, Zalo)
+ * either refuse inline attachments or render them as a text line.
  */
-export const VOICE_REPLY_SUPPORTED_CHANNELS: ReadonlySet<string> = new Set(["telegram"]);
+export const VOICE_REPLY_SUPPORTED_CHANNELS: ReadonlySet<string> = new Set([
+  "telegram",
+  "whatsapp",
+  "slack",
+  "discord",
+  "mattermost",
+]);
 
 /**
  * Hard ceiling on how long the reply path waits for synthesis. The reply
@@ -66,6 +73,8 @@ export interface ChannelVoiceReplyInput {
   /** Connection config carrying the per-connection `voiceReplyMode` field. */
   connectionConfig: Record<string, unknown>;
   connectionId?: string;
+  /** Whether the reply carried a spoken-reply tag (see `voice-reply-tags.ts`). */
+  tagged?: boolean;
   /**
    * Whether the inbound message that triggered this reply was a voice message.
    * Threaded from the gateway reply path, which derives it from the persisted
@@ -74,22 +83,30 @@ export interface ChannelVoiceReplyInput {
   wasVoiceInbound?: boolean;
 }
 
+/** Reads a connection's mode. The legacy value "voice_on_voice" is "inbound"; anything unset or unknown is the default. */
 export function readChannelVoiceReplyMode(config: Record<string, unknown>): ChannelVoiceReplyMode {
   const raw = config.voiceReplyMode;
-  if (raw === "voice_on_voice" || raw === "always") {
+  if (raw === "off" || raw === "always" || raw === "inbound" || raw === "tagged") {
     return raw;
   }
-  return "off";
+  return DEFAULT_CHANNEL_VOICE_REPLY_MODE;
 }
 
-export function shouldSynthesizeVoiceReply(input: { mode: ChannelVoiceReplyMode; wasVoiceInbound?: boolean }): boolean {
+export function shouldSynthesizeVoiceReply(input: {
+  mode: ChannelVoiceReplyMode;
+  wasVoiceInbound?: boolean;
+  tagged?: boolean;
+}): boolean {
   if (input.mode === "off") {
     return false;
   }
   if (input.mode === "always") {
     return true;
   }
-  // mode === "voice_on_voice": synthesize only when the inbound message that
+  if (input.mode === "tagged") {
+    return input.tagged === true;
+  }
+  // mode === "inbound": synthesize only when the inbound message that
   // triggered this reply was itself voice. The reply path (gateway-service
   // `maybeBuildChannelVoiceReplyAttachment`) threads `wasVoiceInbound`, derived
   // from the `[voice transcript — untrusted, auto-transcribed]` content framing.
@@ -98,15 +115,17 @@ export function shouldSynthesizeVoiceReply(input: { mode: ChannelVoiceReplyMode;
   return input.wasVoiceInbound === true;
 }
 
-function channelAcceptsNativeInlineAudio(channelKey: string, mimeType: string): boolean {
+/** Whether this connection's sender uploads the voice reply. A Slack webhook refuses inline files and would fail the text too. */
+export function channelUploadsVoiceAudio(channelKey: string, config: Record<string, unknown>): boolean {
   const normalizedKey = channelKey.toLowerCase();
   if (!VOICE_REPLY_SUPPORTED_CHANNELS.has(normalizedKey)) {
     return false;
   }
-  const plan = planChannelRichMessageDelivery(normalizedKey, {
-    attachments: [{ mimeType, title: VOICE_REPLY_ATTACHMENT_TITLE, dataBase64: "AA==" }],
-  });
-  return plan?.attachments[0]?.disposition === "native_media";
+  if (normalizedKey === "slack") {
+    const webhook = config.webhookUrl ?? config.webhookUrlEnv;
+    return !(typeof webhook === "string" && webhook.trim());
+  }
+  return true;
 }
 
 async function synthesizeWithHardTimeout(
@@ -149,15 +168,15 @@ export async function buildChannelVoiceReplyAttachment(
       return undefined;
     }
     const mode = readChannelVoiceReplyMode(input.connectionConfig ?? {});
-    if (!shouldSynthesizeVoiceReply({ mode, wasVoiceInbound: input.wasVoiceInbound })) {
+    if (!shouldSynthesizeVoiceReply({ mode, wasVoiceInbound: input.wasVoiceInbound, tagged: input.tagged })) {
       return undefined;
     }
-    if (!channelAcceptsNativeInlineAudio(input.channelKey, "audio/ogg")) {
+    if (!channelUploadsVoiceAudio(input.channelKey, input.connectionConfig ?? {})) {
       deps.recordDevDiagnostic?.({
         level: "debug",
         category: "voice",
         event: "voice.reply.skipped_channel",
-        message: "Voice reply skipped: channel does not deliver native inline audio.",
+        message: "Voice reply skipped: this connection cannot send an audio file.",
         context: { channelKey: input.channelKey, connectionId: input.connectionId },
       });
       return undefined;
