@@ -499,7 +499,7 @@ describe("useChatMultimodalControls", () => {
         await latest!.controls.handleToggleVoiceTalk();
         await flushAsyncEffects();
       });
-      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-left-over");
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-left-over", { ifLoopUpdatedAt: lastSeen });
       const stopOrder = apiMocks.stopVoiceTalkSession.mock.invocationCallOrder[0]!;
       expect(stopOrder).toBeLessThan(apiMocks.startVoiceTalkSession.mock.invocationCallOrder[0]!);
       expect(latest!.controls.voiceTalkStrip).toBe("listening");

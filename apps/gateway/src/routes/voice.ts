@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { z } from "zod";
+import { VoiceTalkStopRefusedError } from "../services/media-voice-talk-errors.js";
 import { VoiceTtsNotReadyError } from "../services/media-voice-tts.js";
 import { OpenAIRealtimeVoiceError } from "../services/openai-realtime-voice-service.js";
 
@@ -41,6 +42,12 @@ const realtimeSessionParamsSchema = z.object({
 const talkParamsSchema = z.object({
   id: z.string().min(1),
 });
+
+const talkStopSchema = z
+  .object({
+    ifLoopUpdatedAt: z.string().min(1).nullable().optional(),
+  })
+  .strict();
 
 const talkStateSchema = z.object({
   loopState: z.enum(["idle", "listening", "transcribing", "thinking", "speaking"]),
@@ -190,12 +197,16 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post("/api/v1/voice/talk/sessions/:id/stop", async (request, reply) => {
     const params = talkParamsSchema.safeParse(request.params);
-    if (!params.success) {
-      return reply.code(400).send({ error: params.error.flatten() });
+    const body = talkStopSchema.safeParse(request.body ?? {});
+    if (!params.success || !body.success) {
+      return reply.code(400).send({ error: (params.success ? body.error : params.error)?.flatten() });
     }
     try {
-      return reply.send(await fastify.services.voice.stopTalkSession(params.data.id));
+      return reply.send(await fastify.services.voice.stopTalkSession(params.data.id, body.data));
     } catch (error) {
+      if (error instanceof VoiceTalkStopRefusedError) {
+        return reply.code(409).send({ error: error.message, code: error.code });
+      }
       return reply.code(404).send({ error: (error as Error).message });
     }
   });

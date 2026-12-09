@@ -500,7 +500,18 @@ describe("shared API wrapper tail coverage", () => {
     await expectCall(voice.startVoiceTalkSession(), "/api/v1/voice/talk/sessions", { method: "POST" });
     await expectCall(voice.stopVoiceTalkSession("talk/1"), "/api/v1/voice/talk/sessions/talk%2F1/stop", {
       method: "POST",
+      body: JSON.stringify({}),
     });
+    await expectCall(
+      voice.stopVoiceTalkSession("talk/1", { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" }),
+      "/api/v1/voice/talk/sessions/talk%2F1/stop",
+      { method: "POST", body: JSON.stringify({ ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" }) },
+    );
+    await expectCall(
+      voice.stopVoiceTalkSession("talk/1", { ifLoopUpdatedAt: null }),
+      "/api/v1/voice/talk/sessions/talk%2F1/stop",
+      { method: "POST", body: JSON.stringify({ ifLoopUpdatedAt: null }) },
+    );
     await expectCall(
       voice.updateVoiceTalkSessionState("talk/1", "listening"),
       "/api/v1/voice/talk/sessions/talk%2F1/state",

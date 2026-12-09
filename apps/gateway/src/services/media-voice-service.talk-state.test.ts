@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { VoiceTalkSessionRecord } from "@goatcitadel/contracts";
-import { MediaVoiceService } from "./media-voice-service.js";
+import { MediaVoiceService, VoiceTalkStopRefusedError } from "./media-voice-service.js";
 
 interface Row {
   state: string;
@@ -30,7 +30,11 @@ function createHarness(record: VoiceTalkSessionRecord | undefined, activeSession
           const id = String(params.talkSessionId);
           const row = rows.get(id);
           if (!row || (sql.includes("state = 'running'") && row.state !== "running")) return { changes: 0 };
-          rows.set(id, { ...row, payload_json: String(params.payloadJson) });
+          if (sql.includes("payload_json = @expectedPayloadJson") && row.payload_json !== params.expectedPayloadJson) {
+            return { changes: 0 };
+          }
+          const state = sql.includes("SET state = 'stopped'") ? "stopped" : row.state;
+          rows.set(id, { state, payload_json: String(params.payloadJson) });
           return { changes: 1 };
         }),
       })),
@@ -52,7 +56,12 @@ function createHarness(record: VoiceTalkSessionRecord | undefined, activeSession
       payload_json: JSON.stringify({ ...payload, state: "stopped", stoppedAt: "now" }),
     });
   };
-  return { service, publishRealtime, stored, hooks, stopConcurrently, systemSettings };
+  const heartbeatConcurrently = (id: string, loopUpdatedAt: string) => {
+    const row = rows.get(id)!;
+    const payload = JSON.parse(row.payload_json) as VoiceTalkSessionRecord;
+    rows.set(id, { ...row, payload_json: JSON.stringify({ ...payload, loopState: "listening", loopUpdatedAt }) });
+  };
+  return { service, publishRealtime, stored, hooks, stopConcurrently, heartbeatConcurrently, systemSettings };
 }
 
 const running: VoiceTalkSessionRecord = {
@@ -145,5 +154,77 @@ describe("MediaVoiceService stopping talk", () => {
       expect.objectContaining({ activeSessionId: undefined, state: "stopped" }),
     );
     expect(publishRealtime).not.toHaveBeenCalled();
+  });
+});
+
+describe("MediaVoiceService stopping talk only if it is still quiet", () => {
+  const heard = { ...running, loopState: "listening" as const, loopUpdatedAt: "2026-12-08T10:01:00.000Z" };
+
+  it("stops the session when its heartbeat is the one the caller saw", async () => {
+    const { service, stored, publishRealtime } = createHarness(heard, "talk-1");
+    await expect(
+      service.stopTalkSession("talk-1", { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" }),
+    ).resolves.toMatchObject({ state: "stopped" });
+    expect(stored("talk-1")?.state).toBe("stopped");
+    expect(publishRealtime).toHaveBeenCalledWith(
+      "system",
+      "voice",
+      expect.objectContaining({ type: "voice_talk_stopped" }),
+    );
+  });
+
+  it("refuses to stop a session whose page has checked in since the caller looked", async () => {
+    const { service, stored, systemSettings, publishRealtime } = createHarness(
+      { ...heard, loopUpdatedAt: "2026-12-08T10:02:30.000Z" },
+      "talk-1",
+    );
+    const stop = service.stopTalkSession("talk-1", { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" });
+    await expect(stop).rejects.toBeInstanceOf(VoiceTalkStopRefusedError);
+    expect(stored("talk-1")?.state).toBe("running");
+    expect(systemSettings.set).not.toHaveBeenCalled();
+    expect(publishRealtime).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the caller saw no heartbeat but the page has since recorded one", async () => {
+    const { service, stored } = createHarness(heard, "talk-1");
+    await expect(service.stopTalkSession("talk-1", { ifLoopUpdatedAt: null })).rejects.toBeInstanceOf(
+      VoiceTalkStopRefusedError,
+    );
+    expect(stored("talk-1")?.state).toBe("running");
+  });
+
+  it("stops a session that never recorded a heartbeat when the caller saw none", async () => {
+    const { service, stored } = createHarness(running, "talk-1");
+    await expect(service.stopTalkSession("talk-1", { ifLoopUpdatedAt: null })).resolves.toMatchObject({
+      state: "stopped",
+    });
+    expect(stored("talk-1")?.state).toBe("stopped");
+  });
+
+  it("refuses when the page checks in between the read and the stop write", async () => {
+    const { service, stored, hooks, heartbeatConcurrently, systemSettings, publishRealtime } = createHarness(
+      heard,
+      "talk-1",
+    );
+    hooks.afterRead = () => heartbeatConcurrently("talk-1", "2026-12-08T10:02:30.000Z");
+    await expect(
+      service.stopTalkSession("talk-1", { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" }),
+    ).rejects.toBeInstanceOf(VoiceTalkStopRefusedError);
+    expect(stored("talk-1")).toMatchObject({ state: "running", loopUpdatedAt: "2026-12-08T10:02:30.000Z" });
+    expect(systemSettings.set).not.toHaveBeenCalled();
+    expect(publishRealtime).not.toHaveBeenCalled();
+  });
+
+  it("treats a conditional stop of an already-stopped session as done", async () => {
+    const { service } = createHarness({ ...heard, state: "stopped", stoppedAt: "2026-12-08T10:05:00.000Z" });
+    await expect(
+      service.stopTalkSession("talk-1", { ifLoopUpdatedAt: "2026-12-08T09:00:00.000Z" }),
+    ).resolves.toMatchObject({ state: "stopped" });
+  });
+
+  it("keeps the operator's own stop unconditional", async () => {
+    const { service, stored } = createHarness({ ...heard, loopUpdatedAt: "2026-12-08T10:02:30.000Z" }, "talk-1");
+    await expect(service.stopTalkSession("talk-1")).resolves.toMatchObject({ state: "stopped" });
+    expect(stored("talk-1")?.state).toBe("stopped");
   });
 });

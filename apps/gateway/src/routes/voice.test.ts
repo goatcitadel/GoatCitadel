@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { voiceRoutes } from "./voice.js";
 import { OpenAIRealtimeVoiceError } from "../services/openai-realtime-voice-service.js";
+import { VoiceTalkStopRefusedError } from "../services/media-voice-talk-errors.js";
 
 describe("voice routes", () => {
   let app: FastifyInstance | null = null;
@@ -449,9 +450,45 @@ describe("voice routes", () => {
 
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json()).toEqual({ talkSessionId: "talk-1", state: "stopped" });
-    expect(stopTalkSession).toHaveBeenCalledWith("talk-1");
+    expect(stopTalkSession).toHaveBeenCalledWith("talk-1", {});
     expect(missing.statusCode).toBe(404);
     expect(missing.json()).toEqual({ error: "Talk session missing" });
+  });
+
+  it("passes a stop's heartbeat condition through and answers a refused stop with a conflict", async () => {
+    const stopTalkSession = vi
+      .fn()
+      .mockResolvedValueOnce({ talkSessionId: "talk-1", state: "stopped" })
+      .mockRejectedValueOnce(new VoiceTalkStopRefusedError("talk-1"));
+    app = Fastify();
+    app.decorate("services", {
+      voice: { stopTalkSession },
+    } as never);
+    await app.register(voiceRoutes);
+
+    const stopped = await app.inject({
+      method: "POST",
+      url: "/api/v1/voice/talk/sessions/talk-1/stop",
+      payload: { ifLoopUpdatedAt: null },
+    });
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/v1/voice/talk/sessions/talk-1/stop",
+      payload: { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" },
+    });
+    const invalid = await app.inject({
+      method: "POST",
+      url: "/api/v1/voice/talk/sessions/talk-1/stop",
+      payload: { ifLoopUpdatedAt: 42 },
+    });
+
+    expect(stopped.statusCode).toBe(200);
+    expect(stopTalkSession).toHaveBeenNthCalledWith(1, "talk-1", { ifLoopUpdatedAt: null });
+    expect(stopTalkSession).toHaveBeenNthCalledWith(2, "talk-1", { ifLoopUpdatedAt: "2026-12-08T10:01:00.000Z" });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toEqual({ error: expect.stringMatching(/still/i), code: "talk_session_heard_from" });
+    expect(invalid.statusCode).toBe(400);
+    expect(stopTalkSession).toHaveBeenCalledTimes(2);
   });
 
   it("drives Google Meet voice session lifecycle and validates malformed requests", async () => {
