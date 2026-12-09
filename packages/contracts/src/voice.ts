@@ -131,6 +131,32 @@ export interface VoiceTranscribeResponse {
   provider: VoiceProvider;
 }
 
+/** The local voice that speaks replies. File paths stay on the Gateway. */
+export interface VoiceTtsStatus {
+  provider: "piper";
+  source: VoiceRuntimeInstallSource;
+  readiness: VoiceRuntimeReadiness;
+  selectedVoiceId?: string;
+  /** The voice Install downloads. */
+  starterVoice: { id: string; label: string; approxSizeLabel: string; license: string };
+  lastError?: string;
+}
+
+/** The most text one request speaks. */
+export const VOICE_SYNTHESIZE_MAX_CHARS = 2_000;
+
+export interface VoiceSynthesizeRequest {
+  text: string;
+}
+
+export interface VoiceSynthesizeResponse {
+  bytesBase64: string;
+  mimeType: string;
+}
+
+/** What a hands-free conversation is doing. "idle" also covers a pause for an approval. */
+export type VoiceTalkLoopState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
+
 export interface VoiceTalkSessionRecord {
   talkSessionId: string;
   mode: VoiceTalkMode;
@@ -140,6 +166,8 @@ export interface VoiceTalkSessionRecord {
   stoppedAt?: string;
   lastTranscriptAt?: string;
   sessionId?: string;
+  /** What the hands-free talk loop is doing; absent for status-only push-to-talk. */
+  loopState?: VoiceTalkLoopState;
 }
 
 export interface OpenAIRealtimeVoiceStatus {

@@ -201,6 +201,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "conversationForksV1Enabled",
   "notificationRoutingV1Enabled",
   "chatTimersV1Enabled",
+  "voiceTalkLoopV1Enabled",
   "typedRunVariablesV1Enabled",
   "documentEditingV1Enabled",
   "utilityModelRoutingV1Enabled",

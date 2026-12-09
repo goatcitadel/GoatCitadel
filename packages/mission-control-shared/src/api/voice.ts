@@ -4,6 +4,9 @@ import type {
   OpenAIRealtimeVoiceStatus,
   VoiceRuntimeStatus,
   VoiceStatus,
+  VoiceSynthesizeRequest,
+  VoiceSynthesizeResponse,
+  VoiceTalkLoopState,
   VoiceTalkSessionRecord,
   VoiceTranscribeResponse,
 } from "@goatcitadel/contracts";
@@ -15,6 +18,13 @@ export async function transcribeVoice(input: {
   language?: string;
 }): Promise<VoiceTranscribeResponse> {
   return request<VoiceTranscribeResponse>("/api/v1/voice/transcribe", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
+  return request<VoiceSynthesizeResponse>("/api/v1/voice/synthesize", {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -64,6 +74,16 @@ export async function stopVoiceTalkSession(talkSessionId: string): Promise<Voice
   });
 }
 
+export async function updateVoiceTalkSessionState(
+  talkSessionId: string,
+  loopState: VoiceTalkLoopState,
+): Promise<VoiceTalkSessionRecord> {
+  return request<VoiceTalkSessionRecord>(`/api/v1/voice/talk/sessions/${encodeURIComponent(talkSessionId)}/state`, {
+    method: "POST",
+    body: JSON.stringify({ loopState }),
+  });
+}
+
 // Optional destination operations retain their public bindings and shared request owner.
 export {
   fetchVoiceTalkSessions,
@@ -74,6 +94,8 @@ export {
   createGoogleMeetConsultHandoff,
   stopGoogleMeetSession,
   installVoiceRuntime,
+  fetchVoiceTtsStatus,
+  installVoiceTts,
   selectVoiceRuntimeModel,
   removeVoiceRuntimeModel,
   startVoiceWake,

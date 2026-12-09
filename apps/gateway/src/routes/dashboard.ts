@@ -317,6 +317,7 @@ export const updateSettingsSchema = z.object({
       conversationForksV1Enabled: z.boolean().optional(),
       notificationRoutingV1Enabled: z.boolean().optional(),
       chatTimersV1Enabled: z.boolean().optional(),
+      voiceTalkLoopV1Enabled: z.boolean().optional(),
       typedRunVariablesV1Enabled: z.boolean().optional(),
       documentEditingV1Enabled: z.boolean().optional(),
       utilityModelRoutingV1Enabled: z.boolean().optional(),

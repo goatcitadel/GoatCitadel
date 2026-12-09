@@ -320,6 +320,13 @@ export const SHIPPED_FEATURE_CONTROLS = {
     slug: "chat-timers",
     switchable: true,
   },
+  voiceTalkLoopV1Enabled: {
+    label: "Hands-free talk",
+    description: "Lets Talk in Chat listen, send what you say as a message and read the reply aloud.",
+    usedIn: "Chat",
+    slug: "voice-talk-loop",
+    switchable: true,
+  },
   typedRunVariablesV1Enabled: {
     label: "Typed run variables",
     description: "Makes typed variables available in workflows.",

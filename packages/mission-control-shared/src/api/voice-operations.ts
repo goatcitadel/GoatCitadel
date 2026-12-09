@@ -9,6 +9,7 @@ import type {
   VoiceRuntimeStatus,
   VoiceStatus,
   VoiceTalkSessionRecord,
+  VoiceTtsStatus,
 } from "@goatcitadel/contracts";
 
 import { request } from "./client-core.js";
@@ -84,6 +85,14 @@ export async function installVoiceRuntime(input: VoiceRuntimeInstallRequest = {}
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export async function fetchVoiceTtsStatus(): Promise<VoiceTtsStatus> {
+  return request<VoiceTtsStatus>("/api/v1/voice/tts");
+}
+
+export async function installVoiceTts(): Promise<VoiceTtsStatus> {
+  return request<VoiceTtsStatus>("/api/v1/voice/tts/install", { method: "POST", body: JSON.stringify({}) });
 }
 
 export async function selectVoiceRuntimeModel(modelId: string): Promise<VoiceRuntimeStatus> {

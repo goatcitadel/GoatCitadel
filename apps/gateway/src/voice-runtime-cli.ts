@@ -8,6 +8,8 @@ import {
 } from "./voice-runtime/installer.js";
 import { getManagedVoiceRuntimeStatus } from "./voice-runtime/status.js";
 import { MANAGED_VOICE_MODELS } from "./voice-runtime/catalog.js";
+import { installManagedTtsRuntime } from "./voice-runtime/tts-installer.js";
+import { getManagedTtsRuntimeStatus } from "./voice-runtime/tts-status.js";
 
 type ManagedVoiceRuntimeModel = (typeof MANAGED_VOICE_MODELS)[number];
 
@@ -17,6 +19,8 @@ export interface VoiceRuntimeCliDeps {
   removeManagedVoiceModel: typeof removeManagedVoiceModel;
   selectManagedVoiceModel: typeof selectManagedVoiceModel;
   getManagedVoiceRuntimeStatus: typeof getManagedVoiceRuntimeStatus;
+  installManagedTtsRuntime: typeof installManagedTtsRuntime;
+  getManagedTtsRuntimeStatus: typeof getManagedTtsRuntimeStatus;
   models: readonly ManagedVoiceRuntimeModel[];
   /** Points this process at a GoatCitadel home, where the voice runtime is kept under tools. */
   setHome: (directory: string) => void;
@@ -30,6 +34,8 @@ const defaultVoiceRuntimeCliDeps: VoiceRuntimeCliDeps = {
   removeManagedVoiceModel,
   selectManagedVoiceModel,
   getManagedVoiceRuntimeStatus,
+  installManagedTtsRuntime,
+  getManagedTtsRuntimeStatus,
   models: MANAGED_VOICE_MODELS,
   setHome: (directory) => {
     process.env.GOATCITADEL_HOME = directory;
@@ -53,6 +59,14 @@ export async function runVoiceRuntimeCli(
   // GOATCITADEL_HOME and would otherwise install into the user profile, where the packaged app does not look.
   const home = readVoiceRuntimeFlag(args, "--home")?.trim();
   if (home) deps.setHome(home);
+
+  if (action === "tts") {
+    const [ttsAction] = args;
+    if (ttsAction === "install") deps.log(JSON.stringify(await deps.installManagedTtsRuntime(), null, 2));
+    else if (ttsAction === "status") deps.log(JSON.stringify(await deps.getManagedTtsRuntimeStatus(), null, 2));
+    else throw new Error(`Unknown voice tts command: ${ttsAction ?? ""}`);
+    return;
+  }
 
   if (action === "install") {
     let modelId = readVoiceRuntimeFlag(args, "--model") ?? undefined;
@@ -134,6 +148,8 @@ export function printVoiceRuntimeUsage(
   goat voice models
   goat voice select <modelId>
   goat voice remove <modelId>
+  goat voice tts install [--home <directory>]
+  goat voice tts status
 
 Supported managed model ids:
   ${deps.models.map((item) => item.id).join(", ")}`);

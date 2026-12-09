@@ -24,8 +24,12 @@ import type {
   VoiceRuntimeInstallRequest,
   VoiceRuntimeStatus,
   VoiceStatus,
+  VoiceTalkLoopState,
   VoiceTalkSessionRecord,
+  VoiceSynthesizeRequest,
+  VoiceSynthesizeResponse,
   VoiceTranscribeResponse,
+  VoiceTtsStatus,
 } from "@goatcitadel/contracts";
 import {
   installManagedVoiceRuntime,
@@ -33,7 +37,8 @@ import {
   selectManagedVoiceModel,
 } from "../voice-runtime/installer.js";
 import { getManagedVoiceRuntimeStatus } from "../voice-runtime/status.js";
-import { synthesizeSpeech as synthesizeSpeechImpl } from "./media-voice-tts.js";
+import { synthesizeSpeech as synthesizeSpeechImpl, type SynthesizeSpeechInput } from "./media-voice-tts.js";
+import { installVoiceTtsRuntime, readVoiceTtsStatus } from "./voice-tts-runtime.js";
 import {
   OpenAIRealtimeVoiceError,
   OpenAIRealtimeVoiceService,
@@ -679,7 +684,7 @@ export class MediaVoiceService {
    * managed Piper runtime (ogg/opus output). See `media-voice-tts.ts` for the
    * subprocess discipline and the governance posture note.
    */
-  public async synthesizeSpeech(input: { text: string; voice?: string }): Promise<{
+  public async synthesizeSpeech(input: SynthesizeSpeechInput): Promise<{
     bytesBase64: string;
     mimeType: string;
   }> {
@@ -694,6 +699,25 @@ export class MediaVoiceService {
       },
     });
     return synthesizeSpeechImpl(input);
+  }
+
+  /** Speaks text for the operator's browser, which plays WAV without ffmpeg. */
+  public async synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
+    return await this.synthesizeSpeech({ text: input.text, format: "wav" });
+  }
+
+  public async getVoiceTtsStatus(): Promise<VoiceTtsStatus> {
+    return await readVoiceTtsStatus();
+  }
+
+  public async installVoiceTts(): Promise<VoiceTtsStatus> {
+    await this.deps.recordDevDiagnostic({
+      level: "info",
+      category: "voice",
+      event: "voice.tts.install.start",
+      message: "Installing the voice for spoken replies",
+    });
+    return await installVoiceTtsRuntime();
   }
 
   // ── Voice status & runtime ──────────────────────────────────────────────
@@ -961,6 +985,39 @@ export class MediaVoiceService {
       talkSessionId,
     });
     return stopped;
+  }
+
+  public async updateTalkSessionLoopState(
+    talkSessionId: string,
+    loopState: VoiceTalkLoopState,
+  ): Promise<VoiceTalkSessionRecord> {
+    const now = new Date().toISOString();
+    const row = (await this.deps.gatewaySql
+      .prepare("SELECT payload_json FROM voice_sessions WHERE talk_session_id = ?")
+      .get(talkSessionId)) as { payload_json: string } | undefined;
+    if (!row) {
+      throw new Error(`Unknown talk session: ${talkSessionId}`);
+    }
+    const payload = safeJsonParse<VoiceTalkSessionRecord | null>(row.payload_json, null);
+    if (!payload || payload.state === "stopped") {
+      throw new Error(`Talk session ${talkSessionId} is stopped.`);
+    }
+    const updated: VoiceTalkSessionRecord = {
+      ...payload,
+      loopState,
+      ...(loopState === "thinking" ? { lastTranscriptAt: now } : {}),
+    };
+    await this.deps.gatewaySql
+      .prepare(
+        `
+      UPDATE voice_sessions
+      SET payload_json = @payloadJson, updated_at = @updatedAt
+      WHERE talk_session_id = @talkSessionId
+    `,
+      )
+      .run({ payloadJson: JSON.stringify(updated), updatedAt: now, talkSessionId });
+    await this.deps.publishRealtime("system", "voice", { type: "voice_talk_state", talkSessionId, loopState });
+    return updated;
   }
 
   // ── OpenAI Realtime live voice ─────────────────────────────────────────

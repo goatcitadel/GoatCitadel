@@ -133,6 +133,11 @@ describe("synthesizeSpeech", () => {
     expect(calls).toEqual([]);
   });
 
+  it("leaves time to speak the longest reply on a slower computer", () => {
+    // 2,000 characters took the real Piper 22 seconds on a desktop PC.
+    expect(PIPER_SYNTHESIZE_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+  });
+
   it("surfaces a clean timeout error when the piper subprocess is killed on timeout", async () => {
     const timeoutError = Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM" });
     const { runner } = createFakeRunner({ piperError: timeoutError });
@@ -182,6 +187,19 @@ describe("synthesizeSpeech", () => {
     const oggPath = ffmpegCall?.args[ffmpegCall.args.length - 1];
     await expect(fs.access(wavPath as string)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.access(oggPath as string)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("returns Piper's WAV without ffmpeg when asked for WAV", async () => {
+    const { runner, calls } = createFakeRunner({});
+    const result = await synthesizeSpeech(
+      { text: "hello", format: "wav" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => undefined, runProcess: runner },
+    );
+    expect(result.mimeType).toBe("audio/wav");
+    expect(Buffer.from(result.bytesBase64, "base64").toString()).toBe("RIFFfakewav");
+    expect(calls.map((call) => call.file)).toEqual(["/fake/piper"]);
+    const wavPath = calls[0]?.args.at(-1);
+    await expect(fs.access(wavPath as string)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("truncateTtsText leaves short text intact", () => {

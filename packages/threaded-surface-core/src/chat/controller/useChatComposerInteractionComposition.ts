@@ -18,6 +18,7 @@ import { useChatSubmissionComposition } from "./useChatSubmissionComposition";
 import { useChatSurfaceComposition } from "./useChatSurfaceComposition";
 import { useChatSurfaceNavigation } from "./useChatSurfaceNavigation";
 import { useChatTurnNavigation } from "./useChatTurnNavigation";
+import { useVoiceTalkComposerSend } from "./useVoiceTalkComposerSend";
 
 type Input = {
   deferVoiceReadiness?: boolean;
@@ -46,7 +47,13 @@ type Input = {
   draft: string;
   submission: Pick<
     ReturnType<typeof useChatSubmissionComposition>,
-    "palette" | "providerRouting" | "handleComposerSend" | "orchestration" | "currentRoutePreflight" | "btwSideChat"
+    | "palette"
+    | "providerRouting"
+    | "handleComposerSend"
+    | "orchestration"
+    | "currentRoutePreflight"
+    | "btwSideChat"
+    | "composerSendHandlerRef"
   >;
   errorState: ReturnType<typeof useChatErrorState>;
   sending: boolean;
@@ -176,6 +183,23 @@ export function useChatComposerInteractionComposition({
         .find((turn) => Boolean(turn.assistantMessage?.content?.trim())) ?? null,
     [session.sessionData.thread?.turns],
   );
+  const latestTurn = useMemo(() => {
+    const turn = session.sessionData.thread?.turns?.at(-1);
+    // A turn with no trace yet has nothing the talk loop can follow.
+    return turn?.trace
+      ? {
+          turnId: turn.turnId,
+          status: turn.trace.status,
+          userText: turn.userMessage?.content,
+          replyText: turn.assistantMessage?.content,
+        }
+      : null;
+  }, [session.sessionData.thread?.turns]);
+  const sendVoiceText = useVoiceTalkComposerSend({
+    draft,
+    setDraft,
+    sendHandlerRef: submission.composerSendHandlerRef,
+  });
   const { multimodal, multimodalRuntime } = useDeferredChatMultimodalControls({
     workspaceId,
     selectionRevisionRef: selection.selectedSessionRevisionRef,
@@ -197,6 +221,9 @@ export function useChatComposerInteractionComposition({
     setError: setUiError,
     pushLocalNotice: pushLocalNotice,
     uploadAttachments: composerInteractions.uploadAttachments,
+    voiceTalkLoopEnabled: session.sessionData.settings?.features?.voiceTalkLoopV1Enabled === true,
+    latestTurn,
+    sendVoiceText,
   });
   const goalActions = useChatGoalActions({
     selectedSessionId: selection.selectedSessionId,

@@ -2203,3 +2203,20 @@ describe("ThreadedComposer external source strip (HX-407 C3)", () => {
     expect(unarmedButton).toContain('aria-pressed="false"');
   });
 });
+
+describe("ThreadedComposer hands-free talk strip", () => {
+  it("shows what talking is doing and stops it from the strip", async () => {
+    const onToggleVoiceTalk = vi.fn();
+    const renderer = await renderComposer({ voiceTalkStrip: "listening", onToggleVoiceTalk });
+    const markup = JSON.stringify(renderer.toJSON());
+    expect(markup).toContain("Listening");
+    expect(markup).toContain("Sends after 3 seconds of quiet.");
+    const stop = renderer.root.find((node) => node.type === "button" && node.props["aria-label"] === "Stop talking");
+    await act(async () => stop.props.onClick());
+    expect(onToggleVoiceTalk).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no strip while not talking", () => {
+    expect(buildMarkup({ voiceTalkStrip: null })).not.toContain("Stop talking");
+  });
+});

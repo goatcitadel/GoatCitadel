@@ -27,6 +27,8 @@ export interface ManagedTtsVoiceSource {
   approxSizeLabel: string;
   sizeBytes: number;
   defaultInstall: boolean;
+  /** License of the recordings the voice was trained on. A voice fine-tuned from another inherits that one's terms. */
+  license: string;
   /** Piper voices ship as an .onnx model plus a sibling .onnx.json config. */
   modelUrl: string;
   modelSha256: string;
@@ -89,22 +91,25 @@ const PIPER_VOICES_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resol
 
 export const MANAGED_TTS_VOICES: ManagedTtsVoiceSource[] = [
   {
-    id: "en_US-lessac-medium",
-    label: "English (US) — Lessac, medium",
+    // Trained from scratch on LJ Speech. Lessac, and the voices fine-tuned from it, come from recordings licensed for
+    // research only, so they are not offered.
+    id: "en_US-ljspeech-medium",
+    label: "LJ Speech, English (US)",
     language: "en_US",
     approxSizeLabel: "60 MB",
-    sizeBytes: 63201294,
+    sizeBytes: 63531379,
     defaultInstall: true,
-    modelUrl: `${PIPER_VOICES_BASE_URL}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`,
-    modelSha256: "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
-    modelFileName: "en_US-lessac-medium.onnx",
-    configUrl: `${PIPER_VOICES_BASE_URL}/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json`,
-    configSha256: "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
-    configFileName: "en_US-lessac-medium.onnx.json",
+    license: "Public domain",
+    modelUrl: `${PIPER_VOICES_BASE_URL}/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx`,
+    modelSha256: "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22",
+    modelFileName: "en_US-ljspeech-medium.onnx",
+    configUrl: `${PIPER_VOICES_BASE_URL}/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json`,
+    configSha256: "141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860",
+    configFileName: "en_US-ljspeech-medium.onnx.json",
   },
 ];
 
-export const DEFAULT_MANAGED_TTS_VOICE_ID = "en_US-lessac-medium";
+export const DEFAULT_MANAGED_TTS_VOICE_ID = "en_US-ljspeech-medium";
 
 export function getManagedTtsVoice(voiceId: string): ManagedTtsVoiceSource | undefined {
   return MANAGED_TTS_VOICES.find((item) => item.id === voiceId);

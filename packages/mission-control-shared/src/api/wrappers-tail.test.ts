@@ -488,6 +488,9 @@ describe("shared API wrapper tail coverage", () => {
       method: "POST",
     });
     await expectCall(voice.installVoiceRuntime(), "/api/v1/voice/runtime/install", { method: "POST" });
+    await expectCall(voice.fetchVoiceTtsStatus(), "/api/v1/voice/tts");
+    await expectCall(voice.installVoiceTts(), "/api/v1/voice/tts/install", { method: "POST" });
+    await expectCall(voice.synthesizeVoice({ text: "Hi" }), "/api/v1/voice/synthesize", { method: "POST" });
     await expectCall(voice.selectVoiceRuntimeModel("model/1"), "/api/v1/voice/runtime/models/model%2F1/select", {
       method: "POST",
     });
@@ -498,6 +501,11 @@ describe("shared API wrapper tail coverage", () => {
     await expectCall(voice.stopVoiceTalkSession("talk/1"), "/api/v1/voice/talk/sessions/talk%2F1/stop", {
       method: "POST",
     });
+    await expectCall(
+      voice.updateVoiceTalkSessionState("talk/1", "listening"),
+      "/api/v1/voice/talk/sessions/talk%2F1/state",
+      { method: "POST", body: JSON.stringify({ loopState: "listening" }) },
+    );
     await expectCall(voice.startVoiceWake(), "/api/v1/voice/wake/start", { method: "POST" });
     await expectCall(voice.stopVoiceWake(), "/api/v1/voice/wake/stop", { method: "POST" });
   });

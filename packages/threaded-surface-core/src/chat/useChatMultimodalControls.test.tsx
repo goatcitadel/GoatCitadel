@@ -14,7 +14,20 @@ const apiMocks = vi.hoisted(() => ({
   startVoiceTalkSession: vi.fn(),
   stopRealtimeVoiceSession: vi.fn(),
   stopVoiceTalkSession: vi.fn(),
+  synthesizeVoice: vi.fn(),
   transcribeVoice: vi.fn(),
+  updateVoiceTalkSessionState: vi.fn(),
+}));
+
+const microphoneMocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  close: vi.fn(),
+  onFrame: undefined as ((frame: Float32Array) => void) | undefined,
+}));
+
+vi.mock("./voice-talk-microphone", () => ({
+  isVoiceTalkMicrophoneBlocked: (error: unknown) => error instanceof Error && error.name === "NotAllowedError",
+  openVoiceTalkMicrophone: microphoneMocks.open,
 }));
 
 const helperMocks = vi.hoisted(() => ({
@@ -34,6 +47,8 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
 vi.mock("@goatcitadel/mission-control-shared/api/voice", () => ({
   startVoiceTalkSession: apiMocks.startVoiceTalkSession,
   stopVoiceTalkSession: apiMocks.stopVoiceTalkSession,
+  synthesizeVoice: apiMocks.synthesizeVoice,
+  updateVoiceTalkSessionState: apiMocks.updateVoiceTalkSessionState,
 }));
 
 vi.mock("../settings-page-utils", () => ({
@@ -201,6 +216,9 @@ function Harness(props: {
   latestAssistantStatus?: "completed" | "running";
   preferredImageProviderId?: string;
   preferredImageModel?: string;
+  voiceTalkLoopEnabled?: boolean;
+  sendVoiceText?: (text: string) => Promise<void>;
+  latestTurn?: { turnId: string; status: "running" | "completed"; userText?: string; replyText?: string } | null;
 }) {
   const [draft, setDraft] = useState(props.draft ?? "draw a launch console");
   const uploadedFilesRef = React.useRef<File[][]>([]);
@@ -231,6 +249,9 @@ function Harness(props: {
       uploadedFilesRef.current.push(files);
       return true;
     },
+    voiceTalkLoopEnabled: props.voiceTalkLoopEnabled,
+    sendVoiceText: props.sendVoiceText,
+    latestTurn: props.latestTurn,
   });
 
   latest = {
@@ -398,6 +419,127 @@ describe("useChatMultimodalControls", () => {
     });
     expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-1");
     await act(async () => renderer.unmount());
+  });
+
+  describe("hands-free talk", () => {
+    const frame = (amplitude: number) => new Float32Array(1_280).fill(amplitude);
+    const hear = (amplitude: number, seconds: number) => {
+      for (let index = 0; index < Math.ceil(seconds / 0.08); index += 1) microphoneMocks.onFrame?.(frame(amplitude));
+    };
+    beforeEach(() => {
+      microphoneMocks.open.mockReset();
+      microphoneMocks.close.mockReset();
+      microphoneMocks.open.mockImplementation(async (onFrame: (frame: Float32Array) => void) => {
+        microphoneMocks.onFrame = onFrame;
+        return { sampleRate: 16_000, close: microphoneMocks.close };
+      });
+      apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: null } });
+      apiMocks.startVoiceTalkSession.mockResolvedValue({ talkSessionId: "talk-9" });
+      apiMocks.stopVoiceTalkSession.mockResolvedValue({ talkSessionId: "talk-9", state: "stopped" });
+      apiMocks.updateVoiceTalkSessionState.mockResolvedValue({});
+    });
+
+    it("flag off keeps push-to-talk status-only", async () => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled={false} sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(apiMocks.startVoiceTalkSession).toHaveBeenCalledWith({ mode: "push_to_talk", sessionId: "session-1" });
+      expect(microphoneMocks.open).not.toHaveBeenCalled();
+      expect(latest!.controls.voiceTalkLoopEnabled).toBe(false);
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
+      await act(async () => renderer.unmount());
+    });
+
+    it("listens hands-free and records the state on the talk session", async () => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(microphoneMocks.open).toHaveBeenCalledOnce();
+      expect(latest!.controls.voiceTalkStrip).toBe("listening");
+      expect(latest!.controls.voiceTalkActive).toBe(true);
+      expect(apiMocks.updateVoiceTalkSessionState).toHaveBeenCalledWith("talk-9", "listening");
+
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(microphoneMocks.close).toHaveBeenCalled();
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
+      await act(async () => renderer.unmount());
+    });
+
+    it("ends a talk session left running by a closed or reloaded page before starting", async () => {
+      apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: { state: "running", activeSessionId: "talk-left-over" } });
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-left-over");
+      const stopOrder = apiMocks.stopVoiceTalkSession.mock.invocationCallOrder[0]!;
+      expect(stopOrder).toBeLessThan(apiMocks.startVoiceTalkSession.mock.invocationCallOrder[0]!);
+      expect(latest!.controls.voiceTalkStrip).toBe("listening");
+      expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
+      await act(async () => renderer.unmount());
+    });
+
+    it("shows the blocked strip when the browser refuses the microphone", async () => {
+      microphoneMocks.open.mockRejectedValue(Object.assign(new Error("denied"), { name: "NotAllowedError" }));
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects(8);
+      });
+      expect(latest!.controls.voiceTalkStrip).toBe("blocked");
+      expect(latest!.controls.voiceTalkActive).toBe(false);
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
+      await act(async () => renderer.unmount());
+    });
+
+    it("sends what was said as a Chat message", async () => {
+      apiMocks.transcribeVoice.mockResolvedValue({ text: "what is on my calendar" });
+      const sendVoiceText = vi.fn(async () => undefined);
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={sendVoiceText} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        hear(0.2, 0.5);
+        hear(0, 3.1);
+        await flushAsyncEffects(8);
+      });
+      expect(apiMocks.transcribeVoice).toHaveBeenCalledWith(expect.objectContaining({ mimeType: "audio/wav" }));
+      expect(sendVoiceText).toHaveBeenCalledWith("what is on my calendar");
+      expect(latest!.controls.voiceTalkStrip).toBe("thinking");
+      await act(async () => renderer.unmount());
+    });
   });
 
   it("starts, mutes, and stops OpenAI Realtime live voice with an ephemeral key", async () => {

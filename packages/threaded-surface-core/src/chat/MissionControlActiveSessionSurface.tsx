@@ -44,6 +44,7 @@ import type { ChatCapabilityProfileInspection } from "./useChatCapabilityProfile
 import type { MissionThreadedSessionControlBannerProps } from "./session-control-banner";
 import type { CommandSuggestionItem } from "../chat-command-suggestions";
 import type { ComposerPaletteSourceFailure } from "./composer-palette";
+import type { VoiceTalkStripState } from "./useVoiceTalkLoop";
 
 /** What a model choice can change at once: the provider, the model and the effort. Fields left out stay as they are. */
 export interface ModelChoice {
@@ -402,6 +403,10 @@ export interface MissionControlActiveSessionSurfaceProps {
   voiceInputAvailable?: boolean;
   voiceOutputAvailable?: boolean;
   voiceTalkActive?: boolean;
+  /** Talk listens hands-free (`voiceTalkLoopV1Enabled`); the button reads "Talk" instead of "Push-to-talk". */
+  voiceTalkLoopEnabled?: boolean;
+  /** What hands-free talk is doing, for the strip above the message box. */
+  voiceTalkStrip?: VoiceTalkStripState | null;
   voiceStatusLabel?: string;
   voiceUnavailableReason?: string | null;
   speakResponsesEnabled?: boolean;

@@ -33,6 +33,7 @@ import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/re
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { ChatLongInputNotice } from "./ChatLongInputNotice";
 import { ChatComposerSendReason, COMPOSER_SEND_REASON_ID, useSettledSendReason } from "./ChatComposerNotices";
+import { ChatTalkStrip } from "./ChatTalkStrip";
 import { useCoarsePointer } from "../../lib/use-coarse-pointer";
 import { useChatSendWave } from "./use-chat-send-wave";
 
@@ -267,6 +268,7 @@ export function ChatTextComposer({
           onOptionsOpenChange={changeOptionsOpen}
           onChooseModel={() => modelOptionsRequest.current?.()}
         />
+        <ChatTalkStrip state={props.voiceTalkStrip ?? null} onToggle={() => props.onToggleVoiceTalk?.()} />
         <label htmlFor="cockpit-chat-draft" className="sr-only">
           Message
         </label>

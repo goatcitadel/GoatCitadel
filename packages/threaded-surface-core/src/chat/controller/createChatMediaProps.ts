@@ -23,6 +23,8 @@ type Input = {
     | "voiceInputAvailable"
     | "voiceOutputAvailable"
     | "voiceTalkActive"
+    | "voiceTalkLoopEnabled"
+    | "voiceTalkStrip"
     | "voiceStatusLabel"
     | "voiceUnavailableReason"
     | "speakResponsesEnabled"
@@ -66,6 +68,8 @@ export function createChatMediaProps({
   | "voiceInputAvailable"
   | "voiceOutputAvailable"
   | "voiceTalkActive"
+  | "voiceTalkLoopEnabled"
+  | "voiceTalkStrip"
   | "voiceStatusLabel"
   | "voiceUnavailableReason"
   | "speakResponsesEnabled"
@@ -109,6 +113,8 @@ export function createChatMediaProps({
     voiceInputAvailable: multimodal.voiceInputAvailable,
     voiceOutputAvailable: multimodal.voiceOutputAvailable,
     voiceTalkActive: multimodal.voiceTalkActive,
+    voiceTalkLoopEnabled: multimodal.voiceTalkLoopEnabled,
+    voiceTalkStrip: multimodal.voiceTalkStrip,
     voiceStatusLabel: multimodal.voiceStatusLabel,
     voiceUnavailableReason: multimodal.voiceUnavailableReason,
     speakResponsesEnabled: multimodal.speakResponsesEnabled,

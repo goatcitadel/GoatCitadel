@@ -1,11 +1,17 @@
 import type { FastifyPluginAsync } from "fastify";
+import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { z } from "zod";
+import { VoiceTtsNotReadyError } from "../services/media-voice-tts.js";
 import { OpenAIRealtimeVoiceError } from "../services/openai-realtime-voice-service.js";
 
 const transcribeSchema = z.object({
   bytesBase64: z.string().min(1),
   mimeType: z.string().optional(),
   language: z.string().optional(),
+});
+
+const synthesizeSchema = z.object({
+  text: z.string().trim().min(1).max(VOICE_SYNTHESIZE_MAX_CHARS),
 });
 
 const runtimeInstallSchema = z.object({
@@ -34,6 +40,10 @@ const realtimeSessionParamsSchema = z.object({
 
 const talkParamsSchema = z.object({
   id: z.string().min(1),
+});
+
+const talkStateSchema = z.object({
+  loopState: z.enum(["idle", "listening", "transcribing", "thinking", "speaking"]),
 });
 
 const talkListQuerySchema = z.object({
@@ -87,8 +97,11 @@ const modelParamsSchema = z.object({
   modelId: z.string().min(1),
 });
 
+/** A spoken turn lasts up to a minute, which is about 2.6 MB as base64 WAV. The server default is 1 MB. */
+const TRANSCRIBE_BODY_LIMIT = 8 * 1_024 * 1_024;
+
 export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
-  fastify.post("/api/v1/voice/transcribe", async (request, reply) => {
+  fastify.post("/api/v1/voice/transcribe", { bodyLimit: TRANSCRIBE_BODY_LIMIT }, async (request, reply) => {
     const parsed = transcribeSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
@@ -97,6 +110,33 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send(await fastify.services.voice.transcribeVoice(parsed.data));
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
+
+  fastify.post("/api/v1/voice/synthesize", async (request, reply) => {
+    const parsed = synthesizeSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return reply.send(await fastify.services.voice.synthesizeVoice(parsed.data));
+    } catch (error) {
+      if (error instanceof VoiceTtsNotReadyError) return reply.code(409).send({ error: error.message });
+      // A subprocess error names the Gateway's own files.
+      request.log.warn({ err: error }, "voice synthesis failed");
+      return reply.code(502).send({ error: "The reply couldn't be spoken. Try again." });
+    }
+  });
+
+  fastify.get("/api/v1/voice/tts", async (_request, reply) => {
+    return reply.send(await fastify.services.voice.getVoiceTtsStatus());
+  });
+
+  fastify.post("/api/v1/voice/tts/install", async (_request, reply) => {
+    try {
+      return reply.send(await fastify.services.voice.installVoiceTts());
+    } catch (error) {
+      return reply.code(502).send({ error: (error as Error).message });
     }
   });
 
@@ -157,6 +197,19 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send(await fastify.services.voice.stopTalkSession(params.data.id));
     } catch (error) {
       return reply.code(404).send({ error: (error as Error).message });
+    }
+  });
+
+  fastify.post("/api/v1/voice/talk/sessions/:id/state", async (request, reply) => {
+    const params = talkParamsSchema.safeParse(request.params);
+    const body = talkStateSchema.safeParse(request.body);
+    if (!params.success || !body.success) {
+      return reply.code(400).send({ error: (params.success ? body.error : params.error)?.flatten() });
+    }
+    try {
+      return reply.send(await fastify.services.voice.updateTalkSessionLoopState(params.data.id, body.data.loopState));
+    } catch (error) {
+      return reply.code(409).send({ error: (error as Error).message });
     }
   });
 

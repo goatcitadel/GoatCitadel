@@ -22,6 +22,7 @@ type View = Pick<
   | "voiceInputAvailable"
   | "voiceOutputAvailable"
   | "voiceTalkActive"
+  | "voiceTalkStrip"
   | "voiceStatusLabel"
   | "voiceUnavailableReason"
   | "speakResponsesEnabled"
@@ -38,6 +39,7 @@ const unloaded: View = {
   voiceInputAvailable: false,
   voiceOutputAvailable: false,
   voiceTalkActive: false,
+  voiceTalkStrip: null,
   voiceStatusLabel: "Voice readiness not confirmed",
   voiceUnavailableReason: "Voice readiness has not been confirmed yet.",
   speakResponsesEnabled: false,
@@ -187,6 +189,7 @@ export function useDeferredChatMultimodalControls(input: ChatMultimodalInput) {
   ) : null;
   const multimodal: Controls = {
     ...view,
+    voiceTalkLoopEnabled: input.voiceTalkLoopEnabled === true && Boolean(input.sendVoiceText),
     imageGenerationAvailable: route.imageGenerationAvailable,
     imageEditAvailable: route.imageEditAvailable,
     imageProviderOptions: route.imageProviderOptions,

@@ -1,0 +1,40 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ install: vi.fn(), status: vi.fn() }));
+vi.mock("../voice-runtime/tts-installer.js", () => ({ installManagedTtsRuntime: mocks.install }));
+vi.mock("../voice-runtime/tts-status.js", () => ({ getManagedTtsRuntimeStatus: mocks.status }));
+
+import { installVoiceTtsRuntime, readVoiceTtsStatus } from "./voice-tts-runtime.js";
+
+const ready = {
+  provider: "piper",
+  source: "managed",
+  readiness: "ready",
+  binaryReady: true,
+  binaryPath: "/private/piper",
+  manifestPath: "/private/manifest.json",
+  selectedVoiceId: "en_US-ljspeech-medium",
+};
+
+afterEach(() => vi.resetAllMocks());
+
+it("reports the voice without the Gateway's file paths", async () => {
+  mocks.status.mockResolvedValue(ready);
+  const status = await readVoiceTtsStatus();
+  expect(status).toMatchObject({
+    readiness: "ready",
+    selectedVoiceId: "en_US-ljspeech-medium",
+    starterVoice: { id: "en_US-ljspeech-medium", license: "Public domain" },
+  });
+  expect(JSON.stringify(status)).not.toContain("private");
+});
+
+it("runs one install at a time and can be tried again after a failure", async () => {
+  mocks.install.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(ready);
+  const both = await Promise.allSettled([installVoiceTtsRuntime(), installVoiceTtsRuntime()]);
+  expect(both.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(mocks.install).toHaveBeenCalledOnce();
+
+  await expect(installVoiceTtsRuntime()).resolves.toMatchObject({ readiness: "ready" });
+  expect(mocks.install).toHaveBeenCalledTimes(2);
+});

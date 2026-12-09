@@ -20,6 +20,8 @@ describe("voice runtime CLI", () => {
       removeManagedVoiceModel: vi.fn(async () => ({ removed: true }) as never),
       selectManagedVoiceModel: vi.fn(async () => ({ selectedModelId: "base.en" }) as never),
       getManagedVoiceRuntimeStatus: vi.fn(async () => ({ mode: "managed" }) as never),
+      installManagedTtsRuntime: vi.fn(async () => ({ readiness: "ready" }) as never),
+      getManagedTtsRuntimeStatus: vi.fn(async () => ({ readiness: "missing" }) as never),
       models: [
         {
           id: "base.en",
@@ -49,6 +51,19 @@ describe("voice runtime CLI", () => {
     expect(deps.log).toHaveBeenCalledWith(expect.stringContaining("base.en"));
     expect(deps.error).not.toHaveBeenCalled();
     expect(deps.installManagedVoiceRuntime).not.toHaveBeenCalled();
+  });
+
+  it("installs and reports the spoken-reply voice", async () => {
+    const installed = await runCli(["tts", "install", "--home", "C:/goat"]);
+    expect(installed.setHome).toHaveBeenCalledWith("C:/goat");
+    expect(installed.installManagedTtsRuntime).toHaveBeenCalledWith();
+    expect(installed.installManagedVoiceRuntime).not.toHaveBeenCalled();
+
+    const reported = await runCli(["tts", "status"]);
+    expect(reported.log).toHaveBeenCalledWith(JSON.stringify({ readiness: "missing" }, null, 2));
+
+    const unknown = await runCli(["tts", "remove"]);
+    expect(unknown.error).toHaveBeenCalledWith("Unknown voice tts command: remove");
   });
 
   it("installs the managed runtime with model and activation flags", async () => {

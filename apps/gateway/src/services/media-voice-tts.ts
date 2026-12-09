@@ -4,6 +4,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { getManagedVoiceRuntimeStatus } from "../voice-runtime/status.js";
 import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runtime/tts-status.js";
 
@@ -13,8 +14,9 @@ import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runt
  * Subprocess discipline mirrors the whisper/ffmpeg path in
  * `media-voice-service.ts`: bounded timeouts, no shell interpolation
  * (execFile with an args array), stdin for the text payload, and temp files
- * cleaned up in a finally block. Piper writes a WAV intermediate; ffmpeg then
- * converts to ogg/opus, the container Telegram treats as a native voice note.
+ * cleaned up in a finally block. Piper writes a WAV, which browsers play as it is;
+ * for channels, ffmpeg converts it to ogg/opus, the container Telegram treats as
+ * a native voice note.
  *
  * Governance posture: TTS renders only the already-policy-gated assistant
  * reply text. It introduces no new input surface — the text has already
@@ -22,10 +24,11 @@ import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runt
  * synthesis, so no additional content scanning happens here by design.
  */
 
-export const MAX_TTS_TEXT_CHARS = 2_000;
+export const MAX_TTS_TEXT_CHARS = VOICE_SYNTHESIZE_MAX_CHARS;
 export const TTS_TRUNCATION_MARKER = "…";
 export const MAX_TTS_OUTPUT_BYTES = 8 * 1024 * 1024;
-export const PIPER_SYNTHESIZE_TIMEOUT_MS = 15_000;
+/** The longest allowed text is about two minutes of speech, which takes Piper over 20 seconds on a desktop PC. */
+export const PIPER_SYNTHESIZE_TIMEOUT_MS = 60_000;
 export const TTS_FFMPEG_CONVERT_TIMEOUT_MS = 30_000;
 const TTS_PROCESS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
@@ -34,6 +37,15 @@ const execFileAsync = promisify(execFile);
 export interface SynthesizeSpeechInput {
   text: string;
   voice?: string;
+  /** Defaults to "ogg". "wav" needs no ffmpeg. */
+  format?: "ogg" | "wav";
+}
+
+export class VoiceTtsNotReadyError extends Error {
+  public constructor() {
+    super("Local TTS is not configured. Install the voice for spoken replies in Settings › Advanced.");
+    this.name = "VoiceTtsNotReadyError";
+  }
 }
 
 export interface SynthesizeSpeechResult {
@@ -96,9 +108,31 @@ export function truncateTtsText(text: string): string {
   return `${trimmed.slice(0, MAX_TTS_TEXT_CHARS - TTS_TRUNCATION_MARKER.length)}${TTS_TRUNCATION_MARKER}`;
 }
 
+async function convertToOgg(
+  runProcess: TtsProcessRunner,
+  ffmpegPath: string,
+  wavPath: string,
+  oggPath: string,
+): Promise<void> {
+  try {
+    await runProcess(
+      ffmpegPath,
+      ["-y", "-i", wavPath, "-c:a", "libopus", "-b:a", "32k", "-application", "voip", oggPath],
+      { timeoutMs: TTS_FFMPEG_CONVERT_TIMEOUT_MS },
+    );
+  } catch (error) {
+    if (isProcessTimeoutError(error)) {
+      throw new Error(`TTS audio conversion timed out after ${TTS_FFMPEG_CONVERT_TIMEOUT_MS}ms and was terminated.`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 /**
  * Synthesize speech for the given text with the managed Piper runtime and
- * convert it to ogg/opus. Throws when the runtime is not ready, a subprocess
+ * convert it to ogg/opus unless WAV is asked for. Throws when the runtime is not ready, a subprocess
  * fails or times out, or the synthesized output exceeds the inline size cap.
  */
 export async function synthesizeSpeech(
@@ -119,17 +153,16 @@ export async function synthesizeSpeech(
 
   const status = await getTtsStatus();
   if (status.readiness !== "ready" || !status.binaryPath || !status.selectedVoiceModelPath) {
-    throw new Error(
-      "Local TTS is not configured. Install the managed Piper runtime or set GOATCITADEL_PIPER_BIN and GOATCITADEL_PIPER_VOICE_PATH.",
-    );
+    throw new VoiceTtsNotReadyError();
   }
   if (input.voice?.trim() && status.selectedVoiceId && input.voice.trim() !== status.selectedVoiceId) {
     throw new Error(
       `Requested TTS voice ${input.voice.trim()} is not the installed voice (${status.selectedVoiceId}).`,
     );
   }
-  const ffmpegPath = await getFfmpegPath();
-  if (!ffmpegPath) {
+  const wantsWav = input.format === "wav";
+  const ffmpegPath = wantsWav ? undefined : await getFfmpegPath();
+  if (!wantsWav && !ffmpegPath) {
     throw new Error("TTS conversion requires ffmpeg. Install the managed voice runtime or set GOATCITADEL_FFMPEG_BIN.");
   }
 
@@ -156,22 +189,9 @@ export async function synthesizeSpeech(
       throw error;
     }
 
-    try {
-      await runProcess(
-        ffmpegPath,
-        ["-y", "-i", wavPath, "-c:a", "libopus", "-b:a", "32k", "-application", "voip", oggPath],
-        { timeoutMs: TTS_FFMPEG_CONVERT_TIMEOUT_MS },
-      );
-    } catch (error) {
-      if (isProcessTimeoutError(error)) {
-        throw new Error(`TTS audio conversion timed out after ${TTS_FFMPEG_CONVERT_TIMEOUT_MS}ms and was terminated.`, {
-          cause: error,
-        });
-      }
-      throw error;
-    }
+    if (ffmpegPath) await convertToOgg(runProcess, ffmpegPath, wavPath, oggPath);
 
-    const bytes = await fs.readFile(oggPath);
+    const bytes = await fs.readFile(ffmpegPath ? oggPath : wavPath);
     if (bytes.length === 0) {
       throw new Error("TTS synthesis produced no audio output.");
     }
@@ -180,7 +200,7 @@ export async function synthesizeSpeech(
     }
     return {
       bytesBase64: bytes.toString("base64"),
-      mimeType: "audio/ogg",
+      mimeType: ffmpegPath ? "audio/ogg" : "audio/wav",
     };
   } finally {
     await Promise.allSettled([fs.rm(wavPath, { force: true }), fs.rm(oggPath, { force: true })]);

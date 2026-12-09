@@ -49,6 +49,7 @@ export {
 } from "./chat/composer-palette";
 export type { ChatStreamingPreview, ChatVisualStreamMode } from "./chat/chat-streaming-preview";
 export type { ThreadedDelegatedScopeControls } from "./chat/useChatDelegatedScopeControls";
+export type { VoiceTalkStripState } from "./chat/useVoiceTalkLoop";
 export { verifyChatCapabilityProfileAgainstTurn } from "./chat/chat-capability-profile-inspection";
 export type {
   ChatCapabilityProfileInspection,

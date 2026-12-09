@@ -50,6 +50,13 @@ describe("managed piper tts catalog", () => {
     }
   });
 
+  it("offers only voices whose recordings allow use in a product", () => {
+    // Lessac's recordings are licensed for research only, and many Piper voices are fine-tuned from it.
+    expect(MANAGED_TTS_VOICES.map((voice) => [voice.id, voice.license])).toEqual([
+      ["en_US-ljspeech-medium", "Public domain"],
+    ]);
+  });
+
   it("resolves the default voice and per-platform runtime sources", () => {
     expect(getManagedTtsVoice(DEFAULT_MANAGED_TTS_VOICE_ID)?.defaultInstall).toBe(true);
     expect(getManagedTtsVoice("nope")).toBeUndefined();

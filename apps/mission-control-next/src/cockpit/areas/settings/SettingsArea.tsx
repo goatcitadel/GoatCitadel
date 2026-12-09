@@ -44,6 +44,7 @@ import {
   CitadelCouncilSettings,
   CitadelVaultSettings,
   DaemonDiagnostics,
+  SpokenReplyVoiceSettings,
   VoiceRuntimeSettings,
   LlamaSetupSettings,
   CapabilityScopesSettings,
@@ -146,6 +147,7 @@ export function SettingsArea() {
             <ManagedRuntimeSettings />
             <DaemonDiagnostics />
             <VoiceRuntimeSettings />
+            <SpokenReplyVoiceSettings />
             <FeatureSwitchesSettings />
             <SettingsOwnerPointer text="llama.cpp setup is on" label="Models › Local AI" href={LLAMA_SETUP_HREF} />
           </>
@@ -234,6 +236,7 @@ export function SettingsArea() {
               "filesystem-write-roots",
               "notification-routing",
               "settings-approval-skip",
+              "spoken-reply-voice",
               "voice-runtime",
             ].includes(hash) &&
             !isFeatureSwitchHash(hash) &&
