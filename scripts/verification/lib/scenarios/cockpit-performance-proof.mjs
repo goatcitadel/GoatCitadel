@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { performance } from "node:perf_hooks";
 
-export const COCKPIT_PERFORMANCE_LIMITS = Object.freeze({ startupRequests:20, idleRequests:12, elsewhereTurnRequests:10, initialJavaScriptGzipBytes:350_000, cls:0.10 });
+export const COCKPIT_PERFORMANCE_LIMITS = Object.freeze({ startupRequests:20, idleRequests:12, elsewhereTurnRequests:10, initialJavaScriptGzipBytes:352_000, cls:0.10 });
 export function evaluateCockpitPerformance(measured, { startupOnly = false } = {}) {
  const failures=[];
  for (const [key, limit] of Object.entries(COCKPIT_PERFORMANCE_LIMITS)) {

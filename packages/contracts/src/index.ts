@@ -154,6 +154,7 @@ export * from "./routed-context.js";
 export * from "./canonical-json.js";
 export type * from "./admin.js";
 export * from "./voice.js";
+export * from "./voice-reply-tags.js";
 export type * from "./a2a.js";
 export type * from "./a2ui.js";
 export * from "./canvas.js";

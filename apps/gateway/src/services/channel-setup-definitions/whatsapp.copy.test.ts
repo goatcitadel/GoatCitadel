@@ -182,7 +182,7 @@ describe("WhatsApp setup guide: receiving is its own optional step (item 3, A12)
       "webhookVerifyTokenEnv",
     ]);
     expect(fieldKeys("collect-values-identity")).toEqual(["accessToken", "accessTokenEnv", "phoneNumberId"]);
-    expect(fieldKeys("collect-values-destinations")).toEqual(["defaultTarget"]);
+    expect(fieldKeys("collect-values-destinations")).toEqual(["defaultTarget", "voiceReplyMode"]);
   });
 
   it("keeps the step's own title, id and stage instead of 'Connect the account'", () => {

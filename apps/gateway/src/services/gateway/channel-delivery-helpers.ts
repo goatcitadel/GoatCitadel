@@ -51,6 +51,8 @@ export function buildChannelDeliveryPayload(
   input: ChannelSendInput,
   channelKey: string,
   own?: OwnDeliveryOption,
+  /** The queue key of a delivery this one must follow (a voice note after its text reply). */
+  afterIdempotencyKey?: string,
 ): Record<string, unknown> {
   const interactiveApprovalPayload = JSON.stringify({
     interactiveActions: input.interactiveActions ?? null,
@@ -91,6 +93,7 @@ export function buildChannelDeliveryPayload(
     localOperatorOverrideId: input.localOperatorOverrideId,
     surface: input.surface,
     ...(own?.ownDelivery === true ? { ownDelivery: true } : {}),
+    ...(afterIdempotencyKey ? { afterIdempotencyKey } : {}),
   };
 }
 

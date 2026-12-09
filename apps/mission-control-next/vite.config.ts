@@ -418,7 +418,7 @@ export function createCockpitBootChunkSelector() {
     // A discarded contract barrel can reach modules retained only by lazy destinations.
     // Let Rollup place those modules; actual imports still preserve their validation.
     if (
-      /\/packages\/contracts\/(?:dist|src)\/(?:remote-worker-[^/]+|secret-redaction|channel-sanitizer|durable-child-watcher-bounds|change-plan|external-sources)\.[jt]s$/.test(
+      /\/packages\/contracts\/(?:dist|src)\/(?:remote-worker-[^/]+|secret-redaction|voice-reply-tags|channel-sanitizer|durable-child-watcher-bounds|change-plan|external-sources)\.[jt]s$/.test(
         normalizedId,
       )
     )

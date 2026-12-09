@@ -1874,8 +1874,10 @@ async function telegramSendAttachment(
 ): Promise<string> {
   const parseMode = asString(config.parseMode) ?? undefined;
   const isImage = isImageChannelAttachment(attachment);
-  const method = isImage ? "sendPhoto" : "sendDocument";
-  const field = isImage ? "photo" : "document";
+  // An Ogg Opus file plays as a voice note (spoken replies); other audio, Ogg Vorbis included, stays a file.
+  const isVoice = !isImage && isOggOpusAttachment(attachment);
+  const method = isImage ? "sendPhoto" : isVoice ? "sendVoice" : "sendDocument";
+  const field = isImage ? "photo" : isVoice ? "voice" : "document";
   let body: BodyInit;
   let headers: Record<string, string> | undefined;
 
@@ -3230,6 +3232,16 @@ function resolveChannelAttachmentName(attachment: ChannelAttachment, index: numb
 
   const ext = inferAttachmentExtension(attachment.mimeType);
   return `attachment-${index + 1}${ext}`;
+}
+
+/** An inline Ogg file whose first page names the Opus codec: the only audio Telegram plays as a voice note. */
+function isOggOpusAttachment(attachment: ChannelAttachment): boolean {
+  if (!/^audio\/ogg\b/i.test(attachment.mimeType ?? "") || !attachment.dataBase64) {
+    return false;
+  }
+  // The Opus identification header sits in the first Ogg page, well inside the first 128 bytes.
+  const head = Buffer.from(attachment.dataBase64.slice(0, 172), "base64").toString("latin1");
+  return head.startsWith("OggS") && head.includes("OpusHead");
 }
 
 function isImageChannelAttachment(attachment: ChannelAttachment): boolean {

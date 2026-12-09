@@ -255,7 +255,7 @@ export class ChannelDeliveryRuntimeService {
         }
         return copyRecord(existing.record);
       }
-      const persisted = await this.deps.repository.findByIdempotencyKey?.(idempotencyKey);
+      const persisted = await this.findPersistedByIdempotencyKey(idempotencyKey);
       if (persisted) {
         if (persisted.payloadHash && persisted.payloadHash !== payloadFingerprint) {
           throw new Error(`Delivery idempotency key ${idempotencyKey} was reused with a different payload.`);
@@ -264,7 +264,7 @@ export class ChannelDeliveryRuntimeService {
         if (hydrated) {
           return copyRecord(hydrated.record);
         }
-        const refreshed = await this.deps.repository.findByIdempotencyKey?.(idempotencyKey);
+        const refreshed = await this.findPersistedByIdempotencyKey(idempotencyKey);
         if (refreshed) {
           const refreshedPayload = refreshed.payload ?? plannedPayload;
           const refreshedDelivery = await this.hydratePersistedDelivery(
@@ -385,12 +385,46 @@ export class ChannelDeliveryRuntimeService {
     const results: ChannelDeliveryRuntimeRecord[] = [];
     for (const delivery of due) {
       if (signal?.aborted) break;
+      const earlier = await this.earlierDeliveryState(delivery);
+      if (earlier === "pending") continue;
+      if (earlier === "undelivered") {
+        const now = this.now();
+        await this.markFailed(
+          delivery,
+          "blocked",
+          "The text reply was not delivered, so this voice note was not sent.",
+          now,
+        );
+        results.push(copyRecord(delivery.record));
+        continue;
+      }
       const result = await this.processDelivery(delivery);
       if (result) {
         results.push(result);
       }
     }
     return results;
+  }
+
+  /**
+   * A delivery queued to follow another (a voice note after its text reply) waits while that one is still on its way,
+   * and is not sent once that one failed or went stale. An earlier delivery that cannot be found no longer holds it.
+   */
+  private async earlierDeliveryState(delivery: QueuedRuntimeDelivery): Promise<"ready" | "pending" | "undelivered"> {
+    const key = readOptionalPayloadString(delivery.payload.afterIdempotencyKey);
+    if (!key) return "ready";
+    const localId = this.idempotencyIndex.get(key);
+    const local = localId ? this.deliveries.get(localId)?.record.status : undefined;
+    const persisted = local ? undefined : await this.findPersistedByIdempotencyKey(key);
+    const status = local ?? (persisted ? mapPersistedStatus(persisted.status, persisted.deliveryStatus) : undefined);
+    if (status === undefined || status === "sent") return "ready";
+    return status === "failed" || status === "stale" || status === "manual_reconciliation_required"
+      ? "undelivered"
+      : "pending";
+  }
+
+  private async findPersistedByIdempotencyKey(key: string) {
+    return await this.deps.repository.findByIdempotencyKey?.(key);
   }
 
   private async hydrateDueDeliveries(now: string, limit: number): Promise<void> {
@@ -517,7 +551,9 @@ export class ChannelDeliveryRuntimeService {
       result = await this.deps.send({ ...copyRecord(delivery.record), payload: delivery.payload });
     } catch (error) {
       const pause = await parkChannelDeliveryApproval(this.deps, error, {
-        claimExpiresAt, baseBackoffMs: delivery.baseBackoffMs, now: () => this.now(),
+        claimExpiresAt,
+        baseBackoffMs: delivery.baseBackoffMs,
+        now: () => this.now(),
       });
       if (pause.status !== "not_applicable") {
         if (pause.status === "claim_lost") {
@@ -933,7 +969,11 @@ function mapPersistedStatus(
     }
     return "failed";
   }
-  return deliveryStatus === "waiting_approval" ? "waiting_approval" : deliveryStatus === "retrying" ? "retrying" : "queued";
+  return deliveryStatus === "waiting_approval"
+    ? "waiting_approval"
+    : deliveryStatus === "retrying"
+      ? "retrying"
+      : "queued";
 }
 
 function applyChannelDeliveryPlan(channelKey: string, payload: Record<string, unknown>): Record<string, unknown> {

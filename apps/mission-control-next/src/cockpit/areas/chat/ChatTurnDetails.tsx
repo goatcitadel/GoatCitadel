@@ -119,12 +119,16 @@ export function ChatTurnDetails({
     return () => clearTimeout(timer);
   }, [copy]);
   const copyAnswer = async () => {
+    // Copy the answer as Chat shows it: spoken-reply tags and hidden spoken words are not part of it.
     if (!answerContent || !navigator.clipboard?.writeText) {
       setCopy({ status: "Copy is unavailable in this host.", copied: false });
       return;
     }
     try {
-      await navigator.clipboard.writeText(answerContent);
+      // The tag reader loads on the first copy, not at Chat startup.
+      const { hideVoiceReplyTags } = await import("@goatcitadel/contracts/voice-reply-tags");
+      const shownAnswer = hideVoiceReplyTags(answerContent, { streaming });
+      await navigator.clipboard.writeText(shownAnswer);
       setCopy({ status: streaming ? "Partial answer copied." : "Answer copied.", copied: true });
     } catch {
       setCopy({ status: "Copy failed. Select the answer text to copy it.", copied: false });

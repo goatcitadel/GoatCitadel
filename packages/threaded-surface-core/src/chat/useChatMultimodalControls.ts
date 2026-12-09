@@ -21,6 +21,7 @@ import type { createRealtimeVoiceOperation } from "./multimodal-realtime-voice.j
 import { useChatImageRouting } from "./chat-image-routing";
 import { readSpeakRepliesPreference, SPEAK_REPLIES_PREF_KEY } from "./chat-speak-preference";
 import { useVoiceTalkLoop } from "./useVoiceTalkLoop";
+import { speakChatReply } from "./chat-reply-voice";
 import type { VoiceTalkObservedTurn } from "./voice-talk-turns";
 export type { ImageGenerationOptions } from "./multimodal-action-types";
 
@@ -481,10 +482,11 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     lastSpokenMessageIdRef.current = latestAssistantMessageId;
     // Talk mode reads its own replies aloud; this reply must not be read a second time.
     if (talkLoop.talkActive) return;
-    const utterance = new window.SpeechSynthesisUtterance(latestAssistantContent);
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
+    const reading = new AbortController();
+    void speakChatReply(latestAssistantContent, reading.signal);
     return () => {
+      reading.abort();
       window.speechSynthesis.cancel();
     };
   }, [

@@ -2,6 +2,12 @@ import type { ChannelSetupDefinition, ChannelSetupIssue } from "@goatcitadel/con
 import { isExplicitTrue as isTruthyFlag } from "@goatcitadel/gateway-core";
 import type { ChannelSetupRuntimeDefinition } from "./common.js";
 import {
+  normalizedVoiceReplyMode,
+  readVoiceReplyModeSetting,
+  voiceReplyModeField,
+  voiceReplyModeIssues,
+} from "./voice-reply-field.js";
+import {
   COMMON_FAILURES,
   PASTED_SECRET_EXPLANATION,
   requireCatalog,
@@ -172,6 +178,7 @@ export function createMattermostDefinition(): ChannelSetupRuntimeDefinition {
               looksLike: "goatcitadel",
               canChangeLater: true,
             },
+            voiceReplyModeField(),
           ],
         },
         {
@@ -288,6 +295,7 @@ export function createMattermostDefinition(): ChannelSetupRuntimeDefinition {
           defaultChannel: readString(config, "defaultChannel"),
           defaultTeam: readString(config, "defaultTeam"),
           inboundStreamEnabled: isTruthyFlag(config.inboundStreamEnabled),
+          voiceReplyMode: readVoiceReplyModeSetting(connection.config),
         },
         hydration: {
           status: hasConfiguredSecret ? "opaque-secret" : "clean",
@@ -326,6 +334,7 @@ export function createMattermostDefinition(): ChannelSetupRuntimeDefinition {
         inboundStreamEnabled: isTruthyFlag(draft.draft.inboundStreamEnabled) ? true : undefined,
         // Inbound is default-deny: never inherit a legacy-open posture.
         ...(isTruthyFlag(draft.draft.inboundStreamEnabled) ? { inboundAccessMode: "allowlist" } : {}),
+        voiceReplyMode: normalizedVoiceReplyMode(draft.draft),
       });
     },
     validate(draft) {
@@ -363,6 +372,7 @@ export function createMattermostDefinition(): ChannelSetupRuntimeDefinition {
       if (!readString(draft.draft, "defaultChannel")) {
         issues.push(requiredFieldIssue("defaultChannel", "Default channel is required."));
       }
+      issues.push(...voiceReplyModeIssues(draft));
       return issues;
     },
   };

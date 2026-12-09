@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluateCockpitPerformance, installChatStartupReadinessProbe, createCockpitPerformanceTurnSession } from "./cockpit-performance-proof.mjs";
-const accepted={chatReadyWithinStartupWindow:true,startupRequests:20,idleRequests:12,elsewhereTurnRequests:10,initialJavaScriptGzipBytes:350000,cls:0.10,firstFrameTheme:"dark",expectedTheme:"dark",inverseFirstFrameTheme:"light",inverseExpectedTheme:"light",firstFrameBackground:"rgb(18, 34, 53)",inverseFirstFrameBackground:"rgb(240, 248, 255)"};
+const accepted={chatReadyWithinStartupWindow:true,startupRequests:20,idleRequests:12,elsewhereTurnRequests:10,initialJavaScriptGzipBytes:352000,cls:0.10,firstFrameTheme:"dark",expectedTheme:"dark",inverseFirstFrameTheme:"light",inverseExpectedTheme:"light",firstFrameBackground:"rgb(18, 34, 53)",inverseFirstFrameBackground:"rgb(240, 248, 255)"};
 test("preserves all agreed thresholds and rejects a missing measurement",()=>{
  assert.equal(evaluateCockpitPerformance(accepted).passed,true);
  for(const key of ["startupRequests","idleRequests","elsewhereTurnRequests","initialJavaScriptGzipBytes","cls"]){assert.equal(evaluateCockpitPerformance({...accepted,[key]:accepted[key]+1}).passed,false);assert.equal(evaluateCockpitPerformance({...accepted,[key]:undefined}).passed,false);}

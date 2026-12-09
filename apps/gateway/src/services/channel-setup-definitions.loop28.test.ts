@@ -115,6 +115,8 @@ describe("channel setup definition loop28 tails", () => {
         ...(["whatsapp", "nextcloud-talk"].includes(item.key) ? { inboundAccessMode: "open_legacy" } : {}),
         // Mattermost inbound is always forced allowlist, so legacy rows never round-trip open_legacy.
         ...(item.key === "mattermost" ? { inboundAccessMode: "allowlist" } : {}),
+        // Spoken replies: an edit saves the mode the guide showed (the default for a connection without one).
+        ...(item.key === "nextcloud-talk" ? {} : { voiceReplyMode: "inbound" }),
       });
       expect(
         definition.validate({

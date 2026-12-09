@@ -196,6 +196,7 @@ const DESTINATION_KEYS = new Set([
   "defaultTeam",
   "inboundDmPolicy",
   "guildPolicy",
+  "voiceReplyMode",
 ]);
 const ADVANCED_KEYS = new Set([
   "defaultThreadTs",
@@ -213,7 +214,7 @@ const ADVANCED_KEYS = new Set([
  * operator saw. Change it whenever the text of any guide, or the text the guides share, changes. Changing it also makes
  * older setup test results out of date, so those tests run again.
  */
-export const GUIDED_CONTENT_VERSION_SUFFIX = ".guided-2026-10-29-whatsapp";
+export const GUIDED_CONTENT_VERSION_SUFFIX = ".guided-2026-12-09-spoken-replies";
 /** WhatsApp's fields that hold Meta's numeric IDs, which get a number keyboard. */
 const WHATSAPP_NUMERIC_ID_KEYS: ReadonlySet<string> = new Set(["phoneNumberId", "appId", "businessAccountId"]);
 /** A draft value `hydrate` sets when the saved connection was open access. It is never part of the saved config. */

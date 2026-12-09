@@ -5,6 +5,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChannelSetupRuntimeDefinition } from "./common.js";
 import {
+  normalizedVoiceReplyMode,
+  readVoiceReplyModeSetting,
+  voiceReplyModeField,
+  voiceReplyModeIssues,
+} from "./voice-reply-field.js";
+import {
   COMMON_FAILURES,
   PASTED_SECRET_EXPLANATION,
   requireCatalog,
@@ -132,6 +138,7 @@ export function createWhatsAppDefinition(): ChannelSetupRuntimeDefinition {
               ],
               canChangeLater: true,
             },
+            voiceReplyModeField(),
           ],
         },
         {
@@ -371,6 +378,7 @@ export function createWhatsAppDefinition(): ChannelSetupRuntimeDefinition {
           ...(appId ? { appId } : {}),
           ...(businessAccountId ? { businessAccountId } : {}),
           ...(ownerActorIds.length > 0 ? { ownerActorIds } : {}),
+          voiceReplyMode: readVoiceReplyModeSetting(connection.config),
         },
         hydration: {
           status: hasConfiguredSecret ? "opaque-secret" : "clean",
@@ -441,6 +449,7 @@ export function createWhatsAppDefinition(): ChannelSetupRuntimeDefinition {
         appId: readString(draft.draft, "appId"),
         businessAccountId: readString(draft.draft, "businessAccountId"),
         ownerActorIds: ownerActorIds.length > 0 ? ownerActorIds : undefined,
+        voiceReplyMode: normalizedVoiceReplyMode(draft.draft),
       });
     },
     validate(draft) {
@@ -486,6 +495,7 @@ export function createWhatsAppDefinition(): ChannelSetupRuntimeDefinition {
           malformedFieldIssue("businessAccountId", "Use the WhatsApp Business Account ID from API Setup: digits only."),
         );
       }
+      issues.push(...voiceReplyModeIssues(draft));
       return issues;
     },
   };
