@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { extractVoiceReplyTags, VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
+
+describe("extractVoiceReplyTags", () => {
+  it("leaves an untagged reply alone", () => {
+    expect(extractVoiceReplyTags("Here is the plan.")).toEqual({ text: "Here is the plan.", tagged: false });
+  });
+
+  it("strips tts markers from the delivered text", () => {
+    expect(extractVoiceReplyTags("[[tts]] Dinner is at seven.")).toEqual({
+      text: "Dinner is at seven.",
+      tagged: true,
+    });
+    expect(extractVoiceReplyTags("Dinner is at seven. [[ TTS ]]")).toEqual({
+      text: "Dinner is at seven.",
+      tagged: true,
+    });
+  });
+
+  it("speaks a tts text block without showing it", () => {
+    expect(
+      extractVoiceReplyTags("Table below.\n\n| a | b |\n\n[[tts:text]]Two rows, both green.[[/tts:text]]"),
+    ).toEqual({ text: "Table below.\n\n| a | b |", tagged: true, spoken: "Two rows, both green." });
+  });
+
+  it("ignores markers inside code", () => {
+    const fenced = "Use it like this:\n\n```\n[[tts]] hello\n```";
+    expect(extractVoiceReplyTags(fenced)).toEqual({ text: fenced, tagged: false });
+    const inline = "Write `[[tts]]` to have a reply read aloud.";
+    expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
+  });
+
+  it("keeps the first spoken block when there are several", () => {
+    expect(extractVoiceReplyTags("Hi.[[tts:text]]One.[[/tts:text]][[tts:text]]Two.[[/tts:text]]")).toEqual({
+      text: "Hi.",
+      tagged: true,
+      spoken: "One.",
+    });
+  });
+});
+
+describe("VOICE_REPLY_TAGGED_HINT", () => {
+  it("tells the model both forms", () => {
+    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts]]");
+    expect(VOICE_REPLY_TAGGED_HINT).toContain("[[tts:text]]");
+  });
+});

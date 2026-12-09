@@ -1,4 +1,5 @@
 import type { ChannelAttachmentInput } from "@goatcitadel/contracts";
+import { VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
 
 /**
  * Channel voice replies (Competitive-gap program phase B2b).
@@ -92,6 +93,11 @@ export function readChannelVoiceReplyMode(config: Record<string, unknown>): Chan
   return DEFAULT_CHANNEL_VOICE_REPLY_MODE;
 }
 
+/** The model's instruction for this connection's spoken replies: only a tagged connection needs one. */
+export function channelVoiceReplyInstruction(config: Record<string, unknown>): string | undefined {
+  return readChannelVoiceReplyMode(config) === "tagged" ? VOICE_REPLY_TAGGED_HINT : undefined;
+}
+
 export function shouldSynthesizeVoiceReply(input: {
   mode: ChannelVoiceReplyMode;
   wasVoiceInbound?: boolean;
@@ -108,7 +114,7 @@ export function shouldSynthesizeVoiceReply(input: {
   }
   // mode === "inbound": synthesize only when the inbound message that
   // triggered this reply was itself voice. The reply path (gateway-service
-  // `maybeBuildChannelVoiceReplyAttachment`) threads `wasVoiceInbound`, derived
+  // `respondToExistingChatMessage`) threads `wasVoiceInbound`, derived
   // from the `[voice transcript — untrusted, auto-transcribed]` content framing.
   // Strict on purpose: an `undefined` marker (a caller that does not report
   // inbound modality) degrades to text-only rather than synthesizing.

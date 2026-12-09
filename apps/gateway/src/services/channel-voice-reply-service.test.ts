@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildChannelVoiceReplyAttachment,
+  channelVoiceReplyInstruction,
   readChannelVoiceReplyMode,
   shouldSynthesizeVoiceReply,
   VOICE_REPLY_ATTACHMENT_TITLE,
@@ -241,5 +242,41 @@ describe("buildChannelVoiceReplyAttachment", () => {
       mimeType: "audio/ogg",
       dataBase64: Buffer.from("OggSvoice").toString("base64"),
     });
+  });
+});
+
+describe("channelVoiceReplyInstruction", () => {
+  it("tells the model about tags only on a tagged connection", () => {
+    expect(channelVoiceReplyInstruction({ voiceReplyMode: "tagged" })).toContain("[[tts]]");
+    for (const voiceReplyMode of ["off", "always", "inbound", "voice_on_voice", undefined]) {
+      expect(channelVoiceReplyInstruction({ voiceReplyMode }), String(voiceReplyMode)).toBeUndefined();
+    }
+  });
+});
+
+describe("tagged mode", () => {
+  it("tagged mode speaks only tagged replies", async () => {
+    const plain = createDeps();
+    await expect(
+      buildChannelVoiceReplyAttachment(
+        {
+          text: "hello",
+          channelKey: "telegram",
+          connectionConfig: { voiceReplyMode: "tagged" },
+          wasVoiceInbound: true,
+        },
+        plain.deps,
+      ),
+    ).resolves.toBeUndefined();
+    expect(plain.synthesizeSpeech).not.toHaveBeenCalled();
+
+    const tagged = createDeps();
+    await expect(
+      buildChannelVoiceReplyAttachment(
+        { text: "hello", channelKey: "telegram", connectionConfig: { voiceReplyMode: "tagged" }, tagged: true },
+        tagged.deps,
+      ),
+    ).resolves.toMatchObject({ mimeType: "audio/ogg" });
+    expect(tagged.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
   });
 });

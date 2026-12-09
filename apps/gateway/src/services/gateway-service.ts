@@ -963,7 +963,8 @@ import {
   type CommsInvokeResult,
   type OwnDeliveryOption,
 } from "./comms-service.js";
-import { buildChannelVoiceReplyAttachment } from "./channel-voice-reply-service.js";
+import { buildChannelVoiceReplyAttachment, channelVoiceReplyInstruction } from "./channel-voice-reply-service.js";
+import { extractVoiceReplyTags } from "./voice-reply-tags.js";
 import { listChatModelSuggestions } from "./chat-model-suggestions.js";
 import { isVisibleMcpTemplateRecord } from "./mcp-template-visibility.js";
 import { MCP_SERVER_TEMPLATES } from "./mcp-server-templates.js";
@@ -4963,6 +4964,7 @@ export class GatewayService {
       const turnId = inboundDurableIdentity?.turnId ?? randomUUID();
       const occurrenceId = inboundDurableIdentity?.inboundEventId ?? turnId;
       let deliveryFallbackMessageId = userMessage.messageId;
+      const voiceConnection = await this.voiceReplyConnection(binding.connectionId);
       let response = inboundDurableIdentity
         ? await this.loadCanonicalInboundChatResponse(sessionId, request, inboundDurableIdentity)
         : undefined;
@@ -5004,7 +5006,10 @@ export class GatewayService {
             branchKind: "append",
             existingUserMessage: userMessage,
             ingestUserMessage: false,
-            extraSystemInstruction: channelSystemInstruction,
+            extraSystemInstruction:
+              [channelSystemInstruction, voiceConnection && channelVoiceReplyInstruction(voiceConnection.config)]
+                .filter(Boolean)
+                .join("\n") || undefined,
             turnAdmission,
             userMessageId: inboundDurableIdentity?.userMessageId ?? userMessage.messageId,
             turnId,
@@ -5090,13 +5095,27 @@ export class GatewayService {
         // so the reply path can honor the connection's voice_on_voice mode instead of
         // treating it as "always".
         const wasVoiceInbound = userMessage.content.trimStart().startsWith(VOICE_TRANSCRIPT_CONTENT_PREFIX);
-        const voiceReplyAttachment = await this.maybeBuildChannelVoiceReplyAttachment(
-          binding.connectionId,
-          assistantContent,
-          wasVoiceInbound,
-        );
+        // Spoken-reply tags steer the voice note and are never delivered as text.
+        const replyTags = extractVoiceReplyTags(assistantContent);
+        const voiceReplyAttachment =
+          voiceConnection &&
+          (await buildChannelVoiceReplyAttachment(
+            {
+              text: replyTags.spoken ?? replyTags.text,
+              channelKey: voiceConnection.key,
+              connectionConfig: voiceConnection.config,
+              connectionId: binding.connectionId,
+              wasVoiceInbound,
+              tagged: replyTags.tagged,
+            },
+            {
+              isChannelVoiceReplyEnabled: () => true,
+              synthesizeSpeech: (input) => this.mediaVoiceService.synthesizeSpeech(input),
+              recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
+            },
+          ));
         const replyInput = buildChannelReplyDeliveryInput(binding.connectionId, binding.target, sessionId, {
-          assistantContent,
+          assistantContent: replyTags.text,
           deliveryPrefix,
           voiceReplyAttachment,
           replyToMessageId: deliveryReplyToMessageId,
@@ -5187,39 +5206,14 @@ export class GatewayService {
     };
   }
 
-  /**
-   * B2b: optionally synthesize a TTS voice-note attachment for a channel
-   * reply. Cheap flag pre-gate first (flag off ⇒ zero extra work, including
-   * no connection lookup), then delegates to the never-throwing
-   * channel-voice-reply service. Any unexpected error here also degrades to
-   * text-only delivery — this path must never fail or delay the text reply.
-   */
-  private async maybeBuildChannelVoiceReplyAttachment(
+  /** The connection whose replies may be spoken, or undefined (flag off or unreadable): text is never held up. */
+  private async voiceReplyConnection(
     connectionId: string,
-    text: string,
-    wasVoiceInbound: boolean,
-  ): Promise<ChannelAttachmentInput | undefined> {
+  ): Promise<{ key: string; config: Record<string, unknown> } | undefined> {
     try {
-      if (!(await this.isFeatureEnabled("channelVoiceReplyV1Enabled"))) {
-        return undefined;
-      }
+      if (!(await this.isFeatureEnabled("channelVoiceReplyV1Enabled"))) return undefined;
       const connection = await this.storage.integrationConnections.get(connectionId);
-      return await buildChannelVoiceReplyAttachment(
-        {
-          text,
-          channelKey: connection.key,
-          connectionConfig: (connection.config ?? {}) as Record<string, unknown>,
-          connectionId,
-          // 3.6: honor voice_on_voice — synthesize a voice reply only when the
-          // inbound message that triggered this turn was itself voice.
-          wasVoiceInbound,
-        },
-        {
-          isChannelVoiceReplyEnabled: () => true,
-          synthesizeSpeech: (input) => this.mediaVoiceService.synthesizeSpeech(input),
-          recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
-        },
-      );
+      return { key: connection.key, config: (connection.config ?? {}) as Record<string, unknown> };
     } catch (error) {
       try {
         this.recordDevDiagnostic({
@@ -5227,14 +5221,10 @@ export class GatewayService {
           category: "voice",
           event: "voice.reply.attachment_failed",
           message: "Voice reply attachment build failed; delivering text-only reply.",
-          context: {
-            connectionId,
-            error: error instanceof Error ? error.message : String(error),
-          },
+          context: { connectionId, error: error instanceof Error ? error.message : String(error) },
         });
       } catch {
-        // Intentionally ignored (best-effort): diagnostics must never block
-        // the text reply either.
+        // Best effort: a diagnostic must never block the text reply either.
       }
       return undefined;
     }
