@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import {
   GOVERNED_LIFECYCLE_EVENT_VERSION,
@@ -436,6 +437,10 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
 
         const startSignal = new SharedArrayBuffer(4);
         const workers: ReturnType<typeof spawnClaimWorker>[] = [];
+        const workerNames = ["worker-a", "worker-b"].map((id) => `hx402-claim-race-${id}-${suffix}`);
+        const gate = await scopedPool.connect();
+        const stopWaiting = new AbortController();
+        const raceSignal = AbortSignal.any([signal, stopWaiting.signal]);
         let results: ClaimWorkerResult[];
         let onAbort!: () => void;
         const cancellation = new Promise<never>((_resolve, reject) => {
@@ -444,16 +449,18 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         try {
           signal.throwIfAborted();
           signal.addEventListener("abort", onAbort, { once: true });
-          for (const workerId of ["worker-a", "worker-b"]) {
+          // Hold the same lock the admission trigger takes, until both workers reach it.
+          await gate.query("SELECT pg_advisory_lock(hashtextextended($1, 402))", [intent.operationId]);
+          for (const [index, applicationName] of workerNames.entries()) {
             workers.push(
               spawnClaimWorker(
                 scopedUrl.toString(),
                 database,
-                `hx402-claim-race-${workerId}-${suffix}`,
+                applicationName,
                 schemaName,
                 {
                   operationId: intent.operationId,
-                  workerId,
+                  workerId: `worker-${index + 1}`,
                   claimedAt: "2026-07-23T12:01:00.000Z",
                   leaseExpiresAt: "2126-07-23T12:06:00.000Z",
                 },
@@ -461,15 +468,33 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
               ),
             );
           }
-          const release = Promise.all(workers.map((worker) => worker.ready)).then(() => {
+          const release = Promise.all(workers.map((worker) => worker.ready)).then(async () => {
             const startState = new Int32Array(startSignal);
             Atomics.store(startState, 0, 1);
             Atomics.notify(startState, 0);
+            const deadline = Date.now() + 10_000;
+            while (Date.now() < deadline) {
+              raceSignal.throwIfAborted();
+              const waiting = await scopedPool.query<{ application_name: string }>(
+                `SELECT application_name FROM pg_stat_activity
+                 WHERE application_name = ANY($1) AND wait_event_type = 'Lock' AND wait_event = 'advisory'`,
+                [workerNames],
+              );
+              if (waiting.rowCount === workerNames.length) {
+                raceSignal.throwIfAborted();
+                await gate.query("SELECT pg_advisory_unlock(hashtextextended($1, 402))", [intent.operationId]);
+                return;
+              }
+              await delay(25, undefined, { signal: raceSignal });
+            }
+            assert.fail("Both claim transactions did not reach the advisory lock.");
           });
           const completed = Promise.all([release, Promise.all(workers.map((worker) => worker.result))]);
           [, results] = await Promise.race([completed, cancellation]);
         } finally {
           signal.removeEventListener("abort", onAbort);
+          stopWaiting.abort();
+          gate.release(true);
           await Promise.all(workers.map((worker) => worker.terminate()));
         }
         console.log(`HX-402 PG claim-race observed outcome: ${JSON.stringify(results)}`);
@@ -482,8 +507,8 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.equal(losers.length, 1);
         assert.match(
           losers[0]?.error ?? "",
-          /fenced|non-sequential|duplicate key|conflict|one-winner/iu,
-          `the losing claim must fail closed with a conflict-class error: ${losers[0]?.error}`,
+          /non-sequential claim generation/u,
+          `the queued generation-1 claim must lose after the other commits: ${losers[0]?.error}`,
         );
         const currentClaim = improvements.findCurrentClaim(intent.operationId);
         assert.equal(currentClaim?.claimGeneration, 1);
