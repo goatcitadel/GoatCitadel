@@ -1874,8 +1874,10 @@ async function telegramSendAttachment(
 ): Promise<string> {
   const parseMode = asString(config.parseMode) ?? undefined;
   const isImage = isImageChannelAttachment(attachment);
-  const method = isImage ? "sendPhoto" : "sendDocument";
-  const field = isImage ? "photo" : "document";
+  // An Ogg Opus file plays as a voice note (spoken replies); other audio stays a file.
+  const isVoice = !isImage && /^audio\/ogg\b/i.test(attachment.mimeType ?? "");
+  const method = isImage ? "sendPhoto" : isVoice ? "sendVoice" : "sendDocument";
+  const field = isImage ? "photo" : isVoice ? "voice" : "document";
   let body: BodyInit;
   let headers: Record<string, string> | undefined;
 

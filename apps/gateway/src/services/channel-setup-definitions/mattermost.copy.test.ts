@@ -331,7 +331,7 @@ describe("Mattermost setup guide: where the test post goes (item 3)", () => {
 
   it("is still required, and asked with the destinations", () => {
     expect(field("defaultChannel").required).toBe(true);
-    expect(fieldKeys("collect-values-destinations")).toEqual(["defaultChannel", "defaultTeam"]);
+    expect(fieldKeys("collect-values-destinations")).toEqual(["defaultChannel", "defaultTeam", "voiceReplyMode"]);
     expect(guide().validate(draftOf({ serverUrl: SERVER, botToken: "secret-reference" }))).toEqual([
       expect.objectContaining({ key: "defaultChannel_required", fieldKey: "defaultChannel" }),
     ]);

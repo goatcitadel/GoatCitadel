@@ -201,7 +201,8 @@ describe("WhatsApp setup tells the setup story up front", () => {
   it("carries a new guide-text version, so setup tests that passed on the old text run again", () => {
     // Setup evidence records this version. The summary and the fields changed, so the shared suffix moved on.
     expect(GUIDED_CONTENT_VERSION_SUFFIX).not.toBe(".guided-2026-10-29");
-    expect(GUIDED_CONTENT_VERSION_SUFFIX).toBe(".guided-2026-10-29-whatsapp");
+    expect(GUIDED_CONTENT_VERSION_SUFFIX).not.toBe(".guided-2026-10-29-whatsapp");
+    expect(GUIDED_CONTENT_VERSION_SUFFIX).toBe(".guided-2026-12-09-spoken-replies");
     expect(guide().definition.wizard.contentVersion).toBe(`2026.08.whatsapp.v3${GUIDED_CONTENT_VERSION_SUFFIX}`);
   });
 });

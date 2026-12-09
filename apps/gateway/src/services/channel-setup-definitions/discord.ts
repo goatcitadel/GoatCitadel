@@ -6,6 +6,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChannelSetupRuntimeDefinition } from "./common.js";
 import {
+  normalizedVoiceReplyMode,
+  readVoiceReplyModeSetting,
+  voiceReplyModeField,
+  voiceReplyModeIssues,
+} from "./voice-reply-field.js";
+import {
   COMMON_FAILURES,
   PASTED_SECRET_EXPLANATION,
   requireCatalog,
@@ -267,6 +273,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
               ],
               canChangeLater: true,
             },
+            voiceReplyModeField(),
           ],
         },
         {
@@ -388,6 +395,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
           ...(allowedSenders.length > 0 ? { allowedSenders } : {}),
           ...(inboundAccessMode ? { inboundAccessMode } : {}),
           ...(applicationId ? { applicationId } : {}),
+          voiceReplyMode: readVoiceReplyModeSetting(connection.config),
         },
         hydration: {
           status: hasConfiguredSecret ? "opaque-secret" : "clean",
@@ -445,6 +453,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
           runtimeMode === "bridge"
             ? (readString(draft.draft, "webhookUrlEnv") ?? readLegacyString(draft, "webhookUrlEnv"))
             : undefined,
+        voiceReplyMode: normalizedVoiceReplyMode(draft.draft),
       });
     },
     validate(draft) {
@@ -519,6 +528,7 @@ export function createDiscordDefinition(): ChannelSetupRuntimeDefinition {
       if (rawSenders !== undefined && (!Array.isArray(rawSenders) || rawSenders.some((id) => typeof id !== "string"))) {
         issues.push(malformedFieldIssue("allowedSenders", "Choose a valid sender list."));
       }
+      issues.push(...voiceReplyModeIssues(draft));
       return issues;
     },
   };

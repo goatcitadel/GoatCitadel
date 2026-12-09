@@ -5,6 +5,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChannelSetupRuntimeDefinition } from "./common.js";
 import {
+  normalizedVoiceReplyMode,
+  readVoiceReplyModeSetting,
+  voiceReplyModeField,
+  voiceReplyModeIssues,
+} from "./voice-reply-field.js";
+import {
   COMMON_FAILURES,
   requireCatalog,
   baseCatalogMeta,
@@ -20,16 +26,6 @@ import {
   requiredFieldIssue,
   malformedFieldIssue,
 } from "./common.js";
-
-/** B2b voice replies: accepted per-connection modes; anything else normalizes to "off". */
-const VOICE_REPLY_MODES: ReadonlySet<string> = new Set(["off", "voice_on_voice", "always"]);
-
-function normalizeVoiceReplyMode(value: string | undefined): "off" | "voice_on_voice" | "always" {
-  if (value === "voice_on_voice" || value === "always") {
-    return value;
-  }
-  return "off";
-}
 
 /** How GoatCitadel hears new Telegram messages. */
 type TelegramReceiveMode = "poll" | "webhook" | "off";
@@ -201,23 +197,7 @@ export function createTelegramDefinition(): ChannelSetupRuntimeDefinition {
               ],
               canChangeLater: true,
             },
-            {
-              key: "voiceReplyMode",
-              label: "Voice replies",
-              type: "select",
-              required: false,
-              defaultValue: "off",
-              explanation:
-                "Optionally attach a synthesized voice note to assistant replies in this chat. The text reply is always sent; audio is additive.",
-              whyNeeded:
-                "Lets audio-first chats hear replies as Telegram voice notes without changing text delivery. Requires the gateway voice-reply feature flag and the managed Piper TTS runtime.",
-              options: [
-                { value: "off", label: "Off (text only)" },
-                { value: "voice_on_voice", label: "Voice note when the inbound message was a voice message" },
-                { value: "always", label: "Voice note on every reply" },
-              ],
-              canChangeLater: true,
-            },
+            voiceReplyModeField(),
             {
               key: "receiveMode",
               label: "How GoatCitadel receives Telegram messages",
@@ -359,7 +339,7 @@ export function createTelegramDefinition(): ChannelSetupRuntimeDefinition {
           targets: normalizeTelegramTargets(config),
           defaultChatId: readString(config, "defaultChatId") ?? readString(config, "defaultChannelId"),
           parseMode: readString(config, "parseMode") ?? "Markdown",
-          voiceReplyMode: normalizeVoiceReplyMode(readString(config, "voiceReplyMode")),
+          voiceReplyMode: readVoiceReplyModeSetting(config),
           receiveMode: hydrateTelegramReceiveMode(config),
           ownerActorIds,
           webhookSecretEnv: readString(config, "webhookSecretEnv") ?? readString(config, "secretTokenEnv"),
@@ -418,7 +398,7 @@ export function createTelegramDefinition(): ChannelSetupRuntimeDefinition {
         defaultChannelId: defaultTarget?.chatId ?? readString(draft.draft, "defaultChatId"),
         defaultChatId: defaultTarget?.chatId ?? readString(draft.draft, "defaultChatId"),
         parseMode: readString(draft.draft, "parseMode") ?? "Markdown",
-        voiceReplyMode: normalizeVoiceReplyMode(readString(draft.draft, "voiceReplyMode")),
+        voiceReplyMode: normalizedVoiceReplyMode(draft.draft),
         receiveMode: isTelegramReceiveMode(receiveMode) ? receiveMode : undefined,
         ownerActorIds: ownerActorIds.length > 0 ? ownerActorIds : undefined,
         webhookSecretEnv: readString(draft.draft, "webhookSecretEnv") ?? preservedWebhookSecretEnv,
@@ -449,12 +429,7 @@ export function createTelegramDefinition(): ChannelSetupRuntimeDefinition {
           issues.push(malformedFieldIssue("targets", "Every Telegram target needs a chat id or @channel handle."));
         }
       }
-      const voiceReplyMode = readString(draft.draft, "voiceReplyMode");
-      if (voiceReplyMode && !VOICE_REPLY_MODES.has(voiceReplyMode)) {
-        issues.push(
-          malformedFieldIssue("voiceReplyMode", "Voice replies must be one of off, voice_on_voice, or always."),
-        );
-      }
+      issues.push(...voiceReplyModeIssues(draft));
       const receiveMode = readString(draft.draft, "receiveMode");
       if (receiveMode && !isTelegramReceiveMode(receiveMode)) {
         issues.push(malformedFieldIssue("receiveMode", "Choose how Telegram messages are received."));

@@ -172,6 +172,7 @@ describe("Discord setup guide: where the bot listens (item 2)", () => {
       "inboundDmPolicy",
       "defaultChannelId",
       "defaultGuildId",
+      "voiceReplyMode",
     ]);
   });
 

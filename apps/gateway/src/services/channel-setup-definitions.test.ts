@@ -183,6 +183,7 @@ describe("channel setup definitions", () => {
       guildPolicy: "allowlist",
       defaultChannelId: "123456789012345678",
       defaultGuildId: "987654321098765432",
+      voiceReplyMode: "inbound",
     });
     expect(hydrated.draft).not.toHaveProperty("botToken");
   });

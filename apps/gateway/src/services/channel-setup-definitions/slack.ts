@@ -5,6 +5,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChannelSetupRuntimeDefinition } from "./common.js";
 import {
+  normalizedVoiceReplyMode,
+  readVoiceReplyModeSetting,
+  voiceReplyModeField,
+  voiceReplyModeIssues,
+} from "./voice-reply-field.js";
+import {
   COMMON_FAILURES,
   PASTED_SECRET_EXPLANATION,
   requireCatalog,
@@ -328,6 +334,7 @@ export function createSlackDefinition(): ChannelSetupRuntimeDefinition {
               sensitive: true,
               canChangeLater: true,
             },
+            voiceReplyModeField(),
           ],
         },
         {
@@ -439,6 +446,7 @@ export function createSlackDefinition(): ChannelSetupRuntimeDefinition {
           receiveMode: hydrateSlackReceiveMode(config),
           ownerActorIds,
           appTokenEnv: readString(config, "appTokenEnv"),
+          voiceReplyMode: readVoiceReplyModeSetting(connection.config),
         },
         hydration: {
           status: hasConfiguredSecret ? "opaque-secret" : "clean",
@@ -508,6 +516,7 @@ export function createSlackDefinition(): ChannelSetupRuntimeDefinition {
         appTokenEnv: readString(draft.draft, "appTokenEnv") ?? preservedAppTokenEnv,
         receiveMode: isSlackReceiveMode(receiveMode) ? receiveMode : undefined,
         ownerActorIds: ownerActorIds.length > 0 ? ownerActorIds : undefined,
+        voiceReplyMode: normalizedVoiceReplyMode(draft.draft),
       });
     },
     validate(draft) {
@@ -568,6 +577,7 @@ export function createSlackDefinition(): ChannelSetupRuntimeDefinition {
           issues.push(malformedFieldIssue("targets", "Every Slack target needs a channel name or id."));
         }
       }
+      issues.push(...voiceReplyModeIssues(draft));
       return issues;
     },
   };

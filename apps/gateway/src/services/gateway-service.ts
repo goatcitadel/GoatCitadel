@@ -5092,7 +5092,7 @@ export class GatewayService {
         // lane. The helper never throws, so a synthesis failure or timeout
         // degrades to the unchanged text-only send.
         // 3.6: an inbound voice message is framed with VOICE_TRANSCRIPT_CONTENT_PREFIX,
-        // so the reply path can honor the connection's voice_on_voice mode instead of
+        // so the reply path can honor the connection's inbound mode instead of
         // treating it as "always".
         const wasVoiceInbound = userMessage.content.trimStart().startsWith(VOICE_TRANSCRIPT_CONTENT_PREFIX);
         // Spoken-reply tags steer the voice note and are never delivered as text.
