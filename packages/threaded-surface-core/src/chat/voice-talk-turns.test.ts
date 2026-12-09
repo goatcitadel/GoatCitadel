@@ -82,4 +82,34 @@ describe("voice talk turn watcher", () => {
     );
     await expect(outcome).rejects.toThrow("offline");
   });
+
+  it("pauses for an approval while Chat's send is still open", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    // An approval-gated turn keeps the send open until the operator decides.
+    const send = vi.fn(() => new Promise<void>(() => undefined));
+    const outcome = watcher.sendTurn(send, "send the email", new AbortController().signal);
+    await Promise.resolve();
+    watcher.observe({ turnId: "t1", status: "running", userText: "send the email" });
+    watcher.observe({ turnId: "t1", status: "waiting_for_approval", userText: "send the email" });
+    await expect(outcome).resolves.toMatchObject({ kind: "approval" });
+  });
+
+  it("passes on a send that fails after the turn arrived", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    let fail!: (error: Error) => void;
+    const send = vi.fn(() => new Promise<void>((_resolve, reject) => (fail = reject)));
+    const outcome = watcher.sendTurn(send, "hello", new AbortController().signal);
+    watcher.observe({ turnId: "t1", status: "running", userText: "hello" });
+    await Promise.resolve();
+    fail(new Error("stream dropped"));
+    await expect(outcome).rejects.toThrow("stream dropped");
+  });
+
+  it("recognises spoken words that Chat sent with selected conversation context", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    const outcome = watcher.sendTurn(async () => undefined, "summarise this", new AbortController().signal);
+    const wrapped = "[Selected conversation context]\nearlier notes\n\n[New message]\nsummarise this";
+    watcher.observe({ turnId: "t1", status: "completed", userText: wrapped, replyText: "Done." });
+    await expect(outcome).resolves.toEqual({ kind: "reply", text: "Done." });
+  });
 });

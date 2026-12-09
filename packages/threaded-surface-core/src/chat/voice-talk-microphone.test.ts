@@ -5,7 +5,10 @@ import {
   VOICE_CAPTURE_WORKLET_URL,
 } from "./voice-talk-microphone";
 
-function installFakeAudio(options: { getUserMedia?: () => Promise<unknown> } = {}) {
+function installFakeAudio(
+  options: { getUserMedia?: () => Promise<unknown>; contextFails?: boolean; nodeFails?: boolean } = {},
+) {
+  const failures = options;
   const track = { stop: vi.fn() };
   const stream = { getTracks: () => [track] };
   const getUserMedia = vi.fn(options.getUserMedia ?? (async () => stream));
@@ -14,6 +17,9 @@ function installFakeAudio(options: { getUserMedia?: () => Promise<unknown> } = {
   const source = { connect: vi.fn(), disconnect: vi.fn() };
   const nodes: Array<{ port: { onmessage: ((event: { data: Float32Array }) => void) | null } }> = [];
   class FakeAudioContext {
+    constructor() {
+      if (options.contextFails) throw new Error("no audio device");
+    }
     audioWorklet = { addModule };
     close = close;
     createMediaStreamSource = vi.fn(() => source);
@@ -25,6 +31,7 @@ function installFakeAudio(options: { getUserMedia?: () => Promise<unknown> } = {
       readonly name: string,
       readonly options: unknown,
     ) {
+      if (failures.nodeFails) throw new Error("worklet node refused");
       nodes.push(this);
     }
   }
@@ -49,6 +56,15 @@ describe("voice talk microphone", () => {
     expect(microphone.sampleRate).toBe(16_000);
     fake.nodes[0]?.port.onmessage?.({ data: new Float32Array(1_280) });
     expect(frames).toHaveLength(1);
+  });
+
+  it.each([
+    ["the audio context cannot be created", { contextFails: true }],
+    ["the capture node cannot be created", { nodeFails: true }],
+  ])("releases the microphone when %s", async (_case, failure) => {
+    const fake = installFakeAudio(failure);
+    await expect(openVoiceTalkMicrophone(() => undefined)).rejects.toThrow();
+    expect(fake.track.stop).toHaveBeenCalled();
   });
 
   it("releases the device and the audio graph when closed", async () => {

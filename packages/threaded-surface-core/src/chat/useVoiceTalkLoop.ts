@@ -53,6 +53,11 @@ function stripState(snapshot: VoiceTalkLoopSnapshot): VoiceTalkStripState | null
   return snapshot.state === "idle" ? null : snapshot.state;
 }
 
+/** True once the operator has started a newer Talk than this one. */
+function isSuperseded(ref: { current: Running | null }, running: Running): boolean {
+  return ref.current !== null && ref.current !== running;
+}
+
 const speaker = createReplySpeaker({
   synthesize: (text) => synthesizeVoice({ text }),
   play: playSynthesizedAudio,
@@ -105,7 +110,9 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
       void updateVoiceTalkSessionState(running.talkSessionId, running.loopState).catch((error: unknown) => {
         if (!isVoiceTalkSessionStopped(error) || running.stopped) return;
         running.talkSessionId = undefined;
-        void finish(running).then(() => inputRef.current.setError(VOICE_TALK_ENDED_ELSEWHERE_MESSAGE));
+        void finish(running).then(() => {
+          if (!isSuperseded(runningRef, running)) inputRef.current.setError(VOICE_TALK_ENDED_ELSEWHERE_MESSAGE);
+        });
       });
     };
     running.loop = createVoiceTalkLoop({
@@ -122,6 +129,8 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
       onError: (error) => {
         const blocked = isVoiceTalkMicrophoneBlocked(error);
         void finish(running).then(() => {
+          // Cleanup can finish after the operator has already started Talk again; that newer Talk keeps its strip.
+          if (isSuperseded(runningRef, running)) return;
           setStrip(blocked ? "blocked" : null);
           if (!blocked) inputRef.current.setError((error as Error).message);
         });

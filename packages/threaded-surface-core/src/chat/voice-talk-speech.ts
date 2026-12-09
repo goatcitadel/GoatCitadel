@@ -74,7 +74,14 @@ export function createReplySpeaker(deps: ReplySpeakerDeps) {
         next = following ? deps.synthesize(following) : undefined;
         // An unused prepared piece must not surface as an unhandled rejection.
         next?.catch(() => undefined);
-        await deps.play(audio, signal);
+        try {
+          await deps.play(audio, signal);
+        } catch {
+          if (signal.aborted) return;
+          // Audio the computer made but the browser can't play: read the rest with the browser's voice instead.
+          await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
+          return;
+        }
       }
     },
   };
@@ -118,11 +125,17 @@ export function speakWithBrowserVoice(text: string, signal: AbortSignal): Promis
   }
   if (signal.aborted) return Promise.resolve();
   const synthesis = window.speechSynthesis;
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const utterance = new window.SpeechSynthesisUtterance(text);
     const finish = () => {
       signal.removeEventListener("abort", onAbort);
       resolve();
+    };
+    // Cancelling, ours or a newer reply's, reports "interrupted" or "canceled"; anything else is a real failure.
+    const fail = (event: { error?: string }) => {
+      if (signal.aborted || event.error === "interrupted" || event.error === "canceled") return finish();
+      signal.removeEventListener("abort", onAbort);
+      reject(new Error("The reply couldn't be read aloud."));
     };
     const onAbort = () => {
       synthesis.cancel();
@@ -130,7 +143,7 @@ export function speakWithBrowserVoice(text: string, signal: AbortSignal): Promis
     };
     signal.addEventListener("abort", onAbort, { once: true });
     utterance.onend = finish;
-    utterance.onerror = finish;
+    utterance.onerror = fail;
     synthesis.cancel();
     synthesis.speak(utterance);
   });

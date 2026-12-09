@@ -169,6 +169,9 @@ describe("voice talk loop", () => {
     expect(deps.speak).toHaveBeenLastCalledWith("Sent.", expect.any(AbortSignal));
     expect(deps.openMicrophone).toHaveBeenCalledTimes(2);
     expect(states.slice(-3)).toEqual(["idle:approval", "speaking", "listening"]);
+    // The notice is read with the microphone off, so it is shown as waiting, not as an interruptible reply.
+    expect(states).toContain("speaking:approval");
+    expect(states.indexOf("speaking:approval")).toBeLessThan(states.indexOf("idle:approval"));
   });
 
   it("speaks the pause notice the turn asks for", async () => {

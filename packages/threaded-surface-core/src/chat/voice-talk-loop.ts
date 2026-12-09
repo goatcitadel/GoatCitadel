@@ -140,12 +140,15 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     else microphone = opened;
   };
 
-  /** Returns false when the operator interrupted or stopped. */
-  const speak = async (owner: AbortController, text: string): Promise<boolean> => {
+  /**
+   * Returns false when the operator interrupted or stopped. An approval notice is read with the microphone off, so it
+   * reports waiting rather than an interruptible reply.
+   */
+  const speak = async (owner: AbortController, text: string, approvalNotice = false): Promise<boolean> => {
     const own = new AbortController();
     playback = own;
     capture = EMPTY_CAPTURE;
-    change("speaking");
+    change("speaking", approvalNotice);
     try {
       await deps.speak(text, own.signal);
     } catch (error) {
@@ -162,7 +165,7 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
   ): Promise<VoiceTalkTurnOutcome | undefined> => {
     // Nothing said now can be part of the turn, so the microphone is off from the notice until the decision.
     releaseMicrophone();
-    await speak(owner, notice);
+    await speak(owner, notice, true);
     if (owner.signal.aborted) return undefined;
     change("idle", true);
     const outcome = await resolved;

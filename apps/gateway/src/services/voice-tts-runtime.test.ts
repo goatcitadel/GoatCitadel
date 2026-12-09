@@ -38,3 +38,19 @@ it("runs one install at a time and can be tried again after a failure", async ()
   await expect(installVoiceTtsRuntime()).resolves.toMatchObject({ readiness: "ready" });
   expect(mocks.install).toHaveBeenCalledTimes(2);
 });
+
+it("reports a failed install without the Gateway's file paths", async () => {
+  mocks.status.mockResolvedValue({
+    ...ready,
+    readiness: "error",
+    lastError: "EISDIR: illegal operation on a directory, open 'C:/data/voices/en_US.onnx'",
+  });
+  const status = await readVoiceTtsStatus();
+  expect(status.lastError).toBe("The voice could not be installed. Try again.");
+  expect(JSON.stringify(status)).not.toMatch(/EISDIR|voices|onnx/);
+});
+
+it("reports no error when the install has not failed", async () => {
+  mocks.status.mockResolvedValue(ready);
+  expect((await readVoiceTtsStatus()).lastError).toBeUndefined();
+});

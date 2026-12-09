@@ -71,3 +71,50 @@ describe("useVoiceTalkComposerSend", () => {
     expect(api.current!.draft).toBe("typed");
   });
 });
+
+describe("useVoiceTalkComposerSend across conversations", () => {
+  function Switching(props: {
+    api: { current?: Api & { switchTo: (draft: string) => void } };
+    release: { current?: () => void };
+  }) {
+    const [draft, setDraft] = useState("note for A");
+    const ownerRef = useRef(1);
+    const sendHandlerRef = useRef<() => Promise<void>>(async () => undefined);
+    useLayoutEffect(() => {
+      sendHandlerRef.current = () =>
+        new Promise<void>((resolve) => {
+          setDraft("");
+          props.release.current = resolve;
+        });
+    });
+    const sendVoiceText = useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, ownerRef });
+    props.api.current = {
+      sendVoiceText,
+      draft,
+      sent: [],
+      switchTo: (next: string) => {
+        ownerRef.current += 1;
+        setDraft(next);
+      },
+    };
+    return null;
+  }
+
+  it("does not put conversation A's typed note into conversation B", async () => {
+    const api: { current?: Api & { switchTo: (draft: string) => void } } = {};
+    const release: { current?: () => void } = {};
+    await act(async () => {
+      create(<Switching api={api} release={release} />);
+    });
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = api.current!.sendVoiceText("spoken in A");
+    });
+    await act(async () => api.current!.switchTo(""));
+    await act(async () => {
+      release.current!();
+      await pending;
+    });
+    expect(api.current!.draft).toBe("");
+  });
+});

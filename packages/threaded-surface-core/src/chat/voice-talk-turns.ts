@@ -24,9 +24,19 @@ function abortError(): Error {
   return error;
 }
 
+const NEW_MESSAGE_MARKER = "\n[New message]\n";
+
+/** With conversation context selected, Chat stores the message after a context block; only the message is compared. */
+function sentMessage(userText: string): string {
+  const marker = userText.lastIndexOf(NEW_MESSAGE_MARKER);
+  return userText.startsWith("[Selected conversation context]") && marker >= 0
+    ? userText.slice(marker + NEW_MESSAGE_MARKER.length)
+    : userText;
+}
+
 function sameWords(a: string | undefined, b: string): boolean {
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
-  return a !== undefined && normalize(a) === normalize(b);
+  return a !== undefined && normalize(sentMessage(a)) === normalize(b);
 }
 
 /** Follows the Chat thread so the talk loop learns how the turn it sent ends. */
@@ -107,7 +117,15 @@ export function createVoiceTalkTurnWatcher() {
       signal.addEventListener("abort", () => waiters.delete(waiter), { once: true });
     }).then((id) => (turnId = id));
     if (signal.aborted) throw abortError();
-    await send(text);
+    // An approval-gated turn keeps Chat's send open until the operator decides, so the turn is followed while the
+    // send is still running; a send that fails at any point still ends this wait.
+    const sending = send(text);
+    const sendFailed = sending.then(
+      () => new Promise<never>(() => undefined),
+      (error: unknown) => Promise.reject(error),
+    );
+    sendFailed.catch(() => undefined);
+    await Promise.race([sending, arrived]);
     if (signal.aborted) throw abortError();
     if (!turnId) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -125,7 +143,7 @@ export function createVoiceTalkTurnWatcher() {
         clearTimeout(timer);
       }
     }
-    return settle(turnId as string, signal, new Set());
+    return await Promise.race([settle(turnId as string, signal, new Set()), sendFailed]);
   };
 
   return { observe, sendTurn };

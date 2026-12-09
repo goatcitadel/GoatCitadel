@@ -613,6 +613,41 @@ describe("useChatMultimodalControls", () => {
       await act(async () => renderer.unmount());
     });
 
+    it("does not let a failed earlier Talk clear the strip of a newer one", async () => {
+      apiMocks.transcribeVoice.mockRejectedValueOnce(new Error("transcription failed"));
+      let releaseFirstStop!: () => void;
+      apiMocks.stopVoiceTalkSession.mockImplementationOnce(
+        () => new Promise((resolve) => (releaseFirstStop = () => resolve({}))),
+      );
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        hear(0.2, 0.5);
+        hear(0, 3.1);
+        await flushAsyncEffects(8);
+      });
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(latest!.controls.voiceTalkStrip).toBe("listening");
+      await act(async () => {
+        releaseFirstStop();
+        await flushAsyncEffects(8);
+      });
+      expect(latest!.controls.voiceTalkStrip).toBe("listening");
+      expect(latest!.snapshot().errors.at(-1)?.value ?? null).not.toBe("transcription failed");
+      await act(async () => renderer.unmount());
+    });
+
     it("sends what was said as a Chat message", async () => {
       apiMocks.transcribeVoice.mockResolvedValue({ text: "what is on my calendar" });
       const sendVoiceText = vi.fn(async () => undefined);

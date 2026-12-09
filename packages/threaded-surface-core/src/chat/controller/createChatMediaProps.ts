@@ -148,8 +148,9 @@ export function createChatMediaProps({
     onToggleLiveVoiceMute: () => {
       if (!blockHistoricalMutation()) handleToggleLiveVoiceMute();
     },
+    // Older messages block starting Talk, never stopping it: the microphone must always be closable.
     onToggleVoiceTalk: () => {
-      if (!blockHistoricalMutation()) void handleToggleVoiceTalk();
+      if (multimodal.voiceTalkActive || !blockHistoricalMutation()) void handleToggleVoiceTalk();
     },
     onOpenAudioTranscribe: () => {
       if (!blockHistoricalMutation()) handleOpenAudioTranscribe();

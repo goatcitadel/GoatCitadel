@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Play } from "lucide-react";
 import type { VoiceTtsStatus } from "@goatcitadel/contracts";
 import { fetchVoiceTtsStatus, installVoiceTts, synthesizeVoice } from "@goatcitadel/mission-control-shared/api/voice";
@@ -15,10 +15,16 @@ export function SpokenReplyVoiceSettings() {
   const install = useMutation({
     mutationKey: INSTALL_KEY,
     mutationFn: installVoiceTts,
-    onSuccess: (next) => client.setQueryData(STATUS_KEY, next),
+    // A status read that started before the install finished must not replace the installed voice.
+    onSuccess: async (next) => {
+      await client.cancelQueries({ queryKey: STATUS_KEY, exact: true });
+      client.setQueryData(STATUS_KEY, next);
+    },
   });
-  // An install keeps running when the operator leaves this page.
+  // An install keeps running when the operator leaves this page, and its outcome must still show on return.
   const installing = useIsMutating({ mutationKey: INSTALL_KEY }) > 0;
+  const lastInstall = useMutationState({ filters: { mutationKey: INSTALL_KEY }, select: (m) => m.state.status }).at(-1);
+  const installFailed = install.isError || (!install.isPending && !install.isSuccess && lastInstall === "error");
   const sample = useVoiceSample();
   const voice = status.data;
   const ready = voice?.readiness === "ready";
@@ -27,7 +33,7 @@ export function SpokenReplyVoiceSettings() {
     ? undefined
     : status.isError
       ? "The voice's status couldn't be loaded."
-      : install.isError && !ready
+      : installFailed && !ready
         ? "The voice couldn't be installed. Check the connection and try again."
         : sample.state === "failed"
           ? "The sample couldn't be played. Try again."

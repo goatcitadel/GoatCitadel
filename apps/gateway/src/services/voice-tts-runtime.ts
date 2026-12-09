@@ -5,6 +5,9 @@ import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runt
 
 let installing: Promise<VoiceTtsStatus> | undefined;
 
+/** The saved install error can name files on the computer running GoatCitadel, so the status carries a fixed message. */
+const INSTALL_FAILED_MESSAGE = "The voice could not be installed. Try again.";
+
 export async function readVoiceTtsStatus(): Promise<VoiceTtsStatus> {
   return toVoiceTtsStatus(await getManagedTtsRuntimeStatus());
 }
@@ -29,6 +32,6 @@ function toVoiceTtsStatus(status: TtsRuntimeStatus): VoiceTtsStatus {
     readiness: status.readiness,
     selectedVoiceId: status.selectedVoiceId,
     starterVoice: { id, label, approxSizeLabel, license },
-    lastError: status.lastError,
+    ...(status.lastError ? { lastError: INSTALL_FAILED_MESSAGE } : {}),
   };
 }

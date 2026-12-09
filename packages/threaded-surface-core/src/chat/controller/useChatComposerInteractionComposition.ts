@@ -199,6 +199,7 @@ export function useChatComposerInteractionComposition({
     draft,
     setDraft,
     sendHandlerRef: submission.composerSendHandlerRef,
+    ownerRef: selection.selectedSessionRevisionRef,
   });
   const { multimodal, multimodalRuntime } = useDeferredChatMultimodalControls({
     workspaceId,

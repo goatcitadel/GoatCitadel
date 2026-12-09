@@ -4,6 +4,7 @@ import type { TtsRuntimeStatus } from "../voice-runtime/tts-status.js";
 import {
   MAX_TTS_OUTPUT_BYTES,
   MAX_TTS_TEXT_CHARS,
+  PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS,
   PIPER_SYNTHESIZE_TIMEOUT_MS,
   synthesizeSpeech,
   truncateTtsText,
@@ -31,10 +32,13 @@ function createFakeRunner(options: {
   onPiper?: (args: string[], stdinText?: string) => void | Promise<void>;
   piperError?: unknown;
   ffmpegError?: unknown;
-}): { runner: TtsProcessRunner; calls: Array<{ file: string; args: string[]; stdinText?: string }> } {
-  const calls: Array<{ file: string; args: string[]; stdinText?: string }> = [];
+}): {
+  runner: TtsProcessRunner;
+  calls: Array<{ file: string; args: string[]; stdinText?: string; timeoutMs: number }>;
+} {
+  const calls: Array<{ file: string; args: string[]; stdinText?: string; timeoutMs: number }> = [];
   const runner: TtsProcessRunner = async (file, args, runOptions) => {
-    calls.push({ file, args, stdinText: runOptions.stdinText });
+    calls.push({ file, args, stdinText: runOptions.stdinText, timeoutMs: runOptions.timeoutMs });
     if (file === "/fake/piper") {
       if (options.piperError) {
         throw options.piperError;
@@ -146,7 +150,7 @@ describe("synthesizeSpeech", () => {
         { text: "hello" },
         { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => "/fake/ffmpeg", runProcess: runner },
       ),
-    ).rejects.toThrow(`TTS synthesis timed out after ${PIPER_SYNTHESIZE_TIMEOUT_MS}ms`);
+    ).rejects.toThrow(`TTS synthesis timed out after ${PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS}ms`);
   });
 
   it("surfaces a clean timeout error when the ffmpeg conversion is killed on timeout", async () => {
@@ -200,6 +204,21 @@ describe("synthesizeSpeech", () => {
     expect(calls.map((call) => call.file)).toEqual(["/fake/piper"]);
     const wavPath = calls[0]?.args.at(-1);
     await expect(fs.access(wavPath as string)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("gives browser speech a longer Piper budget than channel voice notes", async () => {
+    const wav = createFakeRunner({});
+    await synthesizeSpeech(
+      { text: "hello", format: "wav" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => undefined, runProcess: wav.runner },
+    );
+    const ogg = createFakeRunner({});
+    await synthesizeSpeech(
+      { text: "hello" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => "/fake/ffmpeg", runProcess: ogg.runner },
+    );
+    expect(wav.calls.find((call) => call.file === "/fake/piper")?.timeoutMs).toBe(60_000);
+    expect(ogg.calls.find((call) => call.file === "/fake/piper")?.timeoutMs).toBe(15_000);
   });
 
   it("truncateTtsText leaves short text intact", () => {

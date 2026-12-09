@@ -156,3 +156,33 @@ it("offers another read when the status can't be loaded", async () => {
   await click();
   await vi.waitFor(() => expect(text()).toContain("Not installed."));
 });
+
+it("keeps a failed install visible after leaving and coming back", async () => {
+  let fail!: (error: Error) => void;
+  api.installVoiceTts.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+  await show();
+  await vi.waitFor(() => expect(button()!.textContent).toBe("Install voice"));
+  await click();
+  await show(false);
+  await show();
+  await act(async () => fail(new Error("offline")));
+  await vi.waitFor(() =>
+    expect(text()).toContain("The voice couldn't be installed. Check the connection and try again."),
+  );
+  expect(button()!.textContent).toBe("Install voice");
+});
+
+it("does not let a status read that started before the install finished undo it", async () => {
+  let finish!: (status: VoiceTtsStatus) => void;
+  api.installVoiceTts.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await show();
+  await vi.waitFor(() => expect(button()!.textContent).toBe("Install voice"));
+  await click();
+  let staleRead!: (status: VoiceTtsStatus) => void;
+  api.fetchVoiceTtsStatus.mockReturnValueOnce(new Promise((resolve) => (staleRead = resolve)));
+  await act(async () => void client.refetchQueries({ queryKey: ["settings", "voice-tts"], exact: true }));
+  await act(async () => finish(ready));
+  await act(async () => staleRead(missing));
+  await vi.waitFor(() => expect(text()).toContain("Ready. LJ Speech, English (US)."));
+  expect(text()).not.toContain("Not installed.");
+});

@@ -27,8 +27,12 @@ import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runt
 export const MAX_TTS_TEXT_CHARS = VOICE_SYNTHESIZE_MAX_CHARS;
 export const TTS_TRUNCATION_MARKER = "…";
 export const MAX_TTS_OUTPUT_BYTES = 8 * 1024 * 1024;
-/** The longest allowed text is about two minutes of speech, which takes Piper over 20 seconds on a desktop PC. */
+/**
+ * Browser speech (WAV): the longest allowed text is about two minutes of speech, which takes Piper over 20 seconds
+ * on a desktop PC. Channel voice notes (ogg) keep the shorter budget their reply path waits for.
+ */
 export const PIPER_SYNTHESIZE_TIMEOUT_MS = 60_000;
+export const PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS = 15_000;
 export const TTS_FFMPEG_CONVERT_TIMEOUT_MS = 30_000;
 const TTS_PROCESS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
@@ -175,14 +179,15 @@ export async function synthesizeSpeech(
     if (status.selectedVoiceConfigPath) {
       piperArgs.splice(2, 0, "--config", status.selectedVoiceConfigPath);
     }
+    const piperTimeoutMs = wantsWav ? PIPER_SYNTHESIZE_TIMEOUT_MS : PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS;
     try {
       await runProcess(status.binaryPath, piperArgs, {
-        timeoutMs: PIPER_SYNTHESIZE_TIMEOUT_MS,
+        timeoutMs: piperTimeoutMs,
         stdinText: text,
       });
     } catch (error) {
       if (isProcessTimeoutError(error)) {
-        throw new Error(`TTS synthesis timed out after ${PIPER_SYNTHESIZE_TIMEOUT_MS}ms and was terminated.`, {
+        throw new Error(`TTS synthesis timed out after ${piperTimeoutMs}ms and was terminated.`, {
           cause: error,
         });
       }

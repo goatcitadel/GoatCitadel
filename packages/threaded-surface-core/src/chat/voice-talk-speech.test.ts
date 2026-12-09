@@ -1,6 +1,12 @@
 import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createReplySpeaker, speakableText, splitForSynthesis, VOICE_TALK_MAX_SPOKEN_CHARS } from "./voice-talk-speech";
+import {
+  createReplySpeaker,
+  speakableText,
+  speakWithBrowserVoice,
+  splitForSynthesis,
+  VOICE_TALK_MAX_SPOKEN_CHARS,
+} from "./voice-talk-speech";
 
 describe("speakableText", () => {
   it("reads markdown as plain sentences", () => {
@@ -73,5 +79,59 @@ describe("createReplySpeaker", () => {
     const long = "This sentence is about sixty characters long, give or take. ".repeat(80);
     await createReplySpeaker({ synthesize, play, speakWithBrowser: vi.fn() }).speak(long, stop.signal);
     expect(play).toHaveBeenCalledOnce();
+  });
+});
+
+describe("reply speech failures", () => {
+  it("falls back to the browser's voice when the computer's audio can't be played", async () => {
+    const synthesize = vi.fn(async () => ({ bytesBase64: "AA==", mimeType: "audio/wav" }));
+    const play = vi.fn(async () => {
+      throw new Error("The reply couldn't be played.");
+    });
+    const speakWithBrowser = vi.fn(async () => undefined);
+    await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak("Hello.", new AbortController().signal);
+    expect(speakWithBrowser).toHaveBeenCalledWith("Hello.", expect.any(AbortSignal));
+  });
+
+  it("does not fall back once interrupted", async () => {
+    const stop = new AbortController();
+    const synthesize = vi.fn(async () => ({ bytesBase64: "AA==", mimeType: "audio/wav" }));
+    const play = vi.fn(async () => {
+      stop.abort();
+      throw new Error("aborted");
+    });
+    const speakWithBrowser = vi.fn(async () => undefined);
+    await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak("Hello.", stop.signal);
+    expect(speakWithBrowser).not.toHaveBeenCalled();
+  });
+
+  function installSpeech() {
+    const spoken: Array<{ onend: (() => void) | null; onerror: ((event: { error: string }) => void) | null }> = [];
+    const synthesis = { cancel: vi.fn(), speak: vi.fn((utterance) => spoken.push(utterance)) };
+    class Utterance {
+      onend: (() => void) | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      constructor(readonly text: string) {}
+    }
+    vi.stubGlobal("window", { speechSynthesis: synthesis, SpeechSynthesisUtterance: Utterance });
+    return { spoken, synthesis };
+  }
+
+  it("reports a browser voice that fails instead of claiming it read the reply", async () => {
+    const { spoken } = installSpeech();
+    const done = speakWithBrowserVoice("Hello.", new AbortController().signal);
+    spoken[0]?.onerror?.({ error: "synthesis-failed" });
+    await expect(done).rejects.toThrow("The reply couldn't be read aloud.");
+    vi.unstubAllGlobals();
+  });
+
+  it("stays quiet when the browser voice is interrupted", async () => {
+    const { spoken } = installSpeech();
+    const stop = new AbortController();
+    const done = speakWithBrowserVoice("Hello.", stop.signal);
+    stop.abort();
+    spoken[0]?.onerror?.({ error: "interrupted" });
+    await expect(done).resolves.toBeUndefined();
+    vi.unstubAllGlobals();
   });
 });

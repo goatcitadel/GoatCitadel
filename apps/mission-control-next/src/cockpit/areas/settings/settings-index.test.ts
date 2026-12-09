@@ -19,6 +19,15 @@ describe("cockpit settings index", () => {
       "/settings/citadel#citadel-wards",
     );
   });
+  it("finds the spoken-reply voice by the words operators use for it", () => {
+    for (const query of ["text to speech", "text-to-speech", "tts", "spoken replies"]) {
+      const found = searchSettingsPages(buildSettingsIndex(), query).flatMap((page) => page.entries);
+      expect(
+        found.map((entry) => entry.section),
+        query,
+      ).toContain("runtime");
+    }
+  });
   it("finds the model reasoning switch on Models by reasoning or thinking", () => {
     for (const query of ["reasoning", "thinking"]) {
       const found = searchSettingsPages(buildSettingsIndex(), query).flatMap((page) => page.entries);
