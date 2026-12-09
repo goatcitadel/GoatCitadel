@@ -208,6 +208,22 @@ describe("ChatTurnDetails copy feedback (CH-31)", () => {
     }
   });
 
+  it("copies the answer as shown, without spoken-reply tags or hidden spoken words", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const turn = turnWith([]);
+    render({
+      ...turn,
+      assistantMessage: {
+        ...turn.assistantMessage!,
+        content: "[[tts]] Pasta at seven. [[tts:text]]We are having pasta.[[/tts:text]]",
+      },
+    });
+    const copy = [...container.querySelectorAll("button")].find((b) => /Copy answer/.test(b.textContent ?? ""));
+    await act(async () => copy!.click());
+    expect(writeText).toHaveBeenCalledWith("Pasta at seven.");
+  });
+
   const tools = () => container.querySelector<HTMLDetailsElement>('details[aria-label="Tool activity for this turn"]')!;
   const operatorToggles = (open: boolean) =>
     act(() => {

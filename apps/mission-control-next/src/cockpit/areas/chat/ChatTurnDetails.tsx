@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { isChatTurnTerminalStatus, type ChatThreadTurnRecord, type ChatToolRunRecord } from "@goatcitadel/contracts";
+import {
+  hideVoiceReplyTags,
+  isChatTurnTerminalStatus,
+  type ChatThreadTurnRecord,
+  type ChatToolRunRecord,
+} from "@goatcitadel/contracts";
 import { hasChatToolFailureSignal } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-failure";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 const ChatOpenCodeEvidence = lazy(async () => ({
@@ -119,12 +124,14 @@ export function ChatTurnDetails({
     return () => clearTimeout(timer);
   }, [copy]);
   const copyAnswer = async () => {
-    if (!answerContent || !navigator.clipboard?.writeText) {
+    // Copy the answer as Chat shows it: spoken-reply tags and hidden spoken words are not part of it.
+    const shownAnswer = answerContent ? hideVoiceReplyTags(answerContent) : "";
+    if (!shownAnswer || !navigator.clipboard?.writeText) {
       setCopy({ status: "Copy is unavailable in this host.", copied: false });
       return;
     }
     try {
-      await navigator.clipboard.writeText(answerContent);
+      await navigator.clipboard.writeText(shownAnswer);
       setCopy({ status: streaming ? "Partial answer copied." : "Answer copied.", copied: true });
     } catch {
       setCopy({ status: "Copy failed. Select the answer text to copy it.", copied: false });
