@@ -198,6 +198,18 @@ describe("live voice conversation binding", () => {
     expect(conversation.refusal("chat-new")).toBeNull();
     expect(conversation.refusal("chat-later")).toMatch(/another conversation/i);
   });
+
+  it("started in a new chat, refuses an existing chat selected before the first request", () => {
+    const conversation = bindLiveVoiceConversation(null);
+    expect(conversation.refusal("chat-b")).toMatch(/another conversation/i);
+  });
+
+  it("ignores an empty selection when adopting", () => {
+    const conversation = bindLiveVoiceConversation(null);
+    conversation.adopt(null);
+    conversation.adopt("chat-new");
+    expect(conversation.refusal("chat-new")).toBeNull();
+  });
 });
 
 describe("live voice consult send checks", () => {

@@ -182,9 +182,9 @@ export function bindLiveVoiceConversation(startedIn: string | null) {
   let owner = startedIn;
   return {
     /** Why a request can't be sent while `selected` is open, or null when it can. */
-    refusal: (selected: string | null): string | null =>
-      owner !== null && selected !== owner ? WRONG_CONVERSATION : null,
-    /** Records the conversation a first request created; later calls change nothing. */
+    // Started in a new chat, it may only send while no other chat is open; the first request creates its own.
+    refusal: (selected: string | null): string | null => (selected !== owner ? WRONG_CONVERSATION : null),
+    /** Records the conversation the first spoken turn appeared in; later calls change nothing. */
     adopt: (selected: string | null) => {
       if (owner === null) owner = selected;
     },

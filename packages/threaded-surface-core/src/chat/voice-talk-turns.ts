@@ -120,6 +120,8 @@ export function createVoiceTalkTurnWatcher() {
     send: (text: string) => Promise<void>,
     text: string,
     signal: AbortSignal,
+    /** Called once, when the spoken turn first shows in the open conversation. */
+    onArrived?: (turnId: string) => void,
   ): Promise<VoiceTalkTurnOutcome> => {
     const before = latest?.turnId;
     let turnId: string | undefined;
@@ -132,7 +134,11 @@ export function createVoiceTalkTurnWatcher() {
       if (latest && waiter(latest)) return;
       waiters.add(waiter);
       signal.addEventListener("abort", () => waiters.delete(waiter), { once: true });
-    }).then((id) => (turnId = id));
+    }).then((id) => {
+      turnId = id;
+      onArrived?.(id);
+      return id;
+    });
     if (signal.aborted) throw abortError();
     // An approval-gated turn keeps Chat's send open until the operator decides, so the turn is followed while the
     // send is still running; a send that fails at any point still ends this wait.

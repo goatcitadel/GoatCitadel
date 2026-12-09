@@ -617,7 +617,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
             conversation.refusal(selectedNow()) ??
             consultSendRefusal(request, currentInputRef.current.latestTurn?.status);
           if (refusal) return Promise.reject(new Error(refusal));
-          return watcher.sendTurn(send, request, signal).finally(() => conversation.adopt(selectedNow()));
+          // The spoken turn shows only in the conversation it was created in, so that is the one adopted.
+          return watcher.sendTurn(send, request, signal, () => conversation.adopt(selectedNow()));
         },
       });
       await attempt.operation.start();
