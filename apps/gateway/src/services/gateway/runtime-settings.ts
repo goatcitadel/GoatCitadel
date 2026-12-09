@@ -178,6 +178,7 @@ export interface RuntimeSettings {
     conversationForksV1Enabled?: boolean;
     notificationRoutingV1Enabled?: boolean;
     chatTimersV1Enabled?: boolean;
+    voiceTalkLoopV1Enabled?: boolean;
     typedRunVariablesV1Enabled?: boolean;
     documentEditingV1Enabled?: boolean;
     canvasWidgetsV1Enabled?: boolean;

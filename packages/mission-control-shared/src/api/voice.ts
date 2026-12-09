@@ -57,16 +57,23 @@ export async function startVoiceTalkSession(input?: {
   });
 }
 
-export async function stopVoiceTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+/** `keepalive` lets the stop finish while the page is being closed or reloaded. */
+export async function stopVoiceTalkSession(
+  talkSessionId: string,
+  options: { keepalive?: boolean } = {},
+): Promise<VoiceTalkSessionRecord> {
   return request<VoiceTalkSessionRecord>(`/api/v1/voice/talk/sessions/${encodeURIComponent(talkSessionId)}/stop`, {
     method: "POST",
     body: JSON.stringify({}),
+    ...(options.keepalive ? { keepalive: true } : {}),
   });
 }
 
 // Optional destination operations retain their public bindings and shared request owner.
 export {
   fetchVoiceTalkSessions,
+  synthesizeVoice,
+  updateVoiceTalkSessionState,
   fetchGoogleMeetPrerequisiteStatus,
   fetchGoogleMeetSessions,
   startGoogleMeetSession,
@@ -74,6 +81,8 @@ export {
   createGoogleMeetConsultHandoff,
   stopGoogleMeetSession,
   installVoiceRuntime,
+  fetchVoiceTtsStatus,
+  installVoiceTts,
   selectVoiceRuntimeModel,
   removeVoiceRuntimeModel,
   startVoiceWake,

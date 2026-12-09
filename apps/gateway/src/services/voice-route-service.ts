@@ -3,7 +3,9 @@ import { createRouteService, type RoutePort, type RouteService } from "./route-s
 export const voiceRouteMethods = [
   "getVoiceRuntimeStatus",
   "getVoiceStatus",
+  "getVoiceTtsStatus",
   "installVoiceRuntime",
+  "installVoiceTts",
   "appendGoogleMeetTranscriptChunk",
   "createRealtimeVoiceClientSecret",
   "createGoogleMeetConsultHandoff",
@@ -19,7 +21,9 @@ export const voiceRouteMethods = [
   "stopRealtimeVoiceSession",
   "stopTalkSession",
   "stopVoiceWake",
+  "synthesizeVoice",
   "transcribeVoice",
+  "updateTalkSessionLoopState",
 ] as const;
 
 export type VoiceRouteMethod = (typeof voiceRouteMethods)[number];

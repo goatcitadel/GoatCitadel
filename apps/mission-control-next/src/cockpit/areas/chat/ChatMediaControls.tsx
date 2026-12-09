@@ -9,6 +9,8 @@ export type ChatMediaProps = Pick<
   | "sessionControlBanner"
   | "voiceBusy"
   | "voiceTalkActive"
+  | "voiceTalkLoopEnabled"
+  | "voiceTalkStrip"
   | "voiceInputAvailable"
   | "voiceOutputAvailable"
   | "voiceUnavailableReason"
@@ -52,7 +54,13 @@ export function ChatMediaControls({ props }: { props: ChatMediaProps }) {
           disabled={disabled || !props.voiceInputAvailable || props.voiceBusy}
           onClick={props.onToggleVoiceTalk}
         >
-          {props.voiceTalkActive ? "Stop push-to-talk" : "Push-to-talk"}
+          {props.voiceTalkLoopEnabled
+            ? props.voiceTalkActive
+              ? "Stop talking"
+              : "Talk"
+            : props.voiceTalkActive
+              ? "Stop push-to-talk"
+              : "Push-to-talk"}
         </Button>
         <Button
           size="sm"

@@ -24,6 +24,7 @@ async function withServer(run) {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), "ui-static-cache-"));
   fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>t</title>");
   fs.writeFileSync(path.join(dist, "theme-boot.js"), "document.documentElement.dataset.theme='dark';");
+  fs.writeFileSync(path.join(dist, "voice-capture-worklet.js"), 'registerProcessor("x", class {});');
   fs.mkdirSync(path.join(dist, "assets"));
   fs.writeFileSync(path.join(dist, "assets", "index-abc123.js"), "export {};");
   const port = await freePort();
@@ -66,5 +67,13 @@ test("the unhashed pre-paint theme boot is never cached as immutable, while hash
     assert.equal(versioned.headers.get("cache-control"), "no-store, max-age=0, must-revalidate");
     const page = await fetch(`${base}/chat`);
     assert.equal(page.headers.get("cache-control"), "no-store, max-age=0, must-revalidate");
+  });
+});
+
+test("the unhashed talk-mode capture worklet revalidates so an upgrade replaces it", async () => {
+  await withServer(async (base) => {
+    const worklet = await fetch(`${base}/voice-capture-worklet.js`);
+    assert.equal(worklet.status, 200);
+    assert.equal(worklet.headers.get("cache-control"), "no-store, max-age=0, must-revalidate");
   });
 });

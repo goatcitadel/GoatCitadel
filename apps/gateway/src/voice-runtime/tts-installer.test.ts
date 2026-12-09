@@ -123,7 +123,7 @@ describe("managed piper tts install path", () => {
   });
 
   it("records installer failures in the manifest and rethrows", async () => {
-    mockState.failDownloadFor = "en_US-lessac-medium.onnx";
+    mockState.failDownloadFor = "en_US-ljspeech-medium.onnx";
     await expect(installManagedTtsRuntime()).rejects.toThrow("download blocked");
     await expect(readManagedTtsManifest()).resolves.toMatchObject({
       schemaVersion: 1,

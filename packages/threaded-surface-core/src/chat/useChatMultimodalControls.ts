@@ -20,6 +20,8 @@ import type { LiveVoiceUiState } from "./multimodal-live-voice-start.js";
 import type { createRealtimeVoiceOperation } from "./multimodal-realtime-voice.js";
 import { useChatImageRouting } from "./chat-image-routing";
 import { readSpeakRepliesPreference, SPEAK_REPLIES_PREF_KEY } from "./chat-speak-preference";
+import { useVoiceTalkLoop } from "./useVoiceTalkLoop";
+import type { VoiceTalkObservedTurn } from "./voice-talk-turns";
 export type { ImageGenerationOptions } from "./multimodal-action-types";
 
 // These functions cache code only. Rejected loads are retried on the next explicit action.
@@ -127,6 +129,12 @@ export interface ChatMultimodalInput {
   setError: (value: string | null, source?: ChatErrorSource) => void;
   pushLocalNotice: (message: string, tone?: "neutral" | "warning" | "critical" | "success") => void;
   uploadAttachments: (files: File[], options?: UploadAttachmentOptions) => Promise<boolean>;
+  /** `voiceTalkLoopV1Enabled`: Talk listens hands-free instead of only recording a status. */
+  voiceTalkLoopEnabled?: boolean;
+  /** The newest turn of the open conversation, so talk mode can follow the turn it sent. */
+  latestTurn?: VoiceTalkObservedTurn | null;
+  /** Sends text through the composer's send path. */
+  sendVoiceText?: (text: string) => Promise<void>;
 }
 
 export function useChatMultimodalControls(input: ChatMultimodalInput) {
@@ -162,7 +170,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
   const [transcriptionBusy, setTranscriptionBusy] = useState(false);
   const [talkBusy, setTalkBusy] = useState(false);
   const [realtimeBusy, setRealtimeBusy] = useState(false);
-  const voiceBusy = transcriptionBusy || talkBusy || realtimeBusy;
+  const voiceBusyWithoutLoop = transcriptionBusy || talkBusy || realtimeBusy;
   const [liveVoiceState, setLiveVoiceState] = useState<LiveVoiceUiState>("idle");
   const [liveVoiceMuted, setLiveVoiceMuted] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
@@ -404,6 +412,16 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     }
   }, [getTranscriptAuthority]);
 
+  const talkLoop = useVoiceTalkLoop({
+    selectedSessionId,
+    latestTurn: input.latestTurn,
+    sendVoiceText: input.sendVoiceText,
+    setError: (value) => setError(value),
+    refreshVoiceState,
+  });
+  const talkLoopEnabled = input.voiceTalkLoopEnabled === true && Boolean(input.sendVoiceText);
+  const voiceBusy = voiceBusyWithoutLoop || talkLoop.talkBusy;
+
   useEffect(() => {
     if (!input.deferVoiceReadiness || mediaReadinessRequested) void refreshVoiceState();
   }, [input.deferVoiceReadiness, mediaReadinessRequested, refreshVoiceState, transcriptAuthority]);
@@ -461,6 +479,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
       return;
     }
     lastSpokenMessageIdRef.current = latestAssistantMessageId;
+    // Talk mode reads its own replies aloud; this reply must not be read a second time.
+    if (talkLoop.talkActive) return;
     const utterance = new window.SpeechSynthesisUtterance(latestAssistantContent);
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
@@ -472,6 +492,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     latestAssistantMessageId,
     latestAssistantStatus,
     speakResponsesEnabled,
+    talkLoop.talkActive,
     voiceOutputAvailable,
   ]);
 
@@ -484,7 +505,12 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     [getTranscriptAuthority, mediaGeneration, mediaSelectionRevision, transcriptAuthority],
   );
 
+  const { toggleTalk } = talkLoop;
   const handleToggleVoiceTalk = useCallback(async () => {
+    if (talkLoopEnabled) {
+      if (isMediaScopeCurrent()) await toggleTalk();
+      return;
+    }
     if (!isMediaScopeCurrent() || talkAttemptRef.current) return;
     const attempt = {};
     talkAttemptRef.current = attempt;
@@ -521,6 +547,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     refreshVoiceState,
     selectedSessionId,
     setError,
+    talkLoopEnabled,
+    toggleTalk,
     voiceStatus?.talk?.activeSessionId,
   ]);
 
@@ -846,7 +874,9 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     liveVoiceUnavailableReason,
     voiceInputAvailable,
     voiceOutputAvailable,
-    voiceTalkActive: Boolean(voiceStatus?.talk?.activeSessionId),
+    voiceTalkActive: talkLoopEnabled ? talkLoop.talkActive : Boolean(voiceStatus?.talk?.activeSessionId),
+    voiceTalkLoopEnabled: talkLoopEnabled,
+    voiceTalkStrip: talkLoopEnabled ? talkLoop.talkStrip : null,
     voiceStatusLabel,
     voiceUnavailableReason,
     speakResponsesEnabled,

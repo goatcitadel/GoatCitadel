@@ -34,9 +34,7 @@ import { bindPublicCronCreator } from "./dashboard-cron-authority.js";
 import { CRON_JOBS_LIST_ROUTE_OPTIONS, replyWithCronJobs } from "./dashboard-cron-citadel.js";
 import { cronJobCreateSchema, cronJobUpdateSchema } from "./dashboard-cron-schemas.js";
 
-const memoryQuerySchema = z.object({
-  dir: z.string().default("memory"),
-});
+const memoryQuerySchema = z.object({ dir: z.string().default("memory") });
 
 const cronJobParamsSchema = z.object({
   jobId: z.string().min(1),
@@ -317,6 +315,7 @@ export const updateSettingsSchema = z.object({
       conversationForksV1Enabled: z.boolean().optional(),
       notificationRoutingV1Enabled: z.boolean().optional(),
       chatTimersV1Enabled: z.boolean().optional(),
+      voiceTalkLoopV1Enabled: z.boolean().optional(),
       typedRunVariablesV1Enabled: z.boolean().optional(),
       documentEditingV1Enabled: z.boolean().optional(),
       utilityModelRoutingV1Enabled: z.boolean().optional(),

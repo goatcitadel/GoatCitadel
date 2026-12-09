@@ -99,6 +99,9 @@ export const CitadelVaultSettings = preloadable(async () => ({
 export const DaemonDiagnostics = preloadable(async () => ({
   default: (await import("./DaemonDiagnostics")).DaemonDiagnostics,
 }));
+export const SpokenReplyVoiceSettings = preloadable(async () => ({
+  default: (await import("./SpokenReplyVoiceSettings")).SpokenReplyVoiceSettings,
+}));
 export const VoiceRuntimeSettings = preloadable(async () => ({
   default: (await import("./VoiceRuntimeSettings")).VoiceRuntimeSettings,
 }));
@@ -128,7 +131,7 @@ const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }
   channels: [PublicWebAddressSettings, ChannelsSettings],
   mcp: [McpServersSettings],
   "web-search": [WebSearchSettings],
-  runtime: [ManagedRuntimeSettings, DaemonDiagnostics, VoiceRuntimeSettings],
+  runtime: [ManagedRuntimeSettings, DaemonDiagnostics, VoiceRuntimeSettings, SpokenReplyVoiceSettings],
   providers: [ModelsSettings, ChatThinkingStreamControl, ClaudeCliToolBridgeControl, ClaudeCliWarmContinuationControl],
   "local-ai": [LlamaSetupSettings, LocalAiSettings],
   memory: [MemorySearchSettings],

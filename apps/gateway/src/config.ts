@@ -180,6 +180,8 @@ export interface FeatureFlagsConfig {
   conversationForksV1Enabled?: boolean;
   notificationRoutingV1Enabled?: boolean;
   chatTimersV1Enabled?: boolean;
+  /** Hands-free talk in Chat: microphone, transcript, an ordinary Chat turn, then the reply spoken aloud. */
+  voiceTalkLoopV1Enabled?: boolean;
   typedRunVariablesV1Enabled?: boolean;
   documentEditingV1Enabled?: boolean;
   canvasWidgetsV1Enabled?: boolean;
@@ -954,6 +956,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["conversationForksV1Enabled", process.env.GOATCITADEL_FEATURE_CONVERSATION_FORKS_V1_ENABLED],
     ["notificationRoutingV1Enabled", process.env.GOATCITADEL_FEATURE_NOTIFICATION_ROUTING_V1_ENABLED],
     ["chatTimersV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_TIMERS_V1_ENABLED],
+    ["voiceTalkLoopV1Enabled", process.env.GOATCITADEL_FEATURE_VOICE_TALK_LOOP_V1_ENABLED],
     ["typedRunVariablesV1Enabled", process.env.GOATCITADEL_FEATURE_TYPED_RUN_VARIABLES_V1_ENABLED],
     ["documentEditingV1Enabled", process.env.GOATCITADEL_FEATURE_DOCUMENT_EDITING_V1_ENABLED],
     ["canvasWidgetsV1Enabled", process.env.GOATCITADEL_FEATURE_CANVAS_WIDGETS_V1_ENABLED],

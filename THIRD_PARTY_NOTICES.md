@@ -159,3 +159,11 @@ GoatCitadel distributes adapted Markdown instructions from the sources below. Ea
 | `skills/import-packs/weekly-review-planning` | [Hermes Agent skills/productivity/weekly-review-planning/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/skills/productivity/weekly-review-planning/SKILL.md) | MIT |
 | `skills/import-packs/maps` | [Hermes Agent skills/productivity/maps/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/skills/productivity/maps/SKILL.md) | MIT |
 | `skills/import-packs/weather` | [OpenClaw skills/weather/SKILL.md](https://github.com/openclaw/openclaw/blob/0b53e1442b4b2c15f3bcf63ff840f12605432356/skills/weather/SKILL.md) | MIT |
+
+## Piper and the LJ Speech voice (downloaded on request)
+
+- Not part of this repository or the installers. GoatCitadel downloads them only when an operator installs the voice for spoken replies, checks each file's SHA-256, and runs Piper as a separate program.
+- Piper: https://github.com/rhasspy/piper, release `2023.11.14-2`, MIT. Its archive includes eSpeak NG (https://github.com/espeak-ng/espeak-ng, GPL-3.0), which GoatCitadel neither links to nor redistributes.
+- Voice: `en_US-ljspeech-medium` from https://huggingface.co/rhasspy/piper-voices at `v1.0.0`, trained from scratch on the public domain LJ Speech recordings (https://keithito.com/LJ-Speech-Dataset/).
+- The Lessac voice and the voices fine-tuned from it are not offered: the Lessac recordings are licensed for research only.
+- Pins: `apps/gateway/src/voice-runtime/tts-catalog.ts`.

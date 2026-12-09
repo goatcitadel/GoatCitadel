@@ -119,7 +119,8 @@ function resolveCacheControl(finalPath, requestUrl) {
     finalPath.endsWith(".html") ||
     pathname.endsWith("/sw.js") ||
     pathname.endsWith("/manifest.webmanifest") ||
-    pathname.endsWith("/theme-boot.js")
+    pathname.endsWith("/theme-boot.js") ||
+    pathname.endsWith("/voice-capture-worklet.js")
   ) {
     return "no-store, max-age=0, must-revalidate";
   }

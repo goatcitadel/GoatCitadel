@@ -58,7 +58,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 908: count announcing elements once and exclude explicit aria-live="off".
 // The Subagents capability guidance is static status text and no longer announces.
 // 908: Chat's learned-skill notice announces why Undo or Switch on did not happen. Its title is not announced.
-export const LIVE_REGION_BUDGET = 908;
+// 909: Settings › Advanced announces the spoken-reply voice's install and sample outcomes in one element.
+// 910: Chat announces each change of the hands-free talk strip (listening, working, speaking, waiting, blocked).
+export const LIVE_REGION_BUDGET = 910;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

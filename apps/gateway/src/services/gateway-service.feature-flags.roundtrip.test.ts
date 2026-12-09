@@ -33,6 +33,7 @@ const ALL_FLAGS_SET: Required<FeatureFlagsConfig> = {
   conversationForksV1Enabled: true,
   notificationRoutingV1Enabled: true,
   chatTimersV1Enabled: true,
+  voiceTalkLoopV1Enabled: true,
   channelVoiceInboundV1Enabled: true,
   plannerFastPathV1Disabled: true,
   parallelToolExecutionV1Disabled: true,

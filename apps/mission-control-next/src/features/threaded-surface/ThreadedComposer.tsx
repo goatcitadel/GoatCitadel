@@ -31,6 +31,7 @@ import { ThreadedComposerBanners } from "./ThreadedComposerBanners";
 import { ThreadedComposerSendOptions } from "./ThreadedComposerSendOptions";
 import { ThreadedComposerContextInputs } from "./ThreadedComposerContextInputs";
 import { useProjectSwitchReview } from "./useProjectSwitchReview";
+import { DeferredChatTalkStrip } from "../../cockpit/areas/chat/DeferredChatTalkStrip";
 
 export { computeUsageTotals, formatCostLabel, formatTokenLabel, formatUsageLabel } from "./threaded-composer-usage";
 
@@ -299,11 +300,15 @@ export function ThreadedComposer({ props }: { props: MissionThreadedActiveSessio
       onSelect: () => props.onToggleLiveVoice?.(),
     },
     {
-      label: props.voiceBusy
-        ? "Push-to-talk listening..."
-        : props.voiceTalkActive
-          ? "Stop push-to-talk"
-          : "Push-to-talk",
+      label: props.voiceTalkLoopEnabled
+        ? props.voiceTalkActive
+          ? "Stop talking"
+          : "Talk"
+        : props.voiceBusy
+          ? "Push-to-talk listening..."
+          : props.voiceTalkActive
+            ? "Stop push-to-talk"
+            : "Push-to-talk",
       disabled: !props.voiceInputAvailable || props.voiceBusy || composerActionDisabled,
       active: Boolean(props.voiceTalkActive),
       onSelect: () => props.onToggleVoiceTalk?.(),
@@ -380,6 +385,8 @@ export function ThreadedComposer({ props }: { props: MissionThreadedActiveSessio
         scopeCandidateId={scopeCandidateId}
         onScopeCandidateChange={setScopeCandidateId}
       />
+
+      <DeferredChatTalkStrip state={props.voiceTalkStrip ?? null} onToggle={() => props.onToggleVoiceTalk?.()} />
 
       <div className="mc-next-composer-input-shell">
         <textarea

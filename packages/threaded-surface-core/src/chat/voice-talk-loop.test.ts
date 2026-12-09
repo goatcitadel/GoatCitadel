@@ -1,0 +1,239 @@
+import { describe, expect, it, vi } from "vitest";
+import { createVoiceTalkLoop, type VoiceTalkLoopDeps, type VoiceTalkTurnOutcome } from "./voice-talk-loop";
+
+const FRAME_SAMPLES = 1_280;
+const FRAMES_PER_SECOND = 12.5;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+async function settle() {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve();
+}
+
+function setup(overrides: Partial<VoiceTalkLoopDeps> = {}) {
+  let onFrame: ((frame: Float32Array) => void) | undefined;
+  const close = vi.fn();
+  const states: string[] = [];
+  const deps = {
+    openMicrophone: vi.fn(async (listener: (frame: Float32Array) => void) => {
+      onFrame = listener;
+      return { sampleRate: 16_000, close };
+    }),
+    transcribe: vi.fn(async (_wav: Uint8Array, _signal: AbortSignal) => "what is on today"),
+    sendTurn: vi.fn(
+      async (_text: string, _signal: AbortSignal): Promise<VoiceTalkTurnOutcome> => ({
+        kind: "reply",
+        text: "Two meetings.",
+      }),
+    ),
+    speak: vi.fn(async (_text: string, _signal: AbortSignal) => undefined),
+    onChange: vi.fn((snapshot: { state: string; waitingForApproval: boolean }) => {
+      states.push(snapshot.waitingForApproval ? `${snapshot.state}:approval` : snapshot.state);
+    }),
+    onError: vi.fn(),
+    ...overrides,
+  };
+  const loop = createVoiceTalkLoop(deps);
+  const hear = (level: number, seconds: number) => {
+    for (let index = 0; index < Math.ceil(seconds * FRAMES_PER_SECOND); index += 1) {
+      onFrame?.(new Float32Array(FRAME_SAMPLES).fill(level));
+    }
+  };
+  return { loop, deps, close, states, hear };
+}
+
+describe("voice talk loop", () => {
+  it("turns speech into a Chat turn, speaks the reply, and listens again", async () => {
+    const { loop, deps, states, hear } = setup();
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.sendTurn).toHaveBeenCalledWith("what is on today", expect.any(AbortSignal));
+    expect(deps.speak).toHaveBeenCalledWith("Two meetings.", expect.any(AbortSignal));
+    expect(states).toEqual(["listening", "transcribing", "thinking", "speaking", "listening"]);
+  });
+
+  it("keeps listening through a pause shorter than three seconds", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 2.5);
+    hear(0.2, 1);
+    hear(0, 2.5);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    hear(0, 0.6);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a 16-bit mono WAV that includes the moment before speech was noticed", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    const wav = deps.transcribe.mock.calls[0]![0];
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe("RIFF");
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getUint32(40, true)).toBe(wav.byteLength - 44);
+    expect(view.getInt16(44, true)).toBe(Math.round(0.001 * 32_767));
+  });
+
+  it("ignores silence and a click too short to be speech", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0, 5);
+    hear(0.5, 0.08);
+    hear(0, 5);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("ends a turn that never goes quiet", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.2, 61);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens again without a turn when nothing was understood", async () => {
+    const { loop, deps, states, hear } = setup({ transcribe: vi.fn(async () => "  ") });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.sendTurn).not.toHaveBeenCalled();
+    expect(states).toEqual(["listening", "transcribing", "listening"]);
+  });
+
+  it("barge-in stops playback", async () => {
+    let speechSignal: AbortSignal | undefined;
+    const { loop, deps, hear } = setup({
+      speak: vi.fn(
+        (_text: string, signal: AbortSignal) =>
+          new Promise<void>((resolve) => {
+            speechSignal = signal;
+            signal.addEventListener("abort", () => resolve());
+          }),
+      ),
+    });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(loop.snapshot().state).toBe("speaking");
+    hear(0.015, 1);
+    expect(speechSignal?.aborted).toBe(false);
+    hear(0.2, 0.5);
+    expect(speechSignal?.aborted).toBe(true);
+    expect(loop.snapshot().state).toBe("listening");
+    hear(0, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(2);
+  });
+
+  it("approval pauses the loop", async () => {
+    const resolved = deferred<VoiceTalkTurnOutcome>();
+    const { loop, deps, close, states, hear } = setup({
+      sendTurn: vi.fn(async (): Promise<VoiceTalkTurnOutcome> => ({ kind: "approval", resolved: resolved.promise })),
+    });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.speak).toHaveBeenLastCalledWith("This needs your approval in Chat.", expect.any(AbortSignal));
+    expect(loop.snapshot()).toEqual({ state: "idle", waitingForApproval: true });
+    expect(close).toHaveBeenCalledTimes(1);
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+
+    resolved.resolve({ kind: "reply", text: "Sent." });
+    await settle();
+    expect(deps.speak).toHaveBeenLastCalledWith("Sent.", expect.any(AbortSignal));
+    expect(deps.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(states.slice(-3)).toEqual(["idle:approval", "speaking", "listening"]);
+    // The notice is read with the microphone off, so it is shown as waiting, not as an interruptible reply.
+    expect(states).toContain("speaking:approval");
+    expect(states.indexOf("speaking:approval")).toBeLessThan(states.indexOf("idle:approval"));
+  });
+
+  it("speaks the pause notice the turn asks for", async () => {
+    const { loop, deps, hear } = setup({
+      sendTurn: vi.fn(
+        async (): Promise<VoiceTalkTurnOutcome> => ({
+          kind: "approval",
+          notice: "This needs your answer in Chat.",
+          resolved: new Promise<VoiceTalkTurnOutcome>(() => undefined),
+        }),
+      ),
+    });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.speak).toHaveBeenLastCalledWith("This needs your answer in Chat.", expect.any(AbortSignal));
+  });
+
+  it("stop releases the microphone and drops work in flight", async () => {
+    const transcript = deferred<string>();
+    const { loop, deps, close, hear } = setup({ transcribe: vi.fn(() => transcript.promise) });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    loop.stop();
+    transcript.resolve("delete everything");
+    await settle();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(deps.sendTurn).not.toHaveBeenCalled();
+    expect(loop.snapshot().state).toBe("idle");
+  });
+
+  it("releases a microphone that opens after stop", async () => {
+    const opened = deferred<{ sampleRate: number; close: () => void }>();
+    const close = vi.fn();
+    const { loop } = setup({ openMicrophone: vi.fn(() => opened.promise) });
+    const starting = loop.start();
+    loop.stop();
+    opened.resolve({ sampleRate: 16_000, close });
+    await starting;
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(loop.snapshot().state).toBe("idle");
+  });
+
+  it("stops and reports a failure", async () => {
+    const failure = new Error("Transcription failed.");
+    const { loop, deps, close, hear } = setup({ transcribe: vi.fn(async () => Promise.reject(failure)) });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.onError).toHaveBeenCalledWith(failure);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(loop.snapshot().state).toBe("idle");
+  });
+
+  it("reports a refused microphone and stays idle", async () => {
+    const refused = new Error("Permission denied");
+    const { loop, deps } = setup({ openMicrophone: vi.fn(async () => Promise.reject(refused)) });
+    await loop.start();
+    expect(deps.onError).toHaveBeenCalledWith(refused);
+    expect(loop.snapshot().state).toBe("idle");
+  });
+});

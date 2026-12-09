@@ -58,6 +58,9 @@ vi.mock("./IntegrationConnectionsSettings", () => ({
 }));
 vi.mock("./ManagedRuntimeSettings", () => ({ ManagedRuntimeSettings: () => <OwnerProbe name="Runtime owner" /> }));
 vi.mock("./DaemonDiagnostics", () => ({ DaemonDiagnostics: () => <OwnerProbe name="Daemon owner" /> }));
+vi.mock("./SpokenReplyVoiceSettings", () => ({
+  SpokenReplyVoiceSettings: () => <OwnerProbe name="Spoken voice owner" />,
+}));
 vi.mock("./VoiceRuntimeSettings", () => ({ VoiceRuntimeSettings: () => <OwnerProbe name="Voice owner" /> }));
 vi.mock("./LlamaSetupSettings", () => ({ LlamaSetupSettings: () => <OwnerProbe name="Llama owner" /> }));
 vi.mock("./CitadelOverviewSettings", () => ({ CitadelOverviewSettings: () => <OwnerProbe name="Overview owner" /> }));
@@ -248,6 +251,8 @@ describe("Settings section tabs", () => {
     expect(container.querySelector('a[href="/settings/advanced#managed-runtime"]')?.textContent).toBe(
       "Advanced › Runtime configuration",
     );
+    await render("/settings/advanced?shell=cockpit#spoken-reply-voice");
+    expect(container.textContent).toContain("Spoken voice owner");
     await render("/settings/advanced?shell=cockpit#managed-runtime");
     await vi.waitFor(() => expect(container.textContent).toContain("Runtime owner"));
     expect(container.textContent).not.toContain("Llama owner");

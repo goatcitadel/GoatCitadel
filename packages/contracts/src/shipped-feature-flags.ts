@@ -39,6 +39,7 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   conversationForksV1Enabled: true,
   notificationRoutingV1Enabled: true,
   chatTimersV1Enabled: true,
+  voiceTalkLoopV1Enabled: true,
   typedRunVariablesV1Enabled: true,
   documentEditingV1Enabled: true,
   channelVoiceInboundV1Enabled: true,

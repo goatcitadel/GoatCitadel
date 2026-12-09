@@ -4,6 +4,7 @@ import type { TtsRuntimeStatus } from "../voice-runtime/tts-status.js";
 import {
   MAX_TTS_OUTPUT_BYTES,
   MAX_TTS_TEXT_CHARS,
+  PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS,
   PIPER_SYNTHESIZE_TIMEOUT_MS,
   synthesizeSpeech,
   truncateTtsText,
@@ -31,10 +32,13 @@ function createFakeRunner(options: {
   onPiper?: (args: string[], stdinText?: string) => void | Promise<void>;
   piperError?: unknown;
   ffmpegError?: unknown;
-}): { runner: TtsProcessRunner; calls: Array<{ file: string; args: string[]; stdinText?: string }> } {
-  const calls: Array<{ file: string; args: string[]; stdinText?: string }> = [];
+}): {
+  runner: TtsProcessRunner;
+  calls: Array<{ file: string; args: string[]; stdinText?: string; timeoutMs: number }>;
+} {
+  const calls: Array<{ file: string; args: string[]; stdinText?: string; timeoutMs: number }> = [];
   const runner: TtsProcessRunner = async (file, args, runOptions) => {
-    calls.push({ file, args, stdinText: runOptions.stdinText });
+    calls.push({ file, args, stdinText: runOptions.stdinText, timeoutMs: runOptions.timeoutMs });
     if (file === "/fake/piper") {
       if (options.piperError) {
         throw options.piperError;
@@ -133,6 +137,11 @@ describe("synthesizeSpeech", () => {
     expect(calls).toEqual([]);
   });
 
+  it("leaves time to speak the longest reply on a slower computer", () => {
+    // 2,000 characters took the real Piper 22 seconds on a desktop PC.
+    expect(PIPER_SYNTHESIZE_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+  });
+
   it("surfaces a clean timeout error when the piper subprocess is killed on timeout", async () => {
     const timeoutError = Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM" });
     const { runner } = createFakeRunner({ piperError: timeoutError });
@@ -141,7 +150,7 @@ describe("synthesizeSpeech", () => {
         { text: "hello" },
         { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => "/fake/ffmpeg", runProcess: runner },
       ),
-    ).rejects.toThrow(`TTS synthesis timed out after ${PIPER_SYNTHESIZE_TIMEOUT_MS}ms`);
+    ).rejects.toThrow(`TTS synthesis timed out after ${PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS}ms`);
   });
 
   it("surfaces a clean timeout error when the ffmpeg conversion is killed on timeout", async () => {
@@ -182,6 +191,34 @@ describe("synthesizeSpeech", () => {
     const oggPath = ffmpegCall?.args[ffmpegCall.args.length - 1];
     await expect(fs.access(wavPath as string)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.access(oggPath as string)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("returns Piper's WAV without ffmpeg when asked for WAV", async () => {
+    const { runner, calls } = createFakeRunner({});
+    const result = await synthesizeSpeech(
+      { text: "hello", format: "wav" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => undefined, runProcess: runner },
+    );
+    expect(result.mimeType).toBe("audio/wav");
+    expect(Buffer.from(result.bytesBase64, "base64").toString()).toBe("RIFFfakewav");
+    expect(calls.map((call) => call.file)).toEqual(["/fake/piper"]);
+    const wavPath = calls[0]?.args.at(-1);
+    await expect(fs.access(wavPath as string)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("gives browser speech a longer Piper budget than channel voice notes", async () => {
+    const wav = createFakeRunner({});
+    await synthesizeSpeech(
+      { text: "hello", format: "wav" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => undefined, runProcess: wav.runner },
+    );
+    const ogg = createFakeRunner({});
+    await synthesizeSpeech(
+      { text: "hello" },
+      { getTtsStatus: async () => readyStatus(), getFfmpegPath: async () => "/fake/ffmpeg", runProcess: ogg.runner },
+    );
+    expect(wav.calls.find((call) => call.file === "/fake/piper")?.timeoutMs).toBe(60_000);
+    expect(ogg.calls.find((call) => call.file === "/fake/piper")?.timeoutMs).toBe(15_000);
   });
 
   it("truncateTtsText leaves short text intact", () => {

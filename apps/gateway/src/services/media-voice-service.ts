@@ -24,8 +24,12 @@ import type {
   VoiceRuntimeInstallRequest,
   VoiceRuntimeStatus,
   VoiceStatus,
+  VoiceTalkLoopState,
   VoiceTalkSessionRecord,
+  VoiceSynthesizeRequest,
+  VoiceSynthesizeResponse,
   VoiceTranscribeResponse,
+  VoiceTtsStatus,
 } from "@goatcitadel/contracts";
 import {
   installManagedVoiceRuntime,
@@ -33,7 +37,8 @@ import {
   selectManagedVoiceModel,
 } from "../voice-runtime/installer.js";
 import { getManagedVoiceRuntimeStatus } from "../voice-runtime/status.js";
-import { synthesizeSpeech as synthesizeSpeechImpl } from "./media-voice-tts.js";
+import { synthesizeSpeech as synthesizeSpeechImpl, type SynthesizeSpeechInput } from "./media-voice-tts.js";
+import { installVoiceTtsRuntime, readVoiceTtsStatus } from "./voice-tts-runtime.js";
 import {
   OpenAIRealtimeVoiceError,
   OpenAIRealtimeVoiceService,
@@ -679,21 +684,37 @@ export class MediaVoiceService {
    * managed Piper runtime (ogg/opus output). See `media-voice-tts.ts` for the
    * subprocess discipline and the governance posture note.
    */
-  public async synthesizeSpeech(input: { text: string; voice?: string }): Promise<{
+  public async synthesizeSpeech(input: SynthesizeSpeechInput): Promise<{
     bytesBase64: string;
     mimeType: string;
   }> {
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.synthesize.start",
-      message: "Starting TTS synthesis",
-      context: {
-        chars: input.text?.length ?? 0,
-        voice: input.voice,
-      },
+    await this.recordVoiceInfo("voice.synthesize.start", "Starting TTS synthesis", {
+      chars: input.text?.length ?? 0,
+      voice: input.voice,
     });
     return synthesizeSpeechImpl(input);
+  }
+
+  /** Speaks text for the operator's browser, which plays WAV without ffmpeg. */
+  public async synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
+    return await this.synthesizeSpeech({ text: input.text, format: "wav" });
+  }
+
+  public async getVoiceTtsStatus(): Promise<VoiceTtsStatus> {
+    return await readVoiceTtsStatus();
+  }
+
+  public async installVoiceTts(): Promise<VoiceTtsStatus> {
+    await this.recordVoiceInfo("voice.tts.install.start", "Installing the voice for spoken replies");
+    return await installVoiceTtsRuntime();
+  }
+
+  private async recordVoiceInfo(
+    event: string,
+    message: string,
+    context?: DevDiagnosticInput["context"],
+  ): Promise<void> {
+    await this.deps.recordDevDiagnostic({ level: "info", category: "voice", event, message, context });
   }
 
   // ── Voice status & runtime ──────────────────────────────────────────────
@@ -819,7 +840,26 @@ export class MediaVoiceService {
 
   // ── Talk sessions ───────────────────────────────────────────────────────
 
-  public async startTalkSession(input?: {
+  /**
+   * Talk start and stop each read the talk status and then write it. Running them one at a time keeps two tabs from
+   * both starting Talk, and keeps a stop from clearing a session started while it ran.
+   */
+  private talkControl: Promise<unknown> = Promise.resolve();
+
+  private serializeTalkControl<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.talkControl.then(work, work);
+    this.talkControl = next.catch(() => undefined);
+    return next;
+  }
+
+  public startTalkSession(input?: {
+    mode?: "push_to_talk" | "wake";
+    sessionId?: string;
+  }): Promise<VoiceTalkSessionRecord> {
+    return this.serializeTalkControl(() => this.startTalkSessionNow(input));
+  }
+
+  private async startTalkSessionNow(input?: {
     mode?: "push_to_talk" | "wake";
     sessionId?: string;
   }): Promise<VoiceTalkSessionRecord> {
@@ -914,7 +954,11 @@ export class MediaVoiceService {
     );
   }
 
-  public async stopTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+  public stopTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+    return this.serializeTalkControl(() => this.stopTalkSessionNow(talkSessionId));
+  }
+
+  private async stopTalkSessionNow(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
     const now = new Date().toISOString();
     const row = (await this.deps.gatewaySql
       .prepare(
@@ -932,6 +976,12 @@ export class MediaVoiceService {
       state: "running",
       createdAt: now,
     });
+    // A repeated stop is already done: it only finishes clearing a status that still names this session (an earlier
+    // stop whose status write failed), never a newer session's, and announces nothing.
+    if (payload.state === "stopped") {
+      await this.clearTalkStatusFor(talkSessionId, payload.mode, now, { whenUnset: false });
+      return payload;
+    }
     const stopped: VoiceTalkSessionRecord = {
       ...payload,
       state: "stopped",
@@ -950,17 +1000,61 @@ export class MediaVoiceService {
         updatedAt: now,
         talkSessionId,
       });
-    await this.deps.storage.systemSettings.set("voice_talk_status_v1", {
-      activeSessionId: undefined,
-      state: "stopped",
-      mode: stopped.mode,
-      updatedAt: now,
-    });
+    await this.clearTalkStatusFor(talkSessionId, stopped.mode, now, { whenUnset: true });
     await this.deps.publishRealtime("system", "voice", {
       type: "voice_talk_stopped",
       talkSessionId,
     });
     return stopped;
+  }
+
+  /** Clears the active talk status only when it names this session; another tab may have started a newer one. */
+  private async clearTalkStatusFor(
+    talkSessionId: string,
+    mode: VoiceTalkSessionRecord["mode"],
+    now: string,
+    options: { whenUnset: boolean },
+  ): Promise<void> {
+    const settings = this.deps.storage.systemSettings;
+    const active = (await settings.get<{ activeSessionId?: string }>("voice_talk_status_v1"))?.value?.activeSessionId;
+    if (active ? active !== talkSessionId : !options.whenUnset) return;
+    await settings.set("voice_talk_status_v1", { activeSessionId: undefined, state: "stopped", mode, updatedAt: now });
+  }
+
+  public async updateTalkSessionLoopState(
+    talkSessionId: string,
+    loopState: VoiceTalkLoopState,
+  ): Promise<VoiceTalkSessionRecord> {
+    const now = new Date().toISOString();
+    const sql = this.deps.gatewaySql;
+    const row = (await sql
+      .prepare("SELECT payload_json FROM voice_sessions WHERE talk_session_id = ?")
+      .get(talkSessionId)) as { payload_json: string } | undefined;
+    if (!row) {
+      throw new Error(`Unknown talk session: ${talkSessionId}`);
+    }
+    const stoppedError = new Error(`Talk session ${talkSessionId} is stopped.`);
+    const payload = safeJsonParse<VoiceTalkSessionRecord | null>(row.payload_json, null);
+    if (!payload || payload.state === "stopped") throw stoppedError;
+    const updated: VoiceTalkSessionRecord = {
+      ...payload,
+      loopState,
+      loopUpdatedAt: now,
+      ...(loopState === "thinking" ? { lastTranscriptAt: now } : {}),
+    };
+    // A Stop that lands between the read and this write wins: the guard keeps the stopped record.
+    const result = await sql
+      .prepare(
+        `
+      UPDATE voice_sessions
+      SET payload_json = @payloadJson, updated_at = @updatedAt
+      WHERE talk_session_id = @talkSessionId AND state = 'running'
+    `,
+      )
+      .run({ payloadJson: JSON.stringify(updated), updatedAt: now, talkSessionId });
+    if (result.changes === 0) throw stoppedError;
+    await this.deps.publishRealtime("system", "voice", { type: "voice_talk_state", talkSessionId, loopState });
+    return updated;
   }
 
   // ── OpenAI Realtime live voice ─────────────────────────────────────────
