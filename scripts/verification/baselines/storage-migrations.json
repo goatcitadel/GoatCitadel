@@ -2072,9 +2072,9 @@
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 247,
+      "expectedCount": 248,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 247,
+      "expectedLastVersion": 248,
       "migrations": [
         {
           "version": 1,
@@ -3570,6 +3570,13 @@
           "definitionSha256": "d0e9df04a8c22fc84cabdd8427c7c373f61030825d99bb7ccae6733f7a5ace18",
           "sqlPayloadSha256": "7aa2fa0e4c730a3d66064b15d50ff5101fee49cacbe54d60024916fd169e3e8b",
           "runtimeIntegritySha256": "55599dcade8053c8ad638d34580ec4a789b2aab7b088d66a8c9cd3bbf6089e06"
+        },
+        {
+          "version": 248,
+          "name": "governed_lifecycle_requirement_convergence",
+          "definitionSha256": "2e6a4cb4c825cd1bfff81122d582e7750430575e1d58c913a8a08fa32a7a79a2",
+          "sqlPayloadSha256": "0bacb748ef62bae514d1d4b57dcec20b8ce00c94bd66c61eb9712b4c7300819a",
+          "runtimeIntegritySha256": "5f4fb8c4f1ee034cabe0b013f06ba280d20d9a15e2cdbccf6ee7581688f9bb07"
         }
       ]
     }

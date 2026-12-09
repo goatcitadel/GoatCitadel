@@ -1015,18 +1015,19 @@ test("current registries and checked-in manifest cover every migration exactly",
   // manifest so an accidental registry-plus-manifest edit cannot self-certify.
   assert.equal(sqlite.migrations.length, 294);
   assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 294]);
-  assert.equal(postgres.migrations.length, 247);
-  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 247]);
+  assert.equal(postgres.migrations.length, 248);
+  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 248]);
   assert.equal(sqlite.migrations.at(-1)?.name, "remembered_approval_grants");
-  assert.equal(postgres.migrations.at(-1)?.name, "remembered_approval_grants");
+  assert.equal(postgres.migrations.at(-1)?.name, "governed_lifecycle_requirement_convergence");
+  assert.equal(postgres.migrations.at(-2)?.name, "remembered_approval_grants");
   assert.equal(sqlite.migrations.at(-2)?.name, "trigger_storage_convergence");
-  assert.equal(postgres.migrations.at(-2)?.name, "trigger_storage_convergence");
+  assert.equal(postgres.migrations.at(-3)?.name, "trigger_storage_convergence");
   assert.equal(sqlite.migrations.at(-3)?.name, "trigger_storage");
-  assert.equal(postgres.migrations.at(-3)?.name, "trigger_storage");
+  assert.equal(postgres.migrations.at(-4)?.name, "trigger_storage");
   assert.equal(sqlite.migrations.at(-4)?.name, "chat_stream_sequence_reconcile");
-  assert.equal(postgres.migrations.at(-4)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(postgres.migrations.at(-5)?.name, "chat_stream_sequence_reconcile");
   assert.equal(sqlite.migrations.at(-5)?.name, "chat_stream_sequence_backfill");
-  assert.equal(postgres.migrations.at(-5)?.name, "chat_stream_sequence_backfill");
+  assert.equal(postgres.migrations.at(-6)?.name, "chat_stream_sequence_backfill");
   assert.equal(sqlite.migrations.find((record) => record.version === 288)?.name, "learning_schema_convergence");
   assert.equal(postgres.migrations.find((record) => record.version === 241)?.name, "learning_schema_convergence");
   assert.equal(sqlite.migrations.find((record) => record.version === 287)?.name, "canonical_memory_note_origins");

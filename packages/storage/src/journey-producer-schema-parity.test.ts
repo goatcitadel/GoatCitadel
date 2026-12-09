@@ -193,6 +193,55 @@ describe("HX-402 journey-producer schema parity (SQLite 175 / PostgreSQL 117)", 
       assert.match(sql, /(?:strftime\('%Y-%m-%dT%H:%M:%fZ', 'now'\)|clock_timestamp\(\))/u);
     }
   });
+
+  it("enforces lifecycle requirements and immutability on populated SQLite tables", () => {
+    const event = new GovernedLifecycleEventRepository(db).create(governedEvent());
+    assertLifecycleInsertGuards(db, event.eventId);
+
+    const improvements = new ImprovementLifecycleOperationRepository(db);
+    const intent = {
+      operationId: "sqlite-parity-operation",
+      idempotencyKey: "sqlite-parity-intent",
+      workspaceId: "workspace-1",
+      operationKind: "activate" as const,
+      targetKind: "improvement_activation" as const,
+      targetId: "activation-1",
+      actorId: "operator-1",
+      createdAt: "2026-07-23T12:00:00.000Z",
+    };
+    improvements.createIntent({
+      ...intent,
+      approvalId: "sqlite-parity-approval",
+      requestSha256: computeImprovementLifecycleRequestSha256(intent),
+    });
+    const claim = improvements.claim({
+      operationId: intent.operationId,
+      workerId: "sqlite-parity-worker",
+      claimedAt: intent.createdAt,
+      leaseExpiresAt: "2126-07-23T12:06:00.000Z",
+    });
+    const inspection = improvements.recordInspection({
+      inspectionId: "sqlite-parity-inspection",
+      operationId: intent.operationId,
+      claimGeneration: claim.claimGeneration,
+      observedStateSha256: OBSERVED_SHA,
+      disposition: "matches_intent",
+      observedAt: "2026-07-23T12:02:00.000Z",
+    });
+    const result = { disposition: "applied" };
+    improvements.settle({
+      operationId: intent.operationId,
+      claimGeneration: claim.claimGeneration,
+      inspectionId: inspection.inspectionId,
+      observedStateSha256: inspection.observedStateSha256,
+      settlementId: "sqlite-parity-settlement",
+      disposition: "applied",
+      result,
+      resultSha256: computeImprovementLifecycleResultSha256(result),
+      settledAt: "2026-07-23T12:03:00.000Z",
+    });
+    assertLifecycleTablesAreImmutable(db);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -606,29 +655,8 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.deepEqual(improvements.settle(retriedSettlement), retriedSettlement);
         assert.deepEqual(improvements.listUnsettled("workspace-1"), []);
 
-        new GovernedLifecycleEventRepository(db).create(coupled.event);
-        const sqliteImprovements = new ImprovementLifecycleOperationRepository(db);
-        sqliteImprovements.createIntent(intent);
-        sqliteImprovements.claim(currentClaim!);
-        sqliteImprovements.recordInspection(winningInspection);
-        sqliteImprovements.settle(settlement);
-        for (const [dialect, databaseClient] of [
-          ["SQLite", db],
-          ["PostgreSQL", liveDb],
-        ] as const) {
-          for (const [table, [key]] of Object.entries(TABLE_COLUMNS)) {
-            assert.throws(
-              () => databaseClient.prepare(`UPDATE "${table}" SET "${key}" = "${key}"`).run(),
-              /immutable/u,
-              `${dialect} ${table} accepted UPDATE`,
-            );
-            assert.throws(
-              () => databaseClient.prepare(`DELETE FROM "${table}"`).run(),
-              /immutable/u,
-              `${dialect} ${table} accepted DELETE`,
-            );
-          }
-        }
+        assertLifecycleInsertGuards(liveDb, coupled.event.eventId);
+        assertLifecycleTablesAreImmutable(liveDb);
       } finally {
         liveDb.close();
         await migrations.close().catch(() => undefined);
@@ -642,6 +670,55 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
 
 function tableColumns(client: DatabaseClient, table: string): string[] {
   return (client.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((row) => row.name);
+}
+
+function assertLifecycleInsertGuards(client: DatabaseClient, validEventId: string): void {
+  const insert = client.prepare(`
+    INSERT INTO governed_lifecycle_events (
+      schema_version, event_id, idempotency_key, domain, operation, target_kind, target_id,
+      material_sha256, scope_kind, workspace_id, actor_id, actor_type, session_id, turn_id,
+      source_required, approval_required, source_kind, source_id, approval_id, occurred_at, recorded_at
+    )
+    SELECT schema_version, @eventId, @eventId, domain, operation, target_kind, target_id,
+      material_sha256, @scopeKind, @workspaceId, actor_id, actor_type, session_id, turn_id,
+      source_required, approval_required, @sourceKind, @sourceId, @approvalId, occurred_at, recorded_at
+    FROM governed_lifecycle_events WHERE event_id = @validEventId
+  `);
+  const valid = {
+    validEventId,
+    scopeKind: "workspace",
+    workspaceId: "workspace-1",
+    sourceKind: "memory_history",
+    sourceId: "change-1",
+    approvalId: "approval-pg-1",
+  };
+  insert.run({ ...valid, eventId: "parity-guard-control" });
+  assert.ok(client.prepare("SELECT 1 FROM governed_lifecycle_events WHERE event_id = ?").get("parity-guard-control"));
+  const invalid = {
+    "missing-approval": { approvalId: null },
+    "missing-source-id": { sourceId: null },
+    "missing-source-kind": { sourceKind: null },
+    "missing-workspace": { workspaceId: null },
+    "global-with-workspace": { scopeKind: "global" },
+  };
+  for (const [eventId, overrides] of Object.entries(invalid)) {
+    assert.throws(
+      () => insert.run({ ...valid, ...overrides, eventId }),
+      /check constraint/iu,
+      `${eventId} unexpectedly passed lifecycle admission`,
+    );
+  }
+}
+
+function assertLifecycleTablesAreImmutable(client: DatabaseClient): void {
+  for (const [table, [key]] of Object.entries(TABLE_COLUMNS)) {
+    assert.throws(
+      () => client.prepare(`UPDATE "${table}" SET "${key}" = "${key}"`).run(),
+      /immutable/u,
+      `${table} accepted UPDATE`,
+    );
+    assert.throws(() => client.prepare(`DELETE FROM "${table}"`).run(), /immutable/u, `${table} accepted DELETE`);
+  }
 }
 
 type ClaimWorkerResult = { ok: true; claimGeneration: number; workerId: string } | { ok: false; error: string };

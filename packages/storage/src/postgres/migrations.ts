@@ -15544,6 +15544,29 @@ ALTER TABLE tool_grants
     `,
     integritySha256: "55599dcade8053c8ad638d34580ec4a789b2aab7b088d66a8c9cd3bbf6089e06",
   },
+  {
+    version: 248,
+    name: "governed_lifecycle_requirement_convergence",
+    // The generated PostgreSQL bootstrap omitted the unnamed row checks from v117.
+    // Named constraints preserve these invariants on both fresh and upgraded schemas.
+    sql: `
+ALTER TABLE governed_lifecycle_events
+  ADD CONSTRAINT gc_lifecycle_event_scope_check CHECK (
+    (scope_kind = 'workspace' AND workspace_id IS NOT NULL AND length(TRIM(workspace_id)) BETWEEN 1 AND 256)
+    OR (scope_kind = 'global' AND workspace_id IS NULL)
+  ),
+  ADD CONSTRAINT gc_lifecycle_event_turn_scope_check CHECK (turn_id IS NULL OR session_id IS NOT NULL),
+  ADD CONSTRAINT gc_lifecycle_event_approval_check CHECK (
+    (approval_required = 1 AND approval_id IS NOT NULL)
+    OR (approval_required = 0 AND approval_id IS NULL)
+  ),
+  ADD CONSTRAINT gc_lifecycle_event_source_required_check CHECK (
+    source_required = 0 OR (source_kind IS NOT NULL AND source_id IS NOT NULL)
+  ),
+  ADD CONSTRAINT gc_lifecycle_event_source_pair_check CHECK ((source_kind IS NULL) = (source_id IS NULL));
+    `,
+    integritySha256: "5f4fb8c4f1ee034cabe0b013f06ba280d20d9a15e2cdbccf6ee7581688f9bb07",
+  },
 ];
 
 function buildWorkspacePathBridgePosixFlavorPostgresSql(): string {
