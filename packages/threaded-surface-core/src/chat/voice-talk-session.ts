@@ -8,18 +8,22 @@ export const VOICE_TALK_LEFTOVER_AFTER_MS = 60_000;
 
 export const VOICE_TALK_IN_USE_MESSAGE = "Talk is on in another tab or window. Stop it there first.";
 export const VOICE_TALK_ENDED_ELSEWHERE_MESSAGE = "Talk was ended in another tab or window.";
+export const VOICE_TALK_UNCHECKED_MESSAGE = "Talk couldn't check whether it is on in another tab or window. Try again.";
 
 /**
  * The Gateway runs one talk session at a time. Before this page starts one, a running session that is still being
- * heard from belongs to another tab or window and is left alone; one that has gone quiet is ended.
+ * heard from belongs to another tab or window and is left alone; one that has gone quiet is ended. When the session's
+ * record can't be read, nothing is stopped: stopping a live tab's session would leave its microphone running.
  */
-export async function claimVoiceTalkSession(now = Date.now()): Promise<"free" | "in_use"> {
+export async function claimVoiceTalkSession(now = Date.now()): Promise<"free" | "in_use" | "unknown"> {
   const active = (await fetchVoiceStatus().catch(() => undefined))?.talk?.activeSessionId;
   if (!active) return "free";
-  const sessions = await fetchVoiceTalkSessions(20).catch(() => []);
-  const record = sessions.find((item) => item.talkSessionId === active);
-  const lastHeard = Date.parse(record?.loopUpdatedAt ?? record?.startedAt ?? record?.createdAt ?? "");
-  if (Number.isFinite(lastHeard) && now - lastHeard < VOICE_TALK_LEFTOVER_AFTER_MS) return "in_use";
+  const sessions = await fetchVoiceTalkSessions(20).catch(() => undefined);
+  const record = sessions?.find((item) => item.talkSessionId === active);
+  if (!record) return "unknown";
+  const lastHeard = Date.parse(record.loopUpdatedAt ?? record.startedAt ?? record.createdAt ?? "");
+  if (!Number.isFinite(lastHeard)) return "unknown";
+  if (now - lastHeard < VOICE_TALK_LEFTOVER_AFTER_MS) return "in_use";
   await stopVoiceTalkSession(active).catch(() => undefined);
   return "free";
 }

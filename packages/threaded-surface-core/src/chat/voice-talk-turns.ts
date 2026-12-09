@@ -39,6 +39,8 @@ function sameWords(a: string | undefined, b: string): boolean {
   return a !== undefined && normalize(sentMessage(a)) === normalize(b);
 }
 
+const NEVER: Promise<never> = new Promise<never>(() => undefined);
+
 /** Follows the Chat thread so the talk loop learns how the turn it sent ends. */
 export function createVoiceTalkTurnWatcher() {
   let latest: VoiceTalkObservedTurn | null = null;
@@ -50,20 +52,24 @@ export function createVoiceTalkTurnWatcher() {
     for (const waiter of [...waiters]) if (waiter(turn)) waiters.delete(waiter);
   };
 
-  /** Settles with the next decisive state of `turnId`, skipping states in `skip`. */
+  /**
+   * Settles with the next decisive state of `turnId`, skipping states in `skip`. `sendFailed` rejects when Chat's
+   * send fails, which ends the wait even through approval pauses.
+   */
   const settle = (
     turnId: string,
     signal: AbortSignal,
     skip: ReadonlySet<ChatTurnLifecycleStatus>,
-  ): Promise<VoiceTalkTurnOutcome> =>
-    new Promise<VoiceTalkTurnOutcome>((resolve, reject) => {
+    sendFailed: Promise<never>,
+  ): Promise<VoiceTalkTurnOutcome> => {
+    const next = new Promise<VoiceTalkTurnOutcome>((resolve, reject) => {
       const onAbort = () => {
         waiters.delete(waiter);
         reject(abortError());
       };
       const waiter: Waiter = (turn) => {
         if (turn.turnId !== turnId || skip.has(turn.status)) return false;
-        const outcome = decide(turn, signal);
+        const outcome = decide(turn, signal, sendFailed);
         if (!outcome) return false;
         signal.removeEventListener("abort", onAbort);
         resolve(outcome);
@@ -73,15 +79,26 @@ export function createVoiceTalkTurnWatcher() {
       signal.addEventListener("abort", onAbort, { once: true });
       if (!(latest && waiter(latest))) waiters.add(waiter);
     });
+    return Promise.race([next, sendFailed]);
+  };
 
-  const pause = (turn: VoiceTalkObservedTurn, signal: AbortSignal, notice: string): VoiceTalkTurnOutcome => {
-    const resolved = settle(turn.turnId, signal, new Set([turn.status]));
+  const pause = (
+    turn: VoiceTalkObservedTurn,
+    signal: AbortSignal,
+    notice: string,
+    sendFailed: Promise<never>,
+  ): VoiceTalkTurnOutcome => {
+    const resolved = settle(turn.turnId, signal, new Set([turn.status]), sendFailed);
     // A stop while paused is reported through the loop's own abort, never as an unhandled rejection.
     resolved.catch(() => undefined);
     return { kind: "approval", notice, resolved };
   };
 
-  const decide = (turn: VoiceTalkObservedTurn, signal: AbortSignal): VoiceTalkTurnOutcome | undefined => {
+  const decide = (
+    turn: VoiceTalkObservedTurn,
+    signal: AbortSignal,
+    sendFailed: Promise<never>,
+  ): VoiceTalkTurnOutcome | undefined => {
     switch (turn.status) {
       case "completed":
       case "partial":
@@ -91,9 +108,9 @@ export function createVoiceTalkTurnWatcher() {
       case "cancelled":
         return { kind: "reply", text: "" };
       case "waiting_for_approval":
-        return pause(turn, signal, VOICE_TALK_APPROVAL_NOTICE);
+        return pause(turn, signal, VOICE_TALK_APPROVAL_NOTICE, sendFailed);
       case "waiting_for_user_input":
-        return pause(turn, signal, VOICE_TALK_ANSWER_NOTICE);
+        return pause(turn, signal, VOICE_TALK_ANSWER_NOTICE, sendFailed);
       default:
         return undefined;
     }
@@ -121,7 +138,7 @@ export function createVoiceTalkTurnWatcher() {
     // send is still running; a send that fails at any point still ends this wait.
     const sending = send(text);
     const sendFailed = sending.then(
-      () => new Promise<never>(() => undefined),
+      () => NEVER,
       (error: unknown) => Promise.reject(error),
     );
     sendFailed.catch(() => undefined);
@@ -143,7 +160,7 @@ export function createVoiceTalkTurnWatcher() {
         clearTimeout(timer);
       }
     }
-    return await Promise.race([settle(turnId as string, signal, new Set()), sendFailed]);
+    return await settle(turnId as string, signal, new Set(), sendFailed);
   };
 
   return { observe, sendTurn };

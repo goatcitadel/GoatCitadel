@@ -112,4 +112,16 @@ describe("voice talk turn watcher", () => {
     watcher.observe({ turnId: "t1", status: "completed", userText: wrapped, replyText: "Done." });
     await expect(outcome).resolves.toEqual({ kind: "reply", text: "Done." });
   });
+
+  it("ends an approval pause when Chat's send fails during it", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    let fail!: (error: Error) => void;
+    const send = vi.fn(() => new Promise<void>((_resolve, reject) => (fail = reject)));
+    const outcome = watcher.sendTurn(send, "send the email", new AbortController().signal);
+    watcher.observe({ turnId: "t1", status: "waiting_for_approval", userText: "send the email" });
+    const paused = await outcome;
+    if (paused.kind !== "approval") throw new Error("expected approval");
+    fail(new Error("stream dropped"));
+    await expect(paused.resolved).rejects.toThrow("stream dropped");
+  });
 });

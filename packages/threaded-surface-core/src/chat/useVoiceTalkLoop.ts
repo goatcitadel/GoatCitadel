@@ -15,6 +15,7 @@ import {
   VOICE_TALK_ENDED_ELSEWHERE_MESSAGE,
   VOICE_TALK_HEARTBEAT_MS,
   VOICE_TALK_IN_USE_MESSAGE,
+  VOICE_TALK_UNCHECKED_MESSAGE,
 } from "./voice-talk-session";
 import { createVoiceTalkTurnWatcher, type VoiceTalkObservedTurn } from "./voice-talk-turns";
 
@@ -37,6 +38,8 @@ interface Running {
   chatSessionId: string | null;
   loopState: VoiceTalkLoopSnapshot["state"];
   heartbeat?: ReturnType<typeof setInterval>;
+  /** Which press of Talk started this run; a later press makes this run's late cleanup silent. */
+  generation: number;
   stopped: boolean;
 }
 
@@ -53,9 +56,9 @@ function stripState(snapshot: VoiceTalkLoopSnapshot): VoiceTalkStripState | null
   return snapshot.state === "idle" ? null : snapshot.state;
 }
 
-/** True once the operator has started a newer Talk than this one. */
-function isSuperseded(ref: { current: Running | null }, running: Running): boolean {
-  return ref.current !== null && ref.current !== running;
+/** True once the operator has started a newer Talk than this one, even if that newer Talk has already ended. */
+function isSuperseded(latestGeneration: { current: number }, running: Running): boolean {
+  return latestGeneration.current !== running.generation;
 }
 
 const speaker = createReplySpeaker({
@@ -69,6 +72,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
   const [strip, setStrip] = useState<VoiceTalkStripState | null>(null);
   const [busy, setBusy] = useState(false);
   const runningRef = useRef<Running | null>(null);
+  const generationRef = useRef(0);
   const watcherRef = useRef(createVoiceTalkTurnWatcher());
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -102,6 +106,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
       loop: undefined as unknown as VoiceTalkLoop,
       chatSessionId: inputRef.current.selectedSessionId,
       loopState: "idle",
+      generation: ++generationRef.current,
       stopped: false,
     };
     // The row mirrors the loop for Ops and other pages; a write refused because the session was stopped ends Talk here.
@@ -111,7 +116,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
         if (!isVoiceTalkSessionStopped(error) || running.stopped) return;
         running.talkSessionId = undefined;
         void finish(running).then(() => {
-          if (!isSuperseded(runningRef, running)) inputRef.current.setError(VOICE_TALK_ENDED_ELSEWHERE_MESSAGE);
+          if (!isSuperseded(generationRef, running)) inputRef.current.setError(VOICE_TALK_ENDED_ELSEWHERE_MESSAGE);
         });
       });
     };
@@ -130,7 +135,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
         const blocked = isVoiceTalkMicrophoneBlocked(error);
         void finish(running).then(() => {
           // Cleanup can finish after the operator has already started Talk again; that newer Talk keeps its strip.
-          if (isSuperseded(runningRef, running)) return;
+          if (isSuperseded(generationRef, running)) return;
           setStrip(blocked ? "blocked" : null);
           if (!blocked) inputRef.current.setError((error as Error).message);
         });
@@ -138,10 +143,11 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
     });
     runningRef.current = running;
     try {
-      if ((await claimVoiceTalkSession()) === "in_use") {
+      const claim = await claimVoiceTalkSession();
+      if (claim !== "free") {
         runningRef.current = null;
         running.stopped = true;
-        inputRef.current.setError(VOICE_TALK_IN_USE_MESSAGE);
+        inputRef.current.setError(claim === "in_use" ? VOICE_TALK_IN_USE_MESSAGE : VOICE_TALK_UNCHECKED_MESSAGE);
         return;
       }
       const session = await startVoiceTalkSession({

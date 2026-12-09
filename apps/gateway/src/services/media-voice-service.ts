@@ -953,6 +953,8 @@ export class MediaVoiceService {
       state: "running",
       createdAt: now,
     });
+    // A repeated stop (a closing page, then a late Stop) is already done and must not touch a newer session.
+    if (payload.state === "stopped") return payload;
     const stopped: VoiceTalkSessionRecord = {
       ...payload,
       state: "stopped",
@@ -971,12 +973,17 @@ export class MediaVoiceService {
         updatedAt: now,
         talkSessionId,
       });
-    await this.deps.storage.systemSettings.set("voice_talk_status_v1", {
-      activeSessionId: undefined,
-      state: "stopped",
-      mode: stopped.mode,
-      updatedAt: now,
-    });
+    const settings = this.deps.storage.systemSettings;
+    const active = (await settings.get<{ activeSessionId?: string }>("voice_talk_status_v1"))?.value?.activeSessionId;
+    // Only the session the status names is cleared; another tab may have started a newer one since.
+    if (!active || active === talkSessionId) {
+      await settings.set("voice_talk_status_v1", {
+        activeSessionId: undefined,
+        state: "stopped",
+        mode: stopped.mode,
+        updatedAt: now,
+      });
+    }
     await this.deps.publishRealtime("system", "voice", {
       type: "voice_talk_stopped",
       talkSessionId,

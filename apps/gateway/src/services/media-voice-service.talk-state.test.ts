@@ -8,11 +8,15 @@ interface Row {
 }
 
 /** A voice_sessions table that honours the `AND state = 'running'` guard the way SQL does. */
-function createHarness(record: VoiceTalkSessionRecord | undefined) {
+function createHarness(record: VoiceTalkSessionRecord | undefined, activeSessionId?: string) {
   const rows = new Map<string, Row>();
   if (record) rows.set(record.talkSessionId, { state: record.state, payload_json: JSON.stringify(record) });
   const hooks = { afterRead: () => {} };
   const publishRealtime = vi.fn();
+  const systemSettings = {
+    get: vi.fn(async () => (activeSessionId ? { value: { activeSessionId, state: "running" } } : undefined)),
+    set: vi.fn(),
+  };
   const service = new MediaVoiceService({
     gatewaySql: {
       prepare: vi.fn((sql: string) => ({
@@ -31,7 +35,7 @@ function createHarness(record: VoiceTalkSessionRecord | undefined) {
         }),
       })),
     },
-    storage: { systemSettings: { get: vi.fn(), set: vi.fn() }, chatAttachments: { get: vi.fn() } },
+    storage: { systemSettings, chatAttachments: { get: vi.fn() } },
     backgroundTasks: new Set(),
     isClosing: () => false,
     publishRealtime,
@@ -48,7 +52,7 @@ function createHarness(record: VoiceTalkSessionRecord | undefined) {
       payload_json: JSON.stringify({ ...payload, state: "stopped", stoppedAt: "now" }),
     });
   };
-  return { service, publishRealtime, stored, hooks, stopConcurrently };
+  return { service, publishRealtime, stored, hooks, stopConcurrently, systemSettings };
 }
 
 const running: VoiceTalkSessionRecord = {
@@ -100,5 +104,33 @@ describe("MediaVoiceService talk loop state", () => {
   it("refuses an unknown talk session", async () => {
     const { service } = createHarness(undefined);
     await expect(service.updateTalkSessionLoopState("missing", "listening")).rejects.toThrow(/Unknown talk session/);
+  });
+});
+
+describe("MediaVoiceService stopping talk", () => {
+  it("clears the active talk status when it names the stopped session", async () => {
+    const { service, systemSettings } = createHarness(running, "talk-1");
+    await service.stopTalkSession("talk-1");
+    expect(systemSettings.set).toHaveBeenCalledWith(
+      "voice_talk_status_v1",
+      expect.objectContaining({ activeSessionId: undefined, state: "stopped" }),
+    );
+  });
+
+  it("leaves a newer session's active status alone", async () => {
+    const { service, systemSettings, stored } = createHarness(running, "talk-2");
+    await service.stopTalkSession("talk-1");
+    expect(stored("talk-1")?.state).toBe("stopped");
+    expect(systemSettings.set).not.toHaveBeenCalled();
+  });
+
+  it("treats a repeated stop as done", async () => {
+    const { service, systemSettings, publishRealtime } = createHarness(
+      { ...running, state: "stopped", stoppedAt: "2026-12-08T10:05:00.000Z" },
+      "talk-2",
+    );
+    await expect(service.stopTalkSession("talk-1")).resolves.toMatchObject({ state: "stopped" });
+    expect(systemSettings.set).not.toHaveBeenCalled();
+    expect(publishRealtime).not.toHaveBeenCalled();
   });
 });

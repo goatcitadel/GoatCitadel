@@ -48,11 +48,18 @@ describe("claimVoiceTalkSession", () => {
     await expect(claimVoiceTalkSession(now)).resolves.toBe("in_use");
   });
 
-  it("ends a running session it cannot find in the history", async () => {
+  it("does not stop a session when the history cannot be read", async () => {
     api.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: "t1" } });
     api.fetchVoiceTalkSessions.mockRejectedValue(new Error("offline"));
-    await expect(claimVoiceTalkSession(now)).resolves.toBe("free");
-    expect(api.stopVoiceTalkSession).toHaveBeenCalledWith("t1");
+    await expect(claimVoiceTalkSession(now)).resolves.toBe("unknown");
+    expect(api.stopVoiceTalkSession).not.toHaveBeenCalled();
+  });
+
+  it("does not stop a running session missing from the history", async () => {
+    api.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: "t1" } });
+    api.fetchVoiceTalkSessions.mockResolvedValue([{ talkSessionId: "t0", loopUpdatedAt: ago(600_000) }]);
+    await expect(claimVoiceTalkSession(now)).resolves.toBe("unknown");
+    expect(api.stopVoiceTalkSession).not.toHaveBeenCalled();
   });
 });
 
