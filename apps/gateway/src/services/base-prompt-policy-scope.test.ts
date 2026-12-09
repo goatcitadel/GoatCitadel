@@ -60,7 +60,7 @@ function createGateway(
     },
     policyEngine: { inspectAccess },
     workspaceTurnSkills: {
-      listInstalledCatalog: vi.fn(async () => TOOL_NAMES.map((toolName) => ({ kind: "tool", toolName }))),
+      listCatalog: vi.fn(async () => TOOL_NAMES.map((toolName) => ({ kind: "tool", toolName }))),
     },
     storage: {
       chatSessionMeta: { get: vi.fn(async () => undefined) },
@@ -172,6 +172,23 @@ describe("resolveBasePromptCapabilityCatalog policy scope", () => {
       approvalRequiredToolNames: ["shell.exec"],
     });
     expect(pick(catalog)).toEqual(pick(perTool));
+  });
+
+  it("lists the workspace's own learned skills and marks them as the operator's", async () => {
+    const { gateway } = createGateway(profile);
+    const listCatalog = vi.fn(async () => [
+      { kind: "skill", title: "research", summary: "Look things up", category: "bundled" },
+      { kind: "skill", title: "weekly-report", summary: " Write the report ", category: "self_generated" },
+    ]);
+    Object.assign(gateway, { workspaceTurnSkills: { listCatalog } });
+
+    const catalog = await gateway.resolveBasePromptCapabilityCatalog(SCOPE);
+
+    expect(listCatalog).toHaveBeenCalledWith("callable", SCOPE.workspaceId, SCOPE.sessionId);
+    expect(catalog.skills).toEqual([
+      { name: "research", summary: "Look things up", own: false },
+      { name: "weekly-report", summary: "Write the report", own: true },
+    ]);
   });
 
   it("lists no tool when the turn's policy context cannot be resolved", async () => {

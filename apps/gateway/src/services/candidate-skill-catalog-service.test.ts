@@ -45,6 +45,7 @@ describe("candidate skill catalog projection", () => {
     expect(load).toHaveBeenCalledWith({
       rootDir: "fixture-root",
       candidateRoot: "candidate-root",
+      switchedOnAutomatically: false,
       version: f.version,
       workspaceId: "workspace-a",
     });

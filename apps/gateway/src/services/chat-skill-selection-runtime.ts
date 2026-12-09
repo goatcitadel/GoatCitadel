@@ -31,14 +31,15 @@ export async function resolveChatRuntimeSkillSelection(
   input: SkillResolveInput,
   recordUsage: boolean,
   workspaceId?: string,
+  sessionId?: string,
 ) {
   const policy = await host.getSkillActivationPolicy();
   const selection = resolveCallableSkillSelection(
     {
       request: input,
-      loadedSkills: await host.turnSkills.listSkills(workspaceId),
-      inspectableCatalog: await host.turnSkills.listCatalog("inspectable", workspaceId),
-      callableCatalog: await host.turnSkills.listCatalog("callable", workspaceId),
+      loadedSkills: await host.turnSkills.listSkills(workspaceId, sessionId),
+      inspectableCatalog: await host.turnSkills.listCatalog("inspectable", workspaceId, sessionId),
+      callableCatalog: await host.turnSkills.listCatalog("callable", workspaceId, sessionId),
     },
     { mode: policy.selectionMode ?? "legacy" },
   );

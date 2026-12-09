@@ -1,9 +1,4 @@
-import {
-  isBackgroundChatUserInputPrompt,
-  isChatTurnTerminalStatus,
-  type ApprovalRequest,
-  type ChatThreadTurnRecord,
-} from "@goatcitadel/contracts";
+import { isBackgroundChatUserInputPrompt, type ApprovalRequest } from "@goatcitadel/contracts";
 import { lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   createDeferredDialogRuntime,
@@ -29,9 +24,6 @@ const ErrandCards = lazy(async () => ({ default: (await import("./ChatBrowserErr
 const ChatChangePlanReceipt = lazy(async () => ({
   default: (await import("./ChatChangePlanReceipt")).ChatChangePlanReceipt,
 }));
-const ChatLearningDisclosure = lazy(async () => ({
-  default: (await import("./ChatLearningDisclosure")).ChatLearningDisclosure,
-}));
 const ChatStreamErrorNotice = lazy(async () => ({
   default: (await import("./ChatStreamErrorNotice")).ChatStreamErrorNotice,
 }));
@@ -54,30 +46,6 @@ export function DeferredChatStreamErrorNotice({
       }
     >
       <ChatStreamErrorNotice {...props} />
-    </DeferredChatLeaf>
-  );
-}
-
-export function DeferredChatLearningDisclosure({
-  turn,
-  workspaceId,
-  streaming,
-  readOnly,
-}: {
-  turn: ChatThreadTurnRecord;
-  workspaceId?: string;
-  streaming: boolean;
-  readOnly?: boolean;
-}) {
-  if (streaming || !workspaceId || !isChatTurnTerminalStatus(turn.trace.status)) return null;
-  return (
-    <DeferredChatLeaf label="Memory and learning" identity={turn.turnId} loadingVisible={false}>
-      <ChatLearningDisclosure
-        sessionId={turn.trace.sessionId}
-        workspaceId={workspaceId}
-        turnId={turn.turnId}
-        readOnly={readOnly}
-      />
     </DeferredChatLeaf>
   );
 }

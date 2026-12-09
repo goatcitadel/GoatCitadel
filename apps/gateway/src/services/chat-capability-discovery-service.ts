@@ -32,6 +32,7 @@ export interface ChatCapabilityDiscoveryHost extends ChatTurnToolViewHost {
   listLifecycle(
     ...args: Parameters<AsyncStorage["skillLifecycle"]["list"]>
   ): ReturnType<AsyncStorage["skillLifecycle"]["list"]>;
+  recordSkillUse(skillId: string): Promise<void>;
 }
 
 function notAvailable(toolId: string): Error {
@@ -56,15 +57,15 @@ export class ChatCapabilityDiscoveryService {
   }
 
   /** The session workspace's callable catalog, read through one port for search, describe and skill reads. */
-  private callableCatalog(workspaceId: string): Promise<CapabilityCatalogEntry[]> {
-    return this.host.listCatalog("callable", workspaceId);
+  private callableCatalog(workspaceId: string, sessionId: string): Promise<CapabilityCatalogEntry[]> {
+    return this.host.listCatalog("callable", workspaceId, sessionId);
   }
 
   public async discover(request: ToolInvokeRequest): Promise<Record<string, unknown>> {
     const search = parseCapabilitySearchArgs(request.args);
     if (!search) throw new Error("Capability discovery requires bounded queries and a bounded limit.");
     const workspaceId = await this.requireWorkspace(request);
-    const catalog = await this.callableCatalog(workspaceId);
+    const catalog = await this.callableCatalog(workspaceId, request.sessionId);
     const view = await createChatTurnToolView(this.host, request, workspaceId);
     const rankings = rankCallableCapabilities({
       queries: search.queries,
@@ -116,7 +117,7 @@ export class ChatCapabilityDiscoveryService {
     if (!parsed) throw new Error("Capability describe requires one bounded tool ID.");
     const workspaceId = await this.requireWorkspace(request);
     const { toolId } = parsed;
-    const entry = (await this.callableCatalog(workspaceId)).find(
+    const entry = (await this.callableCatalog(workspaceId, request.sessionId)).find(
       (candidate) => candidate.callable && candidate.kind === "tool" && candidate.toolName === toolId,
     );
     const view = await createChatTurnToolView(this.host, request, workspaceId);
@@ -139,12 +140,12 @@ export class ChatCapabilityDiscoveryService {
     const workspaceId = await this.requireWorkspace(request);
     const skillId = String(request.args.skillId ?? "");
     const [catalog, lifecycleRows, loadedSkills] = await Promise.all([
-      this.callableCatalog(workspaceId),
+      this.callableCatalog(workspaceId, request.sessionId),
       this.host.listLifecycle(),
-      this.host.listSkills(workspaceId),
+      this.host.listSkills(workspaceId, request.sessionId),
     ]);
     const callableEntry = catalog.find((entry) => entry.kind === "skill" && entry.skillId === skillId);
-    return readGovernedSkillContent({
+    const content = await readGovernedSkillContent({
       skillId,
       ...(typeof request.args.relativePath === "string" ? { relativePath: request.args.relativePath } : {}),
       callableEntry,
@@ -152,5 +153,7 @@ export class ChatCapabilityDiscoveryService {
       loadedSkill: loadedSkills.find((skill) => skill.skillId === skillId),
       lifecycle: lifecycleRows.find((lifecycle) => lifecycle.skillId === skillId),
     });
+    await this.host.recordSkillUse(skillId);
+    return content;
   }
 }

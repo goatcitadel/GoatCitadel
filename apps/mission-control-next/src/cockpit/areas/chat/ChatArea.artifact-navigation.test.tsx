@@ -10,6 +10,7 @@ import { InspectorProvider, InspectorPanel } from "../../app/inspector";
 import { chatSelectionHref } from "./chat-selection-evidence";
 import { commitCockpitNavigation } from "../../app/cockpit-history";
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 vi.mock("./SelectedThreadActivity", () => ({ SelectedThreadActivity: () => null }));
 vi.mock("./ChatTextComposer", () => ({ ChatTextComposer: () => null }));

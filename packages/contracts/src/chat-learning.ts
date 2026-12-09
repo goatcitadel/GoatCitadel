@@ -36,3 +36,23 @@ export interface TurnLearningReceipt {
   warnings: string[];
   truncated: boolean;
 }
+
+/** A skill learned in a chat, shown under the turn it came from. */
+export interface ChatLearnedSkill {
+  candidateId: string;
+  versionId: string;
+  revision: number;
+  turnId: string;
+  name: string;
+  state: "switched_on_automatically" | "switched_on" | "off" | "undone" | "archived";
+  /** Why it is in this state, in words for the operator. */
+  reason?: string;
+  /** False when it is off and no longer can be switched on. */
+  canSwitchOn?: false;
+  instructions: string;
+}
+export interface ChatLearnedSkillsResponse {
+  items: ChatLearnedSkill[];
+}
+/** `waiting`: this install asks for the change to be approved separately. */
+export type ChatLearnedSkillChange = { status: "done" } | { status: "waiting"; approvalId: string };

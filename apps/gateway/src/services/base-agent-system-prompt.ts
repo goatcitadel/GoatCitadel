@@ -53,6 +53,8 @@ export interface BaseAgentRuntimeInfo {
 export interface BaseAgentPromptSkill {
   name: string;
   summary?: string;
+  /** Learned or saved from the operator's own chats. Listed first; installed skills keep places of their own. */
+  own?: boolean;
 }
 
 export interface BaseAgentPromptToolset {
@@ -258,7 +260,17 @@ export interface BaseAgentSystemPromptBlock extends Record<string, unknown> {
  * at 60 it hid about a third of them behind "and N more" (#502).
  */
 export const MAX_BASE_PROMPT_SKILLS = 20;
+/** Places the operator's own skills can't take from installed ones. */
+const INSTALLED_PROMPT_SKILL_PLACES = 10;
 export const MAX_BASE_PROMPT_TOOL_NAMES = 150;
+
+/** The operator's own first. Each group keeps its places, and takes the ones the other leaves free. */
+function selectPromptSkills(skills: readonly BaseAgentPromptSkill[]): BaseAgentPromptSkill[] {
+  const sorted = [...skills].sort((a, b) => a.name.localeCompare(b.name));
+  const installed = sorted.filter((skill) => !skill.own);
+  const ownPlaces = MAX_BASE_PROMPT_SKILLS - Math.min(installed.length, INSTALLED_PROMPT_SKILL_PLACES);
+  return [...sorted.filter((skill) => skill.own).slice(0, ownPlaces), ...installed].slice(0, MAX_BASE_PROMPT_SKILLS);
+}
 
 /**
  * Sanitize an operator-authored catalog entry (skill name/summary, tool name)
@@ -452,9 +464,7 @@ export function buildBaseAgentSystemPrompt(input: BuildBaseAgentSystemPromptInpu
   }
 
   // Skills are read through a tool, so a turn without callable tools cannot draw on them either.
-  const skills = toolsCallable
-    ? [...(toolset.skills ?? [])].sort((a, b) => a.name.localeCompare(b.name)).slice(0, MAX_BASE_PROMPT_SKILLS)
-    : [];
+  const skills = toolsCallable ? selectPromptSkills(toolset.skills ?? []) : [];
   if (skills.length > 0) {
     const skillLines = skills.map((skill) => {
       const name = sanitizePromptCatalogText(skill.name, 80);

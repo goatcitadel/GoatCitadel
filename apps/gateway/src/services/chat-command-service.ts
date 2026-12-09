@@ -29,12 +29,15 @@ import type {
   SkillImportSourceType,
   ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
+import { LEARNED_SKILL_ASK_COPY, type LearnedSkillActivation } from "./learned-skill-copy.js";
 import type { SkillLearningHistoryPage, SkillLearningResult } from "./skill-learning-service.js";
 import { getPersonalityPreset, normalizePersonalityId } from "./channel-personalities.js";
 import { parseDelegateCommand, parsePipelineCommand, parseSlashCommand } from "./chat-command-helpers.js";
 import { handleGoalCommand, type ChatGoalCommandDependencies } from "./chat-goal-command.js";
 import { parseChatModelCommandTarget } from "./chat-model-command.js";
 import { normalizePromptTestCode, clampPromptScore } from "./prompt-pack-service.js";
+
+type SettledSkillLearning = SkillLearningResult & { activation?: LearnedSkillActivation };
 
 export interface ChatCommandDependencies {
   readonly storage: {
@@ -70,7 +73,7 @@ export interface ChatCommandDependencies {
     correction: string;
     actor: { actorId?: string; authActorSource?: ToolPolicyActorContext["authActorSource"] };
     idempotencyKey?: string;
-  }): Promise<SkillLearningResult>;
+  }): Promise<SettledSkillLearning>;
   createSkillLearningHistoryDryRun(input: {
     sessionId: string;
     actor: { actorId?: string; authActorSource?: ToolPolicyActorContext["authActorSource"] };
@@ -82,7 +85,7 @@ export interface ChatCommandDependencies {
     reviewOutcome: "selected";
     actor: { actorId?: string; authActorSource?: ToolPolicyActorContext["authActorSource"] };
     idempotencyKey?: string;
-  }): Promise<SkillLearningResult>;
+  }): Promise<SettledSkillLearning>;
   disconnectMcpServer(serverId: string): Promise<McpServerRecord>;
   getChatSessionPrefs(sessionId: string): Promise<ChatSessionPrefsRecord>;
   getMemoryMaintenanceStatus(workspaceId: string): Promise<{
@@ -273,7 +276,7 @@ export type ChatCommandResult = {
   prefs?: ChatSessionPrefsRecord;
   research?: ResearchSummaryRecord;
   session?: ChatSessionRecord;
-  learning?: SkillLearningResult;
+  learning?: SettledSkillLearning;
   learningHistory?: SkillLearningHistoryPage;
 };
 
@@ -388,7 +391,8 @@ export function listChatCommandCatalog(): ChatCommandCatalogItem[] {
     {
       command: "/learn",
       usage: "/learn into candidate skill <correction>",
-      description: "Record an explicit correction as governed evidence; stage only an inactive recurring candidate.",
+      description:
+        "Record a correction. Made in three chats, it becomes a skill that switches on if it passes the safety checks.",
     },
     {
       command: "/learn",
@@ -1598,15 +1602,17 @@ function resolveCommandActor(options: ChatCommandOptions | undefined): string {
   return options?.resolvedBy?.trim() || options?.authActorId?.trim() || options?.operatorId?.trim() || "chat-command";
 }
 
-function renderSkillLearningResult(result: SkillLearningResult): string {
+function renderSkillLearningResult(result: SettledSkillLearning): string {
   const recurrence = `${result.recurrence.distinctSessionCount}/${result.recurrence.minimumDistinctSessions} distinct sessions`;
   const boundary = "No durable memory was written and nothing was made callable.";
   if (result.outcome === "candidate_created") {
-    return [
-      `Staged inactive learned candidate ${result.candidateId} (${result.versionId}) from ${recurrence}.`,
-      `Review proposal: ${result.proposalId}. Separate evaluation, approval, and promotion are still required.`,
-      boundary,
-    ].join("\n");
+    const learned = `Learned from your corrections in ${result.recurrence.distinctSessionCount} chats`;
+    return result.activation?.status === "switched_on"
+      ? `${learned}, and switched on. It passed the safety checks but hasn't been tested on new tasks. Undo is under the answer you corrected.`
+      : [
+          `${learned}. It stays off until you switch it on, under the answer you corrected.`,
+          ...(result.activation ? [LEARNED_SKILL_ASK_COPY[result.activation.reason]] : []),
+        ].join("\n");
   }
   if (result.outcome === "evidence_recorded") {
     const status = result.recurrence.automaticStagingEligible

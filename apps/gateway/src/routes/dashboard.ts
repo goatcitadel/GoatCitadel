@@ -34,9 +34,7 @@ import { bindPublicCronCreator } from "./dashboard-cron-authority.js";
 import { CRON_JOBS_LIST_ROUTE_OPTIONS, replyWithCronJobs } from "./dashboard-cron-citadel.js";
 import { cronJobCreateSchema, cronJobUpdateSchema } from "./dashboard-cron-schemas.js";
 
-const memoryQuerySchema = z.object({
-  dir: z.string().default("memory"),
-});
+const memoryQuerySchema = z.object({ dir: z.string().default("memory") });
 
 const cronJobParamsSchema = z.object({
   jobId: z.string().min(1),
@@ -325,6 +323,7 @@ export const updateSettingsSchema = z.object({
       memoryConsolidationV1Enabled: z.boolean().optional(),
       memoryCorpusRecallV1Enabled: z.boolean().optional(),
       backgroundSkillDraftsV1Enabled: z.boolean().optional(),
+      learnedSkillsAutoActivateV1Enabled: z.boolean().optional(),
       // signalInboundV1Enabled is retired: old clients may still send it, and this
       // non-strict object strips unknown keys, so it is ignored rather than rejected.
       channelVoiceInboundV1Enabled: z.boolean().optional(),

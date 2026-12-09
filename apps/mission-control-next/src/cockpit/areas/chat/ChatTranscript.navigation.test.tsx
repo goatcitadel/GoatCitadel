@@ -10,6 +10,7 @@ import { InspectorProvider } from "../../app/inspector";
 import { ChatTranscript } from "./ChatTranscript";
 import { ChatTurnRail, TURN_RAIL_WINDOW } from "./ChatTurnRail";
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),
   fetchApproval: vi.fn(() => new Promise(() => {})),

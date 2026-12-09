@@ -44,10 +44,20 @@ export const SHIPPED_FEATURE_CONTROLS = {
     setup: { label: "Review skills", href: "/capabilities/skills" },
     label: "Background skill drafts",
     description:
-      "When on, successful private conversations may produce inactive skill drafts for your review. Evaluation and activation remain separate decisions.",
+      "When on, successful private conversations may produce skill drafts. A draft stays off until it is switched on, by you or by the automatic setting.",
     usedIn: "Chat and Capabilities › Skills",
     slug: "background-skill-drafts",
     switchable: true,
+  },
+  learnedSkillsAutoActivateV1Enabled: {
+    setup: { label: "Review skills", href: "/capabilities/skills" },
+    label: "Switch on learned skills automatically",
+    description:
+      "When on, a skill learned from your own private chats switches on by itself if it passes the safety checks and used nothing from outside. Chat shows a notice with Undo. When off, you switch each one on. Shared remote installs always ask.",
+    usedIn: "Chat and Capabilities › Skills",
+    slug: "learned-skills-auto-activate",
+    switchable: true,
+    firstRunGroup: "learning",
   },
   memoryMaintenanceV1Enabled: {
     legacyDefaultCouldBeOff: true,

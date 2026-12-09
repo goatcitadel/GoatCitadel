@@ -111,3 +111,19 @@ it("distinguishes drafting readiness from actual reviewed-skill use and offers i
   expect(await f.service.getAssistantReadiness("s", "A")).toMatchObject({ reviewedSkillUse: { state: "ready" } });
   expect((await f.service.getAssistantReadiness("s", "A")).reviewedSkillUseSetup).toBeUndefined();
 });
+
+it.each([
+  [true, "checked_drafts_switch_on"],
+  [false, "drafts_require_review"],
+])("says what happens to a skill draft when automatic switching on is %s", async (learnedSkillsSwitchOn, reason) => {
+  const f = fixture();
+  const base = await f.read();
+  f.deps.readSession = async () => ({
+    ...base,
+    learnedSkillsSwitchOn,
+    flags: { ...base.flags, backgroundSkillDraftsV1Enabled: true },
+  });
+  f.deps.readLearningReadiness = async () => ({ ...learning(), canDraftSkill: true });
+  const { items } = await f.service.getAssistantReadiness("s", "A");
+  expect(items.find((item) => item.id === "skills")).toMatchObject({ state: "ready", reasons: [reason] });
+});

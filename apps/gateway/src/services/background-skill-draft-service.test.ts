@@ -7,7 +7,7 @@ import { BackgroundSkillDraftService } from "./background-skill-draft-service.js
 import type { LearningReviewSource } from "@goatcitadel/contracts";
 import { loadApprovedCandidateSkill } from "./candidate-runtime-skills.js";
 import {
-  assertBackgroundSkillEvaluationCurrent,
+  assertBackgroundSkillSourcesUnchanged,
   resolveBackgroundSkillEvaluationTarget,
 } from "./background-skill-candidate-evidence.js";
 import { SkillEvaluationService } from "./skill-evaluation-service.js";
@@ -223,7 +223,7 @@ it("refuses to draft when a source turn has an unreadable tool receipt", async (
   ).rejects.toThrow("Background skill requires settled tool evidence");
   expect(f.storage.candidateSkillVersions.list()).toEqual([]);
 });
-it("requires evaluation of the exact draft, rechecks canonical source evidence and loads only reviewed instructions", async () => {
+it("approves the exact draft without an evaluation, but not after its sources change", async () => {
   const f = await fixture(),
     storage = createSqliteAsyncStorage(f.storage),
     deps = { storage, rootDir: f.root, candidateRoot: "candidates" };
@@ -235,7 +235,8 @@ it("requires evaluation of the exact draft, rechecks canonical source evidence a
     markdown,
   });
   const version = f.storage.candidateSkillVersions.get(result.versionId);
-  await expect(assertBackgroundSkillEvaluationCurrent(deps, version)).rejects.toThrow("Evaluate this exact draft");
+  await expect(assertBackgroundSkillSourcesUnchanged(deps, version)).resolves.toBeUndefined();
+  // An evaluation stays available for anyone who wants one.
   const evaluation = new SkillEvaluationService({
     storage,
     createCapabilityProposal: vi.fn(),
@@ -259,7 +260,6 @@ it("requires evaluation of the exact draft, rechecks canonical source evidence a
     ],
   });
   expect(evaluated.run.accepted).toBe(true);
-  await expect(assertBackgroundSkillEvaluationCurrent(deps, version)).resolves.toBeUndefined();
   const approved = { ...version, lifecycleState: "approved" as const };
   // Projection fixture: actual approval/effect transitions are covered by the capability owner lane.
   expect(
@@ -281,5 +281,5 @@ it("requires evaluation of the exact draft, rechecks canonical source evidence a
     }),
   ).toBeUndefined();
   vi.mocked(f.storage.backgroundLearningJobs.readEligibleSource).mockReturnValue(undefined);
-  await expect(assertBackgroundSkillEvaluationCurrent(deps, version)).rejects.toThrow("current successful source");
+  await expect(assertBackgroundSkillSourcesUnchanged(deps, version)).rejects.toThrow("current successful source");
 });

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   preferences: { activeWorkspaceId: "workspace-a", activeCitadelId: "citadel-a" },
 }));
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/threaded-surface-core", () => ({
   MissionThreadedControllerHost: (props: HostDestinations) => {
     mocks.hostProps = props;

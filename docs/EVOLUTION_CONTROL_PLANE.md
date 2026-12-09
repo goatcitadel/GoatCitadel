@@ -116,7 +116,7 @@ A model-less installation enters guided setup before the first Chat. Provider/AP
 
 Channel setup retains draft -> validate -> test -> finalize. Drafts use positive revisions, secrets are replaced by secure-store references and presence state, and finalization promotes temporary references only through the confirmed plan.
 
-Local improvement signal collection is enabled by default; scheduled model evaluation is opt-in. Automatic tuning no longer writes runtime decisions directly. It creates an improvement candidate and Change Plan. Generated skills remain Code Mode candidates and are not callable until validation, canonical approval, exact hash verification, and activation. Existing autonomous grants cannot bypass that confirmation.
+Local improvement signal collection is enabled by default; scheduled model evaluation is opt-in. Automatic tuning no longer writes runtime decisions directly. It creates an improvement candidate and Change Plan. Generated skills remain Code Mode candidates and are not callable until validation, canonical approval, exact hash verification, and activation. Existing autonomous grants cannot bypass that confirmation. Skills learned from the operator's own private chats follow a separate path with no Change Plan: see the learned-skill rule in [the 1.0 contract](./1_0_CONTRACT.md).
 
 ## Source and Packaged Updates
 

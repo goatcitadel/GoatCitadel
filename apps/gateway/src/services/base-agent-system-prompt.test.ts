@@ -123,6 +123,26 @@ describe("buildBaseAgentSystemPrompt", () => {
     expect([...names]).toEqual([...names].sort((a, b) => a.localeCompare(b)));
   });
 
+  it("lists the operator's own skills before installed ones", () => {
+    const skills = Array.from({ length: MAX_BASE_PROMPT_SKILLS }, (_, i) => ({ name: `a-${i}` }));
+    const toolset = { toolNames: ["t"], skills: [...skills, { name: "weekly-report", own: true }] };
+    const prompt = buildBaseAgentSystemPrompt(input({ toolset }));
+    expect(prompt.volatileTail).toContain("## Skills you can draw on\n- weekly-report\n- a-0");
+  });
+
+  it("keeps places for installed skills when the operator has many of their own", () => {
+    const own = Array.from({ length: MAX_BASE_PROMPT_SKILLS }, (_, i) => ({ name: `own-${i}`, own: true }));
+    const listed = (installed: number) => {
+      const others = Array.from({ length: installed }, (_, i) => ({ name: `built-in-${i}` }));
+      const toolset = { toolNames: ["t"], skills: [...own, ...others] };
+      const tail = buildBaseAgentSystemPrompt(input({ toolset })).volatileTail;
+      return [tail.match(/^- own-/gmu)?.length ?? 0, tail.match(/^- built-in-/gmu)?.length ?? 0];
+    };
+    expect(listed(30)).toEqual([10, 10]);
+    expect(listed(3)).toEqual([17, 3]);
+    expect(listed(0)).toEqual([20, 0]);
+  });
+
   it("lists no tools or skills and says tools are off when this turn cannot call tools", () => {
     // A catalog of tools the turn cannot call makes models write the calls out as text instead.
     const prompt = buildBaseAgentSystemPrompt(

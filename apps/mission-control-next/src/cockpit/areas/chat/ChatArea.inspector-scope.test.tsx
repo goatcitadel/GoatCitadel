@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import { ChatAreaView } from "./ChatArea";
 import { InspectorProvider, InspectorPanel, useInspector } from "../../app/inspector";
 
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 vi.mock("./SelectedThreadActivity", () => ({ SelectedThreadActivity: () => null }));
 vi.mock("./ChatTextComposer", () => ({ ChatTextComposer: () => null }));

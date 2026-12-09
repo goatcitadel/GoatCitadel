@@ -11,6 +11,7 @@ import { __resetFormDirtyRegistryForTests } from "../../../features/native-route
 import { ChatArea } from "./ChatArea";
 
 const host = vi.hoisted(() => ({ searches: [] as Array<string | undefined> }));
+vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/threaded-surface-core", () => ({
   MissionThreadedControllerHost: ({ routeSearch }: { routeSearch?: string }) => {
     host.searches.push(routeSearch);
