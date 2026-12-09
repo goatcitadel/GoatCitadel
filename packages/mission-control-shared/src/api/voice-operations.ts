@@ -8,6 +8,9 @@ import type {
   VoiceRuntimeInstallRequest,
   VoiceRuntimeStatus,
   VoiceStatus,
+  VoiceSynthesizeRequest,
+  VoiceSynthesizeResponse,
+  VoiceTalkLoopState,
   VoiceTalkSessionRecord,
   VoiceTtsStatus,
 } from "@goatcitadel/contracts";
@@ -120,5 +123,23 @@ export async function stopVoiceWake(): Promise<VoiceStatus["wake"]> {
   return request<VoiceStatus["wake"]>("/api/v1/voice/wake/stop", {
     method: "POST",
     body: JSON.stringify({}),
+  });
+}
+
+// Talk-loop calls load with the voice code, not at Cockpit start.
+export async function synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
+  return request<VoiceSynthesizeResponse>("/api/v1/voice/synthesize", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateVoiceTalkSessionState(
+  talkSessionId: string,
+  loopState: VoiceTalkLoopState,
+): Promise<VoiceTalkSessionRecord> {
+  return request<VoiceTalkSessionRecord>(`/api/v1/voice/talk/sessions/${encodeURIComponent(talkSessionId)}/state`, {
+    method: "POST",
+    body: JSON.stringify({ loopState }),
   });
 }

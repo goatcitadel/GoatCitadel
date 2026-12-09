@@ -2208,6 +2208,11 @@ describe("ThreadedComposer hands-free talk strip", () => {
   it("shows what talking is doing and stops it from the strip", async () => {
     const onToggleVoiceTalk = vi.fn();
     const renderer = await renderComposer({ voiceTalkStrip: "listening", onToggleVoiceTalk });
+    // The strip loads lazily; let its module settle before reading it.
+    await act(async () => {
+      await import("../../cockpit/areas/chat/ChatTalkStrip");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const markup = JSON.stringify(renderer.toJSON());
     expect(markup).toContain("Listening");
     expect(markup).toContain("Sends after 3 seconds of quiet.");

@@ -10,6 +10,7 @@ const apiMocks = vi.hoisted(() => ({
   downloadChatAttachment: vi.fn(),
   fetchVoiceRuntimeStatus: vi.fn(),
   fetchVoiceStatus: vi.fn(),
+  fetchVoiceTalkSessions: vi.fn(),
   generateLlmImage: vi.fn(),
   startVoiceTalkSession: vi.fn(),
   stopRealtimeVoiceSession: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
 }));
 
 vi.mock("@goatcitadel/mission-control-shared/api/voice", () => ({
+  fetchVoiceTalkSessions: apiMocks.fetchVoiceTalkSessions,
   startVoiceTalkSession: apiMocks.startVoiceTalkSession,
   stopVoiceTalkSession: apiMocks.stopVoiceTalkSession,
   synthesizeVoice: apiMocks.synthesizeVoice,
@@ -437,6 +439,7 @@ describe("useChatMultimodalControls", () => {
       apiMocks.startVoiceTalkSession.mockResolvedValue({ talkSessionId: "talk-9" });
       apiMocks.stopVoiceTalkSession.mockResolvedValue({ talkSessionId: "talk-9", state: "stopped" });
       apiMocks.updateVoiceTalkSessionState.mockResolvedValue({});
+      apiMocks.fetchVoiceTalkSessions.mockResolvedValue([]);
     });
 
     it("flag off keeps push-to-talk status-only", async () => {
@@ -483,6 +486,10 @@ describe("useChatMultimodalControls", () => {
 
     it("ends a talk session left running by a closed or reloaded page before starting", async () => {
       apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: { state: "running", activeSessionId: "talk-left-over" } });
+      const lastSeen = new Date(Date.now() - 5 * 60_000).toISOString();
+      apiMocks.fetchVoiceTalkSessions.mockResolvedValue([
+        { talkSessionId: "talk-left-over", state: "running", loopUpdatedAt: lastSeen },
+      ]);
       let renderer!: ReactTestRenderer;
       await act(async () => {
         renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
@@ -497,6 +504,94 @@ describe("useChatMultimodalControls", () => {
       expect(stopOrder).toBeLessThan(apiMocks.startVoiceTalkSession.mock.invocationCallOrder[0]!);
       expect(latest!.controls.voiceTalkStrip).toBe("listening");
       expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
+      await act(async () => renderer.unmount());
+    });
+
+    it("leaves Talk that is live in another tab alone and says so", async () => {
+      apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: { state: "running", activeSessionId: "talk-elsewhere" } });
+      apiMocks.fetchVoiceTalkSessions.mockResolvedValue([
+        { talkSessionId: "talk-elsewhere", state: "running", loopUpdatedAt: new Date().toISOString() },
+      ]);
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(apiMocks.stopVoiceTalkSession).not.toHaveBeenCalled();
+      expect(apiMocks.startVoiceTalkSession).not.toHaveBeenCalled();
+      expect(microphoneMocks.open).not.toHaveBeenCalled();
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
+      expect(latest!.snapshot().errors.at(-1)?.value).toMatch(/another tab or window/);
+      await act(async () => renderer.unmount());
+    });
+
+    it("ends Talk here when its session was stopped from another window", async () => {
+      apiMocks.updateVoiceTalkSessionState.mockRejectedValue(
+        Object.assign(new Error("Talk session talk-9 is stopped."), { status: 409 }),
+      );
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects(8);
+      });
+      expect(microphoneMocks.close).toHaveBeenCalled();
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
+      expect(latest!.snapshot().errors.at(-1)?.value).toMatch(/ended in another tab or window/);
+      await act(async () => renderer.unmount());
+    });
+
+    it("keeps talking when its first message creates the conversation", async () => {
+      apiMocks.transcribeVoice.mockResolvedValue({ text: "start a plan" });
+      let renderer!: ReactTestRenderer;
+      const sendVoiceText = vi.fn(async () => {
+        // Sending from a new Chat creates the conversation and selects it.
+        renderer.update(<Harness voiceTalkLoopEnabled sendVoiceText={sendVoiceText} selectedSessionId="session-new" />);
+      });
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={sendVoiceText} selectedSessionId={null} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        hear(0.2, 0.5);
+        hear(0, 3.1);
+        await flushAsyncEffects(8);
+      });
+      expect(sendVoiceText).toHaveBeenCalledWith("start a plan");
+      expect(microphoneMocks.close).not.toHaveBeenCalled();
+      expect(latest!.controls.voiceTalkStrip).toBe("thinking");
+      await act(async () => renderer.unmount());
+    });
+
+    it("ends Talk and clears the strip when the operator switches conversations", async () => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        await latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(latest!.controls.voiceTalkStrip).toBe("listening");
+      await act(async () => {
+        renderer.update(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} selectedSessionId="session-2" />);
+        await flushAsyncEffects();
+      });
+      expect(microphoneMocks.close).toHaveBeenCalled();
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(latest!.controls.voiceTalkStrip).toBeNull();
       await act(async () => renderer.unmount());
     });
 

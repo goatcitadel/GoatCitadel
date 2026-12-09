@@ -31,7 +31,7 @@ import { ThreadedComposerBanners } from "./ThreadedComposerBanners";
 import { ThreadedComposerSendOptions } from "./ThreadedComposerSendOptions";
 import { ThreadedComposerContextInputs } from "./ThreadedComposerContextInputs";
 import { useProjectSwitchReview } from "./useProjectSwitchReview";
-import { ChatTalkStrip } from "../../cockpit/areas/chat/ChatTalkStrip";
+import { DeferredChatTalkStrip } from "../../cockpit/areas/chat/DeferredChatTalkStrip";
 
 export { computeUsageTotals, formatCostLabel, formatTokenLabel, formatUsageLabel } from "./threaded-composer-usage";
 
@@ -386,7 +386,7 @@ export function ThreadedComposer({ props }: { props: MissionThreadedActiveSessio
         onScopeCandidateChange={setScopeCandidateId}
       />
 
-      <ChatTalkStrip state={props.voiceTalkStrip ?? null} onToggle={() => props.onToggleVoiceTalk?.()} />
+      <DeferredChatTalkStrip state={props.voiceTalkStrip ?? null} onToggle={() => props.onToggleVoiceTalk?.()} />
 
       <div className="mc-next-composer-input-shell">
         <textarea

@@ -688,15 +688,9 @@ export class MediaVoiceService {
     bytesBase64: string;
     mimeType: string;
   }> {
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.synthesize.start",
-      message: "Starting TTS synthesis",
-      context: {
-        chars: input.text?.length ?? 0,
-        voice: input.voice,
-      },
+    await this.recordVoiceInfo("voice.synthesize.start", "Starting TTS synthesis", {
+      chars: input.text?.length ?? 0,
+      voice: input.voice,
     });
     return synthesizeSpeechImpl(input);
   }
@@ -711,13 +705,16 @@ export class MediaVoiceService {
   }
 
   public async installVoiceTts(): Promise<VoiceTtsStatus> {
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.tts.install.start",
-      message: "Installing the voice for spoken replies",
-    });
+    await this.recordVoiceInfo("voice.tts.install.start", "Installing the voice for spoken replies");
     return await installVoiceTtsRuntime();
+  }
+
+  private async recordVoiceInfo(
+    event: string,
+    message: string,
+    context?: DevDiagnosticInput["context"],
+  ): Promise<void> {
+    await this.deps.recordDevDiagnostic({ level: "info", category: "voice", event, message, context });
   }
 
   // ── Voice status & runtime ──────────────────────────────────────────────
@@ -992,30 +989,33 @@ export class MediaVoiceService {
     loopState: VoiceTalkLoopState,
   ): Promise<VoiceTalkSessionRecord> {
     const now = new Date().toISOString();
-    const row = (await this.deps.gatewaySql
+    const sql = this.deps.gatewaySql;
+    const row = (await sql
       .prepare("SELECT payload_json FROM voice_sessions WHERE talk_session_id = ?")
       .get(talkSessionId)) as { payload_json: string } | undefined;
     if (!row) {
       throw new Error(`Unknown talk session: ${talkSessionId}`);
     }
+    const stoppedError = new Error(`Talk session ${talkSessionId} is stopped.`);
     const payload = safeJsonParse<VoiceTalkSessionRecord | null>(row.payload_json, null);
-    if (!payload || payload.state === "stopped") {
-      throw new Error(`Talk session ${talkSessionId} is stopped.`);
-    }
+    if (!payload || payload.state === "stopped") throw stoppedError;
     const updated: VoiceTalkSessionRecord = {
       ...payload,
       loopState,
+      loopUpdatedAt: now,
       ...(loopState === "thinking" ? { lastTranscriptAt: now } : {}),
     };
-    await this.deps.gatewaySql
+    // A Stop that lands between the read and this write wins: the guard keeps the stopped record.
+    const result = await sql
       .prepare(
         `
       UPDATE voice_sessions
       SET payload_json = @payloadJson, updated_at = @updatedAt
-      WHERE talk_session_id = @talkSessionId
+      WHERE talk_session_id = @talkSessionId AND state = 'running'
     `,
       )
       .run({ payloadJson: JSON.stringify(updated), updatedAt: now, talkSessionId });
+    if (result.changes === 0) throw stoppedError;
     await this.deps.publishRealtime("system", "voice", { type: "voice_talk_state", talkSessionId, loopState });
     return updated;
   }

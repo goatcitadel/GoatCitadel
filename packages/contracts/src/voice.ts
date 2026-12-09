@@ -168,6 +168,8 @@ export interface VoiceTalkSessionRecord {
   sessionId?: string;
   /** What the hands-free talk loop is doing; absent for status-only push-to-talk. */
   loopState?: VoiceTalkLoopState;
+  /** When the talking page last recorded its state; a page that stops checking in has gone away. */
+  loopUpdatedAt?: string;
 }
 
 export interface OpenAIRealtimeVoiceStatus {

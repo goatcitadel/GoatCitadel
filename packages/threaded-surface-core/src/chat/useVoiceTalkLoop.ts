@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchVoiceStatus, transcribeVoice } from "@goatcitadel/mission-control-shared/api/client";
+import { transcribeVoice } from "@goatcitadel/mission-control-shared/api/client";
 import {
   startVoiceTalkSession,
   stopVoiceTalkSession,
@@ -9,6 +9,13 @@ import {
 import { createVoiceTalkLoop, type VoiceTalkLoop, type VoiceTalkLoopSnapshot } from "./voice-talk-loop";
 import { isVoiceTalkMicrophoneBlocked, openVoiceTalkMicrophone } from "./voice-talk-microphone";
 import { createReplySpeaker, playSynthesizedAudio, speakWithBrowserVoice } from "./voice-talk-speech";
+import {
+  claimVoiceTalkSession,
+  isVoiceTalkSessionStopped,
+  VOICE_TALK_ENDED_ELSEWHERE_MESSAGE,
+  VOICE_TALK_HEARTBEAT_MS,
+  VOICE_TALK_IN_USE_MESSAGE,
+} from "./voice-talk-session";
 import { createVoiceTalkTurnWatcher, type VoiceTalkObservedTurn } from "./voice-talk-turns";
 
 /** What the talk strip above the message box shows. */
@@ -26,6 +33,10 @@ export interface VoiceTalkLoopInput {
 interface Running {
   loop: VoiceTalkLoop;
   talkSessionId?: string;
+  /** The conversation this talk belongs to; null until the first send creates one. */
+  chatSessionId: string | null;
+  loopState: VoiceTalkLoopSnapshot["state"];
+  heartbeat?: ReturnType<typeof setInterval>;
   stopped: boolean;
 }
 
@@ -40,15 +51,6 @@ function toBase64(bytes: Uint8Array): string {
 function stripState(snapshot: VoiceTalkLoopSnapshot): VoiceTalkStripState | null {
   if (snapshot.waitingForApproval) return "waiting";
   return snapshot.state === "idle" ? null : snapshot.state;
-}
-
-/**
- * The Gateway runs one talk session at a time, and a page that is reloaded or closed cannot end its own. When this
- * page is not talking, a session still running is left over, so pressing Talk ends it rather than failing.
- */
-async function endLeftOverTalkSession(): Promise<void> {
-  const leftOver = (await fetchVoiceStatus().catch(() => undefined))?.talk?.activeSessionId;
-  if (leftOver) await stopVoiceTalkSession(leftOver).catch(() => undefined);
 }
 
 const speaker = createReplySpeaker({
@@ -74,7 +76,11 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
     if (running.stopped) return;
     running.stopped = true;
     running.loop.stop();
-    if (runningRef.current === running) runningRef.current = null;
+    if (running.heartbeat) clearInterval(running.heartbeat);
+    if (runningRef.current === running) {
+      runningRef.current = null;
+      setStrip(null);
+    }
     if (running.talkSessionId) {
       await stopVoiceTalkSession(running.talkSessionId).catch(() => undefined);
     }
@@ -87,7 +93,21 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
     setBusy(true);
     inputRef.current.setError(null);
     setStrip(null);
-    const running: Running = { loop: undefined as unknown as VoiceTalkLoop, stopped: false };
+    const running: Running = {
+      loop: undefined as unknown as VoiceTalkLoop,
+      chatSessionId: inputRef.current.selectedSessionId,
+      loopState: "idle",
+      stopped: false,
+    };
+    // The row mirrors the loop for Ops and other pages; a write refused because the session was stopped ends Talk here.
+    const recordState = () => {
+      if (!running.talkSessionId || running.stopped) return;
+      void updateVoiceTalkSessionState(running.talkSessionId, running.loopState).catch((error: unknown) => {
+        if (!isVoiceTalkSessionStopped(error) || running.stopped) return;
+        running.talkSessionId = undefined;
+        void finish(running).then(() => inputRef.current.setError(VOICE_TALK_ENDED_ELSEWHERE_MESSAGE));
+      });
+    };
     running.loop = createVoiceTalkLoop({
       openMicrophone: openVoiceTalkMicrophone,
       transcribe: async (wav) => (await transcribeVoice({ bytesBase64: toBase64(wav), mimeType: "audio/wav" })).text,
@@ -96,10 +116,8 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
       onChange: (snapshot) => {
         if (running.stopped) return;
         setStrip(stripState(snapshot));
-        if (running.talkSessionId) {
-          // The row mirrors the loop for Ops and history; a failed write must not end the conversation.
-          void updateVoiceTalkSessionState(running.talkSessionId, snapshot.state).catch(() => undefined);
-        }
+        running.loopState = snapshot.state;
+        recordState();
       },
       onError: (error) => {
         const blocked = isVoiceTalkMicrophoneBlocked(error);
@@ -111,7 +129,12 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
     });
     runningRef.current = running;
     try {
-      await endLeftOverTalkSession();
+      if ((await claimVoiceTalkSession()) === "in_use") {
+        runningRef.current = null;
+        running.stopped = true;
+        inputRef.current.setError(VOICE_TALK_IN_USE_MESSAGE);
+        return;
+      }
       const session = await startVoiceTalkSession({
         mode: "push_to_talk",
         sessionId: inputRef.current.selectedSessionId ?? undefined,
@@ -121,6 +144,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
         return;
       }
       running.talkSessionId = session.talkSessionId;
+      running.heartbeat = setInterval(recordState, VOICE_TALK_HEARTBEAT_MS);
       await running.loop.start();
       await inputRef.current.refreshVoiceState();
     } catch (error) {
@@ -144,13 +168,32 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
     else await start();
   }, [start, stop]);
 
-  // Talking belongs to one conversation; switching conversations or leaving Chat ends it.
+  // Talking belongs to one conversation. Switching conversations ends it, but the conversation that Talk's own
+  // first message creates is the same one, so Talk adopts it and keeps going.
   useEffect(() => {
+    const running = runningRef.current;
+    if (!running || running.chatSessionId === input.selectedSessionId) return;
+    if (running.chatSessionId === null && input.selectedSessionId) {
+      running.chatSessionId = input.selectedSessionId;
+      return;
+    }
+    void finish(running);
+  }, [input.selectedSessionId, finish]);
+
+  // Leaving Chat ends Talk; closing or reloading the page ends its Gateway session so the next page can start one.
+  useEffect(() => {
+    const onPageHide = () => {
+      const talkSessionId = runningRef.current?.talkSessionId;
+      if (talkSessionId) void stopVoiceTalkSession(talkSessionId, { keepalive: true }).catch(() => undefined);
+    };
+    const target = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null;
+    target?.addEventListener("pagehide", onPageHide);
     return () => {
+      target?.removeEventListener("pagehide", onPageHide);
       const running = runningRef.current;
       if (running) void finish(running);
     };
-  }, [input.selectedSessionId, finish]);
+  }, [finish]);
 
   return {
     talkStrip: strip,
