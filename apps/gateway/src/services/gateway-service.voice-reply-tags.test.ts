@@ -84,6 +84,24 @@ describe("channel replies with spoken-reply tags", () => {
     );
   });
 
+  it("sends no voice note when spoken replies were switched off while the reply was written", async () => {
+    const { gateway, reply, synthesizeSpeech } = createReplyHarness("always", "Pasta tonight.");
+    gateway.storage.integrationConnections.get
+      .mockResolvedValueOnce({ key: "telegram", config: { voiceReplyMode: "always" } })
+      .mockResolvedValueOnce({ key: "telegram", config: { voiceReplyMode: "off" } });
+    await reply();
+    expect(synthesizeSpeech).not.toHaveBeenCalled();
+    expect(gateway.commsSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends no voice note when the feature was switched off while the reply was written", async () => {
+    const { gateway, reply, synthesizeSpeech } = createReplyHarness("always", "Pasta tonight.");
+    gateway.isFeatureEnabled.mockResolvedValueOnce(true).mockResolvedValue(false);
+    await reply();
+    expect(synthesizeSpeech).not.toHaveBeenCalled();
+    expect(gateway.commsSend).toHaveBeenCalledTimes(1);
+  });
+
   it("sends an untagged reply on a tagged connection as text only", async () => {
     const { gateway, reply, synthesizeSpeech } = createReplyHarness("tagged", "Pasta tonight.");
     await reply();

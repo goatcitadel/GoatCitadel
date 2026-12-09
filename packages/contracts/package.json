@@ -28,6 +28,10 @@
       "types": "./dist/approval-target.d.ts",
       "default": "./dist/approval-target.js"
     },
+    "./voice-reply-tags": {
+      "types": "./dist/voice-reply-tags.d.ts",
+      "default": "./dist/voice-reply-tags.js"
+    },
     "./secret-redaction": {
       "types": "./dist/secret-redaction.d.ts",
       "default": "./dist/secret-redaction.js"

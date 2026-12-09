@@ -37,7 +37,9 @@ export function readVoiceReplyModeSetting(values: Record<string, unknown>): Chan
 
 /** The mode a draft saves, or undefined when it names none, so the saved connection keeps its own value. */
 export function normalizedVoiceReplyMode(values: Record<string, unknown>): ChannelVoiceReplyMode | undefined {
-  return readString(values, "voiceReplyMode") ? readChannelVoiceReplyMode(values) : undefined;
+  // Read the trimmed value validation accepted, so " off " saves "off" rather than the default.
+  const value = readString(values, "voiceReplyMode");
+  return value ? readChannelVoiceReplyMode({ voiceReplyMode: value }) : undefined;
 }
 
 export function voiceReplyModeIssues(draft: ChannelSetupDraft): ChannelSetupIssue[] {

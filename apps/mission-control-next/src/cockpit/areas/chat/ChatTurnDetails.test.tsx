@@ -224,6 +224,25 @@ describe("ChatTurnDetails copy feedback (CH-31)", () => {
     expect(writeText).toHaveBeenCalledWith("Pasta at seven.");
   });
 
+  it("copies a streaming answer as shown, without a tag still arriving", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const turn = turnWith([]);
+    act(() =>
+      root.render(
+        <ChatTurnDetails
+          turn={{ ...turn, assistantMessage: { ...turn.assistantMessage!, content: "Pasta tonight. [[tts:te" } }}
+          streaming
+          readOnly={false}
+          actions={actions}
+        />,
+      ),
+    );
+    const copy = [...container.querySelectorAll("button")].find((b) => /Copy answer/.test(b.textContent ?? ""));
+    await act(async () => copy!.click());
+    expect(writeText).toHaveBeenCalledWith("Pasta tonight. ");
+  });
+
   const tools = () => container.querySelector<HTMLDetailsElement>('details[aria-label="Tool activity for this turn"]')!;
   const operatorToggles = (open: boolean) =>
     act(() => {

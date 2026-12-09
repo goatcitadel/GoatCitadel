@@ -5115,9 +5115,11 @@ export class GatewayService {
             typeof deliveryResult.providerMessageId === "string" ? deliveryResult.providerMessageId : undefined,
           idempotencyKey: inboundDurableIdentity.deliveryIdempotencyKey,
         });
-        // The voice note follows the delivered text as its own message; it never holds up or fails the text.
-        if (voiceConnection) {
-          const voice = { channelKey: voiceConnection.key, connectionConfig: voiceConnection.config, wasVoiceInbound };
+        // The voice note follows the delivered text as its own message; it never holds up or fails the text. The setting
+        // is read again here, as the operator may have switched spoken replies off while the reply was being written.
+        const currentVoice = voiceConnection && (await this.voiceReplyConnection(binding.connectionId));
+        if (currentVoice) {
+          const voice = { channelKey: currentVoice.key, connectionConfig: currentVoice.config, wasVoiceInbound };
           await sendChannelVoiceNote(
             {
               ...voice,

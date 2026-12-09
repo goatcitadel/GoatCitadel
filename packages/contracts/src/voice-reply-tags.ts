@@ -16,10 +16,11 @@ export const VOICE_REPLY_TAGGED_HINT =
   "Spoken replies: this conversation reads a reply aloud only when you add [[tts]] to it. " +
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
-// Markdown code: backtick and tilde fences (an unclosed fence runs to the end), indented blocks (four spaces or a tab,
-// at the start or after a blank line), and inline code.
+// Markdown code: fenced blocks of backticks or tildes, closed only by a fence of the same character at least as long
+// (an unclosed fence runs to the end); triple backticks within one line; indented blocks (four spaces or a tab, at the
+// start or after a blank line); and inline code.
 const CODE =
-  /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|`[^`\n]*`/g;
+  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|```[^\n]*?```|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|`[^`\n]*`/g;
 // Code is set aside behind these private-use marks while tags are read, so nothing inside code is touched.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.

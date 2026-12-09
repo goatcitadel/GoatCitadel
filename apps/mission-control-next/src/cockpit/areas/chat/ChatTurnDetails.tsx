@@ -1,10 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import {
-  hideVoiceReplyTags,
-  isChatTurnTerminalStatus,
-  type ChatThreadTurnRecord,
-  type ChatToolRunRecord,
-} from "@goatcitadel/contracts";
+import { isChatTurnTerminalStatus, type ChatThreadTurnRecord, type ChatToolRunRecord } from "@goatcitadel/contracts";
 import { hasChatToolFailureSignal } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-failure";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 const ChatOpenCodeEvidence = lazy(async () => ({
@@ -125,12 +120,14 @@ export function ChatTurnDetails({
   }, [copy]);
   const copyAnswer = async () => {
     // Copy the answer as Chat shows it: spoken-reply tags and hidden spoken words are not part of it.
-    const shownAnswer = answerContent ? hideVoiceReplyTags(answerContent) : "";
-    if (!shownAnswer || !navigator.clipboard?.writeText) {
+    if (!answerContent || !navigator.clipboard?.writeText) {
       setCopy({ status: "Copy is unavailable in this host.", copied: false });
       return;
     }
     try {
+      // The tag reader loads on the first copy, not at Chat startup.
+      const { hideVoiceReplyTags } = await import("@goatcitadel/contracts/voice-reply-tags");
+      const shownAnswer = hideVoiceReplyTags(answerContent, { streaming });
       await navigator.clipboard.writeText(shownAnswer);
       setCopy({ status: streaming ? "Partial answer copied." : "Answer copied.", copied: true });
     } catch {

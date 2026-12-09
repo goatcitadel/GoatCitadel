@@ -57,7 +57,8 @@ const WORKSPACE_FILE_OBJECT_URL_REVOKE_DELAY_MS = 5 * 60 * 1000;
 
 export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessageBody>[0]) {
   // Copy takes the reply as shown, without spoken-reply tags.
-  const shownContent = props.role === "assistant" ? hideVoiceReplyTags(props.content) : props.content;
+  const shownContent =
+    props.role === "assistant" ? hideVoiceReplyTags(props.content, { streaming: props.running }) : props.content;
   return (
     <div
       className={cn(

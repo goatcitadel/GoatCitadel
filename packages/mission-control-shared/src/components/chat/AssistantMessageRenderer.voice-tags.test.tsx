@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantMessageRenderer } from "./AssistantMessageRenderer";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,6 +39,17 @@ describe("spoken-reply tags in an assistant reply", () => {
     render("Pasta tonight. [[tts:te", true);
     expect(container.textContent).toContain("Pasta tonight.");
     expect(container.textContent).not.toContain("[[");
+  });
+
+  it("copies a streaming reply as shown, without a tag still arriving", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render("Pasta tonight. [[tts:te", true);
+    const copy = [...container.querySelectorAll("button")].find((b) =>
+      /copy/i.test(b.getAttribute("aria-label") ?? ""),
+    );
+    await act(async () => copy!.click());
+    expect(writeText).toHaveBeenCalledWith("Pasta tonight. ");
   });
 
   it("keeps a marker written inside code", () => {

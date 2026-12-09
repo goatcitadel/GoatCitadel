@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChannelSetupDraft, IntegrationConnection } from "@goatcitadel/contracts";
 import { requireChannelSetupDefinition } from "../channel-setup-definitions.js";
 import { VOICE_REPLY_SUPPORTED_CHANNELS } from "../channel-voice-reply-service.js";
+import { normalizedVoiceReplyMode } from "./voice-reply-field.js";
 
 const AUDIO_CHANNELS = [...VOICE_REPLY_SUPPORTED_CHANNELS];
 
@@ -44,6 +45,12 @@ function voiceField(key: string) {
 }
 
 describe("spoken replies setting", () => {
+  it("saves the mode validation accepted, even with spaces around it", () => {
+    expect(normalizedVoiceReplyMode({ voiceReplyMode: " off " })).toBe("off");
+    expect(normalizedVoiceReplyMode({ voiceReplyMode: " tagged" })).toBe("tagged");
+    expect(normalizedVoiceReplyMode({})).toBeUndefined();
+  });
+
   it.each(AUDIO_CHANNELS)("%s offers the four modes with inbound as the default", (key) => {
     const field = voiceField(key);
     expect(field).toMatchObject({ type: "select", required: false, defaultValue: "inbound", canChangeLater: true });

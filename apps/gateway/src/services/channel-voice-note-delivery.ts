@@ -25,14 +25,14 @@ export async function sendChannelVoiceNote(
   textReply: ChannelReplySend,
   { synthesizeSpeech, recordDevDiagnostic, send }: VoiceNoteDelivery,
 ): Promise<void> {
-  const attachment = await buildChannelVoiceReplyAttachment(voice, {
-    isChannelVoiceReplyEnabled: () => true,
-    synthesizeSpeech,
-    recordDevDiagnostic,
-  });
-  if (!attachment) return;
-  const { idempotencyKey, ...reply } = textReply;
   try {
+    const attachment = await buildChannelVoiceReplyAttachment(voice, {
+      isChannelVoiceReplyEnabled: () => true,
+      synthesizeSpeech,
+      recordDevDiagnostic,
+    });
+    if (!attachment) return;
+    const { idempotencyKey, ...reply } = textReply;
     await send({
       ...reply,
       message: "",
@@ -40,20 +40,29 @@ export async function sendChannelVoiceNote(
       ...(idempotencyKey ? { idempotencyKey: `${idempotencyKey}:voice` } : {}),
     });
   } catch (error) {
-    try {
-      recordDevDiagnostic({
-        level: "warn",
-        category: "voice",
-        event: "voice.reply.send_failed",
-        message: "The voice reply could not be sent; the text reply was delivered.",
-        context: {
-          channelKey: voice.channelKey,
-          connectionId: voice.connectionId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    } catch {
-      // Diagnostics must never fail the reply either.
-    }
+    recordSafely(recordDevDiagnostic, {
+      level: "warn",
+      category: "voice",
+      event: "voice.reply.send_failed",
+      message: "The voice reply could not be made or sent; the text reply was delivered.",
+      context: {
+        channelKey: voice.channelKey,
+        connectionId: voice.connectionId,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
+  }
+}
+
+/** Records a diagnostic; reports whether it was recorded. A failing diagnostic must never fail the reply either. */
+function recordSafely(
+  record: VoiceNoteDelivery["recordDevDiagnostic"],
+  entry: Parameters<VoiceNoteDelivery["recordDevDiagnostic"]>[0],
+): boolean {
+  try {
+    record(entry);
+    return true;
+  } catch {
+    return false;
   }
 }

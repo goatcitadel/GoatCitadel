@@ -41,6 +41,14 @@ describe("extractVoiceReplyTags", () => {
     expect(hideVoiceReplyTags(tilde)).toBe(tilde);
   });
 
+  it("keeps a longer fence open past a shorter inner fence", () => {
+    const nested = "Example:\n````\n```\n[[tts:text]]literal[[/tts:text]]\n````";
+    expect(extractVoiceReplyTags(nested)).toEqual({ text: nested, tagged: false });
+    expect(extractVoiceReplyTags("````md\n```\n````\n\nDone. [[tts]]").text).toBe("````md\n```\n````\n\nDone.");
+    const sameLine = "Write ```[[tts]]``` to mark a reply.";
+    expect(extractVoiceReplyTags(sameLine)).toEqual({ text: sameLine, tagged: false });
+  });
+
   it("still reads a tag in a paragraph that follows indented code", () => {
     expect(extractVoiceReplyTags("Run:\n\n    make\n\nThat builds it. [[tts]]")).toEqual({
       text: "Run:\n\n    make\n\nThat builds it.",
