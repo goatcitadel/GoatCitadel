@@ -5127,12 +5127,13 @@ export class GatewayService {
               connectionId: binding.connectionId,
               tagged: replyTags.tagged,
             },
-            replyInput,
+            // The text reply's queue key, so the voice note waits for it.
+            { ...replyInput, idempotencyKey: buildChannelDeliveryIdempotencyKey(replyInput, currentVoice.key) },
             {
               synthesizeSpeech: (input) => this.mediaVoiceService.synthesizeSpeech(input),
               recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
-              send: async (input) =>
-                void this.requireExecutedToolResult("channel.send", await this.commsSend(input, OWN_DELIVERY)),
+              send: async (input, after) =>
+                void this.requireExecutedToolResult("channel.send", await this.commsSend(input, OWN_DELIVERY, after)),
             },
           );
         }
@@ -11383,15 +11384,19 @@ export class GatewayService {
     };
   }
 
-  /** `options` marks GoatCitadel's own delivery; it is persisted on the queued payload and honored when it drains. */
-  public async commsSend(input: ChannelSendInput, options?: OwnDeliveryOption): Promise<CommsInvokeResult> {
+  /** `options` marks GoatCitadel's own delivery; `afterIdempotencyKey` holds this send until that delivery is sent. */
+  public async commsSend(
+    input: ChannelSendInput,
+    options?: OwnDeliveryOption,
+    afterIdempotencyKey?: string,
+  ): Promise<CommsInvokeResult> {
     const connection = await this.storage.integrationConnections.get(input.connectionId);
     const idempotencyKey = buildChannelDeliveryIdempotencyKey(input, connection.key);
     const queued = await this.channelDeliveryRuntimeService.enqueue({
       connectionId: input.connectionId,
       channelKey: connection.key,
       target: input.target,
-      payload: buildChannelDeliveryPayload(input, connection.key, options),
+      payload: buildChannelDeliveryPayload(input, connection.key, options, afterIdempotencyKey),
       idempotencyKey,
     });
     this.scheduleChannelDeliveryDrain();

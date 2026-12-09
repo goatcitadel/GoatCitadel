@@ -11,8 +11,8 @@ type ChannelReplySend = ChannelSendInput & { idempotencyKey?: string };
 export interface VoiceNoteDelivery {
   synthesizeSpeech: ChannelVoiceReplyDeps["synthesizeSpeech"];
   recordDevDiagnostic: NonNullable<ChannelVoiceReplyDeps["recordDevDiagnostic"]>;
-  /** Sends one channel message; rejects when the channel did not take it. */
-  send: (input: ChannelReplySend) => Promise<void>;
+  /** Queues one channel message to follow the delivery `afterIdempotencyKey` names; rejects when it is refused. */
+  send: (input: ChannelReplySend, afterIdempotencyKey?: string) => Promise<void>;
 }
 
 /**
@@ -33,12 +33,15 @@ export async function sendChannelVoiceNote(
     });
     if (!attachment) return;
     const { idempotencyKey, ...reply } = textReply;
-    await send({
-      ...reply,
-      message: "",
-      attachments: [attachment],
-      ...(idempotencyKey ? { idempotencyKey: `${idempotencyKey}:voice` } : {}),
-    });
+    await send(
+      {
+        ...reply,
+        message: "",
+        attachments: [attachment],
+        ...(idempotencyKey ? { idempotencyKey: `${idempotencyKey}:voice` } : {}),
+      },
+      idempotencyKey,
+    );
   } catch (error) {
     recordSafely(recordDevDiagnostic, {
       level: "warn",

@@ -23,6 +23,7 @@ function createReplyHarness(voiceReplyMode: string, assistantContent: string) {
     request,
     options,
     turnId: "turn-1",
+    userEventId: "event-1",
   }));
   gateway.consumePreparedAgentChatTurn = vi.fn(async () => ({
     turnId: "turn-1",
@@ -70,6 +71,10 @@ describe("channel replies with spoken-reply tags", () => {
       message: "",
       attachments: [expect.objectContaining({ mimeType: "audio/ogg" })],
     });
+    // The voice note is queued to follow its text: it names the text delivery it waits for.
+    const textKey = gateway.commsSend.mock.calls[1][2];
+    expect(textKey).toEqual(expect.stringMatching(/^channel-delivery:session:s-1:event-1:/));
+    expect(gateway.commsSend.mock.calls[1][0]).toMatchObject({ idempotencyKey: `${textKey}:voice` });
   });
 
   it("keeps the delivered text reply when the voice note fails to send", async () => {
