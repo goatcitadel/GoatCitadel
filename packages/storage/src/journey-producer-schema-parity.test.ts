@@ -107,18 +107,11 @@ const TABLE_COLUMNS = {
 } as const;
 
 describe("HX-402 journey-producer schema parity (SQLite 175 / PostgreSQL 117)", () => {
-  it("keeps the paired table/column contracts byte-aligned", () => {
+  it("keeps the SQLite column contract and PostgreSQL table declarations", () => {
     for (const [table, columns] of Object.entries(TABLE_COLUMNS)) {
       assert.match(postgresSql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`, "u"));
       const sqliteColumns = tableColumns(db, table);
       assert.deepEqual(sqliteColumns, [...columns], `${table} SQLite columns drifted`);
-      for (const column of columns) {
-        assert.match(
-          postgresSql,
-          new RegExp(`\\b${column}\\s+(?:TEXT|BIGINT)\\b`, "u"),
-          `${table}.${column} missing in PostgreSQL 117`,
-        );
-      }
     }
   });
 
@@ -297,6 +290,19 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
           .get<{ version: number | string }>();
         assert.ok(Number(head?.version) >= 117);
 
+        for (const [table, columns] of Object.entries(TABLE_COLUMNS)) {
+          const { rows } = await scopedPool.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`,
+            [schemaName, table],
+          );
+          assert.deepEqual(
+            rows.map((row) => row.column_name),
+            [...columns],
+            `${table} PostgreSQL columns drifted`,
+          );
+        }
+
         const events = new GovernedLifecycleEventRepository(liveDb);
         const countRows = (table: string) =>
           Number(liveDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get<{ count: string | number }>()!.count);
@@ -458,8 +464,8 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.equal(currentClaim?.claimGeneration, 1);
         assert.equal(currentClaim?.workerId, winners[0]?.workerId);
 
-        // --- Fenced stale generation cannot settle; the winner settles once. ---
-        improvements.recordInspection({
+        // --- The race winner settles once. ---
+        const winningInspection = improvements.recordInspection({
           inspectionId: `inspection-${suffix}`,
           operationId: intent.operationId,
           claimGeneration: 1,
@@ -499,6 +505,59 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
             }),
           /settled|fenced/u,
         );
+
+        const retryIntent = {
+          ...intentBase,
+          operationId: `improvement-retry-${suffix}`,
+          idempotencyKey: `improvement:retry:${suffix}`,
+        };
+        improvements.createIntent({
+          ...retryIntent,
+          approvalId: `approval-retry-${suffix}`,
+          requestSha256: computeImprovementLifecycleRequestSha256(retryIntent),
+        });
+        const previous = improvements.claim({
+          operationId: retryIntent.operationId,
+          workerId: "worker-first",
+          claimedAt: "2000-01-01T00:00:00.000Z",
+          leaseExpiresAt: "2000-01-01T00:10:00.000Z",
+        });
+        const previousInspection = improvements.recordInspection({
+          ...winningInspection,
+          operationId: retryIntent.operationId,
+          inspectionId: `inspection-previous-${suffix}`,
+          claimGeneration: previous.claimGeneration,
+          observedAt: "2000-01-01T00:05:00.000Z",
+        });
+        const current = improvements.claim({
+          operationId: retryIntent.operationId,
+          workerId: "worker-retry",
+          claimedAt: currentClaim!.claimedAt,
+          leaseExpiresAt: currentClaim!.leaseExpiresAt,
+        });
+        assert.equal(current.claimGeneration, 2);
+        const staleSettlement = {
+          ...settlement,
+          settlementId: `settlement-retry-${suffix}`,
+          operationId: retryIntent.operationId,
+          inspectionId: previousInspection.inspectionId,
+          claimGeneration: previous.claimGeneration,
+        };
+        assert.throws(() => improvements.settle(staleSettlement), /settlement admission violated: fenced stale claim/u);
+        assert.equal(improvements.findSettlementByOperationId(retryIntent.operationId), undefined);
+
+        const currentInspection = improvements.recordInspection({
+          ...winningInspection,
+          operationId: retryIntent.operationId,
+          inspectionId: `inspection-retry-${suffix}`,
+          claimGeneration: current.claimGeneration,
+        });
+        const retriedSettlement = {
+          ...staleSettlement,
+          inspectionId: currentInspection.inspectionId,
+          claimGeneration: current.claimGeneration,
+        };
+        assert.deepEqual(improvements.settle(retriedSettlement), retriedSettlement);
         assert.deepEqual(improvements.listUnsettled("workspace-1"), []);
       } finally {
         liveDb.close();
