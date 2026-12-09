@@ -255,7 +255,7 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
   postgresIt(
     "proves immutability, registry fail-closure, replay/conflict, Journey rollback, and the one-winner claim race",
     { timeout: 300_000 },
-    async () => {
+    async ({ signal }) => {
       assert.ok(postgresConnectionString);
       const suffix = randomUUID().replaceAll("-", "");
       const schemaName = `hx402_journey_foundation_${suffix}`;
@@ -339,13 +339,6 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.equal(events.findScoped("governed-event-pg-1", "workspace-1")?.eventId, "governed-event-pg-1");
         assert.equal(events.findScoped("governed-event-pg-1", "workspace-2"), undefined);
 
-        // --- Immutability: UPDATE and DELETE are rejected in the dialect. ---
-        assert.throws(
-          () => liveDb.prepare("UPDATE governed_lifecycle_events SET target_id = 'item-2'").run(),
-          /immutable/u,
-        );
-        assert.throws(() => liveDb.prepare("DELETE FROM governed_lifecycle_events").run(), /immutable/u);
-
         // --- Registry fail-closure: unknown kinds and forged system authority. ---
         const rawInsert = (operation: string, actorType: string, approvalRequired: number, approvalId: string | null) =>
           liveDb
@@ -427,7 +420,13 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         const startSignal = new SharedArrayBuffer(4);
         const workers: ReturnType<typeof spawnClaimWorker>[] = [];
         let results: ClaimWorkerResult[];
+        let onAbort!: () => void;
+        const cancellation = new Promise<never>((_resolve, reject) => {
+          onAbort = () => reject(signal.reason);
+        });
         try {
+          signal.throwIfAborted();
+          signal.addEventListener("abort", onAbort, { once: true });
           for (const workerId of ["worker-a", "worker-b"]) {
             workers.push(
               spawnClaimWorker(
@@ -450,8 +449,10 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
             Atomics.store(startState, 0, 1);
             Atomics.notify(startState, 0);
           });
-          [, results] = await Promise.all([release, Promise.all(workers.map((worker) => worker.result))]);
+          const completed = Promise.all([release, Promise.all(workers.map((worker) => worker.result))]);
+          [, results] = await Promise.race([completed, cancellation]);
         } finally {
+          signal.removeEventListener("abort", onAbort);
           await Promise.all(workers.map((worker) => worker.terminate()));
         }
         console.log(`HX-402 PG claim-race observed outcome: ${JSON.stringify(results)}`);
@@ -497,10 +498,6 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.throws(
           () => improvements.settle({ ...settlement, disposition: "failed" }),
           /conflicts with an immutable record/u,
-        );
-        assert.throws(
-          () => liveDb.prepare("UPDATE improvement_lifecycle_operation_settlements SET disposition = 'failed'").run(),
-          /immutable/u,
         );
         assert.throws(
           () =>
@@ -566,6 +563,30 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         };
         assert.deepEqual(improvements.settle(retriedSettlement), retriedSettlement);
         assert.deepEqual(improvements.listUnsettled("workspace-1"), []);
+
+        new GovernedLifecycleEventRepository(db).create(coupled.event);
+        const sqliteImprovements = new ImprovementLifecycleOperationRepository(db);
+        sqliteImprovements.createIntent(intent);
+        sqliteImprovements.claim(currentClaim!);
+        sqliteImprovements.recordInspection(winningInspection);
+        sqliteImprovements.settle(settlement);
+        for (const [dialect, databaseClient] of [
+          ["SQLite", db],
+          ["PostgreSQL", liveDb],
+        ] as const) {
+          for (const [table, [key]] of Object.entries(TABLE_COLUMNS)) {
+            assert.throws(
+              () => databaseClient.prepare(`UPDATE "${table}" SET "${key}" = "${key}"`).run(),
+              /immutable/u,
+              `${dialect} ${table} accepted UPDATE`,
+            );
+            assert.throws(
+              () => databaseClient.prepare(`DELETE FROM "${table}"`).run(),
+              /immutable/u,
+              `${dialect} ${table} accepted DELETE`,
+            );
+          }
+        }
       } finally {
         liveDb.close();
         await migrations.close().catch(() => undefined);
