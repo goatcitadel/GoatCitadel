@@ -39,7 +39,21 @@ describe("claimVoiceTalkSession", () => {
     api.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: "t1" } });
     api.fetchVoiceTalkSessions.mockResolvedValue([{ talkSessionId: "t1", loopUpdatedAt: ago(61_000) }]);
     await expect(claimVoiceTalkSession(now)).resolves.toBe("free");
-    expect(api.stopVoiceTalkSession).toHaveBeenCalledWith("t1");
+    expect(api.stopVoiceTalkSession).toHaveBeenCalledWith("t1", { ifLoopUpdatedAt: ago(61_000) });
+  });
+
+  it("asks the Gateway to stop a quiet session that never recorded a state only if it still has none", async () => {
+    api.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: "t1" } });
+    api.fetchVoiceTalkSessions.mockResolvedValue([{ talkSessionId: "t1", startedAt: ago(120_000) }]);
+    await expect(claimVoiceTalkSession(now)).resolves.toBe("free");
+    expect(api.stopVoiceTalkSession).toHaveBeenCalledWith("t1", { ifLoopUpdatedAt: null });
+  });
+
+  it("leaves a quiet-looking session alone when its page checks in before the stop lands", async () => {
+    api.fetchVoiceStatus.mockResolvedValue({ talk: { activeSessionId: "t1" } });
+    api.fetchVoiceTalkSessions.mockResolvedValue([{ talkSessionId: "t1", loopUpdatedAt: ago(61_000) }]);
+    api.stopVoiceTalkSession.mockRejectedValue(Object.assign(new Error("still heard from"), { status: 409 }));
+    await expect(claimVoiceTalkSession(now)).resolves.toBe("in_use");
   });
 
   it("falls back to the start time for a session that never recorded a state", async () => {

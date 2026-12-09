@@ -26,6 +26,7 @@ import type {
   VoiceStatus,
   VoiceTalkLoopState,
   VoiceTalkSessionRecord,
+  VoiceTalkSessionStopRequest,
   VoiceSynthesizeRequest,
   VoiceSynthesizeResponse,
   VoiceTranscribeResponse,
@@ -46,8 +47,11 @@ import {
   normalizeRealtimeVoice,
 } from "./openai-realtime-voice-service.js";
 import { buildVoiceControlStartFailure } from "./voice-control-guard.js";
+import { VoiceTalkStopRefusedError } from "./media-voice-talk-errors.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
 import type { AsyncGatewaySqlRepository, AsyncStorage } from "@goatcitadel/storage";
+
+export { VoiceTalkStopRefusedError };
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -954,11 +958,22 @@ export class MediaVoiceService {
     );
   }
 
-  public stopTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
-    return this.serializeTalkControl(() => this.stopTalkSessionNow(talkSessionId));
+  /**
+   * With `ifLoopUpdatedAt`, another tab ending a session it judged left over: the stop only goes ahead while the
+   * session's heartbeat is still the one that tab saw, and otherwise throws {@link VoiceTalkStopRefusedError}. Without
+   * it the stop is unconditional (the operator's own Stop).
+   */
+  public stopTalkSession(
+    talkSessionId: string,
+    options: VoiceTalkSessionStopRequest = {},
+  ): Promise<VoiceTalkSessionRecord> {
+    return this.serializeTalkControl(() => this.stopTalkSessionNow(talkSessionId, options));
   }
 
-  private async stopTalkSessionNow(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+  private async stopTalkSessionNow(
+    talkSessionId: string,
+    options: VoiceTalkSessionStopRequest,
+  ): Promise<VoiceTalkSessionRecord> {
     const now = new Date().toISOString();
     const row = (await this.deps.gatewaySql
       .prepare(
@@ -982,24 +997,34 @@ export class MediaVoiceService {
       await this.clearTalkStatusFor(talkSessionId, payload.mode, now, { whenUnset: false });
       return payload;
     }
+    const conditional = options.ifLoopUpdatedAt !== undefined;
+    if (conditional && (payload.loopUpdatedAt ?? null) !== options.ifLoopUpdatedAt) {
+      throw new VoiceTalkStopRefusedError(talkSessionId);
+    }
     const stopped: VoiceTalkSessionRecord = {
       ...payload,
       state: "stopped",
       stoppedAt: now,
     };
-    await this.deps.gatewaySql
+    // Heartbeat writes don't queue behind talk control, so a conditional stop also requires the row to be unchanged
+    // since it was read: a page that checks in between the read and this write keeps its session.
+    const result = await this.deps.gatewaySql
       .prepare(
         `
       UPDATE voice_sessions
       SET state = 'stopped', payload_json = @payloadJson, updated_at = @updatedAt
-      WHERE talk_session_id = @talkSessionId
+      WHERE talk_session_id = @talkSessionId${conditional ? " AND state = 'running' AND payload_json = @expectedPayloadJson" : ""}
     `,
       )
       .run({
         payloadJson: JSON.stringify(stopped),
         updatedAt: now,
         talkSessionId,
+        ...(conditional ? { expectedPayloadJson: row.payload_json } : {}),
       });
+    if (conditional && result.changes === 0) {
+      throw new VoiceTalkStopRefusedError(talkSessionId);
+    }
     await this.clearTalkStatusFor(talkSessionId, stopped.mode, now, { whenUnset: true });
     await this.deps.publishRealtime("system", "voice", {
       type: "voice_talk_stopped",

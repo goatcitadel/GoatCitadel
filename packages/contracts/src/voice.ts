@@ -172,6 +172,15 @@ export interface VoiceTalkSessionRecord {
   loopUpdatedAt?: string;
 }
 
+/**
+ * Stops a talk session. With `ifLoopUpdatedAt` the stop only goes ahead while the session's `loopUpdatedAt` still
+ * equals that value (`null`: the session has still recorded no state); otherwise the Gateway refuses it with a 409 and
+ * `code: "talk_session_heard_from"`. Without it, the stop is unconditional, as for the operator's own Stop.
+ */
+export interface VoiceTalkSessionStopRequest {
+  ifLoopUpdatedAt?: string | null;
+}
+
 export interface OpenAIRealtimeVoiceStatus {
   provider: Extract<RealtimeVoiceProvider, "openai-realtime">;
   state: OpenAIRealtimeVoiceState;

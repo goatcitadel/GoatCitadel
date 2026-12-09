@@ -5,6 +5,7 @@ import type {
   VoiceRuntimeStatus,
   VoiceStatus,
   VoiceTalkSessionRecord,
+  VoiceTalkSessionStopRequest,
   VoiceTranscribeResponse,
 } from "@goatcitadel/contracts";
 import { request } from "./client-core.js";
@@ -57,14 +58,19 @@ export async function startVoiceTalkSession(input?: {
   });
 }
 
-/** `keepalive` lets the stop finish while the page is being closed or reloaded. */
+/**
+ * `keepalive` lets the stop finish while the page is being closed or reloaded. `ifLoopUpdatedAt` makes the stop
+ * conditional on the heartbeat the caller saw (`null`: none yet); the Gateway refuses it with a 409 otherwise.
+ */
 export async function stopVoiceTalkSession(
   talkSessionId: string,
-  options: { keepalive?: boolean } = {},
+  options: { keepalive?: boolean } & VoiceTalkSessionStopRequest = {},
 ): Promise<VoiceTalkSessionRecord> {
+  const body: VoiceTalkSessionStopRequest =
+    options.ifLoopUpdatedAt === undefined ? {} : { ifLoopUpdatedAt: options.ifLoopUpdatedAt };
   return request<VoiceTalkSessionRecord>(`/api/v1/voice/talk/sessions/${encodeURIComponent(talkSessionId)}/stop`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
     ...(options.keepalive ? { keepalive: true } : {}),
   });
 }
