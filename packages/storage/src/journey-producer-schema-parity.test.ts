@@ -123,31 +123,29 @@ describe("HX-402 journey-producer schema parity (SQLite 175 / PostgreSQL 117)", 
         )
         .get() as { sql: string }
     ).sql;
-    const normalizedSqliteGuard = sqliteGuard.replace(/ AS [a-z_]+/gu, "").replace(/\s+/gu, " ");
-    for (const kind of GOVERNED_MUTATION_KINDS) {
-      const flags = `${kind.sourceRequired ? 1 : 0}, ${kind.approvalRequired ? 1 : 0}, ${kind.systemActorOnly ? 1 : 0}`;
-      const sqliteRow = `'${kind.domain}', '${kind.operation}', '${kind.targetKind}', ${flags}`;
-      assert.ok(
-        normalizedSqliteGuard.includes(sqliteRow),
-        `SQLite kind registry is missing ${kind.domain}:${kind.operation}`,
-      );
-      const postgresRow = `('${kind.domain}', '${kind.operation}', '${kind.targetKind}', ${flags})`;
-      assert.ok(
-        postgresSql.includes(postgresRow),
-        `PostgreSQL kind registry is missing ${kind.domain}:${kind.operation}`,
-      );
-    }
-    // No extra rows on either side: both registries carry exactly the frozen
-    // contract count.
-    assert.equal(
-      (normalizedSqliteGuard.match(/SELECT '(?:memory|skill_state|capability_state|improvement)'/gu) ?? []).length,
-      GOVERNED_MUTATION_KINDS.length,
-    );
-    assert.equal(
-      (postgresSql.match(/^\s*\('(?:memory|skill_state|capability_state|improvement)', '/gmu) ?? []).length,
-      GOVERNED_MUTATION_KINDS.length,
-    );
-    for (const guard of [normalizedSqliteGuard, postgresSql]) {
+    const expected = GOVERNED_MUTATION_KINDS.map((kind) =>
+      JSON.stringify([
+        kind.domain,
+        kind.operation,
+        kind.targetKind,
+        Number(kind.sourceRequired),
+        Number(kind.approvalRequired),
+        Number(kind.systemActorOnly),
+      ]),
+    ).sort();
+    for (const [dialect, guard] of [
+      ["SQLite", sqliteGuard],
+      ["PostgreSQL", postgresSql],
+    ] as const) {
+      const registry = /SELECT 1 FROM \(\s*([\s\S]*?)\)\s+AS kind_registry\b/u.exec(guard)?.[1];
+      assert.ok(registry, `${dialect} kind registry declaration is missing`);
+      // Both constant row sources are valid SQLite: it evaluates every tuple, regardless of domain.
+      const actual = db
+        .prepare(registry)
+        .all()
+        .map((row) => JSON.stringify(Object.values(row as Record<string, unknown>)))
+        .sort();
+      assert.deepEqual(actual, expected, `${dialect} kind registry tuples drifted`);
       assert.match(guard, /system_actor_only = 0 OR NEW\.actor_type = 'system'/u);
       assert.match(guard, /not in the frozen registry/u);
     }
@@ -427,26 +425,35 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         );
 
         const startSignal = new SharedArrayBuffer(4);
-        const workers = ["worker-a", "worker-b"].map((workerId) =>
-          spawnClaimWorker(
-            scopedUrl.toString(),
-            database,
-            `hx402-claim-race-${workerId}-${suffix}`,
-            schemaName,
-            {
-              operationId: intent.operationId,
-              workerId,
-              claimedAt: "2026-07-23T12:01:00.000Z",
-              leaseExpiresAt: "2126-07-23T12:06:00.000Z",
-            },
-            startSignal,
-          ),
-        );
-        await Promise.all(workers.map((worker) => worker.ready));
-        const startState = new Int32Array(startSignal);
-        Atomics.store(startState, 0, 1);
-        Atomics.notify(startState, 0);
-        const results = await Promise.all(workers.map((worker) => worker.result));
+        const workers: ReturnType<typeof spawnClaimWorker>[] = [];
+        let results: ClaimWorkerResult[];
+        try {
+          for (const workerId of ["worker-a", "worker-b"]) {
+            workers.push(
+              spawnClaimWorker(
+                scopedUrl.toString(),
+                database,
+                `hx402-claim-race-${workerId}-${suffix}`,
+                schemaName,
+                {
+                  operationId: intent.operationId,
+                  workerId,
+                  claimedAt: "2026-07-23T12:01:00.000Z",
+                  leaseExpiresAt: "2126-07-23T12:06:00.000Z",
+                },
+                startSignal,
+              ),
+            );
+          }
+          const release = Promise.all(workers.map((worker) => worker.ready)).then(() => {
+            const startState = new Int32Array(startSignal);
+            Atomics.store(startState, 0, 1);
+            Atomics.notify(startState, 0);
+          });
+          [, results] = await Promise.all([release, Promise.all(workers.map((worker) => worker.result))]);
+        } finally {
+          await Promise.all(workers.map((worker) => worker.terminate()));
+        }
         console.log(`HX-402 PG claim-race observed outcome: ${JSON.stringify(results)}`);
         const winners = results.filter(
           (result): result is { ok: true; claimGeneration: number; workerId: string } => result.ok === true,
@@ -583,7 +590,7 @@ function spawnClaimWorker(
   schemaName: string,
   input: Record<string, unknown>,
   startSignal: SharedArrayBuffer,
-): { ready: Promise<void>; result: Promise<ClaimWorkerResult> } {
+): { ready: Promise<void>; result: Promise<ClaimWorkerResult>; terminate(): Promise<number> } {
   const extension = import.meta.url.endsWith(".js") ? ".js" : ".ts";
   const worker = new Worker(CLAIM_WORKER_SOURCE, {
     eval: true,
@@ -614,22 +621,30 @@ function spawnClaimWorker(
     resolveResult = resolve;
     rejectResult = reject;
   });
-  worker.on("message", (message: { kind: "ready" } | { kind: "result"; result: ClaimWorkerResult }) => {
-    if (message.kind === "ready") resolveReady();
-    else resolveResult(message.result);
-  });
-  worker.once("error", (error) => {
+  const fail = (error: Error) => {
     rejectReady(error);
     rejectResult(error);
-  });
+  };
+  // The owner can fail during worker creation before it starts awaiting the race.
+  void Promise.all([ready, result]).catch(() => undefined);
+  worker.on(
+    "message",
+    (
+      message:
+        | { kind: "ready" }
+        | { kind: "result"; result: ClaimWorkerResult }
+        | { kind: "bootstrap_error"; error: string },
+    ) => {
+      if (message.kind === "ready") resolveReady();
+      else if (message.kind === "result") resolveResult(message.result);
+      else fail(new Error(`HX-402 PostgreSQL claim worker bootstrap failed: ${message.error}`));
+    },
+  );
+  worker.once("error", fail);
   worker.once("exit", (code) => {
-    if (code !== 0) {
-      const error = new Error(`HX-402 PostgreSQL claim worker exited with code ${code}.`);
-      rejectReady(error);
-      rejectResult(error);
-    }
+    fail(new Error(`HX-402 PostgreSQL claim worker exited with code ${code}.`));
   });
-  return { ready, result };
+  return { ready, result, terminate: () => worker.terminate() };
 }
 
 const CLAIM_WORKER_SOURCE = String.raw`
@@ -665,8 +680,8 @@ const CLAIM_WORKER_SOURCE = String.raw`
       }
     } catch (error) {
       parentPort.postMessage({
-        kind: "result",
-        result: { ok: false, error: "worker bootstrap failed: " + (error instanceof Error ? error.message : String(error)) },
+        kind: "bootstrap_error",
+        error: error instanceof Error ? error.message : String(error),
       });
     } finally {
       if (db) {
