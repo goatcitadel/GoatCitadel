@@ -316,6 +316,23 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         assert.equal(countRows("governed_lifecycle_events"), 0);
         assert.equal(countRows("governance_journey_events"), 0);
 
+        // Reject the second insert at the database boundary after the first Journey row was written.
+        liveDb.exec(`ALTER TABLE governance_journey_events
+          ADD CONSTRAINT fixture_reject_second_journey CHECK (event_id <> 'journey-fixture-rejected')`);
+        assert.throws(
+          () =>
+            events.createWithJourney(governedEvent(), (persisted) => {
+              const first = governedJourneyEvent(persisted);
+              return [
+                first,
+                { ...first, eventId: "journey-fixture-rejected", idempotencyKey: "journey-fixture-rejected" },
+              ];
+            }),
+          /fixture_reject_second_journey/u,
+        );
+        assert.equal(countRows("governed_lifecycle_events"), 0);
+        assert.equal(countRows("governance_journey_events"), 0);
+
         // --- Transactional Journey coupling commits together. ---
         const coupled = events.createWithJourney(governedEvent(), (persisted) => [governedJourneyEvent(persisted)]);
         assert.equal(coupled.journeyEvents.length, 1);
