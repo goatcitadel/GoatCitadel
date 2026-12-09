@@ -840,7 +840,26 @@ export class MediaVoiceService {
 
   // ── Talk sessions ───────────────────────────────────────────────────────
 
-  public async startTalkSession(input?: {
+  /**
+   * Talk start and stop each read the talk status and then write it. Running them one at a time keeps two tabs from
+   * both starting Talk, and keeps a stop from clearing a session started while it ran.
+   */
+  private talkControl: Promise<unknown> = Promise.resolve();
+
+  private serializeTalkControl<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.talkControl.then(work, work);
+    this.talkControl = next.catch(() => undefined);
+    return next;
+  }
+
+  public startTalkSession(input?: {
+    mode?: "push_to_talk" | "wake";
+    sessionId?: string;
+  }): Promise<VoiceTalkSessionRecord> {
+    return this.serializeTalkControl(() => this.startTalkSessionNow(input));
+  }
+
+  private async startTalkSessionNow(input?: {
     mode?: "push_to_talk" | "wake";
     sessionId?: string;
   }): Promise<VoiceTalkSessionRecord> {
@@ -935,7 +954,11 @@ export class MediaVoiceService {
     );
   }
 
-  public async stopTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+  public stopTalkSession(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
+    return this.serializeTalkControl(() => this.stopTalkSessionNow(talkSessionId));
+  }
+
+  private async stopTalkSessionNow(talkSessionId: string): Promise<VoiceTalkSessionRecord> {
     const now = new Date().toISOString();
     const row = (await this.deps.gatewaySql
       .prepare(
