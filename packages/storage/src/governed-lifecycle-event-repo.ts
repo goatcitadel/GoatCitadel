@@ -51,6 +51,7 @@ export class GovernedLifecycleEventRepository {
   private readonly getStmt;
   private readonly getByIdempotencyKeyStmt;
   private readonly listByTargetStmt;
+  private readonly latestCandidateSwitchOnStmt;
   private readonly journeyEvents: GovernanceJourneyEventRepository;
 
   public constructor(private readonly db: DatabaseClient) {
@@ -76,6 +77,14 @@ export class GovernedLifecycleEventRepository {
       WHERE domain = @domain AND target_kind = @targetKind AND target_id = @targetId
       ORDER BY recorded_at DESC, event_id DESC
       LIMIT @limit
+    `);
+    this.latestCandidateSwitchOnStmt = db.prepare(`
+      SELECT * FROM governed_lifecycle_events
+      WHERE domain = 'capability_state' AND target_kind = 'capability_candidate'
+        AND target_id = @candidateId AND source_id = @versionId
+        AND operation IN ('candidate_promoted', 'candidate_rolled_back')
+      ORDER BY recorded_at DESC, event_id DESC
+      LIMIT 1
     `);
   }
 
@@ -163,6 +172,15 @@ export class GovernedLifecycleEventRepository {
       limit: Math.max(1, Math.min(Math.trunc(limit), 500)),
     }) as unknown as GovernedLifecycleEventRow[];
     return rows.map(mapRow);
+  }
+
+  public findLatestCandidateSwitchOn(candidateId: string, versionId: string): GovernedLifecycleEventRecord | undefined {
+    assertCanonicalIdentity(candidateId, "candidate ID", 256);
+    assertCanonicalIdentity(versionId, "version ID", 256);
+    const row = this.latestCandidateSwitchOnStmt.get({ candidateId, versionId }) as
+      | GovernedLifecycleEventRow
+      | undefined;
+    return row ? mapRow(row) : undefined;
   }
 }
 

@@ -16,7 +16,7 @@ vi.mock("@goatcitadel/gateway-core", async (importOriginal) => {
 });
 
 function fixture() {
-  const version = { versionId: "version-a" };
+  const version = { versionId: "version-a", candidateId: "candidate-a", sourceKind: "upstream_hub" };
   const lifecycle = {
     skillId: "candidate-a",
     category: "candidate",
@@ -27,6 +27,7 @@ function fixture() {
   const loaded = { skill: { skillId: "candidate-a" }, lifecycle };
   const storage = {
     candidateSkillVersions: { listApprovedInstructions: vi.fn(async () => [version]) },
+    governedLifecycleEvents: { findLatestCandidateSwitchOn: vi.fn(async () => undefined) },
     skillLifecycle: { find: vi.fn(async () => lifecycle), upsert: vi.fn() },
     skillAggregateRevisions: { ensure: vi.fn(async () => ({ revision: 3 })) },
   };
@@ -66,6 +67,21 @@ describe("candidate skill catalog projection", () => {
     expect(f.storage.skillAggregateRevisions.ensure).not.toHaveBeenCalled();
   });
 
+  it("withholds learned instructions when the activation record is missing", async () => {
+    const f = fixture();
+    f.version.sourceKind = "background_workflow";
+    const result = await listWorkspaceCandidateSkills(f.deps, "candidate-root", "workspace-a", new Map());
+    expect(result.skills).toEqual([]);
+    expect(result.quarantined).toEqual([
+      {
+        candidateId: "candidate-a",
+        versionId: "version-a",
+        reason: "The activation record for this learned skill could not be verified.",
+      },
+    ]);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "a bundle changed after review",
@@ -79,7 +95,7 @@ describe("candidate skill catalog projection", () => {
     ],
   ])("quarantines %s without failing the rest of the workspace catalog", async (_label, failure, reason) => {
     const f = fixture();
-    const broken = { versionId: "version-broken", candidateId: "candidate-broken" };
+    const broken = { ...f.version, versionId: "version-broken", candidateId: "candidate-broken" };
     f.storage.candidateSkillVersions.listApprovedInstructions.mockResolvedValue([broken, f.version]);
     load.mockImplementation(async ({ version }: { version: unknown }) => {
       if (version === broken) throw failure;

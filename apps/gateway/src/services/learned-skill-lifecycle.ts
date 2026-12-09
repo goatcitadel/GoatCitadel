@@ -53,12 +53,7 @@ export async function findSwitchOn(
   storage: Pick<AsyncStorage, "governedLifecycleEvents">,
   { candidateId, versionId }: Pick<CandidateSkillVersionRecord, "candidateId" | "versionId">,
 ): Promise<GovernedLifecycleEventRecord | undefined> {
-  const switches = await listCandidateSwitches(storage, candidateId);
-  return switches.find(
-    (event) =>
-      event.sourceId === versionId &&
-      (event.operation === "candidate_promoted" || event.operation === "candidate_rolled_back"),
-  );
+  return storage.governedLifecycleEvents.findLatestCandidateSwitchOn(candidateId, versionId);
 }
 
 export async function wasSwitchedOnAutomatically(...args: Parameters<typeof findSwitchOn>): Promise<boolean> {

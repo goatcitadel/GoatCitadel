@@ -9,7 +9,7 @@ import {
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { loadApprovedCandidateSkill } from "./candidate-runtime-skills.js";
-import { isLearnedSkill, wasSwitchedOnAutomatically } from "./learned-skill-lifecycle.js";
+import { findSwitchOn, isLearnedSkill, LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.js";
 import { readCandidateSkillArtifacts } from "./candidate-skill-artifact-review.js";
 
 interface CandidateSkillCatalogDependencies {
@@ -49,12 +49,20 @@ export async function listWorkspaceCandidateSkills(
   for (const version of await deps.storage.candidateSkillVersions.listApprovedInstructions(workspaceId, 200)) {
     let loaded: Awaited<ReturnType<typeof loadApprovedCandidateSkill>>;
     try {
+      let switchedOnAutomatically = false;
+      if (isLearnedSkill(version)) {
+        const switchOn = await findSwitchOn(deps.storage, version);
+        switchedOnAutomatically = switchOn?.actorId === LEARNED_SKILL_ACTOR_ID && switchOn.actorType === "system";
+        if (!switchedOnAutomatically && switchOn?.actorType !== "operator") {
+          throw new ConflictError({ message: "The activation record for this learned skill could not be verified." });
+        }
+      }
       loaded = await loadApprovedCandidateSkill({
         rootDir: deps.rootDir,
         candidateRoot,
         version,
         workspaceId,
-        switchedOnAutomatically: isLearnedSkill(version) && (await wasSwitchedOnAutomatically(deps.storage, version)),
+        switchedOnAutomatically,
       });
     } catch (error) {
       quarantined.push({

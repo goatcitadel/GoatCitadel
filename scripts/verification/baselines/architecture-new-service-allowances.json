@@ -3545,10 +3545,10 @@
     {
       "path": "apps/gateway/src/services/learned-skill-lifecycle.ts",
       "planStep": "C0",
-      "reason": "F5 keeps the shared reading of who switched a learned skill on in one place.",
-      "evidence": "learned-skill-chat-service.test.ts and candidate-skill-catalog-service.test.ts cover automatic and operator switches.",
+      "reason": "F5 keeps learned-skill provenance in one owner. The repository provides bounded candidate history and an exact latest switch-on lookup for one version.",
+      "evidence": "learned-skill-auto-activation-service.test.ts covers long histories on SQLite. journey-producer-schema-parity.test.ts covers the version lookup on live PostgreSQL. candidate-skill-catalog-service.test.ts covers missing provenance.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 1
+      "maxDependencyMemberAccesses": 2
     },
     {
       "path": "apps/gateway/src/services/workspace-turn-skills.ts",

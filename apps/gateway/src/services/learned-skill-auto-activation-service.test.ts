@@ -1,6 +1,6 @@
 import { APPROVAL_EXPIRY_ACTOR_ID } from "@goatcitadel/contracts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.js";
+import { findSwitchOn, LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.js";
 import { readLearnedSkillChatProvenance } from "./learned-skill-chat-provenance.js";
 import { candidateRuntimeSkillId } from "./candidate-runtime-skills.js";
 import { activationFor, type LearnedSkillFixture as Fixture } from "./learned-skill-activation.test-support.js";
@@ -46,6 +46,26 @@ describe("switching on a learned skill", () => {
     expect(await a.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "outside_content" });
     expect(a.approvals()).toEqual([]);
     expect(a.state()).toBe("candidate");
+  });
+
+  it("finds a version's activation beyond the candidate history window", async () => {
+    const f = await backgroundDraft();
+    const a = activationFor(f);
+    await a.service.activate(f.version.candidateId);
+    const event = f.storage.governedLifecycleEvents.get(`capability-lifecycle:${a.approvals()[0]!.approvalId}`);
+    for (let index = 0; index < 51; index++) {
+      const eventId = `newer-candidate-event-${index}`;
+      const at = new Date(Date.parse(event.recordedAt) + index + 1).toISOString();
+      f.storage.governedLifecycleEvents.create({
+        ...event,
+        eventId,
+        idempotencyKey: eventId,
+        sourceId: "another-version",
+        occurredAt: at,
+        recordedAt: at,
+      });
+    }
+    await expect(findSwitchOn(f.deps.storage, f.version)).resolves.toEqual(event);
   });
 
   it.each([

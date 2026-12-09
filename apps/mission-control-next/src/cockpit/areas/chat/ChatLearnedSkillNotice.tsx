@@ -157,7 +157,7 @@ function LearnedSkillNotice({
           This change needs a separate approval.{" "}
           <a
             className="underline"
-            href={`/inbox?${new URLSearchParams({ approvalId: waiting, workspaceId: chat.workspaceId })}`}
+            href={`/inbox?${new URLSearchParams({ item: `approval:${waiting}`, workspaceId: chat.workspaceId })}`}
           >
             Review it
           </a>

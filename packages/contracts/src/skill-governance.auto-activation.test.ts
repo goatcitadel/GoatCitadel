@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SHIPPED_FEATURE_FLAGS } from "./shipped-feature-flags.js";
+import { SHIPPED_FEATURE_SWITCHABILITY } from "./shipped-feature-flags.js";
 import {
   canAutoActivateLearnedSkill,
   SKILL_PERMISSION_ENVELOPE_VERSION,
@@ -109,6 +109,6 @@ describe("auto-activation floor table", () => {
   });
 });
 
-it("ships automatic switch-on enabled", () => {
-  expect(SHIPPED_FEATURE_FLAGS).toContain("learnedSkillsAutoActivateV1Enabled");
+it("lets operators turn automatic switch-on off", () => {
+  expect(SHIPPED_FEATURE_SWITCHABILITY.learnedSkillsAutoActivateV1Enabled).toBe(true);
 });

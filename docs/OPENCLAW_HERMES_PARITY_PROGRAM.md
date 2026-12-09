@@ -263,12 +263,14 @@ flowchart LR
 
 Phase 5 now has a dedicated `verify:remote-workers` composition lane. It runs
 the committed Gateway-side owner suites, live PostgreSQL proof, typechecks, and
-static hygiene checks. Its two-machine TLS 1.3/mTLS admission and live
-connected-worker end-to-end rows are explicit conditional holds, not completed
-proof. Master tranches `M2` through `M4` close those rows with real join/revoke,
-assignment, worker death/takeover, replay, provider-secret isolation,
-approval-resume, transcript, artifact/effect settlement, and reconciliation
-evidence.
+static hygiene checks. Scenario 12 executes the connected-worker transport
+journey on one host, including mTLS join, assignment, ordered transcript events,
+worker restart and replay, lease rotation, and one durable settlement.
+Two-machine TLS 1.3/mTLS admission remains a conditional hold in scenario 11.
+Scenario 12 uses a fail-closed execution owner. Live inference, artifact
+commits, and external-effect dispatch still require their execution owners to
+be composed. Lease takeover, cancellation-to-settlement, and approval-gated
+resume also remain open against the composed listener.
 
 ## Expected Public Contract and Storage Work
 
@@ -406,8 +408,7 @@ This table records historical tranche results. The phase tables above carry the 
 | Workstream | Capability | Evidence scope |
 |---|---|---|
 | `F3` | Up to three ordered backup models per Cockpit conversation | Ordered preference and legacy readback, per-attempt Gateway policy and consent, cooldown, and Cockpit editor coverage. See [Ordered Chat backup models](./1_0_CONTRACT.md#ordered-chat-backup-models). |
-
-| `F13` | Hand-picked skills | First cohort adds 16 reviewed packs. The remaining 11 packs and the native Trello recommendation follow in the next PR. |
+| `F13` | Hand-picked skills | Discover includes 27 reviewed packs across both cohorts and the native Trello connection. Staged copy and profile seeding passed. Hosted installer, installed app, and live Trello linking remain outside that proof. |
 
 ### F13 first cohort
 

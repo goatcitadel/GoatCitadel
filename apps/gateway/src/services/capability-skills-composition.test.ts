@@ -114,6 +114,10 @@ function owners(overrides: Partial<CapabilitySkillsOwners> = {}): CapabilitySkil
     },
     skillHubSnapshots: { find: vi.fn(async () => undefined) },
     skillHubSettlements: { findSettlementByOperationId: vi.fn(async () => undefined) },
+    skillHubLineages: {
+      listVersions: vi.fn(async () => []),
+      listRemovedCandidateIds: vi.fn(async () => []),
+    },
     pluginRecords: { list: vi.fn(async () => []), listRemoved: vi.fn(async () => []) },
     skillSources: {
       readSourceCatalog: vi.fn(async () => ({ providers: [], items: [] })),

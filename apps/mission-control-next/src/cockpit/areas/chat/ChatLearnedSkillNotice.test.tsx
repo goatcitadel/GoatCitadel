@@ -118,12 +118,12 @@ it("keeps the notice and its button when Undo fails", async () => {
 });
 
 it("links to the approval when the install asks separately", async () => {
-  api.changeChatLearnedSkill.mockResolvedValueOnce({ status: "waiting", approvalId: "a1" });
+  api.changeChatLearnedSkill.mockResolvedValueOnce({ status: "waiting", approvalId: "approval/one?two" });
   await show();
   await act(async () => button()!.click());
   await vi.waitFor(() => expect(text()).toContain("This change needs a separate approval."));
   const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Review it");
-  expect(link?.getAttribute("href")).toBe("/inbox?approvalId=a1&workspaceId=default");
+  expect(link?.getAttribute("href")).toBe("/inbox?item=approval%3Aapproval%2Fone%3Ftwo&workspaceId=default");
   expect(text()).toContain("switched on");
   // Approved in the Inbox.
   items = [{ ...learned, revision: 3, state: "undone", reason: undefined }];

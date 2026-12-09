@@ -371,6 +371,31 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         rawInsert("maintenance_expired", "system", 0, null);
         assert.equal(countRows("governed_lifecycle_events"), 2);
 
+        const candidate = events.create(
+          governedEvent({
+            eventId: "candidate-switch-on",
+            idempotencyKey: "candidate-switch-on",
+            domain: "capability_state",
+            operation: "candidate_promoted",
+            targetKind: "capability_candidate",
+            targetId: "candidate-1",
+            scopeKind: "global",
+            workspaceId: undefined,
+            sourceKind: "capability_candidate_version",
+            sourceId: "version-1",
+            approvalId: "candidate-approval",
+          }),
+        );
+        events.create({
+          ...candidate,
+          eventId: "candidate-switch-on-newer",
+          idempotencyKey: "candidate-switch-on-newer",
+          sourceId: "version-2",
+          recordedAt: "2026-07-23T12:01:00.000Z",
+        });
+        assert.deepEqual(events.findLatestCandidateSwitchOn("candidate-1", "version-1"), candidate);
+        assert.equal(events.findLatestCandidateSwitchOn("candidate-1", "missing"), undefined);
+
         // --- Improvement one-winner claim under REAL concurrency. ---
         const improvements = new ImprovementLifecycleOperationRepository(liveDb);
         const intentBase = {
