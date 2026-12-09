@@ -1,4 +1,8 @@
-import { LIVE_VOICE_CONSULT_TOOL_NAME } from "@goatcitadel/contracts";
+import {
+  isChatTurnTerminalStatus,
+  LIVE_VOICE_CONSULT_TOOL_NAME,
+  type ChatTurnLifecycleStatus,
+} from "@goatcitadel/contracts";
 import type { VoiceTalkTurnOutcome } from "./voice-talk-loop";
 
 /** A spoken request longer than this is not sent to Chat. */
@@ -185,4 +189,17 @@ export function bindLiveVoiceConversation(startedIn: string | null) {
       if (owner === null) owner = selected;
     },
   };
+}
+
+const CHAT_BUSY = "Chat is still answering an earlier message. Try again when it has finished.";
+const SLASH_COMMAND = "Spoken requests can't run Chat commands. Ask the user to type the command in Chat.";
+
+/**
+ * Why a spoken request can't go to Chat right now, or null when it can. While a turn is still running, the composer
+ * would take new text as steering for that turn rather than as a turn of its own; a leading slash would run a command.
+ */
+export function consultSendRefusal(request: string, latestStatus: ChatTurnLifecycleStatus | undefined): string | null {
+  if (request.trimStart().startsWith("/")) return SLASH_COMMAND;
+  if (latestStatus !== undefined && !isChatTurnTerminalStatus(latestStatus)) return CHAT_BUSY;
+  return null;
 }

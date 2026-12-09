@@ -2,6 +2,7 @@ import { LIVE_VOICE_CONSULT_TOOL_NAME } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
   bindLiveVoiceConversation,
+  consultSendRefusal,
   createLiveVoiceConsult,
   LIVE_VOICE_CONSULT_MAX_ANSWER_CHARS,
   LIVE_VOICE_CONSULT_MAX_REQUEST_CHARS,
@@ -196,5 +197,24 @@ describe("live voice conversation binding", () => {
     conversation.adopt("chat-later");
     expect(conversation.refusal("chat-new")).toBeNull();
     expect(conversation.refusal("chat-later")).toMatch(/another conversation/i);
+  });
+});
+
+describe("live voice consult send checks", () => {
+  it("sends when Chat is idle", () => {
+    expect(consultSendRefusal("What's on today?", undefined)).toBeNull();
+    expect(consultSendRefusal("What's on today?", "completed")).toBeNull();
+    expect(consultSendRefusal("What's on today?", "failed")).toBeNull();
+  });
+
+  it("waits while Chat is still answering, so the request is not taken as steering", () => {
+    for (const status of ["queued", "running", "waiting_for_approval", "waiting_for_user_input"] as const) {
+      expect(consultSendRefusal("What's on today?", status)).toMatch(/still answering/i);
+    }
+  });
+
+  it("never sends a slash command", () => {
+    expect(consultSendRefusal("/steer do something else", "completed")).toMatch(/command/i);
+    expect(consultSendRefusal("  /btw hi", undefined)).toMatch(/command/i);
   });
 });

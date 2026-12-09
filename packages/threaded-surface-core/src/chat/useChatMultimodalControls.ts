@@ -595,7 +595,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     setError(null);
     setLiveVoiceState("connecting");
     try {
-      const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation }] = await Promise.all([
+      const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation, consultSendRefusal }] = await Promise.all([
         loadRealtimeCode(),
         import("./live-voice-consult.js"),
       ]);
@@ -613,7 +613,9 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
           const send = currentInputRef.current.sendVoiceText;
           const watcher = consultWatcherRef.current;
           if (!send || !watcher) return Promise.reject(new Error("Chat can't take spoken requests here."));
-          const refusal = conversation.refusal(selectedNow());
+          const refusal =
+            conversation.refusal(selectedNow()) ??
+            consultSendRefusal(request, currentInputRef.current.latestTurn?.status);
           if (refusal) return Promise.reject(new Error(refusal));
           return watcher.sendTurn(send, request, signal).finally(() => conversation.adopt(selectedNow()));
         },
