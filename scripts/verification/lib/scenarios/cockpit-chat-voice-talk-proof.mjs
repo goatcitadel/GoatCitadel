@@ -260,7 +260,7 @@ async function runTalkTurn(shared, variant) {
     assert.equal(spoken.spoken[0], VOICE_PROOF_REPLY, "The deterministic reply was handed to playback");
     assert.ok(synthesizeStatuses.length >= 1, "Talk asked the Gateway voice first");
     assert.ok(
-      synthesizeStatuses.every((status) => status >= 400 && status < 500),
+      synthesizeStatuses.every((status) => status === 409),
       `synthesize: ${synthesizeStatuses}`,
     );
     const turns = (await api(`${route}/thread`)).turns.filter((turn) => turn.branch.isSelectedPath);

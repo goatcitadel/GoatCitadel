@@ -125,6 +125,52 @@ describe("voice talk turn watcher", () => {
     await expect(outcome).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it.each(["timeout", "stop", "send failure"] as const)(
+    "drops the arrival waiter after %s even if Chat publishes a late turn",
+    async (reason) => {
+      const watcher = createVoiceTalkTurnWatcher();
+      const controller = new AbortController();
+      const arrived = vi.fn();
+      let fail!: (error: Error) => void;
+      const send = () => new Promise<void>((_resolve, reject) => (fail = reject));
+      const outcome = watcher.sendTurn(send, "hello", controller.signal, arrived);
+      if (reason === "timeout") {
+        const settled = expect(outcome).rejects.toThrow("Chat didn't send what you said");
+        await vi.advanceTimersByTimeAsync(VOICE_TALK_SEND_TIMEOUT_MS);
+        await settled;
+      } else if (reason === "stop") {
+        controller.abort();
+        await expect(outcome).rejects.toMatchObject({ name: "AbortError" });
+      } else {
+        fail(new Error("offline"));
+        await expect(outcome).rejects.toThrow("offline");
+      }
+      watcher.observe({ turnId: "late", status: "running", userText: "hello" });
+      await Promise.resolve();
+      expect(arrived).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("clears the reply grace and removes its waiter when the send fails", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    const controller = new AbortController();
+    const addListener = vi.spyOn(controller.signal, "addEventListener");
+    let fail!: (error: Error) => void;
+    const send = () => new Promise<void>((_resolve, reject) => (fail = reject));
+    const outcome = watcher.sendTurn(send, "hello", controller.signal);
+    watcher.observe({ turnId: "t1", status: "completed", userText: "hello" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    fail(new Error("stream dropped"));
+    await expect(outcome).rejects.toThrow("stream dropped");
+    expect(vi.getTimerCount()).toBe(0);
+    addListener.mockClear();
+    watcher.observe({ turnId: "t1", status: "waiting_for_approval", userText: "hello" });
+    expect(addListener).not.toHaveBeenCalled();
+    addListener.mockRestore();
+  });
+
   it("passes on a send failure", async () => {
     const watcher = createVoiceTalkTurnWatcher();
     const outcome = watcher.sendTurn(

@@ -31,6 +31,13 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
   });
 
+  it("keeps both tag forms inside equal-length backtick runs", () => {
+    const inline = "Use ``[[tts]] and `[[tts:text]]literal[[/tts:text]]`` here.";
+    expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
+    expect(hideVoiceReplyTags(inline + " [[tts]]")).toBe(inline);
+    expect(hideVoiceReplyTags("Start ``unclosed ``` [[tts]]")).toBe("Start ``unclosed ```");
+  });
+
   it("ignores markers inside tilde fences and indented code blocks", () => {
     const tilde = "Example:\n\n~~~text\n[[tts:text]]Keep this literal.[[/tts:text]]\n~~~";
     expect(extractVoiceReplyTags(tilde)).toEqual({ text: tilde, tagged: false });
@@ -111,6 +118,13 @@ describe("hideVoiceReplyTags", () => {
     expect(hideVoiceReplyTags("[[tts]] Pasta tonight. [[tts:text]]We're having pasta.[[/tts:text]]")).toBe(
       "Pasta tonight.",
     );
+  });
+
+  it("keeps a spoken-only reply hidden when streaming finishes", () => {
+    const reply = "[[tts:text]]Hidden words.[[/tts:text]]";
+    expect(hideVoiceReplyTags(reply, { streaming: true })).toBe("");
+    expect(hideVoiceReplyTags(reply)).toBe("");
+    expect(extractVoiceReplyTags(reply).spoken).toBe("Hidden words.");
   });
 
   it("hides a tag still arriving at the end of a streaming reply", () => {

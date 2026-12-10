@@ -407,18 +407,18 @@ export function buildVoiceOperatorGuidance(
   voiceStatus?: VoiceStatus | null,
   voiceRuntime?: VoiceRuntimeStatus | null,
 ): VoiceOperatorGuidance {
-  const status = voiceStatus ?? {
-    stt: {
+  const status = {
+    stt: voiceStatus?.stt ?? {
       state: "stopped" as const,
       provider: "none" as const,
       runtimeReady: false,
       updatedAt: new Date().toISOString(),
     },
-    talk: {
+    talk: voiceStatus?.talk ?? {
       state: "stopped" as const,
       updatedAt: new Date().toISOString(),
     },
-    wake: {
+    wake: voiceStatus?.wake ?? {
       enabled: false,
       state: "stopped" as const,
       model: "none" as const,

@@ -58,6 +58,17 @@ function createVoiceRuntime(overrides?: Partial<VoiceRuntimeStatus>): VoiceRunti
 }
 
 describe("voice operator helpers", () => {
+  it("builds guidance with missing status blocks and preserves the blocks that arrived", () => {
+    const runtime = createVoiceRuntime();
+    const { talk } = createVoiceStatus({ talk: { state: "running", activeSessionId: "current" } });
+    expect(buildVoiceOperatorGuidance({} as VoiceStatus, runtime).postureSummary).toBe(
+      "Voice runtime is ready on base.en, talk is stopped, and wake is disabled.",
+    );
+    const guidance = buildVoiceOperatorGuidance({ talk } as VoiceStatus, runtime);
+    expect(guidance.postureSummary).toBe("Voice runtime is ready on base.en, talk is running, and wake is disabled.");
+    expect(guidance.recoveryActions[0]?.id).toBe("stop-talk-session");
+  });
+
   it("prioritizes runtime repair when the managed runtime is missing", () => {
     expect(
       buildVoiceRecoveryActions(

@@ -2,7 +2,7 @@ import type { ChatTurnLifecycleStatus } from "@goatcitadel/contracts";
 import { VOICE_TALK_APPROVAL_NOTICE, type VoiceTalkTurnOutcome } from "./voice-talk-loop";
 import { speakableText } from "./voice-talk-speech";
 
-/** How long Chat has to show the spoken message as a turn after the send was accepted. */
+/** How long Chat has to show a turn once Talk starts sending the spoken message. */
 export const VOICE_TALK_SEND_TIMEOUT_MS = 20_000;
 /** How long a turn Chat already shows as complete may take to receive its reply text before Talk stays quiet. */
 export const VOICE_TALK_REPLY_GRACE_MS = 5_000;
@@ -41,8 +41,6 @@ function sameWords(a: string | undefined, b: string): boolean {
   return a !== undefined && normalize(sentMessage(a)) === normalize(b);
 }
 
-const NEVER: Promise<never> = new Promise<never>(() => undefined);
-
 /** Follows the Chat thread so the talk loop learns how the turn it sent ends. */
 export function createVoiceTalkTurnWatcher() {
   let latest: VoiceTalkObservedTurn | null = null;
@@ -58,24 +56,16 @@ export function createVoiceTalkTurnWatcher() {
    * Settles with the next decisive state of `turnId`, skipping states in `skip`. `sendFailed` rejects when Chat's
    * send fails, which ends the wait even through approval pauses.
    */
-  const settle = (
+  const settle = async (
     turnId: string,
     signal: AbortSignal,
     skip: ReadonlySet<ChatTurnLifecycleStatus>,
     sendFailed: Promise<never>,
   ): Promise<VoiceTalkTurnOutcome> => {
+    let cleanup: (() => void) | undefined;
     const next = new Promise<VoiceTalkTurnOutcome>((resolve, reject) => {
       let replyGrace: ReturnType<typeof setTimeout> | undefined;
-      const finish = (outcome: VoiceTalkTurnOutcome) => {
-        clearTimeout(replyGrace);
-        signal.removeEventListener("abort", onAbort);
-        resolve(outcome);
-      };
-      const onAbort = () => {
-        clearTimeout(replyGrace);
-        waiters.delete(waiter);
-        reject(abortError());
-      };
+      const onAbort = () => reject(abortError());
       const waiter: Waiter = (turn) => {
         if (turn.turnId !== turnId || skip.has(turn.status)) return false;
         // Chat can mark a turn complete just before its reply text lands. Wait a little for the text, and stay
@@ -83,20 +73,29 @@ export function createVoiceTalkTurnWatcher() {
         if ((turn.status === "completed" || turn.status === "partial") && !turn.replyText?.trim()) {
           replyGrace ??= setTimeout(() => {
             waiters.delete(waiter);
-            finish({ kind: "reply", text: "" });
+            resolve({ kind: "reply", text: "" });
           }, VOICE_TALK_REPLY_GRACE_MS);
           return false;
         }
         const outcome = decide(turn, signal, sendFailed);
         if (!outcome) return false;
-        finish(outcome);
+        resolve(outcome);
         return true;
+      };
+      cleanup = () => {
+        clearTimeout(replyGrace);
+        waiters.delete(waiter);
+        signal.removeEventListener("abort", onAbort);
       };
       if (signal.aborted) return reject(abortError());
       signal.addEventListener("abort", onAbort, { once: true });
       if (!(latest && waiter(latest))) waiters.add(waiter);
     });
-    return Promise.race([next, sendFailed]);
+    try {
+      return await Promise.race([next, sendFailed]);
+    } finally {
+      cleanup?.();
+    }
   };
 
   const pause = (
@@ -140,50 +139,40 @@ export function createVoiceTalkTurnWatcher() {
     /** Called once, when the spoken turn first shows in the open conversation. */
     onArrived?: (turnId: string) => void,
   ): Promise<VoiceTalkTurnOutcome> => {
+    if (signal.aborted) throw abortError();
     const before = latest?.turnId;
-    let turnId: string | undefined;
-    const arrived = new Promise<string>((resolve) => {
-      const waiter: Waiter = (turn) => {
+    let waiter: Waiter | undefined;
+    let onAbort: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arrived = new Promise<string>((resolve, reject) => {
+      waiter = (turn) => {
         if (turn.turnId === before || !sameWords(turn.userText, text)) return false;
         resolve(turn.turnId);
         return true;
       };
-      if (latest && waiter(latest)) return;
+      onAbort = () => reject(abortError());
       waiters.add(waiter);
-      signal.addEventListener("abort", () => waiters.delete(waiter), { once: true });
-    }).then((id) => {
-      turnId = id;
-      onArrived?.(id);
-      return id;
+      signal.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => reject(new Error(NOT_SENT)), VOICE_TALK_SEND_TIMEOUT_MS);
     });
-    if (signal.aborted) throw abortError();
-    // An approval-gated turn keeps Chat's send open until the operator decides, so the turn is followed while the
-    // send is still running; a send that fails at any point still ends this wait.
-    const sending = send(text);
-    const sendFailed = sending.then(
-      () => NEVER,
-      (error: unknown) => Promise.reject(error),
-    );
-    sendFailed.catch(() => undefined);
-    await Promise.race([sending, arrived]);
-    if (signal.aborted) throw abortError();
-    if (!turnId) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(NOT_SENT)), VOICE_TALK_SEND_TIMEOUT_MS);
+
+    let turnId: string;
+    let sendFailed: Promise<never>;
+    try {
+      // A turn may appear before the send completes, including when its approval is still pending.
+      // A successful send is not evidence of arrival. A failed send ends either wait.
+      sendFailed = new Promise<never>((_resolve, reject) => {
+        void send(text).catch(reject);
       });
-      const aborted = new Promise<never>((_, reject) => {
-        signal.addEventListener("abort", () => reject(abortError()), { once: true });
-      });
-      // Settles after the race when the loop is stopped later; that rejection has no reader.
-      aborted.catch(() => undefined);
-      try {
-        await Promise.race([arrived, timeout, aborted]);
-      } finally {
-        clearTimeout(timer);
-      }
+      turnId = await Promise.race([arrived, sendFailed]);
+    } finally {
+      if (waiter) waiters.delete(waiter);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
     }
-    return await settle(turnId as string, signal, new Set(), sendFailed);
+    if (signal.aborted) throw abortError();
+    onArrived?.(turnId);
+    return await settle(turnId, signal, new Set(), sendFailed);
   };
 
   return { observe, sendTurn };

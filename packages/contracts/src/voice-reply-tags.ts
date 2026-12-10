@@ -17,10 +17,9 @@ export const VOICE_REPLY_TAGGED_HINT =
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
 // Markdown code: fenced blocks of backticks or tildes, closed only by a fence of the same character at least as long
-// (an unclosed fence runs to the end); triple backticks within one line; indented blocks (four spaces or a tab, at the
-// start or after a blank line); and inline code.
+// (an unclosed fence runs to the end); indented blocks; and inline code closed by an equal-length backtick run.
 const CODE =
-  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|```[^\n]*?```|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|`[^`\n]*`/g;
+  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)/g;
 // Code is set aside behind these private-use marks while tags are read, so nothing inside code is touched.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
@@ -50,12 +49,14 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
   if (!streaming) shown = shown.replace(/\n{3,}/g, "\n\n");
   const spoken = spokenParts.join(" ") || undefined;
-  const text = streaming ? restore(shown) : restore(shown).trim() || (spoken ?? "");
+  const restored = restore(shown);
+  const text = streaming ? restored : restored.trim();
   return spoken ? { text, tagged, spoken } : { text, tagged };
 }
 
 export function extractVoiceReplyTags(reply: string): VoiceReplyTags {
-  return readTags(reply, false);
+  const result = readTags(reply, false);
+  return !result.text && result.spoken ? { ...result, text: result.spoken } : result;
 }
 
 /** Drops the start of a tag still arriving at the end of a streaming reply: `[`, `[[`, `[[tt`, `[[/tts:te`. */
