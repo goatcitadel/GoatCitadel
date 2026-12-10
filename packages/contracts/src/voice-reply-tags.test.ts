@@ -105,6 +105,11 @@ describe("extractVoiceReplyTags", () => {
     expect(hideVoiceReplyTags("Before\uE002 [[tts]]after")).toBe("Before\uE002 after");
   });
 
+  it("keeps completed inline HTML, links, and reference definitions intact in a preview", () => {
+    const prefix = '<b>hello</b> and [link](https://example.test/).\n\n[ref]: /url "title"\n\nSee [ref]. ';
+    expect(hideVoiceReplyTags(prefix + "[[tts]]", { streaming: true })).toBe(prefix);
+  });
+
   it("preserves repeated inline code spans on the streaming tail", () => {
     const code = "See " + "`[[tts]]` ".repeat(200) + "here.";
     expect(hideVoiceReplyTags(code, { streaming: true })).toBe(code);

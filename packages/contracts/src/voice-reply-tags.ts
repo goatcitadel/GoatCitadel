@@ -114,14 +114,55 @@ function markdownCode(reply: string): {
   return { ranges, autolinks, linkDestinations, definitions, html, lastInlineBlock };
 }
 
-function unfinishedMarkdownTag(reply: string, literalRanges: readonly MarkdownRange[], previewEnd: number): number {
+function* unprotectedMatches(
+  reply: string,
+  pattern: RegExp,
+  start: number,
+  end: number,
+  literalRanges: readonly MarkdownRange[],
+) {
+  let rangeIndex = 0;
+  let literalEnd = 0;
+  for (const match of reply.slice(start, end).matchAll(pattern)) {
+    const offset = start + match.index;
+    let range = literalRanges[rangeIndex];
+    while (range && range.start <= offset) {
+      literalEnd = Math.max(literalEnd, range.end);
+      rangeIndex += 1;
+      range = literalRanges[rangeIndex];
+    }
+    if (offset >= literalEnd) yield { offset, value: match[0] };
+  }
+}
+
+function unfinishedMarkdownTag(
+  reply: string,
+  literalRanges: readonly MarkdownRange[],
+  inlineBlock: InlineBlock,
+  previewEnd: number,
+): number {
+  const tail = reply.slice(inlineBlock.start, previewEnd);
+  let lastTag = -1;
+  for (const match of tail.matchAll(COMPLETE_TAG)) lastTag = match.index;
+  const partial = withoutTagStartAtEnd(tail).length;
+  if (partial < tail.length) lastTag = partial;
+  if (lastTag < 0) return previewEnd;
+
+  const cues = new Set<string>();
+  for (const match of unprotectedMatches(
+    reply,
+    /\]\(|\]:|<(?=[a-z!?/])/giu,
+    inlineBlock.start,
+    inlineBlock.start + lastTag,
+    literalRanges,
+  )) {
+    cues.add(match.value);
+  }
   let start = previewEnd;
   const check = (
-    delimiter: number,
     endings: readonly string[],
     rangesFor: (parsed: ReturnType<typeof markdownCode>) => readonly MarkdownRange[],
   ) => {
-    if (delimiter === -1 || deferPossibleTag(reply, delimiter, start) === start) return;
     for (const ending of endings) {
       for (const range of rangesFor(markdownCode(reply + ending))) {
         if (
@@ -136,12 +177,17 @@ function unfinishedMarkdownTag(reply: string, literalRanges: readonly MarkdownRa
     }
   };
 
-  // CommonMark accepts up to 32 nested parentheses in a bare destination. Extra closing parentheses
-  // after the resource are plain text, so one probe covers every possible nesting depth.
-  const close = ")".repeat(33);
-  check(reply.indexOf("]("), [close, ">" + close, '"' + close, "'" + close], (parsed) => parsed.linkDestinations);
-  check(reply.indexOf("]:"), ['"', "'", ")", ">"], (parsed) => parsed.definitions);
-  check(reply.indexOf("<"), [">", '">', "'>", "-->", "]]>", "?>"], (parsed) => [...parsed.autolinks, ...parsed.html]);
+  if (cues.has("](")) {
+    // The parser accepts up to 32 nested parentheses. Extra closing parentheses are plain text.
+    const close = ")".repeat(33);
+    check([close, ">" + close, '"' + close, "'" + close], (parsed) => parsed.linkDestinations);
+  }
+  if (cues.has("]:")) {
+    check(['"', "'", ")", ">"], (parsed) => parsed.definitions);
+  }
+  if (cues.has("<")) {
+    check([">", '">', "'>", "-->", "]]>", "?>"], (parsed) => [...parsed.autolinks, ...parsed.html]);
+  }
   return deferPossibleTag(reply, start, previewEnd);
 }
 
@@ -155,7 +201,9 @@ function deferPossibleTag(reply: string, start: number, end: number): number {
 
 function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
   const { ranges, autolinks, linkDestinations, definitions, html, lastInlineBlock } = markdown;
-  const literalRanges = [...ranges, ...autolinks, ...linkDestinations, ...definitions, ...html];
+  const literalRanges = [...ranges, ...autolinks, ...linkDestinations, ...definitions, ...html].sort(
+    (left, right) => left.start - right.start,
+  );
   let inlineScanEnd = reply.length;
   const lastCode = ranges.at(-1);
   if (lastCode?.end === inlineScanEnd) {
@@ -172,21 +220,17 @@ function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>):
       end = deferPossibleTag(reply, definition.start, end);
     }
   }
-  end = unfinishedMarkdownTag(reply, literalRanges, end);
+  if (lastInlineBlock) end = unfinishedMarkdownTag(reply, literalRanges, lastInlineBlock, end);
   inlineScanEnd = Math.min(inlineScanEnd, end);
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, inlineScanEnd))) return end;
-  literalRanges.sort((left, right) => left.start - right.start);
-  let rangeIndex = 0;
-  let literalEnd = 0;
-  for (const match of reply.slice(lastInlineBlock.start, inlineScanEnd).matchAll(INLINE_OPENER)) {
-    const start = lastInlineBlock.start + match.index;
-    let range = literalRanges[rangeIndex];
-    while (range && range.start <= start) {
-      literalEnd = Math.max(literalEnd, range.end);
-      rangeIndex += 1;
-      range = literalRanges[rangeIndex];
-    }
-    if (start >= literalEnd) return deferPossibleTag(reply, start, end);
+  for (const { offset } of unprotectedMatches(
+    reply,
+    INLINE_OPENER,
+    lastInlineBlock.start,
+    inlineScanEnd,
+    literalRanges,
+  )) {
+    return deferPossibleTag(reply, offset, end);
   }
   return end;
 }
@@ -200,7 +244,7 @@ const EXCESS_LINE_BREAKS = /((?:\r\n|\r(?!\n)|(?<!\r)\n){2})(?:\r\n|\r(?!\n)|(?<
 const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
 const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
 const TAG_FORMS = ["[[tts]]", "[[tts:text]]", "[[/tts:text]]"];
-const COMPLETE_TAG = /\[\[\s*(?:tts\s*|\/?\s*tts\s*:\s*text\s*)\]\]/iu;
+const COMPLETE_TAG = /\[\[\s*(?:tts\s*|\/?\s*tts\s*:\s*text\s*)\]\]/giu;
 
 function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   if (!reply.includes("[[") && !(streaming && reply.endsWith("["))) {
