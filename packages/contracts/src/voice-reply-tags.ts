@@ -40,8 +40,6 @@ interface CodeRange extends MarkdownRange {
 
 // An odd run of backslashes escapes one opening backtick. The next backtick can open a span.
 const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))\x60+(?!\x60)/g;
-const INCOMPLETE_AUTOLINK = /(?:(?<!\\)|(?<=(?<!\\)(?:\\\\)+))<[a-z][0-9a-z+.-]{1,31}:[^<>\s]*$/iu;
-const UNESCAPED_PAREN = /(?:(?<!\\)|(?<=(?<!\\)(?:\\\\)+))[()]/gu;
 const HEADING_TAIL = /^[ \t]*$/u;
 const PARAGRAPH_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?$/u;
 const QUOTE_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*(?:>[ \t]*)*)?$/u;
@@ -55,12 +53,14 @@ function markdownCode(reply: string): {
   autolinks: MarkdownRange[];
   linkDestinations: MarkdownRange[];
   definitions: MarkdownRange[];
+  html: MarkdownRange[];
   lastInlineBlock?: InlineBlock;
 } {
   const ranges: CodeRange[] = [];
   const autolinks: MarkdownRange[] = [];
   const linkDestinations: MarkdownRange[] = [];
   const definitions: MarkdownRange[] = [];
+  const html: MarkdownRange[] = [];
   let lastInlineBlock: InlineBlock | undefined;
   const tree = fromMarkdown(reply, {
     mdastExtensions: [
@@ -96,6 +96,8 @@ function markdownCode(reply: string): {
       });
     } else if (node.type === "link" && reply[start] === "<") {
       autolinks.push({ start, end });
+    } else if (node.type === "html") {
+      html.push({ start, end });
     } else if (node.type === "definition") {
       definitions.push({ start, end });
     } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
@@ -105,55 +107,38 @@ function markdownCode(reply: string): {
     }
   }
   ranges.sort((left, right) => left.start - right.start);
-  return { ranges, autolinks, linkDestinations, definitions, lastInlineBlock };
+  return { ranges, autolinks, linkDestinations, definitions, html, lastInlineBlock };
 }
 
-function unfinishedResourceTag(reply: string, literalRanges: readonly MarkdownRange[]): number | undefined {
-  const parsedEndings = new Map<string, ReturnType<typeof markdownCode>>();
-  const parseEnding = (ending: string) => {
-    let parsed = parsedEndings.get(ending);
-    if (!parsed) {
-      parsed = markdownCode(reply + ending);
-      parsedEndings.set(ending, parsed);
+function unfinishedMarkdownTag(reply: string, literalRanges: readonly MarkdownRange[], previewEnd: number): number {
+  let start = previewEnd;
+  const check = (
+    delimiter: number,
+    endings: readonly string[],
+    rangesFor: (parsed: ReturnType<typeof markdownCode>) => readonly MarkdownRange[],
+  ) => {
+    if (delimiter === -1 || deferPossibleTag(reply, delimiter, start) === start) return;
+    for (const ending of endings) {
+      for (const range of rangesFor(markdownCode(reply + ending))) {
+        if (
+          range.start < start &&
+          range.start < reply.length &&
+          range.end > reply.length &&
+          !literalRanges.some((literal) => range.start >= literal.start && range.start < literal.end)
+        ) {
+          start = range.start;
+        }
+      }
     }
-    return parsed;
   };
 
-  for (const match of reply.matchAll(/\][(:]/gu)) {
-    const delimiter = match.index;
-    if (literalRanges.some((range) => delimiter >= range.start && delimiter < range.end)) continue;
-    const start = delimiter + 2;
-    const bracket = deferPossibleTag(reply, start, reply.length);
-    if (bracket === reply.length) break;
-
-    if (match[0] === "]:") {
-      // A reference definition can appear when the destination or title closes.
-      const closingTokens = ['"', "'", ")", ">"];
-      if (
-        closingTokens.some((ending) =>
-          parseEnding(ending).definitions.some((range) => range.start <= delimiter && range.end > reply.length),
-        )
-      ) {
-        return bracket;
-      }
-    } else {
-      // The closing tokens must finish the actual outer link or image, not a delimiter inside its destination.
-      let nesting = 1;
-      for (const parenthesis of reply.slice(start).matchAll(UNESCAPED_PAREN)) {
-        nesting += parenthesis[0] === "(" ? 1 : -1;
-      }
-      const close = ")".repeat(Math.min(33, Math.max(1, nesting)));
-      const endings = [close, ">" + close, '"' + close, "'" + close];
-      if (
-        endings.some((ending) =>
-          parseEnding(ending).linkDestinations.some((range) => range.start === delimiter && range.end > reply.length),
-        )
-      ) {
-        return bracket;
-      }
-    }
-  }
-  return undefined;
+  // CommonMark accepts up to 32 nested parentheses in a bare destination. Extra closing parentheses
+  // after the resource are plain text, so one probe covers every possible nesting depth.
+  const close = ")".repeat(33);
+  check(reply.indexOf("]("), [close, ">" + close, '"' + close, "'" + close], (parsed) => parsed.linkDestinations);
+  check(reply.indexOf("]:"), ['"', "'", ")", ">"], (parsed) => parsed.definitions);
+  check(reply.indexOf("<"), [">", '">', "'>", "-->", "]]>", "?>"], (parsed) => [...parsed.autolinks, ...parsed.html]);
+  return deferPossibleTag(reply, start, previewEnd);
 }
 
 function deferPossibleTag(reply: string, start: number, end: number): number {
@@ -165,8 +150,8 @@ function deferPossibleTag(reply: string, start: number, end: number): number {
 }
 
 function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
-  const { ranges, autolinks, linkDestinations, definitions, lastInlineBlock } = markdown;
-  const literalRanges = [...ranges, ...autolinks, ...linkDestinations, ...definitions];
+  const { ranges, autolinks, linkDestinations, definitions, html, lastInlineBlock } = markdown;
+  const literalRanges = [...ranges, ...autolinks, ...linkDestinations, ...definitions, ...html];
   let inlineScanEnd = reply.length;
   const lastCode = ranges.at(-1);
   if (lastCode?.end === inlineScanEnd) {
@@ -178,19 +163,12 @@ function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>):
     }
   }
   let end = deferPossibleTag(reply, inlineScanEnd, reply.length);
-  const autolink = INCOMPLETE_AUTOLINK.exec(reply);
-  if (autolink && !ranges.some((range) => autolink.index >= range.start && autolink.index < range.end)) {
-    // Markdown may reclassify inline code in this URI after its closing angle bracket arrives.
-    // Keep the already stable URL prefix visible and defer the part that may contain a tag.
-    end = deferPossibleTag(reply, autolink.index + 1, end);
-  }
   for (const definition of definitions) {
     if (HEADING_TAIL.test(reply.slice(definition.end))) {
       end = deferPossibleTag(reply, definition.start, end);
     }
   }
-  const pendingResource = unfinishedResourceTag(reply, literalRanges);
-  if (pendingResource !== undefined) end = Math.min(end, pendingResource);
+  end = unfinishedMarkdownTag(reply, literalRanges, end);
   inlineScanEnd = Math.min(inlineScanEnd, end);
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, inlineScanEnd))) return end;
   for (const match of reply.slice(lastInlineBlock.start, inlineScanEnd).matchAll(INLINE_OPENER)) {
