@@ -16,11 +16,16 @@ export const VOICE_REPLY_TAGGED_HINT =
   "Spoken replies: this conversation reads a reply aloud only when you add [[tts]] to it. " +
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
-// Markdown code: fenced blocks of backticks or tildes, closed only by a fence of the same character at least as long
-// (an unclosed fence runs to the end); indented blocks; and inline code closed by an equal-length backtick run.
-const CODE =
-  /(?:^|\n) {0,3}(?=\x60{3,}[^\x60\n]*(?:\n|$)|~{3,})((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n {0,3}\1\2*[ \t]*\r?(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)|\uE000/g;
-const STREAM_CODE = new RegExp(CODE.source + String.raw`|((?<!\x60)\x60+(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*$)`, "g");
+// Fenced and indented blocks take precedence over inline code. A fence closes with the same character and length or longer.
+const BLOCK_CODE =
+  /(?:^|\n) {0,3}(?=\x60{3,}[^\x60\n]*(?:\n|$)|~{3,})((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n {0,3}\1\2*[ \t]*\r?(?=\n|$)|$)|(?:^|\r?\n[ \t]*\r?\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*/
+    .source;
+// An odd run of backslashes escapes one opening backtick. A later backtick can still open a span.
+const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))(\x60+)(?!\x60)/
+  .source;
+const PARAGRAPH_CHAR = /(?:(?!\r?\n[ \t]*\r?\n)[\s\S])/.source;
+const CODE = new RegExp(String.raw`${BLOCK_CODE}|${INLINE_OPENER}${PARAGRAPH_CHAR}*?(?<!\x60)\3(?!\x60)|\uE000`, "g");
+const STREAM_CODE = new RegExp(`${CODE.source}|(${INLINE_OPENER}${PARAGRAPH_CHAR}*$)`, "g");
 // Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.

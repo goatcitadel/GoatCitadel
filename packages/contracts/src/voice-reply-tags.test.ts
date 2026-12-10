@@ -48,6 +48,28 @@ describe("extractVoiceReplyTags", () => {
     expect(hideVoiceReplyTags(tilde)).toBe(tilde);
   });
 
+  it("keeps spoken words hidden between escaped backticks", () => {
+    const escaped = "\\`";
+    const reply = "Use " + escaped + "[[tts:text]]Hidden words.[[/tts:text]]" + escaped + " literally.";
+    expect(hideVoiceReplyTags(reply)).toBe("Use " + escaped + escaped + " literally.");
+    expect(extractVoiceReplyTags(reply).spoken).toBe("Hidden words.");
+    const slashPair = "\\\\";
+    const inline = "Use " + slashPair + "`[[tts]]` as code.";
+    expect(extractVoiceReplyTags(inline)).toEqual({ text: inline, tagged: false });
+    const afterEscape = "Use " + escaped + "`[[tts]]` as code.";
+    expect(extractVoiceReplyTags(afterEscape)).toEqual({ text: afterEscape, tagged: false });
+  });
+
+  it("respects CRLF in indented blocks and between paragraphs", () => {
+    const indented = "Example:\r\n\r\n    [[tts]] literal";
+    expect(extractVoiceReplyTags(indented)).toEqual({ text: indented, tagged: false });
+    const paragraphs = "Use `[[tts]] first\r\n\r\nThen a ` delimiter.";
+    expect(extractVoiceReplyTags(paragraphs)).toEqual({
+      text: "Use `first\r\n\r\nThen a ` delimiter.",
+      tagged: true,
+    });
+  });
+
   it("reads a real marker after triple-backtick inline code at the start of a line", () => {
     const inline = "```[[tts]] example```";
     expect(extractVoiceReplyTags(inline + " [[tts]]")).toEqual({ text: inline, tagged: true });
@@ -159,6 +181,9 @@ describe("hideVoiceReplyTags", () => {
     "```[[tts]] example``` [[tts]]",
     "Before.\n  ```[[tts]] example``` [[tts]]",
     "Before.\n  ```md\n[[tts]] literal\n```\n[[tts]]",
+    "Use \\`[[tts:text]]Hidden[[/tts:text]]\\`.",
+    "Use \\``[[tts]]` as code.",
+    "Use `[[tts]] first\r\n\r\nThen a ` delimiter.",
     "Use `[[tts]] hello`.",
     "Use ``[[tts:text]]hidden[[/tts:text]] `like this``.",
     "Use `[[tts]] hello`` pending`.",
