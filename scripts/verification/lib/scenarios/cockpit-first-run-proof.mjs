@@ -204,6 +204,12 @@ export async function runCockpitFirstRunGuardProof({ context, stack, requestJson
             // Keep current rule re-reads the owner before it confirms the review. Arm the stale fixture only
             // after that read, or it answers Keep instead of the Finish preflight and Finish stays disabled.
             await area.getByRole("status").filter({ hasText: "Current approval rule reviewed." }).waitFor();
+            // Keep moves on to "Choose what's on". Skipping it changes nothing, so the proof still writes no settings.
+            await area.getByRole("heading", { name: "Choose what's on", exact: true }).waitFor();
+            await area.getByRole("switch", { name: "Hands-free talk", exact: true }).waitFor();
+            await capture("features");
+            await area.getByRole("button", { name: "Skip for now", exact: true }).click();
+            assert.deepEqual(writes, [], "Skipping the features step wrote settings.");
             const finish = area.getByRole("button", { name: "Finish setup and open Chat", exact: true });
             // Finish is always rendered; arm only once it is enabled, so the click sends the preflight at once.
             await area.getByRole("button", { name: "Finish setup and open Chat", exact: true, disabled: false }).waitFor();
@@ -229,6 +235,7 @@ export async function runCockpitFirstRunGuardProof({ context, stack, requestJson
               metrics: {
                 incompleteActualOwner: true,
                 nativeDraftCancelNoWrite: true,
+                featuresStepSkippedNoWrite: true,
                 injectedStaleReadResponses: staleReads,
                 stalePreflightNoWrite: true,
                 interceptedCompletionRequests: intercepted,

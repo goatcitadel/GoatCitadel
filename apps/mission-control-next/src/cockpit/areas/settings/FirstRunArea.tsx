@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { openTutorial } from "../../../features/tutorial/handoff";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -13,6 +13,8 @@ import { ApprovalModeEditor } from "./ApprovalModeControl";
 import { FirstRunModelStep } from "./FirstRunModelStep";
 import { FirstRunAdvanced } from "./FirstRunAdvanced";
 import { FirstRunChecks } from "./FirstRunChecks";
+import { FirstRunFeatures, type FirstRunFeaturesChoice } from "./FirstRunFeatures";
+import { dismissFirstRunFeaturesCard } from "./FirstRunFeaturesCard";
 import { FirstRunWebSearch } from "./FirstRunWebSearch";
 import { McpDraftLeave } from "./McpDraftLeave";
 import { SetupStepBadge } from "./GuidedModelSteps";
@@ -23,6 +25,7 @@ const STEPS: readonly { id: FirstRunStep; label: string; detail: string }[] = [
   { id: "model", label: "Choose a model", detail: "Use a cloud provider, try the demo, or run a local model." },
   { id: "search", label: "Set up web search", detail: "Choose search engines and check your Firecrawl connection." },
   { id: "safety", label: "Choose your safety settings", detail: "Review the approval rule before finishing setup." },
+  { id: "features", label: "Choose what's on", detail: "Switch new features on or off in one approval." },
   {
     id: "message",
     label: "Send a test message",
@@ -31,7 +34,13 @@ const STEPS: readonly { id: FirstRunStep; label: string; detail: string }[] = [
 ];
 
 const TITLE = "Get started";
-const DESCRIPTION = "Connect a model, set up web search, choose an approval rule, and verify a Chat response.";
+const DESCRIPTION =
+  "Connect a model, set up web search, choose an approval rule and what's on, and verify a Chat response.";
+const FEATURES_SUMMARY: Record<FirstRunFeaturesChoice, string> = {
+  applied: "Your choices are applied.",
+  kept: "Current choices kept.",
+  skipped: "Skipped. Your current choices stay in force.",
+};
 
 /** The guided setup page at Settings › First run. Settings › Get started shows FirstRunStatus instead. */
 export function FirstRunArea() {
@@ -49,6 +58,11 @@ export function FirstRunArea() {
     state &&
     !state.completed &&
     (step === "tutorial" || (step === "safety" && progress?.modelReady && tutorial === undefined));
+  const { setStep } = setup;
+  // The "New in 1.0" card links here with #features, so the page opens on that step.
+  useEffect(() => {
+    if (window.location.hash === "#features") setStep("features");
+  }, [setStep]);
   const leave = useDraftLeave();
   const go = (path: string) => leave.request(() => navigate(path));
   const finish = async () => {
@@ -74,7 +88,7 @@ export function FirstRunArea() {
       {state && progress ? (
         <>
           <nav aria-label="Setup steps">
-            <ol className="grid grid-cols-2 gap-1 lg:grid-cols-4">
+            <ol className="grid grid-cols-2 gap-1 lg:grid-cols-5">
               {STEPS.map((item, index) => {
                 const done =
                   item.id === "model"
@@ -83,7 +97,9 @@ export function FirstRunArea() {
                       ? Boolean(setup.searchReview || state.completed)
                       : item.id === "message"
                         ? progress.firstResponseVerified
-                        : setup.safetyConfirmed;
+                        : item.id === "features"
+                          ? Boolean(setup.featuresReview || state.completed)
+                          : setup.safetyConfirmed;
                 const current = step === item.id;
                 // A finished step collapses to what was chosen; the open step and later ones say what they need.
                 const summary =
@@ -98,7 +114,11 @@ export function FirstRunArea() {
                             : "Open to review saved search settings."
                         : item.id === "safety"
                           ? firstRunSafetySummary(state)
-                          : `First response: ${progress.firstResponseLabel}`
+                          : item.id === "features"
+                            ? setup.featuresReview
+                              ? FEATURES_SUMMARY[setup.featuresReview]
+                              : "Open to review what's on."
+                            : `First response: ${progress.firstResponseLabel}`
                     : item.detail;
                 const modelParts = done && !current && item.id === "model" ? firstRunModelSummaryParts(state) : null;
                 return (
@@ -216,6 +236,15 @@ export function FirstRunArea() {
                   </p>
                 )}
               </div>
+            ) : null}
+            {step === "features" ? (
+              <FirstRunFeatures
+                onDone={(choice) => {
+                  dismissFirstRunFeaturesCard();
+                  setup.reviewFeatures(choice);
+                }}
+                onOpen={go}
+              />
             ) : null}
             {step === "message" ? (
               <div className="space-y-4">

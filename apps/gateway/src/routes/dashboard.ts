@@ -2,6 +2,7 @@ import { SHIPPED_FEATURE_FLAGS } from "@goatcitadel/contracts";
 import type { FastifyPluginAsync } from "fastify";
 import { readSkillRemovalCleanup } from "./skill-removal-cleanup-health.js";
 import { z } from "zod";
+import { settingsFeaturesPatchSchema } from "./settings-features-patch-schema.js";
 import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
 import { projectSettingsPublicValue } from "../services/provider-settings-public-projection.js";
 import { projectPublicSecretValue } from "../services/public-secret-projection.js";
@@ -249,88 +250,7 @@ export const updateSettingsSchema = z.object({
     })
     .strict()
     .optional(),
-  features: z
-    .object({
-      durableKernelV1Enabled: z.boolean().optional(),
-      replayOverridesV1Enabled: z.boolean().optional(),
-      memoryLifecycleAdminV1Enabled: z.boolean().optional(),
-      memoryLifecycleAutoForgetEnabled: z.boolean().optional(),
-      memoryMaintenanceV1Enabled: z.boolean().optional(),
-      connectorDiagnosticsV1Enabled: z.boolean().optional(),
-      computerUseGuardrailsV1Enabled: z.boolean().optional(),
-      cronReviewQueueV1Enabled: z.boolean().optional(),
-      replayRegressionV1Enabled: z.boolean().optional(),
-      codeModeV1Enabled: z.boolean().optional(),
-      codeModeHostSandboxEnabled: z.boolean().optional(),
-      improvementLedgerV1Enabled: z.boolean().optional(),
-      improvementActivationV1Enabled: z.boolean().optional(),
-      promptRetuneCampaignV1Enabled: z.boolean().optional(),
-      structuredReviewV2Enabled: z.boolean().optional(),
-      delegationScopeExpansionV1Enabled: z.boolean().optional(),
-      engineeringLearningsV1Enabled: z.boolean().optional(),
-      coworkRuntimeQualityV1Disabled: z.boolean().optional(),
-      orchestrationFinalStreamingV1Disabled: z.boolean().optional(),
-      autonomyV1Disabled: z.boolean().optional(),
-      plannerFastPathV1Disabled: z.boolean().optional(),
-      parallelToolExecutionV1Disabled: z.boolean().optional(),
-      streamIdleWatchdogV1Disabled: z.boolean().optional(),
-      plannerFanoutV1Disabled: z.boolean().optional(),
-      subagentFanoutV1Disabled: z.boolean().optional(),
-      durableChatFanoutV1Enabled: z.boolean().optional(),
-      chatProviderFallbackV1Enabled: z.boolean().optional(),
-      chatSkillInstructionsV1Enabled: z.boolean().optional(),
-      boundedToolExposureV1Enabled: z.boolean().optional(),
-      scheduledChatTurnsV1Enabled: z.boolean().optional(),
-      chatExplicitContextV1Enabled: z.boolean().optional(),
-      chatAutomaticFanoutV1Enabled: z.boolean().optional(),
-      chatDelegationControlsV1Enabled: z.boolean().optional(),
-      proactiveHeartbeatTurnsV1Enabled: z.boolean().optional(),
-      commitmentScheduledTurnsV1Enabled: z.boolean().optional(),
-      chatMeshCapabilitiesV1Enabled: z.boolean().optional(),
-      chatRemotePlacementV1Enabled: z.boolean().optional(),
-      chatExplicitContextBranchesV1Enabled: z.boolean().optional(),
-      chatWorkspaceSnapshotV1Enabled: z.boolean().optional(),
-      chatModelCouncilV1Enabled: z.boolean().optional(),
-      chatWorkPassportV1Enabled: z.boolean().optional(),
-      chatRequesterMcpV1Enabled: z.boolean().optional(),
-      chatStaticMcpV1Enabled: z.boolean().optional(),
-      claudeCliToolBridgeEnabled: z.boolean().optional(),
-      claudeCliWarmContinuationEnabled: z.boolean().optional(),
-      browserErrandsEnabled: z.boolean().optional(),
-      desktopErrandsV1Enabled: z.boolean().optional(),
-      inboundTriggersV1Enabled: z.boolean().optional(),
-      evolutionControlPlaneV1Enabled: z.boolean().optional(),
-      settingsApprovalSkipEnabled: z.boolean().optional(),
-      improvementLocalObservationV1Enabled: z.boolean().optional(),
-      improvementModelEvaluationV1Enabled: z.boolean().optional(),
-      productSourceEvolutionV1Enabled: z.boolean().optional(),
-      runtimeRepairSweepV1Enabled: z.boolean().optional(),
-      chatTurnInterruptionRecoveryV1Disabled: z.boolean().optional(),
-      chatThinkingStreamV1Enabled: z.boolean().optional(),
-      chatContextBudgetVisibilityV1Enabled: z.boolean().optional(),
-      chatAsyncClarificationV1Enabled: z.boolean().optional(),
-      unifiedComposerPaletteV1Enabled: z.boolean().optional(),
-      attachedContextToolsV1Enabled: z.boolean().optional(),
-      chatSessionStatusV1Enabled: z.boolean().optional(),
-      conversationForksV1Enabled: z.boolean().optional(),
-      notificationRoutingV1Enabled: z.boolean().optional(),
-      chatTimersV1Enabled: z.boolean().optional(),
-      voiceTalkLoopV1Enabled: z.boolean().optional(),
-      typedRunVariablesV1Enabled: z.boolean().optional(),
-      documentEditingV1Enabled: z.boolean().optional(),
-      utilityModelRoutingV1Enabled: z.boolean().optional(),
-      cronEvidenceV1Enabled: z.boolean().optional(),
-      memoryConsolidationV1Enabled: z.boolean().optional(),
-      memoryCorpusRecallV1Enabled: z.boolean().optional(),
-      backgroundSkillDraftsV1Enabled: z.boolean().optional(),
-      learnedSkillsAutoActivateV1Enabled: z.boolean().optional(),
-      // signalInboundV1Enabled is retired: old clients may still send it, and this
-      // non-strict object strips unknown keys, so it is ignored rather than rejected.
-      channelVoiceInboundV1Enabled: z.boolean().optional(),
-      channelVoiceReplyV1Enabled: z.boolean().optional(),
-      externalSideEffectReplayJobsV1Disabled: z.boolean().optional(),
-    })
-    .optional(),
+  features: settingsFeaturesPatchSchema.optional(),
 });
 
 const unsafeConfigPayloadKeys = new Set(["__proto__", "prototype", "constructor"]);

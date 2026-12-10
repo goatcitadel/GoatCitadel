@@ -1,5 +1,7 @@
-import { canonicalJsonString, type ChangePlanRecord } from "@goatcitadel/contracts";
+import { canonicalJsonString, firstRunFeatureChoices, type ChangePlanRecord } from "@goatcitadel/contracts";
 import { isFeatureSwitchFlag } from "./feature-switches";
+
+const FIRST_RUN_FLAGS: ReadonlySet<string> = new Set(firstRunFeatureChoices().map((choice) => choice.flag));
 
 export type SettingsApprovalOwner =
   | "gateway-auth"
@@ -21,6 +23,7 @@ export type SettingsApprovalOwner =
   | "desktop-errands"
   | "browser-errand-approvals"
   | "feature-switch"
+  | "first-run-features"
   | "firecrawl"
   | "search-engine-order"
   | "memory-search"
@@ -199,6 +202,26 @@ export function settingsApprovalOwnerBinding(
         (change?.operation === "feature_preference_review" &&
           plan.target.resourceId === "feature_preference_review")) &&
       plan.target.ownerId === "runtime_settings" &&
+      plan.adapter.adapterId === "runtime-configuration" &&
+      plan.adapter.version === 2 &&
+      plan.scope === "runtime";
+  } else if (owner === "first-run-features") {
+    // First run's "Choose what's on": one plan over its own switches only, or one of them on its own.
+    expectedWorkspace = "default";
+    const change = plan.request.kind === "runtime_configuration" ? plan.request.change : undefined;
+    const flags =
+      change?.operation === "feature_flags"
+        ? Object.keys(change.flags)
+        : change?.operation === "feature_flag"
+          ? [change.flag]
+          : [];
+    const resourceId = change?.operation === "feature_flag" ? `feature:${change.flag}` : "feature_flags";
+    matches =
+      plan.kind === "runtime_configuration" &&
+      flags.length > 0 &&
+      flags.every((flag) => FIRST_RUN_FLAGS.has(flag)) &&
+      plan.target.ownerId === "runtime_settings" &&
+      plan.target.resourceId === resourceId &&
       plan.adapter.adapterId === "runtime-configuration" &&
       plan.adapter.version === 2 &&
       plan.scope === "runtime";

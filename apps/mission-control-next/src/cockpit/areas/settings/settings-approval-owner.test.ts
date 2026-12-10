@@ -89,6 +89,19 @@ function fixture(owner: SettingsApprovalOwner): ChangePlanRecord {
       },
       target: { ...base.target, resourceId: "feature:runtimeRepairSweepV1Enabled" },
     };
+  if (owner === "first-run-features")
+    return {
+      ...base,
+      origin: { surface: "settings", workspaceId: "default" },
+      request: {
+        kind: "runtime_configuration",
+        change: {
+          operation: "feature_flags",
+          flags: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
+        },
+      },
+      target: { ...base.target, resourceId: "feature_flags" },
+    };
   if (owner === "feature-switch")
     return {
       ...base,
@@ -144,6 +157,7 @@ const owners: SettingsApprovalOwner[] = [
   "chat-thinking-stream",
   "automatic-repairs",
   "feature-switch",
+  "first-run-features",
   "public-web-address",
   "browser-errand-approvals",
 ];
@@ -161,6 +175,22 @@ describe("native Settings exact approval owner binding", () => {
       target: { ...plan.target, resourceId: "feature:productSourceEvolutionV1Enabled" },
     };
     expect(settingsApprovalOwnerBinding(foreign, "feature-switch", "workspace-a")).toBeNull();
+  });
+
+  it("binds a first-run plan only over first-run switches", () => {
+    const plan = fixture("first-run-features");
+    expect(settingsApprovalOwnerBinding(plan, "first-run-features", "workspace-a")?.href).toContain("approvalId=");
+    const foreign: ChangePlanRecord = {
+      ...plan,
+      request: {
+        kind: "runtime_configuration",
+        change: {
+          operation: "feature_flags",
+          flags: { voiceTalkLoopV1Enabled: false, productSourceEvolutionV1Enabled: true },
+        },
+      },
+    };
+    expect(settingsApprovalOwnerBinding(foreign, "first-run-features", "workspace-a")).toBeNull();
   });
 
   it.each(owners)("accepts %s's actual owner namespace and exact Inbox query selection", (owner) => {

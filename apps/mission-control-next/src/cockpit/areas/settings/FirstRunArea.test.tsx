@@ -55,6 +55,19 @@ vi.mock("./LlamaSetupSettings", () => ({
 vi.mock("./FirstRunDemo", () => ({
   FirstRunDemo: ({ workspaceId }: { workspaceId: string }) => <p>Local demo for {workspaceId}</p>,
 }));
+vi.mock("./FirstRunFeatures", () => ({
+  FirstRunFeatures: (props: { onDone: (choice: string) => void }) => (
+    <section>
+      <h2>Choose what's on</h2>
+      <button type="button" onClick={() => props.onDone("skipped")}>
+        Skip for now
+      </button>
+      <button type="button" onClick={() => props.onDone("applied")}>
+        Apply choices
+      </button>
+    </section>
+  ),
+}));
 const { openTutorial } = vi.hoisted(() => ({ openTutorial: vi.fn(() => true) }));
 vi.mock("../../../features/tutorial/handoff", () => ({ openTutorial }));
 vi.mock("../../app/use-cockpit-route", () => ({ useCockpitRoute: () => ({ navigate: api.navigate }) }));
@@ -86,6 +99,11 @@ async function safety() {
   await reviewSearch();
   if (button("Skip tutorial")) await click("Skip tutorial");
   await vi.waitFor(() => expect(button("Keep current rule").disabled).toBe(false));
+}
+/** Keeps the approval rule, then skips the features step that follows it, as Finish now needs both. */
+async function keepRule() {
+  await click("Keep current rule");
+  if (button("Skip for now")) await click("Skip for now");
 }
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -243,10 +261,50 @@ describe("native first-run setup", () => {
     await act(async () => fresh.resolve(owner));
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Set up web search");
   });
-  it("explains pending completion and prevents a duplicate Finish", async () => {
+  it("finish waits for the features step", async () => {
     await render();
     await safety();
     await click("Keep current rule");
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose what's on");
+    expect(button("Finish setup and open Chat").disabled).toBe(true);
+    expect(container.querySelector("#first-run-finish-prerequisite")?.textContent).toContain("Choose what's on");
+    await click("Skip for now");
+    expect(button("Finish setup and open Chat").disabled).toBe(false);
+    expect(stepButton("Choose what's on").textContent).toContain("Skipped. Your current choices stay in force.");
+  });
+  it("opens on the features step from the New in 1.0 card and dismisses the card when done", async () => {
+    owner = { ...owner, completed: true, completedAt: "2026-09-30T12:00:00.000Z", completedBy: "operator" };
+    window.localStorage.clear();
+    window.location.hash = "#features";
+    try {
+      await render();
+      expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose what's on");
+      await click("Skip for now");
+      const keys = Object.keys(window.localStorage);
+      expect(keys.some((key) => key.startsWith("goatcitadel.cockpit.first-run-features-card.dismissed.v1"))).toBe(true);
+      expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Send a test message");
+    } finally {
+      window.location.hash = "";
+    }
+  });
+  it("an applied choice reviews the approval rule again before Finish", async () => {
+    await render();
+    await safety();
+    await click("Keep current rule");
+    await click("Apply choices");
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose your safety settings");
+    expect(container.textContent).toContain("Your feature choices are applied.");
+    expect(button("Finish setup and open Chat").disabled).toBe(true);
+    await vi.waitFor(() => expect(button("Keep current rule").disabled).toBe(false));
+    await click("Keep current rule");
+    expect(button("Skip for now")).toBeUndefined();
+    expect(button("Finish setup and open Chat").disabled).toBe(false);
+    expect(stepButton("Choose what's on").textContent).toContain("Your choices are applied.");
+  });
+  it("explains pending completion and prevents a duplicate Finish", async () => {
+    await render();
+    await safety();
+    await keepRule();
     const response = deferred<{ state: OnboardingState; appliedAt: string }>();
     api.completeOnboarding.mockReturnValueOnce(response.promise);
     await click("Finish setup and open Chat");
@@ -287,7 +345,7 @@ describe("native first-run setup", () => {
     await click("Skip web search setup");
     await click("Take the tutorial");
     expect(openTutorial).not.toHaveBeenCalled();
-    await click("Keep current rule");
+    await keepRule();
     await click("Finish setup and start tutorial");
     expect(api.completeOnboarding).toHaveBeenCalledExactlyOnceWith("operator");
     expect(openTutorial).toHaveBeenCalledOnce();
@@ -299,7 +357,7 @@ describe("native first-run setup", () => {
     await click("Continue setup");
     await click("Skip web search setup");
     await click("Take the tutorial");
-    await click("Keep current rule");
+    await keepRule();
     await click("Finish setup and start tutorial");
     expect(container.textContent).toContain("The tutorial could not start.");
     expect(button("Open Chat to send a test message").disabled).toBe(false);
@@ -317,7 +375,7 @@ describe("native first-run setup", () => {
     expect(button("Finish setup and open Chat").getAttribute("aria-describedby")).toBe("first-run-finish-prerequisite");
     expect(container.querySelector("#first-run-finish-prerequisite")?.hasAttribute("role")).toBe(false);
     await safety();
-    await click("Keep current rule");
+    await keepRule();
     expect(api.fetchOnboardingState).toHaveBeenCalledTimes(2);
     expect(api.patchSettings).not.toHaveBeenCalled();
     expect(button("Finish setup and open Chat").disabled).toBe(false);
@@ -345,7 +403,7 @@ describe("native first-run setup", () => {
     await act(async () => stepButton("Choose your safety settings").click());
     await click("Skip tutorial");
     await vi.waitFor(() => expect(button("Keep current rule").disabled).toBe(false));
-    await click("Keep current rule");
+    await keepRule();
     expect(button("Finish setup and open Chat").disabled).toBe(true);
     await reviewSearch();
     await vi.waitFor(() => expect(button("Finish setup and open Chat").disabled).toBe(false));
@@ -355,7 +413,7 @@ describe("native first-run setup", () => {
     await click("Continue setup");
     await click("Continue to safety settings");
     await click("Skip tutorial");
-    await click("Keep current rule");
+    await keepRule();
     expect(button("Finish setup and open Chat").disabled).toBe(false);
     const saved = await api.fetchSettings();
     api.fetchSettings.mockResolvedValue({
@@ -369,7 +427,9 @@ describe("native first-run setup", () => {
   it("keeps completion disabled for a changed draft and never permits prompt skipping", async () => {
     await render();
     await safety();
-    await click("Keep current rule");
+    await keepRule();
+    // Finishing the features step moved on; go back to Safety to change the rule there.
+    await act(async () => stepButton("Choose your safety settings").click());
     const select = container.querySelector("select")!;
     expect(select.querySelector<HTMLOptionElement>('option[value="bypass"]')!.disabled).toBe(true);
     await act(async () => {
@@ -425,7 +485,7 @@ describe("native first-run setup", () => {
     expect(container.textContent).not.toContain("Resolve the pending or uncertain approval-rule save");
     // Nothing holds Finish any more: once the current rule is reviewed, it can be pressed.
     await safety();
-    await click("Keep current rule");
+    await keepRule();
     await vi.waitFor(() => expect(button("Finish setup and open Chat").disabled).toBe(false));
   });
   it("releases Finish when the Gateway never received the unconfirmed approval-rule save", async () => {
@@ -454,7 +514,7 @@ describe("native first-run setup", () => {
     );
     expect(container.textContent).not.toContain("Resolve the pending or uncertain approval-rule save");
     await safety();
-    await click("Keep current rule");
+    await keepRule();
     await vi.waitFor(() => expect(button("Finish setup and open Chat").disabled).toBe(false));
   });
   it("keeps Finish held while the unconfirmed approval-rule save still cannot be checked", async () => {
@@ -478,7 +538,7 @@ describe("native first-run setup", () => {
     api.completeOnboarding.mockRejectedValue(new Error("response lost"));
     await render();
     await safety();
-    await click("Keep current rule");
+    await keepRule();
     await click("Finish setup and open Chat");
     expect(container.textContent).toContain("Setup completion is uncertain");
     await act(async () => root.render(null));
@@ -515,9 +575,10 @@ describe("native first-run setup", () => {
     owner = { ...owner, completed: true, completedAt: "2026-09-30T00:00:00.000Z", completedBy: "operator" };
     await render();
     const steps = [...container.querySelectorAll('nav[aria-label="Setup steps"] button')];
-    expect(steps.map((step) => step.getAttribute("aria-current"))).toEqual([null, null, null, "step"]);
+    expect(steps.map((step) => step.getAttribute("aria-current"))).toEqual([null, null, null, null, "step"]);
     expect(steps[0]?.textContent).toContain("DoneChoose a modelmodel-a · Provider A");
     expect(stepButton("Choose your safety settings").textContent).toContain("Tool approval:");
+    expect(stepButton("Choose what's on").textContent).toContain("Open to review what's on.");
     expect(stepButton("Send a test message").textContent).toContain("Current");
     expect(button("Continue setup")).toBeUndefined();
     expect(container.textContent).not.toContain("Setup is already recorded");
