@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FeatureFlagsConfig } from "../config.js";
-import { firstRunFeatureChoices } from "@goatcitadel/contracts";
+import { CHANGE_PLAN_RUNTIME_FEATURE_FLAGS, firstRunFeatureChoices } from "@goatcitadel/contracts";
 import { updateSettingsSchema } from "./dashboard.js";
 import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
 
@@ -114,6 +114,12 @@ describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
     expect(missing).toEqual([]);
   });
 
+  // Every switch a Change Plan can change must have its name in the PATCH schema, so a Settings save never meets a
+  // feature name it does not know. Four media and canvas switches were silently dropped before this was pinned.
+  it("accepts every feature switch a Change Plan can change", () => {
+    const missing = CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.filter((flag) => !(flag in featuresShape));
+    expect(missing).toEqual([]);
+  });
   it("silently strips the retired signalInboundV1Enabled flag that old clients may still send", () => {
     expect(featuresShape).not.toHaveProperty("signalInboundV1Enabled");
     const parsed = updateSettingsSchema.parse({
