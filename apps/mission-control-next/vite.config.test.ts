@@ -260,6 +260,26 @@ it.each([
   expect(select(optional.replaceAll("/", "\\"), graph)).toBeUndefined();
 });
 
+// first-run-features wraps shipped-feature-defaults at module load. Grouping only the wrapper into a boot chunk made the
+// two chunks import each other, and the production build blanked on "Cannot access before initialization".
+it.each(["shipped-feature-defaults", "first-run-features"])(
+  "leaves %s with the feature defaults it wraps, placed by actual imports",
+  (name) => {
+    const optional = "C:/repo/packages/contracts/dist/" + name + ".js";
+    const required = "C:/repo/packages/contracts/dist/session-control-operator-projection.js";
+    const modules = new Map([
+      ["C:/repo/src/cockpit-entry.tsx", { isIncluded: true, importedIds: ["barrel"] }],
+      ["barrel", { isIncluded: false, importedIds: [optional, required] }],
+      [optional, { isIncluded: true, importedIds: [] }],
+      [required, { isIncluded: true, importedIds: [] }],
+    ]);
+    const graph = { getModuleIds: () => modules.keys(), getModuleInfo: (id: string) => modules.get(id) ?? null };
+    const select = createCockpitBootChunkSelector();
+    expect(select(optional, graph)).toBeUndefined();
+    expect(select(required, graph)).toBe("cockpit-foundation");
+  },
+);
+
 it.each(["tooltip", "tabs", "switch"])(
   "leaves lazy-only Radix %s placement to actual imports and keeps mandatory Slot ownership",
   (name) => {

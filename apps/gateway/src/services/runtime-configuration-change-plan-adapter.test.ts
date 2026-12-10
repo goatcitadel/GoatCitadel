@@ -318,6 +318,9 @@ describe("RuntimeConfigurationChangePlanAdapter", () => {
       },
     } as const;
     const prepared = await adapter.prepare(context, request);
+    // First run shows this approval to beginners, so it names the features in plain words.
+    expect(prepared.title).toBe("Change 2 features");
+    expect(prepared.impact).not.toMatch(/registered|flags|revision|authoritative|presets/u);
     const plan = { request, target: prepared.target } as ChangePlanRecord;
     await adapter.apply(context, plan);
     expect(updateSettings).toHaveBeenCalledTimes(1);

@@ -12,6 +12,8 @@ import { SetupStepBadge, type SetupStepPhase } from "./GuidedModelSteps";
  * Settings › Get started: a compact read of first-run progress with a link to the full setup page. It changes
  * nothing; the steps themselves live on the setup page.
  */
+import { FirstRunFeaturesCard } from "./FirstRunFeaturesCard";
+
 export function FirstRunStatus() {
   const query = useQuery({
     queryKey: ["system", "onboarding"],
@@ -46,6 +48,7 @@ export function FirstRunStatus() {
     progress.modelReady,
     state.completed,
     state.completed && progress.safeApprovalMode,
+    state.completed,
     progress.firstResponseVerified,
   ];
   const current = done.findIndex((item) => !item);
@@ -63,10 +66,17 @@ export function FirstRunStatus() {
       label: "Choose your safety settings",
       summary: state.completed ? firstRunSafetySummary(state) : "Not reviewed yet.",
     },
+    {
+      label: "Choose what's on",
+      summary: state.completed
+        ? "Open setup to review which features are on."
+        : "Switch new features on or off in one approval.",
+    },
     { label: "Send a test message", summary: `First response: ${progress.firstResponseLabel}.` },
   ];
   return (
     <div className="mt-4 grid gap-3">
+      <FirstRunFeaturesCard completed={state.completed} />
       <p className="text-sm text-fg-secondary">
         {current === -1
           ? "Setup is done and your first Chat answer is verified."

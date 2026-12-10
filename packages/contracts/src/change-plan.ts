@@ -154,6 +154,9 @@ export interface ChangePlanProviderConnectionRequest {
   };
 }
 
+/** The most feature switches one `feature_flags` plan may change; first run applies its choices in one plan. */
+export const FEATURE_FLAGS_PLAN_MAX = 16;
+
 export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "durableKernelV1Enabled",
   "replayOverridesV1Enabled",
@@ -939,7 +942,7 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
         hasOnlyKeys(value, ["operation", "flags"]) &&
         isPlainObject(value.flags) &&
         Object.keys(value.flags).length > 0 &&
-        Object.keys(value.flags).length <= 8 &&
+        Object.keys(value.flags).length <= FEATURE_FLAGS_PLAN_MAX &&
         Object.entries(value.flags).every(
           ([flag, enabled]) =>
             (CHANGE_PLAN_RUNTIME_FEATURE_FLAGS as readonly string[]).includes(flag) && typeof enabled === "boolean",

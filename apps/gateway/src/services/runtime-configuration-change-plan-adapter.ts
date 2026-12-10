@@ -787,12 +787,12 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
       const description = Object.entries(request.change.flags)
         .map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`)
         .join("; ");
+      const count = Object.keys(request.change.flags).length;
       return {
-        title: "Apply reviewed runtime presets",
+        title: `Change ${count} ${count === 1 ? "feature" : "features"}`,
         summary: description,
-        completedSummary: `Runtime presets now match: ${description}`,
-        impact:
-          "The selected registered flags change together at one settings revision. Tool and memory governance remain authoritative.",
+        completedSummary: `Features saved: ${description}`,
+        impact: "These features change together. Your approval rule, tool permissions and memory settings still apply.",
         risk:
           request.change.flags.productSourceEvolutionV1Enabled || request.change.flags.settingsApprovalSkipEnabled
             ? ("danger" as const)

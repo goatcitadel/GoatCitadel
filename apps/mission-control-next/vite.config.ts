@@ -594,7 +594,7 @@ export function createCockpitBootChunkSelector() {
       // behind a discarded contracts barrel. Actual imports keep their automatic
       // placement unless a named cold binding proves ordinary boot ownership.
       if (
-        /\/packages\/contracts\/(?:dist|src)\/(?:config-schemas|chat-feature-references|plugins|browser-errand-approval-conversation|capability-connectors|capability-plugins|change-plan-feature-flag-labels|channel-access|channel-address-host|external-source-chat|external-source-validation|google-workspace(?:-actions)?|mcp|memory-embeddings|operator-write-access|personal-ops|provider-templates|public-web-address|shipped-feature-defaults|skill-categories|skill-packs|tool-groups|web-search)\.[jt]s$/u.test(
+        /\/packages\/contracts\/(?:dist|src)\/(?:config-schemas|chat-feature-references|plugins|browser-errand-approval-conversation|capability-connectors|capability-plugins|change-plan-feature-flag-labels|channel-access|channel-address-host|external-source-chat|external-source-validation|first-run-features|google-workspace(?:-actions)?|mcp|memory-embeddings|operator-write-access|personal-ops|provider-templates|public-web-address|shipped-feature-defaults|skill-categories|skill-packs|tool-groups|web-search)\.[jt]s$/u.test(
           normalizedId,
         ) &&
         !namedBootBindings?.has(id)

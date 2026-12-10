@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { FeatureFlagsConfig } from "../config.js";
+import { CHANGE_PLAN_RUNTIME_FEATURE_FLAGS, firstRunFeatureChoices } from "@goatcitadel/contracts";
 import { updateSettingsSchema } from "./dashboard.js";
+import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
 
 // Finding-adjacent regression guard (Phase 3.2): feature flags live in
 // FeatureFlagsConfig but must ALSO be accepted by the settings PATCH schema —
@@ -94,6 +96,17 @@ describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
     expect(updateSettingsSchema.parse({ expectedRevision: 1, features }).features).toEqual(features);
   });
 
+  // First run's "Choose what's on" sends these through PATCH; a dropped one left the switch unsaveable.
+  it("keeps every first-run feature through settings PATCH as one plan", () => {
+    const features = Object.fromEntries(firstRunFeatureChoices().map((choice) => [choice.flag, false]));
+    const parsed = updateSettingsSchema.parse({ expectedRevision: 2, features });
+    expect(parsed.features).toEqual(features);
+    expect(settingsChangePlanRequest(parsed)).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "feature_flags", flags: features },
+    });
+  });
+
   it("accepts every FeatureFlagsConfig key (none silently dropped)", () => {
     const missing = (Object.keys(EXPECTED_PATCH_TOGGLEABLE) as Array<keyof FeatureFlagsConfig>).filter(
       (key) => !(key in featuresShape),
@@ -101,6 +114,12 @@ describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
     expect(missing).toEqual([]);
   });
 
+  // Every switch a Change Plan can change must have its name in the PATCH schema, so a Settings save never meets a
+  // feature name it does not know. Four media and canvas switches were silently dropped before this was pinned.
+  it("accepts every feature switch a Change Plan can change", () => {
+    const missing = CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.filter((flag) => !(flag in featuresShape));
+    expect(missing).toEqual([]);
+  });
   it("silently strips the retired signalInboundV1Enabled flag that old clients may still send", () => {
     expect(featuresShape).not.toHaveProperty("signalInboundV1Enabled");
     const parsed = updateSettingsSchema.parse({

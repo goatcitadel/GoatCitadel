@@ -1,5 +1,6 @@
 import {
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  FEATURE_FLAGS_PLAN_MAX,
   ERRAND_APPROVAL_CONVERSATION_NOT_OWN,
   SemanticValidationError,
   ValidationError,
@@ -299,9 +300,21 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
       const entries = Object.entries(input.features ?? {}).filter(
         (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
       );
-      if (entries.length !== 1) return null;
+      if (entries.length === 0 || entries.length > FEATURE_FLAGS_PLAN_MAX) return null;
+      if (entries.some(([flag]) => !(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS as readonly string[]).includes(flag))) {
+        return null;
+      }
+      // Several switches saved together, as first run does, become one plan and one approval.
+      if (entries.length > 1) {
+        return {
+          kind: "runtime_configuration",
+          change: {
+            operation: "feature_flags",
+            flags: Object.fromEntries(entries) as Partial<Record<RuntimeFeatureFlag, boolean>>,
+          },
+        };
+      }
       const [flag, enabled] = entries[0]!;
-      if (!(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS as readonly string[]).includes(flag)) return null;
       return {
         kind: "runtime_configuration",
         change: {

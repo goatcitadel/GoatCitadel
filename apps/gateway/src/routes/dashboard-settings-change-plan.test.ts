@@ -5,6 +5,7 @@ import {
   PUBLIC_WEB_ADDRESS_NOT_PUBLIC,
   PUBLIC_WEB_ADDRESS_NOT_URL,
   PUBLIC_WEB_ADDRESS_TOO_LONG,
+  CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
   ValidationError,
 } from "@goatcitadel/contracts";
 import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
@@ -113,5 +114,43 @@ describe("settingsChangePlanRequest memory search embeddings", () => {
       kind: "runtime_configuration",
       change: { operation: "memory_configuration", config: { enabled: true } },
     });
+  });
+});
+
+describe("settingsChangePlanRequest feature switches", () => {
+  it("features patch with two flags makes one feature_flags plan", () => {
+    expect(
+      settingsChangePlanRequest({
+        expectedRevision: 3,
+        features: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
+      }),
+    ).toEqual({
+      kind: "runtime_configuration",
+      change: {
+        operation: "feature_flags",
+        flags: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
+      },
+    });
+  });
+
+  it("features patch with one flag still makes feature_flag", () => {
+    expect(settingsChangePlanRequest({ expectedRevision: 3, features: { canvasWidgetsV1Enabled: false } })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "feature_flag", flag: "canvasWidgetsV1Enabled", enabled: false },
+    });
+  });
+
+  it("features patch with an unknown flag makes no plan", () => {
+    expect(
+      settingsChangePlanRequest({
+        expectedRevision: 3,
+        features: { voiceTalkLoopV1Enabled: false, notAFeature: true },
+      }),
+    ).toBeNull();
+  });
+
+  it("features patch with 17 flags makes no plan", () => {
+    const features = Object.fromEntries(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.slice(0, 17).map((flag) => [flag, true]));
+    expect(settingsChangePlanRequest({ expectedRevision: 3, features })).toBeNull();
   });
 });
