@@ -24,12 +24,16 @@ function readDismissed(): boolean {
   }
 }
 
-/** Hides the card in this browser; first run calls it once its features step is applied, kept or skipped. */
-export function dismissFirstRunFeaturesCard(): void {
+/**
+ * Hides the card in this browser; first run calls it once its features step is applied, kept or skipped. Returns
+ * whether the choice was saved: without storage (private mode) the card shows again next visit, which is harmless.
+ */
+export function dismissFirstRunFeaturesCard(): boolean {
   try {
     window.localStorage.setItem(storageKey(), "1");
+    return true;
   } catch {
-    // Storage may be unavailable (private mode); the card then shows again next visit, which is harmless.
+    return false;
   }
 }
 
