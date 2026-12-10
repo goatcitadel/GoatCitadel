@@ -471,7 +471,7 @@ export function buildVoiceOperatorGuidance(
   }
 
   recommendedActions.push(
-    "Generate the voice proof-lane draft from System, then run the transcription, Talk Mode, and Wake Mode operator cycle.",
+    "Generate the voice proof-lane draft from System, then run the transcription, Talk and desktop app checks.",
   );
 
   let postureSummary = `Voice runtime is ${runtime.readiness}, talk is ${status.talk.state}, and wake is ${status.wake.enabled ? status.wake.state : "disabled"}.`;

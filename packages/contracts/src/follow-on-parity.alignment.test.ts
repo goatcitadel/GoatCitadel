@@ -23,7 +23,7 @@ describe("follow-on parity roadmap alignment", () => {
 
   it.each([
     ["GC-P0-07", "Canvas / A2UI parity", "F7", "complete"],
-    ["GC-P2-12", "Voice Wake / Talk Mode parity", "F6", "in_progress"],
+    ["GC-P2-12", "Voice Wake / Talk Mode parity", "F6", "complete"],
   ])("tracks %s under its 1.0 workstream", (epicId, label, workstream, status) => {
     const followOnRegister = readFileSync(followOnRegisterPath, "utf8");
     const masterCompletionProgram = readFileSync(masterCompletionProgramPath, "utf8");

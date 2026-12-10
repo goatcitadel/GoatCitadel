@@ -4,6 +4,8 @@ import { speakableText } from "./voice-talk-speech";
 
 /** How long Chat has to show the spoken message as a turn after the send was accepted. */
 export const VOICE_TALK_SEND_TIMEOUT_MS = 20_000;
+/** How long a turn Chat already shows as complete may take to receive its reply text before Talk stays quiet. */
+export const VOICE_TALK_REPLY_GRACE_MS = 5_000;
 export const VOICE_TALK_ANSWER_NOTICE = "This needs your answer in Chat.";
 const FAILED_NOTICE = "That message failed. The details are in Chat.";
 const NOT_SENT = "Chat didn't send what you said. Check Chat for the reason.";
@@ -63,16 +65,31 @@ export function createVoiceTalkTurnWatcher() {
     sendFailed: Promise<never>,
   ): Promise<VoiceTalkTurnOutcome> => {
     const next = new Promise<VoiceTalkTurnOutcome>((resolve, reject) => {
+      let replyGrace: ReturnType<typeof setTimeout> | undefined;
+      const finish = (outcome: VoiceTalkTurnOutcome) => {
+        clearTimeout(replyGrace);
+        signal.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
       const onAbort = () => {
+        clearTimeout(replyGrace);
         waiters.delete(waiter);
         reject(abortError());
       };
       const waiter: Waiter = (turn) => {
         if (turn.turnId !== turnId || skip.has(turn.status)) return false;
+        // Chat can mark a turn complete just before its reply text lands. Wait a little for the text, and stay
+        // quiet if none comes.
+        if ((turn.status === "completed" || turn.status === "partial") && !turn.replyText?.trim()) {
+          replyGrace ??= setTimeout(() => {
+            waiters.delete(waiter);
+            finish({ kind: "reply", text: "" });
+          }, VOICE_TALK_REPLY_GRACE_MS);
+          return false;
+        }
         const outcome = decide(turn, signal, sendFailed);
         if (!outcome) return false;
-        signal.removeEventListener("abort", onAbort);
-        resolve(outcome);
+        finish(outcome);
         return true;
       };
       if (signal.aborted) return reject(abortError());

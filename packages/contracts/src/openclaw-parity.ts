@@ -114,7 +114,7 @@ export const OPENCLAW_PARITY_EPICS: OpenclawParityEpicDefinition[] = [
   {
     epicId: "GC-P2-12",
     label: "Voice Wake / Talk Mode parity",
-    status: "in_progress",
+    status: "complete",
   },
 ];
 

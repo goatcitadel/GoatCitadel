@@ -2252,9 +2252,9 @@ checklist, but its results belong to an older SHA and are not current status.
 
 ## 1.0 parity workstreams
 
-Canvas `GC-P0-07` (F7) is complete. Voice `GC-P2-12` (F6) is `in_progress` in
-the 1.0 parity program. The [status ledger](./OPENCLAW_PARITY_STATUS.md) records
-both epic statuses.
+Canvas `GC-P0-07` (F7) and Voice `GC-P2-12` (F6) are complete in the 1.0 parity
+program; voice has no wake word in 1.0 (owner decision). The
+[status ledger](./OPENCLAW_PARITY_STATUS.md) records both epic statuses.
 
 ## Deferred portfolio register
 

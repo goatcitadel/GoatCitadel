@@ -10,7 +10,6 @@ Operator:
 - Runtime readiness:
 - Selected model:
 - Talk state before run:
-- Wake state before run:
 - Last error:
 
 ## Transcription Pass
@@ -27,11 +26,10 @@ Operator:
 - Stop result:
 - Notes:
 
-## Wake Mode Cycle
+## Desktop App
 
-- Enable result:
-- Running-state evidence:
-- Disable result:
+- Microphone granted to Mission Control only:
+- Voice paused when hidden to the tray:
 - Notes:
 
 ## Recovery Notes

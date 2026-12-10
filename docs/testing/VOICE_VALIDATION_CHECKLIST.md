@@ -1,0 +1,33 @@
+# Voice validation
+
+Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken replies with the managed Piper voice (the browser's own speech when Piper isn't installed), hands-free Talk in Chat, spoken replies on messaging channels, and OpenAI Realtime live voice that asks GoatCitadel through Chat. There is no wake word in 1.0.
+
+## Automated proof
+
+- Run `pnpm verify:cockpit:chat-voice-talk` (about 8 minutes; it builds the Gateway and a preview UI). Chromium reads a generated tone file as its microphone. Talk captures it, ends the turn after the silence, sends the transcript as an ordinary Chat turn, and hands the deterministic model's reply to the speaker. It also checks the microphone-denied message ("Microphone blocked") and captures the talk strip while listening, after the reply and when denied, on desktop and phone in light and dark.
+- The proof needs no model download. The Gateway's whisper paths point at empty placeholder files, so its voice runtime reads ready, and the browser answers `/api/v1/voice/transcribe` itself after checking that the request carried the captured audio (16-bit mono WAV with speech-level frames). Transcription by the real runtime is covered by the Gateway voice tests and by the manual pass below. Piper is not installed in the proof, so the reply goes to the browser voice.
+- The talk strip's "Microphone on" line is the only microphone indicator in Chat.
+- Run the package tests: `packages/threaded-surface-core` (talk loop, live voice consult, pause while hidden) and the Gateway voice route and service tests.
+- Run the Windows host tests: `WebPermissionPolicyTests` covers the microphone rule.
+
+## Manual pass on an installed app
+
+1. Settings › Voice: install the speech-to-text runtime and the Piper voice. Both show ready.
+2. Chat › Talk: say a short question, stop speaking, and wait. The question appears as your message, the reply is read aloud, and Talk listens again. Speaking over the reply stops it.
+3. Ask Talk for something that needs an approval. Talk says the request needs your approval in Chat and pauses until you decide.
+4. Switch conversations while Talk is on. Talk stops.
+5. Chat › Speak replies: a typed message's reply is read aloud. Turn it off and confirm the next reply is silent.
+6. Chat › Live voice (needs `OPENAI_API_KEY` on the Gateway): ask something beyond small talk. A Chat turn appears with your request and the answer is spoken. Ask for something that needs an approval and confirm live voice reports the wait and, after you decide, the outcome. Stop live voice and confirm nothing more is spoken.
+7. Messaging: send a voice note to a connected channel that supports audio. The reply comes back as audio as well as text when the connection's spoken-reply setting allows it.
+8. Settings › Features: turn Hands-free talk off. Talk falls back to a push-to-talk status only and opens no microphone.
+
+## Windows desktop app
+
+- On first use of Talk or Live voice the microphone is granted without a browser prompt, because the page is Mission Control's own. No other page or frame gets the microphone, and no other browser permission is granted. System notifications keep WebView2's own prompt.
+- Start Talk, then close the window to the tray. Voice stops. Open the window from the tray: Chat shows "Voice paused while GoatCitadel is hidden. Start it again when you're back." Do the same with live voice.
+- Minimizing to the taskbar does not pause voice. Windows' own microphone indicator shows while it listens.
+- Deny the microphone in Windows privacy settings and start Talk. Chat shows the microphone message and Talk does not start.
+
+## Rendered checks
+
+At 390px and 1440px in Light and Dark, check the Talk strip while listening, thinking and speaking, the microphone-denied message, the paused-while-hidden notice, and the Live voice controls. Use the keyboard to start and stop Talk and Live voice.

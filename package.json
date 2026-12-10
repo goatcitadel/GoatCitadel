@@ -206,6 +206,7 @@
     "verify:cockpit:chat-inline": "node scripts/verification/cockpit-chat-inline-proof.mjs",
     "verify:cockpit:chat-stream-reload": "node scripts/verification/cockpit-chat-stream-reload-proof.mjs",
     "verify:cockpit:chat-documents": "node scripts/verification/cockpit-chat-documents-proof.mjs",
+    "verify:cockpit:chat-voice-talk": "node scripts/verification/cockpit-chat-voice-talk-proof.mjs",
     "verify:surface:regression": "node scripts/verification/run.mjs surface-regression",
     "verify:visual:regression": "node scripts/verification/run.mjs visual-regression",
     "verify:visual:rebaseline": "node scripts/verification/run.mjs visual-rebaseline",

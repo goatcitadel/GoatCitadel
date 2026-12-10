@@ -385,6 +385,41 @@ describe("live voice first-use implementation", () => {
     expect(apiMocks.stopRealtimeVoiceSession).toHaveBeenCalledWith("voice-session-1");
   });
 
+  it("pauses live voice with a visible notice when the desktop window hides", async () => {
+    const browser = installRealtimeBrowserMocks();
+    const hostListeners = new Set<(event: MessageEvent) => void>();
+    (window as Window & { chrome?: unknown }).chrome = {
+      webview: {
+        addEventListener: (_type: string, listener: (event: MessageEvent) => void) => hostListeners.add(listener),
+        removeEventListener: (_type: string, listener: (event: MessageEvent) => void) => hostListeners.delete(listener),
+      },
+    };
+    await act(async () => {
+      renderer = create(<Harness />);
+    });
+    let start!: Promise<void>;
+    await act(async () => {
+      start = latest!.controls.handleToggleLiveVoice();
+    });
+    await act(async () => {
+      release();
+      await start;
+    });
+    expect(latest!.controls.liveVoiceState).toBe("listening");
+    await act(async () => {
+      hostListeners.forEach((listener) =>
+        listener({ data: { type: "goatcitadel.host.visibility", hidden: true } } as MessageEvent),
+      );
+    });
+    await vi.waitFor(() => expect(browser.audioTrack.stop).toHaveBeenCalled());
+    expect(latest!.controls.liveVoiceState).toBe("idle");
+    expect(latest!.snapshot().notices).toContainEqual({
+      message: "Voice paused while GoatCitadel is hidden. Start it again when you're back.",
+      tone: "warning",
+    });
+    expect(hostListeners.size).toBe(0);
+  });
+
   it("leaves a reply to live voice instead of reading it aloud a second time", async () => {
     installRealtimeBrowserMocks();
     await act(async () => {

@@ -78,6 +78,7 @@ public sealed partial class MainWindow : Window
     public void ShowAndFocus()
     {
         _appWindow?.Show();
+        PublishHostVisibility(hidden: false);
         if (_appWindow?.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
         {
             presenter.Restore();
@@ -145,6 +146,7 @@ public sealed partial class MainWindow : Window
 
             args.Cancel = true;
             _appWindow.Hide();
+            PublishHostVisibility(hidden: true);
         };
         _appWindow.Changed += (_, args) =>
         {
@@ -267,6 +269,7 @@ public sealed partial class MainWindow : Window
             {
                 if (ReferenceEquals(view, MissionWebView) && _webViewNavigationSucceeded) RecordWebViewNavigation();
             };
+            RegisterPermissionRequests(view.CoreWebView2);
             var isCanvasPopup = RegisterCanvasFrameNavigation(view.CoreWebView2);
             view.CoreWebView2.NewWindowRequested += (_, args) =>
             {
