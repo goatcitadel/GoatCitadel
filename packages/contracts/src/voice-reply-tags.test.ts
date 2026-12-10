@@ -94,6 +94,12 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(reply).text).toBe(`Before${gap}After`);
   });
 
+  it("preserves both tag forms inside code in a Markdown image description", () => {
+    const image = "![`[[tts]]` and ``[[tts:text]]literal[[/tts:text]]``](image.png)";
+    expect(extractVoiceReplyTags(image)).toEqual({ text: image, tagged: false });
+    expect(hideVoiceReplyTags(image + " [[tts]]")).toBe(image);
+  });
+
   it("keeps unrelated blank lines when collapsing a tag-created gap", () => {
     const preserved = "<pre>a\n\n\nb</pre>";
     expect(extractVoiceReplyTags(preserved + "\n[[tts]]").text).toBe(preserved);
@@ -267,6 +273,7 @@ describe("hideVoiceReplyTags", () => {
     'See <span title="`[[tts]]`x">word</span>',
     "See <span title='`[[tts:text]]literal[[/tts:text]]`x'>word</span>",
     "Look <!-- `[[tts]]`comment --> here.",
+    "![`[[tts]]` and ``[[tts:text]]literal[[/tts:text]]``](image.png) [[tts]]",
     "See [[Home]] and arr[[0]] here.",
     "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
     "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",

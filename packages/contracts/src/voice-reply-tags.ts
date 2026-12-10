@@ -70,6 +70,15 @@ function markdownCode(reply: string): {
     mdastExtensions: [
       {
         enter: {
+          codeTextSequence(token) {
+            // The parser flattens image descriptions in its tree, but still reports their code tokens.
+            const code = this.tokenStack.at(-1)?.[0];
+            if (code?.type !== "codeText" || token.start.offset !== code.start.offset) return;
+            const { start, end } = code;
+            if (start.offset !== undefined && end.offset !== undefined) {
+              ranges.push({ start: start.offset, end: end.offset, inline: true });
+            }
+          },
           resource(token) {
             const { start, end } = token;
             if (start.offset !== undefined && end.offset !== undefined) {
@@ -87,9 +96,7 @@ function markdownCode(reply: string): {
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) continue;
 
-    if (node.type === "inlineCode") {
-      ranges.push({ start, end, inline: true });
-    } else if (node.type === "code") {
+    if (node.type === "code") {
       const lineStart = lineStartOffset(reply, start);
       const indentation = reply.slice(lineStart, start);
       ranges.push({
