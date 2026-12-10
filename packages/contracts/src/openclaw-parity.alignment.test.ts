@@ -25,7 +25,7 @@ describe("openclaw parity roadmap alignment", () => {
 
   it.each([
     ["GC-P0-07", "complete"],
-    ["GC-P2-12", "in_progress"],
+    ["GC-P2-12", "complete"],
   ] as const)("keeps %s at %s across the contract and status ledger", (epicId, status) => {
     const parityStatus = readFileSync(parityStatusPath, "utf8");
     const epic = OPENCLAW_PARITY_EPICS.find((entry) => entry.epicId === epicId);

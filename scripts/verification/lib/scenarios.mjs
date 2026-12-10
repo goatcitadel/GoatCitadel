@@ -2446,6 +2446,12 @@ export async function runChatStreamingDisplayProof(context) {
   return await runChatStreamingDisplayProofImpl(context, verificationLaneDeps());
 }
 
+// Loaded on demand: the proof reaches built contracts through the composer proof, which some lanes never build.
+export async function runCockpitChatVoiceTalkProof(context) {
+  const { runCockpitChatVoiceTalkProof: run } = await import("./scenarios/cockpit-chat-voice-talk-proof.mjs");
+  return await run(context, verificationLaneDeps());
+}
+
 export async function runUsabilityLane(context, options = {}) {
   return await runUsabilityLaneImpl(context, options, verificationLaneDeps());
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createVoiceTalkTurnWatcher, VOICE_TALK_SEND_TIMEOUT_MS } from "./voice-talk-turns";
+import { createVoiceTalkTurnWatcher, VOICE_TALK_REPLY_GRACE_MS, VOICE_TALK_SEND_TIMEOUT_MS } from "./voice-talk-turns";
 
 const earlier = { turnId: "t0", status: "completed", userText: "earlier", replyText: "old reply" } as const;
 
@@ -14,6 +14,44 @@ describe("voice talk turn watcher", () => {
     watcher.observe({ turnId: "t1", status: "running", userText: "what time is it" });
     watcher.observe({ turnId: "t1", status: "completed", userText: "what time is it", replyText: "It is **noon**." });
     await expect(outcome).resolves.toEqual({ kind: "reply", text: "It is noon." });
+  });
+
+  it("waits for the reply when Chat marks the turn complete before the reply text arrives", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    watcher.observe(earlier);
+    let settled: unknown;
+    const outcome = watcher.sendTurn(async () => undefined, "what time is it", new AbortController().signal);
+    void outcome.then((value) => (settled = value));
+    watcher.observe({ turnId: "t1", status: "completed", userText: "what time is it" });
+    watcher.observe({ turnId: "t1", status: "completed", userText: "what time is it", replyText: "" });
+    await vi.advanceTimersByTimeAsync(VOICE_TALK_REPLY_GRACE_MS - 1);
+    expect(settled).toBeUndefined();
+    watcher.observe({ turnId: "t1", status: "completed", userText: "what time is it", replyText: "It is noon." });
+    await expect(outcome).resolves.toEqual({ kind: "reply", text: "It is noon." });
+  });
+
+  it("stays quiet when a completed turn never gets reply text", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    watcher.observe(earlier);
+    const outcome = watcher.sendTurn(async () => undefined, "do the thing", new AbortController().signal);
+    watcher.observe({ turnId: "t1", status: "partial", userText: "do the thing" });
+    await vi.advanceTimersByTimeAsync(VOICE_TALK_REPLY_GRACE_MS);
+    await expect(outcome).resolves.toEqual({ kind: "reply", text: "" });
+  });
+
+  it("stops waiting for reply text when the loop is stopped", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    watcher.observe(earlier);
+    const controller = new AbortController();
+    const outcome = watcher.sendTurn(async () => undefined, "hello", controller.signal);
+    void outcome.catch(() => undefined);
+    watcher.observe({ turnId: "t1", status: "completed", userText: "hello" });
+    await vi.advanceTimersByTimeAsync(0);
+    const timersWhileWaiting = vi.getTimerCount();
+    expect(timersWhileWaiting).toBeGreaterThan(0);
+    controller.abort();
+    await expect(outcome).rejects.toMatchObject({ name: "AbortError" });
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("ignores a turn the operator typed meanwhile", async () => {

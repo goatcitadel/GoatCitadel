@@ -21,10 +21,10 @@ export function buildVoiceProofLaneDraft(report: FollowOnParityReport): VoicePro
       title: "Confirm voice runtime posture",
       status: voiceReady ? "ready" : "blocked",
       instructions: voiceReady
-        ? `Confirm the managed voice runtime is ${report.voice.runtimeReadiness}, the selected model is ${report.voice.selectedModelId}, and current talk/wake state is visible before starting the proof run.`
+        ? `Confirm the managed voice runtime is ${report.voice.runtimeReadiness}, the selected model is ${report.voice.selectedModelId}, and current talk state is visible before starting the proof run.`
         : "Install or repair the managed voice runtime and select an active local model before attempting the voice proof lane.",
       evidenceHint:
-        "Capture the live runtime readiness, selected model, and current talk/wake state from System or Settings.",
+        "Capture the live runtime readiness, selected model, and current talk state from System or Settings.",
     },
     {
       stepId: "transcription",
@@ -45,13 +45,13 @@ export function buildVoiceProofLaneDraft(report: FollowOnParityReport): VoicePro
       evidenceHint: "Capture session ids, visible state transitions, and any operator-facing failure text.",
     },
     {
-      stepId: "wake-cycle",
-      title: "Run a Wake Mode enable/disable cycle",
+      stepId: "desktop-cycle",
+      title: "Check voice in the Windows desktop app",
       status: voiceReady ? "ready" : "blocked",
-      instructions: report.voice.wakeEnabled
-        ? "Disable the current wake listener, then re-enable and disable it once more to prove operator control and state visibility."
-        : "Enable the wake listener once, confirm the running state becomes visible, then disable it again.",
-      evidenceHint: "Record wake enabled/state transitions and any readiness or model errors.",
+      instructions:
+        "In the desktop app, start Talk and confirm the microphone is granted without a browser prompt. Close the window to the tray, reopen it, and confirm voice stopped and Chat says it paused while hidden.",
+      evidenceHint:
+        "Record the permission behaviour, the paused-while-hidden notice, and any operator-facing failure text.",
     },
     {
       stepId: "bundle",
@@ -59,7 +59,7 @@ export function buildVoiceProofLaneDraft(report: FollowOnParityReport): VoicePro
       status: voiceReady ? "ready" : "blocked",
       instructions: `Fill ${VOICE_PROOF_LANE.templatePath} using ${VOICE_PROOF_LANE.checklistPath}.`,
       evidenceHint:
-        "Attach transcript output, talk/wake state transitions, runtime notes, and recovery steps for any failures.",
+        "Attach transcript output, talk state transitions, runtime notes, and recovery steps for any failures.",
     },
   ];
 

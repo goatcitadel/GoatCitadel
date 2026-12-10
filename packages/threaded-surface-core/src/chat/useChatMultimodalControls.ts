@@ -21,6 +21,7 @@ import type { createRealtimeVoiceOperation } from "./multimodal-realtime-voice.j
 import { useChatImageRouting } from "./chat-image-routing";
 import { readSpeakRepliesPreference, SPEAK_REPLIES_PREF_KEY } from "./chat-speak-preference";
 import { useVoiceTalkLoop } from "./useVoiceTalkLoop";
+import { useVoicePauseWhileHidden, VOICE_PAUSED_WHILE_HIDDEN } from "./voice-pause-while-hidden";
 import { speakChatReply } from "./chat-reply-voice";
 import { createVoiceTalkTurnWatcher, type VoiceTalkObservedTurn } from "./voice-talk-turns";
 export type { ImageGenerationOptions } from "./multimodal-action-types";
@@ -653,6 +654,13 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     setError,
     transcriptAuthority,
   ]);
+
+  // A Talk still starting counts: it would otherwise open the microphone after the window hid.
+  useVoicePauseWhileHidden(talkLoop.talkActive || talkLoop.talkBusy || liveVoiceActive, () => {
+    if (talkLoop.talkActive || talkLoop.talkBusy) void talkLoop.stopTalk();
+    if (liveVoiceAttemptRef.current) void handleToggleLiveVoice();
+    pushLocalNotice(VOICE_PAUSED_WHILE_HIDDEN, "warning");
+  });
 
   const handleToggleLiveVoiceMute = useCallback(() => {
     const nextMuted = !liveVoiceMuted;

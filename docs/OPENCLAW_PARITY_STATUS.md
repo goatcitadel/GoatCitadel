@@ -24,7 +24,7 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
 | `GC-P1-09` | Packaging and remote deployment parity | in_progress |
 | `GC-P1-10` | Long-tail parity register | complete |
 | `GC-P2-11` | Extension / plugin SDK breadth | complete |
-| `GC-P2-12` | Voice Wake / Talk Mode parity | in_progress |
+| `GC-P2-12` | Voice Wake / Talk Mode parity | complete |
 | `GC-P2-13` | Council / facilitated specialist synthesis (name TBD) | deferred |
 | `GC-P0-14` | Governed self-configuration and self-repair | partial |
 
@@ -35,7 +35,7 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
   exists, but its owner contract still holds broader repair classes and real
   packaged/browser/live-provider proof. It closes under master tranche `M5`.
 - Canvas (`GC-P0-07`, F7) passed the [Canvas validation checks](./testing/CANVAS_VALIDATION_CHECKLIST.md).
-- Voice (`GC-P2-12`, F6) is in progress in the 1.0 parity program.
+- Voice (`GC-P2-12`, F6) passes its automated proof, `pnpm verify:cockpit:chat-voice-talk`, which fakes transcription in the browser. The [voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md)'s manual pass on an installed app (real speech-to-text, Piper, and the Windows desktop app) is not recorded yet. There is no wake word in 1.0 (owner decision).
 - `GC-P0-06`, `GC-P1-08`, `GC-P1-10`, and `GC-P2-11` remain completed references.
   `GC-P2-13` remains a deferred product-design reminder.
 - New implementation work updates the relevant owner contract and the master

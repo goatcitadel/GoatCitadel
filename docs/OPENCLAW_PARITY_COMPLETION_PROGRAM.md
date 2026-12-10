@@ -14,7 +14,6 @@ completion order below retains the original packaging closeout.
 ## Open Epics
 
 - `GC-P1-09` Packaging and remote deployment parity
-- `GC-P2-12` Voice Wake / Talk Mode parity, being completed in the 1.0 parity program (F6).
 
 ## Completion Order
 

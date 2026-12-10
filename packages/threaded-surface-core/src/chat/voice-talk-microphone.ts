@@ -12,8 +12,20 @@ export function isVoiceTalkMicrophoneBlocked(error: unknown): boolean {
   return error instanceof Error && BLOCKED_ERRORS.has(error.name);
 }
 
-/** Opens the microphone for talk mode and forwards 16 kHz frames of 1,280 samples. */
-export async function openVoiceTalkMicrophone(onFrame: (frame: Float32Array) => void): Promise<VoiceTalkMicrophone> {
+function stoppedError(): Error {
+  const error = new Error("Talking stopped.");
+  error.name = "AbortError";
+  return error;
+}
+
+/**
+ * Opens the microphone for talk mode and forwards 16 kHz frames of 1,280 samples. When `signal` aborts during setup,
+ * the device is released at once rather than when setup settles.
+ */
+export async function openVoiceTalkMicrophone(
+  onFrame: (frame: Float32Array) => void,
+  signal?: AbortSignal,
+): Promise<VoiceTalkMicrophone> {
   if (
     typeof navigator === "undefined" ||
     typeof navigator.mediaDevices?.getUserMedia !== "function" ||
@@ -22,6 +34,7 @@ export async function openVoiceTalkMicrophone(onFrame: (frame: Float32Array) => 
   ) {
     throw new Error("This browser can't use the microphone for talking.");
   }
+  if (signal?.aborted) throw stoppedError();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   });
@@ -32,9 +45,12 @@ export async function openVoiceTalkMicrophone(onFrame: (frame: Float32Array) => 
   let context: AudioContext | undefined;
   let source: MediaStreamAudioSourceNode;
   let node: AudioWorkletNode;
+  signal?.addEventListener("abort", stopTracks, { once: true });
   try {
+    if (signal?.aborted) throw stoppedError();
     context = new AudioContext();
     await context.audioWorklet.addModule(VOICE_CAPTURE_WORKLET_URL);
+    if (signal?.aborted) throw stoppedError();
     source = context.createMediaStreamSource(stream);
     // No outputs: the node is a sink, so nothing captured is played back.
     node = new AudioWorkletNode(context, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0 });
@@ -44,6 +60,8 @@ export async function openVoiceTalkMicrophone(onFrame: (frame: Float32Array) => 
     stopTracks();
     void context?.close().catch(() => undefined);
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", stopTracks);
   }
   const openContext = context;
   return {
