@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -275,6 +275,11 @@ async function flushAsyncEffects(cycles = 4) {
 }
 
 describe("useChatMultimodalControls", () => {
+  // Spoken replies load the tag reader on demand; load it first so each reply is read inside act().
+  beforeAll(async () => {
+    await import("@goatcitadel/contracts/voice-reply-tags");
+  });
+
   beforeEach(() => {
     latest = null;
     localStorageState = new Map([["goatcitadel.chat.speak-replies.enabled", "true"]]);
