@@ -54,11 +54,13 @@ function markdownCode(reply: string): {
   ranges: CodeRange[];
   autolinks: MarkdownRange[];
   linkDestinations: MarkdownRange[];
+  definitions: MarkdownRange[];
   lastInlineBlock?: InlineBlock;
 } {
   const ranges: CodeRange[] = [];
   const autolinks: MarkdownRange[] = [];
   const linkDestinations: MarkdownRange[] = [];
+  const definitions: MarkdownRange[] = [];
   let lastInlineBlock: InlineBlock | undefined;
   const tree = fromMarkdown(reply, {
     mdastExtensions: [
@@ -94,6 +96,8 @@ function markdownCode(reply: string): {
       });
     } else if (node.type === "link" && reply[start] === "<") {
       autolinks.push({ start, end });
+    } else if (node.type === "definition") {
+      definitions.push({ start, end });
     } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
       const prefix = reply.slice(lineStartOffset(reply, start), start);
       const tail = node.type === "heading" ? HEADING_TAIL : prefix.includes(">") ? QUOTE_TAIL : PARAGRAPH_TAIL;
@@ -101,17 +105,29 @@ function markdownCode(reply: string): {
     }
   }
   ranges.sort((left, right) => left.start - right.start);
-  return { ranges, autolinks, linkDestinations, lastInlineBlock };
+  return { ranges, autolinks, linkDestinations, definitions, lastInlineBlock };
 }
 
-function unfinishedLinkBracket(reply: string, literalRanges: readonly MarkdownRange[]): number | undefined {
-  const delimiter = reply.lastIndexOf("](");
+function unfinishedResourceTag(reply: string, literalRanges: readonly MarkdownRange[]): number | undefined {
+  const inlineDelimiter = reply.lastIndexOf("](");
+  const definitionDelimiter = reply.lastIndexOf("]:");
+  const delimiter = Math.max(inlineDelimiter, definitionDelimiter);
   if (delimiter < 0 || literalRanges.some((range) => delimiter >= range.start && delimiter < range.end)) {
     return undefined;
   }
   const start = delimiter + 2;
   const bracket = deferPossibleTag(reply, start, reply.length);
   if (bracket === reply.length) return undefined;
+
+  if (delimiter === definitionDelimiter) {
+    // A definition can appear when a destination or title closes at the end of the line.
+    const closingTokens = ['"', "'", ")", ">"];
+    return closingTokens.some((ending) =>
+      markdownCode(reply + ending).definitions.some((range) => range.start <= delimiter && range.end > reply.length),
+    )
+      ? bracket
+      : undefined;
+  }
 
   // Try closing the destination or title, then confirm that Markdown would form an inline link.
   let nesting = 1;
@@ -138,8 +154,8 @@ function deferPossibleTag(reply: string, start: number, end: number): number {
 }
 
 function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
-  const { ranges, autolinks, linkDestinations, lastInlineBlock } = markdown;
-  const literalRanges = [...ranges, ...autolinks, ...linkDestinations];
+  const { ranges, autolinks, linkDestinations, definitions, lastInlineBlock } = markdown;
+  const literalRanges = [...ranges, ...autolinks, ...linkDestinations, ...definitions];
   let inlineScanEnd = reply.length;
   const lastCode = ranges.at(-1);
   if (lastCode?.end === inlineScanEnd) {
@@ -157,8 +173,13 @@ function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>):
     // Keep the already stable URL prefix visible and defer the part that may contain a tag.
     end = deferPossibleTag(reply, autolink.index + 1, end);
   }
-  const pendingLink = unfinishedLinkBracket(reply, literalRanges);
-  if (pendingLink !== undefined) end = Math.min(end, pendingLink);
+  for (const definition of definitions) {
+    if (HEADING_TAIL.test(reply.slice(definition.end))) {
+      end = deferPossibleTag(reply, definition.start, end);
+    }
+  }
+  const pendingResource = unfinishedResourceTag(reply, literalRanges);
+  if (pendingResource !== undefined) end = Math.min(end, pendingResource);
   inlineScanEnd = Math.min(inlineScanEnd, end);
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, inlineScanEnd))) return end;
   for (const match of reply.slice(lastInlineBlock.start, inlineScanEnd).matchAll(INLINE_OPENER)) {
