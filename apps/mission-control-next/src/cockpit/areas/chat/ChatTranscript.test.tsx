@@ -795,6 +795,8 @@ describe("ChatTranscript", () => {
   });
 
   it("labels and copies exact partial source, then exact canonical final source", async () => {
+    // Copy loads the tag reader on demand; load it first so each click settles inside act().
+    await import("@goatcitadel/contracts/voice-reply-tags");
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     const recorded = turn("copy", true);
