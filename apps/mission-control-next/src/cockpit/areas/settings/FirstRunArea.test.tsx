@@ -270,7 +270,7 @@ describe("native first-run setup", () => {
     expect(container.querySelector("#first-run-finish-prerequisite")?.textContent).toContain("Choose what's on");
     await click("Skip for now");
     expect(button("Finish setup and open Chat").disabled).toBe(false);
-    expect(stepButton("Choose what's on").textContent).toContain("Skipped. Recommended choices stay in force.");
+    expect(stepButton("Choose what's on").textContent).toContain("Skipped. Your current choices stay in force.");
   });
   it("opens on the features step from the New in 1.0 card and dismisses the card when done", async () => {
     owner = { ...owner, completed: true, completedAt: "2026-09-30T12:00:00.000Z", completedBy: "operator" };

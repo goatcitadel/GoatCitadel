@@ -53,6 +53,18 @@ export function changedFeatureChoices(draft: string, saved: string): FeatureChoi
   return changed;
 }
 
+// The switches each submitted draft changed, so a save is confirmed by those switches alone: another switch may have
+// changed elsewhere (Settings › Advanced) while this change waited for approval. Session memory, like the change records.
+const submittedChanges = new Map<string, FeatureChoices>();
+
+/** A save is confirmed when every switch it changed holds the submitted value; other switches are read as saved. */
+function confirmsSubmittedChanges(saved: string, submitted: string): boolean {
+  const changes = submittedChanges.get(submitted);
+  if (!changes) return saved === submitted;
+  const now = decodeFeatureChoices(saved);
+  return Object.entries(changes).every(([flag, enabled]) => now[flag as ChangePlanRuntimeFeatureFlag] === enabled);
+}
+
 function planMatches(plan: ChangePlanRecord, submitted: string): boolean {
   if (plan.kind !== "runtime_configuration" || plan.request.kind !== "runtime_configuration") return false;
   if (plan.target.ownerId !== "runtime_settings") return false;
@@ -75,9 +87,12 @@ export function useFirstRunFeatures(onApplied: () => void) {
     recovery: { path: "/settings/first-run", anchor: "features" },
     read: readFeatureChoices,
     fallback: "",
-    patch: (value) => ({
-      features: changedFeatureChoices(value, query.data ? (readFeatureChoices(query.data) ?? "") : ""),
-    }),
+    patch: (value) => {
+      const features = changedFeatureChoices(value, query.data ? (readFeatureChoices(query.data) ?? "") : "");
+      submittedChanges.set(value, features);
+      return { features };
+    },
+    confirms: confirmsSubmittedChanges,
     onSaved: onApplied,
     operation: "feature_flags",
     matchesPlan: planMatches,

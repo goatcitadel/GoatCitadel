@@ -69,7 +69,8 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
   matchesTargetRevision?: (plan: ChangePlanRecord, submitted: T, baseRevision: number) => boolean;
   read?: (submitted: T) => Promise<R>;
   matches: (settings: R, submitted: T) => boolean;
-  savedValue?: (submitted: T) => T;
+  /** The value the saved settings hold for a confirmed save, when that is not simply the submitted value. */
+  savedValue?: (submitted: T, settings: R) => T;
   acceptSaved: (value: T, revision: number, submitted: T) => boolean;
   reload: () => Promise<unknown>;
 }) {
@@ -93,7 +94,7 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
         "The returned settings do not confirm this draft. Your input is preserved; refresh the change status before retrying.",
       );
     }
-    return owner.acceptSaved(owner.savedValue?.(submitted) ?? submitted, settings.revision, submitted);
+    return owner.acceptSaved(owner.savedValue?.(submitted, settings) ?? submitted, settings.revision, submitted);
   };
   const receive = (settings: R, submitted: T, baseRevision: number): boolean => {
     const receipt = settings?.changePlanReceipt;

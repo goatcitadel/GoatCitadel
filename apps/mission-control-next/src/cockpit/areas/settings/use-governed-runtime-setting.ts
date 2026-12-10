@@ -58,6 +58,11 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
    * trailing slash from. A save is confirmed when the saved value equals this form, and the draft then shows it.
    */
   normalize?: (submitted: T) => T;
+  /**
+   * Whether the saved value confirms a submitted one, for a control whose value bundles several settings that can also
+   * change elsewhere: it checks only what the save changed, and the draft then takes the saved value as read.
+   */
+  confirms?: (saved: T, submitted: T) => boolean;
   /** Runs once for each save the saved settings confirm, with the value as saved, however long its approval took. */
   onSaved?: (saved: T) => void;
   operation: string;
@@ -88,9 +93,19 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     key: draft.key,
     operation: options.operation,
     matchesPlan: options.matchesPlan,
-    matches: (savedSettings, submitted) =>
-      options.read(savedSettings) === (options.normalize?.(submitted) ?? submitted),
-    ...(options.normalize ? { savedValue: options.normalize } : {}),
+    matches: (savedSettings, submitted) => {
+      const savedValue = options.read(savedSettings);
+      if (options.confirms) return savedValue !== undefined && options.confirms(savedValue, submitted);
+      return savedValue === (options.normalize?.(submitted) ?? submitted);
+    },
+    ...(options.confirms
+      ? {
+          savedValue: (submitted: T, savedSettings: RuntimeSettingsResponse) =>
+            options.read(savedSettings) ?? submitted,
+        }
+      : options.normalize
+        ? { savedValue: options.normalize }
+        : {}),
     acceptSaved: (savedValue, savedRevision, submitted) => {
       const clean = draft.acceptSaved(savedValue, savedRevision, submitted);
       options.onSaved?.(savedValue);
@@ -256,7 +271,8 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       const latest = await withFreshReads(() => fetchSettings()).catch(() => undefined);
       const savedValue = latest ? options.read(latest) : undefined;
       if (!latest || savedValue === undefined) return keepLocked();
-      if (savedValue === expected && latest.revision > sent.baseRevision) {
+      const saveConfirmed = options.confirms ? options.confirms(savedValue, sent.submitted) : savedValue === expected;
+      if (saveConfirmed && latest.revision > sent.baseRevision) {
         draft.acceptSaved(savedValue, latest.revision, sent.submitted);
         options.onSaved?.(savedValue);
         setOutcomeUncertain(false);

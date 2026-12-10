@@ -39,7 +39,7 @@ const DESCRIPTION =
 const FEATURES_SUMMARY: Record<FirstRunFeaturesChoice, string> = {
   applied: "Your choices are applied.",
   kept: "Current choices kept.",
-  skipped: "Skipped. Recommended choices stay in force.",
+  skipped: "Skipped. Your current choices stay in force.",
 };
 
 /** The guided setup page at Settings › First run. Settings › Get started shows FirstRunStatus instead. */

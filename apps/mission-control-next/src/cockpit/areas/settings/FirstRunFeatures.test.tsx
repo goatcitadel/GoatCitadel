@@ -27,7 +27,12 @@ const defaults = Object.fromEntries(firstRunFeatureChoices().map((choice) => [ch
 const settings = (revision: number, features: Record<string, boolean>) => ({ revision, features });
 
 async function withStep(
-  verify: (container: HTMLElement, done: ReturnType<typeof vi.fn>, open: ReturnType<typeof vi.fn>) => Promise<void>,
+  verify: (
+    container: HTMLElement,
+    done: ReturnType<typeof vi.fn>,
+    open: ReturnType<typeof vi.fn>,
+    unmount: () => Promise<void>,
+  ) => Promise<void>,
 ) {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -35,6 +40,12 @@ async function withStep(
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const done = vi.fn();
   const open = vi.fn();
+  let mounted = true;
+  const unmount = async () => {
+    if (!mounted) return;
+    mounted = false;
+    await act(async () => root.unmount());
+  };
   try {
     await act(async () =>
       root.render(
@@ -45,9 +56,9 @@ async function withStep(
         </QueryClientProvider>,
       ),
     );
-    await verify(container, done, open);
+    await verify(container, done, open, unmount);
   } finally {
-    await act(async () => root.unmount());
+    await unmount();
     query.clear();
     container.remove();
   }
@@ -124,6 +135,91 @@ describe("Choose what's on", () => {
       });
       expect(done).not.toHaveBeenCalled();
       expect(button(container, "Skip for now")!.disabled).toBe(true);
+    });
+  });
+
+  it("confirms the switches it changed when another switch changed elsewhere during approval", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    const waitingPlan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      summary: "Approval required",
+      origin: { workspaceId: "default", surface: "settings" as const },
+      request: {
+        kind: "runtime_configuration" as const,
+        change: { operation: "feature_flag" as const, flag: "voiceTalkLoopV1Enabled" as const, enabled: false },
+      },
+      target: { ownerId: "runtime_settings", resourceId: "voiceTalkLoopV1Enabled", expectedRevision: 4 },
+    };
+    api.patchSettings.mockResolvedValue({ ...settings(4, defaults), changePlanReceipt: waitingPlan });
+    api.fetchChangePlan.mockResolvedValue(waitingPlan);
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(container.textContent).toContain("Approval required"));
+      // Canvas widgets is switched off in Settings › Advanced while this change waits, then this one is approved.
+      api.fetchSettings.mockResolvedValue(
+        settings(6, { ...defaults, voiceTalkLoopV1Enabled: false, canvasWidgetsV1Enabled: false }),
+      );
+      api.fetchChangePlan.mockResolvedValue({ ...waitingPlan, status: "applied", summary: "Feature saved" });
+      await act(async () => button(container, "Refresh change status")!.click());
+      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
+      // The other change shows as saved; it is not offered back as a change to undo.
+      await vi.waitFor(() =>
+        expect(switchFor(container, "Canvas widgets")?.getAttribute("aria-checked")).toBe("false"),
+      );
+      expect(button(container, "Apply 1 change")).toBeUndefined();
+    });
+  });
+
+  it("does not move setup when an Apply finishes after the step closed", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    let answer: (value: unknown) => void = () => undefined;
+    api.patchSettings.mockImplementation(
+      (body: { features: Record<string, boolean> }) =>
+        new Promise((resolve) => {
+          answer = () => {
+            const saved = settings(5, { ...defaults, ...body.features });
+            api.fetchSettings.mockResolvedValue(saved);
+            resolve(saved);
+          };
+        }),
+    );
+    await withStep(async (container, done, _open, unmount) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
+      await unmount();
+      await act(async () => answer(undefined));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(done).not.toHaveBeenCalled();
+    });
+  });
+
+  it("Skip waits for an earlier feature change that is still waiting for approval", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    api.patchSettings.mockRejectedValue({
+      status: 409,
+      body: { code: "WRITE_CONFLICT", details: { resourceKind: "change_plan", resourceId: "plan-waiting" } },
+    });
+    api.fetchChangePlan.mockRejectedValue(new Error("offline"));
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(container.textContent).toContain("already waiting"));
+      expect(button(container, "Skip for now")!.disabled).toBe(true);
+      expect(done).not.toHaveBeenCalled();
+    });
+  });
+
+  it("describes the saved switches as current choices, not recommendations", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, { ...defaults, voiceTalkLoopV1Enabled: false }));
+    await withStep(async (container) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      expect(container.textContent).not.toContain("These are the recommended choices");
+      expect(container.textContent).toContain("Your current choices are shown");
     });
   });
 

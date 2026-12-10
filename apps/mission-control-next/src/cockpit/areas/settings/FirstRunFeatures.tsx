@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FIRST_RUN_FEATURE_GROUPS,
   firstRunFeatureChoices,
@@ -129,7 +129,17 @@ export function FirstRunFeatures({
   onDone: (choice: FirstRunFeaturesChoice) => void;
   onOpen: (href: string) => void;
 }) {
-  const governed = useFirstRunFeatures(() => onDone("applied"));
+  // A save can finish after the operator moved to another step; it must not pull them back to Safety then.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const governed = useFirstRunFeatures(() => {
+    if (mounted.current) onDone("applied");
+  });
   const [customize, setCustomize] = useState(false);
   const { ready, current, draft } = governed;
   const values = decodeFeatureChoices(draft.value);
@@ -141,10 +151,12 @@ export function FirstRunFeatures({
     draft.setValue(encodeFeatureChoices(next));
   };
   const rows = visibleRows(customize).filter((row) => row.flags.some((flag) => typeof values[flag] === "boolean"));
-  // Locked while a change is being applied, waits for approval or is unconfirmed: skipping then would misreport it.
+  // Locked while a change is being applied, waits for approval (its own or an earlier one) or is unconfirmed: skipping
+  // or keeping then would misreport it.
+  const settling = governed.locked || Boolean(governed.waiting);
   const skip = (
     <Button
-      disabled={governed.locked}
+      disabled={settling}
       onClick={() => {
         draft.discard();
         onDone("skipped");
@@ -159,8 +171,8 @@ export function FirstRunFeatures({
         Choose what's on
       </h2>
       <p id="first-run-features-note" className="text-sm text-fg-secondary">
-        These are the recommended choices. Change any of them now or later in Settings › Advanced › Features. Everything
-        here still follows your approval rule.
+        Your current choices are shown; a new install starts with the recommended ones. Change any of them now or later
+        in Settings › Advanced › Features. Everything here still follows your approval rule.
       </p>
       <GovernedSettingLoadState
         governed={governed}
@@ -234,7 +246,7 @@ export function FirstRunFeatures({
                 {governed.busy ? "Applying…" : `Apply ${changed} ${changed === 1 ? "change" : "changes"}`}
               </Button>
             ) : (
-              <Button variant="primary" disabled={governed.locked} onClick={() => onDone("kept")}>
+              <Button variant="primary" disabled={settling} onClick={() => onDone("kept")}>
                 Keep these choices
               </Button>
             )}
