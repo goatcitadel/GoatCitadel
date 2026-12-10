@@ -63,6 +63,8 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
    * change elsewhere: it checks only what the save changed, and the draft then takes the saved value as read.
    */
   confirms?: (saved: T, submitted: T) => boolean;
+  /** How the draft moves onto a newer saved value (Apply draft to latest version); by default it is kept whole. */
+  rebase?: (draft: T, baseline: T, latest: T) => T;
   /** Runs once for each save the saved settings confirm, with the value as saved, however long its approval took. */
   onSaved?: (saved: T) => void;
   operation: string;
@@ -88,6 +90,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     label: options.draftLabel,
     available: ready,
     onSave: () => save(),
+    ...(options.rebase ? { rebase: options.rebase } : {}),
   });
   const change = useSettingsChange<T>({
     key: draft.key,

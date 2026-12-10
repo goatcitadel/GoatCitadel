@@ -65,6 +65,15 @@ function confirmsSubmittedChanges(saved: string, submitted: string): boolean {
   return Object.entries(changes).every(([flag, enabled]) => now[flag as ChangePlanRuntimeFeatureFlag] === enabled);
 }
 
+/** Moves a stale draft onto the latest saved switches, keeping only the switches this draft changed. */
+export function rebaseFeatureChoices(draft: string, baseline: string, latest: string): string {
+  const saved = decodeFeatureChoices(latest);
+  const edits = Object.entries(changedFeatureChoices(draft, baseline)).filter(
+    ([flag]) => typeof saved[flag as ChangePlanRuntimeFeatureFlag] === "boolean",
+  );
+  return encodeFeatureChoices({ ...saved, ...Object.fromEntries(edits) });
+}
+
 function planMatches(plan: ChangePlanRecord, submitted: string): boolean {
   if (plan.kind !== "runtime_configuration" || plan.request.kind !== "runtime_configuration") return false;
   if (plan.target.ownerId !== "runtime_settings") return false;
@@ -93,6 +102,7 @@ export function useFirstRunFeatures(onApplied: () => void) {
       return { features };
     },
     confirms: confirmsSubmittedChanges,
+    rebase: rebaseFeatureChoices,
     onSaved: onApplied,
     operation: "feature_flags",
     matchesPlan: planMatches,

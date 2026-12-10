@@ -63,7 +63,17 @@ export function createTransientInputOwner(allowUnattributedRecovery = false) {
     key: string,
     canonical: T,
     revision: Revision,
-    options: { label: string; active?: boolean; available?: boolean; onSave?: () => Promise<boolean> },
+    options: {
+      label: string;
+      active?: boolean;
+      available?: boolean;
+      onSave?: () => Promise<boolean>;
+      /**
+       * How a draft moves onto a newer saved value. By default the draft is kept whole; a value that bundles several
+       * settings passes this to carry only its own edits (draft against its baseline) onto the latest value.
+       */
+      rebase?: (draft: T, baseline: T, latest: T) => T;
+    },
   ) {
     const caller = useSyncExternalStore(subscribeGatewayCallerScope, getGatewayCallerScope, () => "");
     const unscopedKey = key;
@@ -72,6 +82,7 @@ export function createTransientInputOwner(allowUnattributedRecovery = false) {
     const entry = drafts.get(key) as DraftEntry<T> | undefined;
     const source = signature(canonical, revision);
     const available = options.available !== false;
+    const rebase = options.rebase;
     const hasUnattributedDraft = Boolean(
       allowUnattributedRecovery && caller && key !== unscopedKey && drafts.get(unscopedKey)?.dirty,
     );
@@ -171,11 +182,19 @@ export function createTransientInputOwner(allowUnattributedRecovery = false) {
     const rebaseToCurrent = useCallback(() => {
       const current = drafts.get(key) as DraftEntry<T> | undefined;
       if (!available || !current) return;
-      const dirty = JSON.stringify(current.value) !== JSON.stringify(canonical);
-      drafts.set(key, { ...current, baseline: canonical, baseRevision: revision, observedSource: source, dirty });
+      const value = rebase ? rebase(current.value, current.baseline, canonical) : current.value;
+      const dirty = JSON.stringify(value) !== JSON.stringify(canonical);
+      drafts.set(key, {
+        ...current,
+        value,
+        baseline: canonical,
+        baseRevision: revision,
+        observedSource: source,
+        dirty,
+      });
       setRetainedDraftDirty(key, dirty);
       notify();
-    }, [available, canonical, key, revision, source]);
+    }, [available, canonical, key, rebase, revision, source]);
     useFormDirty(key, options.active !== false && Boolean(entry?.dirty), {
       label: options.label,
       keepDraft: true,

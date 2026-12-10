@@ -242,6 +242,32 @@ describe("Choose what's on", () => {
     });
   });
 
+  it("moving a draft to the latest version keeps only the switches you changed", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    api.patchSettings.mockImplementation(async (body: { features: Record<string, boolean> }) => {
+      const saved = settings(6, { ...defaults, canvasWidgetsV1Enabled: false, ...body.features });
+      api.fetchSettings.mockResolvedValue(saved);
+      return saved;
+    });
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      // Canvas widgets is switched off elsewhere before this draft is applied.
+      api.fetchSettings.mockResolvedValue(settings(5, { ...defaults, canvasWidgetsV1Enabled: false }));
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(button(container, "Apply draft to latest version")).toBeDefined());
+      await act(async () => button(container, "Apply draft to latest version")!.click());
+      expect(switchFor(container, "Canvas widgets")!.getAttribute("aria-checked")).toBe("false");
+      expect(switchFor(container, "Hands-free talk")!.getAttribute("aria-checked")).toBe("false");
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
+      expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
+        expectedRevision: 5,
+        features: { voiceTalkLoopV1Enabled: false },
+      });
+    });
+  });
+
   it("features step applies choices in one plan", async () => {
     api.fetchSettings.mockResolvedValue(settings(4, defaults));
     api.patchSettings.mockImplementation(async (body: { features: Record<string, boolean> }) => {
