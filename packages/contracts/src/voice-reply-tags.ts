@@ -41,6 +41,7 @@ interface CodeRange extends MarkdownRange {
 // An odd run of backslashes escapes one opening backtick. The next backtick can open a span.
 const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))\x60+(?!\x60)/g;
 const INCOMPLETE_AUTOLINK = /(?:(?<!\\)|(?<=(?<!\\)(?:\\\\)+))<[a-z][0-9a-z+.-]{1,31}:[^<>\s]*$/iu;
+const UNESCAPED_PAREN = /(?:(?<!\\)|(?<=(?<!\\)(?:\\\\)+))[()]/gu;
 const HEADING_TAIL = /^[ \t]*$/u;
 const PARAGRAPH_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?$/u;
 const QUOTE_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*(?:>[ \t]*)*)?$/u;
@@ -52,10 +53,12 @@ function lineStartOffset(text: string, offset: number): number {
 function markdownCode(reply: string): {
   ranges: CodeRange[];
   autolinks: MarkdownRange[];
+  linkDestinations: MarkdownRange[];
   lastInlineBlock?: InlineBlock;
 } {
   const ranges: CodeRange[] = [];
   const autolinks: MarkdownRange[] = [];
+  const linkDestinations: MarkdownRange[] = [];
   let lastInlineBlock: InlineBlock | undefined;
   const nodes: MarkdownNode[] = [fromMarkdown(reply)];
   for (const node of nodes) {
@@ -75,8 +78,16 @@ function markdownCode(reply: string): {
         inline: false,
         backtickFenceStart: reply.startsWith("```", start) ? start : undefined,
       });
-    } else if (node.type === "link" && reply[start] === "<") {
-      autolinks.push({ start, end });
+    } else if (node.type === "link") {
+      if (reply[start] === "<") {
+        autolinks.push({ start, end });
+      } else {
+        const labelEnd = node.children?.at(-1)?.position?.end.offset ?? start;
+        const delimiter = reply.indexOf("](", labelEnd);
+        if (delimiter !== -1 && delimiter + 2 < end) {
+          linkDestinations.push({ start: delimiter, end });
+        }
+      }
     } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
       const prefix = reply.slice(lineStartOffset(reply, start), start);
       const tail = node.type === "heading" ? HEADING_TAIL : prefix.includes(">") ? QUOTE_TAIL : PARAGRAPH_TAIL;
@@ -84,12 +95,37 @@ function markdownCode(reply: string): {
     }
   }
   ranges.sort((left, right) => left.start - right.start);
-  return { ranges, autolinks, lastInlineBlock };
+  return { ranges, autolinks, linkDestinations, lastInlineBlock };
+}
+
+function unfinishedLinkBracket(reply: string, literalRanges: readonly MarkdownRange[]): number | undefined {
+  const delimiter = reply.lastIndexOf("](");
+  if (delimiter < 0 || literalRanges.some((range) => delimiter >= range.start && delimiter < range.end)) {
+    return undefined;
+  }
+  const start = delimiter + 2;
+  const bracket = reply.indexOf("[", start);
+  if (bracket === -1) return undefined;
+
+  // Try closing the destination or title, then confirm that Markdown would form an inline link.
+  let nesting = 1;
+  for (const match of reply.slice(start).matchAll(UNESCAPED_PAREN)) {
+    nesting += match[0] === "(" ? 1 : -1;
+  }
+  const close = ")".repeat(Math.min(33, Math.max(1, nesting)));
+  const endings = [close, ">" + close, '"' + close, "'" + close];
+  return endings.some((ending) =>
+    markdownCode(reply + ending).linkDestinations.some(
+      (range) => range.start === delimiter && range.end > reply.length,
+    ),
+  )
+    ? bracket
+    : undefined;
 }
 
 function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
-  const { ranges, autolinks, lastInlineBlock } = markdown;
-  const literalRanges = [...ranges, ...autolinks];
+  const { ranges, autolinks, linkDestinations, lastInlineBlock } = markdown;
+  const literalRanges = [...ranges, ...autolinks, ...linkDestinations];
   let end = reply.length;
   const lastCode = ranges.at(-1);
   if (lastCode?.end === end) {
@@ -107,6 +143,8 @@ function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>):
     const bracket = reply.indexOf("[", autolink.index + 1);
     if (bracket !== -1) end = Math.min(end, bracket);
   }
+  const pendingLink = unfinishedLinkBracket(reply, literalRanges);
+  if (pendingLink !== undefined) end = Math.min(end, pendingLink);
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, end))) return end;
   for (const match of reply.slice(lastInlineBlock.start, end).matchAll(INLINE_OPENER)) {
     const start = lastInlineBlock.start + match.index;
