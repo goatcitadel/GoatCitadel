@@ -60,7 +60,21 @@ function markdownCode(reply: string): {
   const autolinks: MarkdownRange[] = [];
   const linkDestinations: MarkdownRange[] = [];
   let lastInlineBlock: InlineBlock | undefined;
-  const nodes: MarkdownNode[] = [fromMarkdown(reply)];
+  const tree = fromMarkdown(reply, {
+    mdastExtensions: [
+      {
+        enter: {
+          resource(token) {
+            const { start, end } = token;
+            if (start.offset !== undefined && end.offset !== undefined) {
+              linkDestinations.push({ start: start.offset - 1, end: end.offset });
+            }
+          },
+        },
+      },
+    ],
+  });
+  const nodes: MarkdownNode[] = [tree];
   for (const node of nodes) {
     for (const child of node.children ?? []) nodes.push(child);
     const start = node.position?.start.offset;
@@ -78,16 +92,8 @@ function markdownCode(reply: string): {
         inline: false,
         backtickFenceStart: reply.startsWith("```", start) ? start : undefined,
       });
-    } else if (node.type === "link") {
-      if (reply[start] === "<") {
-        autolinks.push({ start, end });
-      } else {
-        const labelEnd = node.children?.at(-1)?.position?.end.offset ?? start;
-        const delimiter = reply.indexOf("](", labelEnd);
-        if (delimiter !== -1 && delimiter + 2 < end) {
-          linkDestinations.push({ start: delimiter, end });
-        }
-      }
+    } else if (node.type === "link" && reply[start] === "<") {
+      autolinks.push({ start, end });
     } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
       const prefix = reply.slice(lineStartOffset(reply, start), start);
       const tail = node.type === "heading" ? HEADING_TAIL : prefix.includes(">") ? QUOTE_TAIL : PARAGRAPH_TAIL;
@@ -104,8 +110,8 @@ function unfinishedLinkBracket(reply: string, literalRanges: readonly MarkdownRa
     return undefined;
   }
   const start = delimiter + 2;
-  const bracket = reply.indexOf("[", start);
-  if (bracket === -1) return undefined;
+  const bracket = deferPossibleTag(reply, start, reply.length);
+  if (bracket === reply.length) return undefined;
 
   // Try closing the destination or title, then confirm that Markdown would form an inline link.
   let nesting = 1;
@@ -123,32 +129,43 @@ function unfinishedLinkBracket(reply: string, literalRanges: readonly MarkdownRa
     : undefined;
 }
 
+function deferPossibleTag(reply: string, start: number, end: number): number {
+  if (start >= end) return end;
+  const text = reply.slice(start, end);
+  const tag = text.search(COMPLETE_TAG);
+  const partialTag = withoutTagStartAtEnd(text).length;
+  return start + (tag === -1 ? partialTag : Math.min(tag, partialTag));
+}
+
 function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
   const { ranges, autolinks, linkDestinations, lastInlineBlock } = markdown;
   const literalRanges = [...ranges, ...autolinks, ...linkDestinations];
-  let end = reply.length;
+  let inlineScanEnd = reply.length;
   const lastCode = ranges.at(-1);
-  if (lastCode?.end === end) {
+  if (lastCode?.end === inlineScanEnd) {
     // A closing run at the edge can still grow. A backtick fence's opening line can still turn into inline code.
     if (lastCode.inline) {
-      end = lastCode.start;
+      inlineScanEnd = lastCode.start;
     } else if (lastCode.backtickFenceStart !== undefined && !/[\r\n]/u.test(reply.slice(lastCode.backtickFenceStart))) {
-      end = lastCode.backtickFenceStart;
+      inlineScanEnd = lastCode.backtickFenceStart;
     }
   }
+  let end = deferPossibleTag(reply, inlineScanEnd, reply.length);
   const autolink = INCOMPLETE_AUTOLINK.exec(reply);
   if (autolink && !ranges.some((range) => autolink.index >= range.start && autolink.index < range.end)) {
     // Markdown may reclassify inline code in this URI after its closing angle bracket arrives.
     // Keep the already stable URL prefix visible and defer the part that may contain a tag.
-    const bracket = reply.indexOf("[", autolink.index + 1);
-    if (bracket !== -1) end = Math.min(end, bracket);
+    end = deferPossibleTag(reply, autolink.index + 1, end);
   }
   const pendingLink = unfinishedLinkBracket(reply, literalRanges);
   if (pendingLink !== undefined) end = Math.min(end, pendingLink);
-  if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, end))) return end;
-  for (const match of reply.slice(lastInlineBlock.start, end).matchAll(INLINE_OPENER)) {
+  inlineScanEnd = Math.min(inlineScanEnd, end);
+  if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, inlineScanEnd))) return end;
+  for (const match of reply.slice(lastInlineBlock.start, inlineScanEnd).matchAll(INLINE_OPENER)) {
     const start = lastInlineBlock.start + match.index;
-    if (!literalRanges.some((range) => start >= range.start && start < range.end)) return start;
+    if (!literalRanges.some((range) => start >= range.start && start < range.end)) {
+      return deferPossibleTag(reply, start, end);
+    }
   }
   return end;
 }
@@ -160,9 +177,10 @@ const EXCESS_LINE_BREAKS = /((?:\r\n|\r(?!\n)|(?<!\r)\n){2})(?:\r\n|\r(?!\n)|(?<
 const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
 const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
 const TAG_FORMS = ["[[tts]]", "[[tts:text]]", "[[/tts:text]]"];
+const COMPLETE_TAG = /\[\[\s*(?:tts\s*|\/?\s*tts\s*:\s*text\s*)\]\]/iu;
 
 function readTags(reply: string, streaming: boolean): VoiceReplyTags {
-  if (!reply.includes("[[") && (!streaming || (!reply.includes("[") && !reply.includes("`")))) {
+  if (!reply.includes("[[") && !(streaming && reply.endsWith("["))) {
     return { text: reply, tagged: false };
   }
   const markdown = markdownCode(reply);

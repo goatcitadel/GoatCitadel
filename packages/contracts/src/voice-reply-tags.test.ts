@@ -195,9 +195,15 @@ describe("hideVoiceReplyTags", () => {
     expect(hideVoiceReplyTags("Pasta tonight. [[tt")).toBe("Pasta tonight. [[tt");
   });
 
+  it("renders ordinary inline code at the streaming tail even after a voice tag", () => {
+    expect(hideVoiceReplyTags("[[tts]] Use `code`", { streaming: true })).toBe("Use `code`");
+    expect(hideVoiceReplyTags("[[tts]] Use `arr[0]`", { streaming: true })).toBe("Use `arr[0]`");
+    expect(hideVoiceReplyTags("[[tts]] Use `[[Home]]`", { streaming: true })).toBe("Use `[[Home]]`");
+  });
+
   it("holds unfinished inline code until the closing run is known", () => {
-    expect(hideVoiceReplyTags("Use `[[tts]] hello", { streaming: true })).toBe("Use ");
-    expect(hideVoiceReplyTags("Use `[[tts]] hello`", { streaming: true })).toBe("Use ");
+    expect(hideVoiceReplyTags("Use `[[tts]] hello", { streaming: true })).toBe("Use `");
+    expect(hideVoiceReplyTags("Use `[[tts]] hello`", { streaming: true })).toBe("Use `");
     expect(hideVoiceReplyTags("Use `[[tts]] hello`.", { streaming: true })).toBe("Use `[[tts]] hello`.");
     expect(hideVoiceReplyTags("Use `[[tts]] hello`")).toBe("Use `[[tts]] hello`");
   });
@@ -228,6 +234,8 @@ describe("hideVoiceReplyTags", () => {
     "[x](<relative/`[[tts]]`x>)",
     '[x](foo "`[[tts]]`x")',
     "[x](foo(bar/`[[tts]]`x)y)",
+    "![x](`[[tts]]`x)",
+    "![nested [x](go)](<relative/`[[tts]]`x>)",
     "See [[Home]] and arr[[0]] here.",
     "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
     "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",
