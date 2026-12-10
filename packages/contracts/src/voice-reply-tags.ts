@@ -109,40 +109,51 @@ function markdownCode(reply: string): {
 }
 
 function unfinishedResourceTag(reply: string, literalRanges: readonly MarkdownRange[]): number | undefined {
-  const inlineDelimiter = reply.lastIndexOf("](");
-  const definitionDelimiter = reply.lastIndexOf("]:");
-  const delimiter = Math.max(inlineDelimiter, definitionDelimiter);
-  if (delimiter < 0 || literalRanges.some((range) => delimiter >= range.start && delimiter < range.end)) {
-    return undefined;
-  }
-  const start = delimiter + 2;
-  const bracket = deferPossibleTag(reply, start, reply.length);
-  if (bracket === reply.length) return undefined;
+  const parsedEndings = new Map<string, ReturnType<typeof markdownCode>>();
+  const parseEnding = (ending: string) => {
+    let parsed = parsedEndings.get(ending);
+    if (!parsed) {
+      parsed = markdownCode(reply + ending);
+      parsedEndings.set(ending, parsed);
+    }
+    return parsed;
+  };
 
-  if (delimiter === definitionDelimiter) {
-    // A definition can appear when a destination or title closes at the end of the line.
-    const closingTokens = ['"', "'", ")", ">"];
-    return closingTokens.some((ending) =>
-      markdownCode(reply + ending).definitions.some((range) => range.start <= delimiter && range.end > reply.length),
-    )
-      ? bracket
-      : undefined;
-  }
+  for (const match of reply.matchAll(/\][(:]/gu)) {
+    const delimiter = match.index;
+    if (literalRanges.some((range) => delimiter >= range.start && delimiter < range.end)) continue;
+    const start = delimiter + 2;
+    const bracket = deferPossibleTag(reply, start, reply.length);
+    if (bracket === reply.length) break;
 
-  // Try closing the destination or title, then confirm that Markdown would form an inline link.
-  let nesting = 1;
-  for (const match of reply.slice(start).matchAll(UNESCAPED_PAREN)) {
-    nesting += match[0] === "(" ? 1 : -1;
+    if (match[0] === "]:") {
+      // A reference definition can appear when the destination or title closes.
+      const closingTokens = ['"', "'", ")", ">"];
+      if (
+        closingTokens.some((ending) =>
+          parseEnding(ending).definitions.some((range) => range.start <= delimiter && range.end > reply.length),
+        )
+      ) {
+        return bracket;
+      }
+    } else {
+      // The closing tokens must finish the actual outer link or image, not a delimiter inside its destination.
+      let nesting = 1;
+      for (const parenthesis of reply.slice(start).matchAll(UNESCAPED_PAREN)) {
+        nesting += parenthesis[0] === "(" ? 1 : -1;
+      }
+      const close = ")".repeat(Math.min(33, Math.max(1, nesting)));
+      const endings = [close, ">" + close, '"' + close, "'" + close];
+      if (
+        endings.some((ending) =>
+          parseEnding(ending).linkDestinations.some((range) => range.start === delimiter && range.end > reply.length),
+        )
+      ) {
+        return bracket;
+      }
+    }
   }
-  const close = ")".repeat(Math.min(33, Math.max(1, nesting)));
-  const endings = [close, ">" + close, '"' + close, "'" + close];
-  return endings.some((ending) =>
-    markdownCode(reply + ending).linkDestinations.some(
-      (range) => range.start === delimiter && range.end > reply.length,
-    ),
-  )
-    ? bracket
-    : undefined;
+  return undefined;
 }
 
 function deferPossibleTag(reply: string, start: number, end: number): number {
