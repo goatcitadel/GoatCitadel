@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { openTutorial } from "../../../features/tutorial/handoff";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -14,6 +14,7 @@ import { FirstRunModelStep } from "./FirstRunModelStep";
 import { FirstRunAdvanced } from "./FirstRunAdvanced";
 import { FirstRunChecks } from "./FirstRunChecks";
 import { FirstRunFeatures, type FirstRunFeaturesChoice } from "./FirstRunFeatures";
+import { dismissFirstRunFeaturesCard } from "./FirstRunFeaturesCard";
 import { FirstRunWebSearch } from "./FirstRunWebSearch";
 import { McpDraftLeave } from "./McpDraftLeave";
 import { SetupStepBadge } from "./GuidedModelSteps";
@@ -57,6 +58,11 @@ export function FirstRunArea() {
     state &&
     !state.completed &&
     (step === "tutorial" || (step === "safety" && progress?.modelReady && tutorial === undefined));
+  const { setStep } = setup;
+  // The "New in 1.0" card links here with #features, so the page opens on that step.
+  useEffect(() => {
+    if (window.location.hash === "#features") setStep("features");
+  }, [setStep]);
   const leave = useDraftLeave();
   const go = (path: string) => leave.request(() => navigate(path));
   const finish = async () => {
@@ -231,7 +237,15 @@ export function FirstRunArea() {
                 )}
               </div>
             ) : null}
-            {step === "features" ? <FirstRunFeatures onDone={setup.reviewFeatures} onOpen={go} /> : null}
+            {step === "features" ? (
+              <FirstRunFeatures
+                onDone={(choice) => {
+                  dismissFirstRunFeaturesCard();
+                  setup.reviewFeatures(choice);
+                }}
+                onOpen={go}
+              />
+            ) : null}
             {step === "message" ? (
               <div className="space-y-4">
                 <h2 className="text-lg font-semibold text-fg">Send a test message</h2>

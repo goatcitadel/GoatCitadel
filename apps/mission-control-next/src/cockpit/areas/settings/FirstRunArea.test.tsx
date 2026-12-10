@@ -272,6 +272,21 @@ describe("native first-run setup", () => {
     expect(button("Finish setup and open Chat").disabled).toBe(false);
     expect(stepButton("Choose what's on").textContent).toContain("Skipped. Recommended choices stay in force.");
   });
+  it("opens on the features step from the New in 1.0 card and dismisses the card when done", async () => {
+    owner = { ...owner, completed: true, completedAt: "2026-09-30T12:00:00.000Z", completedBy: "operator" };
+    window.localStorage.clear();
+    window.location.hash = "#features";
+    try {
+      await render();
+      expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose what's on");
+      await click("Skip for now");
+      const keys = Object.keys(window.localStorage);
+      expect(keys.some((key) => key.startsWith("goatcitadel.cockpit.first-run-features-card.dismissed.v1"))).toBe(true);
+      expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Send a test message");
+    } finally {
+      window.location.hash = "";
+    }
+  });
   it("an applied choice reviews the approval rule again before Finish", async () => {
     await render();
     await safety();
