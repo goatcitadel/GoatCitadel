@@ -68,7 +68,7 @@ export function FirstRunFeaturesCard({ completed }: { completed: boolean }) {
   return (
     <section
       aria-labelledby="first-run-features-card-title"
-      className="flex flex-wrap items-center gap-3 rounded-md border border-accent/40 p-3"
+      className="flex flex-wrap items-center gap-3 border-b border-line-subtle pb-3"
     >
       <div className="min-w-0 flex-1 basis-56">
         <h3 id="first-run-features-card-title" className="text-sm font-semibold text-fg">
