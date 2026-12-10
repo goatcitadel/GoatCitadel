@@ -44,10 +44,14 @@ describe("voice talk turn watcher", () => {
     watcher.observe(earlier);
     const controller = new AbortController();
     const outcome = watcher.sendTurn(async () => undefined, "hello", controller.signal);
+    void outcome.catch(() => undefined);
     watcher.observe({ turnId: "t1", status: "completed", userText: "hello" });
+    await vi.advanceTimersByTimeAsync(0);
+    const timersWhileWaiting = vi.getTimerCount();
+    expect(timersWhileWaiting).toBeGreaterThan(0);
     controller.abort();
     await expect(outcome).rejects.toMatchObject({ name: "AbortError" });
-    await vi.advanceTimersByTimeAsync(VOICE_TALK_REPLY_GRACE_MS);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("ignores a turn the operator typed meanwhile", async () => {

@@ -18,7 +18,7 @@ not be used as a competing implementation sequence.
 | `GC-P1-09` | Packaging and remote deployment parity | `in_progress` | `M9` |
 | `GC-P1-10` | Long-tail parity register | `complete` | Closed reference only |
 | `GC-P2-11` | Extension / plugin SDK breadth | `complete` | Closed reference only |
-| `GC-P2-12` | Voice Wake / Talk Mode parity | `complete` | Verified in the 1.0 parity program (F6). Hands-free Talk, spoken replies and live voice ship; there is no wake word in 1.0 (owner decision). See the [Voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md). |
+| `GC-P2-12` | Voice Wake / Talk Mode parity | `complete` | Automated proof passes in the 1.0 parity program (F6); the installed-app manual pass is not recorded yet. Hands-free Talk, spoken replies and live voice ship; there is no wake word in 1.0 (owner decision). See the [Voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md). |
 | `GC-P2-13` | Council / facilitated specialist synthesis (name TBD) | `deferred` | Deferred portfolio register |
 
 ## Active and Deferred Placement

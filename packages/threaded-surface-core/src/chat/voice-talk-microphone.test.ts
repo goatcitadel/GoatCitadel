@@ -67,6 +67,35 @@ describe("voice talk microphone", () => {
     expect(fake.track.stop).toHaveBeenCalled();
   });
 
+  it("releases the device at once when Talk stops while the capture code is still loading", async () => {
+    const fake = installFakeAudio();
+    let finishLoading!: () => void;
+    fake.addModule.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finishLoading = () => resolve(undefined);
+        }),
+    );
+    const controller = new AbortController();
+    const opening = openVoiceTalkMicrophone(() => undefined, controller.signal);
+    await vi.waitFor(() => expect(fake.addModule).toHaveBeenCalled());
+    controller.abort();
+    expect(fake.track.stop).toHaveBeenCalled();
+    finishLoading();
+    await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+    expect(fake.close).toHaveBeenCalled();
+  });
+
+  it("never opens the device when Talk already stopped", async () => {
+    const fake = installFakeAudio();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(openVoiceTalkMicrophone(() => undefined, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(fake.getUserMedia).not.toHaveBeenCalled();
+  });
+
   it("releases the device and the audio graph when closed", async () => {
     const fake = installFakeAudio();
     const microphone = await openVoiceTalkMicrophone(() => undefined);

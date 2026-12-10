@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { closeComposerOptions, revealAttachControl } from "./cockpit-chat-composer-proof.mjs";
 import {
   BLOCKED_DETAIL,
   LISTENING_DETAIL,
@@ -47,7 +46,10 @@ export async function runCockpitChatVoiceTalkProof(context, deps) {
         GOATCITADEL_VERIFY_STUB_LLM_KEY: "verification-stub-key",
         GOATCITADEL_WHISPER_CPP_BIN: whisperBin,
         GOATCITADEL_WHISPER_CPP_MODEL_PATH: whisperModel,
+        // Keep the voice runtime inside this run, so a Piper install on the machine can't take over playback.
+        GOATCITADEL_HOME: path.join(runtimeRoot, "home"),
       },
+      gatewayEnvOmit: ["GOATCITADEL_PIPER_BIN", "GOATCITADEL_PIPER_VOICE_PATH"],
     });
     await ensureOnboardingComplete(stack.gatewayUrl, "f6-voice-talk-fixture");
     const api = async (route, init) => {
@@ -143,8 +145,13 @@ async function loadChat({ deps, stack }, page, session, theme) {
   await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
 }
 
+// The composer helpers import built contracts, which exist only after the stack's workspace build, so load them late.
+let composerHelpers;
+const loadComposerHelpers = async () => (composerHelpers ??= await import("./cockpit-chat-composer-proof.mjs"));
+
 /** Talk sits under "Voice and images" behind + on wide layouts and in the Options sheet on phones. */
 async function pressTalk(page) {
+  const { closeComposerOptions, revealAttachControl } = await loadComposerHelpers();
   await revealAttachControl(page);
   const summary = page
     .locator("summary")

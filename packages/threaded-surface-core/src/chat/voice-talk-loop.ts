@@ -29,7 +29,7 @@ export interface VoiceTalkLoopSnapshot {
 }
 
 export interface VoiceTalkLoopDeps {
-  openMicrophone: (onFrame: (frame: Float32Array) => void) => Promise<VoiceTalkMicrophone>;
+  openMicrophone: (onFrame: (frame: Float32Array) => void, signal?: AbortSignal) => Promise<VoiceTalkMicrophone>;
   transcribe: (wav: Uint8Array, signal: AbortSignal) => Promise<string>;
   /** Sends an ordinary Chat turn. The loop never decides an approval. */
   sendTurn: (text: string, signal: AbortSignal) => Promise<VoiceTalkTurnOutcome>;
@@ -135,7 +135,7 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
   const openMicrophone = async (owner: AbortController) => {
     const opened = await deps.openMicrophone((frame) => {
       if (!owner.signal.aborted && microphone) hear(owner, frame, microphone.sampleRate);
-    });
+    }, owner.signal);
     if (owner.signal.aborted) opened.close();
     else microphone = opened;
   };
