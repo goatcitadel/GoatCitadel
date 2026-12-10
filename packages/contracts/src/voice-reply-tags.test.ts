@@ -78,6 +78,25 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(fenced + "\r\n[[tts]]").text).toBe(fenced);
   });
 
+  it("preserves literal tags in Markdown containers and mixed indentation", () => {
+    const quote = "> ~~~\n> [[tts]]\n> ~~~";
+    const list = "- Example\n\n      [[tts:text]]literal[[/tts:text]]";
+    const tab = " \t[[tts]] literal";
+    for (const code of [quote, list, tab]) {
+      expect(extractVoiceReplyTags(code)).toEqual({ text: code, tagged: false });
+      expect(hideVoiceReplyTags(code + "\n\n[[tts]]")).toBe(code);
+    }
+  });
+
+  it("keeps leading code indentation when removing surrounding tag whitespace", () => {
+    const indented = "    example";
+    const fenced = "  ```\n  example\n  ```";
+    for (const code of [indented, fenced]) {
+      expect(extractVoiceReplyTags(code + "\n\n[[tts]]").text).toBe(code);
+      expect(hideVoiceReplyTags(code + "\n\n[[tts]]")).toBe(code);
+    }
+  });
+
   it("keeps a longer fence open past a shorter inner fence", () => {
     const nested = "Example:\n````\n```\n[[tts:text]]literal[[/tts:text]]\n````";
     expect(extractVoiceReplyTags(nested)).toEqual({ text: nested, tagged: false });
@@ -190,6 +209,13 @@ describe("hideVoiceReplyTags", () => {
     "Use `[[tts]] hello\n\nAnother paragraph.",
     "A stray [[/tts:text]] followed by [[tts]] a marker.",
     "A stray [[/tts:text]][[tts]] remains visible.",
+    "> ~~~\n> [[tts]]\n> ~~~\n\n[[tts]]",
+    "> ``\n> [[tts:text]]",
+    "``[[tts]]\n  ```example```",
+    "# `\n```",
+    "\\\\`\n> ```example```",
+    "    ```[[tts]] literal\n\n[[tts]]",
+    "Use ``literal `[[tts]]` inside``.",
     "See [[Home]] and arr[[0]] here.",
     "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
     "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",

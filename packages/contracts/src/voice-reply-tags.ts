@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+
 /**
  * Spoken-reply tags for channel connections whose voice mode is "tagged". The model marks a reply to be read aloud
  * with `[[tts]]`, or supplies the words to read in a `[[tts:text]]…[[/tts:text]]` block that is not shown. Markers
@@ -16,16 +18,86 @@ export const VOICE_REPLY_TAGGED_HINT =
   "Spoken replies: this conversation reads a reply aloud only when you add [[tts]] to it. " +
   "To have different words read aloud, put them in [[tts:text]]...[[/tts:text]]; that text is not shown.";
 
-// Fenced and indented blocks take precedence over inline code. A fence closes with the same character and length or longer.
-const BLOCK_CODE =
-  /(?:^|\n) {0,3}(?=\x60{3,}[^\x60\n]*(?:\n|$)|~{3,})((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n {0,3}\1\2*[ \t]*\r?(?=\n|$)|$)|(?:^|\r?\n[ \t]*\r?\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*/
-    .source;
-// An odd run of backslashes escapes one opening backtick. A later backtick can still open a span.
-const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))(\x60+)(?!\x60)/
-  .source;
-const PARAGRAPH_CHAR = /(?:(?!\r?\n[ \t]*\r?\n)[\s\S])/.source;
-const CODE = new RegExp(String.raw`${BLOCK_CODE}|${INLINE_OPENER}${PARAGRAPH_CHAR}*?(?<!\x60)\3(?!\x60)|\uE000`, "g");
-const STREAM_CODE = new RegExp(`${CODE.source}|(${INLINE_OPENER}${PARAGRAPH_CHAR}*$)`, "g");
+interface MarkdownNode {
+  type: string;
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  children?: readonly MarkdownNode[];
+}
+
+interface MarkdownRange {
+  start: number;
+  end: number;
+}
+
+interface InlineBlock extends MarkdownRange {
+  tail: RegExp;
+}
+
+interface CodeRange extends MarkdownRange {
+  inline: boolean;
+  backtickFenceStart?: number;
+}
+
+// An odd run of backslashes escapes one opening backtick. The next backtick can open a span.
+const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))\x60+(?!\x60)/g;
+const HEADING_TAIL = /^[ \t]*$/u;
+const PARAGRAPH_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?$/u;
+const QUOTE_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*(?:>[ \t]*)*)?$/u;
+
+function lineStartOffset(text: string, offset: number): number {
+  return offset === 0 ? 0 : Math.max(text.lastIndexOf("\n", offset - 1), text.lastIndexOf("\r", offset - 1)) + 1;
+}
+
+function markdownCode(reply: string): { ranges: CodeRange[]; lastInlineBlock?: InlineBlock } {
+  const ranges: CodeRange[] = [];
+  let lastInlineBlock: InlineBlock | undefined;
+  const nodes: MarkdownNode[] = [fromMarkdown(reply)];
+  for (const node of nodes) {
+    for (const child of node.children ?? []) nodes.push(child);
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+
+    if (node.type === "inlineCode") {
+      ranges.push({ start, end, inline: true });
+    } else if (node.type === "code") {
+      const lineStart = lineStartOffset(reply, start);
+      const indentation = reply.slice(lineStart, start);
+      ranges.push({
+        start: /^[ \t]*$/u.test(indentation) ? lineStart : start,
+        end,
+        inline: false,
+        backtickFenceStart: reply.startsWith("```", start) ? start : undefined,
+      });
+    } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
+      const prefix = reply.slice(lineStartOffset(reply, start), start);
+      const tail = node.type === "heading" ? HEADING_TAIL : prefix.includes(">") ? QUOTE_TAIL : PARAGRAPH_TAIL;
+      lastInlineBlock = { start, end, tail };
+    }
+  }
+  ranges.sort((left, right) => left.start - right.start);
+  return { ranges, lastInlineBlock };
+}
+
+function streamingEnd(reply: string, ranges: readonly CodeRange[], lastInlineBlock?: InlineBlock): number {
+  let end = reply.length;
+  const lastCode = ranges.at(-1);
+  if (lastCode?.end === end) {
+    // A closing run at the edge can still grow. A backtick fence's opening line can still turn into inline code.
+    if (lastCode.inline) {
+      end = lastCode.start;
+    } else if (lastCode.backtickFenceStart !== undefined && !/[\r\n]/u.test(reply.slice(lastCode.backtickFenceStart))) {
+      end = lastCode.backtickFenceStart;
+    }
+  }
+  if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, end))) return end;
+  for (const match of reply.slice(lastInlineBlock.start, end).matchAll(INLINE_OPENER)) {
+    const start = lastInlineBlock.start + match.index;
+    if (!ranges.some((range) => start >= range.start && start < range.end)) return start;
+  }
+  return end;
+}
+
 // Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
@@ -34,25 +106,23 @@ const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
 const TAG_FORMS = ["[[tts]]", "[[tts:text]]", "[[/tts:text]]"];
 
 function readTags(reply: string, streaming: boolean): VoiceReplyTags {
-  if (!streaming && !reply.includes("[[")) return { text: reply, tagged: false };
+  if (!reply.includes("[[") && (!streaming || (!reply.includes("[") && !reply.includes("`")))) {
+    return { text: reply, tagged: false };
+  }
+  const { ranges, lastInlineBlock } = markdownCode(reply);
+  const previewEnd = streaming ? streamingEnd(reply, ranges, lastInlineBlock) : reply.length;
   const code: string[] = [];
+  const saveCode = (span: string) => `\uE000${code.push(span) - 1}\uE001`;
+  const escapeSlots = (text: string) => text.replace(/\uE000/g, saveCode);
   let masked = "";
   let end = 0;
-  for (const match of reply.matchAll(streaming ? STREAM_CODE : CODE)) {
-    const [span, , fenceChar, inline, unfinished] = match;
-    masked += reply.slice(end, match.index);
-    end = match.index + span.length;
-    // Backticks later on a fence's opening line could turn it into inline code. Keep the
-    // indentation visible but wait until a newline confirms the opening line.
-    if (streaming && fenceChar === "`" && end === reply.length && !span.trimStart().includes("\n")) {
-      masked += span.slice(0, span.indexOf("`"));
-      break;
-    }
-    // A closing run at the stream's edge may still grow, so wait for its following character.
-    if (unfinished || (streaming && inline && end === reply.length)) break;
-    masked += `\uE000${code.push(span) - 1}\uE001`;
+  for (const range of ranges) {
+    if (range.start >= previewEnd) break;
+    masked += escapeSlots(reply.slice(end, range.start));
+    end = Math.min(range.end, previewEnd);
+    masked += saveCode(reply.slice(range.start, end));
   }
-  masked += reply.slice(end);
+  masked += escapeSlots(reply.slice(end, previewEnd));
   const restore = (value: string) => value.replace(CODE_SLOT, (_slot, index: string) => code[Number(index)] ?? "");
   let tagged = false;
   const spokenParts: string[] = [];
@@ -72,7 +142,7 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
   if (!streaming) shown = shown.replace(/\n{3,}/g, "\n\n");
   const spoken = spokenParts.join(" ") || undefined;
-  const text = streaming ? restore(shown) : restore(shown).trim();
+  const text = restore(streaming ? shown : shown.trim());
   return spoken ? { text, tagged, spoken } : { text, tagged };
 }
 
