@@ -5,6 +5,9 @@ import {
 } from "./shipped-feature-flags.js";
 export { SHIPPED_FEATURE_FLAGS, isShippedFeatureFlag, type ShippedFeatureFlag } from "./shipped-feature-flags.js";
 
+/** Where a feature appears in first run's "Choose what's on" step. */
+export type FirstRunGroup = "chat" | "media" | "voice" | "memory" | "learning" | "automation" | "computer_use";
+
 type FeatureControl = {
   label: string;
   description: string;
@@ -12,7 +15,7 @@ type FeatureControl = {
   slug: string;
   legacyDefaultCouldBeOff?: boolean;
   setup?: { label: string; href: string };
-  firstRunGroup?: "memory" | "voice" | "automation" | "media" | "computer_use" | "learning" | "chat";
+  firstRunGroup?: FirstRunGroup;
 };
 type FeatureControls = {
   [Flag in ShippedFeatureFlag]: FeatureControl & { switchable: (typeof SHIPPED_FEATURE_SWITCHABILITY)[Flag] };
@@ -38,6 +41,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat and memory tools",
     slug: "indexed-memory-recall",
     switchable: true,
+    firstRunGroup: "memory",
   },
   backgroundSkillDraftsV1Enabled: {
     legacyDefaultCouldBeOff: true,
@@ -226,6 +230,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat › Messaging",
     slug: "channel-voice-reply",
     switchable: true,
+    firstRunGroup: "voice",
   },
   replayOverridesV1Enabled: {
     legacyDefaultCouldBeOff: true,
@@ -336,6 +341,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat",
     slug: "voice-talk-loop",
     switchable: true,
+    firstRunGroup: "voice",
   },
   typedRunVariablesV1Enabled: {
     label: "Typed run variables",
@@ -358,6 +364,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat › Messaging",
     slug: "channel-voice-inbound",
     switchable: true,
+    firstRunGroup: "voice",
   },
   chatExplicitContextV1Enabled: {
     label: "Explicit conversation context",
@@ -444,6 +451,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat",
     slug: "browser-errands",
     switchable: true,
+    firstRunGroup: "computer_use",
   },
   claudeCliToolBridgeEnabled: {
     label: "Claude Code CLI: let it use GoatCitadel tools",
@@ -482,7 +490,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat",
     slug: "chat-image-generation",
     switchable: true,
-    firstRunGroup: "chat",
+    firstRunGroup: "media",
   },
   chatVideoGenerationV1Enabled: {
     label: "Video generation in Chat",
@@ -490,7 +498,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
     usedIn: "Chat",
     slug: "chat-video-generation",
     switchable: true,
-    firstRunGroup: "chat",
+    firstRunGroup: "media",
   },
   inboundTriggersV1Enabled: {
     label: "Inbound triggers",
