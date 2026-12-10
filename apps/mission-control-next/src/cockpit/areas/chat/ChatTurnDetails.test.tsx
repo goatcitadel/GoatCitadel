@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { APPROVAL_EXPIRY_ACTOR_ID, type ChatThreadTurnRecord, type ChatToolRunRecord } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
@@ -188,6 +188,11 @@ describe("ChatTurnDetails design advisories", async () => {
 });
 
 describe("ChatTurnDetails copy feedback (CH-31)", () => {
+  // Copy loads the tag reader on demand; load it first so each click settles inside act().
+  beforeAll(async () => {
+    await import("@goatcitadel/contracts/voice-reply-tags");
+  });
+
   it("confirms a copy once, swaps the button label, and clears both after a moment", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);

@@ -154,7 +154,8 @@ export * from "./routed-context.js";
 export * from "./canonical-json.js";
 export type * from "./admin.js";
 export * from "./voice.js";
-export * from "./voice-reply-tags.js";
+// voice-reply-tags is subpath-only (`@goatcitadel/contracts/voice-reply-tags`): it bundles a Markdown parser
+// that must stay out of Mission Control's startup JavaScript. voice-reply-tags.test.ts guards this.
 export type * from "./a2a.js";
 export type * from "./a2ui.js";
 export * from "./canvas.js";

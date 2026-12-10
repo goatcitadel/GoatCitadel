@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GatewayService } from "./gateway-service.js";
-import { VOICE_REPLY_TAGGED_HINT } from "@goatcitadel/contracts";
+import { VOICE_REPLY_TAGGED_HINT } from "@goatcitadel/contracts/voice-reply-tags";
 
 /** The channel reply path with the chat turn and the send faked, for a connection with the given voice mode. */
 function createReplyHarness(voiceReplyMode: string, assistantContent: string) {

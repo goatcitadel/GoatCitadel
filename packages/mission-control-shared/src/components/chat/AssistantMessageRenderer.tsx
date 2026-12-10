@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, Copy, FileDown } from "lucide-react";
-import { hideVoiceReplyTags } from "@goatcitadel/contracts";
+import { hideVoiceReplyTags } from "@goatcitadel/contracts/voice-reply-tags";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";

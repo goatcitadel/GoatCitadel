@@ -965,7 +965,7 @@ import {
 } from "./comms-service.js";
 import { channelVoiceReplyInstruction } from "./channel-voice-reply-service.js";
 import { sendChannelVoiceNote } from "./channel-voice-note-delivery.js";
-import { extractVoiceReplyTags } from "@goatcitadel/contracts";
+import { extractVoiceReplyTags } from "@goatcitadel/contracts/voice-reply-tags";
 import { listChatModelSuggestions } from "./chat-model-suggestions.js";
 import { isVisibleMcpTemplateRecord } from "./mcp-template-visibility.js";
 import { MCP_SERVER_TEMPLATES } from "./mcp-server-templates.js";

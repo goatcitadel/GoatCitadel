@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { extractVoiceReplyTags, hideVoiceReplyTags, VOICE_REPLY_TAGGED_HINT } from "./voice-reply-tags.js";
 
@@ -285,4 +286,39 @@ describe("hideVoiceReplyTags", () => {
       shown = next;
     }
   });
+});
+
+/** Every module and package the contracts barrel loads at runtime, following its relative imports and re-exports. */
+function collectBarrelRuntimeGraph(): { modules: Set<string>; packages: Set<string> } {
+  const modules = new Set<string>();
+  const packages = new Set<string>();
+  const pending = ["index.ts"];
+  // Type-only imports and re-exports are erased, so only value imports count.
+  const valueImport = /^\s*(?:import|export)\s+(?!type\b)(?:[^;]*?\sfrom\s*)?["']([^"']+)["']/gmu;
+  while (pending.length > 0) {
+    const moduleName = pending.pop()!;
+    if (modules.has(moduleName)) continue;
+    modules.add(moduleName);
+    const source = readFileSync(new URL(`./${moduleName}`, import.meta.url), "utf8");
+    for (const [, specifier = ""] of source.matchAll(valueImport)) {
+      if (specifier.startsWith("./")) pending.push(specifier.slice(2).replace(/\.js$/u, ".ts"));
+      else packages.add(specifier);
+    }
+  }
+  return { modules, packages };
+}
+
+describe("contracts barrel", () => {
+  // The barrel reaches Mission Control's startup JavaScript; the Markdown parser behind
+  // spoken-reply tags (about 15 KB gzipped) must load only through the subpath.
+  it("keeps voice-reply-tags and its Markdown parser out of the barrel", async () => {
+    const { modules, packages } = collectBarrelRuntimeGraph();
+    expect(modules.size).toBeGreaterThan(50);
+    expect(modules.has("voice-reply-tags.ts")).toBe(false);
+    expect([...packages].filter((name) => /^(?:mdast-util-from-markdown|micromark)/u.test(name))).toEqual([]);
+    const barrel: Record<string, unknown> = await import("./index.js");
+    expect(barrel.hideVoiceReplyTags).toBeUndefined();
+    expect(barrel.extractVoiceReplyTags).toBeUndefined();
+    expect(barrel.VOICE_REPLY_TAGGED_HINT).toBeUndefined();
+  }, 15_000); // A cold transform of the full barrel can pass the 5 s default on Windows CI.
 });
