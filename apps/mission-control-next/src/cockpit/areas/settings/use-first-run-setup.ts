@@ -11,8 +11,9 @@ import {
 } from "../../../features/native-routes/settings/onboarding-completion-state";
 import { useApprovalModeControl } from "./use-approval-mode-control";
 import { projectFirstRunState } from "./first-run-state";
+import type { FirstRunFeaturesChoice } from "./FirstRunFeatures";
 
-export type FirstRunStep = "model" | "search" | "tutorial" | "safety" | "message";
+export type FirstRunStep = "model" | "search" | "tutorial" | "safety" | "features" | "message";
 type SearchReviewChoice = "reviewed" | "skipped";
 
 function webSearchBinding(settings: RuntimeSettingsResponse | undefined) {
@@ -49,6 +50,9 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     binding?: string;
   } | null>(null);
   const [confirmed, setConfirmed] = useState<{ scope: string; binding: string } | null>(null);
+  const [reviewedFeatures, setReviewedFeatures] = useState<{ scope: string; choice: FirstRunFeaturesChoice } | null>(
+    null,
+  );
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const installation = getGatewayApiBaseUrl(),
@@ -60,6 +64,7 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     (reviewedSearch.choice === "skipped" || (searchBinding && reviewedSearch.binding === searchBinding))
       ? reviewedSearch.choice
       : undefined;
+  const featuresReview = reviewedFeatures?.scope === scope ? reviewedFeatures.choice : undefined;
   const binding = onboardingCompletionBinding(state);
   const editorIdentity = JSON.stringify([
     scope,
@@ -129,6 +134,7 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     progress?.modelReady &&
     searchReview &&
     safetyConfirmed &&
+    featuresReview &&
     approvalReady &&
     completion.ready &&
     !completion.locked &&
@@ -159,9 +165,11 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
                         ? "Choose and save an approval rule that keeps prompts, then refresh checks and review the current rule."
                         : !safetyConfirmed
                           ? "Review the current approval rule under Safety and choose Keep current rule before finishing."
-                          : !completion.ready
-                            ? "Refresh checks and review the current model and approval rule before finishing."
-                            : "Ready to finish setup and open Chat. A completed Chat answer verifies the model separately.";
+                          : !featuresReview
+                            ? "Apply or skip Choose what's on before finishing."
+                            : !completion.ready
+                              ? "Refresh checks and review the current model and approval rule before finishing."
+                              : "Ready to finish setup and open Chat. A completed Chat answer verifies the model separately.";
 
   async function keepCurrentRule() {
     if (!canKeep || !binding || approval.change.isPending()) return;
@@ -184,6 +192,11 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
         return;
       }
       setConfirmed({ scope, binding });
+      if (!featuresReview) {
+        setStep("features");
+        setNotice("Current approval rule reviewed. Choose what's on, then finish setup.");
+        return;
+      }
       setNotice("Current approval rule reviewed. Finish setup, then send your first test message in Chat.");
     } catch (error) {
       if (current()) setNotice(describeApiError(error).summary);
@@ -223,6 +236,19 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     // A governed search settings save may have advanced the owner revision.
     if (approval.settings.data?.revision !== state?.settings.revision) void refresh();
   }
+  function reviewFeatures(choice: FirstRunFeaturesChoice) {
+    setReviewedFeatures({ scope, choice });
+    if (choice === "applied" && state && !state.completed) {
+      // Applying saved a new settings version, so the approval rule is reviewed again against it.
+      setConfirmed(null);
+      setStep("safety");
+      setNotice("Your feature choices are applied. Choose Keep current rule again to finish setup.");
+      void refresh();
+      return;
+    }
+    setStep("message");
+    if (choice === "applied") void refresh();
+  }
   async function finish() {
     if (!canFinish || approval.change.isPending()) return false;
     const result = await completion.complete();
@@ -248,6 +274,8 @@ export function useFirstRunSetup(workspaceId: string | undefined) {
     setStep,
     searchReview,
     reviewSearch,
+    featuresReview,
+    reviewFeatures,
     approval,
     completion,
     safetyConfirmed,
