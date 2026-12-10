@@ -1,4 +1,4 @@
-import type { OpenAIRealtimeVoiceSurface } from "@goatcitadel/contracts";
+import { LIVE_VOICE_CONSULT_TOOL_NAME, type OpenAIRealtimeVoiceSurface } from "@goatcitadel/contracts";
 import { readBoundedResponseText } from "./bounded-response-reader.js";
 
 const OPENAI_REALTIME_CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets";
@@ -71,6 +71,7 @@ export class OpenAIRealtimeVoiceService {
               voice,
             },
           },
+          ...(input.surface === "chat" ? { tools: [LIVE_VOICE_CONSULT_TOOL], tool_choice: "auto" } : {}),
         },
       }),
     });
@@ -121,10 +122,35 @@ function buildRealtimeInstructions(surface: OpenAIRealtimeVoiceSurface, profile?
   return [
     "You are GoatCitadel's OpenAI Realtime voice assistant inside the current chat.",
     "Keep the conversation natural, concise, and transparent about uncertainty.",
-    "Do not claim tool execution, durable memory writes, file access, or external side effects unless Gateway explicitly performs them.",
+    `For anything beyond small talk, call ${LIVE_VOICE_CONSULT_TOOL_NAME} with the user's request in their own words:`,
+    "questions about their work, files, memory, schedule or the web, and anything that should be done.",
+    "GoatCitadel runs it as a Chat turn, with its own tools and approvals. Speak its answer back briefly.",
+    "If it says an approval is waiting, tell the user to decide it in Chat; you will be told the outcome.",
+    "If it reports an error, say so plainly.",
+    "Never claim you did something yourself, and never claim tool execution, memory writes, file access,",
+    "or external side effects that GoatCitadel's answer does not report.",
     `Instructions profile: ${profileLabel}.`,
   ].join(" ");
 }
+
+const LIVE_VOICE_CONSULT_TOOL = {
+  type: "function",
+  name: LIVE_VOICE_CONSULT_TOOL_NAME,
+  description:
+    "Ask GoatCitadel. Sends the user's request to the current Chat conversation as a normal message, " +
+    "where it runs with GoatCitadel's tools, memory and approvals. Returns the answer to speak.",
+  parameters: {
+    type: "object",
+    properties: {
+      request: {
+        type: "string",
+        description: "What the user asked for, in their own words, complete enough to stand alone in Chat.",
+      },
+    },
+    required: ["request"],
+    additionalProperties: false,
+  },
+} as const;
 
 function parseJsonRecord(rawText: string): Record<string, unknown> {
   try {

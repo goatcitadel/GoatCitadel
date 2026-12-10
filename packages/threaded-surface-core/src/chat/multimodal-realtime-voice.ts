@@ -1,12 +1,22 @@
 import { stopRealtimeVoiceSession } from "@goatcitadel/mission-control-shared/api/client";
-import { startBrowserRealtimeVoice, type LiveVoiceConnection, type LiveVoiceUiState } from "./multimodal-live-voice-start.js";
+import { createLiveVoiceConsult } from "./live-voice-consult.js";
+import {
+  startBrowserRealtimeVoice,
+  type LiveVoiceConnection,
+  type LiveVoiceUiState,
+} from "./multimodal-live-voice-start.js";
+import type { VoiceTalkTurnOutcome } from "./voice-talk-loop.js";
 
 type RealtimeVoiceInput = {
   sessionId: string | null;
   isStartCurrent: () => boolean;
   isAuthorityCurrent: () => boolean;
   setState: (state: LiveVoiceUiState) => void;
+  /** Runs a spoken request as an ordinary Chat turn; without it the voice's consult tool reports an error. */
+  runConsultTurn?: (request: string, signal: AbortSignal) => Promise<VoiceTalkTurnOutcome>;
 };
+
+const CONSULT_UNAVAILABLE = "Chat can't take spoken requests here. Ask the user to type it in Chat.";
 
 /** Owns a single explicit voice action. Resources acquired after cancellation are retired by start. */
 export function createRealtimeVoiceOperation(input: RealtimeVoiceInput) {
@@ -15,8 +25,11 @@ export function createRealtimeVoiceOperation(input: RealtimeVoiceInput) {
   let connection: LiveVoiceConnection | undefined;
   let voiceSessionId: string | undefined;
   let sessionRetired = false;
+  let consult: ReturnType<typeof createLiveVoiceConsult> | undefined;
 
   function disposeLocalResources() {
+    consult?.stop();
+    consult = undefined;
     const ownedConnection = connection;
     const ownedStream = stream;
     connection = undefined;
@@ -60,9 +73,25 @@ export function createRealtimeVoiceOperation(input: RealtimeVoiceInput) {
         setLiveVoiceState: (state) => {
           if (!stopped && input.isAuthorityCurrent()) input.setState(state);
         },
-        onVoiceSessionCreated: (id) => { voiceSessionId = id; },
-        onMediaStreamCreated: (mediaStream) => { stream = mediaStream; },
-        onConnectionCreated: (liveConnection) => { connection = liveConnection; },
+        onVoiceSessionCreated: (id) => {
+          voiceSessionId = id;
+        },
+        onMediaStreamCreated: (mediaStream) => {
+          stream = mediaStream;
+        },
+        onConnectionCreated: (liveConnection) => {
+          connection = liveConnection;
+          consult = createLiveVoiceConsult({
+            sendEvent: (event) => {
+              if (liveConnection.dataChannel.readyState === "open")
+                liveConnection.dataChannel.send(JSON.stringify(event));
+            },
+            runTurn: input.runConsultTurn ?? (async () => Promise.reject(new Error(CONSULT_UNAVAILABLE))),
+          });
+        },
+        onServerEvent: (event) => {
+          if (!stopped && input.isAuthorityCurrent()) consult?.handleEvent(event);
+        },
       });
       abortIfCanceled();
     } catch (error) {

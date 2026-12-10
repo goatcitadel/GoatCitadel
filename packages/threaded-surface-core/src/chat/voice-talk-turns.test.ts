@@ -25,6 +25,22 @@ describe("voice talk turn watcher", () => {
     await expect(outcome).resolves.toEqual({ kind: "reply", text: "This one." });
   });
 
+  it("reports the spoken turn once, when it first appears", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    watcher.observe(earlier);
+    const arrived: string[] = [];
+    const outcome = watcher.sendTurn(
+      async () => undefined,
+      "what time is it",
+      new AbortController().signal,
+      (id) => arrived.push(id),
+    );
+    watcher.observe({ turnId: "t1", status: "running", userText: "what time is it" });
+    watcher.observe({ turnId: "t1", status: "completed", userText: "what time is it", replyText: "Noon." });
+    await outcome;
+    expect(arrived).toEqual(["t1"]);
+  });
+
   it("pauses for an approval and resumes with the rest of the turn", async () => {
     const watcher = createVoiceTalkTurnWatcher();
     const outcome = watcher.sendTurn(async () => undefined, "send the email", new AbortController().signal);

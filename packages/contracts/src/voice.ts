@@ -6,6 +6,11 @@ export type VoiceRuntimeInstallSource = "managed" | "env_override" | "manual";
 export type VoiceRuntimeReadiness = "ready" | "missing" | "broken";
 export type RealtimeVoiceProvider = "openai-realtime" | "local-transcription";
 export type OpenAIRealtimeVoiceSurface = "chat" | "google-meet";
+/**
+ * The one tool a Chat live voice session gets. Calling it sends the spoken request through Chat's own send path,
+ * so it runs as an ordinary governed Chat turn, and the voice reads back that turn's answer.
+ */
+export const LIVE_VOICE_CONSULT_TOOL_NAME = "ask_goatcitadel";
 export type OpenAIRealtimeVoiceState =
   | "disabled"
   | "missing_api_key"

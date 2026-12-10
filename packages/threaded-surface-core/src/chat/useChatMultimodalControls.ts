@@ -22,7 +22,7 @@ import { useChatImageRouting } from "./chat-image-routing";
 import { readSpeakRepliesPreference, SPEAK_REPLIES_PREF_KEY } from "./chat-speak-preference";
 import { useVoiceTalkLoop } from "./useVoiceTalkLoop";
 import { speakChatReply } from "./chat-reply-voice";
-import type { VoiceTalkObservedTurn } from "./voice-talk-turns";
+import { createVoiceTalkTurnWatcher, type VoiceTalkObservedTurn } from "./voice-talk-turns";
 export type { ImageGenerationOptions } from "./multimodal-action-types";
 
 // These functions cache code only. Rejected loads are retried on the next explicit action.
@@ -421,6 +421,12 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     refreshVoiceState,
   });
   const talkLoopEnabled = input.voiceTalkLoopEnabled === true && Boolean(input.sendVoiceText);
+  // Live voice's consult tool follows the turn it sends the same way Talk does.
+  const consultWatcherRef = useRef<ReturnType<typeof createVoiceTalkTurnWatcher> | null>(null);
+  consultWatcherRef.current ??= createVoiceTalkTurnWatcher();
+  useEffect(() => {
+    consultWatcherRef.current?.observe(input.latestTurn ?? null);
+  }, [input.latestTurn]);
   const voiceBusy = voiceBusyWithoutLoop || talkLoop.talkBusy;
 
   useEffect(() => {
@@ -480,8 +486,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
       return;
     }
     lastSpokenMessageIdRef.current = latestAssistantMessageId;
-    // Talk mode reads its own replies aloud; this reply must not be read a second time.
-    if (talkLoop.talkActive) return;
+    // Talk mode and live voice read their own replies aloud; this reply must not be read a second time.
+    if (talkLoop.talkActive || liveVoiceActive) return;
     window.speechSynthesis.cancel();
     const reading = new AbortController();
     void speakChatReply(latestAssistantContent, reading.signal);
@@ -495,6 +501,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     latestAssistantStatus,
     speakResponsesEnabled,
     talkLoop.talkActive,
+    liveVoiceActive,
     voiceOutputAvailable,
   ]);
 
@@ -588,7 +595,12 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     setError(null);
     setLiveVoiceState("connecting");
     try {
-      const { createRealtimeVoiceOperation } = await loadRealtimeCode();
+      const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation, consultSendRefusal }] = await Promise.all([
+        loadRealtimeCode(),
+        import("./live-voice-consult.js"),
+      ]);
+      const conversation = bindLiveVoiceConversation(selectedSessionId);
+      const selectedNow = () => currentInputRef.current.selectedSessionId ?? null;
       if (!isStartCurrent()) return;
       attempt.operation = createRealtimeVoiceOperation({
         sessionId: selectedSessionId,
@@ -596,6 +608,17 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
         isAuthorityCurrent: () => getTranscriptAuthority() === transcriptAuthority,
         setState: (state) => {
           if (mountedRef.current && liveVoiceAttemptRef.current === attempt) setLiveVoiceState(state);
+        },
+        runConsultTurn: (request, signal) => {
+          const send = currentInputRef.current.sendVoiceText;
+          const watcher = consultWatcherRef.current;
+          if (!send || !watcher) return Promise.reject(new Error("Chat can't take spoken requests here."));
+          const refusal =
+            conversation.refusal(selectedNow()) ??
+            consultSendRefusal(request, currentInputRef.current.latestTurn?.status);
+          if (refusal) return Promise.reject(new Error(refusal));
+          // The spoken turn shows only in the conversation it was created in, so that is the one adopted.
+          return watcher.sendTurn(send, request, signal, () => conversation.adopt(selectedNow()));
         },
       });
       await attempt.operation.start();
