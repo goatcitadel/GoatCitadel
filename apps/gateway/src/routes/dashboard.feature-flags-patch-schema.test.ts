@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { FeatureFlagsConfig } from "../config.js";
+import { firstRunFeatureChoices } from "@goatcitadel/contracts";
 import { updateSettingsSchema } from "./dashboard.js";
+import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
 
 // Finding-adjacent regression guard (Phase 3.2): feature flags live in
 // FeatureFlagsConfig but must ALSO be accepted by the settings PATCH schema —
@@ -92,6 +94,17 @@ describe("settings PATCH schema feature-flag coverage (Phase 3.2)", () => {
       chatWorkPassportV1Enabled: true,
     };
     expect(updateSettingsSchema.parse({ expectedRevision: 1, features }).features).toEqual(features);
+  });
+
+  // First run's "Choose what's on" sends these through PATCH; a dropped one left the switch unsaveable.
+  it("keeps every first-run feature through settings PATCH as one plan", () => {
+    const features = Object.fromEntries(firstRunFeatureChoices().map((choice) => [choice.flag, false]));
+    const parsed = updateSettingsSchema.parse({ expectedRevision: 2, features });
+    expect(parsed.features).toEqual(features);
+    expect(settingsChangePlanRequest(parsed)).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "feature_flags", flags: features },
+    });
   });
 
   it("accepts every FeatureFlagsConfig key (none silently dropped)", () => {

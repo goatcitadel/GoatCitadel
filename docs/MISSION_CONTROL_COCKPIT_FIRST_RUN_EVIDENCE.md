@@ -10,7 +10,19 @@ First run now has five steps. The fourth, "Choose what's on", lists the new feat
 
 - Both `install.ui.first-run-guards` journeys (desktop 1280 × 900, dark; phone 390 × 844, light) reached the step after Keep current rule, captured it (`install-first-run-<width>-features.png`) and skipped it. They recorded `featuresStepSkippedNoWrite`: skipping sent no settings write. The views did not scroll sideways.
 - `install.ui.first-answer` skipped the step, finished setup and read back session `sess_6543490ce8feb9774ac29e82` and turn `72ebeed4-9d1d-416a-9942-f20e5d31d649`, with settings preserved.
-- Applying choices is covered by Mission Control tests, not by this browser run: one Settings save, one approval, and Safety reviewed again before Finish.
+- This named lane only skips the step. Applying was checked separately, by hand-run Playwright on the same isolated stack (not a named lane, not retained as an artifact):
+  - The installation was already finished. Changing Canvas widgets and Hands-free talk, then Apply, opened one approval in place.
+  - After Approve once, the Gateway reported both switches off with source `operator`.
+  - The "New in 1.0" card showed on a phone in dark and a desktop in light, and Not now hid it.
+  - A new browser no longer showed the card once a feature had been chosen.
+  - No view scrolled sideways and the console showed no errors.
+- Mission Control tests cover the rest:
+  - one Settings save for several switches;
+  - waiting for approval without counting the step;
+  - a stale settings revision keeping the draft;
+  - Skip when the features cannot be read;
+  - Safety reviewed again after an applied save.
+- Review found that Settings saves dropped four of these switches (Canvas widgets, Interactive HTML widgets, Image generation and Video generation in Chat), because the Gateway's settings schema did not list them. The Settings › Advanced switches for them had the same problem. This branch adds them and pins it with a Gateway test.
 - An earlier run on the same branch showed a blank built app. Two bundle chunks imported each other. Commit `e7efafc97` fixed it; Vite unit tests do not catch this, so the built-UI lane is the proof.
 
 ## October 1 UTC source checkpoint

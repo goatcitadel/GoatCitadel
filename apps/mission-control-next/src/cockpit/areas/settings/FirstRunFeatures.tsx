@@ -141,6 +141,18 @@ export function FirstRunFeatures({
     draft.setValue(encodeFeatureChoices(next));
   };
   const rows = visibleRows(customize).filter((row) => row.flags.some((flag) => typeof values[flag] === "boolean"));
+  // Locked while a change is being applied, waits for approval or is unconfirmed: skipping then would misreport it.
+  const skip = (
+    <Button
+      disabled={governed.locked}
+      onClick={() => {
+        draft.discard();
+        onDone("skipped");
+      }}
+    >
+      Skip for now
+    </Button>
+  );
   return (
     <section id="features" aria-labelledby="first-run-features-title" className="space-y-3">
       <h2 id="first-run-features-title" className="text-lg font-semibold text-fg">
@@ -226,19 +238,14 @@ export function FirstRunFeatures({
                 Keep these choices
               </Button>
             )}
-            <Button
-              disabled={governed.busy}
-              onClick={() => {
-                draft.discard();
-                onDone("skipped");
-              }}
-            >
-              Skip for now
-            </Button>
+            {skip}
             <span className="text-xs text-fg-muted">One approval covers every change.</span>
           </div>
         </>
-      ) : null}
+      ) : (
+        // Skip writes nothing, so it stays available when the features cannot be read; Finish needs this step.
+        <div className="flex flex-wrap items-center gap-2">{skip}</div>
+      )}
       <GovernedSettingChangeStatus
         governed={governed}
         owner="first-run-features"

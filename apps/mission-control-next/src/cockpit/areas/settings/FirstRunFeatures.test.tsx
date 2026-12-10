@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstRunFeatureChoices } from "@goatcitadel/contracts";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
+import {
+  awaitingLlamaApproval,
+  llamaPlanFixture,
+} from "../../../features/native-routes/settings/llama-setup.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { FirstRunFeatures, FIRST_RUN_FEATURE_ROWS } from "./FirstRunFeatures";
 import { changedFeatureChoices, decodeFeatureChoices, encodeFeatureChoices } from "./use-first-run-features";
@@ -79,6 +83,69 @@ describe("first-run feature choices encoding", () => {
 });
 
 describe("Choose what's on", () => {
+  it("skip stays available when the features cannot be read", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, {}));
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(container.textContent).toContain("GoatCitadel did not report these features."));
+      expect(switchFor(container, "Hands-free talk")).toBeNull();
+      expect(button(container, "Skip for now")!.disabled).toBe(false);
+      await act(async () => button(container, "Skip for now")!.click());
+      expect(done).toHaveBeenCalledWith("skipped");
+      expect(api.patchSettings).not.toHaveBeenCalled();
+    });
+  });
+
+  it("waits for approval before the step counts, and Skip waits with it", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      summary: "Approval required",
+      origin: { workspaceId: "default", surface: "settings" as const },
+      request: {
+        kind: "runtime_configuration" as const,
+        change: {
+          operation: "feature_flags" as const,
+          flags: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
+        },
+      },
+      target: { ownerId: "runtime_settings", resourceId: "feature_flags", expectedRevision: 4 },
+    };
+    api.patchSettings.mockResolvedValue({ ...settings(4, defaults), changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => switchFor(container, "Desktop errands")!.click());
+      await act(async () => button(container, "Apply 2 changes")!.click());
+      await vi.waitFor(() => expect(container.textContent).toContain("Approval required"));
+      expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
+        expectedRevision: 4,
+        features: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
+      });
+      expect(done).not.toHaveBeenCalled();
+      expect(button(container, "Skip for now")!.disabled).toBe(true);
+    });
+  });
+
+  it("keeps the draft when settings changed elsewhere before Apply", async () => {
+    api.fetchSettings.mockResolvedValue(settings(4, defaults));
+    await withStep(async (container, done) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      api.fetchSettings.mockResolvedValue(settings(5, { ...defaults, canvasWidgetsV1Enabled: false }));
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain(
+          "Settings changed. Apply your choices to the latest version before trying again.",
+        ),
+      );
+      expect(button(container, "Apply draft to latest version")).toBeDefined();
+      expect(api.patchSettings).not.toHaveBeenCalled();
+      expect(done).not.toHaveBeenCalled();
+      expect(switchFor(container, "Hands-free talk")!.getAttribute("aria-checked")).toBe("false");
+    });
+  });
+
   it("features step applies choices in one plan", async () => {
     api.fetchSettings.mockResolvedValue(settings(4, defaults));
     api.patchSettings.mockImplementation(async (body: { features: Record<string, boolean> }) => {
