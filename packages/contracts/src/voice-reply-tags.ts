@@ -40,6 +40,7 @@ interface CodeRange extends MarkdownRange {
 
 // An odd run of backslashes escapes one opening backtick. The next backtick can open a span.
 const INLINE_OPENER = /(?=\x60)(?:(?<![\x60\\])|(?<=(?<!\\)(?:\\\\)+)|(?<=(?<!\\)(?:\\\\)*\\\x60))\x60+(?!\x60)/g;
+const INCOMPLETE_AUTOLINK = /(?:(?<!\\)|(?<=(?<!\\)(?:\\\\)+))<[a-z][0-9a-z+.-]{1,31}:[^<>\s]*$/iu;
 const HEADING_TAIL = /^[ \t]*$/u;
 const PARAGRAPH_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?$/u;
 const QUOTE_TAIL = /^[ \t]*(?:(?:\r\n|\r|\n)[ \t]*(?:>[ \t]*)*)?$/u;
@@ -48,8 +49,13 @@ function lineStartOffset(text: string, offset: number): number {
   return offset === 0 ? 0 : Math.max(text.lastIndexOf("\n", offset - 1), text.lastIndexOf("\r", offset - 1)) + 1;
 }
 
-function markdownCode(reply: string): { ranges: CodeRange[]; lastInlineBlock?: InlineBlock } {
+function markdownCode(reply: string): {
+  ranges: CodeRange[];
+  autolinks: MarkdownRange[];
+  lastInlineBlock?: InlineBlock;
+} {
   const ranges: CodeRange[] = [];
+  const autolinks: MarkdownRange[] = [];
   let lastInlineBlock: InlineBlock | undefined;
   const nodes: MarkdownNode[] = [fromMarkdown(reply)];
   for (const node of nodes) {
@@ -69,6 +75,8 @@ function markdownCode(reply: string): { ranges: CodeRange[]; lastInlineBlock?: I
         inline: false,
         backtickFenceStart: reply.startsWith("```", start) ? start : undefined,
       });
+    } else if (node.type === "link" && reply[start] === "<") {
+      autolinks.push({ start, end });
     } else if ((node.type === "paragraph" || node.type === "heading") && end > (lastInlineBlock?.end ?? 0)) {
       const prefix = reply.slice(lineStartOffset(reply, start), start);
       const tail = node.type === "heading" ? HEADING_TAIL : prefix.includes(">") ? QUOTE_TAIL : PARAGRAPH_TAIL;
@@ -76,10 +84,12 @@ function markdownCode(reply: string): { ranges: CodeRange[]; lastInlineBlock?: I
     }
   }
   ranges.sort((left, right) => left.start - right.start);
-  return { ranges, lastInlineBlock };
+  return { ranges, autolinks, lastInlineBlock };
 }
 
-function streamingEnd(reply: string, ranges: readonly CodeRange[], lastInlineBlock?: InlineBlock): number {
+function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>): number {
+  const { ranges, autolinks, lastInlineBlock } = markdown;
+  const literalRanges = [...ranges, ...autolinks];
   let end = reply.length;
   const lastCode = ranges.at(-1);
   if (lastCode?.end === end) {
@@ -90,16 +100,24 @@ function streamingEnd(reply: string, ranges: readonly CodeRange[], lastInlineBlo
       end = lastCode.backtickFenceStart;
     }
   }
+  const autolink = INCOMPLETE_AUTOLINK.exec(reply);
+  if (autolink && !ranges.some((range) => autolink.index >= range.start && autolink.index < range.end)) {
+    // Markdown may reclassify inline code in this URI after its closing angle bracket arrives.
+    // Keep the already stable URL prefix visible and defer the part that may contain a tag.
+    const bracket = reply.indexOf("[", autolink.index + 1);
+    if (bracket !== -1) end = Math.min(end, bracket);
+  }
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, end))) return end;
   for (const match of reply.slice(lastInlineBlock.start, end).matchAll(INLINE_OPENER)) {
     const start = lastInlineBlock.start + match.index;
-    if (!ranges.some((range) => start >= range.start && start < range.end)) return start;
+    if (!literalRanges.some((range) => start >= range.start && start < range.end)) return start;
   }
   return end;
 }
 
 // Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
+const EXCESS_LINE_BREAKS = /((?:\r\n|\r(?!\n)|(?<!\r)\n){2})(?:\r\n|\r(?!\n)|(?<!\r)\n)+/gu;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
 const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
 const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
@@ -109,14 +127,14 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   if (!reply.includes("[[") && (!streaming || (!reply.includes("[") && !reply.includes("`")))) {
     return { text: reply, tagged: false };
   }
-  const { ranges, lastInlineBlock } = markdownCode(reply);
-  const previewEnd = streaming ? streamingEnd(reply, ranges, lastInlineBlock) : reply.length;
+  const markdown = markdownCode(reply);
+  const previewEnd = streaming ? streamingEnd(reply, markdown) : reply.length;
   const code: string[] = [];
   const saveCode = (span: string) => `\uE000${code.push(span) - 1}\uE001`;
   const escapeSlots = (text: string) => text.replace(/\uE000/g, saveCode);
   let masked = "";
   let end = 0;
-  for (const range of ranges) {
+  for (const range of markdown.ranges) {
     if (range.start >= previewEnd) break;
     masked += escapeSlots(reply.slice(end, range.start));
     end = Math.min(range.end, previewEnd);
@@ -140,7 +158,7 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
     });
   if (!tagged && !streaming) return { text: reply, tagged: false };
   // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
-  if (!streaming) shown = shown.replace(/\n{3,}/g, "\n\n");
+  if (!streaming) shown = shown.replace(EXCESS_LINE_BREAKS, "$1");
   const spoken = spokenParts.join(" ") || undefined;
   const text = restore(streaming ? shown : shown.trim());
   return spoken ? { text, tagged, spoken } : { text, tagged };

@@ -88,6 +88,12 @@ describe("extractVoiceReplyTags", () => {
     }
   });
 
+  it.each(["\n", "\r\n", "\r"])("cleans up blank lines using %j without changing line endings", (lineBreak) => {
+    const gap = lineBreak.repeat(2);
+    const reply = `Before${gap}[[tts]]${gap}After`;
+    expect(extractVoiceReplyTags(reply).text).toBe(`Before${gap}After`);
+  });
+
   it("keeps leading code indentation when removing surrounding tag whitespace", () => {
     const indented = "    example";
     const fenced = "  ```\n  example\n  ```";
@@ -216,6 +222,8 @@ describe("hideVoiceReplyTags", () => {
     "\\\\`\n> ```example```",
     "    ```[[tts]] literal\n\n[[tts]]",
     "Use ``literal `[[tts]]` inside``.",
+    "<https://example.com/`[[tts]]`x>",
+    "Use <custom+scheme:path/`[[tts]]`x> here.",
     "See [[Home]] and arr[[0]] here.",
     "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
     "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",
