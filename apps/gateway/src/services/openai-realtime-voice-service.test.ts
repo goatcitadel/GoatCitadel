@@ -1,5 +1,5 @@
 import { LIVE_VOICE_CONSULT_TOOL_NAME } from "@goatcitadel/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OpenAIRealtimeVoiceService } from "./openai-realtime-voice-service.js";
 
 function sessionSentFor(surface: "chat" | "google-meet") {
@@ -33,5 +33,51 @@ describe("OpenAIRealtimeVoiceService consult tool", () => {
     const session = await sessionSentFor("google-meet");
     expect(session.tools).toBeUndefined();
     expect(session.tool_choice).toBeUndefined();
+  });
+});
+
+describe("OpenAIRealtimeVoiceService request deadline", () => {
+  const input = { apiKey: "sk-test", safetyIdentifier: "operator", surface: "chat" } as const;
+
+  it("aborts a client-secret request that never receives headers", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = new OpenAIRealtimeVoiceService({
+        fetcher: async (_url, init) =>
+          await new Promise((_resolve, reject) => {
+            const signal = init?.signal;
+            if (!signal) throw new Error("expected a request signal");
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+      });
+      const result = expect(service.createClientSecret(input)).rejects.toThrow("client-secret request timed out");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await result;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses the same deadline when headers arrive but the body stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      const service = new OpenAIRealtimeVoiceService({
+        fetcher: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 4_000));
+          return new Response(new ReadableStream({ cancel }));
+        },
+      });
+      const result = expect(service.createClientSecret(input)).rejects.toThrow("client-secret request timed out");
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

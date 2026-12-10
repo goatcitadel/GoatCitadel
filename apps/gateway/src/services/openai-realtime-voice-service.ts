@@ -54,33 +54,46 @@ export class OpenAIRealtimeVoiceService {
 
     const model = normalizeRealtimeModel(input.model);
     const voice = normalizeRealtimeVoice(input.voice);
-    const response = await this.fetcher(OPENAI_REALTIME_CLIENT_SECRETS_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "OpenAI-Safety-Identifier": input.safetyIdentifier,
-      },
-      body: JSON.stringify({
-        session: {
-          type: "realtime",
-          model,
-          instructions: buildRealtimeInstructions(input.surface, input.instructionsProfile),
-          audio: {
-            output: {
-              voice,
-            },
-          },
-          ...(input.surface === "chat" ? { tools: [LIVE_VOICE_CONSULT_TOOL], tool_choice: "auto" } : {}),
+    const controller = new AbortController();
+    const timeoutError = new OpenAIRealtimeVoiceError("OpenAI Realtime client-secret request timed out.");
+    const deadlineMs = Date.now() + OPENAI_REALTIME_RESPONSE_TIMEOUT_MS;
+    const timer = setTimeout(() => controller.abort(timeoutError), OPENAI_REALTIME_RESPONSE_TIMEOUT_MS);
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(OPENAI_REALTIME_CLIENT_SECRETS_URL, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "OpenAI-Safety-Identifier": input.safetyIdentifier,
         },
-      }),
-    });
+        body: JSON.stringify({
+          session: {
+            type: "realtime",
+            model,
+            instructions: buildRealtimeInstructions(input.surface, input.instructionsProfile),
+            audio: {
+              output: {
+                voice,
+              },
+            },
+            ...(input.surface === "chat" ? { tools: [LIVE_VOICE_CONSULT_TOOL], tool_choice: "auto" } : {}),
+          },
+        }),
+      });
 
-    const rawText = await readBoundedResponseText(response, {
-      maxBytes: OPENAI_REALTIME_RESPONSE_MAX_BYTES,
-      timeoutMs: OPENAI_REALTIME_RESPONSE_TIMEOUT_MS,
-      label: "OpenAI Realtime client secret",
-    });
+      rawText = await readBoundedResponseText(response, {
+        maxBytes: OPENAI_REALTIME_RESPONSE_MAX_BYTES,
+        timeoutMs: Math.max(1, deadlineMs - Date.now()),
+        label: "OpenAI Realtime client secret",
+      });
+    } catch (error) {
+      throw controller.signal.aborted ? timeoutError : error;
+    } finally {
+      clearTimeout(timer);
+    }
     const parsed = parseJsonRecord(rawText);
     if (!response.ok) {
       throw new OpenAIRealtimeVoiceError(

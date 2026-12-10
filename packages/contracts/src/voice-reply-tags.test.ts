@@ -63,6 +63,13 @@ describe("extractVoiceReplyTags", () => {
     });
   });
 
+  it("preserves literal private-use slots and protects code in the same reply", () => {
+    const literal = "\uE0000\uE001";
+    const visible = literal + " Use `[[tts]]`.";
+    expect(extractVoiceReplyTags(visible + " [[tts]]")).toEqual({ text: visible, tagged: true });
+    expect(hideVoiceReplyTags(visible + " [[tts]]")).toBe(visible);
+  });
+
   it("keeps code indentation and Markdown line breaks in a tagged reply", () => {
     const reply = "Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```\n[[tts]]";
     expect(extractVoiceReplyTags(reply).text).toBe("Line one  \nLine two\n\n```py\ndef f():\n    return 1\n```");
@@ -133,7 +140,20 @@ describe("hideVoiceReplyTags", () => {
     expect(hideVoiceReplyTags("Pasta tonight. [[tt")).toBe("Pasta tonight. [[tt");
   });
 
+  it("holds unfinished inline code until the closing run is known", () => {
+    expect(hideVoiceReplyTags("Use `[[tts]] hello", { streaming: true })).toBe("Use ");
+    expect(hideVoiceReplyTags("Use `[[tts]] hello`", { streaming: true })).toBe("Use ");
+    expect(hideVoiceReplyTags("Use `[[tts]] hello`.", { streaming: true })).toBe("Use `[[tts]] hello`.");
+    expect(hideVoiceReplyTags("Use `[[tts]] hello`")).toBe("Use `[[tts]] hello`");
+  });
+
   it.each([
+    "Use `[[tts]] hello`.",
+    "Use ``[[tts:text]]hidden[[/tts:text]] `like this``.",
+    "Use `[[tts]] hello`` pending`.",
+    "Use `[[tts]] hello\n\nAnother paragraph.",
+    "A stray [[/tts:text]] followed by [[tts]] a marker.",
+    "A stray [[/tts:text]][[tts]] remains visible.",
     "See [[Home]] and arr[[0]] here.",
     "[[tts]] Pasta tonight. Then [[tts]] more\n\n[[tts:text]]We're having pasta.[[/tts:text]] Done.",
     "Code:\n\n```\nx = [[1]]\n    y\n```\n[[tts]]",

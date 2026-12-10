@@ -91,6 +91,22 @@ describe("voice talk turn watcher", () => {
     await expect(paused.resolved).resolves.toEqual({ kind: "reply", text: "Sent." });
   });
 
+  it("reports a second approval after Chat resumes the turn", async () => {
+    const watcher = createVoiceTalkTurnWatcher();
+    const outcome = watcher.sendTurn(async () => undefined, "send the email", new AbortController().signal);
+    const approval = { turnId: "t1", status: "waiting_for_approval", userText: "send the email" } as const;
+    watcher.observe(approval);
+    const firstPause = await outcome;
+    if (firstPause.kind !== "approval") throw new Error("expected first approval");
+    watcher.observe(approval);
+    watcher.observe({ ...approval, status: "running" });
+    watcher.observe(approval);
+    const secondPause = await firstPause.resolved;
+    if (secondPause.kind !== "approval") throw new Error("expected second approval");
+    watcher.observe({ ...approval, status: "completed", replyText: "Sent." });
+    await expect(secondPause.resolved).resolves.toEqual({ kind: "reply", text: "Sent." });
+  });
+
   it("asks for an answer in Chat when the turn waits for the operator", async () => {
     const watcher = createVoiceTalkTurnWatcher();
     const outcome = watcher.sendTurn(async () => undefined, "book it", new AbortController().signal);

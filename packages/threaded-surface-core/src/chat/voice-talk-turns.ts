@@ -53,21 +53,23 @@ export function createVoiceTalkTurnWatcher() {
   };
 
   /**
-   * Settles with the next decisive state of `turnId`, skipping states in `skip`. `sendFailed` rejects when Chat's
+   * Settles with the next decisive state of `turnId`, ignoring the pause that started this wait. `sendFailed` rejects when Chat's
    * send fails, which ends the wait even through approval pauses.
    */
   const settle = async (
     turnId: string,
     signal: AbortSignal,
-    skip: ReadonlySet<ChatTurnLifecycleStatus>,
     sendFailed: Promise<never>,
+    initialPause?: ChatTurnLifecycleStatus,
   ): Promise<VoiceTalkTurnOutcome> => {
+    let pauseToSkip = initialPause;
     let cleanup: (() => void) | undefined;
     const next = new Promise<VoiceTalkTurnOutcome>((resolve, reject) => {
       let replyGrace: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => reject(abortError());
       const waiter: Waiter = (turn) => {
-        if (turn.turnId !== turnId || skip.has(turn.status)) return false;
+        if (turn.turnId !== turnId || turn.status === pauseToSkip) return false;
+        pauseToSkip = undefined;
         // Chat can mark a turn complete just before its reply text lands. Wait a little for the text, and stay
         // quiet if none comes.
         if ((turn.status === "completed" || turn.status === "partial") && !turn.replyText?.trim()) {
@@ -104,7 +106,7 @@ export function createVoiceTalkTurnWatcher() {
     notice: string,
     sendFailed: Promise<never>,
   ): VoiceTalkTurnOutcome => {
-    const resolved = settle(turn.turnId, signal, new Set([turn.status]), sendFailed);
+    const resolved = settle(turn.turnId, signal, sendFailed, turn.status);
     // A stop while paused is reported through the loop's own abort, never as an unhandled rejection.
     resolved.catch(() => undefined);
     return { kind: "approval", notice, resolved };
@@ -172,7 +174,7 @@ export function createVoiceTalkTurnWatcher() {
     }
     if (signal.aborted) throw abortError();
     onArrived?.(turnId);
-    return await settle(turnId, signal, new Set(), sendFailed);
+    return await settle(turnId, signal, sendFailed);
   };
 
   return { observe, sendTurn };

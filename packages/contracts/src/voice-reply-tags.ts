@@ -19,8 +19,9 @@ export const VOICE_REPLY_TAGGED_HINT =
 // Markdown code: fenced blocks of backticks or tildes, closed only by a fence of the same character at least as long
 // (an unclosed fence runs to the end); indented blocks; and inline code closed by an equal-length backtick run.
 const CODE =
-  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)/g;
-// Code is set aside behind these private-use marks while tags are read, so nothing inside code is touched.
+  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)|\uE000/g;
+const STREAM_CODE = new RegExp(CODE.source + String.raw`|((?<!\x60)\x60+(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*$)`, "g");
+// Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
 const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
@@ -28,13 +29,24 @@ const MARKER = /\[\[\s*tts\s*\]\][ \t]*/gi;
 const TAG_FORMS = ["[[tts]]", "[[tts:text]]", "[[/tts:text]]"];
 
 function readTags(reply: string, streaming: boolean): VoiceReplyTags {
-  if (!reply.includes("[[")) return { text: reply, tagged: false };
+  if (!streaming && !reply.includes("[[")) return { text: reply, tagged: false };
   const code: string[] = [];
-  const masked = reply.includes("\uE000") ? reply : reply.replace(CODE, (span) => `\uE000${code.push(span) - 1}\uE001`);
+  let masked = "";
+  let end = 0;
+  for (const match of reply.matchAll(streaming ? STREAM_CODE : CODE)) {
+    const [span, , , inline, unfinished] = match;
+    masked += reply.slice(end, match.index);
+    end = match.index + span.length;
+    // A closing run at the stream's edge may still grow, so wait for its following character.
+    if (unfinished || (streaming && inline && end === reply.length)) break;
+    masked += `\uE000${code.push(span) - 1}\uE001`;
+  }
+  masked += reply.slice(end);
   const restore = (value: string) => value.replace(CODE_SLOT, (_slot, index: string) => code[Number(index)] ?? "");
   let tagged = false;
   const spokenParts: string[] = [];
-  let shown = masked
+  const input = streaming ? withoutTagStartAtEnd(masked) : masked;
+  let shown = input
     .replace(SPOKEN_BLOCK, (_block, words: string) => {
       tagged = true;
       const spokenWords = restore(words).trim();
@@ -45,12 +57,11 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
       tagged = true;
       return "";
     });
-  if (!tagged) return { text: reply, tagged: false };
+  if (!tagged && !streaming) return { text: reply, tagged: false };
   // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
   if (!streaming) shown = shown.replace(/\n{3,}/g, "\n\n");
   const spoken = spokenParts.join(" ") || undefined;
-  const restored = restore(shown);
-  const text = streaming ? restored : restored.trim();
+  const text = streaming ? restore(shown) : restore(shown).trim();
   return spoken ? { text, tagged, spoken } : { text, tagged };
 }
 
@@ -64,7 +75,7 @@ function withoutTagStartAtEnd(text: string): string {
   const start = text.endsWith("[") && !text.endsWith("[[") ? text.length - 1 : text.lastIndexOf("[[");
   if (start < 0) return text;
   const tail = text.slice(start).replace(/\s+/g, "").toLowerCase();
-  return TAG_FORMS.some((form) => form.startsWith(tail)) ? text.slice(0, start) : text;
+  return TAG_FORMS.some((form) => tail.length < form.length && form.startsWith(tail)) ? text.slice(0, start) : text;
 }
 
 /**
@@ -72,7 +83,5 @@ function withoutTagStartAtEnd(text: string): string {
  * arriving is held back, and what is shown only ever grows. Markers inside code stay as written.
  */
 export function hideVoiceReplyTags(reply: string, options: { streaming?: boolean } = {}): string {
-  if (!reply.includes("[")) return reply;
-  if (!options.streaming) return readTags(reply, false).text;
-  return withoutTagStartAtEnd(readTags(reply, true).text);
+  return readTags(reply, options.streaming === true).text;
 }
