@@ -510,6 +510,55 @@ describe("useChatMultimodalControls", () => {
       await act(async () => renderer.unmount());
     });
 
+    it("cancels a Talk that is still starting when the desktop window hides", async () => {
+      const hostListeners = new Set<(event: MessageEvent) => void>();
+      (window as Window & { chrome?: unknown }).chrome = {
+        webview: {
+          addEventListener: (_type: string, listener: (event: MessageEvent) => void) => hostListeners.add(listener),
+          removeEventListener: (_type: string, listener: (event: MessageEvent) => void) =>
+            hostListeners.delete(listener),
+        },
+      };
+      let releaseStart!: (value: { talkSessionId: string }) => void;
+      apiMocks.startVoiceTalkSession.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseStart = resolve;
+        }),
+      );
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<Harness voiceTalkLoopEnabled sendVoiceText={vi.fn()} />);
+        await flushAsyncEffects();
+      });
+      let start!: Promise<void>;
+      await act(async () => {
+        start = latest!.controls.handleToggleVoiceTalk();
+        await flushAsyncEffects();
+      });
+      expect(apiMocks.startVoiceTalkSession).toHaveBeenCalled();
+      expect(latest!.controls.voiceTalkActive).toBe(false);
+      await act(async () => {
+        hostListeners.forEach((listener) =>
+          listener({ data: { type: "goatcitadel.host.visibility", hidden: true } } as MessageEvent),
+        );
+        await flushAsyncEffects();
+      });
+      await act(async () => {
+        releaseStart({ talkSessionId: "talk-9" });
+        await start;
+        await flushAsyncEffects();
+      });
+      expect(microphoneMocks.open).not.toHaveBeenCalled();
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(latest!.controls.voiceTalkActive).toBe(false);
+      expect(latest!.snapshot().notices).toContainEqual({
+        message: "Voice paused while GoatCitadel is hidden. Start it again when you're back.",
+        tone: "warning",
+      });
+      delete (window as Window & { chrome?: unknown }).chrome;
+      await act(async () => renderer.unmount());
+    });
+
     it("ends a talk session left running by a closed or reloaded page before starting", async () => {
       apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: { state: "running", activeSessionId: "talk-left-over" } });
       const lastSeen = new Date(Date.now() - 5 * 60_000).toISOString();

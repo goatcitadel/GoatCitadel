@@ -90,7 +90,6 @@ import { runSurfaceRegressionLane as runSurfaceRegressionLaneImpl } from "./scen
 import { classicUiParityProbe } from "./scenarios/ui-parity-owner-contract.mjs";
 import { runChatAsyncClarificationProof as runChatAsyncClarificationProofImpl } from "./scenarios/chat-async-clarification-proof.mjs";
 import { runChatStreamingDisplayProof as runChatStreamingDisplayProofImpl } from "./scenarios/chat-streaming-display-proof.mjs";
-import { runCockpitChatVoiceTalkProof as runCockpitChatVoiceTalkProofImpl } from "./scenarios/cockpit-chat-voice-talk-proof.mjs";
 import {
   runUsabilityCoreLane as runUsabilityCoreLaneImpl,
   runUsabilityLane as runUsabilityLaneImpl,
@@ -2447,8 +2446,10 @@ export async function runChatStreamingDisplayProof(context) {
   return await runChatStreamingDisplayProofImpl(context, verificationLaneDeps());
 }
 
+// Loaded on demand: the proof reaches built contracts through the composer proof, which some lanes never build.
 export async function runCockpitChatVoiceTalkProof(context) {
-  return await runCockpitChatVoiceTalkProofImpl(context, verificationLaneDeps());
+  const { runCockpitChatVoiceTalkProof: run } = await import("./scenarios/cockpit-chat-voice-talk-proof.mjs");
+  return await run(context, verificationLaneDeps());
 }
 
 export async function runUsabilityLane(context, options = {}) {

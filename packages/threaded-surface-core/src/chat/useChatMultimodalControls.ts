@@ -655,8 +655,9 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     transcriptAuthority,
   ]);
 
-  useVoicePauseWhileHidden(talkLoop.talkActive || liveVoiceActive, () => {
-    if (talkLoop.talkActive) void talkLoop.stopTalk();
+  // A Talk still starting counts: it would otherwise open the microphone after the window hid.
+  useVoicePauseWhileHidden(talkLoop.talkActive || talkLoop.talkBusy || liveVoiceActive, () => {
+    if (talkLoop.talkActive || talkLoop.talkBusy) void talkLoop.stopTalk();
     if (liveVoiceAttemptRef.current) void handleToggleLiveVoice();
     pushLocalNotice(VOICE_PAUSED_WHILE_HIDDEN, "warning");
   });
