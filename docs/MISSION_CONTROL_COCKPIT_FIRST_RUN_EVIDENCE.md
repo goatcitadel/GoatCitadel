@@ -1,6 +1,17 @@
 # Cockpit first-run evidence
 
-Reviewed: 2026-10-01 UTC. This records completed source-checkout checkpoints. Native installed Windows, real keychain custody, and a clean published revision remain separate proof.
+Reviewed: 2026-12-10 UTC. This records completed source-checkout checkpoints. Native installed Windows, real keychain custody, and a clean published revision remain separate proof.
+
+## December 10 UTC: "Choose what's on" step
+
+First run now has five steps. The fourth, "Choose what's on", lists the new features in seven groups and applies changes in one Settings approval. Finish stays disabled until the step is applied, kept or skipped.
+
+`pnpm verify:install` produced `artifacts/verification/2026-12-10T04-41-47-489Z-install-smoke-dd2b2059/manifest.json`: **10/10 passed**, total duration **72,227 ms**. Cold start through the first canonical verified answer took **70,231 ms**, against the **180,000 ms** target.
+
+- Both `install.ui.first-run-guards` journeys (desktop 1280 × 900, dark; phone 390 × 844, light) reached the step after Keep current rule, captured it (`install-first-run-<width>-features.png`) and skipped it. They recorded `featuresStepSkippedNoWrite`: skipping sent no settings write. The views did not scroll sideways.
+- `install.ui.first-answer` skipped the step, finished setup and read back session `sess_6543490ce8feb9774ac29e82` and turn `72ebeed4-9d1d-416a-9942-f20e5d31d649`, with settings preserved.
+- Applying choices is covered by Mission Control tests, not by this browser run: one Settings save, one approval, and Safety reviewed again before Finish.
+- An earlier run on the same branch showed a blank built app. Two bundle chunks imported each other. Commit `e7efafc97` fixed it; Vite unit tests do not catch this, so the built-UI lane is the proof.
 
 ## October 1 UTC source checkpoint
 

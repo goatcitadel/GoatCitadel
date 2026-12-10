@@ -36,6 +36,7 @@ The active July 2026 broad-capability program, including Hermes Agent and operat
   packaged/browser/live-provider proof. It closes under master tranche `M5`.
 - Canvas (`GC-P0-07`, F7) passed the [Canvas validation checks](./testing/CANVAS_VALIDATION_CHECKLIST.md).
 - Voice (`GC-P2-12`, F6) passes its automated proof, `pnpm verify:cockpit:chat-voice-talk`, which fakes transcription in the browser. The [voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md)'s manual pass on an installed app (real speech-to-text, Piper, and the Windows desktop app) is not recorded yet. There is no wake word in 1.0 (owner decision).
+- First run has a "Choose what's on" step (F14). It lists the new features in seven groups (Chat, Media, Voice, Memory, Learning, Automation, Computer use), and Apply changes them in one Settings approval. Finishing first run needs the step applied, kept or skipped. Installs that finished first run earlier see a one-time "New in 1.0" card on Settings › Get started. The [first-run evidence](./MISSION_CONTROL_COCKPIT_FIRST_RUN_EVIDENCE.md) records the browser proof.
 - `GC-P0-06`, `GC-P1-08`, `GC-P1-10`, and `GC-P2-11` remain completed references.
   `GC-P2-13` remains a deferred product-design reminder.
 - New implementation work updates the relevant owner contract and the master

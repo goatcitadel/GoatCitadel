@@ -253,6 +253,9 @@ async function main() {
             await page.getByRole("button", { name: "Skip web search setup", exact: true }).click();
             await page.getByRole("button", { name: "Skip tutorial", exact: true }).click();
             await page.getByRole("button", { name: "Keep current rule" }).click();
+            // Keep moves on to "Choose what's on"; skipping it keeps the recommended choices and writes nothing.
+            await page.getByRole("heading", { name: "Choose what's on", exact: true }).waitFor();
+            await page.getByRole("button", { name: "Skip for now", exact: true }).click();
             await page.getByRole("button", { name: "Finish setup and open Chat" }).click();
             await page.waitForURL((url) => url.pathname === "/chat", { timeout: 30_000 });
             const complete = await requestJson(stack.gatewayUrl, "/api/v1/onboarding/state");
