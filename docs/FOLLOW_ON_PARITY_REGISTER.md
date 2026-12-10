@@ -1,6 +1,6 @@
 # Follow-On Parity Register
 
-Last updated: 2026-12-03
+Last updated: 2026-12-09
 
 This register preserves the original follow-on epic IDs and their owner notes.
 The cross-workstream execution order is now owned by

@@ -1,13 +1,13 @@
 # OpenClaw Parity Status
 
-Last updated: 2026-12-03
+Last updated: 2026-12-10
 
 This document preserves the contract-aligned status of the original GoatCitadel
 parity epic IDs. The aggregate execution order, including newer self-repair,
 remote-worker, UI, mobile, and packaging dependencies, is owned by
 [MASTER_COMPLETION_PROGRAM.md](./MASTER_COMPLETION_PROGRAM.md).
 
-The active July 2026 broad-capability program, including Hermes Agent and operator-owned worker parity, is tracked in [OPENCLAW_HERMES_PARITY_PROGRAM.md](./OPENCLAW_HERMES_PARITY_PROGRAM.md). This file remains the contract-aligned ledger for the original OpenClaw epic IDs.
+The July 2026 broad-capability program (re-pinned against December upstream releases on 2026-12-08), including Hermes Agent and operator-owned worker parity, is tracked in [OPENCLAW_HERMES_PARITY_PROGRAM.md](./OPENCLAW_HERMES_PARITY_PROGRAM.md). This file remains the contract-aligned ledger for the original OpenClaw epic IDs.
 
 ## Epic Status
 
@@ -55,22 +55,22 @@ The 2026-05-17 OpenClaw / Hermes review rechecked earlier MISSING/PARTIAL claims
 | Auto-block on incomplete durable exit | shipped | `apps/gateway/src/services/durable-run-service.ts` |
 | Subagent first-message materialization | shipped | `apps/gateway/src/services/chat-delegation-service.ts` |
 | Checkpoint auto-resume and orphan pruning | shipped | `apps/gateway/src/services/durable-run-service.ts`, `packages/storage/src/durable-run-repo.ts` |
-| Model `contextWindow` truth and refreshed provider catalog | shipped | `packages/contracts/src/llm.ts`, `packages/contracts/src/provider-templates.ts` |
+| Model `contextWindow` truth and refreshed provider catalog | shipped | `packages/contracts/src/llm.ts`, `packages/contracts/src/llm-model-metadata.ts`, `packages/contracts/src/provider-model-routing.ts`, `packages/contracts/src/provider-templates.ts` |
 | `loadAndSanitize<T>()` JSON-store quarantine | shipped | `packages/storage/src/load-and-sanitize.ts` |
 | Autonomous curator | shipped | `apps/gateway/src/services/curator-service.ts` |
 | Configurable child timeout and depth | shipped | `apps/gateway/src/services/subagent-budget-enforcer.ts` |
-| Cron `no_agent`, `context_from`, `workdir`, and `run --wait` | shipped | `apps/gateway/src/services/gateway/cron-no-agent-support.ts`, `apps/gateway/src/cron-cli.ts` |
+| Cron `no_agent`, `context_from`, `workdir`, and `run --wait` | shipped | `apps/gateway/src/services/gateway/cron-no-agent-support.ts`, `apps/gateway/src/services/cron-config-generation-owner.ts`, `apps/gateway/src/services/cron-scheduler-service.ts`, `apps/gateway/src/cron-cli.ts` |
 | Runtime hooks including `tool.call.before` intercept | shipped | `packages/contracts/src/hooks.ts` |
 | `[[as_document]]` directive | shipped | `apps/gateway/src/services/skill-output-directives.ts`, `apps/gateway/src/services/connector-delivery.ts` |
 | Channel bot-loop guard | shipped | `apps/gateway/src/services/channel-bot-loop-guard.ts` |
-| Tree-sitter shell command explainer | shipped | `apps/gateway/src/services/approval-lifecycle-service.ts` |
+| Shell command explainer (`shell-quote` parse and risk prescreen) | shipped | `apps/gateway/src/services/shell-command-explainer.ts`, `apps/gateway/src/services/shell-command-prescreen.ts`, `apps/gateway/src/services/approval-lifecycle-service.ts` |
 | Compaction reserve clamp | shipped | `apps/gateway/src/services/chat-compaction.ts` |
-| Secret redaction, env/auth perms, SSRF floor, approval actor binding, media sniffing, MCP aborts, Docker hardening | shipped | `packages/gateway-core/src/logger.ts`, `apps/gateway/src/env-file.ts`, `packages/policy-engine/src/sandbox/network-guard.ts`, `apps/gateway/src/routes/approvals.ts`, `apps/gateway/src/services/media-voice-service.ts`, `packages/policy-engine/src/browser-tools.ts`, `docker-compose.yaml` |
+| Secret redaction, env/auth perms, SSRF floor, approval actor binding, media sniffing, MCP aborts, Docker hardening | shipped | `packages/gateway-core/src/logger.ts`, `apps/gateway/src/env-file.ts`, `packages/policy-engine/src/sandbox/network-guard.ts`, `apps/gateway/src/routes/approvals.ts`, `apps/gateway/src/services/media-voice-service.ts`, `apps/gateway/src/services/mcp-runtime.ts`, `apps/gateway/src/services/mcp-http-transport.ts`, `apps/gateway/src/services/mcp-stdio-transport.ts`, `docker-compose.yaml` |
 | Provider-owned JSON errors and transport split | shipped | `apps/gateway/src/services/llm-service.ts`, `packages/contracts/src/llm.ts` |
-| Trajectory export malformed JSONL tolerance and cron doctor repair | shipped | `packages/storage/src/transcript-log.ts`, `apps/gateway/src/orchestration/engine.cron-repair.test.ts` |
+| Trajectory export malformed JSONL tolerance and cron doctor repair | shipped | `packages/storage/src/transcript-log.ts`, `apps/gateway/src/doctor/engine.ts`, `apps/gateway/src/doctor/engine.cron-repair.test.ts` |
 | Telegram home delivery, inline approvals, pairing, personalities, target directory, and config mtime cache | shipped | `apps/gateway/src/services/telegram-channel-commands.ts`, `apps/gateway/src/services/approval-connector-delivery.ts`, `apps/gateway/src/services/telegram-channel-pairing.ts`, `apps/gateway/src/services/channel-personalities.ts`, `apps/gateway/src/services/channel-target-directory.ts`, `apps/gateway/src/config.ts` |
 | Plugin `tool_override` | removed (nothing ever registered an override) | `apps/gateway/src/services/tool-invocation-coordinator-service.ts` binds every tool call to the built-in runtime owner; stored `plugin` owner values stay readable for old chat records |
-| Native Telegram/Discord channel attachment upload | shipped; hardened 2026-05-18 | `apps/gateway/src/services/channel-attachment-payload.ts`, `packages/policy-engine/src/tool-executor.ts` |
+| Native Telegram/Discord channel attachment upload | shipped; hardened 2026-05-18 | `apps/gateway/src/services/channel-attachment-payload.ts`, `packages/policy-engine/src/tool-executor/comms-executor.ts` |
 | Lazy provider imports | reclassified audit-only | No eager `openai`, `@anthropic-ai/sdk`, or `firecrawl` SDK imports were found in gateway provider dispatch during the 2026-05-18 recheck. |
 | Link summarizer SSRF | N/A as standalone gap | Browser/search/ingestion fetch paths use `packages/policy-engine/src/sandbox/network-guard.ts` for public egress and host-class checks; the canonical local Firecrawl path keeps loopback fetch for the bundled service while still validating delegated source/final URLs. No separate gateway link summarizer was found. |
 | Dashboard plugin script SRI | N/A pending dynamic script support | No Mission Control dynamic plugin `<script src>` injection path was found in the 2026-05-18 audit. |
