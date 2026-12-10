@@ -19,7 +19,7 @@ export const VOICE_REPLY_TAGGED_HINT =
 // Markdown code: fenced blocks of backticks or tildes, closed only by a fence of the same character at least as long
 // (an unclosed fence runs to the end); indented blocks; and inline code closed by an equal-length backtick run.
 const CODE =
-  /(?:^|\n) {0,3}((`|~)\2{2,})[\s\S]*?(?:\n {0,3}\1\2*[ \t]*(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)|\uE000/g;
+  /(?:^|\n) {0,3}(?=\x60{3,}[^\x60\n]*(?:\n|$)|~{3,})((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n {0,3}\1\2*[ \t]*\r?(?=\n|$)|$)|(?:^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*|(?<!\x60)(\x60+)(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!\x60)\3(?!\x60)|\uE000/g;
 const STREAM_CODE = new RegExp(CODE.source + String.raw`|((?<!\x60)\x60+(?!\x60)(?:(?!\n[ \t]*\n)[\s\S])*$)`, "g");
 // Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
@@ -34,9 +34,15 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   let masked = "";
   let end = 0;
   for (const match of reply.matchAll(streaming ? STREAM_CODE : CODE)) {
-    const [span, , , inline, unfinished] = match;
+    const [span, , fenceChar, inline, unfinished] = match;
     masked += reply.slice(end, match.index);
     end = match.index + span.length;
+    // Backticks later on a fence's opening line could turn it into inline code. Keep the
+    // indentation visible but wait until a newline confirms the opening line.
+    if (streaming && fenceChar === "`" && end === reply.length && !span.trimStart().includes("\n")) {
+      masked += span.slice(0, span.indexOf("`"));
+      break;
+    }
     // A closing run at the stream's edge may still grow, so wait for its following character.
     if (unfinished || (streaming && inline && end === reply.length)) break;
     masked += `\uE000${code.push(span) - 1}\uE001`;

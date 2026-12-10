@@ -48,6 +48,14 @@ describe("extractVoiceReplyTags", () => {
     expect(hideVoiceReplyTags(tilde)).toBe(tilde);
   });
 
+  it("reads a real marker after triple-backtick inline code at the start of a line", () => {
+    const inline = "```[[tts]] example```";
+    expect(extractVoiceReplyTags(inline + " [[tts]]")).toEqual({ text: inline, tagged: true });
+    expect(hideVoiceReplyTags("Before.\n  " + inline + " [[tts]]")).toBe("Before.\n  " + inline);
+    const fenced = "```md\r\n[[tts]] literal\r\n```";
+    expect(extractVoiceReplyTags(fenced + "\r\n[[tts]]").text).toBe(fenced);
+  });
+
   it("keeps a longer fence open past a shorter inner fence", () => {
     const nested = "Example:\n````\n```\n[[tts:text]]literal[[/tts:text]]\n````";
     expect(extractVoiceReplyTags(nested)).toEqual({ text: nested, tagged: false });
@@ -148,6 +156,9 @@ describe("hideVoiceReplyTags", () => {
   });
 
   it.each([
+    "```[[tts]] example``` [[tts]]",
+    "Before.\n  ```[[tts]] example``` [[tts]]",
+    "Before.\n  ```md\n[[tts]] literal\n```\n[[tts]]",
     "Use `[[tts]] hello`.",
     "Use ``[[tts:text]]hidden[[/tts:text]] `like this``.",
     "Use `[[tts]] hello`` pending`.",
