@@ -171,17 +171,26 @@ function streamingEnd(reply: string, markdown: ReturnType<typeof markdownCode>):
   end = unfinishedMarkdownTag(reply, literalRanges, end);
   inlineScanEnd = Math.min(inlineScanEnd, end);
   if (!lastInlineBlock || !lastInlineBlock.tail.test(reply.slice(lastInlineBlock.end, inlineScanEnd))) return end;
+  literalRanges.sort((left, right) => left.start - right.start);
+  let rangeIndex = 0;
+  let literalEnd = 0;
   for (const match of reply.slice(lastInlineBlock.start, inlineScanEnd).matchAll(INLINE_OPENER)) {
     const start = lastInlineBlock.start + match.index;
-    if (!literalRanges.some((range) => start >= range.start && start < range.end)) {
-      return deferPossibleTag(reply, start, end);
+    let range = literalRanges[rangeIndex];
+    while (range && range.start <= start) {
+      literalEnd = Math.max(literalEnd, range.end);
+      rangeIndex += 1;
+      range = literalRanges[rangeIndex];
     }
+    if (start >= literalEnd) return deferPossibleTag(reply, start, end);
   }
   return end;
 }
 
 // Code and literal slot openers are set aside while tags are read, so only generated slots are restored.
 const CODE_SLOT = /\uE000(\d+)\uE001/g;
+const TAG_GAP = "\uE002";
+const TAG_GAP_RUN = /(?:\r\n|\r(?!\n)|(?<!\r)\n|\uE002)+/gu;
 const EXCESS_LINE_BREAKS = /((?:\r\n|\r(?!\n)|(?<!\r)\n){2})(?:\r\n|\r(?!\n)|(?<!\r)\n)+/gu;
 // A block the model never closed runs to the end of the reply. A tag takes the spaces after it with it.
 const SPOKEN_BLOCK = /\[\[\s*tts\s*:\s*text\s*\]\]([\s\S]*?)(?:\[\[\s*\/\s*tts\s*:\s*text\s*\]\][ \t]*|$)/gi;
@@ -197,7 +206,7 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   const previewEnd = streaming ? streamingEnd(reply, markdown) : reply.length;
   const code: string[] = [];
   const saveCode = (span: string) => `\uE000${code.push(span) - 1}\uE001`;
-  const escapeSlots = (text: string) => text.replace(/\uE000/g, saveCode);
+  const escapeSlots = (text: string) => text.replace(/[\uE000\uE002]/gu, saveCode);
   let masked = "";
   let end = 0;
   for (const range of markdown.ranges) {
@@ -210,21 +219,26 @@ function readTags(reply: string, streaming: boolean): VoiceReplyTags {
   const restore = (value: string) => value.replace(CODE_SLOT, (_slot, index: string) => code[Number(index)] ?? "");
   let tagged = false;
   const spokenParts: string[] = [];
+  const removedTag = streaming ? "" : TAG_GAP;
   const input = streaming ? withoutTagStartAtEnd(masked) : masked;
   let shown = input
     .replace(SPOKEN_BLOCK, (_block, words: string) => {
       tagged = true;
       const spokenWords = restore(words).trim();
       if (spokenWords) spokenParts.push(spokenWords);
-      return "";
+      return removedTag;
     })
     .replace(MARKER, () => {
       tagged = true;
-      return "";
+      return removedTag;
     });
   if (!tagged && !streaming) return { text: reply, tagged: false };
-  // Streaming text must only grow, so it is left as it comes; a finished reply loses the blank lines tags left.
-  if (!streaming) shown = shown.replace(EXCESS_LINE_BREAKS, "$1");
+  // Keep existing whitespace. Collapse excess line breaks only where a removed tag joined the lines.
+  if (!streaming) {
+    shown = shown.replace(TAG_GAP_RUN, (run) =>
+      run.includes(TAG_GAP) ? run.replaceAll(TAG_GAP, "").replace(EXCESS_LINE_BREAKS, "$1") : run,
+    );
+  }
   const spoken = spokenParts.join(" ") || undefined;
   const text = restore(streaming ? shown : shown.trim());
   return spoken ? { text, tagged, spoken } : { text, tagged };

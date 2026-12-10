@@ -94,6 +94,22 @@ describe("extractVoiceReplyTags", () => {
     expect(extractVoiceReplyTags(reply).text).toBe(`Before${gap}After`);
   });
 
+  it("keeps unrelated blank lines when collapsing a tag-created gap", () => {
+    const preserved = "<pre>a\n\n\nb</pre>";
+    expect(extractVoiceReplyTags(preserved + "\n[[tts]]").text).toBe(preserved);
+    const reply = preserved + "\n\nBefore\n\n[[tts]]\n\nAfter";
+    expect(hideVoiceReplyTags(reply)).toBe(preserved + "\n\nBefore\n\nAfter");
+  });
+
+  it("preserves a literal private-use tag-gap character", () => {
+    expect(hideVoiceReplyTags("Before\uE002 [[tts]]after")).toBe("Before\uE002 after");
+  });
+
+  it("preserves repeated inline code spans on the streaming tail", () => {
+    const code = "See " + "`[[tts]]` ".repeat(200) + "here.";
+    expect(hideVoiceReplyTags(code, { streaming: true })).toBe(code);
+  });
+
   it("keeps leading code indentation when removing surrounding tag whitespace", () => {
     const indented = "    example";
     const fenced = "  ```\n  example\n  ```";
