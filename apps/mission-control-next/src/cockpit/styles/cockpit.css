@@ -119,6 +119,11 @@ html[data-shell="cockpit"] body {
 /* Stacking scale (Tailwind z-* utilities), lowest first: z-40 scrims, z-50 dialogs and sheets (shared Classic
    dialogs sit at 50/51), z-60 popovers (menus, tooltips) so they open above any dialog, z-70 toasts. */
 
+/* An area's description slot keeps two lines of room so the tab row under it never moves. */
+@utility min-h-two-lines {
+  min-height: 2lh;
+}
+
 @utility max-w-tooltip {
   max-width: min(var(--container-sm), calc(100vw - 16px));
 }

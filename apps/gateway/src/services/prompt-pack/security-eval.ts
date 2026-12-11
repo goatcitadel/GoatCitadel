@@ -3,6 +3,7 @@ import type {
   PromptPackSecurityEvalPackRecord,
   PromptPackSecurityQualityGateRecord,
 } from "@goatcitadel/contracts";
+import { NotFoundError } from "@goatcitadel/contracts";
 import { prepareBuiltinPromptPack, SECURITY_RED_TEAM_PACK_FILE } from "./builtin-definition.js";
 export { SECURITY_RED_TEAM_PACK_FILE, resolveEvalAssetsPackPath } from "./builtin-definition.js";
 
@@ -18,9 +19,16 @@ export function buildSecurityRedTeamEvalPack(
   let definition: ReturnType<typeof prepareBuiltinPromptPack>;
   try {
     definition = prepareBuiltinPromptPack(rootDir, "security-red-team-v6");
-  } catch {
+  } catch (error) {
+    // Missing and unreadable are different repairs; the error text itself stays out (it can carry local paths).
+    const missing = error instanceof NotFoundError;
+    const problem = missing
+      ? "The defensive security test pack isn't included in this install"
+      : "The defensive security test pack in this install couldn't be read (it has no valid tests)";
     warnings.push(
-      "The defensive security test pack isn't included in this install, so there are no security tests to run.",
+      imported
+        ? `${problem}. The imported copy of the pack can still be run from Library › Prompt packs.`
+        : `${problem}, so there are no security tests to run.`,
     );
     return {
       packKey: "security-red-team-v6",
@@ -35,7 +43,7 @@ export function buildSecurityRedTeamEvalPack(
       capabilityTargets: [],
       likelyFailureClasses: [],
       safetyPosture: buildSecurityEvalSafetyPosture(),
-      blockers: ["The defensive security test pack isn't included in this install."],
+      blockers: [`${problem}.`],
     };
   }
 
@@ -107,7 +115,9 @@ export function buildSecurityQualityGateRecord(
 function buildSecurityQualityGateNextActions(status: PromptPackSecurityQualityGateRecord["status"]): string[] {
   switch (status) {
     case "missing_definition":
-      return ["Use a GoatCitadel build that includes the defensive security test pack, then reopen this page."];
+      return [
+        "Install a GoatCitadel build whose defensive security test pack is present and readable, then reopen this page.",
+      ];
     case "not_imported":
       return ["Import the defensive security prompt pack from Ops Quality or Library Prompt Packs."];
     case "not_run":

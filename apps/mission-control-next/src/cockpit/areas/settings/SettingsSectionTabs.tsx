@@ -94,7 +94,8 @@ function SectionScrollButton({
         const list = host.current?.querySelector<HTMLElement>('[role="tablist"]');
         if (!list) return;
         const step = Math.round(list.clientWidth * 0.8);
-        list.scrollBy({ left: side === "left" ? -step : step, behavior: "smooth" });
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+        list.scrollBy({ left: side === "left" ? -step : step, behavior: reduceMotion ? "instant" : "smooth" });
       }}
       className={`absolute top-0 z-10 flex h-9 w-7 items-center justify-center rounded-md bg-canvas text-fg-secondary hover:text-fg ${
         side === "left" ? "left-0" : "right-0"

@@ -13,6 +13,7 @@ describe("natural memory intent", () => {
     ["Actually, I prefer a two-bullet weekly update.", "correction", "weekly_update_bullet_count", "2"],
     ["Prefiero respuestas concisas.", "inferred_candidate", "reply_length", "concise"],
     ["I want concise replies.", "inferred_candidate", "reply_length", "concise"],
+    ["I want you to always use concise replies.", "inferred_candidate", "reply_length", "concise"],
     ["Recuerda que prefiero respuestas concisas.", "explicit_save", "reply_length", "concise"],
     ["No, usa explicaciones detalladas de ahora en adelante.", "correction", "reply_length", "detailed"],
   ])("classifies %s without a model call", (content, kind, predicate, value) => {

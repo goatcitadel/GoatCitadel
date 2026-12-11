@@ -530,13 +530,15 @@ export class InboxProjectionService {
     await collect("durable_runs", ["needs_attention", "updates"], async () => {
       const page = await this.deps.durable.listRunHistory({ workspaceId, limit: SOURCE_LIMIT });
       let omittedScope = false;
+      // An update leaves after the same 14 days its read receipt is kept, so a read failure never comes back unread.
+      const updateCutoff = new Date(Date.now() - RECENT_UPDATE_DAYS * 24 * 60 * 60 * 1000).toISOString();
       const visible = page.items.filter((run) => {
         const scope = runWorkspaceId(run);
         if (scope !== workspaceId) {
           omittedScope = true;
           return false;
         }
-        return run.status === "failed";
+        return run.status === "failed" && (isRetryableFailedRun(run) || run.updatedAt >= updateCutoff);
       });
       const detail = [
         page.nextCursor

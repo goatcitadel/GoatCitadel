@@ -133,10 +133,7 @@ export class WebSearchCredentialService {
   /** Execution-time lookup for browser tools. The environment fallback stays in the policy engine. */
   public async resolveFirecrawlCredential(requestedBaseUrl?: string): Promise<string | undefined> {
     // The saved key belongs to the configured endpoint only; a caller-supplied base URL never receives it.
-    if (
-      requestedBaseUrl !== undefined &&
-      !sameFirecrawlEndpoint(requestedBaseUrl, this.options.getFirecrawlConfig().baseUrl)
-    ) {
+    if (requestedBaseUrl !== undefined && !sameFirecrawlEndpoint(requestedBaseUrl, this.firecrawlConfig().baseUrl)) {
       return undefined;
     }
     return this.keychainAvailable() ? this.readKeychain("search.firecrawl") : undefined;
@@ -144,7 +141,7 @@ export class WebSearchCredentialService {
 
   /** Read-only reachability and key check against the configured Firecrawl base URL. */
   public async checkFirecrawl(candidateKey?: string): Promise<FirecrawlConnectionCheck> {
-    const firecrawl = this.options.getFirecrawlConfig();
+    const firecrawl = this.firecrawlConfig();
     const baseUrl = firecrawl.baseUrl.replace(/\/+$/u, "");
     const keySource = candidateKey ? "keychain" : this.status("search.firecrawl").activeSource;
     const apiKey = candidateKey ?? (await this.resolveFirecrawlCredential()) ?? this.firecrawlEnvKey();
@@ -306,6 +303,11 @@ export class WebSearchCredentialService {
     }
   }
 
+  /** The configured Firecrawl endpoint and key variable, read fresh each time. */
+  private firecrawlConfig(): ReturnType<WebSearchCredentialServiceOptions["getFirecrawlConfig"]> {
+    return this.options.getFirecrawlConfig();
+  }
+
   private async readKeychainAsync(targetId: WebSearchCredentialTargetId): Promise<string | undefined> {
     const store = this.options.secretStore;
     if (!store.getSecretAsync) return this.readKeychain(targetId);
@@ -327,7 +329,7 @@ export class WebSearchCredentialService {
 
   private envNames(targetId: WebSearchCredentialTargetId): string[] {
     if (targetId === "search.firecrawl") {
-      const configured = normalizeFirecrawlApiKeyEnvName(this.options.getFirecrawlConfig().apiKeyEnv);
+      const configured = normalizeFirecrawlApiKeyEnvName(this.firecrawlConfig().apiKeyEnv);
       return [configured ?? "FIRECRAWL_API_KEY"];
     }
     return [...getOfficialSearchCredentialEnvAliases(describeOfficialSearchTarget(targetId).provider)];
@@ -339,7 +341,7 @@ export class WebSearchCredentialService {
       const host = describeOfficialSearchTarget(targetId).endpointHost;
       return { host, allowlisted: isHostAllowed(`https://${host}`, allowlist) };
     }
-    const baseUrl = this.options.getFirecrawlConfig().baseUrl;
+    const baseUrl = this.firecrawlConfig().baseUrl;
     let host = baseUrl;
     try {
       host = new URL(baseUrl).host;

@@ -91,3 +91,34 @@ it("shows a scroll arrow on the side that hides tabs and scrolls the row when pr
     for (const spy of spies) spy.mockRestore();
   }
 });
+
+it("scrolls the tab row without animation when reduced motion is on", async () => {
+  const scrollBy = vi.fn();
+  const spies = [
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => 900),
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 500),
+  ];
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query === "(prefers-reduced-motion: reduce)",
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })) as unknown as typeof window.matchMedia;
+  HTMLElement.prototype.scrollBy = scrollBy as unknown as HTMLElement["scrollBy"];
+  try {
+    await act(async () =>
+      root.render(
+        <SettingsSectionTabs page={page} value="workspaces" onChange={vi.fn()}>
+          {(entry) => <p>{entry.label}</p>}
+        </SettingsSectionTabs>,
+      ),
+    );
+    const right = container.querySelector('button[aria-label="Scroll Citadel sections right"]') as HTMLButtonElement;
+    await act(async () => right.click());
+    expect(scrollBy).toHaveBeenCalledWith({ left: 400, behavior: "instant" });
+  } finally {
+    window.matchMedia = originalMatchMedia;
+    for (const spy of spies) spy.mockRestore();
+  }
+});

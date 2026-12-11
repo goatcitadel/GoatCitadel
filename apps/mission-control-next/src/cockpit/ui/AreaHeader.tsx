@@ -50,7 +50,7 @@ export function AreaHeader({
       data-area-description=""
       aria-hidden={description ? undefined : true}
       title={typeof description === "string" ? description : undefined}
-      className="mt-1 line-clamp-2 min-h-[2lh] max-w-3xl text-base text-fg-secondary"
+      className="mt-1 line-clamp-2 min-h-two-lines max-w-3xl text-base text-fg-secondary"
     >
       {description}
     </p>

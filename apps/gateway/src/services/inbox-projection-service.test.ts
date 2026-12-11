@@ -621,13 +621,22 @@ describe("Gateway inbox projection", () => {
         workflowKey: "chat.turn.execute",
         status: "failed",
         payload: { workspaceId: "workspace-a", version: "chat.turn.execute.v2" },
-        now: "2026-09-28T12:01:00.000Z",
+        now: new Date(Date.now() - 60_000).toISOString(),
+      });
+      // Past the 14 days a read receipt is kept, an unretryable failure leaves Updates instead of coming back unread.
+      storage.durableRuns.createRun({
+        runId: "old-admitted-chat",
+        workflowKey: "chat.turn.execute",
+        status: "failed",
+        payload: { workspaceId: "workspace-a", version: "chat.turn.execute.v2" },
+        now: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString(),
       });
 
       const projection = await new InboxProjectionService(deps).getProjection("workspace-a");
       const byId = new Map(projection.items.map((item) => [item.id, item]));
       expect(byId.get("failed_run:retryable")).toMatchObject({ group: "needs_attention", title: "Recover failed run" });
       expect(byId.get("failed_run:admitted-chat")).toMatchObject({ group: "updates", title: "Run failed" });
+      expect(byId.has("failed_run:old-admitted-chat")).toBe(false);
     } finally {
       storage.close();
     }
