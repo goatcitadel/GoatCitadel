@@ -6,7 +6,7 @@ import {
   createBudgetedImageGenerator,
   runChatImageTool,
   selectChatImageProvider,
-  withChatImageBudgetSlot,
+  runBudgetedChatToolImage,
 } from "./chat-image-tool.js";
 
 const bytes = Buffer.from(
@@ -151,10 +151,14 @@ describe("image.generate", () => {
       const costLedger = { summary: vi.fn(async () => [{ costUsd: spentUsd }]) };
       const release = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
-      const toolGeneration = withChatImageBudgetSlot(costLedger, async () => {
-        started.resolve();
-        await release.promise;
-        spentUsd = 2;
+      const toolGeneration = runBudgetedChatToolImage(costLedger, {
+        readDailyUsdHardCap: () => 2,
+        async generate(guard) {
+          await guard();
+          started.resolve();
+          await release.promise;
+          spentUsd = 2;
+        },
       });
       await started.promise;
       const generate = vi.fn(async () => ({ created: 1, data: [] }));
@@ -170,7 +174,7 @@ describe("image.generate", () => {
       const directGeneration = generateImage(input, attribution);
       try {
         await Promise.resolve();
-        expect(costLedger.summary).not.toHaveBeenCalled();
+        expect(costLedger.summary).toHaveBeenCalledTimes(1);
       } finally {
         release.resolve();
       }

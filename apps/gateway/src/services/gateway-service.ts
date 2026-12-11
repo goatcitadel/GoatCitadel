@@ -473,8 +473,7 @@ import type { BrowserErrandService } from "./browser-errands/browser-errand-serv
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
 import {
-  assertChatImageBudget,
-  withChatImageBudgetSlot,
+  runBudgetedChatToolImage,
   runChatImageTool,
   selectChatImageProvider,
 } from "./media-generation/chat-image-tool.js";
@@ -9678,17 +9677,12 @@ export class GatewayService {
         return attachment;
       },
       generate: (input, attribution) =>
-        withChatImageBudgetSlot(this.storage.costLedger, async () => {
-          request.signal?.throwIfAborted();
-          return await this.llmService.runWithDispatchGuard(
-            async () => {
-              request.signal?.throwIfAborted();
-              await assertChatImageBudget(this.storage.costLedger, this.config.assistant.budgets.dailyUsdHardCap);
-              request.signal?.throwIfAborted();
-              await beforeExternalSideEffect?.();
-            },
-            () => this.llmService.generateImage(input, attribution),
-          );
+        runBudgetedChatToolImage(this.storage.costLedger, {
+          readDailyUsdHardCap: () => this.config.assistant.budgets.dailyUsdHardCap,
+          signal: request.signal,
+          beforeExternalSideEffect,
+          generate: (guard) =>
+            this.llmService.runWithDispatchGuard(guard, () => this.llmService.generateImage(input, attribution)),
         }),
     });
   }
