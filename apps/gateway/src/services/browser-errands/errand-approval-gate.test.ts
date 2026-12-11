@@ -1118,6 +1118,32 @@ describe("errand approval gate", () => {
     expect(fake.browser.describeTargetBeneathOverlay).not.toHaveBeenCalled();
   });
 
+  it("keeps a navigate's destination, without its query, when the page changed and it asks again", async () => {
+    const { host, fake, gate, waitForPending, SESSION_ID } = setup();
+    const placeholder = target({ role: "", text: "", tagName: "", backendNodeId: undefined });
+    const answer = gate.request(
+      approvalInput({ target: placeholder, navigateTo: "https://example.com/share?token=secret" }),
+    );
+    const first = await waitForPending();
+    fake.state.revision += 1;
+    await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
+    await vi.waitFor(
+      async () => {
+        const pending = await host.storage.approvals.listPendingBySession(SESSION_ID);
+        expect(pending.some((approval) => approval.approvalId !== first)).toBe(true);
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+    const second = (await host.storage.approvals.listPendingBySession(SESSION_ID)).find(
+      (approval) => approval.approvalId !== first,
+    )!;
+    expect(second.preview.title).toBe(ERRAND_PAGE_CHANGED_TITLE);
+    expect(second.preview.summary).toContain("This opens https://example.com/share.");
+    expect(JSON.stringify(second)).not.toContain("secret");
+    await resolveApproval(host, second.approvalId, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("approved");
+  });
+
   it("asks again when something gained focus after a keyboard action approved with nothing focused", async () => {
     const { host, fake, gate, waitForPending, SESSION_ID } = setup();
     fake.state.focused = null;

@@ -860,7 +860,11 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       input = {
         ...input,
         pageUrl,
-        body: "Review the current page and target before approving.",
+        // A navigate keeps showing where it goes: origin and path only, as in its first title.
+        body:
+          input.navigateTo !== undefined
+            ? `Review the current page before approving. This opens ${persistableUrl(input.navigateTo) || "a web address"}.`
+            : "Review the current page and target before approving.",
         peopleScreenshotPng: screenshot,
         target: replacement.target ?? unknownTarget(input.target.x, input.target.y),
         // The replacement approval binds what has focus now: nothing, or the newly focused element.
