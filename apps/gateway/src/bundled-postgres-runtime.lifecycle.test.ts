@@ -535,7 +535,7 @@ describe("bundled postgres runtime lifecycle", () => {
         "-o",
         "-h 127.0.0.1 -p 45432",
       ],
-      { detached: process.platform === "win32", stdio: "ignore", windowsHide: true },
+      { stdio: "ignore", windowsHide: true },
     );
     expect(mocks.execFileSync).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["run"]), expect.anything());
   });
@@ -1061,7 +1061,7 @@ describe.skipIf(process.platform !== "win32")("running installed Windows Postgre
     expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
       pgCtl,
       ["-D", dataDir, "-l", logFile, "start", "-w", "-t", "7", "-o", "-h 127.0.0.1 -p 45432"],
-      { detached: true, stdio: "ignore", windowsHide: true },
+      { stdio: "ignore", windowsHide: true },
     );
     await runRecoveryCheck();
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
