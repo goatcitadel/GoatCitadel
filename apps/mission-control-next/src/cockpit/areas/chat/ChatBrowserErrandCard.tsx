@@ -17,7 +17,7 @@ import { StatusBadge } from "../../ui/StatusBadge";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
-/** While a step approval still waits, Chat re-reads its approvals this often, in case an earlier read failed. */
+/** Until Chat shows a waiting step approval, it re-reads its approvals this often, in case an earlier read failed. */
 const WAITING_REANNOUNCE_MS = 10_000;
 
 /**
@@ -92,8 +92,10 @@ export function ChatBrowserErrandCard(props: {
   toolRunOpen?: boolean;
   /** Re-reads the thread and Chat's approval queue. */
   onApprovalWaiting?: () => void;
+  /** The approval Chat shows now. */
+  shownApprovalId?: () => string | undefined;
 }) {
-  const { toolRunId, fallbackResult, toolRunOpen = false, onApprovalWaiting } = props;
+  const { toolRunId, fallbackResult, toolRunOpen = false, onApprovalWaiting, shownApprovalId } = props;
   const queryClient = useQueryClient();
   const queryKey = ["browser-errands", "status", toolRunId] as const;
   const failures = useRef(0);
@@ -122,14 +124,18 @@ export function ChatBrowserErrandCard(props: {
       }),
   });
   // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: at once for each
-  // new approval, then now and then while the same one still waits, in case a read failed.
+  // new approval, then now and then until Chat shows it, in case a read failed.
   const waitingApprovalId = query.data?.state === "waiting_on_you" ? query.data.pendingApprovalId : undefined;
   const announceWaiting = useRef(onApprovalWaiting);
   announceWaiting.current = onApprovalWaiting;
+  const readShown = useRef(shownApprovalId);
+  readShown.current = shownApprovalId;
   useEffect(() => {
     if (!waitingApprovalId) return;
     announceWaiting.current?.();
-    const timer = setInterval(() => announceWaiting.current?.(), WAITING_REANNOUNCE_MS);
+    const timer = setInterval(() => {
+      if (readShown.current?.() !== waitingApprovalId) announceWaiting.current?.();
+    }, WAITING_REANNOUNCE_MS);
     return () => clearInterval(timer);
   }, [waitingApprovalId]);
   const [stopError, setStopError] = useState<string>();
@@ -212,10 +218,11 @@ export function ChatBrowserErrandCard(props: {
 /** One card for each browser.errand run in a turn. */
 export function ChatBrowserErrandCards({
   toolRuns,
-  onApprovalWaiting,
+  approvals,
 }: {
   toolRuns: readonly ChatToolRunRecord[];
-  onApprovalWaiting?: () => void;
+  /** Chat's approval refresh, and the approval it shows now. */
+  approvals?: { onRefreshThread(): void; shownApprovalId(): string | undefined };
 }) {
   return toolRuns
     .filter((run) => run.toolName === "browser.errand")
@@ -225,7 +232,8 @@ export function ChatBrowserErrandCards({
         toolRunId={run.toolRunId}
         fallbackResult={run.result}
         toolRunOpen={run.status === "started" || run.status === "approval_required"}
-        onApprovalWaiting={onApprovalWaiting}
+        onApprovalWaiting={approvals?.onRefreshThread}
+        shownApprovalId={approvals?.shownApprovalId}
       />
     ));
 }

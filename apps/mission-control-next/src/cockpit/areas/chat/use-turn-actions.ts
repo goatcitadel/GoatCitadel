@@ -31,6 +31,8 @@ export type TurnActions = Pick<
 > & {
   /** Opens a change plan for review; hosts may rebuild it on every render, so it is held stable here too. */
   onReviewPlan?: MissionThreadedRenderSurfaceInput["onReviewChangePlan"];
+  /** The approval Chat shows now, read when asked: it changes without re-rendering the turns. */
+  shownApprovalId: () => string | undefined;
 };
 
 /** A completed turn with a complete answer offers workflow-skill capture, the one turn control that reads the draft. */
@@ -56,6 +58,7 @@ export function useTurnActions(
   const onCreateGeneratedArtifact = useStableHandler(props.onCreateGeneratedArtifact);
   const onOpenGeneratedArtifact = useStableHandler(props.onOpenGeneratedArtifact);
   const onReviewPlan = useOptionalStableHandler(reviewPlan);
+  const shownApprovalId = useStableHandler(() => props.pendingApproval?.approvalId);
   return useMemo(
     () => ({
       historicalReadOnly,
@@ -74,6 +77,7 @@ export function useTurnActions(
       onCreateGeneratedArtifact,
       onOpenGeneratedArtifact,
       onReviewPlan,
+      shownApprovalId,
     }),
     [
       historicalReadOnly,
@@ -92,6 +96,7 @@ export function useTurnActions(
       onCreateGeneratedArtifact,
       onOpenGeneratedArtifact,
       onReviewPlan,
+      shownApprovalId,
     ],
   );
 }

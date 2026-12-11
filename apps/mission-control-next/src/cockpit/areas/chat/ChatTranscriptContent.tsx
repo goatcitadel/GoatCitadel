@@ -270,7 +270,7 @@ export const Turn = memo(function Turn({
         workspaceId={actions.workspaceId}
         onRefreshThread={actions.onRefreshThread}
       />
-      <DeferredBrowserErrandCards toolRuns={turn.toolRuns} onApprovalWaiting={actions.onRefreshThread} />
+      <DeferredBrowserErrandCards toolRuns={turn.toolRuns} approvals={actions} />
       {actions.onCapabilitySuggestionAction && actions.onDismissCapabilitySuggestion ? (
         <DeferredChatCapabilitySuggestionLine
           turnId={turn.turnId}

@@ -43,7 +43,12 @@ let container: HTMLDivElement;
 let client: QueryClient;
 
 async function mount(
-  props: { fallback?: Record<string, unknown>; toolRunOpen?: boolean; onApprovalWaiting?: () => void } = {},
+  props: {
+    fallback?: Record<string, unknown>;
+    toolRunOpen?: boolean;
+    onApprovalWaiting?: () => void;
+    shownApprovalId?: () => string | undefined;
+  } = {},
 ) {
   await act(async () =>
     root.render(
@@ -53,6 +58,7 @@ async function mount(
           fallbackResult={props.fallback}
           toolRunOpen={props.toolRunOpen}
           onApprovalWaiting={props.onApprovalWaiting}
+          shownApprovalId={props.shownApprovalId}
         />
       </QueryClientProvider>,
     ),
@@ -106,17 +112,22 @@ describe("ChatBrowserErrandCard", () => {
     expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps asking Chat to re-read now and then while the same step approval waits, in case a read failed", async () => {
+  it("keeps asking Chat to re-read now and then until it shows the waiting step approval, in case a read failed", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const onApprovalWaiting = vi.fn();
+    const shown: { current?: string } = {};
     api.fetchBrowserErrandStatus.mockResolvedValue({
       ...running,
       state: "waiting_on_you",
       pendingApprovalId: "approval-1",
     });
-    await mount({ onApprovalWaiting, toolRunOpen: true });
+    await mount({ onApprovalWaiting, toolRunOpen: true, shownApprovalId: () => shown.current });
     await vi.waitFor(() => expect(onApprovalWaiting).toHaveBeenCalledTimes(1));
     await act(async () => vi.advanceTimersByTime(10_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+    // Chat now shows it: no more re-reads.
+    shown.current = "approval-1";
+    await act(async () => vi.advanceTimersByTime(30_000));
     expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
     api.fetchBrowserErrandStatus.mockResolvedValue(running);
     await act(async () => client.refetchQueries());
