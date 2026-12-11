@@ -1468,11 +1468,12 @@ export class CronAutomationService {
       if (!isCronJobActive(job, now)) {
         continue;
       }
-      if (!isExplicitCronJobDueNow(job, now)) {
+      const missedOccurrence = isExplicitCronJobDueNow(job, now) ? undefined : findMissedCronOccurrence(job, now);
+      if (!missedOccurrence && !isExplicitCronJobDueNow(job, now)) {
         continue;
       }
       if (job.actionConfig?.agentTurn?.oneShot && (await this.findOneShotOccurrence(job))) continue;
-      if (didCronJobRunInCurrentWindow(job, now)) {
+      if (!missedOccurrence && didCronJobRunInCurrentWindow(job, now)) {
         continue;
       }
       summary.dueCount += 1;
@@ -1487,7 +1488,7 @@ export class CronAutomationService {
         continue;
       }
       try {
-        const scheduledFor = computeCronOccurrenceScheduledFor(job, now);
+        const scheduledFor = missedOccurrence ?? computeCronOccurrenceScheduledFor(job, now);
         const result = await this.runCronJobNow(job.jobId, {
           reason: "scheduled_due",
           scheduledFor,
@@ -2371,6 +2372,48 @@ export function isExplicitCronJobDueNow(job: CronJobRecord, now: Date): boolean 
     return false;
   }
   return doesCronScheduleMatch(parsed, now);
+}
+
+/** Maintenance that should still happen after the app was closed through its window: one catch-up run, not one per miss. */
+export const CRON_CATCH_UP_ACTIONS: ReadonlySet<CronJobRecord["action"]> = new Set([
+  "backup",
+  "memory_flush",
+  "update_review",
+]);
+
+const CRON_CATCH_UP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+const CRON_DUE_WINDOW_MS = 5 * 60_000;
+
+/**
+ * The latest scheduled occurrence a maintenance job missed: after its last run, within the lookback, and not the window
+ * that is open now (the ordinary due check owns that). A job that never ran waits for its first window.
+ */
+export function findMissedCronOccurrence(
+  job: CronJobRecord,
+  now: Date,
+  lookbackMs = CRON_CATCH_UP_LOOKBACK_MS,
+): string | undefined {
+  if (!CRON_CATCH_UP_ACTIONS.has(job.action)) return undefined;
+  if (job.actionConfig?.agentTurn?.oneShot || job.actionConfig?.agentTurn?.eventWake) return undefined;
+  const lastRunMs = job.lastRunAt ? Date.parse(job.lastRunAt) : Number.NaN;
+  if (!Number.isFinite(lastRunMs)) return undefined;
+  const parsed = parseSimpleCronSchedule(job.schedule);
+  // Every-minute schedules have no window to miss.
+  if (!parsed || parsed.wildcardMinute || parsed.minute === undefined) return undefined;
+  const floorMs = Math.max(lastRunMs, now.getTime() - lookbackMs);
+  // Time zone offsets are whole quarter hours, so a window start in any zone falls on a UTC minute that matches the
+  // schedule's minute modulo 15. Step back one quarter hour at a time from the latest such minute.
+  const stepMs = 15 * 60_000;
+  const nowMinuteMs = Math.floor(now.getTime() / 60_000) * 60_000;
+  const utcMinute = new Date(nowMinuteMs).getUTCMinutes();
+  const back = (((utcMinute - parsed.minute) % 15) + 15) % 15;
+  for (let candidateMs = nowMinuteMs - back * 60_000; candidateMs > floorMs; candidateMs -= stepMs) {
+    if (candidateMs + CRON_DUE_WINDOW_MS > now.getTime()) continue;
+    const candidate = new Date(candidateMs);
+    if (getZonedDateParts(candidate, parsed.timeZone ?? "UTC").minute !== parsed.minute) continue;
+    if (doesCronScheduleMatch(parsed, candidate)) return candidate.toISOString();
+  }
+  return undefined;
 }
 
 export function didCronJobRunInCurrentWindow(job: CronJobRecord, now: Date): boolean {

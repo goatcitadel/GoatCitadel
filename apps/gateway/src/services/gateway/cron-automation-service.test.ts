@@ -1771,6 +1771,106 @@ describe("system maintenance cron jobs on the due sweep", () => {
   });
 });
 
+describe("missed maintenance runs catch up once", () => {
+  const backupSchedule = "30 2 * * * America/Los_Angeles";
+
+  async function sweep(
+    cronJobs: FakeCronJobs,
+    cronRuns: FakeCronRuns,
+    effect: ReturnType<typeof vi.fn>,
+    ats: string[],
+  ) {
+    const service = createService(new FakeDb(), vi.fn(), {
+      cronJobs,
+      cronRuns,
+      handlers: { backup: effect, updateReview: effect },
+    });
+    vi.useFakeTimers();
+    try {
+      for (const at of ats) {
+        vi.setSystemTime(new Date(at));
+        await service.runDueTaskCronJobs(new Date(at));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("catches up a missed daily backup once after a 9-day gap", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const effect = vi.fn(async () => {});
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: PRIVATE_BETA_BACKUP_JOB_ID,
+        action: "backup",
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+      }),
+    );
+
+    await sweep(cronJobs, cronRuns, effect, ["2026-12-11T06:00:00.000Z", "2026-12-11T06:01:00.000Z"]);
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(cronRuns.list()).toMatchObject([
+      {
+        jobId: PRIVATE_BETA_BACKUP_JOB_ID,
+        trigger: "scheduled_due",
+        scheduledFor: "2026-12-10T10:30:00.000Z",
+        admissionKey: "scheduled:2026-12-10T10:30:00.000Z",
+      },
+    ]);
+  });
+
+  it("does not catch up agent_turn jobs", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "agent-check",
+        action: "agent_turn",
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        actionConfig: { agentTurn: { prompt: "Check" } },
+      }),
+    );
+    await sweep(
+      cronJobs,
+      cronRuns,
+      vi.fn(async () => {}),
+      ["2026-12-11T06:00:00.000Z"],
+    );
+    expect(cronRuns.list()).toEqual([]);
+  });
+
+  it("does not catch up a never-run job", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const effect = vi.fn(async () => {});
+    cronJobs.upsert(buildTaskJob({ jobId: PRIVATE_BETA_BACKUP_JOB_ID, action: "backup", schedule: backupSchedule }));
+    await sweep(cronJobs, cronRuns, effect, ["2026-12-11T06:00:00.000Z"]);
+    expect(effect).not.toHaveBeenCalled();
+  });
+
+  it("catches up a weekly job's miss from six days ago", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const effect = vi.fn(async () => {});
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: UPDATE_REVIEW_DAILY_JOB_ID,
+        action: "update_review",
+        schedule: "15 4 * * 1 UTC",
+        lastRunAt: "2026-11-23T04:15:00.000Z",
+      }),
+    );
+    // Monday Nov 30 was missed; on Sunday Dec 6 it is six days back, inside the week the search covers.
+    await sweep(cronJobs, cronRuns, effect, ["2026-12-06T06:00:00.000Z"]);
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(cronRuns.list()).toMatchObject([{ scheduledFor: "2026-11-30T04:15:00.000Z" }]);
+  });
+});
+
 describe("createCronJob workdir + contextFrom", () => {
   it("stores workdir and contextFrom on the persisted record", async () => {
     const service = makeServiceWithNoAgent({
