@@ -58,8 +58,11 @@ jobs:
       - name: Build versioned Windows bundle from exact source
         run: |
           $env:GITHUB_SHA = $env:PREVIEW_COMMIT
-          $identity = if ($env:PREVIEW_TARGET -ceq "windows-x64") { @("--require-process-identity") } else { @() }
-          pnpm package:windows-host --target $env:PREVIEW_TARGET @identity
+          if ($env:PREVIEW_TARGET -ceq "windows-x64") {
+            pnpm package:windows-host --target $env:PREVIEW_TARGET --require-process-identity
+          } else {
+            pnpm package:windows-host --target $env:PREVIEW_TARGET
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm package:windows-msix --allow-unsigned
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
