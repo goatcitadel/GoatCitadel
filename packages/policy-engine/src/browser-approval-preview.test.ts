@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { browserApprovalPreview } from "./browser-approval-preview.js";
+import { BROWSER_ERRAND_GOAL_MAX_CHARS, DESKTOP_ERRAND_GOAL_MAX_CHARS } from "./tool-registry.js";
 
 describe("browser approval previews", () => {
   it("shows the search query, backend and result limit", () => {
@@ -30,5 +31,27 @@ describe("browser approval previews", () => {
     expect(storage?.input).toContain("Entry: session");
     expect(context?.input).toBe("HTTP credentials: Update");
     expect(JSON.stringify([cookie, storage, context])).not.toMatch(/cookie-value|storage-value|credential-value/);
+  });
+
+  it("shows the errand goal when starting a browser or desktop errand needs approval", () => {
+    const goal = "Open Discord and send yo in the general channel";
+    const browser = browserApprovalPreview("browser.errand", { goal });
+    const desktop = browserApprovalPreview("desktop.errand", { goal: `  ${goal}  ` });
+    expect(browser).toMatchObject({ target: "GoatCitadel's own browser window on this PC", input: goal });
+    expect(desktop).toMatchObject({ target: "The Windows app selected on this PC", input: goal });
+    expect(browser?.summary).toContain("asks again before");
+    expect(browserApprovalPreview("browser.errand", { goal: "  " })).toBeUndefined();
+  });
+
+  it("shows only the part of a long browser goal the errand will run, and refuses an over-long desktop goal", () => {
+    const head = "a".repeat(BROWSER_ERRAND_GOAL_MAX_CHARS);
+    const browser = browserApprovalPreview("browser.errand", { goal: `  ${head} but never post anything` });
+    expect(browser?.input).toBe(head);
+    expect(browser?.summary).toContain(`Only the first ${BROWSER_ERRAND_GOAL_MAX_CHARS} characters`);
+    expect(browserApprovalPreview("browser.errand", { goal: head })?.summary).not.toContain("Only the first");
+    expect(
+      browserApprovalPreview("desktop.errand", { goal: "b".repeat(DESKTOP_ERRAND_GOAL_MAX_CHARS + 1) }),
+    ).toBeUndefined();
+    expect(browserApprovalPreview("desktop.errand", { goal: "b".repeat(DESKTOP_ERRAND_GOAL_MAX_CHARS) })).toBeDefined();
   });
 });

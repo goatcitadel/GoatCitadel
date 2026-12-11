@@ -37,6 +37,29 @@ describe("browser errand approval evidence", () => {
     expect(model?.targetEntries).toEqual([{ label: "Step", value: "The page changed" }]);
   });
 
+  it("gives the errand-start approval reviewable evidence from the policy engine's goal preview", () => {
+    const start = (preview: Record<string, unknown>): ApprovalRequest => ({
+      ...approval(preview),
+      kind: "browser.errand",
+    });
+    const model = buildApprovalRequestReviewEvidenceModel(
+      start({
+        toolName: "browser.errand",
+        sessionId: "sess-1",
+        target: "GoatCitadel's own browser window on this PC",
+        input: "Open Discord and send yo",
+        summary:
+          "Start this errand. It asks again before spending money, sending, deleting, or changing account settings.",
+      }),
+    );
+    expect(model).not.toBeNull();
+    expect(JSON.stringify(model)).toContain("Open Discord and send yo");
+    // Without the goal there is nothing exact to approve, which is what withheld the Approve button before.
+    expect(
+      buildApprovalRequestReviewEvidenceModel(start({ toolName: "browser.errand", sessionId: "sess-1" })),
+    ).toBeNull();
+  });
+
   it("falls back to the generic model when the preview names no page or step", () => {
     const model = buildApprovalRequestReviewEvidenceModel(approval({ url: "https://shop.example/checkout" }));
     expect(model?.targetEntries?.some((entry) => entry.label === "Page")).not.toBe(true);
