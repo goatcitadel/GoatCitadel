@@ -1095,6 +1095,40 @@ describe("errand approval gate", () => {
     await resolveApproval(host, second.approvalId, { decision: "reject", resolvedBy: "operator" });
     await expect(answer).resolves.toBe("denied");
   });
+  it("approves a keyboard action approved while nothing had focus, once nothing still has focus", async () => {
+    // A blank page: the loop binds a placeholder target and marks that nothing had focus.
+    const { host, fake, gate, waitForPending } = setup();
+    fake.state.focused = null;
+    const placeholder = target({ role: "", text: "", tagName: "", backendNodeId: undefined });
+    const answer = gate.request(approvalInput({ target: placeholder, targetsFocus: true, nothingFocused: true }));
+    const approvalId = await waitForPending();
+    await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("approved");
+  });
+
+  it("asks again when something gained focus after a keyboard action approved with nothing focused", async () => {
+    const { host, fake, gate, waitForPending, SESSION_ID } = setup();
+    fake.state.focused = null;
+    const placeholder = target({ role: "", text: "", tagName: "", backendNodeId: undefined });
+    const answer = gate.request(approvalInput({ target: placeholder, targetsFocus: true, nothingFocused: true }));
+    const first = await waitForPending();
+    fake.state.focused = target({ tagName: "INPUT", role: "textbox", text: "Message", backendNodeId: 9 });
+    await resolveApproval(host, first, { decision: "approve", resolvedBy: "operator" });
+    await vi.waitFor(
+      async () => {
+        const pending = await host.storage.approvals.listPendingBySession(SESSION_ID);
+        expect(pending.some((approval) => approval.approvalId !== first)).toBe(true);
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+    const second = (await host.storage.approvals.listPendingBySession(SESSION_ID)).find(
+      (approval) => approval.approvalId !== first,
+    )!;
+    // The replacement binds the newly focused field, so approving it with that field still focused goes ahead.
+    await resolveApproval(host, second.approvalId, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("approved");
+  });
+
   it("accepts a successfully inspected empty point for an approved unreadable pointer target", async () => {
     const { host, fake, gate, waitForPending } = setup();
     const unknown = target({ role: "", text: "", tagName: "", rect: { x: 0, y: 0, width: 0, height: 0 } });

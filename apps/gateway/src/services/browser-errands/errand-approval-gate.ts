@@ -161,7 +161,16 @@ function becameSensitive(expected: ErrandTargetInfo, actual: ErrandTargetInfo): 
   );
 }
 
-function sameTarget(expected: ErrandTargetInfo, actual: ErrandTargetInfo | null, targetsFocus: boolean): boolean {
+function sameTarget(
+  expected: ErrandTargetInfo,
+  actual: ErrandTargetInfo | null,
+  targetsFocus: boolean,
+  nothingFocused = false,
+): boolean {
+  // Approved with nothing focused: the key lands on the page itself, and the approval holds only while that is still so.
+  if (nothingFocused) {
+    return actual === null;
+  }
   // A key press requires the approved node's identity even if it has no readable label.
   if (targetsFocus && expected.backendNodeId === undefined) {
     return false;
@@ -718,7 +727,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
       if (target === undefined) return undefined;
       targets.push(target);
-      unchanged = unchanged && sameTarget(expected, target, wantsFocus);
+      unchanged = unchanged && sameTarget(expected, target, wantsFocus, wantsFocus && input.nothingFocused === true);
     }
     return {
       unchanged,
@@ -852,6 +861,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
         body: "Review the current page and target before approving.",
         peopleScreenshotPng: screenshot,
         target: replacement.target ?? unknownTarget(input.target.x, input.target.y),
+        // The replacement approval binds what has focus now: nothing, or the newly focused element.
+        ...(input.targetsFocus ? { nothingFocused: replacement.target === null } : {}),
         ...(input.dragSource
           ? { dragSource: replacement.dragSource ?? unknownTarget(input.dragSource.x, input.dragSource.y) }
           : {}),

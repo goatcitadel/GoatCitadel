@@ -24,6 +24,8 @@ export interface BrowserErrandStatus {
   modelRequests: number;
   outcome?: BrowserErrandOutcome;
   summary?: string;
+  /** While the errand waits on a step approval: that approval. */
+  pendingApprovalId?: string;
 }
 
 /**

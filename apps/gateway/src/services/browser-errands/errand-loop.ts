@@ -33,6 +33,11 @@ export interface ErrandApprovalInput {
   dragSource?: ErrandTargetInfo;
   /** A keyboard action: it lands on whatever has focus, so `target` is the focused element, not a point. */
   targetsFocus?: boolean;
+  /**
+   * A keyboard action approved while nothing on the page had focus (a blank page, say): `target` is then a placeholder,
+   * and the approval holds only while nothing has focus.
+   */
+  nothingFocused?: boolean;
   pageUrl: string;
   peopleScreenshotPng: Buffer;
 }
@@ -472,6 +477,9 @@ export async function runErrandLoop(
     if (errors.length > 0) {
       return await captureContent(`Nothing was run. ${errors.join(" ")}`);
     }
+    if (desktop && actions.some(({ type }) => type === "navigate")) {
+      return await captureContent("Nothing was run. A desktop errand cannot open web addresses; work in the app.");
+    }
     const frameId = typeof parsed.frameId === "string" ? parsed.frameId : "";
     if (
       desktop &&
@@ -607,7 +615,7 @@ export async function runErrandLoop(
             ...(action.type === "drag"
               ? { dragSource: dragSource ?? unknownTarget(point?.x ?? 0, point?.y ?? 0) }
               : {}),
-            ...(isKeyboard ? { targetsFocus: true } : {}),
+            ...(isKeyboard ? { targetsFocus: true, ...(focused === null ? { nothingFocused: true } : {}) } : {}),
             pageUrl,
             peopleScreenshotPng: await browser.captureForPeople(),
           }),

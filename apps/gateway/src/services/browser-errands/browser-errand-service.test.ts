@@ -806,6 +806,16 @@ describe("BrowserErrandService channel deliveries", () => {
     return { approvalId, connectionId, target, deliveryRunId: `run-${approvalId}`, sentAt: async () => sentAt };
   };
 
+  it("reports the step approval the errand waits on in its status, so Chat can show it", async () => {
+    const state = { current: "approval-1" as string | undefined, pending: new Set(["approval-1"]) };
+    const { service, finish } = await runningErrand(state);
+    expect(service.getStatus("tool-run-1")).toMatchObject({ state: "waiting_on_you", pendingApprovalId: "approval-1" });
+    state.current = "approval-2";
+    expect(service.getStatus("tool-run-1")?.pendingApprovalId).toBe("approval-2");
+    await finish();
+    expect(service.getStatus("tool-run-1")).not.toHaveProperty("pendingApprovalId");
+  });
+
   it("never lets a reply answer a delivery that is only queued, and matches it once the send completed", async () => {
     const state = { current: "approval-1" as string | undefined, pending: new Set(["approval-1"]) };
     const { service, finish } = await runningErrand(state);

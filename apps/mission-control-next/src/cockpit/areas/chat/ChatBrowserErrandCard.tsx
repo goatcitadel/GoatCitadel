@@ -1,5 +1,5 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
@@ -88,8 +88,10 @@ export function ChatBrowserErrandCard(props: {
   fallbackResult?: Record<string, unknown>;
   /** Whether the tool run is still going (started, or waiting on an approval). */
   toolRunOpen?: boolean;
+  /** Re-reads the thread and Chat's approval queue. */
+  onApprovalWaiting?: () => void;
 }) {
-  const { toolRunId, fallbackResult, toolRunOpen = false } = props;
+  const { toolRunId, fallbackResult, toolRunOpen = false, onApprovalWaiting } = props;
   const queryClient = useQueryClient();
   const queryKey = ["browser-errands", "status", toolRunId] as const;
   const failures = useRef(0);
@@ -117,6 +119,13 @@ export function ChatBrowserErrandCard(props: {
         toolRunOpen,
       }),
   });
+  // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: once per approval.
+  const waitingApprovalId = query.data?.state === "waiting_on_you" ? query.data.pendingApprovalId : undefined;
+  const announceWaiting = useRef(onApprovalWaiting);
+  announceWaiting.current = onApprovalWaiting;
+  useEffect(() => {
+    if (waitingApprovalId) announceWaiting.current?.();
+  }, [waitingApprovalId]);
   const [stopError, setStopError] = useState<string>();
   const stop = useMutation({
     mutationFn: (errandId: string) => stopBrowserErrand(errandId),
@@ -195,7 +204,13 @@ export function ChatBrowserErrandCard(props: {
 }
 
 /** One card for each browser.errand run in a turn. */
-export function ChatBrowserErrandCards({ toolRuns }: { toolRuns: readonly ChatToolRunRecord[] }) {
+export function ChatBrowserErrandCards({
+  toolRuns,
+  onApprovalWaiting,
+}: {
+  toolRuns: readonly ChatToolRunRecord[];
+  onApprovalWaiting?: () => void;
+}) {
   return toolRuns
     .filter((run) => run.toolName === "browser.errand")
     .map((run) => (
@@ -204,6 +219,7 @@ export function ChatBrowserErrandCards({ toolRuns }: { toolRuns: readonly ChatTo
         toolRunId={run.toolRunId}
         fallbackResult={run.result}
         toolRunOpen={run.status === "started" || run.status === "approval_required"}
+        onApprovalWaiting={onApprovalWaiting}
       />
     ));
 }
