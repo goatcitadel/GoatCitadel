@@ -8,8 +8,8 @@ import {
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import type { StatusTone } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { useDesktopUpdates } from "../../features/desktop-updates/desktop-update-bridge";
-import { backupTrustFromInbox } from "../areas/system/backup-trust";
-import type { HealthCheck } from "../areas/system/health-overview";
+import { backupTrustFromInbox, scheduledBackupStaleness } from "../areas/system/backup-trust";
+import { withScheduledBackupDetail, type HealthCheck } from "../areas/system/health-overview";
 import { deriveSystemHealthChecks, hasDeferredHealthChecks, HEALTH_SOURCE_LABELS } from "../areas/system/system-health";
 import {
   loadSystemHealthDigest,
@@ -122,14 +122,18 @@ export function useHealthDigestStatus(
   }
   if (view.record) {
     const scopedInbox = !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined;
+    const scheduleStale = scheduledBackupStaleness(scopedInbox);
     const summary = summarizeDigest(
-      deriveSystemHealthChecks(
-        view.record,
-        desktopUpdates,
-        backupTrustFromInbox(
-          scopedInbox,
-          view.record.summary.state === "current" ? view.record.summary.value.backups.latest : undefined,
+      withScheduledBackupDetail(
+        deriveSystemHealthChecks(
+          view.record,
+          desktopUpdates,
+          backupTrustFromInbox(
+            scopedInbox,
+            view.record.summary.state === "current" ? view.record.summary.value.backups.latest : undefined,
+          ),
         ),
+        scheduleStale,
       ),
       deferOptionalSources,
     );

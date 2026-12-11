@@ -355,6 +355,10 @@ export class BackupRetentionService {
     return this.storage.gatewaySql;
   }
 
+  private get systemSettings() {
+    return this.storage.systemSettings;
+  }
+
   // ── Backups ──────────────────────────────────────────────────────────
 
   public async listBackups(limit = 50): Promise<BackupListedRecord[]> {
@@ -384,13 +388,14 @@ export class BackupRetentionService {
    */
   public async inspectLatestBackupTrust(): Promise<LatestBackupTrustInspection | undefined> {
     const backupDir = this.getBackupDirectory();
-    const latest = (await listFilesSafe(backupDir))
+    const published = (await listFilesSafe(backupDir))
       .filter((entry) => entry.isDirectory() && entry.name.endsWith(".backup"))
-      .sort((left, right) => right.mtimeMs - left.mtimeMs)[0];
-    if (!latest) {
-      return undefined;
-    }
-    return this.trustReader.read(backupDir, latest);
+      .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    const [latest, ...older] = published;
+    if (!latest) return undefined;
+    return this.trustReader.readWithSchedule(backupDir, [latest, ...older], (jobId) =>
+      this.storage.cronJobs?.get(jobId),
+    );
   }
 
   public async createBackup(input?: {
@@ -483,7 +488,7 @@ export class BackupRetentionService {
   // ── Retention ────────────────────────────────────────────────────────
 
   public async getRetentionPolicy(): Promise<RetentionPolicy> {
-    const stored = (await this.storage.systemSettings.get<RetentionPolicy>(RETENTION_SETTINGS_KEY))?.value;
+    const stored = (await this.systemSettings.get<RetentionPolicy>(RETENTION_SETTINGS_KEY))?.value;
     return normalizeRetentionPolicy(stored ?? DEFAULT_RETENTION_POLICY);
   }
 
@@ -493,7 +498,7 @@ export class BackupRetentionService {
       ...current,
       ...input,
     });
-    await this.storage.systemSettings.set(RETENTION_SETTINGS_KEY, merged);
+    await this.systemSettings.set(RETENTION_SETTINGS_KEY, merged);
     return merged;
   }
 

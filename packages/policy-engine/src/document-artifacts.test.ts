@@ -82,6 +82,28 @@ describe("createDocumentArtifact plain text", () => {
     expect(artifact.data).toBe("note.txt\n");
   });
 
+  it("txt with only a body writes the body verbatim", async () => {
+    const artifact = await createDocumentArtifact("txt", {
+      title: "usability-check",
+      body: "desktop walk 2026-12-10",
+      sections: [{ heading: "Summary", body: "desktop walk 2026-12-10", bullets: [] }],
+      bodySummaryIsFallback: true,
+    });
+    expect(artifact.data).toBe("desktop walk 2026-12-10\n");
+  });
+
+  it("keeps explicit sections in txt", async () => {
+    const sections = [{ heading: "Summary", body: "desktop walk 2026-12-10", bullets: [] }];
+    const explicit = await createDocumentArtifact("txt", {
+      title: "usability-check",
+      body: "desktop walk 2026-12-10",
+      sections,
+      bodySummaryIsFallback: false,
+    });
+    expect(explicit.data).toContain("usability-check");
+    expect(explicit.data).toContain("Summary");
+  });
+
   it("keeps the title and sections layout when sections are given", async () => {
     const artifact = await createDocumentArtifact("txt", input());
     expect(String(artifact.data).startsWith("Launch plan\n\n")).toBe(true);

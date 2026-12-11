@@ -5,9 +5,11 @@ import { backupTrustFromInbox } from "./backup-trust";
 import {
   BACKUP_INSPECT_PATH,
   RUNTIME_INSPECT_PATH,
+  backupHealthCheck,
   deriveHealthChecks,
   describeRuntimeService,
   summarizeHealthChecks,
+  withScheduledBackupDetail,
 } from "./health-overview";
 
 const healthy: HealthSummaryResponse = {
@@ -267,5 +269,54 @@ describe("skill removal cleanup", () => {
     for (const health of [{ ...healthy, skillRemovalCleanup: { leftFolders: 0 } }, healthy]) {
       expect(deriveHealthChecks(health).some((check) => check.id === "skill_cleanup")).toBe(false);
     }
+  });
+});
+
+describe("withScheduledBackupDetail", () => {
+  it("says scheduled backups stopped instead of Verified", () => {
+    const checks = [backupHealthCheck("stale", true)];
+    const [check] = withScheduledBackupDetail(checks, {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "pre_upgrade",
+    });
+    expect(check?.status.label).toBe("Needs attention");
+    expect(check?.detail).toMatch(
+      /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
+    );
+  });
+
+  it("names a backup made by hand, and names nothing when it isn't known what made the newest one", () => {
+    const [manual] = withScheduledBackupDetail([backupHealthCheck("verified", true)], {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "manual",
+    });
+    expect(manual?.detail).toMatch(/The newest backup was made by hand\.$/);
+    const [unknown] = withScheduledBackupDetail([backupHealthCheck("verified", true)], {
+      since: "2026-12-01T10:30:00.000Z",
+    });
+    expect(unknown?.detail).toMatch(/^Scheduled backups haven't run since [^.]+\.$/);
+  });
+
+  it("says scheduled backups haven't run yet, with no date, when none was ever made", () => {
+    const check = backupHealthCheck("verified", true, { newestBackupKind: "manual" });
+    expect(check.status.label).toBe("Needs attention");
+    expect(check.detail).toBe("Scheduled backups haven't run yet. The newest backup was made by hand.");
+  });
+
+  it("gives System › Runtime's backup check the same schedule warning", () => {
+    const check = backupHealthCheck("stale", true, {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "pre_upgrade",
+    });
+    expect(check.status.label).toBe("Needs attention");
+    expect(check.detail).toMatch(
+      /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
+    );
+    expect(check.detail).not.toContain("more than a day old");
+  });
+
+  it("leaves the backups check alone when the schedule is fine", () => {
+    const checks = [backupHealthCheck("verified", true)];
+    expect(withScheduledBackupDetail(checks, undefined)).toEqual(checks);
   });
 });

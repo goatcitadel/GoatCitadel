@@ -2327,8 +2327,20 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "knowledge",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Create artifact file from template into workspace.",
+    description:
+      "Create a new workspace file. Pass `content` to write it exactly (an existing file is never replaced); otherwise a titled template is used.",
     pack: "knowledge",
+    argSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Workspace path of the file to create." },
+        content: { type: "string", description: "The file's exact contents. Nothing is added to it." },
+        title: { type: "string", description: "Heading for the template, used only without content." },
+        template: { type: "string", description: "Template label, used only without content." },
+        body: { type: "string", description: "Template body, used only without content." },
+      },
+      required: ["path"],
+    },
   },
   {
     name: "documents.create",

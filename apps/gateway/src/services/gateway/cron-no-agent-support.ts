@@ -68,7 +68,8 @@ export async function runNoAgentCronJob(input: {
     updatedAt: string,
   ) => CronJobRecord | Promise<CronJobRecord>;
   publishRealtime: NoAgentPublishRealtime;
-  computeNextCronRunAt: (schedule: string, from: Date, endAt?: string) => string | undefined;
+  /** The next run after this one finishes: past the window it just ran in, not a minute later. */
+  computeNextRunAfterFinish: (finishedAt: Date) => string | undefined;
 }): Promise<Record<string, unknown>> {
   const noAgentConfig = input.job.actionConfig?.noAgent;
   if (!noAgentConfig?.command) {
@@ -106,7 +107,7 @@ export async function runNoAgentCronJob(input: {
       lastFailure: null,
       failureCount: 0,
       backoffUntil: null,
-      nextRunAt: input.computeNextCronRunAt(input.job.schedule, new Date(finishedAt), input.job.endAt) ?? null,
+      nextRunAt: input.computeNextRunAfterFinish(new Date(finishedAt)) ?? null,
     },
     finishedAt,
   );

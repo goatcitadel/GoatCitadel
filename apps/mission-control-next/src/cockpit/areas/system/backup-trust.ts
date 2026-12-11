@@ -7,6 +7,15 @@ import type { OperatorInboxResponse } from "@goatcitadel/contracts";
  */
 export type BackupTrustState = "verified" | "stale" | "failed" | "none" | "unknown";
 
+/** When the daily backup schedule stopped publishing, as the Gateway reports it, and what made the newest backup. */
+export function scheduledBackupStaleness(
+  projection: OperatorInboxResponse | undefined,
+): { since?: string; newestBackupKind?: "scheduled" | "pre_upgrade" | "manual" } | undefined {
+  const trust = projection?.coverage.find((source) => source.source === "backup_trust")?.backupTrust;
+  if (trust?.scheduledStaleSince) return { since: trust.scheduledStaleSince, newestBackupKind: trust.newestBackupKind };
+  return trust?.scheduledNeverRan ? { newestBackupKind: trust.newestBackupKind } : undefined;
+}
+
 export function backupTrustFromInbox(
   projection: OperatorInboxResponse | undefined,
   latest?: { backupId: string; createdAt: string } | null,

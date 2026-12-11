@@ -1,7 +1,7 @@
 import type { HealthSummaryResponse } from "@goatcitadel/mission-control-shared/api/types";
 import type { StatusTone } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { describeRuntimeService } from "@goatcitadel/mission-control-shared/content/runtime-service";
-import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { formatDate, plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { BackupTrustState } from "./backup-trust";
 
 /** Runtime controls and backup records live on the native System › Runtime page. */
@@ -31,7 +31,51 @@ export interface HealthCheck {
   notSetUp?: boolean;
 }
 
-export function backupHealthCheck(trust: BackupTrustState | undefined, hasRecord: boolean): HealthCheck {
+/**
+ * The newest backup can be fresh and verified while the daily schedule has stopped, because an upgrade or a person
+ * made a backup since. The Gateway reports when the schedule last published; this names it on the Backups check.
+ */
+export function withScheduledBackupDetail(
+  checks: readonly HealthCheck[],
+  schedule: ScheduledBackupStaleness | undefined,
+): HealthCheck[] {
+  if (!schedule) return [...checks];
+  return checks.map((check) => (check.id === "backups" ? scheduledBackupCheck(check, schedule) : check));
+}
+
+type BackupKind = "scheduled" | "pre_upgrade" | "manual";
+/** `since` is absent when the schedule has long been on but never made a backup: there is no date to name. */
+export interface ScheduledBackupStaleness {
+  since?: string;
+  newestBackupKind?: BackupKind;
+}
+
+/** The text names only what the Gateway reported: when the schedule last published, and what made the newest backup. */
+function scheduledBackupCheck(check: HealthCheck, schedule: ScheduledBackupStaleness): HealthCheck {
+  if (check.status.label !== "Verified" && check.status.label !== "Stale") return check;
+  const newest =
+    schedule.newestBackupKind === "manual"
+      ? " The newest backup was made by hand."
+      : schedule.newestBackupKind === "pre_upgrade"
+        ? " The newest backup was made before an upgrade."
+        : "";
+  return {
+    ...check,
+    status: { label: "Needs attention", tone: "waiting" },
+    detail: `Scheduled backups haven't run ${schedule.since ? `since ${formatDate(schedule.since)}` : "yet"}.${newest}`,
+  };
+}
+
+export function backupHealthCheck(
+  trust: BackupTrustState | undefined,
+  hasRecord: boolean,
+  schedule?: ScheduledBackupStaleness,
+): HealthCheck {
+  const check = backupTrustCheck(trust, hasRecord);
+  return schedule ? scheduledBackupCheck(check, schedule) : check;
+}
+
+function backupTrustCheck(trust: BackupTrustState | undefined, hasRecord: boolean): HealthCheck {
   const base = { id: "backups", title: "Backups", inspectPath: BACKUP_INSPECT_PATH } as const;
   // Manifest existence and exact-record verification are independent observations.
   if (hasRecord && trust === "none") trust = "unknown";

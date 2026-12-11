@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { verifyMaterializedBackupAtPath } from "./gateway/backup-verify.js";
+import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
+import { PRE_UPGRADE_BACKUP_PREFIX } from "./backup-paths.js";
 import {
   assertStablePublishedBackupDirectory,
   fingerprintPublishedBackup,
@@ -11,6 +13,37 @@ import {
 /** An unchanged backup is fully re-verified at least this often, to catch bit-rot that leaves metadata unchanged. */
 export const BACKUP_TRUST_REVERIFY_MS = 60 * 60_000;
 
+export type BackupKind = "scheduled" | "pre_upgrade" | "manual";
+
+/** Scheduled backups are named `private-beta-YYYYMMDD`; upgrade backups `pre-upgrade-<version>`. */
+export function backupKindOf(name: string): BackupKind {
+  if (name.startsWith("private-beta-")) return "scheduled";
+  if (name.startsWith(PRE_UPGRADE_BACKUP_PREFIX)) return "pre_upgrade";
+  return "manual";
+}
+
+/**
+ * Adds what made the newest backup, when the schedule last published, and whether the schedule is on. The schedule's
+ * switch is read best-effort: backup trust never fails on it. `published` is newest first.
+ */
+export async function withBackupSchedule(
+  inspection: LatestBackupTrustInspection,
+  published: ReadonlyArray<{ name: string; mtimeMs: number }>,
+  readScheduleJob: () => unknown,
+): Promise<LatestBackupTrustInspection> {
+  const latestScheduled = published.find((entry) => backupKindOf(entry.name) === "scheduled");
+  const job = (await Promise.resolve()
+    .then(readScheduleJob)
+    .catch(() => undefined)) as { enabled?: unknown; updatedAt?: unknown } | undefined;
+  return {
+    ...inspection,
+    ...(published[0] ? { kind: backupKindOf(published[0].name) } : {}),
+    ...(latestScheduled ? { latestScheduledCreatedAt: new Date(latestScheduled.mtimeMs).toISOString() } : {}),
+    ...(job ? { scheduledBackupsEnabled: job.enabled === true } : {}),
+    ...(typeof job?.updatedAt === "string" ? { scheduleChangedAt: job.updatedAt } : {}),
+  };
+}
+
 /** Secret-free trust result for the newest published backup directory. */
 export interface LatestBackupTrustInspection {
   observedAt: string;
@@ -18,6 +51,17 @@ export interface LatestBackupTrustInspection {
   createdAt?: string;
   verified: boolean;
   contractVerified: boolean;
+  /** What made the newest backup: the daily schedule, an upgrade, or a person. */
+  kind?: BackupKind;
+  /** When the newest scheduled backup was published, if any exists. */
+  latestScheduledCreatedAt?: string;
+  /** Whether the daily backup schedule is switched on. */
+  scheduledBackupsEnabled?: boolean;
+  /**
+   * When the backup schedule was last edited or last recorded a run. A schedule that is on, has made no scheduled
+   * backup, and has not changed or run for a day and a half is stuck; a newer one may just not have reached its time.
+   */
+  scheduleChangedAt?: string;
   issueCodes: string[];
   /** Internal: true when this value came from the reader's cache instead of a fresh verification. */
   cached?: boolean;
@@ -52,6 +96,17 @@ export class LatestBackupTrustReader {
     private readonly inspectDump: (dumpPath: string) => Promise<void>,
   ) {
     this.now = clock.now ?? Date.now;
+  }
+
+  /** Reads the newest of `published` (newest first) and adds what made it and how the backup schedule stands. */
+  public async readWithSchedule(
+    backupDir: string,
+    published: readonly [PublishedBackupEntry, ...PublishedBackupEntry[]],
+    readCronJob: (jobId: string) => unknown,
+  ): Promise<LatestBackupTrustInspection> {
+    return withBackupSchedule(await this.read(backupDir, published[0]), published, () =>
+      readCronJob(PRIVATE_BETA_BACKUP_JOB_ID),
+    );
   }
 
   public async read(backupDir: string, latest: PublishedBackupEntry): Promise<LatestBackupTrustInspection> {
