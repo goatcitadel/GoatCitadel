@@ -105,6 +105,19 @@ describe("app-session viewed Inbox updates", async () => {
     ).toBe(false);
     expect(await markInboxUpdateViewed("", "workspace-a", item)).toBe(false);
   });
+
+  it("admits a failed run listed under Updates, and only under Updates", async () => {
+    const item: OperatorInboxItem = {
+      ...update,
+      id: "failed_run:run-a",
+      kind: "failed_run",
+      group: "updates",
+      source: { workspaceId: "workspace-a", runId: "run-a" },
+    };
+    expect(await markInboxUpdateViewed(installation, "workspace-a", item)).toBe(true);
+    expect(inboxUpdateVersion({ ...item, group: "needs_attention" }, "workspace-a")).toBeUndefined();
+    expect(inboxUpdateVersion({ ...item, source: { workspaceId: "workspace-a" } }, "workspace-a")).toBeUndefined();
+  });
 });
 
 it("sanitizes pre-existing local receipt fields to exact ID/version pairs", async () => {

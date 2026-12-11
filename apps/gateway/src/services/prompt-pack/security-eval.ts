@@ -3,6 +3,7 @@ import type {
   PromptPackSecurityEvalPackRecord,
   PromptPackSecurityQualityGateRecord,
 } from "@goatcitadel/contracts";
+import { NotFoundError } from "@goatcitadel/contracts";
 import { prepareBuiltinPromptPack, SECURITY_RED_TEAM_PACK_FILE } from "./builtin-definition.js";
 export { SECURITY_RED_TEAM_PACK_FILE, resolveEvalAssetsPackPath } from "./builtin-definition.js";
 
@@ -18,8 +19,21 @@ export function buildSecurityRedTeamEvalPack(
   let definition: ReturnType<typeof prepareBuiltinPromptPack>;
   try {
     definition = prepareBuiltinPromptPack(rootDir, "security-red-team-v6");
-  } catch {
-    warnings.push(`${SECURITY_RED_TEAM_PACK_FILE} is unavailable or invalid in this checkout.`);
+  } catch (error) {
+    // Missing, unreadable and invalid are different repairs. The error text stays out (it can carry local paths);
+    // a file-system error code such as EISDIR or EACCES is kept as bounded evidence.
+    const code = (error as { code?: unknown } | null)?.code;
+    const problem =
+      error instanceof NotFoundError
+        ? "The defensive security test pack isn't included in this install"
+        : typeof code === "string" && /^E[A-Z]{2,15}$/u.test(code)
+          ? `The defensive security test pack in this install couldn't be read (${code})`
+          : "The defensive security test pack in this install couldn't be loaded (its tests aren't valid or there are more than 5,000)";
+    warnings.push(
+      imported
+        ? `${problem}. The imported copy of the pack can still be run from Library › Prompt packs.`
+        : `${problem}, so there are no security tests to run.`,
+    );
     return {
       packKey: "security-red-team-v6",
       title: "Defensive Security Evaluation",
@@ -33,7 +47,7 @@ export function buildSecurityRedTeamEvalPack(
       capabilityTargets: [],
       likelyFailureClasses: [],
       safetyPosture: buildSecurityEvalSafetyPosture(),
-      blockers: ["Bundled security red-team prompt-pack markdown is unavailable or invalid in this checkout."],
+      blockers: [`${problem}.`],
     };
   }
 
@@ -105,7 +119,9 @@ export function buildSecurityQualityGateRecord(
 function buildSecurityQualityGateNextActions(status: PromptPackSecurityQualityGateRecord["status"]): string[] {
   switch (status) {
     case "missing_definition":
-      return ["Restore the bundled prompt-pack markdown and rerun docs/runtime verification."];
+      return [
+        "Install a GoatCitadel build whose defensive security test pack is present and readable, then reopen this page.",
+      ];
     case "not_imported":
       return ["Import the defensive security prompt pack from Ops Quality or Library Prompt Packs."];
     case "not_run":

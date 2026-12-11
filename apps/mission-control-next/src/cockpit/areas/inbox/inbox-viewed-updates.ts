@@ -33,7 +33,7 @@ export function inboxUpdateVersion(item: OperatorInboxItem, workspaceId: string)
   if (
     item.kind === "task_deliverable"
       ? !item.source.taskId || !item.source.deliverableId
-      : item.kind === "completed_background_run"
+      : item.kind === "completed_background_run" || item.kind === "failed_run"
         ? !item.source.runId
         : true
   )

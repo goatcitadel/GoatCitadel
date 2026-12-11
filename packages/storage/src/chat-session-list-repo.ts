@@ -132,7 +132,7 @@ export class ChatSessionListRepository {
               SELECT 1
               FROM chat_messages AS search_message
               WHERE search_message.session_id = s.session_id
-                AND search_message.content_search_vector @@ plainto_tsquery('simple', ?)
+                AND search_message.content_search_vector @@ to_tsquery('simple', ?)
             )
           `
           : `

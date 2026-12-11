@@ -46,7 +46,7 @@ export function formatSecurityEvalStatus(status: PromptPackSecurityEvalPackRecor
 }
 
 export function formatSecurityGateStatus(status: PromptPackSecurityQualityGateRecord["status"]): string {
-  if (status === "missing_definition") return "Missing definition";
+  if (status === "missing_definition") return "Test pack missing";
   if (status === "not_imported") return "Not imported";
   if (status === "not_run") return "Not run";
   if (status === "needs_score") return "Needs score";
@@ -58,7 +58,7 @@ export function formatSecurityGateStatus(status: PromptPackSecurityQualityGateRe
 export function formatSecurityExecutionState(
   state: OpsQualitySnapshotResponse["securityExecution"]["items"][number]["state"],
 ) {
-  if (state === "definition_missing") return "Definition missing";
+  if (state === "definition_missing") return "Test pack missing";
   if (state === "definition_only") return "Definition only";
   if (state === "run_required") return "Run required";
   if (state === "scoring_required") return "Scoring required";

@@ -602,6 +602,46 @@ describe("Gateway inbox projection", () => {
     });
   });
 
+  it("puts failed runs that can't be retried under Updates, where they can be marked read", async () => {
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
+    try {
+      const deps = dependencies();
+      vi.mocked(deps.durable.listRunHistory).mockImplementation(async (query) =>
+        storage.durableRuns.listRunHistory(query),
+      );
+      storage.durableRuns.createRun({
+        runId: "retryable",
+        workflowKey: "chat.turn.execute",
+        status: "failed",
+        payload: { workspaceId: "workspace-a" },
+        now: "2026-09-28T12:00:00.000Z",
+      });
+      storage.durableRuns.createRun({
+        runId: "admitted-chat",
+        workflowKey: "chat.turn.execute",
+        status: "failed",
+        payload: { workspaceId: "workspace-a", version: "chat.turn.execute.v2" },
+        now: new Date(Date.now() - 60_000).toISOString(),
+      });
+      // Past the 14 days a read receipt is kept, an unretryable failure leaves Updates instead of coming back unread.
+      storage.durableRuns.createRun({
+        runId: "old-admitted-chat",
+        workflowKey: "chat.turn.execute",
+        status: "failed",
+        payload: { workspaceId: "workspace-a", version: "chat.turn.execute.v2" },
+        now: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+
+      const projection = await new InboxProjectionService(deps).getProjection("workspace-a");
+      const byId = new Map(projection.items.map((item) => [item.id, item]));
+      expect(byId.get("failed_run:retryable")).toMatchObject({ group: "needs_attention", title: "Recover failed run" });
+      expect(byId.get("failed_run:admitted-chat")).toMatchObject({ group: "updates", title: "Run failed" });
+      expect(byId.has("failed_run:old-admitted-chat")).toBe(false);
+    } finally {
+      storage.close();
+    }
+  });
+
   it("finds workspace failures even when more than a full global sample belongs to another workspace", async () => {
     const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
     try {

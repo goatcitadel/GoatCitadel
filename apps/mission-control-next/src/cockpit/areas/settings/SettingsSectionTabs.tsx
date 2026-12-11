@@ -1,4 +1,5 @@
-import { Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/Tabs";
 import type { SettingsIndexEntry, SettingsIndexPage } from "./settings-index";
@@ -69,6 +70,42 @@ export function selectedSettingsSection(page: SettingsIndexPage, routeSection: s
   );
 }
 
+/**
+ * A small arrow over one end of a sideways-scrolling section row, shown only while that side hides tabs, so a clipped
+ * last tab reads as "more this way" on screens whose scrollbars are hidden. Mouse only: keyboard users move through the
+ * tabs with the arrow keys, which already scroll the selected tab into view.
+ */
+function SectionScrollButton({
+  side,
+  label,
+  host,
+}: {
+  side: "left" | "right";
+  label: string;
+  host: RefObject<HTMLDivElement | null>;
+}) {
+  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={`Scroll ${label} sections ${side}`}
+      onClick={() => {
+        const list = host.current?.querySelector<HTMLElement>('[role="tablist"]');
+        if (!list) return;
+        const step = Math.round(list.clientWidth * 0.8);
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+        list.scrollBy({ left: side === "left" ? -step : step, behavior: reduceMotion ? "instant" : "smooth" });
+      }}
+      className={`absolute top-0 z-10 flex h-9 w-7 items-center justify-center rounded-md bg-canvas text-fg-secondary hover:text-fg ${
+        side === "left" ? "left-0" : "right-0"
+      }`}
+    >
+      <Icon aria-hidden="true" className="size-4" />
+    </button>
+  );
+}
+
 export function SettingsSectionTabs({
   page,
   value,
@@ -111,28 +148,32 @@ export function SettingsSectionTabs({
       activationMode="manual"
       className="min-w-0"
     >
-      <TabsList
-        aria-label={`${page.label} sections`}
-        data-overflow-start={edges.start || undefined}
-        data-overflow-end={edges.end || undefined}
-        className="cockpit-area-tabs cockpit-overflow-fade mt-3 max-w-full overflow-x-auto"
-      >
-        {page.entries
-          .filter((entry) => entry.discoverable)
-          .map((entry) => (
-            <TabsTrigger
-              key={entry.section}
-              value={entry.section}
-              className="shrink-0 whitespace-nowrap"
-              onPointerEnter={() => preloadSettingsSection(entry.section)}
-              onFocus={() => preloadSettingsSection(entry.section)}
-              onPointerDown={() => preloadSettingsSection(entry.section)}
-            >
-              {entry.tabLabel ?? entry.label}
-              {entry.releaseStatus === "experimental" ? " · Experimental" : ""}
-            </TabsTrigger>
-          ))}
-      </TabsList>
+      <div className="relative mt-3 min-w-0">
+        {edges.start ? <SectionScrollButton side="left" label={page.label} host={root} /> : null}
+        {edges.end ? <SectionScrollButton side="right" label={page.label} host={root} /> : null}
+        <TabsList
+          aria-label={`${page.label} sections`}
+          data-overflow-start={edges.start || undefined}
+          data-overflow-end={edges.end || undefined}
+          className="cockpit-area-tabs cockpit-overflow-fade max-w-full overflow-x-auto"
+        >
+          {page.entries
+            .filter((entry) => entry.discoverable)
+            .map((entry) => (
+              <TabsTrigger
+                key={entry.section}
+                value={entry.section}
+                className="shrink-0 whitespace-nowrap"
+                onPointerEnter={() => preloadSettingsSection(entry.section)}
+                onFocus={() => preloadSettingsSection(entry.section)}
+                onPointerDown={() => preloadSettingsSection(entry.section)}
+              >
+                {entry.tabLabel ?? entry.label}
+                {entry.releaseStatus === "experimental" ? " · Experimental" : ""}
+              </TabsTrigger>
+            ))}
+        </TabsList>
+      </div>
       {page.entries.map((entry) => (
         <TabsContent
           key={entry.section}

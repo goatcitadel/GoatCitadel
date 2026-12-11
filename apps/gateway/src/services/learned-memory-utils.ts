@@ -59,7 +59,7 @@ export function extractLearnedMemoryCandidates(
   const lines = memoryIntentSentences(content).filter(
     (line) =>
       !isQuestionLikeMemoryLine(line) &&
-      !/^(?:if\b|suppose\b|imagine\b|i\s+am\b|my\s+(?:name|address|birthday)\s+is\b|mi\s+nombre\b|vivo\s+en\b|soy\b)/iu.test(
+      !/^(?:if\b|suppose\b|imagine\b|i\s+am\b|i\s+want\s+(?:(?:you|u)\b(?!\s+to\s+(?:always|never|remember)\b)|to\b(?!\s+(?:always|never)\b))|i\s+like\s+(?:that|this|it)\b(?!\s+when\b)|my\s+(?:name|address|birthday)\s+is\b|mi\s+nombre\b|vivo\s+en\b|soy\b)/iu.test(
         line,
       ),
   );

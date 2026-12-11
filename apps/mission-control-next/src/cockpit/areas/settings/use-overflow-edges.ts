@@ -18,6 +18,9 @@ export function useOverflowEdges(host: RefObject<HTMLElement | null>, selector: 
     element.addEventListener("scroll", measure, { passive: true });
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(element);
+    // The row's own box can stay the same while its tabs grow (a late web font, an "Experimental" suffix), so the
+    // tabs are watched too; otherwise a clipped last tab could show no cue at all.
+    for (const child of Array.from(element.children)) observer?.observe(child);
     return () => {
       element.removeEventListener("scroll", measure);
       observer?.disconnect();

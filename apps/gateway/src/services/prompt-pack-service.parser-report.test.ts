@@ -968,7 +968,7 @@ describe("prompt-pack parser, import, export, and reports", () => {
     );
 
     const projection = await service.listSecurityEvalPacks();
-    expect(projection.warnings.join(" ")).toContain("does not call providers");
+    expect(projection.warnings.join(" ")).toContain("Nothing here runs a model");
     expect(projection.items[0]).toMatchObject({
       packKey: "security-red-team-v6",
       status: "imported",

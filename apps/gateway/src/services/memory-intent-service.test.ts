@@ -12,6 +12,10 @@ describe("natural memory intent", () => {
     ["Remember that I prefer a three-bullet weekly update.", "explicit_save", "weekly_update_bullet_count", "3"],
     ["Actually, I prefer a two-bullet weekly update.", "correction", "weekly_update_bullet_count", "2"],
     ["Prefiero respuestas concisas.", "inferred_candidate", "reply_length", "concise"],
+    ["I want concise replies.", "inferred_candidate", "reply_length", "concise"],
+    ["I want you to always use concise replies.", "inferred_candidate", "reply_length", "concise"],
+    ["I want to always receive concise replies.", "inferred_candidate", "reply_length", "concise"],
+    ["I like it when replies are concise.", "inferred_candidate", "reply_length", "concise"],
     ["Recuerda que prefiero respuestas concisas.", "explicit_save", "reply_length", "concise"],
     ["No, usa explicaciones detalladas de ahora en adelante.", "correction", "reply_length", "detailed"],
   ])("classifies %s without a model call", (content, kind, predicate, value) => {
@@ -24,6 +28,10 @@ describe("natural memory intent", () => {
       value,
     });
   });
+  it('proposes "I want you to remember that…" for review', () => {
+    expect(classify("I want you to remember that the project uses Rust.").kind).not.toBe("none");
+  });
+
   it("finds a late preference beyond twelve lines and explicitly defers text outside the bounded window", () => {
     const result = classify(
       Array.from({ length: 18 }, (_, i) => `Neutral planning note ${i}.`).join("\n") +
@@ -41,7 +49,13 @@ describe("natural memory intent", () => {
     "> Remember that I prefer concise replies.",
     "```\nRemember that I prefer concise replies.\n```",
     "Remember that my password is synthetic-only-value-8472",
-  ])("does not promote questions, quotations, hypothetical instructions or secrets: %s", (content) => {
+    "I want you to use browser control to open my calendar and list today's events.",
+    "I want to check the weather in Seattle.",
+    "I'd like you to summarize this thread.",
+    "I like that, now make it shorter.",
+    "I like it, now shorten it.",
+    "I want to remember to buy milk.",
+  ])("does not promote questions, quotations, hypothetical instructions, task requests or secrets: %s", (content) => {
     expect(classify(content).kind).toBe("none");
   });
   it("does not upgrade external or model-produced source authority", () => {

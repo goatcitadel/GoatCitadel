@@ -1,6 +1,7 @@
 import type { DesktopUpdateStatus } from "@goatcitadel/contracts";
 import { formatAbsoluteTime, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { channelAdvancedSetupHref, connectorSetupHref } from "../../app/routes";
+import { currentGatewayHost } from "../../app/gateway-host-hint";
 import type { BackupTrustState } from "./backup-trust";
 import type { HealthCheck } from "./health-overview";
 import { backupHealthCheck, BACKUP_INSPECT_PATH, RUNTIME_INSPECT_PATH, deriveHealthChecks } from "./health-overview";
@@ -79,7 +80,7 @@ function deriveCurrentSystemHealthChecks(
 ): HealthCheck[] {
   const base =
     sources.summary.state === "current"
-      ? deriveHealthChecks(sources.summary.value, backupTrust)
+      ? deriveHealthChecks(sources.summary.value, backupTrust, currentGatewayHost())
       : [
           unknown("gateway", "Gateway", "The health summary could not be read.", RUNTIME_INSPECT_PATH),
           unknown(

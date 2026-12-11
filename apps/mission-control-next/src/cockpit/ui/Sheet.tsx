@@ -302,10 +302,12 @@ export function Sheet({
           onCloseAutoFocus={
             onCloseAutoFocus ??
             ((event) => {
-              if (trigger.current?.isConnected) {
-                event.preventDefault();
-                trigger.current.focus();
-              }
+              // A click on another page control while the sheet animates closed keeps its focus there.
+              const active = document.activeElement;
+              const kept =
+                active instanceof HTMLElement && active !== document.body && !active.closest("[data-vaul-drawer]");
+              if (kept || trigger.current?.isConnected) event.preventDefault();
+              if (!kept && trigger.current?.isConnected) trigger.current.focus();
             })
           }
           sdkClose={sdkClose}

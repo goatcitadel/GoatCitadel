@@ -10,7 +10,7 @@ function owners(deploymentProfile: DeploymentProfile): CapabilityConnectorsOwner
       listIntegrationConnections: vi.fn(async () => []),
       getGoogleWorkspaceOAuthStatus: vi.fn(),
     },
-    webSearchCredentials: { listStatuses: vi.fn(() => []) },
+    webSearchCredentials: { listStatusesAsync: vi.fn(async () => []) },
     settings: {
       getSettings: vi.fn(async () => ({
         chatFeatureAvailability: { staticMcp: true, durableExecution: true },

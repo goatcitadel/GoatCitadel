@@ -512,6 +512,27 @@ it("does not resurrect a closed sheet or its children when held code completes",
   expect(drawer()).toBeNull();
   expect(document.querySelector('[aria-label="Original child"]')).toBeNull();
 });
+it("leaves focus on a page control the user picked while the sheet was closing, and otherwise returns it to the trigger", async () => {
+  const trigger = document.createElement("button");
+  document.body.append(trigger);
+  trigger.focus();
+  await act(async () => render(true));
+  await vi.waitFor(() => expect(drawer()).not.toBeNull());
+  const draft = host.querySelector<HTMLTextAreaElement>("#outside-draft")!;
+  draft.focus();
+  await act(async () => render(false));
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  expect(document.activeElement).toBe(draft);
+
+  trigger.focus();
+  await act(async () => render(true));
+  await vi.waitFor(() => expect(drawer()).not.toBeNull());
+  drawer()!.querySelector<HTMLInputElement>("input")!.focus();
+  await act(async () => render(false));
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  expect(document.activeElement).toBe(trigger);
+  trigger.remove();
+});
 async function fail() {
   loader.load.mockRejectedValueOnce(new TypeError("private failed asset"));
   await act(async () => render());

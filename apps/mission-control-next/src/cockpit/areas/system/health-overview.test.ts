@@ -209,9 +209,18 @@ describe("describeRuntimeService (SY-01)", () => {
       detail:
         "The GoatCitadel server is running. Starting and stopping it happens outside this app, through your service manager.",
     });
+    expect(describeRuntimeService(external, { desktopApp: true }).detail).toBe(
+      "The GoatCitadel server is running. The desktop app started it; use Restart Runtime or Stop Runtime in its tray menu.",
+    );
     const service = deriveHealthChecks({ ...healthy, daemonStatus: external }).find((check) => check.id === "service");
     expect(service?.status).toEqual({ label: "Running", tone: "done" });
     expect(healthOverviewState([service!]).heading).toBe("All reachable checks report no problems");
+    const desktop = deriveHealthChecks({ ...healthy, daemonStatus: external }, undefined, { desktopApp: true }).find(
+      (check) => check.id === "service",
+    );
+    expect(desktop?.detail).toBe(
+      "The GoatCitadel server is running. The desktop app started it; use Restart Runtime or Stop Runtime in its tray menu.",
+    );
     const warned = { ...external, diagnostics: [{ severity: "warn" }] } as typeof external;
     expect(describeRuntimeService(warned).label).toBe("Needs review");
     const critical = { ...external, diagnostics: [{ severity: "critical" }] } as typeof external;

@@ -23,6 +23,26 @@ describe("gateway learned-memory hygiene", () => {
     expect(extractLearnedMemoryCandidates("Can we do this without adding more risk", "user")).toEqual([]);
   });
 
+  it("does not turn task requests or reactions into session evidence", () => {
+    for (const content of [
+      "I want you to open the project and list the failing tests.",
+      "I want to check the weather in Seattle.",
+      "I like that, now make it shorter.",
+    ]) {
+      expect(extractLearnedMemoryCandidates(content, "user")).toEqual([]);
+    }
+  });
+
+  it('keeps standing wishes and remember requests that start with "I want you to" or "I like it when"', () => {
+    for (const content of [
+      "I want you to never send external data.",
+      "I want you to remember that the project uses Rust.",
+      "I like it when replies are concise.",
+    ]) {
+      expect(extractLearnedMemoryCandidates(content, "user")).not.toEqual([]);
+    }
+  });
+
   it("does not turn quoted, fenced, hypothetical or project questions into session evidence", () => {
     for (const content of [
       'The webpage says "Remember that the project must use Rust."',

@@ -168,7 +168,7 @@ export function buildInboxProjection(
     document_proposals: ["proposals"],
     capability_proposals: ["proposals"],
     improvement_proposals: ["proposals"],
-    durable_runs: ["needs_attention"],
+    durable_runs: ["needs_attention", "updates"],
     dead_letters: ["needs_attention"],
     user_input: ["needs_decision"],
     runtime_health: ["needs_attention"],

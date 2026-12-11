@@ -206,6 +206,27 @@ function deliverableUpdateSummary(type: string, taskTitle: string): string {
   return `${lead} ‘${taskTitle}’. Open the task in Work to see it.`;
 }
 
+/** The Gateway side of Inbox's retry rule (mission-control-next `canRetryDurableRun`): admitted Chat turns are never
+ * retried from Inbox, and a run out of attempts can't be. */
+function isRetryableFailedRun(run: {
+  workflowKey: string;
+  payload: unknown;
+  attemptCount?: number;
+  maxAttempts?: number;
+}) {
+  const version = (run.payload as { version?: unknown } | null | undefined)?.version;
+  const admittedChat = run.workflowKey === "chat.turn.execute" && version === "chat.turn.execute.v2";
+  const { attemptCount, maxAttempts } = run;
+  const exhausted =
+    typeof attemptCount === "number" &&
+    typeof maxAttempts === "number" &&
+    Number.isSafeInteger(attemptCount) &&
+    Number.isSafeInteger(maxAttempts) &&
+    attemptCount >= maxAttempts;
+  // Unknown attempt counts keep the run under "Recover": only a run known to be unrecoverable moves to Updates.
+  return !admittedChat && !exhausted;
+}
+
 export class InboxProjectionService {
   public constructor(private readonly deps: InboxProjectionDependencies) {}
 
@@ -506,16 +527,18 @@ export class InboxProjectionService {
       };
     });
 
-    await collect("durable_runs", ["needs_attention"], async () => {
+    await collect("durable_runs", ["needs_attention", "updates"], async () => {
       const page = await this.deps.durable.listRunHistory({ workspaceId, limit: SOURCE_LIMIT });
       let omittedScope = false;
+      // An update leaves after the same 14 days its read receipt is kept, so a read failure never comes back unread.
+      const updateCutoff = new Date(Date.now() - RECENT_UPDATE_DAYS * 24 * 60 * 60 * 1000).toISOString();
       const visible = page.items.filter((run) => {
         const scope = runWorkspaceId(run);
         if (scope !== workspaceId) {
           omittedScope = true;
           return false;
         }
-        return run.status === "failed";
+        return run.status === "failed" && (isRetryableFailedRun(run) || run.updatedAt >= updateCutoff);
       });
       const detail = [
         page.nextCursor
@@ -532,8 +555,11 @@ export class InboxProjectionService {
           (run): OperatorInboxItem => ({
             id: `failed_run:${run.runId}`,
             kind: "failed_run",
-            group: "needs_attention",
-            title: "Recover failed run",
+            // A run Inbox can't retry (an admitted Chat turn, or one out of attempts) has nothing to decide, so it is
+            // an update the operator can mark read instead of a "Recover" item that never goes away.
+            ...(isRetryableFailedRun(run)
+              ? { group: "needs_attention" as const, title: "Recover failed run" }
+              : { group: "updates" as const, title: "Run failed" }),
             summary: bounded(
               redactLocalHomePaths(
                 run.recoverySummary || run.lastError || "The run failed. Review the run before retrying.",
