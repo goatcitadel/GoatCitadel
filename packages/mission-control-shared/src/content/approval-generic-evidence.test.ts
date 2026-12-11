@@ -24,6 +24,26 @@ it("keeps complete communications input in an expanded review block without trun
   expect(evidence?.changes).toContainEqual({ label: "Message: Reviewed action", content: input });
 });
 
+it("shows a Chat widget and an image prompt as exact review blocks, even on one line", () => {
+  const widget = buildApprovalReviewEvidenceModel({
+    toolName: "canvas.show",
+    reviewKind: "canvas.widget",
+    title: "Counter",
+    summary: "Show this HTML widget in an isolated frame in the current Chat.",
+    content: "<button>+1</button>",
+  });
+  expect(widget?.changes).toContainEqual({ label: "Widget content", content: "<button>+1</button>" });
+  expect(widget?.supporting).toContain("Title: Counter");
+  const image = buildApprovalReviewEvidenceModel({
+    toolName: "image.generate",
+    reviewKind: "image.generation",
+    prompt: "A goat on a mountain",
+    summary: "Generate 1 image and save it as an attachment in this Chat.",
+  });
+  expect(image?.changes).toContainEqual({ label: "Image prompt", content: "A goat on a mountain" });
+  expect(image?.supporting.join("\n")).not.toContain("Prompt: A goat");
+});
+
 describe("memory review evidence (U-LB-011)", () => {
   it.each([
     ["compact", buildApprovalEvidenceModel],

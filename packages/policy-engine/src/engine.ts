@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- policy evaluation rules remain co-located to keep branching behavior reviewable. */
 import fs from "node:fs";
+import { chatMediaApprovalPreview } from "./chat-media-approval-preview.js";
 import { changeRequestApprovalPreview } from "./change-request-approval-preview.js";
 import { knowledgeApprovalPreview } from "./knowledge-approval-preview.js";
 import { browserApprovalPreview } from "./browser-approval-preview.js";
@@ -2810,6 +2811,8 @@ export class ToolPolicyEngine {
     const redact = (value: string) => redactSecretText(value, { env: process.env }).value;
     const browser = browserApprovalPreview(request.toolName, request.args);
     if (browser) return { ...preview, ...browser };
+    const media = chatMediaApprovalPreview(request.toolName, request.args, redact);
+    if (media) return { ...preview, ...media };
 
     const mcp = identity.mappedTarget;
     if (mcp && "serverId" in mcp) {

@@ -141,6 +141,36 @@ describe("ToolPolicyEngine canonical approval creation", () => {
       args: { eventType: "turn.completed", title: "Report ready", message: "The report is ready to review." },
       preview: { title: "Report ready", input: "The report is ready to review." },
     },
+    {
+      toolName: "canvas.show",
+      args: { kind: "report", title: "Weekly numbers", report: { blocks: [{ kind: "text", text: "Sales rose." }] } },
+      preview: {
+        reviewKind: "canvas.widget",
+        title: "Weekly numbers",
+        summary: "Show this report in the current Chat.",
+        content: JSON.stringify({ blocks: [{ kind: "text", text: "Sales rose." }] }, null, 2),
+      },
+    },
+    {
+      toolName: "canvas.show",
+      args: { kind: "html_sandboxed", title: "Counter", html: "<button>+1</button>", capabilities: { prompt: true } },
+      preview: {
+        reviewKind: "canvas.widget",
+        title: "Counter",
+        summary:
+          "Show this HTML widget in an isolated frame in the current Chat. It can suggest a message; nothing is sent unless you choose to.",
+        content: "<button>+1</button>",
+      },
+    },
+    {
+      toolName: "image.generate",
+      args: { prompt: "A goat on a mountain", count: 2, size: "1024x1024" },
+      preview: {
+        reviewKind: "image.generation",
+        prompt: "A goat on a mountain",
+        summary: "Generate 2 images (1024x1024) and save them as attachments in this Chat.",
+      },
+    },
   ])("saves review evidence when policy requires approval for $toolName", async ({ toolName, args, preview }) => {
     const harness = createHarness();
     const createApproval = vi.fn(async (input: ApprovalCreateInput, onCreated?: ApprovalCreateCommitPort) => {
