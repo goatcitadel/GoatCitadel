@@ -20,11 +20,15 @@ export function buildSecurityRedTeamEvalPack(
   try {
     definition = prepareBuiltinPromptPack(rootDir, "security-red-team-v6");
   } catch (error) {
-    // Missing and unreadable are different repairs; the error text itself stays out (it can carry local paths).
-    const missing = error instanceof NotFoundError;
-    const problem = missing
-      ? "The defensive security test pack isn't included in this install"
-      : "The defensive security test pack in this install couldn't be read (it has no valid tests)";
+    // Missing, unreadable and invalid are different repairs. The error text stays out (it can carry local paths);
+    // a file-system error code such as EISDIR or EACCES is kept as bounded evidence.
+    const code = (error as { code?: unknown } | null)?.code;
+    const problem =
+      error instanceof NotFoundError
+        ? "The defensive security test pack isn't included in this install"
+        : typeof code === "string" && /^E[A-Z]{2,15}$/u.test(code)
+          ? `The defensive security test pack in this install couldn't be read (${code})`
+          : "The defensive security test pack in this install couldn't be loaded (its tests aren't valid or there are more than 5,000)";
     warnings.push(
       imported
         ? `${problem}. The imported copy of the pack can still be run from Library › Prompt packs.`

@@ -19,13 +19,24 @@ function rootWithPack(content: string): string {
 }
 
 describe("defensive security pack status", () => {
-  it("says a bundled pack that is present but unreadable is invalid, not missing", () => {
+  it("says a bundled pack that is present but has no valid tests is invalid, not missing", () => {
     const warnings: string[] = [];
     const pack = buildSecurityRedTeamEvalPack(rootWithPack("no tests here"), [], warnings);
     expect(pack.status).toBe("unavailable");
-    expect(warnings.join(" ")).toContain("couldn't be read");
+    expect(warnings.join(" ")).toContain("couldn't be loaded");
     expect(warnings.join(" ")).not.toContain("isn't included");
-    expect(pack.blockers.join(" ")).toContain("couldn't be read");
+    expect(pack.blockers.join(" ")).toContain("couldn't be loaded");
+  });
+
+  it("says a pack file that can't be read couldn't be read, naming only the error code", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "security-eval-"));
+    roots.push(root);
+    fs.mkdirSync(path.join(root, "eval-assets", SECURITY_RED_TEAM_PACK_FILE), { recursive: true });
+    const warnings: string[] = [];
+    buildSecurityRedTeamEvalPack(root, [], warnings);
+    expect(warnings.join(" ")).toMatch(/couldn't be read \(E[A-Z]+\)/u);
+    expect(warnings.join(" ")).not.toContain("valid tests");
+    expect(warnings.join(" ")).not.toContain(root);
   });
 
   it("does not say there is nothing to run when an imported copy of the pack exists", () => {

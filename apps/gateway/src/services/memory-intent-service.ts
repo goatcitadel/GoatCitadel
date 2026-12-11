@@ -47,10 +47,11 @@ export function classifyMemoryIntent(input: {
       /\b(?:use|prefer|want|from now on|usa|utiliza|prefiero|de ahora en adelante)\b/iu.test(content);
     const inferred =
       // "I want you to…", "I want to…" and "I like that, now…" are requests or reactions, not standing preferences,
-      // unless they say the wish holds from now on ("I want you to always…").
-      /^(?:i\s+(?:prefer|like(?!\s+(?:that|this|it)\b)|want(?!\s+(?:you|u|to)\b))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?|i\s+am\s+(?:a|an))\b/iu.test(
+      // unless the wish holds from now on ("I want you to always…", "I want to never…", "I like it when…")
+      // or asks to be remembered ("I want you to remember that…").
+      /^(?:i\s+(?:prefer|like(?!\s+(?:that|this)\b|\s+it\b(?!\s+when\b))|want(?!\s+(?:you|u|to)\b))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?|i\s+am\s+(?:a|an))\b/iu.test(
         content,
-      ) || /^i\s+want\s+(?:you|u)\s+to\s+(?:always|never)\b/iu.test(content);
+      ) || /^i\s+want\s+(?:(?:you|u)\s+to\s+(?:always|never|remember)|to\s+(?:always|never))\b/iu.test(content);
     if (!explicit && !correction && !inferred) continue;
     if (content.length > 1000) {
       base.truncated = true;
