@@ -1,11 +1,12 @@
-import type {
-  ImageAssetInput,
-  ImageGenerationPersistedArtifact,
-  ImageGenerationRequest,
-  ImageGenerationResponse,
-  LlmProviderSummary,
-  ModelUsageAttributionContext,
-  ToolInvokeRequest,
+import {
+  BudgetExceededError,
+  type ImageAssetInput,
+  type ImageGenerationPersistedArtifact,
+  type ImageGenerationRequest,
+  type ImageGenerationResponse,
+  type LlmProviderSummary,
+  type ModelUsageAttributionContext,
+  type ToolInvokeRequest,
 } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { LlmDispatchGuardRejectedError } from "../llm-dispatch-guard.js";
@@ -76,8 +77,38 @@ export async function assertChatImageBudget(
   const rows = await costLedger.summary("day", `${to.slice(0, 10)}T00:00:00.000Z`, to);
   const spent = rows.reduce((sum, row) => sum + row.costUsd, 0);
   if (!Number.isFinite(dailyUsdHardCap) || !Number.isFinite(spent) || spent >= dailyUsdHardCap) {
-    throw new Error("The daily installation model budget does not allow image generation.");
+    throw new BudgetExceededError("The daily installation model budget does not allow image generation.");
   }
+}
+
+type GenerateImage = (
+  input: ImageGenerationRequest,
+  attribution?: ModelUsageAttributionContext,
+) => Promise<ImageGenerationResponse>;
+
+/** Holds image generation that no Chat tool call governs (the composer's direct
+ * route) to the same daily installation budget as the `image.generate` tool. */
+export function createBudgetedImageGenerator(deps: {
+  costLedger: Parameters<typeof assertChatImageBudget>[0];
+  readDailyUsdHardCap(): number;
+  runWithDispatchGuard<T>(guard: () => Promise<void>, operation: () => Promise<T>): Promise<T>;
+  generate: GenerateImage;
+}): GenerateImage {
+  const checkBudget = () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap());
+  return async (input, attribution) => {
+    // Refuse a spent day before any usage intent exists, so a retry with the same
+    // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
+    await checkBudget();
+    return await deps
+      .runWithDispatchGuard(checkBudget, () => deps.generate(input, attribution))
+      .catch((error: unknown) => {
+        // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
+        if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
+          throw error.cause;
+        }
+        throw error;
+      });
+  };
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {

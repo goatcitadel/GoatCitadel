@@ -20,6 +20,7 @@ import {
   createVideoApprovalRoute,
   createVideoAwareToolGrantReader,
 } from "./media-generation/gateway-video-governance.js";
+import { createBudgetedImageGenerator } from "./media-generation/chat-image-tool.js";
 
 export function composeMcpAdministration(
   store: Pick<
@@ -93,7 +94,12 @@ export function composeToolsMcpRouteDependencies(
     llm: {
       approveVideoFollowUps: createVideoApprovalRoute(gateway),
       createChatCompletion: (request, attribution) => gateway.createChatCompletion(request, attribution),
-      generateImage: (input, attribution) => gateway.llmService.generateImage(input, attribution),
+      generateImage: createBudgetedImageGenerator({
+        costLedger: storage.costLedger,
+        readDailyUsdHardCap: () => gateway.config.assistant.budgets.dailyUsdHardCap,
+        runWithDispatchGuard: (guard, operation) => gateway.llmService.runWithDispatchGuard(guard, operation),
+        generate: (input, attribution) => gateway.llmService.generateImage(input, attribution),
+      }),
       getOpenAICodexOAuthStatus: () => gateway.llmService.getOpenAICodexOAuthStatus(),
       getLlmConfigWithDetails: () =>
         gateway.llmService.withPublicCodexStatusSnapshot(() => ({
