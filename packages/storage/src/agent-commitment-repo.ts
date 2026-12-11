@@ -10,6 +10,7 @@ import {
 import { CronJobRepository } from "./cron-job-repo.js";
 import { CronRunRepository } from "./cron-run-repo.js";
 import { commitmentSha256, readCommitmentCreatorReceipt } from "./commitment-creator-receipt.js";
+import { HELD_OCCURRENCE_RUN_STATUSES } from "./commitment-occurrence-schema.js";
 import type {
   AgentCommitmentCreatedBy,
   AgentCommitmentKind,
@@ -382,6 +383,18 @@ export class AgentCommitmentRepository {
    */
   public hasOpenBySession(sessionId: string): boolean {
     return this.hasOpenBySessionStmt.get({ sessionId }) !== undefined;
+  }
+
+  /** True while a commitment of this session has an occurrence run that still owns it (see the delete lock). */
+  public hasHeldOccurrenceBySession(sessionId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM agent_commitments c JOIN cron_runs r ON r.run_id = c.scheduled_run_id
+        WHERE c.session_id = ? AND r.status IN (${HELD_OCCURRENCE_RUN_STATUSES}) LIMIT 1`,
+        )
+        .get(sessionId) !== undefined
+    );
   }
 
   /** Exact operator review of inferred material. Claimed occurrences belong to cron, never this transition. */

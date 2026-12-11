@@ -22,7 +22,10 @@ import { PAUSE_DORMANT_NO_AGENT_CRON_JOBS_SQLITE_SQL } from "./pause-dormant-no-
 import { RESET_CHAT_REVIEW_DEPTH_SQLITE_SQL } from "./chat-review-depth-reset-migration.js";
 import { upgradeChatRoutedContextAdmissionSchema } from "./chat-routed-context-admission-schema.js";
 import { upgradeHeartbeatFeatureBindingSchema } from "./heartbeat-feature-binding-schema.js";
-import { upgradeCommitmentOccurrenceSchema } from "./commitment-occurrence-schema.js";
+import {
+  allowSettledCommitmentDeleteSqlite,
+  upgradeCommitmentOccurrenceSchema,
+} from "./commitment-occurrence-schema.js";
 import { upgradeRemoteWorkerAdmissionBindingSchema } from "./remote-worker-admission-binding-schema.js";
 import { createGovernedRemediationParentReservationSchema } from "./governed-remediation-parent-reservation-schema.js";
 import { upgradeGovernedRemediationResumeVersion } from "./governed-remediation-resume-version.js";
@@ -7631,6 +7634,7 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
           addColumnIfMissingIfTableExists(db, "tool_grants", "use_count", "INTEGER NOT NULL DEFAULT 0");
         },
       },
+      { version: 295, name: "commitment_settled_delete", up: allowSettledCommitmentDeleteSqlite },
     ],
   },
 ];
