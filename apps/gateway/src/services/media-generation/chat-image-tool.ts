@@ -94,12 +94,13 @@ export function createBudgetedImageGenerator(deps: {
   runWithDispatchGuard<T>(guard: () => Promise<void>, operation: () => Promise<T>): Promise<T>;
   generate: GenerateImage;
 }): GenerateImage {
-  return (input, attribution) =>
-    deps
-      .runWithDispatchGuard(
-        () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap()),
-        () => deps.generate(input, attribution),
-      )
+  const checkBudget = () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap());
+  return async (input, attribution) => {
+    // Refuse a spent day before any usage intent exists, so a retry with the same
+    // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
+    await checkBudget();
+    return await deps
+      .runWithDispatchGuard(checkBudget, () => deps.generate(input, attribution))
       .catch((error: unknown) => {
         // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
         if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
@@ -107,6 +108,7 @@ export function createBudgetedImageGenerator(deps: {
         }
         throw error;
       });
+  };
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {

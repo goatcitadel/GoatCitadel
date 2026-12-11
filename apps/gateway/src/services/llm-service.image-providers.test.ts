@@ -303,11 +303,15 @@ describe("image provider registry through LlmService", () => {
     }
   });
 
-  it("refuses direct route images with a 429 once the daily installation budget is spent", async () => {
+  it.each([
+    { label: "before any usage intent when the day is already spent", spend: [5], usageIntents: 0 },
+    { label: "at dispatch when spend reaches the cap after the first check", spend: [0, 5], usageIntents: 1 },
+  ])("refuses direct route images with a 429 $label", async ({ spend, usageIntents }) => {
     const f = fixture("fal", endpoints.fal, "fixture-key");
     const app = Fastify();
+    let reads = 0;
     const generateImage = createBudgetedImageGenerator({
-      costLedger: { summary: async () => [{ costUsd: 5 }] },
+      costLedger: { summary: async () => [{ costUsd: spend[Math.min(reads++, spend.length - 1)]! }] },
       readDailyUsdHardCap: () => 5,
       runWithDispatchGuard: (guard, operation) => f.service.runWithDispatchGuard(guard, operation),
       generate: (input, attribution) => f.service.generateImage(input, attribution),
@@ -318,6 +322,7 @@ describe("image provider registry through LlmService", () => {
       const result = await app.inject({
         method: "POST",
         url: "/api/v1/llm/images",
+        headers: { "Idempotency-Key": "budget-retry-key" },
         payload: { paidImageProvider: "fal", prompt: "draw" },
       });
       expect(result.statusCode).toBe(429);
@@ -325,6 +330,7 @@ describe("image provider registry through LlmService", () => {
         error: "The daily installation model budget does not allow image generation.",
         code: "BUDGET_EXCEEDED",
       });
+      expect(f.prepareDispatch).toHaveBeenCalledTimes(usageIntents);
       expect(f.fetch).not.toHaveBeenCalled();
     } finally {
       await app.close();

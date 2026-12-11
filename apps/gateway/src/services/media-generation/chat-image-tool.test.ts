@@ -120,10 +120,11 @@ describe("image.generate", () => {
     };
 
     it("refuses with a 429 once the daily installation budget is spent, before the provider is called", async () => {
-      const { generate, generateImage } = directFixture(2);
+      const { generate, generateImage, runWithDispatchGuard } = directFixture(2);
       const refusal = generateImage(input, attribution);
       await expect(refusal).rejects.toBeInstanceOf(BudgetExceededError);
       await expect(refusal).rejects.toMatchObject({ httpStatus: 429 });
+      expect(runWithDispatchGuard).not.toHaveBeenCalled();
       expect(generate).not.toHaveBeenCalled();
     });
 
