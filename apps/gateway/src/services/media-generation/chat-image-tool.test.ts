@@ -6,6 +6,7 @@ import {
   createBudgetedImageGenerator,
   runChatImageTool,
   selectChatImageProvider,
+  runBudgetedChatToolImage,
 } from "./chat-image-tool.js";
 
 const bytes = Buffer.from(
@@ -54,6 +55,23 @@ describe("image.generate", () => {
       modelUsageEventIds: ["usage"],
     });
     expect(JSON.stringify(result)).not.toContain(bytes.toString("base64"));
+  });
+
+  it("propagates cancellation during persistence and skips the remaining images", async () => {
+    const deps = fixture();
+    const controller = new AbortController();
+    const abortReason = new DOMException("Image generation cancelled", "AbortError");
+    deps.generate.mockResolvedValueOnce({
+      operation: "generate",
+      data: [{ b64Json: bytes.toString("base64") }, { b64Json: bytes.toString("base64") }],
+      modelUsageEventIds: ["usage"],
+    });
+    deps.uploadAttachment.mockImplementationOnce(async () => {
+      controller.abort(abortReason);
+      return { attachmentId: "stored", sha256 };
+    });
+    await expect(runChatImageTool({ ...request, signal: controller.signal }, deps)).rejects.toBe(abortReason);
+    expect(deps.uploadAttachment).toHaveBeenCalledTimes(1);
   });
 
   it.each(["../file.png", "C:\\private.png", "https://example.com/image.png"])(
@@ -125,6 +143,43 @@ describe("image.generate", () => {
       await expect(refusal).rejects.toBeInstanceOf(BudgetExceededError);
       await expect(refusal).rejects.toMatchObject({ httpStatus: 429 });
       expect(runWithDispatchGuard).not.toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it("shares dispatch admission with the Chat image tool until prior usage settles", async () => {
+      let spentUsd = 0;
+      const costLedger = { summary: vi.fn(async () => [{ costUsd: spentUsd }]) };
+      const release = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const toolGeneration = runBudgetedChatToolImage(costLedger, {
+        readDailyUsdHardCap: () => 2,
+        async generate(guard) {
+          await guard();
+          started.resolve();
+          await release.promise;
+          spentUsd = 2;
+        },
+      });
+      await started.promise;
+      const generate = vi.fn(async () => ({ created: 1, data: [] }));
+      const generateImage = createBudgetedImageGenerator({
+        costLedger,
+        readDailyUsdHardCap: () => 2,
+        async runWithDispatchGuard(guard, operation) {
+          await guard();
+          return operation();
+        },
+        generate,
+      });
+      const directGeneration = generateImage(input, attribution);
+      try {
+        await Promise.resolve();
+        expect(costLedger.summary).toHaveBeenCalledTimes(1);
+      } finally {
+        release.resolve();
+      }
+      await toolGeneration;
+      await expect(directGeneration).rejects.toBeInstanceOf(BudgetExceededError);
       expect(generate).not.toHaveBeenCalled();
     });
 

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, create as createRenderer, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -144,27 +144,12 @@ function installRealtimeBrowserMocks() {
       return peerConnection;
     }),
   });
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    value: {
-      mediaDevices: {
-        getUserMedia,
-      },
-    },
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  vi.stubGlobal("document", {
+    body: { appendChild: vi.fn() },
+    createElement: vi.fn(() => audioElement),
   });
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    value: {
-      body: {
-        appendChild: vi.fn(),
-      },
-      createElement: vi.fn(() => audioElement),
-    },
-  });
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: fetchMock,
-  });
+  vi.stubGlobal("fetch", fetchMock);
   return {
     audioElement,
     audioTrack,
@@ -176,32 +161,23 @@ function installRealtimeBrowserMocks() {
 }
 
 function installWindow() {
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem: (key: string) => localStorageState.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          localStorageState.set(key, value);
-        },
-      },
-      speechSynthesis,
-      SpeechSynthesisUtterance: class {
-        text: string;
-        constructor(text: string) {
-          this.text = text;
-        }
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => localStorageState.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        localStorageState.set(key, value);
       },
     },
+    speechSynthesis,
+    SpeechSynthesisUtterance: class {
+      text: string;
+      constructor(text: string) {
+        this.text = text;
+      }
+    },
   });
-  Object.defineProperty(globalThis, "FileReader", {
-    configurable: true,
-    value: FakeFileReader,
-  });
-  Object.defineProperty(globalThis, "atob", {
-    configurable: true,
-    value: (value: string) => Buffer.from(value, "base64").toString("binary"),
-  });
+  vi.stubGlobal("FileReader", FakeFileReader);
+  vi.stubGlobal("atob", (value: string) => Buffer.from(value, "base64").toString("binary"));
 }
 
 function Harness(props: {
@@ -274,7 +250,29 @@ async function flushAsyncEffects(cycles = 4) {
   }
 }
 
+const renderers = new Set<ReactTestRenderer>();
+
+function create(element: React.ReactElement): ReactTestRenderer {
+  const renderer = createRenderer(element);
+  renderers.add(renderer);
+  return renderer;
+}
+
+function unmount(renderer: ReactTestRenderer): void {
+  renderers.delete(renderer);
+  renderer.unmount();
+}
+
 describe("useChatMultimodalControls", () => {
+  afterEach(async () => {
+    try {
+      await act(async () => {
+        for (const renderer of renderers) unmount(renderer);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   // Spoken replies load the tag reader on demand; load it first so each reply is read inside act().
   beforeAll(async () => {
     await import("@goatcitadel/contracts/voice-reply-tags");
@@ -354,7 +352,7 @@ describe("useChatMultimodalControls", () => {
       await flushAsyncEffects();
     });
     expect(apiMocks.fetchVoiceStatus).toHaveBeenCalledTimes(1);
-    await act(async () => renderer.unmount());
+    await act(async () => unmount(renderer));
   });
 
   it("hydrates voice state, stores speech preference, and speaks new completed assistant replies", async () => {
@@ -392,7 +390,7 @@ describe("useChatMultimodalControls", () => {
       await flushAsyncEffects();
     });
     expect(speechSynthesis.speak).toHaveBeenCalledTimes(1);
-    await act(async () => renderer.unmount());
+    await act(async () => unmount(renderer));
   });
 
   it("reads a reply with the computer's voice first, speaking only its spoken words", async () => {
@@ -416,7 +414,7 @@ describe("useChatMultimodalControls", () => {
     // The computer's voice was unavailable, so the browser's voice read the same words.
     expect(speechSynthesis.speak).toHaveBeenCalledTimes(1);
     expect(speechSynthesis.speak.mock.calls[0]?.[0]).toMatchObject({ text: "We're having pasta." });
-    await act(async () => renderer.unmount());
+    await act(async () => unmount(renderer));
   });
 
   it("starts and stops push-to-talk while refreshing voice status", async () => {
@@ -451,7 +449,7 @@ describe("useChatMultimodalControls", () => {
       await flushAsyncEffects();
     });
     expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-1");
-    await act(async () => renderer.unmount());
+    await act(async () => unmount(renderer));
   });
 
   describe("hands-free talk", () => {
@@ -487,7 +485,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.open).not.toHaveBeenCalled();
       expect(latest!.controls.voiceTalkLoopEnabled).toBe(false);
       expect(latest!.controls.voiceTalkStrip).toBeNull();
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("listens hands-free and records the state on the talk session", async () => {
@@ -512,7 +510,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.close).toHaveBeenCalled();
       expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
       expect(latest!.controls.voiceTalkStrip).toBeNull();
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("cancels a Talk that is still starting when the desktop window hides", async () => {
@@ -561,7 +559,7 @@ describe("useChatMultimodalControls", () => {
         tone: "warning",
       });
       delete (window as Window & { chrome?: unknown }).chrome;
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("ends a talk session left running by a closed or reloaded page before starting", async () => {
@@ -584,7 +582,7 @@ describe("useChatMultimodalControls", () => {
       expect(stopOrder).toBeLessThan(apiMocks.startVoiceTalkSession.mock.invocationCallOrder[0]!);
       expect(latest!.controls.voiceTalkStrip).toBe("listening");
       expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("leaves Talk that is live in another tab alone and says so", async () => {
@@ -606,7 +604,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.open).not.toHaveBeenCalled();
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       expect(latest!.snapshot().errors.at(-1)?.value).toMatch(/another tab or window/);
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("ends Talk here when its session was stopped from another window", async () => {
@@ -625,7 +623,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.close).toHaveBeenCalled();
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       expect(latest!.snapshot().errors.at(-1)?.value).toMatch(/ended in another tab or window/);
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("keeps talking when its first message creates the conversation", async () => {
@@ -651,7 +649,7 @@ describe("useChatMultimodalControls", () => {
       expect(sendVoiceText).toHaveBeenCalledWith("start a plan");
       expect(microphoneMocks.close).not.toHaveBeenCalled();
       expect(latest!.controls.voiceTalkStrip).toBe("thinking");
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("ends Talk and clears the strip when the operator switches conversations", async () => {
@@ -672,7 +670,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.close).toHaveBeenCalled();
       expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
       expect(latest!.controls.voiceTalkStrip).toBeNull();
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("shows the blocked strip when the browser refuses the microphone", async () => {
@@ -690,7 +688,7 @@ describe("useChatMultimodalControls", () => {
       expect(latest!.controls.voiceTalkActive).toBe(false);
       expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
       expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("does not let a failed earlier Talk clear the strip of a newer one", async () => {
@@ -725,7 +723,7 @@ describe("useChatMultimodalControls", () => {
       });
       expect(latest!.controls.voiceTalkStrip).toBe("listening");
       expect(latest!.snapshot().errors.at(-1)?.value ?? null).not.toBe("transcription failed");
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("does not show an earlier Talk's error after a newer Talk started and stopped", async () => {
@@ -762,7 +760,7 @@ describe("useChatMultimodalControls", () => {
       });
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       expect(latest!.snapshot().errors.map((entry) => entry.value)).not.toContain("transcription failed");
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
 
     it("sends what was said as a Chat message", async () => {
@@ -785,7 +783,7 @@ describe("useChatMultimodalControls", () => {
       expect(apiMocks.transcribeVoice).toHaveBeenCalledWith(expect.objectContaining({ mimeType: "audio/wav" }));
       expect(sendVoiceText).toHaveBeenCalledWith("what is on my calendar");
       expect(latest!.controls.voiceTalkStrip).toBe("thinking");
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     });
   });
 
@@ -1280,7 +1278,7 @@ describe("useChatMultimodalControls", () => {
       await flushAsyncEffects();
     });
     await act(async () => {
-      renderer.unmount();
+      unmount(renderer);
       await flushAsyncEffects();
     });
     expect(speechSynthesis.cancel).toHaveBeenCalled();
@@ -1498,7 +1496,7 @@ describe("useChatMultimodalControls", () => {
       await act(async () => {
         release({ operation: "generate", data: [{ b64Json: "aW1hZ2U=" }] });
         await Promise.all([first, second]);
-        renderer.unmount();
+        unmount(renderer);
       });
       void first;
       void second;
@@ -1532,7 +1530,7 @@ describe("useChatMultimodalControls", () => {
       expect(latest!.snapshot().draft).toBe("draw a launch console");
       await expect(pending).resolves.toBe(false);
     } finally {
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     }
   });
 
@@ -1569,7 +1567,7 @@ describe("useChatMultimodalControls", () => {
         tone: "success",
       });
     } finally {
-      await act(async () => renderer.unmount());
+      await act(async () => unmount(renderer));
     }
   });
 });

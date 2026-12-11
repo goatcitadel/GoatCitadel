@@ -2938,9 +2938,10 @@ export class ToolPolicyEngine {
           const grant = await this.storage.toolGrants.lockUnrevokedGrantForReservedUse(reservedGrant.grantId);
           if (!grant || !isDeepStrictEqual(withoutUseCounters(grant), withoutUseCounters(reservedGrant))) return false;
         }
-        const current = await this.evaluateAccessInternal(request, options, reservation);
+        const current = await this.evaluateAccessInternal(request, options, reservation, false, managedFile);
         return (
           current.allowed &&
+          (approved || !current.requiresApproval) &&
           current.matchedGrantId === reservedGrant?.grantId &&
           (!scopedWrite || (current.wardEffect !== "require_dry_run" && current.wardEffect !== "redact"))
         );
