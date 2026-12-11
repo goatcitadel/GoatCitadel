@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
+/** Exercise the same guarded navigation through the control shown at this width. */
+export async function chooseWorkView(page, name) {
+  const navigation = page.getByRole("navigation", { name: "Work views", exact: true });
+  await navigation.waitFor({ state: "visible" });
+  const picker = navigation.getByRole("combobox", { name: "Work views: choose a section", exact: true });
+  if (await picker.isVisible()) {
+    await picker.selectOption({ label: name });
+  } else {
+    await navigation.getByRole("link", { name, exact: true }).click();
+  }
+}
+
 export function assertWorkDraftFields(actual, expected) {
   assert.deepEqual(actual, expected, "Unsent form fields must match the exact retained or discarded draft.");
 }
@@ -49,7 +61,7 @@ export async function keepWorkDraftOnLeave({ page, action, label }) {
 /** Actual unsent controls, explicit operator decisions, and browser Back only.
  * Runtime receipts and unknown/conflict assertions remain in the lifecycle owners. */
 export async function runWorkDraftLeaveProof({
-  page, form, fields, clearedFields, label, destinationLink, destinationPath,
+  page, form, fields, clearedFields, label, openDestination, destinationPath,
   reopen, destinationReady, selection, writes, documentCount, capture,
 }) {
   assertWorkDraftFields(await readFields(form, fields), clearedFields);
@@ -77,7 +89,7 @@ export async function runWorkDraftLeaveProof({
   const begin = async () => {
     // Inspect every accessible field before the leave modal hides the underlying owner form.
     assertWorkDraftFields(await readFields(form, fields), retainedFields);
-    await destinationLink.click();
+    await openDestination();
     const dialog = await leaveDialog(page, label);
     assertWorkDraftTransition({ before, after: await snapshot(), targetUrl, decision: "cancel" });
     return dialog;

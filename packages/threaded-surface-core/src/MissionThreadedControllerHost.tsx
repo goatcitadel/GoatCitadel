@@ -654,6 +654,10 @@ export function MissionThreadedControllerHost({
     canOpenBuildEditor,
     buildEditorUnavailable,
     sessionRail: chatSessionRailPresentation.sessionRailData,
+    onRefreshChat: () => {
+      setUiError(null);
+      void session.sessionData.refreshViewState({ refreshSidebar: true, refreshSession: "full", showIndicator: true });
+    },
     activeSessionSurfaceProps: activePresentation.activeSessionSurfaceProps
       ? { ...activePresentation.activeSessionSurfaceProps, draftHydrated }
       : activePresentation.activeSessionSurfaceProps,

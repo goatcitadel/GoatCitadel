@@ -42,7 +42,7 @@ export const COCKPIT_VISUAL_MANIFEST = [
     href,
     shell: "cockpit",
     readyText,
-    readySelector: `nav[aria-label="Work views"] a[aria-current="page"][href="${href}"]`,
+    readySelector: currentAreaViewSelector("Work views", href),
   })),
   ...[
     ["capabilities", "/library", "Candidates and mesh"],

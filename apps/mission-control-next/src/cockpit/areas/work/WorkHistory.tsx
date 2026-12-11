@@ -16,12 +16,14 @@ import { Section } from "../../ui/Section";
 import { EmptyState } from "../../ui/EmptyState";
 import { projectWorkHistory } from "./work-history";
 import { WorkRunHistory } from "./WorkRunHistory";
+import { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
 import { TimeText } from "../../ui/TimeText";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 
 export function WorkHistory() {
   const { activeWorkspaceId } = useUiPreferences();
   const workspaceId = activeWorkspaceId ?? "default";
+  const runs = useWorkspaceDurableRuns(workspaceId);
   const sessions = useQuery({
     queryKey: queryKeys.workSessions(workspaceId),
     queryFn: () => fetchChatSessions({ scope: "mission", workspaceId, view: "all", limit: 100 }),
@@ -38,25 +40,48 @@ export function WorkHistory() {
     !sessions.isError && !activity.isError && sessions.data && activity.data
       ? projectWorkHistory(sessions.data.items, activity.data.items, workspaceId)
       : null;
+  const empty =
+    history?.entries.length === 0 &&
+    !history.omittedUnscopedEvents &&
+    !sessions.data?.nextCursor &&
+    !activity.data?.nextCursor &&
+    runs.isSuccess &&
+    !runs.hasNextPage &&
+    runs.data.pages.every((page) => !page.items.length);
+  const header = (
+    <AreaHeader
+      title="History"
+      description="Saved runs, conversations, and recent activity in this workspace."
+      actions={
+        <Button
+          size="sm"
+          disabled={sessions.isFetching || activity.isFetching || (empty && runs.isFetching)}
+          onClick={() => {
+            if (empty) void runs.refetch();
+            void sessions.refetch();
+            void activity.refetch();
+          }}
+        >
+          <RefreshCw aria-hidden="true" className="size-4" />{" "}
+          {empty ? "Refresh history" : "Refresh conversations and activity"}
+        </Button>
+      }
+    />
+  );
+  if (empty)
+    return (
+      <section className={AREA_PAGE}>
+        {header}
+        <EmptyState
+          title="No work history yet"
+          description="Saved runs, conversations and recent activity for this workspace will appear here."
+        />
+      </section>
+    );
   return (
     <section className={AREA_PAGE}>
-      <AreaHeader
-        title="History"
-        description="Saved runs, conversations, and recent activity in this workspace."
-        actions={
-          <Button
-            size="sm"
-            disabled={sessions.isFetching || activity.isFetching}
-            onClick={() => {
-              void sessions.refetch();
-              void activity.refetch();
-            }}
-          >
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh conversations and activity
-          </Button>
-        }
-      />
-      <WorkRunHistory key={workspaceId} workspaceId={workspaceId} />
+      {header}
+      <WorkRunHistory key={workspaceId} workspaceId={workspaceId} query={runs} />
       <Section
         title="Conversations and recent activity"
         description="Recent activity is kept for a limited time. Open a conversation or run for its full saved record."

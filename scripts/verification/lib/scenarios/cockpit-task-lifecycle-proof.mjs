@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
-import { keepWorkDraftOnLeave, runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
+import { keepWorkDraftOnLeave, chooseWorkView, runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
 
 export function assertTaskCreated({ request, receipt, owner, workspaceId }) {
   assert.deepEqual(receipt, owner);
@@ -129,8 +129,7 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
           { label: "Description", value: "Unsent creation evidence " + suffix },
           { label: "Priority", value: "high", select: true }],
         clearedFields: { Title: "", Description: "", Priority: "normal" },
-        destinationLink: page.getByRole("navigation", { name: "Work views", exact: true })
-          .getByRole("link", { name: "History", exact: true }),
+        openDestination: () => chooseWorkView(page, "History"),
         destinationPath: "/work/history?shell=cockpit",
         destinationReady: () => page.getByRole("heading", { name: "History", exact: true }).waitFor(),
         reopen: () => page.getByRole("button", { name: "New task", exact: true }).click(),
@@ -162,7 +161,7 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
           { label: "Description", value: "Unsent detail evidence " + suffix },
           { label: "Priority", value: "urgent", select: true }],
         clearedFields: { Title: current.title, Description: current.description ?? "", Priority: current.priority },
-        destinationLink: page.getByRole("link", { name: "Back to Work", exact: true }),
+        openDestination: () => page.getByRole("link", { name: "Back to Work", exact: true }).click(),
         destinationPath: "/work?shell=cockpit",
         destinationReady: () => page.getByRole("heading", { name: "Board", exact: true }).waitFor(),
         reopen: () => details.waitFor(), selection, writes, documentCount: () => navigations,
@@ -269,10 +268,9 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
       await createPanel.getByRole("button", { name: "Confirm create", exact: true }).click();
       await createPanel.getByText(/create outcome is unconfirmed/).waitFor();
       assertTaskCreated({ ...lostCreate, owner: await read(lostCreate.receipt.taskId), workspaceId });
-      const nav = page.getByRole("navigation", { name: "Work views", exact: true });
       await keepWorkDraftOnLeave({ page, label: "New task",
-        action: () => nav.getByRole("link", { name: "History", exact: true }).click() });
-      await nav.getByRole("link", { name: "Board", exact: true }).click();
+        action: () => chooseWorkView(page, "History") });
+      await chooseWorkView(page, "Board");
       await page.getByRole("button", { name: "New task", exact: true }).click();
       assert.equal(await createPanel.getByRole("button", { name: "Review task", exact: true }).isDisabled(), true);
       const beforeHandoff = writes.length, documents = navigations;

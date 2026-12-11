@@ -11,7 +11,7 @@ import { ChatHeaderSubtitle, ChatSessionHeader } from "./ChatAreaChrome";
 import { ChatEmptyState, ChatSetupBanner, ChatSetupGate } from "./ChatSetupViews";
 import type { ChannelConversationContext } from "./channel-conversation";
 
-const media = vi.hoisted(() => ({ phone: false }));
+const media = vi.hoisted(() => ({ phone: false, workspace: "ready" }));
 vi.mock("@goatcitadel/mission-control-shared/hooks/useMediaQuery", () => ({
   useMediaQuery: (query: string) =>
     media.phone && (query === RESPONSIVE_QUERIES.phone || query === RESPONSIVE_QUERIES.belowDesktop),
@@ -19,7 +19,7 @@ vi.mock("@goatcitadel/mission-control-shared/hooks/useMediaQuery", () => ({
 
 vi.mock("../../data/use-citadel-name", () => ({ useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }) }));
 vi.mock("../../data/use-workspace-name", () => ({
-  useWorkspaceNameRead: () => ({ phase: "ready", name: "Sandbox" }),
+  useWorkspaceNameRead: () => ({ phase: media.workspace, name: "Sandbox" }),
 }));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeCitadelId: "personal", activeWorkspaceId: "sandbox" }),
@@ -498,8 +498,24 @@ describe("ChatEmptyState", () => {
   it("invites the first conversation when the list is empty", () => {
     renderEmpty({ missionSessions: [], search: "" });
     expect(container.textContent).toContain("Start your first conversation");
-    expect(container.textContent).toContain("Ask GoatCitadel anything. Your conversations will be listed here.");
+    expect(container.textContent).toContain("Help me plan my week");
     expect(container.textContent).not.toContain("Choose a conversation");
+  });
+
+  it("waits for workspace identity before showing first-use guidance", () => {
+    try {
+      media.workspace = "failed";
+      renderEmpty({ missionSessions: [], search: "" });
+      expect(container.textContent).toContain("No conversations to show");
+      expect(container.textContent).not.toContain("Start your first conversation");
+    } finally {
+      media.workspace = "ready";
+    }
+  });
+
+  it("does not infer a first visit after a failed read", () => {
+    renderEmpty({ missionSessions: [], search: "" }, { unavailable: true });
+    expect(container.textContent).not.toContain("Start your first conversation");
   });
 
   it("keeps Choose a conversation when there are conversations", () => {

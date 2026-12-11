@@ -41,7 +41,7 @@ const TABS = [
   { area: "chat", label: "Chat", path: "/chat", Icon: MessageSquare },
   { area: "inbox", label: "Inbox", path: "/inbox", Icon: Inbox },
   { area: "work", label: "Work", path: "/work", Icon: LayoutGrid },
-  { area: "library", label: "Library", path: "/library", Icon: Library },
+  { area: "library", label: "Library", path: "/library/files", Icon: Library },
 ] as const;
 
 export function MobileTabBar({

@@ -148,8 +148,8 @@ describe("native Library prompt packs", () => {
     await navigate("/library?shell=cockpit");
     const tabs = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Library sections"] a')];
     expect(tabs.length).toBeGreaterThan(0);
-    // The first section lists what skills and tools do not: candidates, proposals and mesh entries.
-    expect(tabs[0]?.textContent).toBe("Candidates and mesh");
+    expect(tabs[0]?.textContent).toBe("Files");
+    expect(tabs.at(-1)?.textContent).toBe("Candidates and mesh");
     expect(LIBRARY_SECTION_LABELS.capabilities).toBe("Candidates and mesh");
     for (const tab of tabs) {
       const section = (new URL(tab.href, "http://cockpit.invalid").pathname.split("/")[2] ??

@@ -2,10 +2,11 @@ import {
   hasUnsettledChatContextMutation,
   CHAT_CONTEXT_RELOAD_NOTE,
 } from "@goatcitadel/mission-control-shared/state/scoped-operation-attempts";
-import type { SheetOwner, ReloadReview } from "./sheet-owner-types";
+import type { SheetOwner, ReloadReview, SheetProps } from "./sheet-owner-types";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,7 +14,6 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
-  type ReactNode,
 } from "react";
 import { registerCockpitSheetBack } from "../app/cockpit-back-guard";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
@@ -29,6 +29,7 @@ import {
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { PendingDialog } from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
 import { readCockpitHistory, subscribeCockpitHistory } from "../app/cockpit-history";
+import { SheetVisibility } from "./sheet-visibility";
 import { Dialog } from "./Dialog";
 import { Button } from "./Button";
 
@@ -45,16 +46,8 @@ export function Sheet({
   onCloseAutoFocus,
   closeLabel = "Close sheet",
   contentClassName,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  children: ReactNode;
-  sideOnDesktop?: boolean;
-  closeLabel?: string;
-  contentClassName?: string;
-  onCloseAutoFocus?: ComponentProps<DrawerContent>["onCloseAutoFocus"];
-}) {
+}: SheetProps) {
+  const visible = useContext(SheetVisibility);
   const isDesktop = useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
   const close = useRef(onOpenChange);
   close.current = onOpenChange;
@@ -292,6 +285,8 @@ export function Sheet({
     setReview((value) => (value === saved ? undefined : value));
     window.location.reload();
   };
+  // A hidden Activity disconnects animation listeners before the exit animation can unmount the portal.
+  if (!visible) return null;
   return (
     <>
       {Drawer ? (

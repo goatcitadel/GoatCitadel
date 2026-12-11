@@ -26,7 +26,7 @@ export function ChatSessionHeader(props: Parameters<typeof ChatSessionHeaderRow>
   return (
     <>
       <ChatSessionHeaderRow {...props} />
-      <ChatHostStatus status={props.input.hostStatus} />
+      <ChatHostStatus status={props.input.hostStatus} onRefresh={props.input.onRefreshChat} />
     </>
   );
 }

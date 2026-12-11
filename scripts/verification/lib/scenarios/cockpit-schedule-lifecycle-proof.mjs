@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
-import { runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
+import { chooseWorkView, runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
 
 // Weekly scheduling is supported by the canonical simple-cron owner.
 const FUTURE_SCHEDULE = "0 0 * * 0 UTC";
@@ -184,9 +184,7 @@ export async function runCockpitScheduleLifecycleProof({
               { label: "Action", value: "cost_report", select: true },
             ],
             clearedFields: { Name: "", "Cron schedule": "0 9 * * *", Action: "task" },
-            destinationLink: page
-              .getByRole("navigation", { name: "Work views", exact: true })
-              .getByRole("link", { name: "History", exact: true }),
+            openDestination: () => chooseWorkView(page, "History"),
             destinationPath: "/work/history?shell=cockpit",
             destinationReady: () => page.getByRole("heading", { name: "History", exact: true }).waitFor(),
             reopen: () => page.getByRole("button", { name: "New schedule", exact: true }).click(),
@@ -286,20 +284,14 @@ export async function runCockpitScheduleLifecycleProof({
           await detail.getByRole("button", { name: "Run now", exact: true }).click();
           await detail.getByRole("button", { name: "Run schedule now", exact: true }).click();
           await observed;
-          await page
-            .getByRole("navigation", { name: "Work views", exact: true })
-            .getByRole("link", { name: "History", exact: true })
-            .click();
+          await chooseWorkView(page, "History");
           const settledRead = page.waitForResponse(
             (reply) => reply.request().method() === "GET" && new URL(reply.url()).pathname === routeFor(seed.jobId),
           );
           releaseRead();
           await settledRead;
           releaseRead = undefined;
-          await page
-            .getByRole("navigation", { name: "Work views", exact: true })
-            .getByRole("link", { name: "Schedules", exact: true })
-            .click();
+          await chooseWorkView(page, "Schedules");
           await select(seed.name);
           assert.equal(
             writes.some((item) => item.pathname.endsWith("/run")),
@@ -331,9 +323,8 @@ export async function runCockpitScheduleLifecycleProof({
             receipt: committed,
             owner: await read(seed.jobId),
           });
-          const nav = page.getByRole("navigation", { name: "Work views", exact: true });
-          await nav.getByRole("link", { name: "History", exact: true }).click();
-          await nav.getByRole("link", { name: "Schedules", exact: true }).click();
+          await chooseWorkView(page, "History");
+          await chooseWorkView(page, "Schedules");
           await select(seed.name);
           // The query cache may still show the pre-request record. Both the old and freshly read controls must stay locked.
           for (const name of ["Run now", "Delete schedule…"])

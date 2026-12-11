@@ -1,6 +1,8 @@
 import type { OnboardingState } from "@goatcitadel/contracts";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { useCitadelNameRead } from "../../data/use-citadel-name";
+import { useWorkspaceNameRead } from "../../data/use-workspace-name";
 import { Button } from "../../ui/Button";
 import { chatSetupProgress } from "./chat-setup-progress";
 import { startConversation } from "./conversation-reuse";
@@ -57,11 +59,13 @@ export function ChatSetupGate({
 
 export function ChatEmptyState({
   rail,
+  unavailable,
   onOpenConversations,
   railYields = false,
   onboarding,
   onSetup,
 }: {
+  unavailable?: boolean;
   rail: MissionThreadedRenderSurfaceInput["sessionRail"];
   /** Below the desktop rail the list is behind the header's Conversations button; the empty state offers it too. */
   onOpenConversations?: () => void;
@@ -69,10 +73,15 @@ export function ChatEmptyState({
   onboarding?: { data?: OnboardingState; isError: boolean };
   onSetup?: () => void;
 }) {
-  const { activeWorkspaceId } = useUiPreferences();
+  const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
+  const workspace = useWorkspaceNameRead(activeCitadelId, activeWorkspaceId);
+  const citadel = useCitadelNameRead(activeCitadelId, true);
+  const scopeReady = workspace.phase === "ready" && citadel.phase === "ready";
   const historyUnavailable = rail.historyUnavailable === true;
   // Only a plain Recent list with nothing in it is a first conversation; a search or the archive that found nothing is not.
   const first =
+    scopeReady &&
+    !unavailable &&
     !historyUnavailable &&
     rail.historyView === "active" &&
     !rail.search?.trim() &&
@@ -83,6 +92,7 @@ export function ChatEmptyState({
     !rail.loadingMoreSessions &&
     !rail.missionSessions.length &&
     !rail.externalSessions?.length;
+  const unconfirmed = !rail.missionSessions.length && !rail.externalSessions?.length && (unavailable || !scopeReady);
   const progress = first ? chatSetupProgress(onboarding) : undefined;
   const needsSetup = Boolean(onSetup && progress && !progress.modelReady);
   return (
@@ -93,12 +103,14 @@ export function ChatEmptyState({
         </p>
       ) : (
         <>
-          <p className="text-lg font-semibold text-fg">
+          <p className="text-lg font-semibold text-fg lg:text-2xl">
             {historyUnavailable
               ? "Couldn't confirm conversation history"
               : first
                 ? "Start your first conversation"
-                : "Choose a conversation"}
+                : unconfirmed
+                  ? "No conversations to show"
+                  : "Choose a conversation"}
           </p>
           <p className="max-w-sm text-sm text-fg-secondary">
             {needsSetup
@@ -106,8 +118,10 @@ export function ChatEmptyState({
               : historyUnavailable
                 ? "You can still start a new conversation."
                 : first
-                  ? "Ask GoatCitadel anything. Your conversations will be listed here."
-                  : "Pick one from the list, or start a new conversation."}
+                  ? "Try “Help me plan my week” or “Draft a reply to this email.”"
+                  : unconfirmed
+                    ? "Check your workspace and connection, then try again."
+                    : "Pick one from the list, or start a new conversation."}
           </p>
           <div className="flex flex-wrap justify-center gap-2">
             {onOpenConversations ? (
@@ -125,6 +139,7 @@ export function ChatEmptyState({
             ) : (
               <Button
                 variant="primary"
+                className="lg:min-h-11 lg:px-6"
                 onClick={() => startConversation(rail, activeWorkspaceId ?? undefined)}
                 disabled={rail.creatingSession}
               >
@@ -134,7 +149,7 @@ export function ChatEmptyState({
           </div>
           {first ? (
             <details className="max-w-sm text-left text-sm text-fg-secondary">
-              <summary className="cursor-pointer py-1 text-center font-medium text-accent">
+              <summary className="cursor-pointer py-1 max-sm:py-3 text-center font-medium text-accent">
                 See a sample approval
               </summary>
               <dl className="mt-2 space-y-2 border-t border-line-subtle pt-2">
