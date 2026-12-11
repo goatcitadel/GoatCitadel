@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { verifyMaterializedBackupAtPath } from "./gateway/backup-verify.js";
+import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
 import { PRE_UPGRADE_BACKUP_PREFIX } from "./backup-paths.js";
 import {
   assertStablePublishedBackupDirectory,
@@ -95,6 +96,17 @@ export class LatestBackupTrustReader {
     private readonly inspectDump: (dumpPath: string) => Promise<void>,
   ) {
     this.now = clock.now ?? Date.now;
+  }
+
+  /** Reads the newest of `published` (newest first) and adds what made it and how the backup schedule stands. */
+  public async readWithSchedule(
+    backupDir: string,
+    published: readonly [PublishedBackupEntry, ...PublishedBackupEntry[]],
+    readCronJob: (jobId: string) => unknown,
+  ): Promise<LatestBackupTrustInspection> {
+    return withBackupSchedule(await this.read(backupDir, published[0]), published, () =>
+      readCronJob(PRIVATE_BETA_BACKUP_JOB_ID),
+    );
   }
 
   public async read(backupDir: string, latest: PublishedBackupEntry): Promise<LatestBackupTrustInspection> {
