@@ -28,11 +28,11 @@ import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { StatusBadge } from "../../ui/StatusBadge";
-import { healthOverviewState, type HealthCheck } from "./health-overview";
+import { healthOverviewState, withScheduledBackupDetail, type HealthCheck } from "./health-overview";
 import { deriveSystemHealthChecks, HEALTH_SOURCE_LABELS } from "./system-health";
 import { formatAbsoluteTime } from "@goatcitadel/mission-control-shared/content/format";
 import { TimeText } from "../../ui/TimeText";
-import { backupTrustFromInbox } from "./backup-trust";
+import { backupTrustFromInbox, scheduledBackupStaleness } from "./backup-trust";
 import { useOperatorInbox } from "../../data/use-operator-inbox";
 import { inboxMatchesWorkspace } from "../inbox/inbox-presentation";
 import { loadSystemHealthSources, type SystemHealthSources } from "./system-health-sources";
@@ -138,7 +138,16 @@ export function HealthOverview() {
     sources?.summary.state === "current" ? sources.summary.value.backups.latest : undefined,
   );
   const error = describeApiError(health.error);
-  const checks = sources ? deriveSystemHealthChecks(sources, desktopUpdates, backupTrust) : [];
+  const scheduleStale = scheduledBackupStaleness(
+    !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined,
+  );
+  const checks = sources
+    ? withScheduledBackupDetail(
+        deriveSystemHealthChecks(sources, desktopUpdates, backupTrust),
+        scheduleStale?.since,
+        scheduleStale?.newestBackupKind,
+      )
+    : [];
   const { heading } = healthOverviewState(checks);
   const generatedAt = sources?.summary.state === "current" ? Date.parse(sources.summary.value.generatedAt) : Number.NaN;
   const unavailable = sources ? Object.entries(sources).filter(([, source]) => source.state === "unavailable") : [];

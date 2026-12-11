@@ -10,6 +10,16 @@ import type { LatestBackupTrustInspection } from "./backup-retention-service.js"
 import type { DaemonStatus } from "./daemon-route-service.js";
 
 const BACKUP_STALE_MS = 24 * 60 * 60 * 1000;
+/** A daily schedule that has not published for a day and a half has missed at least one run. */
+const SCHEDULED_BACKUP_STALE_MS = 36 * 60 * 60 * 1000;
+
+/** When the schedule is on but stopped publishing while other backups kept the newest one fresh: its last backup. */
+function scheduledBackupStaleSince(inspection: LatestBackupTrustInspection, now: number): string | undefined {
+  if (inspection.kind === "scheduled" || inspection.scheduledBackupsEnabled !== true) return undefined;
+  const last = inspection.latestScheduledCreatedAt;
+  const lastMs = last ? Date.parse(last) : Number.NaN;
+  return Number.isFinite(lastMs) && now - lastMs > SCHEDULED_BACKUP_STALE_MS ? last : undefined;
+}
 const GROUPS: readonly OperatorInboxGroup[] = ["needs_decision", "proposals", "needs_attention", "updates"];
 
 export function label(value: string): string {
@@ -106,21 +116,34 @@ export function projectInboxBackupTrust(
     };
   const observedAt = inspection.observedAt ?? new Date(now).toISOString();
   const age = inspection.createdAt ? Date.parse(inspection.createdAt) : NaN;
-  const stale = !Number.isFinite(age) || now - age > BACKUP_STALE_MS;
   const verified = inspection.verified === true && inspection.contractVerified === true;
+  const scheduledStaleSince = verified ? scheduledBackupStaleSince(inspection, now) : undefined;
+  const stale = !Number.isFinite(age) || now - age > BACKUP_STALE_MS || scheduledStaleSince !== undefined;
   const summary = !verified
     ? "The latest installation-wide backup failed exact-byte or restore-contract verification."
-    : stale
-      ? "The latest verified installation-wide backup is older than 24 hours or has no valid creation time."
-      : null;
+    : scheduledStaleSince
+      ? `Scheduled backups haven't run since ${scheduledStaleSince.slice(0, 10)}. The newest backup was ${
+          inspection.kind === "pre_upgrade" ? "made before an upgrade" : "made by hand"
+        }.`
+      : stale
+        ? "The latest verified installation-wide backup is older than 24 hours or has no valid creation time."
+        : null;
   return {
     items: summary
       ? [
           {
-            id: verified ? "backup_trust:stale" : "backup_trust:failed",
+            id: !verified
+              ? "backup_trust:failed"
+              : scheduledStaleSince
+                ? "backup_trust:schedule_stale"
+                : "backup_trust:stale",
             kind: "backup_trust",
             group: "needs_attention",
-            title: verified ? "Backup proof is stale" : "Backup verification needs review",
+            title: !verified
+              ? "Backup verification needs review"
+              : scheduledStaleSince
+                ? "Scheduled backups stopped"
+                : "Backup proof is stale",
             summary,
             createdAt: observedAt,
             source: { workspaceId },
@@ -140,6 +163,7 @@ export function projectInboxBackupTrust(
               : ("verified" as const),
       ...(inspection.backupId ? { backupId: inspection.backupId } : {}),
       ...(inspection.createdAt ? { createdAt: inspection.createdAt } : {}),
+      ...(scheduledStaleSince ? { scheduledStaleSince, newestBackupKind: inspection.kind } : {}),
       observedAt,
     },
     detail: cached

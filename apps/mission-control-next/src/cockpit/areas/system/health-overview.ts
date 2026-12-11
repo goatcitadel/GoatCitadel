@@ -1,7 +1,7 @@
 import type { HealthSummaryResponse } from "@goatcitadel/mission-control-shared/api/types";
 import type { StatusTone } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { describeRuntimeService } from "@goatcitadel/mission-control-shared/content/runtime-service";
-import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { formatDate, plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { BackupTrustState } from "./backup-trust";
 
 /** Runtime controls and backup records live on the native System › Runtime page. */
@@ -29,6 +29,28 @@ export interface HealthCheck {
   lastKnown?: string;
   /** Something the operator has not set up. It is shown, but never counted as missing proof. */
   notSetUp?: boolean;
+}
+
+/**
+ * The newest backup can be fresh and verified while the daily schedule has stopped, because an upgrade or a person
+ * made a backup since. The Gateway reports when the schedule last published; this names it on the Backups check.
+ */
+export function withScheduledBackupDetail(
+  checks: readonly HealthCheck[],
+  scheduledStaleSince: string | undefined,
+  newestBackupKind: "scheduled" | "pre_upgrade" | "manual" = "pre_upgrade",
+): HealthCheck[] {
+  if (!scheduledStaleSince) return [...checks];
+  const newest = newestBackupKind === "manual" ? "made by hand" : "made before an upgrade";
+  return checks.map((check) =>
+    check.id === "backups" && (check.status.label === "Verified" || check.status.label === "Stale")
+      ? {
+          ...check,
+          status: { label: "Needs attention", tone: "waiting" },
+          detail: `Scheduled backups haven't run since ${formatDate(scheduledStaleSince)}. The newest backup was ${newest}.`,
+        }
+      : check,
+  );
 }
 
 export function backupHealthCheck(trust: BackupTrustState | undefined, hasRecord: boolean): HealthCheck {

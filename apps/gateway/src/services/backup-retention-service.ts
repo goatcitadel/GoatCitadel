@@ -38,7 +38,11 @@ import {
   publishRestoredFile,
 } from "./backup-restore-destination.js";
 import { ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
-import { LatestBackupTrustReader, type LatestBackupTrustInspection } from "./backup-trust-inspection.js";
+import {
+  LatestBackupTrustReader,
+  withBackupSchedule,
+  type LatestBackupTrustInspection,
+} from "./backup-trust-inspection.js";
 import { PRE_UPGRADE_BACKUP_PREFIX, resolveBackupDirectory, resolveBackupPathWithinDirectory } from "./backup-paths.js";
 import {
   postgresBackupAncillaryEnvironment,
@@ -57,6 +61,7 @@ import {
   SqliteRestoreRecoveryError,
 } from "./sqlite-restore-publish.js";
 import { isUpgradeBackupBookkeepingPath } from "./upgrade-backup-files.js";
+import { PRIVATE_BETA_BACKUP_JOB_ID } from "./gateway/cron-job-ids.js";
 
 const RETENTION_SETTINGS_KEY = "retention_policy";
 const CONFIG_GENERATION_TEMP_FILE_PATTERN = /^\..+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/iu;
@@ -384,13 +389,14 @@ export class BackupRetentionService {
    */
   public async inspectLatestBackupTrust(): Promise<LatestBackupTrustInspection | undefined> {
     const backupDir = this.getBackupDirectory();
-    const latest = (await listFilesSafe(backupDir))
+    const published = (await listFilesSafe(backupDir))
       .filter((entry) => entry.isDirectory() && entry.name.endsWith(".backup"))
-      .sort((left, right) => right.mtimeMs - left.mtimeMs)[0];
-    if (!latest) {
-      return undefined;
-    }
-    return this.trustReader.read(backupDir, latest);
+      .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    const latest = published[0];
+    if (!latest) return undefined;
+    return withBackupSchedule(await this.trustReader.read(backupDir, latest), published, () =>
+      this.storage.cronJobs?.get(PRIVATE_BETA_BACKUP_JOB_ID),
+    );
   }
 
   public async createBackup(input?: {

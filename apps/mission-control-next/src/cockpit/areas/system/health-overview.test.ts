@@ -5,9 +5,11 @@ import { backupTrustFromInbox } from "./backup-trust";
 import {
   BACKUP_INSPECT_PATH,
   RUNTIME_INSPECT_PATH,
+  backupHealthCheck,
   deriveHealthChecks,
   describeRuntimeService,
   summarizeHealthChecks,
+  withScheduledBackupDetail,
 } from "./health-overview";
 
 const healthy: HealthSummaryResponse = {
@@ -258,5 +260,21 @@ describe("skill removal cleanup", () => {
     for (const health of [{ ...healthy, skillRemovalCleanup: { leftFolders: 0 } }, healthy]) {
       expect(deriveHealthChecks(health).some((check) => check.id === "skill_cleanup")).toBe(false);
     }
+  });
+});
+
+describe("withScheduledBackupDetail", () => {
+  it("says scheduled backups stopped instead of Verified", () => {
+    const checks = [backupHealthCheck("stale", true)];
+    const [check] = withScheduledBackupDetail(checks, "2026-12-01T10:30:00.000Z");
+    expect(check?.status.label).toBe("Needs attention");
+    expect(check?.detail).toMatch(
+      /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
+    );
+  });
+
+  it("leaves the backups check alone when the schedule is fine", () => {
+    const checks = [backupHealthCheck("verified", true)];
+    expect(withScheduledBackupDetail(checks, undefined)).toEqual(checks);
   });
 });

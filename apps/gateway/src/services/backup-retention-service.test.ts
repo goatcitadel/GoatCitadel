@@ -23,6 +23,33 @@ afterEach(async () => {
 });
 
 describe("BackupRetentionService", () => {
+  it("says when the newest backup came from an upgrade and when the schedule last ran", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-kinds-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    const scheduled = path.join(backupDir, "private-beta-20261201.backup");
+    const upgrade = path.join(backupDir, "pre-upgrade-0.9.12.backup");
+    await fs.mkdir(scheduled);
+    await fs.mkdir(upgrade);
+    const scheduledAt = Date.parse("2026-12-01T10:30:00.000Z") / 1000;
+    const upgradeAt = Date.parse("2026-12-10T22:00:00.000Z") / 1000;
+    await fs.utimes(scheduled, scheduledAt, scheduledAt);
+    await fs.utimes(upgrade, upgradeAt, upgradeAt);
+    const service = new BackupRetentionService({
+      storage: createStorageMock({
+        sqliteSourcePath: path.join(rootDir, "data", "index.db"),
+        backupJob: { enabled: true },
+      }),
+      config: createConfig(rootDir),
+    });
+
+    await expect(service.inspectLatestBackupTrust()).resolves.toMatchObject({
+      kind: "pre_upgrade",
+      latestScheduledCreatedAt: "2026-12-01T10:30:00.000Z",
+      scheduledBackupsEnabled: true,
+    });
+  });
+
   it("refuses to replace the backup directory itself", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-output-root-");
@@ -2017,6 +2044,7 @@ function createStorageMock(options?: {
   audit?: unknown;
   sqliteSourcePath?: string;
   snapshotImpl?: (destinationPath: string) => Promise<void>;
+  backupJob?: { enabled: boolean };
 }) {
   let stored = options?.systemSetting;
   const createSqliteSnapshot = vi.fn(async (destinationPath: string) => {
@@ -2051,6 +2079,9 @@ function createStorageMock(options?: {
     },
     realtimeEvents: {
       pruneOlderThan: vi.fn(),
+    },
+    cronJobs: {
+      get: vi.fn(async () => options?.backupJob),
     },
     createSqliteSnapshot,
   } as never;

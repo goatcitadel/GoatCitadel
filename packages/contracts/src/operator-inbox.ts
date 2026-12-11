@@ -75,6 +75,10 @@ export interface OperatorInboxSourceCoverage {
     backupId?: string;
     createdAt?: string;
     observedAt: string;
+    /** Set when the daily schedule is on but its newest backup is over 36 hours old: when that backup was made. */
+    scheduledStaleSince?: string;
+    /** What made the newest backup, when scheduledStaleSince is set. */
+    newestBackupKind?: "scheduled" | "pre_upgrade" | "manual";
   };
 }
 
