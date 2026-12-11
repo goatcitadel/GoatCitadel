@@ -6,6 +6,7 @@ import type {
   ToolInvokeRequest,
 } from "@goatcitadel/contracts";
 import {
+  BROWSER_ERRAND_GOAL_MAX_CHARS,
   ErrandBrowserLaunchError,
   type ErrandBrowserSession,
   type ErrandOverlayEvent,
@@ -58,7 +59,6 @@ export const ERRAND_PLANNED_BEFORE_TAKEOVER_MESSAGE =
   "The operator took over after that screenshot, so nothing was run. Look at the screen again.";
 /** The window stays on the final page this long after an errand, then closes. */
 export const ERRAND_IDLE_CLOSE_MS = 15 * 60_000;
-const ERRAND_GOAL_MAX_CHARS = 2_000;
 const STATUS_HISTORY_LIMIT = 20;
 const VIEWPORT_CENTER = { x: 640, y: 400 } as const;
 
@@ -370,7 +370,8 @@ export class BrowserErrandService {
     if (this.disposed) {
       throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
     }
-    const goal = typeof request.args.goal === "string" ? request.args.goal.trim().slice(0, ERRAND_GOAL_MAX_CHARS) : "";
+    const goal =
+      typeof request.args.goal === "string" ? request.args.goal.trim().slice(0, BROWSER_ERRAND_GOAL_MAX_CHARS) : "";
     const turnId = request.turnId?.trim();
     const toolRunId = request.toolRunId?.trim();
     await this.assertAllowed();

@@ -3,6 +3,12 @@ import {
   isOfficialResearchSearchInvocation,
   resolveOfficialSearchProviders,
 } from "./research-search-official-providers.js";
+import {
+  BROWSER_ERRAND_GOAL_MAX_CHARS,
+  BROWSER_ERRAND_TOOL_NAME,
+  DESKTOP_ERRAND_GOAL_MAX_CHARS,
+  DESKTOP_ERRAND_TOOL_NAME,
+} from "./tool-registry.js";
 
 const STATE_ACTIONS: Readonly<Record<string, string>> = {
   "browser.cookies.get": "Read cookies",
@@ -14,10 +20,19 @@ const STATE_ACTIONS: Readonly<Record<string, string>> = {
   "browser.context.configure": "Configure the browser session",
 };
 
-const ERRAND_TARGETS: Readonly<Record<string, string>> = {
-  "browser.errand": "GoatCitadel's own browser window on this PC",
-  "desktop.errand": "The Windows app selected on this PC",
-};
+const ERRAND_TARGETS: Readonly<Record<string, { target: string; maxChars: number; overLimit: "truncate" | "refuse" }>> =
+  {
+    [BROWSER_ERRAND_TOOL_NAME]: {
+      target: "GoatCitadel's own browser window on this PC",
+      maxChars: BROWSER_ERRAND_GOAL_MAX_CHARS,
+      overLimit: "truncate",
+    },
+    [DESKTOP_ERRAND_TOOL_NAME]: {
+      target: "The Windows app selected on this PC",
+      maxChars: DESKTOP_ERRAND_GOAL_MAX_CHARS,
+      overLimit: "refuse",
+    },
+  };
 
 export function browserApprovalPreview(
   toolName: string,
@@ -25,16 +40,21 @@ export function browserApprovalPreview(
 ): Record<string, unknown> | undefined {
   const text = (value: unknown) =>
     typeof value === "string" && value.trim() ? redactSecretText(value.trim(), { env: process.env }).value : undefined;
-  const errandTarget = ERRAND_TARGETS[toolName];
-  if (errandTarget && Object.hasOwn(ERRAND_TARGETS, toolName)) {
-    // Starting an errand: the goal is the exact thing approved. Each risky step inside it still gets its own approval.
-    const goal = text(args.goal);
+  const errand = Object.hasOwn(ERRAND_TARGETS, toolName) ? ERRAND_TARGETS[toolName] : undefined;
+  if (errand) {
+    // Starting an errand: the goal is the exact thing approved, normalized as the errand service will run it.
+    const trimmed = typeof args.goal === "string" ? args.goal.trim() : "";
+    // A desktop errand refuses an over-long goal, so there is nothing to approve; a browser errand runs its head.
+    if (!trimmed || (errand.overLimit === "refuse" && trimmed.length > errand.maxChars)) return undefined;
+    const cut = trimmed.length > errand.maxChars;
+    const goal = text(trimmed.slice(0, errand.maxChars));
     if (!goal) return undefined;
     return {
-      target: errandTarget,
+      target: errand.target,
       input: goal,
       summary:
-        "Start this errand. It asks again before spending money, sending, deleting, or changing account settings.",
+        "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings." +
+        (cut ? ` Only the first ${errand.maxChars} characters of the goal are used.` : ""),
     };
   }
   if (toolName === "browser.search") {

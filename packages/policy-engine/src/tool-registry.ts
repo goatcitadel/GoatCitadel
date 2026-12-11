@@ -56,6 +56,10 @@ export const CODE_MODE_REQUEST_TOOL_NAME = "code_mode.request";
  */
 export const BROWSER_ERRAND_TOOL_NAME = "browser.errand";
 export const DESKTOP_ERRAND_TOOL_NAME = "desktop.errand";
+/** A browser errand runs only the first this-many characters of its trimmed goal; its approval preview shows the same. */
+export const BROWSER_ERRAND_GOAL_MAX_CHARS = 2_000;
+/** A desktop errand refuses a trimmed goal longer than this. */
+export const DESKTOP_ERRAND_GOAL_MAX_CHARS = 4_000;
 
 /** tests.run, lint.run and build.run only ever run a package script; they accept no command. */
 const RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA = {
@@ -3056,7 +3060,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     pack: "core",
     argSchema: {
       type: "object",
-      properties: { goal: { type: "string", minLength: 1, maxLength: 4000 } },
+      properties: { goal: { type: "string", minLength: 1, maxLength: DESKTOP_ERRAND_GOAL_MAX_CHARS } },
       required: ["goal"],
       additionalProperties: false,
     },

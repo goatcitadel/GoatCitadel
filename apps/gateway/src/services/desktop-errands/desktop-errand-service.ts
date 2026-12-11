@@ -1,4 +1,5 @@
 import type { ToolInvokeRequest } from "@goatcitadel/contracts";
+import { DESKTOP_ERRAND_GOAL_MAX_CHARS } from "@goatcitadel/policy-engine";
 import {
   failClosedErrandRead,
   resolveOwnedErrandOrigin,
@@ -80,7 +81,8 @@ export class DesktopErrandService {
     )
       throw new Error("Desktop errands require an interactive Chat turn.");
     const goal = typeof request.args.goal === "string" ? request.args.goal.trim() : "";
-    if (!goal || goal.length > 4000) throw new Error("Provide a desktop errand goal of 1 to 4000 characters.");
+    if (!goal || goal.length > DESKTOP_ERRAND_GOAL_MAX_CHARS)
+      throw new Error(`Provide a desktop errand goal of 1 to ${DESKTOP_ERRAND_GOAL_MAX_CHARS} characters.`);
     if (this.active) throw new Error("A desktop errand is already active.");
 
     const controller = new AbortController();
