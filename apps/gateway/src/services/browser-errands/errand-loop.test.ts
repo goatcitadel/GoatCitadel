@@ -376,7 +376,8 @@ describe("runErrandLoop", () => {
     expect(deps.requestApproval).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         category: "send",
-        title: "Open https://example.com/share?text=hi",
+        // The stored title drops the query, which can carry a token; the action still opens the full address.
+        title: "Open https://example.com/share",
         navigateTo: "https://example.com/share?text=hi",
       }),
     );

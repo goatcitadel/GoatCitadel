@@ -214,7 +214,8 @@ function approvalTitle(
     return "Type into the page";
   }
   if (action.type === "navigate") {
-    return `Open ${action.url}`;
+    // The title is stored and shown later: origin and path only, never a query or fragment that may carry a token.
+    return `Open ${persistableUrl(action.url) || "a web address"}`;
   }
   const verb = action.type === "double_click" ? "Double-click" : "Click";
   return subject?.text ? `${verb} "${subject.text}"` : `${verb} on the page`;

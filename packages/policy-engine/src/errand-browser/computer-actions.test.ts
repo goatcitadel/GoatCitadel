@@ -210,6 +210,10 @@ describe("errand browser computer actions", () => {
     server = http.createServer((req, res) => {
       res.setHeader("content-type", "text/html");
       const route = req.url ?? "/";
+      if (route.startsWith("/slow")) {
+        setTimeout(() => res.end(INNER_PAGE), 3_000);
+        return;
+      }
       if (route.startsWith("/innerclosed")) res.end(INNER_CLOSED_PAGE);
       else if (route.startsWith("/framec")) res.end(FRAME_CLOSED_PAGE);
       else if (route.startsWith("/closed")) res.end(CLOSED_PAGE);
@@ -496,6 +500,21 @@ describe("errand browser computer actions", () => {
     const result = await browser.runActions(actions, async () => "proceed");
     expect(result.ran).toBe(0);
     expect(result.error).toContain("action 1 (navigate) failed");
+  }, 60_000);
+
+  it("keeps the operator's Stop working while a navigate waits for the page to load", async () => {
+    const browser = await launch();
+    const events: string[] = [];
+    browser.overlay.onEvent((event) => events.push(event.type));
+    await browser.overlay.render({ mode: "driving", bannerText: "Working", cursor: { x: 5, y: 5 } });
+    // Past the grace period that follows any automated input.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { actions } = normalizeComputerActions([{ type: "navigate", url: baseUrl + "slow" }]);
+    const running = browser.runActions(actions, async () => "proceed");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await browser.page().keyboard.press("Escape");
+    await expect.poll(() => events, { timeout: 2_000 }).toContain("stop");
+    await running;
   }, 60_000);
 
   it("runActions halts before the second action", async () => {

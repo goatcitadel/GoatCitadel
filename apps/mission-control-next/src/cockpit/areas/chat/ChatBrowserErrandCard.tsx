@@ -17,6 +17,8 @@ import { StatusBadge } from "../../ui/StatusBadge";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
+/** While a step approval still waits, Chat re-reads its approvals this often, in case an earlier read failed. */
+const WAITING_REANNOUNCE_MS = 10_000;
 
 /**
  * How long until the next status read, or false to stop. Failing reads back off (4 s, 8 s, ... up to 30 s) while the
@@ -119,12 +121,16 @@ export function ChatBrowserErrandCard(props: {
         toolRunOpen,
       }),
   });
-  // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: once per approval.
+  // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: at once for each
+  // new approval, then now and then while the same one still waits, in case a read failed.
   const waitingApprovalId = query.data?.state === "waiting_on_you" ? query.data.pendingApprovalId : undefined;
   const announceWaiting = useRef(onApprovalWaiting);
   announceWaiting.current = onApprovalWaiting;
   useEffect(() => {
-    if (waitingApprovalId) announceWaiting.current?.();
+    if (!waitingApprovalId) return;
+    announceWaiting.current?.();
+    const timer = setInterval(() => announceWaiting.current?.(), WAITING_REANNOUNCE_MS);
+    return () => clearInterval(timer);
   }, [waitingApprovalId]);
   const [stopError, setStopError] = useState<string>();
   const stop = useMutation({

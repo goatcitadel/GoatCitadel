@@ -442,13 +442,16 @@ async function createErrandBrowser(
         // Every mouse and keyboard action goes through the overlay's automation guard so Esc and the overlay's own
         // controls never mistake it for the operator.
         try {
-          const dispatched = await overlay.withAutomationInput(async () => {
+          const send = async () => {
             if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
-            if (navigationRevision !== approvedRevision) return "navigation_changed";
-            if (authority?.canDispatch?.() === false) return "operator_pause";
+            if (navigationRevision !== approvedRevision) return "navigation_changed" as const;
+            if (authority?.canDispatch?.() === false) return "operator_pause" as const;
             await dispatchComputerAction(requireActivePage(), action);
-            return "sent";
-          });
+            return "sent" as const;
+          };
+          // A navigate sends no mouse or keyboard input, and its page load can take many seconds: it runs outside the
+          // automation guard so the operator's Stop and Take over still work while the page loads.
+          const dispatched = action.type === "navigate" ? await send() : await overlay.withAutomationInput(send);
           if (dispatched === "operator_pause") return await settle(ran, true);
           if (dispatched === "navigation_changed")
             return await settle(ran, true, "The browser page changed before input.");

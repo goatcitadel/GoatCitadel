@@ -106,6 +106,25 @@ describe("ChatBrowserErrandCard", () => {
     expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps asking Chat to re-read now and then while the same step approval waits, in case a read failed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const onApprovalWaiting = vi.fn();
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      state: "waiting_on_you",
+      pendingApprovalId: "approval-1",
+    });
+    await mount({ onApprovalWaiting, toolRunOpen: true });
+    await vi.waitFor(() => expect(onApprovalWaiting).toHaveBeenCalledTimes(1));
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+    api.fetchBrowserErrandStatus.mockResolvedValue(running);
+    await act(async () => client.refetchQueries());
+    await vi.waitFor(() => expect(container.textContent).toContain("Searching for flights"));
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+  });
+
   it("shows step text and Stop while running", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue(running);
     await mount();
