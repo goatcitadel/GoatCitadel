@@ -276,6 +276,19 @@ function collectApprovalEvidence(
             collector.exact,
             true,
           );
+        } else if (
+          (record.reviewKind === "canvas.widget" && key === "content") ||
+          (record.reviewKind === "image.generation" && key === "prompt")
+        ) {
+          // The widget body and the image prompt are what the operator approves, so they show whole, even on one line.
+          pushEvidenceBlock(
+            collector.changes,
+            collector.seenBlocks,
+            key === "content" ? "Widget content" : "Image prompt",
+            value,
+            collector.exact,
+            true,
+          );
         } else if (record.reviewKind === "mcp.operation" && key === "requestArguments") {
           pushEvidenceBlock(collector.changes, collector.seenBlocks, "MCP arguments", value, collector.exact, true);
         } else if (isFilesystemKey(key) || /^(candidateId|versionId|subjectId|subjectKind|scopeKind)$/.test(key)) {
