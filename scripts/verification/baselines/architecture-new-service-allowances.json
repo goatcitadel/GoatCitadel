@@ -3449,10 +3449,10 @@
     {
       "path": "apps/gateway/src/services/media-generation/chat-image-tool.ts",
       "planStep": "C0",
-      "reason": "F10 Task 10.2 keeps scoped attachment IO and image dispatch behind the Gateway tool host.",
-      "evidence": "chat-image-tool.test.ts and chat-attachment-service.test.ts cover provider selection, scoped references, the daily budget and persisted content hashes.",
+      "reason": "F10 Task 10.2 keeps scoped attachment IO and image dispatch behind the Gateway tool host. 6 -> 10 (2026-12-11): the composer's direct image route reuses the same daily installation budget check inside the dispatch guard through createBudgetedImageGenerator (ledger, cap, guard, generate).",
+      "evidence": "chat-image-tool.test.ts and chat-attachment-service.test.ts cover provider selection, scoped references, the daily budget and persisted content hashes; chat-image-tool.test.ts and gateway-route-composition-loop15.test.ts cover the direct route's 429 refusal before any provider call.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 6
+      "maxDependencyMemberAccesses": 10
     },
     {
       "path": "apps/gateway/src/services/media-generation/video-providers.ts",

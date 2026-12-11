@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
-import type { ToolInvokeRequest } from "@goatcitadel/contracts";
+import { BudgetExceededError, type ToolInvokeRequest } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { assertChatImageBudget, runChatImageTool, selectChatImageProvider } from "./chat-image-tool.js";
+import {
+  assertChatImageBudget,
+  createBudgetedImageGenerator,
+  runChatImageTool,
+  selectChatImageProvider,
+} from "./chat-image-tool.js";
 
 const bytes = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aezkAAAAASUVORK5CYII=",
@@ -89,9 +94,45 @@ describe("image.generate", () => {
   it("checks the existing UTC daily ledger before a transport can dispatch", async () => {
     const summary = vi.fn(async () => [{ costUsd: 0.75 }, { costUsd: 0.25 }]);
     const now = new Date("2026-12-07T12:34:56.000Z");
-    await expect(assertChatImageBudget({ summary }, 1, now)).rejects.toThrow(/daily installation model budget/);
+    const refusal = assertChatImageBudget({ summary }, 1, now);
+    await expect(refusal).rejects.toThrow(/daily installation model budget/);
+    await expect(refusal).rejects.toBeInstanceOf(BudgetExceededError);
     await expect(assertChatImageBudget({ summary }, 2, now)).resolves.toBeUndefined();
     expect(summary).toHaveBeenCalledWith("day", "2026-12-07T00:00:00.000Z", now.toISOString());
+  });
+
+  describe("direct image generation", () => {
+    const input = { prompt: "A goat" };
+    const attribution = { operationId: "http:llm:image:1", callKind: "image_generation" as const };
+    const directFixture = (spentUsd: number) => {
+      const generate = vi.fn(async () => ({ created: 1, data: [] }));
+      const runWithDispatchGuard = vi.fn(async <T>(guard: () => Promise<void>, operation: () => Promise<T>) => {
+        await guard();
+        return await operation();
+      });
+      const generateImage = createBudgetedImageGenerator({
+        costLedger: { summary: async () => [{ costUsd: spentUsd }] },
+        readDailyUsdHardCap: () => 2,
+        runWithDispatchGuard,
+        generate,
+      });
+      return { generate, generateImage, runWithDispatchGuard };
+    };
+
+    it("refuses with a 429 once the daily installation budget is spent, before the provider is called", async () => {
+      const { generate, generateImage } = directFixture(2);
+      const refusal = generateImage(input, attribution);
+      await expect(refusal).rejects.toBeInstanceOf(BudgetExceededError);
+      await expect(refusal).rejects.toMatchObject({ httpStatus: 429 });
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it("checks the budget inside the dispatch guard and then generates under the cap", async () => {
+      const { generate, generateImage, runWithDispatchGuard } = directFixture(1.5);
+      await expect(generateImage(input, attribution)).resolves.toEqual({ created: 1, data: [] });
+      expect(runWithDispatchGuard).toHaveBeenCalledTimes(1);
+      expect(generate).toHaveBeenCalledWith(input, attribution);
+    });
   });
 
   it("checks availability again before dispatching", async () => {

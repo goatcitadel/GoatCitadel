@@ -1,11 +1,12 @@
-import type {
-  ImageAssetInput,
-  ImageGenerationPersistedArtifact,
-  ImageGenerationRequest,
-  ImageGenerationResponse,
-  LlmProviderSummary,
-  ModelUsageAttributionContext,
-  ToolInvokeRequest,
+import {
+  BudgetExceededError,
+  type ImageAssetInput,
+  type ImageGenerationPersistedArtifact,
+  type ImageGenerationRequest,
+  type ImageGenerationResponse,
+  type LlmProviderSummary,
+  type ModelUsageAttributionContext,
+  type ToolInvokeRequest,
 } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { LlmDispatchGuardRejectedError } from "../llm-dispatch-guard.js";
@@ -76,8 +77,28 @@ export async function assertChatImageBudget(
   const rows = await costLedger.summary("day", `${to.slice(0, 10)}T00:00:00.000Z`, to);
   const spent = rows.reduce((sum, row) => sum + row.costUsd, 0);
   if (!Number.isFinite(dailyUsdHardCap) || !Number.isFinite(spent) || spent >= dailyUsdHardCap) {
-    throw new Error("The daily installation model budget does not allow image generation.");
+    throw new BudgetExceededError("The daily installation model budget does not allow image generation.");
   }
+}
+
+type GenerateImage = (
+  input: ImageGenerationRequest,
+  attribution?: ModelUsageAttributionContext,
+) => Promise<ImageGenerationResponse>;
+
+/** Holds image generation that no Chat tool call governs (the composer's direct
+ * route) to the same daily installation budget as the `image.generate` tool. */
+export function createBudgetedImageGenerator(deps: {
+  costLedger: Parameters<typeof assertChatImageBudget>[0];
+  readDailyUsdHardCap(): number;
+  runWithDispatchGuard<T>(guard: () => Promise<void>, operation: () => Promise<T>): Promise<T>;
+  generate: GenerateImage;
+}): GenerateImage {
+  return (input, attribution) =>
+    deps.runWithDispatchGuard(
+      () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap()),
+      () => deps.generate(input, attribution),
+    );
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {
