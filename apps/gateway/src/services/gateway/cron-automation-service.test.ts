@@ -3,6 +3,7 @@ import type { CitadelRecord, CronJobRecord, CronRunRecord, DurableRunStatus } fr
 import { NotFoundError, PolicyViolationError, ValidationError } from "@goatcitadel/contracts";
 import type { Storage } from "@goatcitadel/storage";
 import {
+  computeNextCronJobRunAfterFinish,
   computeNextCronJobRunAt,
   computeNextCronRunAt,
   COST_REPORT_HOURLY_JOB_ID,
@@ -535,6 +536,18 @@ function createService(
 }
 
 describe("cron schedule helpers", () => {
+  it("puts the next run after the due window a finished run used", () => {
+    const hourly = buildTaskJob({ jobId: "hourly-check", schedule: "0 * * * * America/Los_Angeles" });
+    expect(computeNextCronJobRunAfterFinish(hourly, new Date("2026-12-11T06:00:04Z"))).toBe("2026-12-11T07:00:00.000Z");
+    const nightly = buildTaskJob({ jobId: "nightly-backup", schedule: "30 2 * * * America/Los_Angeles" });
+    expect(computeNextCronJobRunAfterFinish(nightly, new Date("2026-12-01T10:30:07Z"))).toBe(
+      "2026-12-02T10:30:00.000Z",
+    );
+    expect(computeNextCronJobRunAfterFinish(nightly, new Date("2026-12-01T10:37:00Z"))).toBe(
+      "2026-12-02T10:30:00.000Z",
+    );
+  });
+
   it("event bindings never become clock ticks and a one-shot stays due after its selected instant", () => {
     const base = buildTaskJob({ jobId: "follow-through", action: "agent_turn", schedule: "0 0 * * * UTC" });
     const once = {
@@ -859,7 +872,8 @@ describe("CronAutomationService job behavior", () => {
     expect(task).toHaveBeenCalledTimes(2);
     expect(task.mock.calls.map((call) => call[0].jobId).sort()).toEqual(["due-job", UPDATE_REVIEW_DAILY_JOB_ID].sort());
     expect(cronJobs.get("due-job")?.lastRunAt).toBeDefined();
-    expect(cronJobs.get("due-job")?.nextRunAt).toMatch(/^2026-05-15T12:0[0-4]:/);
+    // The next run is the next day's window, never the rest of the window this run just used.
+    expect(cronJobs.get("due-job")?.nextRunAt).toBe("2026-05-16T12:00:00.000Z");
   });
 
   it("isolates due job failures, records backoff, and keeps running later due jobs", async () => {

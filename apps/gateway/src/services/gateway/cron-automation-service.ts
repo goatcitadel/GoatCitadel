@@ -1769,7 +1769,7 @@ export class CronAutomationService {
         lastFailure: null,
         failureCount: 0,
         backoffUntil: null,
-        nextRunAt: computeNextCronJobRunAt(job, new Date(finishedAt), true) ?? null,
+        nextRunAt: computeNextCronJobRunAfterFinish(job, new Date(finishedAt)) ?? null,
       },
       finishedAt,
     );
@@ -1872,7 +1872,7 @@ export class CronAutomationService {
         },
         failureCount,
         backoffUntil,
-        nextRunAt: computeNextCronJobRunAt(job, failedAt, true) ?? null,
+        nextRunAt: computeNextCronJobRunAfterFinish(job, failedAt) ?? null,
       },
       failedAtIso,
     );
@@ -2459,6 +2459,18 @@ function computeNextCronRunAfterOccurrence(job: CronJobRecord, scheduledFor: str
   // per minute and therefore need no window offset.
   const windowOffsetMs = parsed.wildcardMinute ? 0 : 4 * 60_000;
   return computeNextCronRunAt(job.schedule, new Date(occurrenceMs + windowOffsetMs), job.endAt);
+}
+
+/**
+ * The next run after a run finished at finishedAt. A recurring job never points back into the due window it just used,
+ * even when the run finished a few minutes into that window; one-shot and event jobs keep their own rule.
+ */
+export function computeNextCronJobRunAfterFinish(job: CronJobRecord, finishedAt: Date): string | undefined {
+  if (job.actionConfig?.agentTurn?.oneShot || job.actionConfig?.agentTurn?.eventWake) {
+    return computeNextCronJobRunAt(job, finishedAt, true);
+  }
+  const occurrence = computeCronOccurrenceScheduledFor(job, finishedAt);
+  return computeNextCronRunAfterOccurrence(job, occurrence) ?? computeNextCronJobRunAt(job, finishedAt, true);
 }
 
 export function computeNextCronJobRunAt(
