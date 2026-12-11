@@ -75,6 +75,8 @@ export interface ErrandStatusView {
   modelRequests: number;
   outcome?: ErrandOutcome["status"];
   summary?: string;
+  /** While the errand waits on a step approval: that approval, so Chat can show it as soon as it exists. */
+  pendingApprovalId?: string;
 }
 
 export interface BrowserErrandToolResult extends Record<string, unknown> {
@@ -323,7 +325,13 @@ export class BrowserErrandService {
 
   public getStatus(toolRunId: string): ErrandStatusView | undefined {
     const view = this.views.get(toolRunId);
-    return view ? { ...view } : undefined;
+    if (!view) return undefined;
+    const active = this.active;
+    const pendingApprovalId =
+      view.state === "waiting_on_you" && active?.view.toolRunId === toolRunId
+        ? active.gate?.pendingApprovalId()
+        : undefined;
+    return { ...view, ...(pendingApprovalId ? { pendingApprovalId } : {}) };
   }
 
   public async stop(errandId: string, actorId: string): Promise<boolean> {

@@ -33,6 +33,13 @@ export interface ErrandApprovalInput {
   dragSource?: ErrandTargetInfo;
   /** A keyboard action: it lands on whatever has focus, so `target` is the focused element, not a point. */
   targetsFocus?: boolean;
+  /**
+   * A keyboard action approved while nothing on the page had focus (a blank page, say): `target` is then a placeholder,
+   * and the approval holds only while nothing has focus.
+   */
+  nothingFocused?: boolean;
+  /** A navigate action: the approval binds this address, not anything on the page. */
+  navigateTo?: string;
   pageUrl: string;
   peopleScreenshotPng: Buffer;
 }
@@ -206,6 +213,10 @@ function approvalTitle(
   if (action.type === "type") {
     return "Type into the page";
   }
+  if (action.type === "navigate") {
+    // The title is stored and shown later: origin and path only, never a query or fragment that may carry a token.
+    return `Open ${persistableUrl(action.url) || "a web address"}`;
+  }
   const verb = action.type === "double_click" ? "Double-click" : "Click";
   return subject?.text ? `${verb} "${subject.text}"` : `${verb} on the page`;
 }
@@ -213,7 +224,11 @@ function approvalTitle(
 /** Only these actions can carry the model's declared risk; a risky batch must hold exactly one of them. */
 function carriesDeclaredRisk(action: ComputerAction): boolean {
   return (
-    action.type === "click" || action.type === "double_click" || action.type === "drag" || action.type === "keypress"
+    action.type === "click" ||
+    action.type === "double_click" ||
+    action.type === "drag" ||
+    action.type === "keypress" ||
+    action.type === "navigate"
   );
 }
 
@@ -472,6 +487,9 @@ export async function runErrandLoop(
     if (errors.length > 0) {
       return await captureContent(`Nothing was run. ${errors.join(" ")}`);
     }
+    if (desktop && actions.some(({ type }) => type === "navigate")) {
+      return await captureContent("Nothing was run. A desktop errand cannot open web addresses; work in the app.");
+    }
     const frameId = typeof parsed.frameId === "string" ? parsed.frameId : "";
     if (
       desktop &&
@@ -488,7 +506,7 @@ export async function runErrandLoop(
     // A declaration is never dropped: a risky batch with no carrier (typing only) is refused like one with several.
     if (declaredRisk && actions.filter(carriesDeclaredRisk).length !== 1) {
       return await captureContent(
-        "Nothing was run. You marked this step as risky. Send the risky action (one click, drag or key press) in its own computer call so it can be shown to the user before it runs.",
+        "Nothing was run. You marked this step as risky. Send the risky action (one click, drag, key press or navigate) in its own computer call so it can be shown to the user before it runs.",
       );
     }
     let declared: ErrandRiskCategory | undefined = declaredRisk;
@@ -607,7 +625,8 @@ export async function runErrandLoop(
             ...(action.type === "drag"
               ? { dragSource: dragSource ?? unknownTarget(point?.x ?? 0, point?.y ?? 0) }
               : {}),
-            ...(isKeyboard ? { targetsFocus: true } : {}),
+            ...(isKeyboard ? { targetsFocus: true, ...(focused === null ? { nothingFocused: true } : {}) } : {}),
+            ...(action.type === "navigate" ? { navigateTo: action.url } : {}),
             pageUrl,
             peopleScreenshotPng: await browser.captureForPeople(),
           }),

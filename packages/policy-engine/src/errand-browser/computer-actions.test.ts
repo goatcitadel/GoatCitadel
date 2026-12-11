@@ -83,6 +83,30 @@ describe("normalizeComputerActions", () => {
     expect(result.actions).toEqual([{ type: "click", x: 10, y: 20, button: "left" }]);
   });
 
+  it("reads a navigate action's http(s) address and rejects other schemes, sign-in details and junk", () => {
+    expect(normalizeComputerActions([{ type: "navigate", url: " https://example.com/a?b=1 " }])).toEqual({
+      actions: [{ type: "navigate", url: "https://example.com/a?b=1" }],
+      errors: [],
+    });
+    const bad = normalizeComputerActions([
+      { type: "navigate" },
+      { type: "navigate", url: "example.com" },
+      { type: "navigate", url: "file:///C:/secrets.txt" },
+      { type: "navigate", url: "javascript:alert(1)" },
+      { type: "navigate", url: "https://user:pass@example.com/" },
+      { type: "navigate", url: `https://example.com/${"a".repeat(2_100)}` },
+    ]);
+    expect(bad.actions).toEqual([]);
+    expect(bad.errors).toEqual([
+      "action 1 needs a url to open.",
+      "action 2 needs a full web address such as https://example.com.",
+      "action 3 can open only http and https addresses.",
+      "action 4 can open only http and https addresses.",
+      "action 5 must not carry a user name or password in the address.",
+      "action 6 has a url longer than 2048 characters.",
+    ]);
+  });
+
   it("rejects out-of-range coordinates", () => {
     const result = normalizeComputerActions([{ type: "click", x: 1400, y: 20 }]);
     expect(result.actions).toEqual([]);
@@ -186,6 +210,10 @@ describe("errand browser computer actions", () => {
     server = http.createServer((req, res) => {
       res.setHeader("content-type", "text/html");
       const route = req.url ?? "/";
+      if (route.startsWith("/slow")) {
+        setTimeout(() => res.end(INNER_PAGE), 3_000);
+        return;
+      }
       if (route.startsWith("/innerclosed")) res.end(INNER_CLOSED_PAGE);
       else if (route.startsWith("/framec")) res.end(FRAME_CLOSED_PAGE);
       else if (route.startsWith("/closed")) res.end(CLOSED_PAGE);
@@ -453,6 +481,40 @@ describe("errand browser computer actions", () => {
     expect(result.ran).toBe(1);
     expect(result.halted).toBe(false);
     expect(result.error).toContain("action 2");
+  }, 60_000);
+
+  it("navigate opens a web address through the errand network proxy", async () => {
+    const browser = await launch();
+    const { actions, errors } = normalizeComputerActions([{ type: "navigate", url: otherUrl + "inner" }]);
+    expect(errors).toEqual([]);
+    const result = await browser.runActions(actions, async () => "proceed");
+    expect(result).toEqual({ ran: 1, halted: false });
+    expect(browser.currentUrl()).toBe(otherUrl + "inner");
+  }, 60_000);
+
+  it("navigate to a host outside the network allowlist fails as an action error, not a crash", async () => {
+    const browser = await launch();
+    const port = (server.address() as AddressInfo).port;
+    // "localhost" is not on the allowlist (only 127.0.0.1 is), so the proxy refuses it.
+    const { actions } = normalizeComputerActions([{ type: "navigate", url: `http://localhost:${port}/` }]);
+    const result = await browser.runActions(actions, async () => "proceed");
+    expect(result.ran).toBe(0);
+    expect(result.error).toContain("action 1 (navigate) failed");
+  }, 60_000);
+
+  it("keeps the operator's Stop working while a navigate waits for the page to load", async () => {
+    const browser = await launch();
+    const events: string[] = [];
+    browser.overlay.onEvent((event) => events.push(event.type));
+    await browser.overlay.render({ mode: "driving", bannerText: "Working", cursor: { x: 5, y: 5 } });
+    // Past the grace period that follows any automated input.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { actions } = normalizeComputerActions([{ type: "navigate", url: baseUrl + "slow" }]);
+    const running = browser.runActions(actions, async () => "proceed");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await browser.page().keyboard.press("Escape");
+    await expect.poll(() => events, { timeout: 2_000 }).toContain("stop");
+    await running;
   }, 60_000);
 
   it("runActions halts before the second action", async () => {

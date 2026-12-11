@@ -2,6 +2,7 @@ import type { Page } from "playwright";
 import type { ComputerAction, ComputerPoint } from "./computer-actions.js";
 
 const WAIT_MS = 1_000;
+const NAVIGATE_TIMEOUT_MS = 30_000;
 
 /** The screen point an action acts on, if any (a drag starts at its first point). */
 export function pointOf(action: ComputerAction): ComputerPoint | undefined {
@@ -70,6 +71,10 @@ export async function dispatchComputerAction(page: Page, action: ComputerAction)
       await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
       return;
     case "screenshot":
+      return;
+    case "navigate":
+      // The page's context sends this through the Gateway's errand network proxy, like any link the errand follows.
+      await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: NAVIGATE_TIMEOUT_MS });
       return;
   }
 }

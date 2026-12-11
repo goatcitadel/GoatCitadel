@@ -161,7 +161,16 @@ function becameSensitive(expected: ErrandTargetInfo, actual: ErrandTargetInfo): 
   );
 }
 
-function sameTarget(expected: ErrandTargetInfo, actual: ErrandTargetInfo | null, targetsFocus: boolean): boolean {
+function sameTarget(
+  expected: ErrandTargetInfo,
+  actual: ErrandTargetInfo | null,
+  targetsFocus: boolean,
+  nothingFocused = false,
+): boolean {
+  // Approved with nothing focused: the key lands on the page itself, and the approval holds only while that is still so.
+  if (nothingFocused) {
+    return actual === null;
+  }
   // A key press requires the approved node's identity even if it has no readable label.
   if (targetsFocus && expected.backendNodeId === undefined) {
     return false;
@@ -699,6 +708,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   });
 
   const inspectApprovalTargets = async (input: ErrandApprovalInput, remainsCurrent: () => boolean) => {
+    // A navigate approval binds its address and the page it leaves (checked by the caller), not anything on the page.
+    if (input.navigateTo !== undefined) return { unchanged: true, target: null };
     const expectedTargets = [input.target, ...(input.dragSource ? [input.dragSource] : [])];
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.
@@ -718,7 +729,7 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       // The approval-specific driver rejects inspection failures. Null means a completed inspection found nothing.
       if (target === undefined) return undefined;
       targets.push(target);
-      unchanged = unchanged && sameTarget(expected, target, wantsFocus);
+      unchanged = unchanged && sameTarget(expected, target, wantsFocus, wantsFocus && input.nothingFocused === true);
     }
     return {
       unchanged,
@@ -849,9 +860,15 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
       input = {
         ...input,
         pageUrl,
-        body: "Review the current page and target before approving.",
+        // A navigate keeps showing where it goes: origin and path only, as in its first title.
+        body:
+          input.navigateTo !== undefined
+            ? `Review the current page before approving. This opens ${persistableUrl(input.navigateTo) || "a web address"}.`
+            : "Review the current page and target before approving.",
         peopleScreenshotPng: screenshot,
         target: replacement.target ?? unknownTarget(input.target.x, input.target.y),
+        // The replacement approval binds what has focus now: nothing, or the newly focused element.
+        ...(input.targetsFocus ? { nothingFocused: replacement.target === null } : {}),
         ...(input.dragSource
           ? { dragSource: replacement.dragSource ?? unknownTarget(input.dragSource.x, input.dragSource.y) }
           : {}),

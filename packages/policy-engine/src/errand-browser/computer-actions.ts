@@ -16,7 +16,9 @@ export type ComputerAction =
   | { type: "keypress"; keys: string[] }
   | { type: "wait" }
   | { type: "drag"; path: ComputerPoint[] }
-  | { type: "screenshot" };
+  | { type: "screenshot" }
+  /** Opens a web address in the errand's own browser, the way typing it into the address bar would. Browser errands only. */
+  | { type: "navigate"; url: string };
 
 /** What the browser reports about the element an action would hit; read from DOM facts only. */
 export interface ErrandTargetInfo {
@@ -61,6 +63,7 @@ export const COMPUTER_KEY_ALIASES: Readonly<Record<string, string>> = {
 const MAX_TEXT_LENGTH = 4_000;
 const MAX_KEYS = 8;
 const MAX_DRAG_POINTS = 64;
+const MAX_URL_LENGTH = 2_048;
 const MAX_SCROLL = 10_000;
 
 /** Playwright's named keys, so "arrowdown" and "PAGEDOWN" resolve to "ArrowDown" and "PageDown". */
@@ -198,6 +201,8 @@ function normalizeOne(entry: unknown, label: string, screen: ComputerScreen): Co
       return { type: "wait" };
     case "screenshot":
       return { type: "screenshot" };
+    case "navigate":
+      return readNavigateUrl(record.url, label);
     case "drag": {
       const rawPath = Array.isArray(record.path) ? record.path : [];
       if (rawPath.length < 2 || rawPath.length > MAX_DRAG_POINTS) {
@@ -249,4 +254,23 @@ function readButton(value: unknown): ComputerMouseButton | undefined {
 function readScroll(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
   return Math.max(-MAX_SCROLL, Math.min(MAX_SCROLL, Math.round(value)));
+}
+
+/** A web address to open: an absolute http(s) URL with no sign-in details in it. */
+function readNavigateUrl(raw: unknown, label: string): ComputerAction | string {
+  if (typeof raw !== "string" || !raw.trim()) return `${label} needs a url to open.`;
+  if (raw.length > MAX_URL_LENGTH) return `${label} has a url longer than ${MAX_URL_LENGTH} characters.`;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return `${label} needs a full web address such as https://example.com.`;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return `${label} can open only http and https addresses.`;
+  }
+  if (url.username || url.password) {
+    return `${label} must not carry a user name or password in the address.`;
+  }
+  return { type: "navigate", url: url.href };
 }

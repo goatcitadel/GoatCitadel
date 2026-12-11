@@ -7,7 +7,7 @@ import { ERRAND_TARGET_CHANGED_AFTER_APPROVAL, runErrandLoop, type ErrandLoopDep
 const PNG = Buffer.from("png-bytes");
 const PEOPLE_PNG = Buffer.from("people-png");
 const RISKY_REFUSAL =
-  "Send the risky action (one click, drag or key press) in its own computer call so it can be shown to the user before it runs.";
+  "Send the risky action (one click, drag, key press or navigate) in its own computer call so it can be shown to the user before it runs.";
 
 function target(partial: Partial<ErrandTargetInfo> = {}): ErrandTargetInfo {
   return {
@@ -200,6 +200,21 @@ describe("desktop errand surface", () => {
     expect(JSON.stringify(requests[2]?.messages)).toContain("latest frameId");
   });
 
+  it("refuses a navigate action on the desktop surface without inspecting or running it", async () => {
+    const { deps, requests, ran } = desktopDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://example.com/" }],
+        about_to: "Open a site",
+        frameId: currentFrameId,
+      }),
+      textReply("Done"),
+    ]);
+    await runErrandLoop(deps, { goal: "open a site" });
+    expect(ran).toEqual([]);
+    expect(deps.inspectAction).not.toHaveBeenCalled();
+    expect(JSON.stringify(requests[1]?.messages)).toContain("cannot open web addresses");
+  });
+
   it("returns the retained frame ID without an extra image when the native frame is identical", async () => {
     const { deps, requests } = desktopDeps([
       toolReply("computer", { actions: [{ type: "screenshot" }], about_to: "Look again" }),
@@ -333,6 +348,51 @@ describe("runErrandLoop", () => {
     expect(outcome.status).toBe("declined");
     expect(outcome.summary).toBe(ERRAND_TARGET_CHANGED_AFTER_APPROVAL);
     expect(ran).toHaveLength(0);
+  });
+
+  it("marks a key press asked while nothing has focus, so its approval binds 'nothing focused'", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("computer", { actions: [{ type: "keypress", keys: ["Control", "L"] }], about_to: "Focus" }),
+      textReply("Done"),
+    ]);
+    browser.describeFocused.mockResolvedValue(null);
+    browser.currentUrl.mockReturnValue("about:blank");
+    await runErrandLoop(deps, { goal: "open a site" });
+    expect(deps.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ targetsFocus: true, nothingFocused: true }),
+    );
+  });
+
+  it("asks before a navigate the model marked as risky, binding its address", async () => {
+    const { deps, ran } = makeDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://example.com/share?text=hi" }],
+        about_to: "Share the post",
+        risk: "send",
+      }),
+      textReply("Done"),
+    ]);
+    await runErrandLoop(deps, { goal: "share it" });
+    expect(deps.requestApproval).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        category: "send",
+        // The stored title drops the query, which can carry a token; the action still opens the full address.
+        title: "Open https://example.com/share",
+        navigateTo: "https://example.com/share?text=hi",
+      }),
+    );
+    expect(ran).toEqual([{ type: "navigate", url: "https://example.com/share?text=hi" }]);
+  });
+
+  it("runs a navigate action without asking", async () => {
+    const { deps, ran } = makeDeps([
+      toolReply("computer", { actions: [{ type: "navigate", url: "https://example.com/" }], about_to: "Open it" }),
+      textReply("Done"),
+    ]);
+    const outcome = await runErrandLoop(deps, { goal: "open example.com" });
+    expect(outcome.status).toBe("done");
+    expect(ran).toEqual([{ type: "navigate", url: "https://example.com/" }]);
+    expect(deps.requestApproval).not.toHaveBeenCalled();
   });
 
   it("reports a malformed arguments error to the model and continues", async () => {

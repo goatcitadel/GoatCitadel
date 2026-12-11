@@ -42,11 +42,24 @@ let root: Root;
 let container: HTMLDivElement;
 let client: QueryClient;
 
-async function mount(props: { fallback?: Record<string, unknown>; toolRunOpen?: boolean } = {}) {
+async function mount(
+  props: {
+    fallback?: Record<string, unknown>;
+    toolRunOpen?: boolean;
+    onApprovalWaiting?: () => void;
+    shownApprovalId?: () => string | undefined;
+  } = {},
+) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <ChatBrowserErrandCard toolRunId="run-1" fallbackResult={props.fallback} toolRunOpen={props.toolRunOpen} />
+        <ChatBrowserErrandCard
+          toolRunId="run-1"
+          fallbackResult={props.fallback}
+          toolRunOpen={props.toolRunOpen}
+          onApprovalWaiting={props.onApprovalWaiting}
+          shownApprovalId={props.shownApprovalId}
+        />
       </QueryClientProvider>,
     ),
   );
@@ -70,6 +83,59 @@ afterEach(() => {
 const buttons = () => [...container.querySelectorAll("button")];
 
 describe("ChatBrowserErrandCard", () => {
+  it("asks Chat to re-read its approvals once for each step approval the errand waits on", async () => {
+    const onApprovalWaiting = vi.fn();
+    const waiting = (pendingApprovalId?: string): BrowserErrandStatus => ({
+      ...running,
+      state: "waiting_on_you",
+      ...(pendingApprovalId ? { pendingApprovalId } : {}),
+    });
+    api.fetchBrowserErrandStatus.mockResolvedValue(running);
+    await mount({ onApprovalWaiting, toolRunOpen: true });
+    await vi.waitFor(() => expect(container.textContent).toContain("Searching for flights"));
+    expect(onApprovalWaiting).not.toHaveBeenCalled();
+    const show = async (status: BrowserErrandStatus) => {
+      api.fetchBrowserErrandStatus.mockResolvedValue(status);
+      await act(async () => client.refetchQueries());
+      await vi.waitFor(() => expect(client.getQueryData(["browser-errands", "status", "run-1"])).toEqual(status));
+      // Let the card render the new status and run its effects.
+      await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    await show(waiting("approval-1"));
+    await show(waiting("approval-1"));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(1);
+    await show(waiting("approval-2"));
+    await vi.waitFor(() => expect(onApprovalWaiting).toHaveBeenCalledTimes(2));
+    // Back to running, then a hand-over wait with no approval: nothing to show in Chat.
+    await show(running);
+    await show(waiting());
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps asking Chat to re-read now and then until it shows the waiting step approval, in case a read failed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const onApprovalWaiting = vi.fn();
+    const shown: { current?: string } = {};
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      state: "waiting_on_you",
+      pendingApprovalId: "approval-1",
+    });
+    await mount({ onApprovalWaiting, toolRunOpen: true, shownApprovalId: () => shown.current });
+    await vi.waitFor(() => expect(onApprovalWaiting).toHaveBeenCalledTimes(1));
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+    // Chat now shows it: no more re-reads.
+    shown.current = "approval-1";
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+    api.fetchBrowserErrandStatus.mockResolvedValue(running);
+    await act(async () => client.refetchQueries());
+    await vi.waitFor(() => expect(container.textContent).toContain("Searching for flights"));
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
+  });
+
   it("shows step text and Stop while running", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue(running);
     await mount();

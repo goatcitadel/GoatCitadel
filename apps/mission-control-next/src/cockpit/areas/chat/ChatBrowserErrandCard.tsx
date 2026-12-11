@@ -1,5 +1,5 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
@@ -17,6 +17,8 @@ import { StatusBadge } from "../../ui/StatusBadge";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
+/** Until Chat shows a waiting step approval, it re-reads its approvals this often, in case an earlier read failed. */
+const WAITING_REANNOUNCE_MS = 10_000;
 
 /**
  * How long until the next status read, or false to stop. Failing reads back off (4 s, 8 s, ... up to 30 s) while the
@@ -88,8 +90,12 @@ export function ChatBrowserErrandCard(props: {
   fallbackResult?: Record<string, unknown>;
   /** Whether the tool run is still going (started, or waiting on an approval). */
   toolRunOpen?: boolean;
+  /** Re-reads the thread and Chat's approval queue. */
+  onApprovalWaiting?: () => void;
+  /** The approval Chat shows now. */
+  shownApprovalId?: () => string | undefined;
 }) {
-  const { toolRunId, fallbackResult, toolRunOpen = false } = props;
+  const { toolRunId, fallbackResult, toolRunOpen = false, onApprovalWaiting, shownApprovalId } = props;
   const queryClient = useQueryClient();
   const queryKey = ["browser-errands", "status", toolRunId] as const;
   const failures = useRef(0);
@@ -117,6 +123,21 @@ export function ChatBrowserErrandCard(props: {
         toolRunOpen,
       }),
   });
+  // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: at once for each
+  // new approval, then now and then until Chat shows it, in case a read failed.
+  const waitingApprovalId = query.data?.state === "waiting_on_you" ? query.data.pendingApprovalId : undefined;
+  const announceWaiting = useRef(onApprovalWaiting);
+  announceWaiting.current = onApprovalWaiting;
+  const readShown = useRef(shownApprovalId);
+  readShown.current = shownApprovalId;
+  useEffect(() => {
+    if (!waitingApprovalId) return;
+    announceWaiting.current?.();
+    const timer = setInterval(() => {
+      if (readShown.current?.() !== waitingApprovalId) announceWaiting.current?.();
+    }, WAITING_REANNOUNCE_MS);
+    return () => clearInterval(timer);
+  }, [waitingApprovalId]);
   const [stopError, setStopError] = useState<string>();
   const stop = useMutation({
     mutationFn: (errandId: string) => stopBrowserErrand(errandId),
@@ -195,7 +216,14 @@ export function ChatBrowserErrandCard(props: {
 }
 
 /** One card for each browser.errand run in a turn. */
-export function ChatBrowserErrandCards({ toolRuns }: { toolRuns: readonly ChatToolRunRecord[] }) {
+export function ChatBrowserErrandCards({
+  toolRuns,
+  approvals,
+}: {
+  toolRuns: readonly ChatToolRunRecord[];
+  /** Chat's approval refresh, and the approval it shows now. */
+  approvals?: { onRefreshThread(): void; shownApprovalId(): string | undefined };
+}) {
   return toolRuns
     .filter((run) => run.toolName === "browser.errand")
     .map((run) => (
@@ -204,6 +232,8 @@ export function ChatBrowserErrandCards({ toolRuns }: { toolRuns: readonly ChatTo
         toolRunId={run.toolRunId}
         fallbackResult={run.result}
         toolRunOpen={run.status === "started" || run.status === "approval_required"}
+        onApprovalWaiting={approvals?.onRefreshThread}
+        shownApprovalId={approvals?.shownApprovalId}
       />
     ));
 }

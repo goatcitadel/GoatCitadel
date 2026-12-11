@@ -34,6 +34,23 @@ interface Row {
 }
 
 const rows: Row[] = [
+  {
+    name: "navigate to a site, unflagged",
+    action: { type: "navigate", url: "https://example.com/" },
+    target: null,
+    focused: null,
+    pageUrl: "about:blank",
+    expected: "go",
+  },
+  {
+    name: "navigate the model flagged as a send",
+    action: { type: "navigate", url: "https://example.com/share?text=hi" },
+    target: null,
+    focused: null,
+    modelDeclared: "send",
+    expected: "ask",
+    category: "send",
+  },
   { name: "add to cart", action: click, target: info({ text: "Add to Cart" }), focused: null, expected: "go" },
   {
     name: "add to cart on cart page",
