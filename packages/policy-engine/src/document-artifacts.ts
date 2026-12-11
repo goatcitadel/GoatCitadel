@@ -147,6 +147,12 @@ function buildMarkdown(input: DocumentArtifactInput): string {
 }
 
 function buildPlainText(input: DocumentArtifactInput): string {
+  // A Summary section made from the body repeats it; like the PDF, a plain-text file leaves it out.
+  if (input.bodySummaryIsFallback && input.body?.trim()) {
+    const rest = input.sections.slice(1);
+    if (rest.length > 0) return buildPlainText({ ...input, sections: rest, bodySummaryIsFallback: false });
+    return `${input.body.trimEnd()}\n`;
+  }
   if (input.sections.length === 0) {
     // A plain-text file holds what was asked for: the body alone, or the title when there is no body.
     const body = input.body?.trimEnd() ?? "";
