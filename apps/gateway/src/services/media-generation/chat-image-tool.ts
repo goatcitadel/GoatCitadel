@@ -95,10 +95,18 @@ export function createBudgetedImageGenerator(deps: {
   generate: GenerateImage;
 }): GenerateImage {
   return (input, attribution) =>
-    deps.runWithDispatchGuard(
-      () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap()),
-      () => deps.generate(input, attribution),
-    );
+    deps
+      .runWithDispatchGuard(
+        () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap()),
+        () => deps.generate(input, attribution),
+      )
+      .catch((error: unknown) => {
+        // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
+        if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
+          throw error.cause;
+        }
+        throw error;
+      });
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {

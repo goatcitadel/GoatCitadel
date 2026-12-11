@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlmProviderConfig } from "@goatcitadel/contracts";
 import { createNoopSecretStore } from "../test/llm-fixtures.js";
 import { LlmService } from "./llm-service.js";
+import { createBudgetedImageGenerator } from "./media-generation/chat-image-tool.js";
 
 vi.mock("./llm-provider-fetch.js", () => ({
   fetchLlmProvider: (url: string, init: RequestInit) => globalThis.fetch(url, init),
@@ -297,6 +298,34 @@ describe("image provider registry through LlmService", () => {
       });
       expect(blocked.statusCode).toBe(400);
       expect(f.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses direct route images with a 429 once the daily installation budget is spent", async () => {
+    const f = fixture("fal", endpoints.fal, "fixture-key");
+    const app = Fastify();
+    const generateImage = createBudgetedImageGenerator({
+      costLedger: { summary: async () => [{ costUsd: 5 }] },
+      readDailyUsdHardCap: () => 5,
+      runWithDispatchGuard: (guard, operation) => f.service.runWithDispatchGuard(guard, operation),
+      generate: (input, attribution) => f.service.generateImage(input, attribution),
+    });
+    app.decorate("services", { llm: { generateImage } } as never);
+    await app.register(llmRoutes);
+    try {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/v1/llm/images",
+        payload: { paidImageProvider: "fal", prompt: "draw" },
+      });
+      expect(result.statusCode).toBe(429);
+      expect(result.json()).toMatchObject({
+        error: "The daily installation model budget does not allow image generation.",
+        code: "BUDGET_EXCEEDED",
+      });
+      expect(f.fetch).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
