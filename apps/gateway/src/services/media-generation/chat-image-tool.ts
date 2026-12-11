@@ -84,7 +84,7 @@ export async function assertChatImageBudget(
 const pendingImageGenerations = new WeakMap<Parameters<typeof assertChatImageBudget>[0], Promise<void>>();
 
 /** Serialize image dispatch through provider accounting for this Gateway ledger. */
-export async function withChatImageBudgetSlot<T>(
+async function withChatImageBudgetSlot<T>(
   costLedger: Parameters<typeof assertChatImageBudget>[0],
   generate: () => Promise<T>,
 ): Promise<T> {
@@ -116,9 +116,10 @@ export function createBudgetedImageGenerator(deps: {
   runWithDispatchGuard<T>(guard: () => Promise<void>, operation: () => Promise<T>): Promise<T>;
   generate: GenerateImage;
 }): GenerateImage {
-  const checkBudget = () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap());
+  const { costLedger } = deps;
+  const checkBudget = () => assertChatImageBudget(costLedger, deps.readDailyUsdHardCap());
   return (input, attribution) =>
-    withChatImageBudgetSlot(deps.costLedger, async () => {
+    withChatImageBudgetSlot(costLedger, async () => {
       // Refuse a spent day before any usage intent exists, so a retry with the same
       // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
       await checkBudget();
@@ -132,6 +133,31 @@ export function createBudgetedImageGenerator(deps: {
           throw error;
         });
     });
+}
+
+export async function runBudgetedChatToolImage<T>(
+  costLedger: Parameters<typeof assertChatImageBudget>[0],
+  {
+    readDailyUsdHardCap,
+    signal,
+    beforeExternalSideEffect,
+    generate,
+  }: {
+    readDailyUsdHardCap(): number;
+    signal?: AbortSignal;
+    beforeExternalSideEffect?: () => void | Promise<void>;
+    generate(guard: () => Promise<void>): Promise<T>;
+  },
+): Promise<T> {
+  return await withChatImageBudgetSlot(costLedger, async () => {
+    signal?.throwIfAborted();
+    return await generate(async () => {
+      signal?.throwIfAborted();
+      await assertChatImageBudget(costLedger, readDailyUsdHardCap());
+      signal?.throwIfAborted();
+      await beforeExternalSideEffect?.();
+    });
+  });
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {
