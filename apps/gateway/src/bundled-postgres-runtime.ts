@@ -712,8 +712,11 @@ function launchNativeBundledPostgres(
       pgCtl,
       ["-D", dataDir, "-l", logFile, "start", ...waitArgs, "-o", `-h 127.0.0.1 -p ${port}`],
       {
-        // Windows console broadcasts also reach hidden processes unless detached.
-        detached: process.platform === "win32",
+        // Not detached: on Windows that gives pg_ctl no console, so the cmd.exe it starts PostgreSQL
+        // through opens a visible console window, and closing that window kills PostgreSQL.
+        // windowsHide alone gives pg_ctl its own console with no window, which cmd.exe and the
+        // postmaster inherit; being a separate console, it also keeps the Gateway console's
+        // Ctrl+C broadcasts away from PostgreSQL.
         // The postmaster can inherit pg_ctl's handles and keep pipes open.
         stdio: "ignore",
         windowsHide: true,

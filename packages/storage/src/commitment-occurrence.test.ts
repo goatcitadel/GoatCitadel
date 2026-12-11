@@ -229,3 +229,31 @@ it("does not invent default profile authority and does not call unacknowledged c
   assert.equal(repo.get(input.commitmentId)?.status, "delivery_failed");
   assert.equal(repo.get(input.commitmentId)?.sentAt, undefined);
 });
+
+it("lets a deleted chat take its commitment once the occurrence run has finished or is gone", () => {
+  const db = files.open({ dbPath: ":memory:" });
+  source(db);
+  const repo = new AgentCommitmentRepository(db);
+  const row = repo.upsertByDedupe({ ...input, sourceTurnId: "source" });
+  const run = repo.claimScheduledOccurrence({ commitmentId: row.commitmentId, expectedRevision: row.revision! });
+  const deleteCommitment = () =>
+    db.prepare("DELETE FROM agent_commitments WHERE commitment_id = ?").run(row.commitmentId);
+  const setRunStatus = (status: string) =>
+    db.prepare("UPDATE cron_runs SET status = ? WHERE run_id = ?").run(status, run.runId);
+
+  for (const status of ["admitting", "admitted", "running", "waiting", "manual_reconciliation_required"]) {
+    setRunStatus(status);
+    assert.throws(deleteCommitment, /cannot be deleted/u, status);
+  }
+  for (const status of ["completed", "failed", "cancelled", "dead_lettered"]) {
+    setRunStatus(status);
+    db.exec("SAVEPOINT settled_delete");
+    deleteCommitment();
+    assert.equal(repo.get(row.commitmentId), undefined, status);
+    db.exec("ROLLBACK TO settled_delete");
+    db.exec("RELEASE settled_delete");
+  }
+  db.prepare("DELETE FROM cron_runs WHERE run_id = ?").run(run.runId);
+  deleteCommitment();
+  assert.equal(repo.get(row.commitmentId), undefined);
+});

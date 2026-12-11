@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- Central Storage composition intentionally enumerates the full repository graph. */
 import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
-import { ValidationError } from "@goatcitadel/contracts";
+import { ConflictError, ValidationError } from "@goatcitadel/contracts";
 import { createDatabase, type SqliteOptions } from "./sqlite.js";
 import type { DatabaseClient, DatabaseOnlineBackupOptions } from "./db.js";
 export * from "./async-db.js";
@@ -889,6 +889,12 @@ export class Storage {
     normalizedSessionId: string,
     expectedRevision: number,
   ): DeleteChatSessionDataResult {
+    if (this.agentCommitments.hasHeldOccurrenceBySession(normalizedSessionId)) {
+      throw new ConflictError({
+        message:
+          "This chat has a timer that is still running or waiting for review. Delete the chat once the timer has finished or been reviewed.",
+      });
+    }
     const attachments = this.chatAttachments.listBySession(normalizedSessionId, 10_000);
     const cleanupRelPaths = dedupeStrings([
       ...attachments.map((record) => record.storageRelPath),

@@ -26,7 +26,10 @@ import { MOBILE_PUSH_APPROVAL_RESOLVED_POSTGRES_SQL } from "../mobile-push-class
 import { SKILL_HUB_REMOVE_OPERATION_POSTGRES_SQL } from "../skill-hub-remove-operation-migration.js";
 import { CHAT_ROUTED_CONTEXT_ADMISSION_POSTGRES_SQL } from "../chat-routed-context-admission-schema.js";
 import { HEARTBEAT_FEATURE_BINDING_POSTGRES_SQL } from "../heartbeat-feature-binding-schema.js";
-import { COMMITMENT_OCCURRENCE_POSTGRES_SQL } from "../commitment-occurrence-schema.js";
+import {
+  COMMITMENT_OCCURRENCE_POSTGRES_SQL,
+  COMMITMENT_SETTLED_DELETE_POSTGRES_SQL,
+} from "../commitment-occurrence-schema.js";
 import { REMOTE_WORKER_ADMISSION_BINDING_POSTGRES_SQL } from "../remote-worker-admission-binding-schema.js";
 import { GOVERNED_REMEDIATION_PARENT_RESERVATION_POSTGRES_SQL } from "../governed-remediation-parent-reservation-schema.js";
 import { GOVERNED_REMEDIATION_RESUME_VERSION_POSTGRES_SQL } from "../governed-remediation-resume-version.js";
@@ -15566,6 +15569,13 @@ ALTER TABLE governed_lifecycle_events
   ADD CONSTRAINT gc_lifecycle_event_source_pair_check CHECK ((source_kind IS NULL) = (source_id IS NULL));
     `,
     integritySha256: "5f4fb8c4f1ee034cabe0b013f06ba280d20d9a15e2cdbccf6ee7581688f9bb07",
+  },
+  {
+    // A deleted Chat may take a fired commitment once its occurrence run has finished or is gone.
+    version: 249,
+    name: "commitment_settled_delete",
+    sql: COMMITMENT_SETTLED_DELETE_POSTGRES_SQL,
+    integritySha256: "2939edb8636d3187a085683eee2a21ed50883c710fb01fd8d19f89a3dd9a3788",
   },
 ];
 
