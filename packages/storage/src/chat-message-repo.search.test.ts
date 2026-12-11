@@ -57,28 +57,34 @@ function search(repo: ChatMessageRepository, query: string, options: Omit<Search
 
 function expectSqlUsesPostgresSearch(preparedSql: string[]): void {
   const searchSql = preparedSql.filter((sql) => sql.includes("content_search_vector")).join("\n");
-  assert.match(searchSql, /plainto_tsquery\('simple', \?\)/);
+  assert.match(searchSql, /to_tsquery\('simple', \?\)/);
+  assert.doesNotMatch(searchSql, /plainto_tsquery/);
   assert.match(searchSql, /content_search_vector @@ search_query\.query/);
   assert.doesNotMatch(searchSql, /chat_messages_fts/);
 }
 
-test("buildSafeFtsMatchQuery quotes tokens and neutralizes FTS operators", () => {
-  assert.equal(buildSafeFtsMatchQuery("deploy plan"), '"deploy" "plan"');
+test("buildSafeFtsMatchQuery quotes tokens as prefixes and neutralizes FTS operators", () => {
+  assert.equal(buildSafeFtsMatchQuery("deploy plan"), '"deploy"* "plan"*');
   // Operators and punctuation degrade to literal quoted terms (no syntax meaning).
-  assert.equal(buildSafeFtsMatchQuery("deploy AND OR NOT"), '"deploy" "AND" "OR" "NOT"');
-  assert.equal(buildSafeFtsMatchQuery('"); DROP TABLE'), '"DROP" "TABLE"');
-  assert.equal(buildSafeFtsMatchQuery("foo* (bar) ^baz col:val -neg"), '"foo" "bar" "baz" "col" "val" "neg"');
+  assert.equal(buildSafeFtsMatchQuery("deploy AND OR NOT"), '"deploy"* "AND"* "OR"* "NOT"*');
+  assert.equal(buildSafeFtsMatchQuery('"); DROP TABLE'), '"DROP"* "TABLE"*');
+  assert.equal(buildSafeFtsMatchQuery("foo* (bar) ^baz col:val -neg"), '"foo"* "bar"* "baz"* "col"* "val"* "neg"*');
   // Unicode tokens are preserved.
-  assert.equal(buildSafeFtsMatchQuery("café déjà"), '"café" "déjà"');
+  assert.equal(buildSafeFtsMatchQuery("café déjà"), '"café"* "déjà"*');
   // No searchable tokens -> null.
   assert.equal(buildSafeFtsMatchQuery("   "), null);
   assert.equal(buildSafeFtsMatchQuery("***"), null);
   assert.equal(buildSafeFtsMatchQuery(""), null);
 });
 
-test("buildSafePostgresSearchQuery strips punctuation into plain tsquery input", () => {
-  assert.equal(buildSafePostgresSearchQuery("deploy plan"), "deploy plan");
-  assert.equal(buildSafePostgresSearchQuery('gateway AND (deploy OR "rollout")'), "gateway AND deploy OR rollout");
+test("buildSafePostgresSearchQuery builds a prefix tsquery from word tokens only", () => {
+  // Prefixes let "node" find "Node.js", which Postgres keeps as the single lexeme "node.js".
+  assert.equal(buildSafePostgresSearchQuery("deploy plan"), "deploy:* & plan:*");
+  assert.equal(buildSafePostgresSearchQuery("Node"), "node:*");
+  assert.equal(
+    buildSafePostgresSearchQuery('gateway AND (deploy OR "rollout") a:*|!b'),
+    "gateway:* & and:* & deploy:* & or:* & rollout:* & a:* & b:*",
+  );
   assert.equal(buildSafePostgresSearchQuery(""), null);
   assert.equal(buildSafePostgresSearchQuery("***"), null);
 });
@@ -98,6 +104,18 @@ test("workspace recall excludes repeated automation sessions before the result l
       ["interactive"],
     );
     assert.equal(search(repo, "Kestrel deployment", { sessionId: "machine", limit: 1 })[0]?.sessionId, "machine");
+  });
+});
+
+test("a word finds a message where it is part of a longer word, and a half-typed word still matches", () => {
+  withDatabase((db) => {
+    ensureSearchSessions(db, "s");
+    const repo = new ChatMessageRepository(db);
+    repo.upsert(makeMessage("s", "assistant", "The latest stable release is **Node.js v26.15.0 (LTS)**."));
+    assert.equal(search(repo, "node").length, 1);
+    assert.equal(search(repo, "nod").length, 1);
+    assert.equal(search(repo, "v26.15.0").length, 1);
+    assert.equal(search(repo, "python").length, 0);
   });
 });
 
@@ -159,7 +177,7 @@ test("searchMessages uses Postgres search vectors and coerces numeric rows", () 
   });
 
   expectSqlUsesPostgresSearch(preparedSql);
-  assert.deepEqual(searchCalls[0], ["gateway AND deploy OR rollout", "workspace-1", 0, "sess-pg", 3]);
+  assert.deepEqual(searchCalls[0], ["gateway:* & and:* & deploy:* & or:* & rollout:*", "workspace-1", 0, "sess-pg", 3]);
   assert.equal(hits.length, 1);
   assert.equal(hits[0]?.score, -0.42);
   assert.equal(hits[0]?.context[0]?.isHit, true);

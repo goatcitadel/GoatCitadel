@@ -65,3 +65,29 @@ it("the Settings section tabs and the page tabs share one tab style, without a f
   const list = container.querySelector('[role="tablist"]') as HTMLElement;
   expect(list.className).not.toContain("bg-sunken");
 });
+
+it("shows a scroll arrow on the side that hides tabs and scrolls the row when pressed", async () => {
+  const widths = { scrollWidth: 900, clientWidth: 500 };
+  const scrollBy = vi.fn();
+  const spies = [
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => widths.scrollWidth),
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => widths.clientWidth),
+  ];
+  HTMLElement.prototype.scrollBy = scrollBy as unknown as HTMLElement["scrollBy"];
+  try {
+    await act(async () =>
+      root.render(
+        <SettingsSectionTabs page={page} value="workspaces" onChange={vi.fn()}>
+          {(entry) => <p>{entry.label}</p>}
+        </SettingsSectionTabs>,
+      ),
+    );
+    expect(container.querySelector('button[aria-label="Scroll Citadel sections left"]')).toBeNull();
+    const right = container.querySelector('button[aria-label="Scroll Citadel sections right"]') as HTMLButtonElement;
+    expect(right).not.toBeNull();
+    await act(async () => right.click());
+    expect(scrollBy).toHaveBeenCalledWith({ left: 400, behavior: "smooth" });
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});

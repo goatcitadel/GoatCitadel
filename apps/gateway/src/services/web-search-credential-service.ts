@@ -34,7 +34,8 @@ const CANONICAL_LOCAL_FIRECRAWL_HOSTS = ["127.0.0.1:3002", "localhost:3002"];
 type OfficialTargetId = Exclude<WebSearchCredentialTargetId, "search.firecrawl">;
 
 export interface WebSearchCredentialServiceOptions {
-  readonly secretStore: Pick<SecretStoreService, "isAvailable" | "getSecret" | "setSecret" | "deleteSecret">;
+  readonly secretStore: Pick<SecretStoreService, "isAvailable" | "getSecret" | "setSecret" | "deleteSecret"> &
+    Partial<Pick<SecretStoreService, "getSecretAsync">>;
   readonly installationScopeId: string;
   readonly getNetworkAllowlist: () => readonly string[];
   readonly getFirecrawlConfig: () => FirecrawlRuntimeConfig;
@@ -82,9 +83,33 @@ export class WebSearchCredentialService {
     return (["search.firecrawl", "search.brave", "search.parallel"] as const).map((targetId) => this.status(targetId));
   }
 
+  /**
+   * The same statuses for list pages: the keychain is checked once and the three keys are read together through the
+   * non-blocking read, because each synchronous Windows read starts PowerShell and holds up the whole Gateway.
+   */
+  public async listStatusesAsync(): Promise<WebSearchCredentialStatus[]> {
+    const keychainAvailable = this.keychainAvailable();
+    return await Promise.all(
+      (["search.firecrawl", "search.brave", "search.parallel"] as const).map(async (targetId) =>
+        this.buildStatus(
+          targetId,
+          keychainAvailable,
+          keychainAvailable && Boolean(await this.readKeychainAsync(targetId)),
+        ),
+      ),
+    );
+  }
+
   public status(targetId: WebSearchCredentialTargetId): WebSearchCredentialStatus {
     const keychainAvailable = this.keychainAvailable();
-    const keychainConfigured = keychainAvailable && Boolean(this.readKeychain(targetId));
+    return this.buildStatus(targetId, keychainAvailable, keychainAvailable && Boolean(this.readKeychain(targetId)));
+  }
+
+  private buildStatus(
+    targetId: WebSearchCredentialTargetId,
+    keychainAvailable: boolean,
+    keychainConfigured: boolean,
+  ): WebSearchCredentialStatus {
     const envNames = this.envNames(targetId);
     const envConfigured = envNames.some((name) => Boolean(this.env[name]?.trim()));
     const endpoint = this.endpointFor(targetId);
@@ -277,6 +302,17 @@ export class WebSearchCredentialService {
       return this.options.secretStore.getSecret(this.accountFor(targetId))?.trim() || undefined;
     } catch {
       // A keychain read failure reports "not configured"; it never leaks into diagnostics.
+      return undefined;
+    }
+  }
+
+  private async readKeychainAsync(targetId: WebSearchCredentialTargetId): Promise<string | undefined> {
+    const store = this.options.secretStore;
+    if (!store.getSecretAsync) return this.readKeychain(targetId);
+    try {
+      return (await store.getSecretAsync(this.accountFor(targetId)))?.trim() || undefined;
+    } catch {
+      // Same rule as the synchronous read: a failure reports "not configured" and never reaches diagnostics.
       return undefined;
     }
   }

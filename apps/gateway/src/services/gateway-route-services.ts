@@ -282,7 +282,7 @@ export interface EvolutionRuntimeConfigurationRouteService {
 }
 export type WebSearchCredentialsRouteService = Pick<
   import("./web-search-credential-service.js").WebSearchCredentialService,
-  "listStatuses" | "status" | "store" | "clear" | "checkFirecrawl"
+  "listStatuses" | "listStatusesAsync" | "status" | "store" | "clear" | "checkFirecrawl"
 >;
 export interface EvolutionManagedSourceRouteService {
   submitSelection(input: {

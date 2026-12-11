@@ -43,6 +43,38 @@ it("puts the title row first and the area's tab row under it, with the current t
   expect(navigate).toHaveBeenCalledWith("/system");
 });
 
+it("keeps the tab row at one height across an area's pages: a fixed description slot, status lines after the tabs", async () => {
+  const render = async (description: string | undefined, status?: string) =>
+    act(async () =>
+      root.render(
+        <AreaTabsProvider
+          label="Library sections"
+          current="a"
+          navigate={vi.fn()}
+          tabs={[{ id: "a", label: "A", href: "/a" }]}
+        >
+          <AreaHeader title="Page" description={description}>
+            {status ? <p data-status="">{status}</p> : null}
+          </AreaHeader>
+        </AreaTabsProvider>,
+      ),
+    );
+  await render("A long description that would run onto a second line.", "Updated just now");
+  const slot = container.querySelector("[data-area-description]")!;
+  expect(slot.className).toContain("line-clamp-2");
+  expect(slot.className).toContain("min-h-[2lh]");
+  expect(slot.getAttribute("title")).toBe("A long description that would run onto a second line.");
+  const order = [
+    ...container.querySelectorAll("header h1, header [data-area-description], header nav, header [data-status]"),
+  ].map((node) => node.tagName + (node.hasAttribute("data-status") ? ":status" : ""));
+  expect(order).toEqual(["H1", "P", "NAV", "P:status"]);
+
+  await render(undefined);
+  const empty = container.querySelector("[data-area-description]")!;
+  expect(empty.getAttribute("aria-hidden")).toBe("true");
+  expect(empty.className).toContain("min-h-[2lh]");
+});
+
 it("renders no tab row outside an area and keeps sections and metrics flat", async () => {
   await act(async () =>
     root.render(

@@ -76,6 +76,24 @@ describe("WebSearchCredentialService", () => {
     expect(JSON.stringify(statuses)).not.toMatch(/secret/u);
   });
 
+  it("reads the same statuses without blocking: one availability check, keys read through the async path", async () => {
+    const secretStore = {
+      ...memoryStore({ [BRAVE_ACCOUNT]: "brave-secret" }),
+      getSecretAsync: vi.fn(async (account: string) => (account === BRAVE_ACCOUNT ? "brave-secret" : undefined)),
+    };
+    const { credentials } = service({ secretStore, env: { FIRECRAWL_API_KEY: "env-firecrawl-secret" } });
+
+    const statuses = await credentials.listStatusesAsync();
+
+    expect(statuses).toEqual(credentials.listStatuses());
+    secretStore.isAvailable.mockClear();
+    secretStore.getSecret.mockClear();
+    await credentials.listStatusesAsync();
+    expect(secretStore.getSecret).not.toHaveBeenCalled();
+    expect(secretStore.isAvailable).toHaveBeenCalledTimes(1);
+    expect(secretStore.getSecretAsync).toHaveBeenCalledTimes(6);
+  });
+
   it("checks a Firecrawl key live before storing it in the keychain", async () => {
     const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 }));
     const { credentials, secretStore, options } = service({ fetchImpl });

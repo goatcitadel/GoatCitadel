@@ -582,8 +582,8 @@ export class PromptPackService {
       if (!(error instanceof NotFoundError)) throw error;
     }
     const warnings: string[] = [
-      "Security eval packs are definitions and stored evidence only; this projection does not call providers or run tests.",
-      "A listed pack is not release proof until its tests have been run and scored through the prompt-pack workflow.",
+      "Security test packs list tests and their saved results. Nothing here runs a model or a test.",
+      "A listed pack proves nothing until its tests have been run and scored in Library › Prompt packs.",
     ];
     return {
       generatedAt,
@@ -602,7 +602,7 @@ export class PromptPackService {
       ),
       warnings: [
         ...securityPacks.warnings,
-        "Security quality gates are read-only projections from stored prompt-pack reports; this endpoint does not run providers, mutate packs, or approve release claims.",
+        "These checks read saved test results. Nothing here runs a model, changes a test pack or approves a release.",
       ],
     };
   }
@@ -1276,7 +1276,7 @@ export class PromptPackService {
     if (pack.status === "unavailable") {
       return buildSecurityQualityGateRecord(pack, generatedAt, "missing_definition", baseEvidence, [
         ...pack.blockers,
-        "Restore the bundled security red-team prompt-pack markdown before this gate can produce evidence.",
+        "This check has no results until the security test pack is available.",
       ]);
     }
     if (pack.status !== "imported" || !pack.importedPackId) {

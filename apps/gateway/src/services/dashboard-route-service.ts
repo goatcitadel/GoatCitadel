@@ -389,7 +389,7 @@ async function buildOpsQualitySnapshot(
             : "not_available",
       items: securityExecution,
       warnings: [
-        "Security execution depth is computed from stored defensive-security prompt-pack reports; it does not run providers or score tests.",
+        "Security coverage comes from saved security test results. Nothing here runs a model or scores a test.",
       ],
       ...(securityEvalPacksResult.error || securityQualityGatesResult.error
         ? {

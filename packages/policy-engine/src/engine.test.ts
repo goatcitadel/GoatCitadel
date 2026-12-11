@@ -796,6 +796,43 @@ describe("ToolPolicyEngine grants", () => {
     expect(evaluation.reasonCodes).not.toContain("approval_mode_all");
   });
 
+  it("lets the catalog lookup tools run without asking under approve_all, while real tools still ask", async () => {
+    const engine = new ToolPolicyEngine(
+      {
+        ...policyConfig,
+        tools: {
+          ...policyConfig.tools,
+          allow: ["capabilities.search", "capabilities.describe", "skills.read"],
+          approvalMode: "approve_all",
+        },
+      },
+      createStorageStub(),
+    );
+    const evaluate = (toolName: string, args: Record<string, unknown>, authActorSource?: string) =>
+      engine.evaluateAccess({
+        toolName,
+        args,
+        agentId: "agent",
+        sessionId: "session",
+        ...(authActorSource ? { policyContext: { authActorSource } } : {}),
+      } as Parameters<ToolPolicyEngine["evaluateAccess"]>[0]);
+
+    for (const [toolName, args] of [
+      ["capabilities.search", { query: "write a file" }],
+      ["capabilities.describe", { toolId: "fs.write" }],
+    ] as const) {
+      const evaluation = await evaluate(toolName, args);
+      expect(evaluation.allowed).toBe(true);
+      expect(evaluation.requiresApproval).toBe(false);
+      expect(evaluation.reasonCodes).toContain("catalog_lookup_no_ask");
+      expect(evaluation.reasonCodes).not.toContain("approval_mode_all");
+    }
+    // Another read-only tool is not a catalog lookup and still asks.
+    expect((await evaluate("skills.read", { skillId: "x" })).requiresApproval).toBe(true);
+    // A remote A2A peer never gets the exemption.
+    expect((await evaluate("capabilities.search", { query: "x" }, "a2a_peer")).requiresApproval).toBe(true);
+  });
+
   it("allows operator-enabled full public web access without opening private hosts", async () => {
     const engine = new ToolPolicyEngine(policyConfig, createStorageStub());
 

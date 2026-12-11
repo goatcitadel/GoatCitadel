@@ -25,7 +25,7 @@ export const webSearchSettingsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/v1/settings/web/credentials", statusRouteOptions, async (request, reply) => {
     try {
       markNoStore(reply);
-      return reply.send({ items: requireOwner(fastify).listStatuses() });
+      return reply.send({ items: await requireOwner(fastify).listStatusesAsync() });
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

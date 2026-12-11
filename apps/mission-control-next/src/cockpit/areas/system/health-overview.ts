@@ -81,9 +81,13 @@ export function backupHealthCheck(trust: BackupTrustState | undefined, hasRecord
 
 export { describeRuntimeService };
 
-export function deriveHealthChecks(health: HealthSummaryResponse, backupTrust?: BackupTrustState): HealthCheck[] {
+export function deriveHealthChecks(
+  health: HealthSummaryResponse,
+  backupTrust?: BackupTrustState,
+  host?: { desktopApp: boolean },
+): HealthCheck[] {
   const database = health.database;
-  const service = describeRuntimeService(health.daemonStatus);
+  const service = describeRuntimeService(health.daemonStatus, host);
 
   return [
     {

@@ -5,7 +5,10 @@ import type { StatusTone } from "./status-vocabulary";
  * One runtime-service derivation, shared by System › Health, the saved-board Runtime widget and the Runtime tab's
  * head metrics, so they never disagree (follow-up review SY-01).
  */
-export function describeRuntimeService(daemon: HealthSummaryResponse["daemonStatus"] | undefined): {
+export function describeRuntimeService(
+  daemon: HealthSummaryResponse["daemonStatus"] | undefined,
+  host?: { desktopApp: boolean },
+): {
   label: string;
   tone: StatusTone;
   detail: string;
@@ -27,8 +30,10 @@ export function describeRuntimeService(daemon: HealthSummaryResponse["daemonStat
     return {
       label: "Running",
       tone: "done",
-      detail:
-        "The GoatCitadel server is running. Starting and stopping it happens outside this app, through your service manager.",
+      // Inside the Windows desktop app the app itself launched the server and its tray menu restarts or stops it.
+      detail: host?.desktopApp
+        ? "The GoatCitadel server is running. The desktop app started it; use Restart Runtime or Stop Runtime in its tray menu."
+        : "The GoatCitadel server is running. Starting and stopping it happens outside this app, through your service manager.",
     };
   return {
     label: "Running",

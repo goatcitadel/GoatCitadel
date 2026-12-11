@@ -27,7 +27,7 @@ export interface CapabilityConnectorsOwners {
     listIntegrationConnections(kind: undefined, limit: number): Promise<readonly IntegrationConnection[]>;
     getGoogleWorkspaceOAuthStatus(connectionId: string): Promise<GoogleWorkspaceOAuthStatus>;
   };
-  webSearchCredentials: { listStatuses(): readonly WebSearchCredentialStatus[] };
+  webSearchCredentials: { listStatusesAsync(): Promise<readonly WebSearchCredentialStatus[]> };
   settings: { getSettings(): Promise<Pick<RuntimeSettings, "chatFeatureAvailability" | "web">> };
   capabilityScope: {
     getView(
@@ -58,7 +58,7 @@ export function composeCapabilityConnectors({
       listIntegrationCatalog: () => integrations.listIntegrationCatalog(),
       listIntegrationConnections: () => integrations.listIntegrationConnections(undefined, CONNECTION_READ_LIMIT),
       getGoogleWorkspaceOAuthStatus: (connectionId) => integrations.getGoogleWorkspaceOAuthStatus(connectionId),
-      listWebSearchStatuses: () => webSearchCredentials.listStatuses(),
+      listWebSearchStatuses: () => webSearchCredentials.listStatusesAsync(),
       readFirecrawlSettings: async () => (await settings.getSettings()).web.firecrawl,
       readChatAvailability: async () =>
         (await settings.getSettings()).chatFeatureAvailability ?? { staticMcp: false, durableExecution: false },

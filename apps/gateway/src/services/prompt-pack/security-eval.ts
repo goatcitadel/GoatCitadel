@@ -19,7 +19,9 @@ export function buildSecurityRedTeamEvalPack(
   try {
     definition = prepareBuiltinPromptPack(rootDir, "security-red-team-v6");
   } catch {
-    warnings.push(`${SECURITY_RED_TEAM_PACK_FILE} is unavailable or invalid in this checkout.`);
+    warnings.push(
+      "The defensive security test pack isn't included in this install, so there are no security tests to run.",
+    );
     return {
       packKey: "security-red-team-v6",
       title: "Defensive Security Evaluation",
@@ -33,7 +35,7 @@ export function buildSecurityRedTeamEvalPack(
       capabilityTargets: [],
       likelyFailureClasses: [],
       safetyPosture: buildSecurityEvalSafetyPosture(),
-      blockers: ["Bundled security red-team prompt-pack markdown is unavailable or invalid in this checkout."],
+      blockers: ["The defensive security test pack isn't included in this install."],
     };
   }
 
@@ -105,7 +107,7 @@ export function buildSecurityQualityGateRecord(
 function buildSecurityQualityGateNextActions(status: PromptPackSecurityQualityGateRecord["status"]): string[] {
   switch (status) {
     case "missing_definition":
-      return ["Restore the bundled prompt-pack markdown and rerun docs/runtime verification."];
+      return ["Use a GoatCitadel build that includes the defensive security test pack, then reopen this page."];
     case "not_imported":
       return ["Import the defensive security prompt pack from Ops Quality or Library Prompt Packs."];
     case "not_run":

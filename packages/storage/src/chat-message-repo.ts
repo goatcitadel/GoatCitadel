@@ -154,12 +154,19 @@ export function buildSafeFtsMatchQuery(rawQuery: string): string | null {
   if (!tokens || tokens.length === 0) {
     return null;
   }
-  return tokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(" ");
+  // Each token is a prefix ("nod" finds "node"), so a half-typed word still matches while the query settles.
+  return tokens.map((token) => `"${token.replace(/"/g, '""')}"*`).join(" ");
 }
 
+/**
+ * A `to_tsquery('simple', …)` expression: every word token as a prefix, ANDed. Postgres's parser keeps dotted words
+ * whole ("Node.js" is the lexeme "node.js", "v26.15.0" one version token), so an exact word query could never find
+ * them; a prefix does, and matches SQLite's prefix search. Tokens are letters and digits only, so no tsquery operator
+ * can reach the expression.
+ */
 export function buildSafePostgresSearchQuery(rawQuery: string): string | null {
   const tokens = extractSearchTokens(rawQuery);
-  return tokens && tokens.length > 0 ? tokens.join(" ") : null;
+  return tokens && tokens.length > 0 ? tokens.map((token) => `${token.toLowerCase()}:*`).join(" & ") : null;
 }
 
 export class ChatMessageRepository {
@@ -1393,7 +1400,7 @@ function buildSearchSql(dialect: DatabaseClient["dialect"], scoped: boolean, exc
   if (dialect === "postgres") {
     return `
       WITH search_query AS (
-        SELECT plainto_tsquery('simple', ?) AS query
+        SELECT to_tsquery('simple', ?) AS query
       )
       SELECT
         m.seq AS seq,

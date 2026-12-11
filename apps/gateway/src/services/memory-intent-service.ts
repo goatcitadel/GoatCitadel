@@ -46,7 +46,8 @@ export function classifyMemoryIntent(input: {
       /^(?:no[,;:\s]+|actually[,;:\s]+|correction[,;:\s]+|en\s+realidad[,;:\s]+)/iu.test(content) &&
       /\b(?:use|prefer|want|from now on|usa|utiliza|prefiero|de ahora en adelante)\b/iu.test(content);
     const inferred =
-      /^(?:i\s+(?:prefer|like|want)|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?|i\s+am\s+(?:a|an))\b/iu.test(
+      // "I want you to…", "I want to…" and "I like that, now…" are requests or reactions, not standing preferences.
+      /^(?:i\s+(?:prefer|like(?!\s+(?:that|this|it)\b)|want(?!\s+(?:you|u|to)\b))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?|i\s+am\s+(?:a|an))\b/iu.test(
         content,
       );
     if (!explicit && !correction && !inferred) continue;

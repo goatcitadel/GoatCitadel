@@ -161,6 +161,9 @@ import {
   sanitizeForModel,
 } from "./tool-security.js";
 
+/** Catalog lookups that read only the tool catalog; the approval-mode ask is skipped for them (see evaluateAccess). */
+const CATALOG_LOOKUP_TOOL_NAMES: ReadonlySet<string> = new Set(["capabilities.search", "capabilities.describe"]);
+
 interface AccessEvaluation {
   allowed: boolean;
   reasonCodes: string[];
@@ -1916,10 +1919,16 @@ export class ToolPolicyEngine {
     // risky shell/arguments, outside-root access, nuclear risk, official-search
     // consent and the first-mutation check below all still apply.
     const mcpApprovalReliefApplied = mcpApprovalRelief && !isRemoteA2APeer;
+    // Looking up which tools exist reads only GoatCitadel's own tool catalog: no user data, no side effects, and it
+    // grants nothing (the tool found still asks when called). With deferred tool loading the model must look tools up
+    // first, so under approve_all every task would open with approvals for reading the menu. Only the approval-mode
+    // ask is skipped; wards, deny rules and the profile ceiling still apply, and a remote A2A peer still asks.
+    const catalogLookupApplied = CATALOG_LOOKUP_TOOL_NAMES.has(request.toolName) && !isRemoteA2APeer;
     let requiresApproval =
       wardRequiresApproval ||
       (!hasAllowGrant &&
         !mcpApprovalReliefApplied &&
+        !catalogLookupApplied &&
         !managedFile &&
         (policy.approvalMode === "approve_all" || Boolean(toolDef?.requiresApproval)));
     const outsideRootsReadRequiresApproval = await this.requiresApprovalForOutsideRootsRead(
@@ -2034,6 +2043,7 @@ export class ToolPolicyEngine {
       argumentRisk,
       outsideRootsReadRequiresApproval,
       mcpApprovalReliefApplied,
+      catalogLookupApplied,
     });
     if (officialSearchConsentRequired) {
       accessReason.reasonCodes.push("official_search_provider_consent_required");
@@ -2120,6 +2130,7 @@ export class ToolPolicyEngine {
     argumentRisk: { risky: true; matchedPattern: string } | undefined;
     outsideRootsReadRequiresApproval: boolean;
     mcpApprovalReliefApplied: boolean;
+    catalogLookupApplied: boolean;
   }): { reasonCodes: string[]; policyReason: string } {
     const {
       policy,
@@ -2134,6 +2145,7 @@ export class ToolPolicyEngine {
       argumentRisk,
       outsideRootsReadRequiresApproval,
       mcpApprovalReliefApplied,
+      catalogLookupApplied,
     } = input;
     const reasonCodes = ["allowed"];
     if (policy.permissionProfileId) {
@@ -2170,6 +2182,8 @@ export class ToolPolicyEngine {
       if (!requiresApproval) {
         reasonCodes.push("mcp_approval_relief");
       }
+    } else if (catalogLookupApplied && !hasAllowGrant) {
+      if (!requiresApproval) reasonCodes.push("catalog_lookup_no_ask");
     } else if (policy.approvalMode === "approve_all" && !hasAllowGrant) {
       reasonCodes.push("approval_mode_all");
     } else if (riskLevel !== "safe" && !hasAllowGrant) {

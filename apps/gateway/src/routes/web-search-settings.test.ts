@@ -21,8 +21,8 @@ describe("web-search settings routes", () => {
   }
 
   it("lists secret-free key status with no-store caching", async () => {
-    const listStatuses = vi.fn(() => [status]);
-    const server = await build({ webSearchCredentials: { listStatuses } });
+    const listStatusesAsync = vi.fn(async () => [status]);
+    const server = await build({ webSearchCredentials: { listStatusesAsync } });
 
     const response = await server.inject({ method: "GET", url: "/api/v1/settings/web/credentials" });
 

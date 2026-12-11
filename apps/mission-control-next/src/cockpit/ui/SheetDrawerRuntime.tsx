@@ -31,13 +31,16 @@ export function SheetDrawerRuntime({
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} direction={side ? "right" : "bottom"}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        {/* While the drawer animates closed its backdrop and panel stay mounted; they must not take the next click. Radix
+            sets an inline pointer-events: auto on them, so the rule is !important. */}
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-scrim data-[state=closed]:pointer-events-none!" />
         <Drawer.Content
           // A sheet has a title and no description.
           aria-describedby={undefined}
           onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
+            "data-[state=closed]:pointer-events-none!",
             side
               ? "fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-line bg-overlay"
               : "cockpit-sheet cockpit-safe-bottom fixed inset-x-0 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-lg border border-line bg-overlay",

@@ -97,3 +97,11 @@ it("does not close the sheet when its drag handle is tapped", async () => {
   await act(async () => new Promise((done) => setTimeout(done, 400)));
   expect(onOpenChange).not.toHaveBeenCalled();
 });
+
+it("lets clicks through the backdrop and panel while they animate closed, so the next click after Escape lands", async () => {
+  await renderSheet({ side: true });
+  const overlay = document.querySelector(".bg-scrim") as HTMLElement;
+  const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(overlay.className).toContain("data-[state=closed]:pointer-events-none!");
+  expect(panel.className).toContain("data-[state=closed]:pointer-events-none!");
+});

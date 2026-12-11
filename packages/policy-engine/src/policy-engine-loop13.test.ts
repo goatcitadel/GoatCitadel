@@ -238,8 +238,9 @@ describe("policy engine loop13 branch tails", () => {
     const engine = new ToolPolicyEngine(createConfig(root, "approve_all"), storage);
     const expected = { reviewKind: "knowledge.operation", toolName, ...reviewed };
 
-    // Managed project reads have their own admission path. Exercise their saved review projection below.
-    if (!toolName.startsWith("project.files.")) {
+    // Managed project reads have their own admission path, and catalog lookups no longer ask under Approve All
+    // (engine.test.ts covers that). Both still render a saved review below.
+    if (!toolName.startsWith("project.files.") && toolName !== "capabilities.search") {
       const invokeArgs = "path" in args ? { ...args, path: path.join(root, args.path) } : args;
       await expect(engine.invoke(request(toolName, invokeArgs))).resolves.toMatchObject({
         outcome: "approval_required",
