@@ -315,6 +315,8 @@ it("preserves historical source filtering without normalizing records through an
   });
   expect(page.coverage).toContain("cover the 4 most recent artifacts loaded");
   expect(page.coverage).toContain("There are no older artifacts");
+  // Files a Chat tool wrote are workspace files, not chat artifacts; the list says where they are.
+  expect(page.coverage).toContain("Files that Chat's tools wrote are under Files and in Scripts.");
 });
 it.each(["session", "turn", "project", "hash"] as const)(
   "finds artifact %s provenance within the scoped returned window",

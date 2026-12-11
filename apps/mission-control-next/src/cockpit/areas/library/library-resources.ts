@@ -186,7 +186,9 @@ export async function loadLibraryResources(input: ResourceQuery): Promise<Resour
         .map((item) => ({ kind, item })),
       hasMore,
       coverage:
-        `Search and the source filter cover the ${plural(response.items.length, "most recent artifact")} loaded. ${hasMore ? "Older records may not be shown; load more to include them." : response.items.length >= window ? `This list stops at the ${window} most recent artifacts; older ones are not shown.` : "There are no older artifacts."} ${scoped.length !== response.items.length ? "Records without this workspace binding were withheld." : ""}`.trim(),
+        `Search and the source filter cover the ${plural(response.items.length, "most recent artifact")} loaded. ${hasMore ? "Older records may not be shown; load more to include them." : response.items.length >= window ? `This list stops at the ${window} most recent artifacts; older ones are not shown.` : "There are no older artifacts."} ${scoped.length !== response.items.length ? "Records without this workspace binding were withheld." : ""} Files that Chat's tools wrote are under Files and in Scripts.`
+          .replace(/\s+/g, " ")
+          .trim(),
     };
   }
   const dir = input.dir?.trim() || ".";
