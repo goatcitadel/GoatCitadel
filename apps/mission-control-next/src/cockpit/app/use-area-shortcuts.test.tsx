@@ -45,7 +45,7 @@ it("navigates the seven areas with g sequences and retains palette and help", ()
     ["i", "inbox"],
     ["w", "work"],
     ["a", "capabilities"],
-    ["l", "library"],
+    ["l", "library/files"],
     ["s", "system"],
     ["t", "settings"],
   ]) {
