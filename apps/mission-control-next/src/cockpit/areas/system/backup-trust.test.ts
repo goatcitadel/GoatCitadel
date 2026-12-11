@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OperatorInboxResponse } from "@goatcitadel/contracts";
-import { backupTrustFromInbox } from "./backup-trust";
+import { backupTrustFromInbox, scheduledBackupStaleness } from "./backup-trust";
 import { backupHealthCheck, summarizeHealthChecks } from "./health-overview";
 
 const latest = { backupId: "B", createdAt: "2026-10-06T12:00:00Z" };
@@ -56,5 +56,20 @@ describe("exact backup trust and shared health summary", () => {
     expect(backupTrustFromInbox(unavailable, latest)).toBe("unknown");
     unavailable.coverage[0]!.state = "partial";
     expect(backupTrustFromInbox(unavailable, latest)).toBe("unknown");
+  });
+});
+
+describe("scheduledBackupStaleness", () => {
+  it("reports a schedule that never ran without a date", () => {
+    const base = projection("stale", latest);
+    const neverRan: OperatorInboxResponse = {
+      ...base,
+      coverage: base.coverage.map((source) => ({
+        ...source,
+        backupTrust: { ...source.backupTrust!, scheduledNeverRan: true, newestBackupKind: "pre_upgrade" },
+      })),
+    };
+    expect(scheduledBackupStaleness(neverRan)).toEqual({ newestBackupKind: "pre_upgrade" });
+    expect(scheduledBackupStaleness(base)).toBeUndefined();
   });
 });

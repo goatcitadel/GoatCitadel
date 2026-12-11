@@ -133,8 +133,7 @@ export function useHealthDigestStatus(
             view.record.summary.state === "current" ? view.record.summary.value.backups.latest : undefined,
           ),
         ),
-        scheduleStale?.since,
-        scheduleStale?.newestBackupKind,
+        scheduleStale,
       ),
       deferOptionalSources,
     );

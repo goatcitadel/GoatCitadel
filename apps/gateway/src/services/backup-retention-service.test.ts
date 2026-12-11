@@ -50,6 +50,24 @@ describe("BackupRetentionService", () => {
     });
   });
 
+  it("passes on when the backup schedule last changed, for a schedule that never made a backup", async () => {
+    const rootDir = await createRuntimeFixture();
+    const backupDir = await makeTempDir("gc-backups-never-");
+    vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+    await fs.mkdir(path.join(backupDir, "pre-upgrade-0.9.12.backup"));
+    const service = new BackupRetentionService({
+      storage: createStorageMock({
+        sqliteSourcePath: path.join(rootDir, "data", "index.db"),
+        backupJob: { enabled: true, updatedAt: "2026-12-01T00:00:00.000Z" },
+      }),
+      config: createConfig(rootDir),
+    });
+
+    const inspection = await service.inspectLatestBackupTrust();
+    expect(inspection).toMatchObject({ scheduledBackupsEnabled: true, scheduleChangedAt: "2026-12-01T00:00:00.000Z" });
+    expect(inspection?.latestScheduledCreatedAt).toBeUndefined();
+  });
+
   it("refuses to replace the backup directory itself", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-output-root-");
@@ -2044,7 +2062,7 @@ function createStorageMock(options?: {
   audit?: unknown;
   sqliteSourcePath?: string;
   snapshotImpl?: (destinationPath: string) => Promise<void>;
-  backupJob?: { enabled: boolean };
+  backupJob?: { enabled: boolean; updatedAt?: string };
 }) {
   let stored = options?.systemSetting;
   const createSqliteSnapshot = vi.fn(async (destinationPath: string) => {

@@ -33,12 +33,13 @@ export async function withBackupSchedule(
   const latestScheduled = published.find((entry) => backupKindOf(entry.name) === "scheduled");
   const job = (await Promise.resolve()
     .then(readScheduleJob)
-    .catch(() => undefined)) as { enabled?: unknown } | undefined;
+    .catch(() => undefined)) as { enabled?: unknown; updatedAt?: unknown } | undefined;
   return {
     ...inspection,
     ...(published[0] ? { kind: backupKindOf(published[0].name) } : {}),
     ...(latestScheduled ? { latestScheduledCreatedAt: new Date(latestScheduled.mtimeMs).toISOString() } : {}),
     ...(job ? { scheduledBackupsEnabled: job.enabled === true } : {}),
+    ...(typeof job?.updatedAt === "string" ? { scheduleChangedAt: job.updatedAt } : {}),
   };
 }
 
@@ -55,6 +56,11 @@ export interface LatestBackupTrustInspection {
   latestScheduledCreatedAt?: string;
   /** Whether the daily backup schedule is switched on. */
   scheduledBackupsEnabled?: boolean;
+  /**
+   * When the backup schedule was last edited or last recorded a run. A schedule that is on, has made no scheduled
+   * backup, and has not changed or run for a day and a half is stuck; a newer one may just not have reached its time.
+   */
+  scheduleChangedAt?: string;
   issueCodes: string[];
   /** Internal: true when this value came from the reader's cache instead of a fresh verification. */
   cached?: boolean;

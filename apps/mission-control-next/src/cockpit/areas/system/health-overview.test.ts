@@ -266,7 +266,10 @@ describe("skill removal cleanup", () => {
 describe("withScheduledBackupDetail", () => {
   it("says scheduled backups stopped instead of Verified", () => {
     const checks = [backupHealthCheck("stale", true)];
-    const [check] = withScheduledBackupDetail(checks, "2026-12-01T10:30:00.000Z", "pre_upgrade");
+    const [check] = withScheduledBackupDetail(checks, {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "pre_upgrade",
+    });
     expect(check?.status.label).toBe("Needs attention");
     expect(check?.detail).toMatch(
       /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
@@ -274,14 +277,21 @@ describe("withScheduledBackupDetail", () => {
   });
 
   it("names a backup made by hand, and names nothing when it isn't known what made the newest one", () => {
-    const [manual] = withScheduledBackupDetail(
-      [backupHealthCheck("verified", true)],
-      "2026-12-01T10:30:00.000Z",
-      "manual",
-    );
+    const [manual] = withScheduledBackupDetail([backupHealthCheck("verified", true)], {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "manual",
+    });
     expect(manual?.detail).toMatch(/The newest backup was made by hand\.$/);
-    const [unknown] = withScheduledBackupDetail([backupHealthCheck("verified", true)], "2026-12-01T10:30:00.000Z");
+    const [unknown] = withScheduledBackupDetail([backupHealthCheck("verified", true)], {
+      since: "2026-12-01T10:30:00.000Z",
+    });
     expect(unknown?.detail).toMatch(/^Scheduled backups haven't run since [^.]+\.$/);
+  });
+
+  it("says scheduled backups haven't run yet, with no date, when none was ever made", () => {
+    const check = backupHealthCheck("verified", true, { newestBackupKind: "manual" });
+    expect(check.status.label).toBe("Needs attention");
+    expect(check.detail).toBe("Scheduled backups haven't run yet. The newest backup was made by hand.");
   });
 
   it("gives System › Runtime's backup check the same schedule warning", () => {

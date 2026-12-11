@@ -37,18 +37,16 @@ export interface HealthCheck {
  */
 export function withScheduledBackupDetail(
   checks: readonly HealthCheck[],
-  scheduledStaleSince: string | undefined,
-  newestBackupKind?: BackupKind,
+  schedule: ScheduledBackupStaleness | undefined,
 ): HealthCheck[] {
-  if (!scheduledStaleSince) return [...checks];
-  return checks.map((check) =>
-    check.id === "backups" ? scheduledBackupCheck(check, { since: scheduledStaleSince, newestBackupKind }) : check,
-  );
+  if (!schedule) return [...checks];
+  return checks.map((check) => (check.id === "backups" ? scheduledBackupCheck(check, schedule) : check));
 }
 
 type BackupKind = "scheduled" | "pre_upgrade" | "manual";
+/** `since` is absent when the schedule has long been on but never made a backup: there is no date to name. */
 export interface ScheduledBackupStaleness {
-  since: string;
+  since?: string;
   newestBackupKind?: BackupKind;
 }
 
@@ -64,7 +62,7 @@ function scheduledBackupCheck(check: HealthCheck, schedule: ScheduledBackupStale
   return {
     ...check,
     status: { label: "Needs attention", tone: "waiting" },
-    detail: `Scheduled backups haven't run since ${formatDate(schedule.since)}.${newest}`,
+    detail: `Scheduled backups haven't run ${schedule.since ? `since ${formatDate(schedule.since)}` : "yet"}.${newest}`,
   };
 }
 

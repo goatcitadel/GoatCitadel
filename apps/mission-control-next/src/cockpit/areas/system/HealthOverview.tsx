@@ -142,11 +142,7 @@ export function HealthOverview() {
     !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined,
   );
   const checks = sources
-    ? withScheduledBackupDetail(
-        deriveSystemHealthChecks(sources, desktopUpdates, backupTrust),
-        scheduleStale?.since,
-        scheduleStale?.newestBackupKind,
-      )
+    ? withScheduledBackupDetail(deriveSystemHealthChecks(sources, desktopUpdates, backupTrust), scheduleStale)
     : [];
   const { heading } = healthOverviewState(checks);
   const generatedAt = sources?.summary.state === "current" ? Date.parse(sources.summary.value.generatedAt) : Number.NaN;

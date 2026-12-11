@@ -36,4 +36,32 @@ describe("projectInboxBackupTrust scheduled backups", () => {
     );
     expect(result.backupTrust.state).toBe("verified");
   });
+
+  it("flags a schedule that has been on for days without ever making a backup, with no invented date", () => {
+    const { latestScheduledCreatedAt: _none, ...neverRan } = upgradeBackup;
+    const result = projectInboxBackupTrust(
+      "default",
+      { ...neverRan, scheduleChangedAt: "2026-12-01T00:00:00.000Z" },
+      false,
+      now,
+    );
+    expect(result.backupTrust).toMatchObject({ state: "stale", scheduledNeverRan: true });
+    expect(result.backupTrust.scheduledStaleSince).toBeUndefined();
+    expect(result.items).toMatchObject([{ id: "backup_trust:schedule_stale", title: "Scheduled backups stopped" }]);
+    expect(result.items[0]?.summary).toBe(
+      "Scheduled backups haven't run yet. The newest backup was made before an upgrade.",
+    );
+  });
+
+  it("stays quiet on a new schedule that has not reached its first run", () => {
+    const { latestScheduledCreatedAt: _none, ...neverRan } = upgradeBackup;
+    const result = projectInboxBackupTrust(
+      "default",
+      { ...neverRan, scheduleChangedAt: "2026-12-11T12:00:00.000Z" },
+      false,
+      now,
+    );
+    expect(result.backupTrust.state).toBe("verified");
+    expect(result.items).toEqual([]);
+  });
 });

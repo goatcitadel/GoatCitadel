@@ -14,11 +14,19 @@ const BACKUP_STALE_MS = 24 * 60 * 60 * 1000;
 const SCHEDULED_BACKUP_STALE_MS = 36 * 60 * 60 * 1000;
 
 /** When the schedule is on but stopped publishing while other backups kept the newest one fresh: its last backup. */
-function scheduledBackupStaleSince(inspection: LatestBackupTrustInspection, now: number): string | undefined {
+/** How the backup schedule has fallen behind: since a dated last run, or never ran though it has long been on. */
+function scheduledBackupLag(
+  inspection: LatestBackupTrustInspection,
+  now: number,
+): { since?: string; neverRan?: true } | undefined {
   if (inspection.kind === "scheduled" || inspection.scheduledBackupsEnabled !== true) return undefined;
   const last = inspection.latestScheduledCreatedAt;
-  const lastMs = last ? Date.parse(last) : Number.NaN;
-  return Number.isFinite(lastMs) && now - lastMs > SCHEDULED_BACKUP_STALE_MS ? last : undefined;
+  if (last) {
+    const lastMs = Date.parse(last);
+    return Number.isFinite(lastMs) && now - lastMs > SCHEDULED_BACKUP_STALE_MS ? { since: last } : undefined;
+  }
+  const changedMs = inspection.scheduleChangedAt ? Date.parse(inspection.scheduleChangedAt) : Number.NaN;
+  return Number.isFinite(changedMs) && now - changedMs > SCHEDULED_BACKUP_STALE_MS ? { neverRan: true } : undefined;
 }
 const GROUPS: readonly OperatorInboxGroup[] = ["needs_decision", "proposals", "needs_attention", "updates"];
 
@@ -117,12 +125,13 @@ export function projectInboxBackupTrust(
   const observedAt = inspection.observedAt ?? new Date(now).toISOString();
   const age = inspection.createdAt ? Date.parse(inspection.createdAt) : NaN;
   const verified = inspection.verified === true && inspection.contractVerified === true;
-  const scheduledStaleSince = verified ? scheduledBackupStaleSince(inspection, now) : undefined;
-  const stale = !Number.isFinite(age) || now - age > BACKUP_STALE_MS || scheduledStaleSince !== undefined;
+  const lag = verified ? scheduledBackupLag(inspection, now) : undefined;
+  const scheduledStaleSince = lag?.since;
+  const stale = !Number.isFinite(age) || now - age > BACKUP_STALE_MS || lag !== undefined;
   const summary = !verified
     ? "The latest installation-wide backup failed exact-byte or restore-contract verification."
-    : scheduledStaleSince
-      ? `Scheduled backups haven't run since ${scheduledStaleSince.slice(0, 10)}. The newest backup was ${
+    : lag
+      ? `Scheduled backups haven't run ${scheduledStaleSince ? `since ${scheduledStaleSince.slice(0, 10)}` : "yet"}. The newest backup was ${
           inspection.kind === "pre_upgrade" ? "made before an upgrade" : "made by hand"
         }.`
       : stale
@@ -132,16 +141,12 @@ export function projectInboxBackupTrust(
     items: summary
       ? [
           {
-            id: !verified
-              ? "backup_trust:failed"
-              : scheduledStaleSince
-                ? "backup_trust:schedule_stale"
-                : "backup_trust:stale",
+            id: !verified ? "backup_trust:failed" : lag ? "backup_trust:schedule_stale" : "backup_trust:stale",
             kind: "backup_trust",
             group: "needs_attention",
             title: !verified
               ? "Backup verification needs review"
-              : scheduledStaleSince
+              : lag
                 ? "Scheduled backups stopped"
                 : "Backup proof is stale",
             summary,
@@ -164,6 +169,7 @@ export function projectInboxBackupTrust(
       ...(inspection.backupId ? { backupId: inspection.backupId } : {}),
       ...(inspection.createdAt ? { createdAt: inspection.createdAt } : {}),
       ...(scheduledStaleSince ? { scheduledStaleSince, newestBackupKind: inspection.kind } : {}),
+      ...(lag?.neverRan ? { scheduledNeverRan: true, newestBackupKind: inspection.kind } : {}),
       observedAt,
     },
     detail: cached
