@@ -45,6 +45,16 @@ describe("artifacts.create", () => {
     expect(result.bytesWritten).toBe(Buffer.byteLength("desktop walk 2026-12-10\n"));
   });
 
+  it("content never overwrites a file that already exists", async () => {
+    const root = createRoot();
+    const target = path.join(root, "settings.json");
+    fs.writeFileSync(target, '{"keep":true}\n');
+    await expect(
+      executeArtifactTool("artifacts.create", { path: target, content: "replaced" }, createConfig(root)),
+    ).rejects.toThrow(/already exists/);
+    expect(fs.readFileSync(target, "utf8")).toBe('{"keep":true}\n');
+  });
+
   it("template path unchanged without content", async () => {
     const root = createRoot();
     const target = path.join(root, "report.md");

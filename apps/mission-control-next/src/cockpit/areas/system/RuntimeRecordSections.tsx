@@ -8,7 +8,7 @@ import { StatusBadge } from "../../ui/StatusBadge";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 import { inboxMatchesWorkspace } from "../inbox/inbox-presentation";
-import { backupTrustFromInbox } from "./backup-trust";
+import { backupTrustFromInbox, scheduledBackupStaleness } from "./backup-trust";
 import { HealthBackupAction } from "./HealthBackupAction";
 import { backupHealthCheck } from "./health-overview";
 import { integrationRows, localModelStatus } from "./runtime-page-model";
@@ -33,17 +33,15 @@ function BackupsSection({
 }) {
   const inbox = useOperatorInbox(workspaceId);
   const latest = data.health?.backups?.latest;
-  const trust = backupTrustFromInbox(
-    !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined,
-    sourceFailed(data, "health") ? undefined : latest,
-  );
+  const scopedInbox = !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined;
+  const trust = backupTrustFromInbox(scopedInbox, sourceFailed(data, "health") ? undefined : latest);
   // Without the health summary nothing says whether the latest backup was verified: say so, never "No backup yet".
   const check = sourceFailed(data, "health")
     ? {
         status: { label: "Unknown", tone: "neutral" as const },
         detail: "Backup verification could not be read because the health summary is unavailable.",
       }
-    : backupHealthCheck(trust, Boolean(latest) || data.backups.length > 0);
+    : backupHealthCheck(trust, Boolean(latest) || data.backups.length > 0, scheduledBackupStaleness(scopedInbox));
   return (
     <Section
       id="ops-runtime-backups"

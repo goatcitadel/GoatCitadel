@@ -38,22 +38,46 @@ export interface HealthCheck {
 export function withScheduledBackupDetail(
   checks: readonly HealthCheck[],
   scheduledStaleSince: string | undefined,
-  newestBackupKind: "scheduled" | "pre_upgrade" | "manual" = "pre_upgrade",
+  newestBackupKind?: BackupKind,
 ): HealthCheck[] {
   if (!scheduledStaleSince) return [...checks];
-  const newest = newestBackupKind === "manual" ? "made by hand" : "made before an upgrade";
   return checks.map((check) =>
-    check.id === "backups" && (check.status.label === "Verified" || check.status.label === "Stale")
-      ? {
-          ...check,
-          status: { label: "Needs attention", tone: "waiting" },
-          detail: `Scheduled backups haven't run since ${formatDate(scheduledStaleSince)}. The newest backup was ${newest}.`,
-        }
-      : check,
+    check.id === "backups" ? scheduledBackupCheck(check, { since: scheduledStaleSince, newestBackupKind }) : check,
   );
 }
 
-export function backupHealthCheck(trust: BackupTrustState | undefined, hasRecord: boolean): HealthCheck {
+type BackupKind = "scheduled" | "pre_upgrade" | "manual";
+export interface ScheduledBackupStaleness {
+  since: string;
+  newestBackupKind?: BackupKind;
+}
+
+/** The text names only what the Gateway reported: when the schedule last published, and what made the newest backup. */
+function scheduledBackupCheck(check: HealthCheck, schedule: ScheduledBackupStaleness): HealthCheck {
+  if (check.status.label !== "Verified" && check.status.label !== "Stale") return check;
+  const newest =
+    schedule.newestBackupKind === "manual"
+      ? " The newest backup was made by hand."
+      : schedule.newestBackupKind === "pre_upgrade"
+        ? " The newest backup was made before an upgrade."
+        : "";
+  return {
+    ...check,
+    status: { label: "Needs attention", tone: "waiting" },
+    detail: `Scheduled backups haven't run since ${formatDate(schedule.since)}.${newest}`,
+  };
+}
+
+export function backupHealthCheck(
+  trust: BackupTrustState | undefined,
+  hasRecord: boolean,
+  schedule?: ScheduledBackupStaleness,
+): HealthCheck {
+  const check = backupTrustCheck(trust, hasRecord);
+  return schedule ? scheduledBackupCheck(check, schedule) : check;
+}
+
+function backupTrustCheck(trust: BackupTrustState | undefined, hasRecord: boolean): HealthCheck {
   const base = { id: "backups", title: "Backups", inspectPath: BACKUP_INSPECT_PATH } as const;
   // Manifest existence and exact-record verification are independent observations.
   if (hasRecord && trust === "none") trust = "unknown";

@@ -266,11 +266,34 @@ describe("skill removal cleanup", () => {
 describe("withScheduledBackupDetail", () => {
   it("says scheduled backups stopped instead of Verified", () => {
     const checks = [backupHealthCheck("stale", true)];
-    const [check] = withScheduledBackupDetail(checks, "2026-12-01T10:30:00.000Z");
+    const [check] = withScheduledBackupDetail(checks, "2026-12-01T10:30:00.000Z", "pre_upgrade");
     expect(check?.status.label).toBe("Needs attention");
     expect(check?.detail).toMatch(
       /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
     );
+  });
+
+  it("names a backup made by hand, and names nothing when it isn't known what made the newest one", () => {
+    const [manual] = withScheduledBackupDetail(
+      [backupHealthCheck("verified", true)],
+      "2026-12-01T10:30:00.000Z",
+      "manual",
+    );
+    expect(manual?.detail).toMatch(/The newest backup was made by hand\.$/);
+    const [unknown] = withScheduledBackupDetail([backupHealthCheck("verified", true)], "2026-12-01T10:30:00.000Z");
+    expect(unknown?.detail).toMatch(/^Scheduled backups haven't run since [^.]+\.$/);
+  });
+
+  it("gives System › Runtime's backup check the same schedule warning", () => {
+    const check = backupHealthCheck("stale", true, {
+      since: "2026-12-01T10:30:00.000Z",
+      newestBackupKind: "pre_upgrade",
+    });
+    expect(check.status.label).toBe("Needs attention");
+    expect(check.detail).toMatch(
+      /^Scheduled backups haven't run since .+\. The newest backup was made before an upgrade\.$/,
+    );
+    expect(check.detail).not.toContain("more than a day old");
   });
 
   it("leaves the backups check alone when the schedule is fine", () => {

@@ -2327,7 +2327,8 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "knowledge",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Create a workspace file. Pass `content` to write it exactly; otherwise a titled template is used.",
+    description:
+      "Create a new workspace file. Pass `content` to write it exactly (an existing file is never replaced); otherwise a titled template is used.",
     pack: "knowledge",
     argSchema: {
       type: "object",

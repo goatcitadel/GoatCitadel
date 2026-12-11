@@ -83,11 +83,21 @@ export async function executeArtifactTool(
 async function artifactsCreate(args: Record<string, unknown>, config: ToolPolicyConfig) {
   const p = required(args.path, "path");
   assertToolWritePath(p, config.sandbox);
-  // Content the caller wrote is the file: no heading, template line or date is added to it.
+  // Content the caller wrote is the file: no heading, template line or date is added to it. It only ever creates a
+  // file: replacing an existing one with exact bytes is fs.write's job, which asks for approval.
   if (typeof args.content === "string") {
     const full = path.resolve(p);
     await fs.mkdir(path.dirname(full), { recursive: true });
-    await fs.writeFile(full, args.content, "utf8");
+    try {
+      await fs.writeFile(full, args.content, { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(`${path.basename(full)} already exists; artifacts.create only makes new files.`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
     return { path: full, bytesWritten: Buffer.byteLength(args.content, "utf8"), template: "verbatim" };
   }
   const title = asString(args.title) ?? "Artifact";

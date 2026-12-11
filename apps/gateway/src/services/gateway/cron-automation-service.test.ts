@@ -1076,6 +1076,29 @@ describe("CronAutomationService job behavior", () => {
     }
   });
 
+  it("moves an hourly no_agent job on to the next hour when it finishes just after the hour", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-15T06:00:04.000Z"));
+    const cronJobs = new FakeCronJobs();
+    const noAgent = vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0, timedOut: false }));
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, handlers: { noAgent } });
+    try {
+      cronJobs.upsert(
+        buildTaskJob({
+          jobId: "hourly-no-agent",
+          action: "no_agent",
+          schedule: "0 * * * * UTC",
+          actionConfig: { noAgent: { command: "echo" } },
+        }),
+      );
+      await service.runDueTaskCronJobs(new Date("2026-05-15T06:00:00.000Z"));
+      expect(noAgent).toHaveBeenCalledTimes(1);
+      expect(cronJobs.get("hourly-no-agent")?.nextRunAt).toBe("2026-05-15T07:00:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("runs curator as a scheduled cron action and records its run window", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-17T02:03:00.000Z"));
@@ -1820,6 +1843,29 @@ describe("missed maintenance runs catch up once", () => {
         admissionKey: "scheduled:2026-12-10T10:30:00.000Z",
       },
     ]);
+  });
+
+  it("does not run a second time the day a catch-up ran before the scheduled time", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const effect = vi.fn(async () => {});
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: PRIVATE_BETA_BACKUP_JOB_ID,
+        action: "backup",
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+      }),
+    );
+
+    // 01:00, 02:30 and 02:36 Los Angeles time: the catch-up at 01:00 already made today's backup.
+    await sweep(cronJobs, cronRuns, effect, [
+      "2026-12-11T09:00:00.000Z",
+      "2026-12-11T10:30:00.000Z",
+      "2026-12-11T10:36:00.000Z",
+    ]);
+
+    expect(effect).toHaveBeenCalledTimes(1);
   });
 
   it("does not catch up agent_turn jobs", async () => {

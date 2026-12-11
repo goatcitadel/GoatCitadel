@@ -623,7 +623,7 @@ export class CronAutomationService {
             mergeCronJobRuntimeTelemetry: async (runtimeJobId, patch, updatedAt) =>
               await this.deps.storage.cronJobs.mergeRuntimeTelemetry(runtimeJobId, patch, updatedAt),
             publishRealtime: this.deps.publishRealtime,
-            computeNextCronRunAt,
+            computeNextRunAfterFinish: (finishedAt) => computeNextCronJobRunAfterFinish(job, finishedAt),
           });
           runSummary = { ...runSummary, force, reason: options.reason };
         } else {
@@ -2411,7 +2411,11 @@ export function findMissedCronOccurrence(
     if (candidateMs + CRON_DUE_WINDOW_MS > now.getTime()) continue;
     const candidate = new Date(candidateMs);
     if (getZonedDateParts(candidate, parsed.timeZone ?? "UTC").minute !== parsed.minute) continue;
-    if (doesCronScheduleMatch(parsed, candidate)) return candidate.toISOString();
+    if (!doesCronScheduleMatch(parsed, candidate)) continue;
+    // A run earlier in the same window (a catch-up before the scheduled time, or Run now) already covered it.
+    return cronRunWindowKey(parsed, candidate) === cronRunWindowKey(parsed, new Date(lastRunMs))
+      ? undefined
+      : candidate.toISOString();
   }
   return undefined;
 }
