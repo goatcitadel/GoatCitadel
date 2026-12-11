@@ -708,6 +708,8 @@ function createGate(deps: Omit<ErrandApprovalGateDeps, "browser">, browser?: Err
   });
 
   const inspectApprovalTargets = async (input: ErrandApprovalInput, remainsCurrent: () => boolean) => {
+    // A navigate approval binds its address and the page it leaves (checked by the caller), not anything on the page.
+    if (input.navigateTo !== undefined) return { unchanged: true, target: null };
     const expectedTargets = [input.target, ...(input.dragSource ? [input.dragSource] : [])];
     // Read beneath the approval card: the card and its blocker cover the page until the driving banner is back. A
     // keyboard action lands on whatever has focus, so it re-reads focus, not the point: page script may have moved it.

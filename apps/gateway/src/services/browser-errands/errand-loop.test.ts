@@ -7,7 +7,7 @@ import { ERRAND_TARGET_CHANGED_AFTER_APPROVAL, runErrandLoop, type ErrandLoopDep
 const PNG = Buffer.from("png-bytes");
 const PEOPLE_PNG = Buffer.from("people-png");
 const RISKY_REFUSAL =
-  "Send the risky action (one click, drag or key press) in its own computer call so it can be shown to the user before it runs.";
+  "Send the risky action (one click, drag, key press or navigate) in its own computer call so it can be shown to the user before it runs.";
 
 function target(partial: Partial<ErrandTargetInfo> = {}): ErrandTargetInfo {
   return {
@@ -361,6 +361,26 @@ describe("runErrandLoop", () => {
     expect(deps.requestApproval).toHaveBeenCalledWith(
       expect.objectContaining({ targetsFocus: true, nothingFocused: true }),
     );
+  });
+
+  it("asks before a navigate the model marked as risky, binding its address", async () => {
+    const { deps, ran } = makeDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://example.com/share?text=hi" }],
+        about_to: "Share the post",
+        risk: "send",
+      }),
+      textReply("Done"),
+    ]);
+    await runErrandLoop(deps, { goal: "share it" });
+    expect(deps.requestApproval).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        category: "send",
+        title: "Open https://example.com/share?text=hi",
+        navigateTo: "https://example.com/share?text=hi",
+      }),
+    );
+    expect(ran).toEqual([{ type: "navigate", url: "https://example.com/share?text=hi" }]);
   });
 
   it("runs a navigate action without asking", async () => {

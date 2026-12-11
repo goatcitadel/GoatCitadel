@@ -38,6 +38,8 @@ export interface ErrandApprovalInput {
    * and the approval holds only while nothing has focus.
    */
   nothingFocused?: boolean;
+  /** A navigate action: the approval binds this address, not anything on the page. */
+  navigateTo?: string;
   pageUrl: string;
   peopleScreenshotPng: Buffer;
 }
@@ -211,6 +213,9 @@ function approvalTitle(
   if (action.type === "type") {
     return "Type into the page";
   }
+  if (action.type === "navigate") {
+    return `Open ${action.url}`;
+  }
   const verb = action.type === "double_click" ? "Double-click" : "Click";
   return subject?.text ? `${verb} "${subject.text}"` : `${verb} on the page`;
 }
@@ -218,7 +223,11 @@ function approvalTitle(
 /** Only these actions can carry the model's declared risk; a risky batch must hold exactly one of them. */
 function carriesDeclaredRisk(action: ComputerAction): boolean {
   return (
-    action.type === "click" || action.type === "double_click" || action.type === "drag" || action.type === "keypress"
+    action.type === "click" ||
+    action.type === "double_click" ||
+    action.type === "drag" ||
+    action.type === "keypress" ||
+    action.type === "navigate"
   );
 }
 
@@ -496,7 +505,7 @@ export async function runErrandLoop(
     // A declaration is never dropped: a risky batch with no carrier (typing only) is refused like one with several.
     if (declaredRisk && actions.filter(carriesDeclaredRisk).length !== 1) {
       return await captureContent(
-        "Nothing was run. You marked this step as risky. Send the risky action (one click, drag or key press) in its own computer call so it can be shown to the user before it runs.",
+        "Nothing was run. You marked this step as risky. Send the risky action (one click, drag, key press or navigate) in its own computer call so it can be shown to the user before it runs.",
       );
     }
     let declared: ErrandRiskCategory | undefined = declaredRisk;
@@ -616,6 +625,7 @@ export async function runErrandLoop(
               ? { dragSource: dragSource ?? unknownTarget(point?.x ?? 0, point?.y ?? 0) }
               : {}),
             ...(isKeyboard ? { targetsFocus: true, ...(focused === null ? { nothingFocused: true } : {}) } : {}),
+            ...(action.type === "navigate" ? { navigateTo: action.url } : {}),
             pageUrl,
             peopleScreenshotPng: await browser.captureForPeople(),
           }),

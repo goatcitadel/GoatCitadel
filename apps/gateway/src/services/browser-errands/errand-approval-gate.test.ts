@@ -1106,6 +1106,18 @@ describe("errand approval gate", () => {
     await expect(answer).resolves.toBe("approved");
   });
 
+  it("approves a risk-flagged navigate by its address, without reading anything on the page", async () => {
+    const { host, fake, gate, waitForPending } = setup();
+    const placeholder = target({ role: "", text: "", tagName: "", backendNodeId: undefined });
+    const answer = gate.request(approvalInput({ target: placeholder, navigateTo: "https://example.com/share" }));
+    const approvalId = await waitForPending();
+    // Something readable appearing where the placeholder points does not matter: the address is what was approved.
+    fake.state.target = target({ text: "Post", role: "button", backendNodeId: 4 });
+    await resolveApproval(host, approvalId, { decision: "approve", resolvedBy: "operator" });
+    await expect(answer).resolves.toBe("approved");
+    expect(fake.browser.describeTargetBeneathOverlay).not.toHaveBeenCalled();
+  });
+
   it("asks again when something gained focus after a keyboard action approved with nothing focused", async () => {
     const { host, fake, gate, waitForPending, SESSION_ID } = setup();
     fake.state.focused = null;
