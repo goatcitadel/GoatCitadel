@@ -474,6 +474,7 @@ import * as chatGeneratedArtifactService from "./chat-generated-artifact-service
 import { CanvasWidgetService } from "./canvas-widget-service.js";
 import {
   assertChatImageBudget,
+  withChatImageBudgetSlot,
   runChatImageTool,
   selectChatImageProvider,
 } from "./media-generation/chat-image-tool.js";
@@ -9677,15 +9678,18 @@ export class GatewayService {
         return attachment;
       },
       generate: (input, attribution) =>
-        this.llmService.runWithDispatchGuard(
-          async () => {
-            request.signal?.throwIfAborted();
-            await assertChatImageBudget(this.storage.costLedger, this.config.assistant.budgets.dailyUsdHardCap);
-            request.signal?.throwIfAborted();
-            await beforeExternalSideEffect?.();
-          },
-          () => this.llmService.generateImage(input, attribution),
-        ),
+        withChatImageBudgetSlot(this.storage.costLedger, async () => {
+          request.signal?.throwIfAborted();
+          return await this.llmService.runWithDispatchGuard(
+            async () => {
+              request.signal?.throwIfAborted();
+              await assertChatImageBudget(this.storage.costLedger, this.config.assistant.budgets.dailyUsdHardCap);
+              request.signal?.throwIfAborted();
+              await beforeExternalSideEffect?.();
+            },
+            () => this.llmService.generateImage(input, attribution),
+          );
+        }),
     });
   }
 

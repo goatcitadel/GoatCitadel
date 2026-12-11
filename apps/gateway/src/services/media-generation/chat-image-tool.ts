@@ -81,6 +81,28 @@ export async function assertChatImageBudget(
   }
 }
 
+const pendingImageGenerations = new WeakMap<Parameters<typeof assertChatImageBudget>[0], Promise<void>>();
+
+/** Serialize image dispatch through provider accounting for this Gateway ledger. */
+export async function withChatImageBudgetSlot<T>(
+  costLedger: Parameters<typeof assertChatImageBudget>[0],
+  generate: () => Promise<T>,
+): Promise<T> {
+  const pending = pendingImageGenerations.get(costLedger) ?? Promise.resolve();
+  const result = pending.then(generate);
+  // Keep the queue moving after failed generation while returning the original error to its caller.
+  const completion = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  pendingImageGenerations.set(costLedger, completion);
+  try {
+    return await result;
+  } finally {
+    if (pendingImageGenerations.get(costLedger) === completion) pendingImageGenerations.delete(costLedger);
+  }
+}
+
 type GenerateImage = (
   input: ImageGenerationRequest,
   attribution?: ModelUsageAttributionContext,
@@ -95,20 +117,21 @@ export function createBudgetedImageGenerator(deps: {
   generate: GenerateImage;
 }): GenerateImage {
   const checkBudget = () => assertChatImageBudget(deps.costLedger, deps.readDailyUsdHardCap());
-  return async (input, attribution) => {
-    // Refuse a spent day before any usage intent exists, so a retry with the same
-    // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
-    await checkBudget();
-    return await deps
-      .runWithDispatchGuard(checkBudget, () => deps.generate(input, attribution))
-      .catch((error: unknown) => {
-        // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
-        if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
-          throw error.cause;
-        }
-        throw error;
-      });
-  };
+  return (input, attribution) =>
+    withChatImageBudgetSlot(deps.costLedger, async () => {
+      // Refuse a spent day before any usage intent exists, so a retry with the same
+      // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
+      await checkBudget();
+      return await deps
+        .runWithDispatchGuard(checkBudget, () => deps.generate(input, attribution))
+        .catch((error: unknown) => {
+          // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
+          if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
+            throw error.cause;
+          }
+          throw error;
+        });
+    });
 }
 
 export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageToolDependencies) {
@@ -201,6 +224,7 @@ export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageTo
     }
   > = [];
   for (const [index, { bytes, mimeType }] of prepared.entries()) {
+    request.signal?.throwIfAborted();
     const fileName = `generated-image-${index + 1}.${mimeType.slice("image/".length)}`;
     const { attachmentId, sha256 } = await deps.uploadAttachment({
       bytes,
@@ -209,6 +233,7 @@ export async function runChatImageTool(request: ToolInvokeRequest, deps: ImageTo
       sessionId: scope.sessionId,
       analysis: "skip",
     });
+    request.signal?.throwIfAborted();
     images.push({ attachmentId, sha256, fileName, mimeType });
   }
   const persistedArtifact = { attachmentId: images[0]!.attachmentId, sha256: images[0]!.sha256 };

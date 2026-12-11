@@ -55,10 +55,9 @@ const FADE_NEW_WORDS_PLUGINS = [rehypeFadeNewWords];
 const WORKSPACE_FILE_DOWNLOAD_PATH = "/api/v1/files/download";
 const WORKSPACE_FILE_OBJECT_URL_REVOKE_DELAY_MS = 5 * 60 * 1000;
 
-export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessageBody>[0]) {
-  // Copy takes the reply as shown, without spoken-reply tags.
-  const shownContent =
-    props.role === "assistant" ? hideVoiceReplyTags(props.content, { streaming: props.running }) : props.content;
+export function AssistantMessageRenderer(props: AssistantMessageBodyProps) {
+  // Copy and Markdown use the same content with spoken-reply tags hidden.
+  const shownContent = useVisibleReplyContent(props);
   return (
     <div
       className={cn(
@@ -69,19 +68,13 @@ export function AssistantMessageRenderer(props: Parameters<typeof AssistantMessa
       )}
     >
       <AssistantMessageContainer role={props.role} content={shownContent} running={props.running}>
-        <AssistantMessageBody {...props} />
+        <AssistantMessageMarkdown {...props} content={shownContent} />
       </AssistantMessageContainer>
     </div>
   );
 }
 
-export function AssistantMessageBody({
-  role,
-  content: rawContent,
-  running = false,
-  streamPresentationMode = "smooth",
-  streamTurnId,
-}: {
+interface AssistantMessageBodyProps {
   role: "user" | "assistant";
   content: string;
   running?: boolean;
@@ -90,7 +83,27 @@ export function AssistantMessageBody({
   // parser state when a new message starts. Optional: omitted for settled / user content.
   streamTurnId?: string;
   className?: string;
-}) {
+}
+
+function useVisibleReplyContent({ role, content, running = false }: AssistantMessageBodyProps): string {
+  return useMemo(
+    () => (role === "assistant" ? hideVoiceReplyTags(content, { streaming: running }) : content),
+    [role, content, running],
+  );
+}
+
+export function AssistantMessageBody(props: AssistantMessageBodyProps) {
+  const content = useVisibleReplyContent(props);
+  return <AssistantMessageMarkdown {...props} content={content} />;
+}
+
+function AssistantMessageMarkdown({
+  role,
+  content,
+  running = false,
+  streamPresentationMode = "smooth",
+  streamTurnId,
+}: AssistantMessageBodyProps) {
   // While streaming, `content` grows on every preview flush, so a plain
   // useMemo on it re-runs the full normalization pipeline over the whole
   // accumulated message per token (O(n^2) cumulative). Carry incremental
@@ -98,11 +111,6 @@ export function AssistantMessageBody({
   // as StreamingMarkdown's splitIncremental below — and reset it when the
   // turn identity changes. Settled content keeps the one-shot path: it
   // normalizes once and the memo holds.
-  // Spoken-reply tags ("[[tts]]") are for the voice, never shown; one still arriving while streaming stays hidden too.
-  const content = useMemo(
-    () => (role === "assistant" ? hideVoiceReplyTags(rawContent, { streaming: running }) : rawContent),
-    [role, rawContent, running],
-  );
   const normalizeStateRef = useRef<IncrementalDisplayTextState | undefined>(undefined);
   const normalizeTurnRef = useRef<string | undefined>(undefined);
   // Smooth mode reveals a streaming reply at a steady pace; the paced text is always a prefix of `content`.
