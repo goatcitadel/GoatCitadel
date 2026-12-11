@@ -226,7 +226,7 @@ export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: s
     <section className={`${AREA_COLUMN} flex flex-col gap-3 p-4 sm:p-6`}>
       <AreaHeader
         title={LIBRARY_SECTION_LABELS.capabilities}
-        description="Skill candidates and what mesh nodes publish. Memory, notes, files and the rest are in the tabs above."
+        description="Review proposed capabilities and publications from mesh nodes."
         actions={
           <Button
             size="sm"
@@ -263,17 +263,21 @@ export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: s
       ) : null}
       {view ? (
         <>
-          <CapabilityCatalogFilters
-            filters={location.filters}
-            kinds={kinds}
-            trustLabels={trustLabels}
-            callableKnown={callableKnown}
-            setFilters={setFilters}
-          />
-          <p className="text-xs text-fg-muted">
-            {filtered.length} of {items.length} capabilities shown. Usage dates appear only when recorded; inspect a
-            capability for availability and provenance.{view.issues.length ? " · partial catalog" : ""}
-          </p>
+          {items.length > 0 ? (
+            <>
+              <CapabilityCatalogFilters
+                filters={location.filters}
+                kinds={kinds}
+                trustLabels={trustLabels}
+                callableKnown={callableKnown}
+                setFilters={setFilters}
+              />
+              <p className="text-xs text-fg-muted">
+                {filtered.length} of {items.length} capabilities shown. Usage dates appear only when recorded; inspect a
+                capability for availability and provenance.{view.issues.length ? " · partial catalog" : ""}
+              </p>
+            </>
+          ) : null}
           <p role="status" className="sr-only">
             {announcedCount}
           </p>

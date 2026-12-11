@@ -7,12 +7,17 @@ import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { workRunTitle } from "./work-board";
-import { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
+import type { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
 import { TimeText } from "../../ui/TimeText";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 
-export function WorkRunHistory({ workspaceId }: { workspaceId: string }) {
-  const query = useWorkspaceDurableRuns(workspaceId);
+export function WorkRunHistory({
+  workspaceId,
+  query,
+}: {
+  workspaceId: string;
+  query: ReturnType<typeof useWorkspaceDurableRuns>;
+}) {
   const runs =
     query.data?.pages.flatMap((page) => page.items).filter((run) => durableRunWorkspaceId(run) === workspaceId) ?? [];
   return (

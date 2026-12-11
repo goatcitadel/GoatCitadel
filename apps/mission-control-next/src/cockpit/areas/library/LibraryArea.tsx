@@ -60,7 +60,7 @@ export function LibraryArea() {
     !nativeSection &&
     (readCatalogLocation(route.rest, "").invalidSelection ||
       (route.rest.length > 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)));
-  const tabs = ([undefined, ...RESOURCE_KINDS, ...NATIVE_SECTIONS] as const)
+  const tabs = (["files", ...RESOURCE_KINDS.filter((kind) => kind !== "files"), ...NATIVE_SECTIONS, undefined] as const)
     .filter((section) => isPrimaryRailRoute({ area: "library", section: section ?? "capabilities" }))
     .map((section) => ({
       id: section ?? "capabilities",

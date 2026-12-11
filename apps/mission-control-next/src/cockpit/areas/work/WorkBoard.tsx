@@ -200,7 +200,7 @@ export function WorkBoard() {
           </>
         }
       />
-      <WorkWaitingDecisions workspaceId={workspaceId} />
+      <WorkWaitingDecisions workspaceId={workspaceId} hideEmpty={boardEmpty} />
       {boardEmpty ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor={searchId} className="sr-only">
@@ -295,11 +295,6 @@ export function WorkBoard() {
         <EmptyState
           title="No tasks or runs yet"
           description="Tasks you create here and runs started from Chat or a supervised plan appear on this board."
-          action={
-            <Button variant="primary" onClick={() => setCreating(true)} disabled={creating || !writable}>
-              New task
-            </Button>
-          }
         />
       ) : board || taskBoard ? (
         <>

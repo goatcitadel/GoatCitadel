@@ -374,6 +374,7 @@ export function ChatAreaView({
           </div>
         ) : (
           <DeferredChatEmpty
+            unavailable={gatewayUnavailable || Boolean(input.hostStatus?.error)}
             identity={selectedSessionId ?? ""}
             rail={input.sessionRail}
             onboarding={onboarding}

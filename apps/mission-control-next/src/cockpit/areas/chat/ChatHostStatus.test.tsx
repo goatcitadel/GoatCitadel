@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatHostStatus } from "./ChatHostStatus";
 
+vi.mock("../../ui/NativeOwnerLink", () => ({
+  NativeOwnerLink: ({ href, children }: React.ComponentProps<"a">) => <a href={href}>{children}</a>,
+}));
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -33,4 +36,12 @@ describe("Chat host status", () => {
     act(() => root.render(<ChatHostStatus />));
     expect(container.textContent).toBe("");
   });
+});
+
+it("offers a read refresh and health navigation for a host error", () => {
+  const refresh = vi.fn();
+  act(() => root.render(<ChatHostStatus status={{ error: "Unavailable", refreshing: false }} onRefresh={refresh} />));
+  expect(container.querySelector("a")?.getAttribute("href")).toBe("/system/health");
+  act(() => container.querySelector("button")!.click());
+  expect(refresh).toHaveBeenCalledOnce();
 });

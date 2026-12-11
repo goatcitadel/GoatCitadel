@@ -9,6 +9,7 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import { getGatewayApiBaseUrl, getGatewayAccessRevision } from "@goatcitadel/mission-control-shared/api/client-core";
 import { describeOperatorInboxError } from "../../data/operator-inbox-error";
 import { useInspector } from "../../app/inspector";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useOperatorInbox } from "../../data/use-operator-inbox";
 import { Button } from "../../ui/Button";
@@ -285,7 +286,18 @@ export function InboxArea() {
         <EmptyState
           title="Inbox unavailable"
           description={describeOperatorInboxError(inbox.error).summary}
-          action={<Button onClick={() => void inbox.refetch()}>Try again</Button>}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+              <Button onClick={() => void inbox.refetch()}>Try again</Button>
+              <NativeOwnerLink
+                href="/system/health"
+                scope="inbox-recovery"
+                className="inline-flex items-center max-sm:min-h-11"
+              >
+                Open System health
+              </NativeOwnerLink>
+            </div>
+          }
         />
       ) : null}
       {inbox.data && !scopeMatches && !inbox.isError ? (

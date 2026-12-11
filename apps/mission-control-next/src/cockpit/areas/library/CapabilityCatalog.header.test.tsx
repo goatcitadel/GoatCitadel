@@ -16,15 +16,13 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 vi.mock("@goatcitadel/mission-control-shared/hooks/useMediaQuery", () => ({ useMediaQuery: () => false }));
 
-it("says what the Library landing page holds and where the rest is (U-LB-007)", async () => {
+it("describes the catalog independently of the section picker (U-LB-007)", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   try {
     await act(async () => root.render(<CapabilityCatalog />));
-    expect(container.textContent).toContain(
-      "Skill candidates and what mesh nodes publish. Memory, notes, files and the rest are in the tabs above.",
-    );
+    expect(container.textContent).toContain("Review proposed capabilities and publications from mesh nodes.");
   } finally {
     act(() => root.unmount());
     container.remove();

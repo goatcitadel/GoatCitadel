@@ -296,9 +296,12 @@ describe("WK-N05 empty board", () => {
     const empty = [...container.querySelectorAll("section")].find((section) =>
       section.textContent?.startsWith("No tasks or runs yet"),
     )!;
-    const action = [...empty.querySelectorAll<HTMLButtonElement>("button")].find(
+    expect(empty).toBeDefined();
+    const actions = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
       (button) => button.textContent === "New task",
-    )!;
+    );
+    expect(actions).toHaveLength(1);
+    const action = actions[0]!;
     await vi.waitFor(() => expect(action.disabled).toBe(false));
     await act(async () => action.click());
     expect(container.textContent).toContain("Close new task");

@@ -16,6 +16,9 @@ vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: "workspace-a" }),
 }));
 vi.mock("./WorkRunHistory", () => ({ WorkRunHistory: () => null }));
+vi.mock("./useWorkspaceDurableRuns", () => ({
+  useWorkspaceDurableRuns: () => ({ isSuccess: true, data: { pages: [{ items: [] }] } }),
+}));
 vi.mock("../../ui/NativeOwnerLink", () => ({
   NativeOwnerLink: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
@@ -72,4 +75,18 @@ it("names each history link by its destination and row", async () => {
   expect(new Set(names).size).toBe(names.length);
   expect(container.textContent).not.toContain("Open record");
   expect(container.textContent).not.toContain("signal");
+});
+
+it("combines complete empty reads into one history state", async () => {
+  vi.mocked(fetchChatSessions).mockResolvedValue({ items: [] } as never);
+  vi.mocked(fetchRealtimeEvents).mockResolvedValue({ items: [] } as never);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <WorkHistory />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain("No work history yet"));
+  expect(container.textContent).not.toContain("No recent work returned");
 });

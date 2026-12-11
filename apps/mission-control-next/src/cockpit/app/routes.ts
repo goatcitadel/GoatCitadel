@@ -14,7 +14,7 @@ export const COCKPIT_AREAS = [
   { area: "inbox", label: "Inbox", path: "/inbox", shortcut: "i" },
   { area: "work", label: "Work", path: "/work", shortcut: "w" },
   { area: "capabilities", label: "Capabilities", path: "/capabilities", shortcut: "a" },
-  { area: "library", label: "Library", path: "/library", shortcut: "l" },
+  { area: "library", label: "Library", path: "/library/files", shortcut: "l" },
   { area: "scripts", label: "Scripts", path: "/scripts", shortcut: "p" },
   { area: "system", label: "System", path: "/system", shortcut: "s" },
 ] as const satisfies readonly { area: CockpitArea; label: string; path: string; shortcut: string }[];

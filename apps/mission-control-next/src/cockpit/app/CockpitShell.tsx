@@ -1,3 +1,4 @@
+import { SheetVisibility } from "../ui/sheet-visibility";
 import { GatewayUnavailableContext } from "./gateway-unavailable-context";
 import { EmbeddedPageHeaderProvider } from "../../features/native-routes/embedded-page-header";
 import { Skeleton } from "../ui/Skeleton";
@@ -209,10 +210,12 @@ function CockpitShellContent({
                     {/* A new route query, such as the palette's New chat, retries a failed Chat. */}
                     <AreaErrorBoundary label="Chat" resetKey={chatScope + search}>
                       <GatewayUnavailableContext.Provider value={Boolean(gatewayReachability?.unavailable)}>
-                        <ChatArea
-                          gatewayUnavailable={gatewayReachability?.unavailable}
-                          onVisibleSessionChange={onVisibleSessionChange}
-                        />
+                        <SheetVisibility.Provider value={conversationVisible}>
+                          <ChatArea
+                            gatewayUnavailable={gatewayReachability?.unavailable}
+                            onVisibleSessionChange={onVisibleSessionChange}
+                          />
+                        </SheetVisibility.Provider>
                       </GatewayUnavailableContext.Provider>
                     </AreaErrorBoundary>
                   </Activity>

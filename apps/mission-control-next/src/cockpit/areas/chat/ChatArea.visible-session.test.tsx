@@ -15,6 +15,8 @@ const messaging = vi.hoisted(() => ({
   requests: [] as Array<{ workspaceId: string; enabled: boolean | undefined }>,
 }));
 
+vi.mock("../../data/use-citadel-name", () => ({ useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }) }));
+vi.mock("../../data/use-workspace-name", () => ({ useWorkspaceNameRead: () => ({ phase: "ready", name: "Sandbox" }) }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 // The Conversations sheet mounts Messaging, which reads its own overview; this suite is not about it.

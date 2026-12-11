@@ -13,7 +13,7 @@ export interface OverflowTab {
 }
 
 /** A strip this long cannot fit a phone, so on a phone it becomes a section picker. */
-export const PICKER_MIN_TABS = 6;
+export const PICKER_MIN_TABS = 4;
 
 /** The row's scroll position that shows the tab with the least movement. */
 export function nearestScrollLeft(
@@ -95,7 +95,7 @@ export function OverflowTabs({
               play(event.currentTarget, event.currentTarget, event.nativeEvent, { preserveText: true });
             }
           }}
-          className={`shrink-0 ${TAB_CLASS} ${TAB_CURRENT_PAGE_CLASS}`}
+          className={`shrink-0 max-sm:min-h-11 ${TAB_CLASS} ${TAB_CURRENT_PAGE_CLASS}`}
         >
           {tab.label}
         </a>

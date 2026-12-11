@@ -308,7 +308,7 @@ describe("CockpitShell", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "g" }));
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "l" }));
     });
-    expect(window.location.pathname).toBe("/library");
+    expect(window.location.pathname).toBe("/library/files");
   });
   it("opens Capabilities from its link and from g then a", async () => {
     await act(async () => {
@@ -452,7 +452,7 @@ describe("CockpitShell", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "g" }));
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "l" }));
     });
-    expect(window.location.pathname).toBe("/library");
+    expect(window.location.pathname).toBe("/library/files");
     expect(document.activeElement?.id).toBe("main-content");
     client.clear();
   });
@@ -479,7 +479,7 @@ describe("CockpitShell", () => {
     document.getElementById("main-content")!.appendChild(inside);
     inside.focus();
     await goToLibrary();
-    expect(window.location.pathname).toBe("/library");
+    expect(window.location.pathname).toBe("/library/files");
     expect(document.activeElement).toBe(inside);
     inside.remove();
     client.clear();
@@ -508,7 +508,7 @@ describe("CockpitShell", () => {
     document.body.appendChild(dialog);
     dialog.focus();
     await goToLibrary();
-    expect(window.location.pathname).toBe("/library");
+    expect(window.location.pathname).toBe("/library/files");
     expect(document.activeElement).toBe(dialog);
     // The layer closes and hands focus back to what opened it, as a closing dialog does.
     dialog.remove();

@@ -7,6 +7,7 @@ import { fetchDurableRunHistory } from "@goatcitadel/mission-control-shared/api/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInvalidationBatcher } from "../../data/invalidation-batcher";
 import { queryKeys } from "../../data/query-keys";
+import { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
 import { WorkRunHistory } from "./WorkRunHistory";
 
 vi.mock("@goatcitadel/mission-control-shared/api/durable", () => ({ fetchDurableRunHistory: vi.fn() }));
@@ -35,8 +36,13 @@ afterEach(() => {
   container.remove();
 });
 
+function History({ workspaceId }: { workspaceId: string }) {
+  const query = useWorkspaceDurableRuns(workspaceId);
+  return <WorkRunHistory workspaceId={workspaceId} query={query} />;
+}
+
 async function render(workspaceId = "workspace-a") {
-  await act(async () => root.render(<QueryClientProvider client={client}><WorkRunHistory workspaceId={workspaceId} /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><History workspaceId={workspaceId} /></QueryClientProvider>));
 }
 
 async function click(label: string) {

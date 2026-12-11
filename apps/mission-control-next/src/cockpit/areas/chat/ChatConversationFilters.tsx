@@ -45,7 +45,7 @@ export function ChatConversationFilters({
             aria-label="Project"
             value={projectId}
             onChange={(event) => rail.onSelectProjectId(event.target.value)}
-            className="mt-1 h-8 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
+            className="mt-1 h-8 max-sm:min-h-11 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
           >
             <option value="all">All projects</option>
             <option value="none">Unassigned</option>
@@ -118,7 +118,7 @@ export function ChatConversationFilters({
           value={rail.search}
           onChange={(event) => rail.onSearchChange(event.target.value)}
           placeholder="Find a conversation"
-          className="mt-1 h-8 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
+          className="mt-1 h-8 max-sm:min-h-11 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
         />
       </label>
     </div>

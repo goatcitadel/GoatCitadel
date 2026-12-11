@@ -5,7 +5,7 @@ import { useMinuteClock } from "../inbox/use-minute-clock";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 
 /** Shows only decisions the Inbox links to a run; never infer approvals from a run's waiting status. */
-export function WorkWaitingDecisions({ workspaceId }: { workspaceId: string }) {
+export function WorkWaitingDecisions({ workspaceId, hideEmpty }: { workspaceId: string; hideEmpty?: boolean }) {
   const inbox = useOperatorInbox(workspaceId);
   const current = !inbox.isError && inbox.data?.workspaceId === workspaceId ? inbox.data.items : [];
   // The shared expiry clock re-renders at the earliest upcoming deadline, so a decision leaves the list when it
@@ -18,6 +18,8 @@ export function WorkWaitingDecisions({ workspaceId }: { workspaceId: string }) {
   // Expired approvals can no longer be decided; Inbox lists them under Expired (WK-N06).
   const decisions = current.filter((item) => inboxViewGroup(item, now) === "needs_decision" && item.source.runId);
   const empty = !inbox.isError && Boolean(inbox.data) && !decisions.length;
+  if (hideEmpty && empty && inbox.data?.workspaceId === workspaceId && inbox.data.counts.needs_decision.complete)
+    return null;
   // Nothing waiting collapses to one line; the Inbox caveat only matters while decisions are listed or checked.
   return (
     <section className="grid gap-2" aria-label="Runs waiting on your decision">

@@ -62,6 +62,14 @@ it("brings the current tab into view by setting the row's scroll position", () =
   expect(nearestScrollLeft({ scrollLeft: 100, clientWidth: 300 }, { offsetLeft: 150, offsetWidth: 80 })).toBe(100);
 });
 
+it("exposes all five Work sections in a phone picker", async () => {
+  media.phone = true;
+  await act(async () =>
+    root.render(<OverflowTabs label="Work views" tabs={many.slice(0, 5)} current="t4" navigate={vi.fn()} />),
+  );
+  expect(container.querySelector("select")?.value).toBe("/lib/4");
+});
+
 const many = Array.from({ length: 8 }, (_, index) => ({
   id: "t" + index,
   label: "Tab " + index,

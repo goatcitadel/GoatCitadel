@@ -172,6 +172,8 @@ export interface MissionThreadedChangePlanReceipt {
 export interface MissionThreadedRenderSurfaceInput {
   /** The host's own error sentence and refresh state; `error` is null when the turn already shows it. */
   hostStatus?: { error: string | null; refreshing: boolean };
+  /** Re-read conversation state without replaying a command, message or approval. */
+  onRefreshChat?: () => void;
   messageMode: ChatMode;
   sessionRailOpen: boolean;
   onSessionRailOpenChange: (next: boolean) => void;

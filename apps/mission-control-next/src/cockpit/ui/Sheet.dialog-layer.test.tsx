@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
-import { act, useState } from "react";
+import { Activity, act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { UiPreferencesProvider } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { CockpitNavigationProvider } from "../app/CockpitNavigationProvider";
 import { Dialog } from "./Dialog";
+import { SheetVisibility } from "./sheet-visibility";
 import { Sheet } from "./Sheet";
 vi.unmock("vaul");
 
 let root: Root, container: HTMLDivElement;
 function Harness() {
+  const [visible, setVisible] = useState(true);
   const [sheet, setSheet] = useState(false),
     [dialog, setDialog] = useState(false);
   return (
@@ -17,11 +19,24 @@ function Harness() {
       <button type="button" onClick={() => setSheet(true)}>
         Open sheet
       </button>
-      <Sheet open={sheet} onOpenChange={setSheet} title="Memory item">
-        <button type="button" onClick={() => setDialog(true)}>
-          Forget memory
-        </button>
-      </Sheet>
+      <button
+        type="button"
+        onClick={() => {
+          setSheet(false);
+          setVisible(false);
+        }}
+      >
+        Leave area
+      </button>
+      <Activity mode={visible ? "visible" : "hidden"}>
+        <SheetVisibility.Provider value={visible}>
+          <Sheet open={sheet} onOpenChange={setSheet} title="Memory item">
+            <button type="button" onClick={() => setDialog(true)}>
+              Forget memory
+            </button>
+          </Sheet>
+        </SheetVisibility.Provider>
+      </Activity>
       <Dialog open={dialog} onOpenChange={setDialog} title="Forget this memory?">
         <p>This cannot be undone.</p>
       </Dialog>
@@ -80,4 +95,11 @@ it("opens a dialog over a sheet, closes only the dialog on Escape and returns fo
   await vi.waitFor(() => expect(layer()).toBeNull());
   expect(drawer()?.getAttribute("data-state")).toBe("open");
   await vi.waitFor(() => expect(document.activeElement).toBe(button("Forget memory")));
+});
+
+it("removes the drawer and scrim when a retained area hides during dismissal", async () => {
+  await act(async () => button("Open sheet").click());
+  await vi.waitFor(() => expect(drawer()?.dataset.state).toBe("open"));
+  await act(async () => button("Leave area").click());
+  await vi.waitFor(() => expect(document.querySelector("[data-vaul-drawer], [data-vaul-overlay]")).toBeNull());
 });
