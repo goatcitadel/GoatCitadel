@@ -31,4 +31,14 @@ describe("browser approval previews", () => {
     expect(context?.input).toBe("HTTP credentials: Update");
     expect(JSON.stringify([cookie, storage, context])).not.toMatch(/cookie-value|storage-value|credential-value/);
   });
+
+  it("shows the errand goal when starting a browser or desktop errand needs approval", () => {
+    const goal = "Open Discord and send yo in the general channel";
+    const browser = browserApprovalPreview("browser.errand", { goal });
+    const desktop = browserApprovalPreview("desktop.errand", { goal: `  ${goal}  ` });
+    expect(browser).toMatchObject({ target: "GoatCitadel's own browser window on this PC", input: goal });
+    expect(desktop).toMatchObject({ target: "The Windows app selected on this PC", input: goal });
+    expect(browser?.summary).toContain("asks again before");
+    expect(browserApprovalPreview("browser.errand", { goal: "  " })).toBeUndefined();
+  });
 });

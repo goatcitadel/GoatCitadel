@@ -14,12 +14,29 @@ const STATE_ACTIONS: Readonly<Record<string, string>> = {
   "browser.context.configure": "Configure the browser session",
 };
 
+const ERRAND_TARGETS: Readonly<Record<string, string>> = {
+  "browser.errand": "GoatCitadel's own browser window on this PC",
+  "desktop.errand": "The Windows app selected on this PC",
+};
+
 export function browserApprovalPreview(
   toolName: string,
   args: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
   const text = (value: unknown) =>
     typeof value === "string" && value.trim() ? redactSecretText(value.trim(), { env: process.env }).value : undefined;
+  const errandTarget = ERRAND_TARGETS[toolName];
+  if (errandTarget && Object.hasOwn(ERRAND_TARGETS, toolName)) {
+    // Starting an errand: the goal is the exact thing approved. Each risky step inside it still gets its own approval.
+    const goal = text(args.goal);
+    if (!goal) return undefined;
+    return {
+      target: errandTarget,
+      input: goal,
+      summary:
+        "Start this errand. It asks again before spending money, sending, deleting, or changing account settings.",
+    };
+  }
   if (toolName === "browser.search") {
     const query = text(args.query);
     if (!query) return undefined;
