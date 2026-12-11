@@ -261,9 +261,7 @@ export function ChatAreaView({
     workspaceId: activeWorkspaceId ?? "default",
     onOpenChannel: (connectionId: string) => navigate(channelPageHref(connectionId)),
   };
-  useEffect(() => {
-    onVisibleSessionChange?.(selectedSessionId);
-  }, [onVisibleSessionChange, selectedSessionId]);
+  useEffect(() => void onVisibleSessionChange?.(selectedSessionId), [onVisibleSessionChange, selectedSessionId]);
   const buildSession = useRef(selectedSessionId);
   useEffect(() => {
     if (buildSession.current !== selectedSessionId) setBuildOpen(false);

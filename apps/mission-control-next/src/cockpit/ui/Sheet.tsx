@@ -2,7 +2,7 @@ import {
   hasUnsettledChatContextMutation,
   CHAT_CONTEXT_RELOAD_NOTE,
 } from "@goatcitadel/mission-control-shared/state/scoped-operation-attempts";
-import type { SheetOwner, ReloadReview } from "./sheet-owner-types";
+import type { SheetOwner, ReloadReview, SheetProps } from "./sheet-owner-types";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import {
   useCallback,
@@ -14,7 +14,6 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
-  type ReactNode,
 } from "react";
 import { registerCockpitSheetBack } from "../app/cockpit-back-guard";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
@@ -47,16 +46,7 @@ export function Sheet({
   onCloseAutoFocus,
   closeLabel = "Close sheet",
   contentClassName,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  children: ReactNode;
-  sideOnDesktop?: boolean;
-  closeLabel?: string;
-  contentClassName?: string;
-  onCloseAutoFocus?: ComponentProps<DrawerContent>["onCloseAutoFocus"];
-}) {
+}: SheetProps) {
   const visible = useContext(SheetVisibility);
   const isDesktop = useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
   const close = useRef(onOpenChange);
