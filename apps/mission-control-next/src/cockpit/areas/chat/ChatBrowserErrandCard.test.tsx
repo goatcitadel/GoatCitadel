@@ -100,6 +100,24 @@ describe("ChatBrowserErrandCard", () => {
     searches: 2,
     findings: [{ subject: "Box", source: "store.example", fact: "In stock", price: 45, currency: "USD" }],
   };
+  it("keeps polled research quiet and associates failures with the affected controls", async () => {
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      research: { ...research, reason: "Added 15 steps for new findings.", saveFailed: true },
+    });
+    api.finishBrowserErrand.mockRejectedValue(new Error("Finish failed"));
+    await mount({ toolRunOpen: true });
+    await vi.waitFor(() => expect(container.textContent).toContain("Added 15 steps"));
+    const description = (element: HTMLElement) =>
+      document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(description(container.querySelector("summary")!)).toContain("could not be saved");
+    const finish = buttons().find((button) => button.textContent === "Finish with current results")!;
+    finish.focus();
+    await act(async () => finish.click());
+    await vi.waitFor(() => expect(description(finish)).toBeTruthy());
+    expect(document.activeElement).toBe(finish);
+    expect(container.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
+  });
   it("can finish without invoking Stop", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue({ ...running, research });
     await mount({ toolRunOpen: true });

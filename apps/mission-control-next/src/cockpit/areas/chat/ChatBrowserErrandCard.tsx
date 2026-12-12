@@ -1,5 +1,5 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
@@ -124,6 +124,8 @@ export function ChatBrowserErrandCard(props: {
   const queryClient = useQueryClient();
   const queryKey = ["browser-errands", "status", toolRunId] as const;
   const failures = useRef(0);
+  const recoveryWarningId = useId();
+  const actionErrorId = useId();
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -259,11 +261,7 @@ export function ChatBrowserErrandCard(props: {
       ) : null}
       {research ? (
         <div className="mt-2 min-w-0 space-y-2 text-fg-secondary">
-          {!finished && research.reason ? (
-            <p role="status" className="text-xs text-fg-muted">
-              {research.reason}
-            </p>
-          ) : null}
+          {!finished && research.reason ? <p className="text-xs text-fg-muted">{research.reason}</p> : null}
           {research.best?.subtotal !== undefined ? (
             <p className="font-semibold text-fg">
               Best observed subtotal · {research.best.currency} {research.best.subtotal.toFixed(2)}
@@ -274,7 +272,10 @@ export function ChatBrowserErrandCard(props: {
           ) : null}
           {research.findings.length ? (
             <details>
-              <summary className="cursor-pointer text-accent focus-visible:outline">
+              <summary
+                aria-describedby={research.saveFailed ? recoveryWarningId : undefined}
+                className="cursor-pointer text-accent focus-visible:outline"
+              >
                 View results ({research.findings.length})
               </summary>
               <ul className="divide-y divide-line-subtle">
@@ -298,11 +299,13 @@ export function ChatBrowserErrandCard(props: {
               </ul>
             </details>
           ) : null}
-          {research.saveFailed ? <p role="alert">Some findings could not be saved for recovery.</p> : null}
+          {research.saveFailed ? <p id={recoveryWarningId}>Some findings could not be saved for recovery.</p> : null}
           {canStop && view.state === "running" ? (
             <Button
               size="sm"
-              disabled={finish.isPending || finish.isSuccess || research.finishing || stop.isPending}
+              aria-describedby={finish.isError ? actionErrorId : undefined}
+              loading={finish.isPending}
+              disabled={finish.isSuccess || research.finishing || stop.isPending}
               onClick={() => finish.mutate(view.errandId)}
             >
               {finish.isPending || finish.isSuccess || research.finishing
@@ -321,14 +324,16 @@ export function ChatBrowserErrandCard(props: {
           view.outcome !== "expired" ? (
             <Button
               size="sm"
-              disabled={resume.isPending || resume.isSuccess}
+              aria-describedby={resume.isError ? actionErrorId : undefined}
+              loading={resume.isPending}
+              disabled={resume.isSuccess}
               onClick={() => resume.mutate(props.sessionId!)}
             >
               {resume.isPending ? "Starting research…" : resume.isSuccess ? "Research requested" : "Continue research"}
             </Button>
           ) : null}
           {(finish.error && !finished) || resume.error ? (
-            <p role="alert">{describeApiError(resume.error ?? finish.error).summary}</p>
+            <p id={actionErrorId}>{describeApiError(resume.error ?? finish.error).summary}</p>
           ) : null}
         </div>
       ) : null}

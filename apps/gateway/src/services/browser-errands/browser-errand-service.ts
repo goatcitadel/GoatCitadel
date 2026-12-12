@@ -100,7 +100,6 @@ export interface BrowserErrandToolResult extends Record<string, unknown> {
 type GateDeps = Pick<ErrandApprovalGateDeps, "approvals" | "storage" | "attachments" | "realtime" | "escalate">;
 
 export interface BrowserErrandServiceDeps {
-  checkpoints?: ReturnType<typeof researchCheckpoints>;
   readAvailability(): Promise<"available" | "disabled" | "remote_hardened">;
   /** Reads where a turn came from and who sent it, for the owner rule. */
   origin: ErrandOriginDeps;
@@ -200,7 +199,10 @@ export class BrowserErrandService {
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
   public readonly channelReplies: ErrandChannelReplies | undefined;
 
-  public constructor(private readonly deps: BrowserErrandServiceDeps) {
+  public constructor(
+    private readonly deps: BrowserErrandServiceDeps,
+    private readonly checkpoints?: ReturnType<typeof researchCheckpoints>,
+  ) {
     this.gateDependencies = deps.gate;
     this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;
     this.channelReplies = deps.channelReplies?.(this);
@@ -357,7 +359,7 @@ export class BrowserErrandService {
   public async continuation(key: ResearchKey, claim = false) {
     await this.assertAllowed();
     if (this.active || this.disposed) return;
-    return this.deps.checkpoints?.continuation(key, claim);
+    return this.checkpoints?.continuation(key, claim);
   }
 
   public finish(errandId: string): boolean {
@@ -633,9 +635,9 @@ export class BrowserErrandService {
           }
         : {}),
       onResearch: async (research, changed) => {
-        if (changed && this.deps.checkpoints && !saveFailed) {
+        if (changed && this.checkpoints && !saveFailed) {
           try {
-            await this.deps.checkpoints.save(request, errand.view.errandId, ++revision, research);
+            await this.checkpoints.save(request, errand.view.errandId, ++revision, research);
           } catch {
             saveFailed = true;
           }

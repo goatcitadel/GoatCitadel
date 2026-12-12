@@ -303,7 +303,8 @@ export async function runErrandLoop(
       });
   const surfaceName = desktop ? "desktop" : "browser";
   const progressText = desktop ? "Working in the app" : "Working on the page";
-  const startedAt = deps.now();
+  const now = deps.now.bind(deps);
+  const startedAt = now();
   let pausedMs = 0;
   let steps = 0;
   let modelRequests = 0;
@@ -322,7 +323,8 @@ export async function runErrandLoop(
   let exhausted = false;
   let pausedAttempts = 0;
   let saveFailed = false;
-  const expired = () => deps.now() - startedAt - pausedMs >= ERRAND_MAX_ACTIVE_MS;
+  const activeTime = () => now() - startedAt - pausedMs;
+  const expired = () => activeTime() >= ERRAND_MAX_ACTIVE_MS;
   const publish = async (changed = false) => {
     if (!research || !web?.onResearch) return;
     try {
@@ -341,11 +343,11 @@ export async function runErrandLoop(
   };
 
   const paused = async <T>(wait: () => Promise<T>): Promise<T> => {
-    const before = deps.now();
+    const before = now();
     try {
       return await wait();
     } finally {
-      pausedMs += deps.now() - before;
+      pausedMs += now() - before;
     }
   };
 
@@ -414,7 +416,7 @@ export async function runErrandLoop(
       if (signal.aborted) {
         return await finish("stopped", "The errand was stopped.");
       }
-      const activeMs = deps.now() - startedAt - pausedMs;
+      const activeMs = activeTime();
       if (activeMs >= ERRAND_MAX_ACTIVE_MS) {
         return await finish("time_limit", "The errand reached its time limit.");
       }
