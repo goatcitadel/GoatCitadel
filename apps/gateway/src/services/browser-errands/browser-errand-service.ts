@@ -654,7 +654,11 @@ export class BrowserErrandService {
         }
       },
       // Time the operator spends driving the window does not count against the errand's time limit.
-      now: () => realNow() - errand.takenOverMs - (errand.takenOverSince ? realNow() - errand.takenOverSince : 0),
+      now: () => {
+        const currentTime = realNow();
+        const activeTakeoverMs = errand.takenOverSince === undefined ? 0 : currentTime - errand.takenOverSince;
+        return currentTime - errand.takenOverMs - activeTakeoverMs;
+      },
       signal,
     };
 

@@ -90,26 +90,37 @@ describe("BrowserErrandService", () => {
     expect(runLoop).toHaveBeenCalledOnce();
   });
 
-  it("refuses to dispatch if network protection stops during approval", async () => {
-    let verified = true;
-    const dispatch = vi.fn();
-    const { service, browser } = buildService(vi.fn, {
-      hasGatewayEgress: () => verified,
-      runLoop: async (deps) => {
-        await deps.browser.runActions([{ type: "wait" }], async () => {
-          verified = false;
-          return "proceed";
-        });
-        return outcome("done");
-      },
-    });
-    browser.runActions = async ([action], beforeAction) => {
-      if ((await beforeAction(action!, 0)) === "proceed") dispatch();
-      return { ran: dispatch.mock.calls.length, halted: false };
-    };
-    await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
-    expect(dispatch).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "dispatches after action review only when egress protection remains valid (%s)",
+    async (remainsValid) => {
+      let verified = true;
+      const dispatch = vi.fn();
+      const { service, browser } = buildService(vi.fn, {
+        hasGatewayEgress: () => verified,
+        runLoop: async (deps) => {
+          await deps.browser.runActions([{ type: "wait" }], async () => {
+            verified = remainsValid;
+            return "proceed";
+          });
+          return outcome("done");
+        },
+      });
+      browser.runActions = async ([action], beforeAction) => {
+        const decision = await beforeAction(action!, 0);
+        const allowed = decision === "proceed" || (typeof decision === "object" && decision.canDispatch?.() !== false);
+        if (allowed) dispatch();
+        return { ran: allowed ? 1 : 0, halted: !allowed };
+      };
+      const running = service.run(errandRequest());
+      if (remainsValid) {
+        await expect(running).resolves.toMatchObject({ outcome: "done" });
+      } else {
+        await expect(running).rejects.toThrow(BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE);
+      }
+      expect(dispatch).toHaveBeenCalledTimes(remainsValid ? 1 : 0);
+      await service.dispose();
+    },
+  );
 
   it("refuses dispatch if network protection stops after the action review returns", async () => {
     let verified = true;
@@ -643,6 +654,24 @@ describe("BrowserErrandService", () => {
       state: "finished",
       thumbnailAttachmentId: "new-thumbnail",
     });
+    await service.dispose();
+  });
+
+  it("excludes operator takeover time when the takeover starts at clock zero", async () => {
+    let now = 0;
+    const { service, browser } = buildService(vi.fn, {
+      now: () => now,
+      runLoop: async (deps) => {
+        browser.fireOverlay({ type: "take_over" });
+        now = 500;
+        expect(deps.now()).toBe(0);
+        browser.fireOverlay({ type: "hand_back" });
+        now = 600;
+        expect(deps.now()).toBe(100);
+        return outcome("done");
+      },
+    });
+    await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
     await service.dispose();
   });
 
