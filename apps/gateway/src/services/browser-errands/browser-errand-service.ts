@@ -20,6 +20,7 @@ import {
   type ErrandApprovalGateDeps,
 } from "./errand-approval-gate.js";
 import { runErrandLoop, type ErrandLoopDeps, type ErrandOutcome, type ErrandProgress } from "./errand-loop.js";
+import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandTrackedDelivery } from "./errand-approval-delivery.js";
 import { warnErrandButtonClearFailure } from "./errand-approval-buttons.js";
@@ -104,6 +105,8 @@ export interface BrowserErrandServiceDeps {
     lineage: { errandId: string; sessionId: string; turnId: string; workspaceId?: string },
   ): Promise<ChatCompletionResponse>;
   gate: GateDeps;
+  /** The Gateway's governed web search for the errand's research; without it, errands search in their browser. */
+  searchWeb?: ErrandWebSearch;
   now?(): number;
   /** Tests inject a fake loop or gate; production uses the real ones. */
   runLoop?(deps: ErrandLoopDeps, input: { goal: string }): Promise<ErrandOutcome>;
@@ -583,6 +586,17 @@ export class BrowserErrandService {
         });
       },
       browser: this.pausable(errand, browser),
+      ...(this.deps.searchWeb
+        ? {
+            searchWeb: (query: string, searchSignal: AbortSignal) =>
+              this.deps.searchWeb!({
+                query,
+                sessionId: request.sessionId,
+                ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+                signal: searchSignal,
+              }),
+          }
+        : {}),
       requestApproval: async (input) => {
         errand.view.state = "waiting_on_you";
         try {

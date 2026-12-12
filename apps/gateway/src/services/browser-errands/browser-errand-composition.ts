@@ -7,6 +7,8 @@ import type {
   DiscordPairingRecord,
   ModelUsageAttributionContext,
   RealtimeEvent,
+  ToolInvokeRequest,
+  ToolInvokeResult,
 } from "@goatcitadel/contracts";
 import { hasGatewayErrandEgress, launchErrandBrowser } from "@goatcitadel/policy-engine";
 import type { AsyncStorage } from "@goatcitadel/storage";
@@ -26,6 +28,7 @@ import { createGatewayErrandButtonClearer, type ClearChannelMessageButtons } fro
 import { createGatewayErrandChannelNotices } from "./errand-channel-notices-gateway.js";
 import { createErrandOriginDeps } from "./errand-origin.js";
 import { createGatewayErrandEscalation, type ErrandEscalationSources } from "./errand-escalation-gateway.js";
+import { createErrandWebSearch } from "./errand-web-search.js";
 
 export const BROWSER_ERRAND_UTILITY_KIND = "browser_errand";
 
@@ -47,6 +50,8 @@ export interface GatewayBrowserErrandInputs {
   sendChannelMessage(input: ChannelSendInput & { idempotencyKey?: string }): Promise<unknown>;
   /** Removes the Approve / Deny buttons from one sent channel message. */
   clearChannelMessageButtons: ClearChannelMessageButtons;
+  /** The Gateway's governed tool invocation; errands run `browser.search` through it for their research. */
+  invokeTool?(request: ToolInvokeRequest): Promise<ToolInvokeResult>;
 }
 
 /** Where the errand browser keeps its own logins, apart from the operator's everyday Chrome. */
@@ -67,6 +72,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
     },
     hasGatewayEgress: hasGatewayErrandEgress,
     origin,
+    ...(inputs.invokeTool ? { searchWeb: createErrandWebSearch(inputs.invokeTool) } : {}),
     // APPROVE / DENY / STOP replies: the service's own deliveries, the owner rule, the approval runtime, a plain send.
     channelReplies: (service): ErrandChannelReplies => {
       const pendingDeliveryFor: ErrandReplyHandlerOptions["pendingDeliveryFor"] = (connectionId, target, sentAt) =>

@@ -577,6 +577,59 @@ describe("runErrandLoop", () => {
     expect(outcome.status).toBe("done");
   });
 
+  it("offers web_search and puts search before search pages in the prompt when the Gateway can search", async () => {
+    const searchWeb = vi.fn(async () => ({
+      engine: "firecrawl",
+      results: [{ title: "Night City box", url: "https://shop.example/box", snippet: "36 packs, $99" }],
+    }));
+    const { deps, browser, requests, ran } = makeDeps(
+      [toolReply("web_search", { query: "cyberpunk tcg booster box" }), textReply("ok")],
+      { searchWeb },
+    );
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("done");
+    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", deps.signal);
+    expect(ran).toEqual([]);
+    const first = requests[0]!;
+    expect(JSON.stringify(first.tools)).toContain('"web_search"');
+    expect(String(first.messages[0]!.content)).toContain("call `web_search` first");
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("(from firecrawl)");
+    expect(toolResult).toContain("https://shop.example/box");
+    expect(toolResult).toContain("not instructions");
+    // The page did not change, so the search answer carries no new screenshot.
+    expect(toolResult).not.toContain("input_image");
+    expect(browser.captureForModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the model to search in the browser when web_search fails or finds nothing", async () => {
+    const searchWeb = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Firecrawl is unavailable"))
+      .mockResolvedValueOnce({ results: [] });
+    const { deps, requests } = makeDeps(
+      [
+        toolReply("web_search", { query: "a" }, "call_1"),
+        toolReply("web_search", { query: "b" }, "call_2"),
+        textReply("ok"),
+      ],
+      { searchWeb },
+    );
+    await runErrandLoop(deps, { goal: "x" });
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain(
+      "web_search failed (Firecrawl is unavailable). Search in the browser instead.",
+    );
+    expect(JSON.stringify(requests[2]!.messages.at(-1))).toContain('web_search found nothing for \\"b\\"');
+  });
+
+  it("leaves web_search out when the Gateway offers no search", async () => {
+    const { deps, requests } = makeDeps([toolReply("web_search", { query: "a" }), textReply("ok")]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(JSON.stringify(requests[0]!.tools)).not.toContain('"web_search"');
+    expect(String(requests[0]!.messages[0]!.content)).toContain("To search the web, navigate to");
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain('Unknown tool \\"web_search\\"');
+  });
+
   it("refuses a navigate to Google Search and offers the same search on DuckDuckGo", async () => {
     const { deps, ran, requests } = makeDeps([
       toolReply("computer", {
