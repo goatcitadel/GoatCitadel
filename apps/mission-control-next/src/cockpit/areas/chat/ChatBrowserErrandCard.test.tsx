@@ -6,10 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserErrandStatus } from "@goatcitadel/mission-control-shared/api/browser-errands";
 import { ChatBrowserErrandCard, errandPollInterval, liveStepCopy } from "./ChatBrowserErrandCard";
 
-const api = vi.hoisted(() => ({ fetchBrowserErrandStatus: vi.fn(), stopBrowserErrand: vi.fn() }));
+const api = vi.hoisted(() => ({
+  fetchBrowserErrandStatus: vi.fn(),
+  stopBrowserErrand: vi.fn(),
+  finishBrowserErrand: vi.fn(),
+  continueBrowserResearch: vi.fn(),
+  canContinueBrowserResearch: vi.fn(),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => ({
   fetchBrowserErrandStatus: api.fetchBrowserErrandStatus,
   stopBrowserErrand: api.stopBrowserErrand,
+  finishBrowserErrand: api.finishBrowserErrand,
+  continueBrowserResearch: api.continueBrowserResearch,
+  canContinueBrowserResearch: api.canContinueBrowserResearch,
 }));
 // The image fetch is the shared AttachmentImage's; these tests cover which attachment the card asks for.
 vi.mock("../../ui/AttachmentImage", () => ({
@@ -55,6 +64,7 @@ async function mount(
       <QueryClientProvider client={client}>
         <ChatBrowserErrandCard
           toolRunId="run-1"
+          sessionId="session"
           fallbackResult={props.fallback}
           toolRunOpen={props.toolRunOpen}
           onApprovalWaiting={props.onApprovalWaiting}
@@ -83,6 +93,39 @@ afterEach(() => {
 const buttons = () => [...container.querySelectorAll("button")];
 
 describe("ChatBrowserErrandCard", () => {
+  const research = {
+    version: 1,
+    stepLimit: 75,
+    pages: 4,
+    searches: 2,
+    findings: [{ subject: "Box", source: "store.example", fact: "In stock", price: 45, currency: "USD" }],
+  };
+  it("can finish without invoking Stop", async () => {
+    api.fetchBrowserErrandStatus.mockResolvedValue({ ...running, research });
+    await mount({ toolRunOpen: true });
+    await vi.waitFor(() => expect(container.textContent).toContain("Finish with current results"));
+    await act(async () =>
+      buttons()
+        .find((b) => b.textContent === "Finish with current results")!
+        .click(),
+    );
+    expect(api.finishBrowserErrand).toHaveBeenCalledWith("errand-1");
+    expect(api.stopBrowserErrand).not.toHaveBeenCalled();
+  });
+  it("reads partial findings from a saved result and requests fresh research", async () => {
+    api.fetchBrowserErrandStatus.mockResolvedValue(null);
+    api.canContinueBrowserResearch.mockResolvedValue(true);
+    await mount({ fallback: { outcome: "time_limit", research: { ...research, partial: true } } });
+    await vi.waitFor(() => expect(container.textContent).toContain("Continue research"));
+    await vi.waitFor(() => expect(container.textContent).toContain("Partial results"));
+    expect(container.textContent).toContain("Shipping unknown");
+    await act(async () =>
+      buttons()
+        .find((b) => b.textContent === "Continue research")!
+        .click(),
+    );
+    expect(api.continueBrowserResearch).toHaveBeenCalledWith("session", "run-1");
+  });
   it("tells you to clear a bot check in the browser window, keeping Stop and the latest picture", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue({
       ...running,

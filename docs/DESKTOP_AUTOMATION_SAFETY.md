@@ -22,6 +22,20 @@ Browser errands are a narrow, operator-approved form of automation: GoatCitadel 
 
 Errands are off until the operator turns on the "Browser errands" switch in Settings › Tools. They also need Chat's Web access on.
 
+### Browser research
+
+Browser errands start with 60 steps. A fresh search result or a newly visited page in the last 15 steps can earn one extra block of 15. Further blocks require new findings supported by page text. The ceiling is 150 steps and 20 minutes of active time. Waiting for the operator does not spend active time. Desktop errands keep their separate 60-step limit.
+
+The errand filters repeated links, pauses web search after three batches without new links and can change approach when an action keeps producing the same screen. It can make one final model request without tools to summarize the last observation. If time has already expired, it returns the available findings directly.
+
+For PC research, the Gateway can check a short observation against text on the current page when the page came from a public HTTPS search result. The Chat tool record can retain up to 20 observations including the source domain. This check is conservative. Redirects, image-only listings, direct browsing and missing details can leave gaps. Matching visible text cannot establish that a seller is trustworthy. Compare the exact edition, quantity, condition and shipping before relying on a price. The best observed subtotal includes known shipping and fees, and may exclude taxes or other unknown charges.
+
+- **View results** opens the available findings. A partial result retains the reason browsing stopped.
+- **Finish with current results** requests a summary between actions. **Stop** cancels without requesting a summary.
+- **Continue research** is available once on eligible partial results in the same Mission Control conversation within 24 hours of starting the original errand. It requests a fresh Chat turn with source domains to recheck. Existing approvals, clicks and browser state are never replayed by the continuation request. A failed admission after the request was claimed can require a new message. After an interruption only successfully saved findings can be recovered.
+
+Two optional Gateway settings are available for evaluation. Set `GOATCITADEL_ERRAND_PARALLEL_SEARCH=1` to allow two independent governed search queries per model turn. Only one browser action sequence runs at a time. Set `GOATCITADEL_ERRAND_TUNED_BUDGET=1` to try initial checkpoints of 15, 30, 60, 90 or 120 steps based on the goal. Ambiguous requests still start at 60. Leave these variables unset for sequential searches and the standard initial budget.
+
 ### How errands meet the seven requirements above
 
 - **Explicit operator session:** errands are off until the operator turns them on, and each one starts from the operator's request.

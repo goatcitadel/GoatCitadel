@@ -15,6 +15,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
+import { researchCheckpoints } from "./errand-checkpoint.js";
 import { BrowserErrandService } from "./browser-errand-service.js";
 import type { ErrandApprovalRuntime } from "./errand-approval-gate.js";
 import { createErrandPressGuard } from "./errand-approval-press-guard.js";
@@ -66,6 +67,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
   // Read only once an approval escalates, after the service below exists.
   const escalate = createGatewayErrandEscalation(inputs, () => errandService);
   const errandService: BrowserErrandService = new BrowserErrandService({
+    checkpoints: researchCheckpoints(inputs.storage),
     readAvailability: async () => {
       if (!(await inputs.isEnabled())) return "disabled";
       return config.assistant.deploymentProfile === "remote_hardened" ? "remote_hardened" : "available";
