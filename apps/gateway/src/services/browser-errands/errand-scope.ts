@@ -54,7 +54,7 @@ export function readOnlyWriteStep(
 
 /** Added to a read-only errand's first message, so the model plans around what it may not do. */
 export const ERRAND_READ_ONLY_NOTE =
-  "This errand is read-only. Look things up and read pages only. Don't sign in, submit forms, send, post, buy, delete or change settings: GoatCitadel skips any step that would, without asking the user.";
+  "This errand is read-only. Look things up and read pages only. Don't sign in, submit forms, send, post, buy, delete or change settings. GoatCitadel skips the steps it recognizes as these without asking the user, but it can miss some, so never attempt them.";
 
 const READ_ONLY_CARRY_ON =
   "GoatCitadel skipped it without asking the user. Find the information another way, or finish with what you have.";
