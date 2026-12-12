@@ -62,6 +62,8 @@ describe("errand page following", () => {
     expect(isErrandFollowablePageUrl("http://127.0.0.1:3000/")).toBe(true);
     expect(isErrandFollowablePageUrl("about:blank")).toBe(true);
     expect(isErrandFollowablePageUrl("")).toBe(true);
+    expect(isErrandFollowablePageUrl("chrome-error://chromewebdata/")).toBe(true);
+    expect(isErrandFollowablePageUrl("chrome-error://other/")).toBe(false);
     expect(isErrandFollowablePageUrl("chrome-extension://hdokiejnpimakedhajhdlcegeplioahd/popup.html")).toBe(false);
     expect(isErrandFollowablePageUrl("chrome://settings/")).toBe(false);
     expect(isErrandFollowablePageUrl("devtools://devtools/bundled/inspector.html")).toBe(false);
@@ -544,6 +546,20 @@ describe("errand browser launcher", () => {
     expect(browser.currentUrl()).toBe(baseUrl);
     const png = await browser.captureForModel();
     expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+  }, 60_000);
+
+  it("stays open on Chrome's error page when a page fails to load, so the errand can go elsewhere", async () => {
+    const browser = await launch(makeProfileDir());
+    await browser.page().goto(baseUrl);
+    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow(
+      /net::ERR_BLOCKED_BY_CLIENT/u,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(browser.isClosed()).toBe(false);
+    const png = await browser.captureForModel();
+    expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    await browser.page().goto(baseUrl, { timeout: 10_000 });
+    expect(browser.currentUrl()).toBe(baseUrl);
   }, 60_000);
 
   it("stops when navigation leaves no eligible tab for browser errands", async () => {

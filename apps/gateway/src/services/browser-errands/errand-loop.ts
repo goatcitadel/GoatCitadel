@@ -132,6 +132,11 @@ export const ERRAND_TARGET_CHANGED_AFTER_APPROVAL =
   "The page changed after your OK into something that needs a different approval, so GoatCitadel didn't act.";
 
 export const ERRAND_FINAL_CAPTURE_TIMEOUT_MS = 3_000;
+/** How long the step-limit request for what the errand found so far may take. */
+export const ERRAND_PARTIAL_ANSWER_TIMEOUT_MS = 60_000;
+export const ERRAND_STEP_LIMIT_PARTIAL_SUMMARY = `The errand reached its ${ERRAND_MAX_STEPS}-step limit before finishing. It reported what it had found so far.`;
+const STEP_LIMIT_ANSWER_REQUEST =
+  "You have used every step this errand has. Do not call any tool. Reply now with your final answer: what you found so far (names, prices, addresses and links you read), and what you could not finish.";
 const ACTIVE_TIME_LIMIT_MESSAGE = "The errand reached its time limit.";
 const CAPTURE_FAILED_MESSAGE = "GoatCitadel could not safely take a screenshot of the page, so the errand was stopped.";
 
@@ -433,7 +438,11 @@ export async function runErrandLoop(
         return await finish("stopped", "The errand was stopped.");
       }
       if (steps >= ERRAND_MAX_STEPS) {
-        return await finish("step_limit", `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`);
+        const partial = await askForPartialAnswer();
+        if (signal.aborted) return await finish("stopped", "The errand was stopped.");
+        return partial
+          ? await finish("step_limit", ERRAND_STEP_LIMIT_PARTIAL_SUMMARY, partial)
+          : await finish("step_limit", `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`);
       }
       if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
@@ -517,6 +526,36 @@ export async function runErrandLoop(
       return await finish(error.status, error.message);
     }
     return await finish("failed", error instanceof Error ? error.message : "The errand failed.");
+  }
+
+  /**
+   * One last request, with tools switched off, for what the errand found before it ran out of steps. Any failure, or a
+   * reply that is not plain text, leaves the outcome without an answer.
+   */
+  async function askForPartialAnswer(): Promise<string | undefined> {
+    const deadline = performance.now() + ERRAND_PARTIAL_ANSWER_TIMEOUT_MS;
+    try {
+      modelRequests += 1;
+      const response = await withBudget(
+        (requestSignal) =>
+          deps.callModel({
+            providerId: ERRAND_DEFAULT_PROVIDER_ID,
+            model: ERRAND_DEFAULT_MODEL,
+            messages: withRecentScreenshots([...messages, { role: "user", content: STEP_LIMIT_ANSWER_REQUEST }]),
+            tools,
+            tool_choice: "none",
+            memory: { enabled: false, mode: "off" },
+            stream: false,
+            signal: requestSignal,
+          }),
+        () => deadline - performance.now(),
+      );
+      const { text, calls, malformed } = readToolCalls(response);
+      const answer = text.trim();
+      return calls.length === 0 && malformed === 0 && answer ? answer : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async function handleCall(call: ToolCallRecord, step: number): Promise<Array<Record<string, unknown>>> {

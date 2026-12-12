@@ -10,6 +10,7 @@ import { ERRAND_MAX_ACTIVE_MS } from "./errand-constants.js";
 import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
   ERRAND_FINAL_CAPTURE_TIMEOUT_MS,
+  ERRAND_STEP_LIMIT_PARTIAL_SUMMARY,
   ERRAND_TARGET_CHANGED_AFTER_APPROVAL,
   runErrandLoop,
   type ErrandLoopDeps,
@@ -499,6 +500,39 @@ describe("runErrandLoop", () => {
     const outcome = await runErrandLoop(deps, { goal: "x" });
     expect(outcome.status).toBe("step_limit");
     expect(outcome.steps).toBe(60);
+    expect(outcome).not.toHaveProperty("answer");
+    expect(outcome.summary).toBe("The errand reached its 60-step limit.");
+  });
+
+  it("asks for what was found so far at the step limit, with no tools, and returns it as the answer", async () => {
+    const replies = [...Array.from({ length: 60 }, () => click()), textReply("Cheapest so far: $89 at Shop A.")];
+    const { deps, requests, ran } = makeDeps(replies);
+    const outcome = await runErrandLoop(deps, { goal: "find the cheapest box" });
+    expect(outcome).toMatchObject({
+      status: "step_limit",
+      steps: 60,
+      modelRequests: 61,
+      answer: "Cheapest so far: $89 at Shop A.",
+      summary: ERRAND_STEP_LIMIT_PARTIAL_SUMMARY,
+    });
+    expect(ran).toHaveLength(60);
+    const last = requests.at(-1)!;
+    expect(last.tool_choice).toBe("none");
+    expect(JSON.stringify(last.messages.at(-1))).toContain("Do not call any tool");
+  });
+
+  it("keeps the plain step_limit outcome when the final request fails", async () => {
+    let calls = 0;
+    const { deps } = makeDeps([], {
+      callModel: vi.fn(async () => {
+        calls += 1;
+        if (calls > 60) throw new Error("provider down");
+        return click();
+      }),
+    });
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome).toMatchObject({ status: "step_limit", summary: "The errand reached its 60-step limit." });
+    expect(outcome).not.toHaveProperty("answer");
   });
 
   it("stops at the active time limit", async () => {

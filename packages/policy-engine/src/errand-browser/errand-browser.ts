@@ -73,8 +73,12 @@ const CHROME_MISSING_PATTERN = /executable doesn't exist|distribution '?chrome'?
  * Only web pages (and a blank page that is about to load one) become the page an errand looks at and acts on;
  * extension pages (a password manager's popup, say) and browser-internal pages never do.
  */
+/** Chrome shows this page when a web page fails to load (a refused address, a network error). */
+const CHROME_LOAD_ERROR_PAGE_URL = "chrome-error://chromewebdata/";
+
 export function isErrandFollowablePageUrl(url: string): boolean {
-  return url === "" || url === "about:blank" || /^https?:\/\//iu.test(url);
+  // A failed load stays followable: the errand reads the error and goes elsewhere instead of losing its window.
+  return url === "" || url === "about:blank" || url === CHROME_LOAD_ERROR_PAGE_URL || /^https?:\/\//iu.test(url);
 }
 
 const guardedErrandBrowsers = new WeakMap<ErrandBrowserSession, BrowserEgressProxy>();
