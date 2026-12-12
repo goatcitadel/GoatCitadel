@@ -169,6 +169,29 @@ describe("desktop surface client", () => {
     surface.close();
   });
 
+  it.each(["handover", "status"] as const)(
+    "returns stopped when Close interrupts a pending %s request",
+    async (operation) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      if (operation === "status") native.request.mockResolvedValueOnce({ status: "protected_surface" });
+      let rejectRequest!: (error: Error) => void;
+      let requestStarted!: () => void;
+      const started = new Promise<void>((resolve) => (requestStarted = resolve));
+      native.request.mockImplementationOnce(() => {
+        requestStarted();
+        return new Promise((_, reject) => (rejectRequest = reject));
+      });
+      native.close.mockImplementation(() => rejectRequest(new Error("desktop pipe closed")));
+
+      const handBack = surface.waitForHandBack(new AbortController().signal);
+      await started;
+      expect(native.request).toHaveBeenLastCalledWith(operation);
+      surface.close();
+      await expect(handBack).resolves.toBe("stopped");
+    },
+  );
+
   it("propagates non-cancellation errors while polling for hand-back", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);

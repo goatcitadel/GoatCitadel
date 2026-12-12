@@ -408,9 +408,14 @@ export class DesktopSurfaceClient {
     this.inspected = undefined;
     const handBackSignal = AbortSignal.any([signal, this.signal]);
     if (handBackSignal.aborted) return "stopped";
-    if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
-    this.nativeHandover = false;
-    return (await waitForLocalControl(this.port, handBackSignal)) ? "resumed" : "stopped";
+    try {
+      if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
+      this.nativeHandover = false;
+      return (await waitForLocalControl(this.port, handBackSignal)) ? "resumed" : "stopped";
+    } catch (error) {
+      if (handBackSignal.aborted) return "stopped";
+      throw error;
+    }
   }
 
   close(): void {
