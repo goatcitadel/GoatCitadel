@@ -10,6 +10,7 @@ import { ERRAND_MAX_ACTIVE_MS } from "./errand-constants.js";
 import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
   ERRAND_FINAL_CAPTURE_TIMEOUT_MS,
+  ERRAND_PARTIAL_ANSWER_TIMEOUT_MS,
   ERRAND_STEP_LIMIT_PARTIAL_SUMMARY,
   ERRAND_TARGET_CHANGED_AFTER_APPROVAL,
   runErrandLoop,
@@ -151,6 +152,15 @@ describe("desktop errand surface", () => {
     binding: "target-a",
     app: "outlook",
   } as const;
+
+  it("does not ask for a found-so-far answer at the step limit, since a desktop errand never passes one on", async () => {
+    const { deps, requests } = desktopDeps([toolReply("computer", { actions: [{ type: "wait" }] }, "")]);
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome).toMatchObject({ status: "step_limit", steps: 60, modelRequests: 60 });
+    expect(outcome.summary).toBe("The errand reached its 60-step limit.");
+    expect(requests).toHaveLength(60);
+    expect(requests.some((request) => request.tool_choice === "none")).toBe(false);
+  });
 
   it("bounds coordinates and action count to the desktop surface and dispatches only after approval", async () => {
     const { deps, requests, ran } = desktopDeps([
@@ -501,7 +511,34 @@ describe("runErrandLoop", () => {
     expect(outcome.status).toBe("step_limit");
     expect(outcome.steps).toBe(60);
     expect(outcome).not.toHaveProperty("answer");
-    expect(outcome.summary).toBe("The errand reached its 60-step limit.");
+    // The final request got another click instead of text.
+    expect(outcome.summary).toBe(
+      "The errand reached its 60-step limit. It didn't send a summary of what it had found.",
+    );
+  });
+
+  it("says the found-so-far request took too long when it outlasts its own 60 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let calls = 0;
+      const { deps } = makeDeps([], {
+        now: () => Date.now() - startedAt,
+        callModel: vi.fn(async () => {
+          calls += 1;
+          return calls <= 60 ? click() : new Promise<ChatCompletionResponse>(() => undefined);
+        }),
+      });
+      const running = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(ERRAND_PARTIAL_ANSWER_TIMEOUT_MS + 1);
+      const outcome = await running;
+      expect(outcome.status).toBe("step_limit");
+      expect(outcome.summary).toBe(
+        "The errand reached its 60-step limit. Its summary of what it had found took too long.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks for what was found so far at the step limit, with no tools, and returns it as the answer", async () => {
@@ -563,18 +600,22 @@ describe("runErrandLoop", () => {
     }
   });
 
-  it("keeps the plain step_limit outcome when the final request fails", async () => {
+  it("says the found-so-far request failed, without its error text, and keeps step_limit", async () => {
     let calls = 0;
     const { deps } = makeDeps([], {
       callModel: vi.fn(async () => {
         calls += 1;
-        if (calls > 60) throw new Error("provider down");
+        if (calls > 60) throw new Error("provider down at https://token.example/?key=secret");
         return click();
       }),
     });
     const outcome = await runErrandLoop(deps, { goal: "x" });
-    expect(outcome).toMatchObject({ status: "step_limit", summary: "The errand reached its 60-step limit." });
+    expect(outcome).toMatchObject({
+      status: "step_limit",
+      summary: "The errand reached its 60-step limit. Its request for a summary of what it had found failed.",
+    });
     expect(outcome).not.toHaveProperty("answer");
+    expect(JSON.stringify(outcome)).not.toContain("secret");
   });
 
   it("stops at the active time limit", async () => {

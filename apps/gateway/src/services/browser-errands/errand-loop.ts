@@ -137,6 +137,19 @@ export const ERRAND_PARTIAL_ANSWER_TIMEOUT_MS = 60_000;
 export const ERRAND_STEP_LIMIT_PARTIAL_SUMMARY = `The errand reached its ${ERRAND_MAX_STEPS}-step limit before finishing. It reported what it had found so far.`;
 const STEP_LIMIT_ANSWER_REQUEST =
   "You have used every step this errand has. Do not call any tool. Reply now with your final answer: what you found so far (names, prices, addresses and links you read), and what you could not finish.";
+type PartialAnswerFailure = "no_answer" | "timed_out" | "request_failed";
+type PartialAnswer = { answer: string } | { failure: PartialAnswerFailure };
+const STEP_LIMIT_SUMMARY = `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`;
+const STEP_LIMIT_FAILURE_NOTE: Record<PartialAnswerFailure, string> = {
+  no_answer: "It didn't send a summary of what it had found.",
+  timed_out: "Its summary of what it had found took too long.",
+  request_failed: "Its request for a summary of what it had found failed.",
+};
+
+/** The step-limit summary, with a fixed note on why there is no found-so-far answer when the errand asked for one. */
+function stepLimitSummary(failure?: PartialAnswerFailure): string {
+  return failure ? `${STEP_LIMIT_SUMMARY} ${STEP_LIMIT_FAILURE_NOTE[failure]}` : STEP_LIMIT_SUMMARY;
+}
 const ACTIVE_TIME_LIMIT_MESSAGE = "The errand reached its time limit.";
 const CAPTURE_FAILED_MESSAGE = "GoatCitadel could not safely take a screenshot of the page, so the errand was stopped.";
 
@@ -439,13 +452,15 @@ export async function runErrandLoop(
         return await finish("stopped", "The errand was stopped.");
       }
       if (steps >= ERRAND_MAX_STEPS) {
-        const partial = activeTimeExpired() ? undefined : await askForPartialAnswer();
+        // Desktop errands never pass an answer on (app content stays out of the tool response), so they don't ask.
+        const partial = desktop || activeTimeExpired() ? undefined : await askForPartialAnswer();
         if (signal.aborted) return await finish("stopped", "The errand was stopped.");
         // The found-so-far request never outlives the errand's active time: past it, the outcome is the time limit.
         if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
-        return partial
-          ? await finish("step_limit", ERRAND_STEP_LIMIT_PARTIAL_SUMMARY, partial)
-          : await finish("step_limit", `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`);
+        if (partial && "answer" in partial) {
+          return await finish("step_limit", ERRAND_STEP_LIMIT_PARTIAL_SUMMARY, partial.answer);
+        }
+        return await finish("step_limit", stepLimitSummary(partial?.failure));
       }
       if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
@@ -534,9 +549,9 @@ export async function runErrandLoop(
   /**
    * One last request, with tools switched off, for what the errand found before it ran out of steps. It gets at most
    * ERRAND_PARTIAL_ANSWER_TIMEOUT_MS and never more than the active time left. Any failure, or a reply that is not plain
-   * text, leaves the outcome without an answer.
+   * text, leaves the outcome without an answer, and the summary says which of those it was.
    */
-  async function askForPartialAnswer(): Promise<string | undefined> {
+  async function askForPartialAnswer(): Promise<PartialAnswer> {
     const deadline = performance.now() + ERRAND_PARTIAL_ANSWER_TIMEOUT_MS;
     try {
       modelRequests += 1;
@@ -556,9 +571,11 @@ export async function runErrandLoop(
       );
       const { text, calls, malformed } = readToolCalls(response);
       const answer = text.trim();
-      return calls.length === 0 && malformed === 0 && answer ? answer : undefined;
-    } catch {
-      return undefined;
+      return calls.length === 0 && malformed === 0 && answer ? { answer } : { failure: "no_answer" };
+    } catch (error) {
+      // Stop and the active deadline are reported by the caller. Only a fixed category is kept, never the error text,
+      // which can carry provider URLs or credential details.
+      return { failure: error instanceof StopErrand && error.status === "time_limit" ? "timed_out" : "request_failed" };
     }
   }
 
