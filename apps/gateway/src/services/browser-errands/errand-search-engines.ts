@@ -22,6 +22,9 @@ function parse(url: string): URL | undefined {
   }
 }
 
+/** DuckDuckGo's HTML and lite results pages; a longer path that only starts the same (`/literature`) is not one. */
+const DUCKDUCKGO_RESULTS_PATHS: ReadonlySet<string> = new Set(["/html", "/html/", "/lite", "/lite/"]);
+
 /** google.com, www.google.co.uk and the like; not googleapis.com or a Google product subdomain. */
 function isGoogleHost(host: string): boolean {
   return /^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host);
@@ -35,9 +38,8 @@ export function searchEngineOf(url: string): ErrandSearchEngine | undefined {
   if (isGoogleHost(host) && (parsed.pathname === "/search" || parsed.pathname.startsWith("/sorry"))) return "google";
   if (host === "duckduckgo.com" || host.endsWith(".duckduckgo.com")) {
     // Results pages only: the HTML and lite pages, or the main page with a search. Other pages (about, settings) are not.
-    const path = parsed.pathname;
     const results =
-      path.startsWith("/html") || path.startsWith("/lite") || (path === "/" && parsed.searchParams.has("q"));
+      DUCKDUCKGO_RESULTS_PATHS.has(parsed.pathname) || (parsed.pathname === "/" && parsed.searchParams.has("q"));
     return results ? "duckduckgo" : undefined;
   }
   if ((host === "bing.com" || host === "www.bing.com") && parsed.pathname.startsWith("/search")) return "bing";
