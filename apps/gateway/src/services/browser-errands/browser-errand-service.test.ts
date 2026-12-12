@@ -477,6 +477,21 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it("says a hand-over pause is for a bot check until the operator hands the browser back", async () => {
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
+    });
+    const running = service.run(errandRequest());
+    await vi.waitFor(() =>
+      expect(service.getStatus("tool-run-1")).toMatchObject({ state: "waiting_on_you", handOverReason: "bot_check" }),
+    );
+    expect(service.getStatus("tool-run-1")).not.toHaveProperty("pendingApprovalId");
+    browser.fireOverlay({ type: "hand_back" });
+    await expect(running).resolves.toMatchObject({ outcome: "done" });
+    expect(service.getStatus("tool-run-1")).not.toHaveProperty("handOverReason");
+    await service.dispose();
+  });
+
   it("runs none of a batch planned before a Take over and looks again before the next plan", async () => {
     const requests: ChatCompletionRequest[] = [];
     const errandWindow: { browser?: FakeBrowser } = {};

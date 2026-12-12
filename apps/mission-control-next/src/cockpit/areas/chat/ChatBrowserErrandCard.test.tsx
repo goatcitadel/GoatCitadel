@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserErrandStatus } from "@goatcitadel/mission-control-shared/api/browser-errands";
-import { ChatBrowserErrandCard, errandPollInterval } from "./ChatBrowserErrandCard";
+import { ChatBrowserErrandCard, errandPollInterval, liveStepCopy } from "./ChatBrowserErrandCard";
 
 const api = vi.hoisted(() => ({ fetchBrowserErrandStatus: vi.fn(), stopBrowserErrand: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => ({
@@ -83,6 +83,19 @@ afterEach(() => {
 const buttons = () => [...container.querySelectorAll("button")];
 
 describe("ChatBrowserErrandCard", () => {
+  it("tells you to clear a bot check in the browser window, keeping Stop and the latest picture", async () => {
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      state: "waiting_on_you",
+      handOverReason: "bot_check",
+    });
+    await mount({ toolRunOpen: true });
+    await vi.waitFor(() => expect(container.textContent).toContain("check you're a person"));
+    expect(container.textContent).not.toContain("Waiting for your decision");
+    expect(buttons().map((button) => button.textContent)).toEqual(["Stop"]);
+    expect(container.querySelector("img")?.getAttribute("data-attachment")).toBe("thumb-1");
+  });
+
   it("asks Chat to re-read its approvals once for each step approval the errand waits on", async () => {
     const onApprovalWaiting = vi.fn();
     const waiting = (pendingApprovalId?: string): BrowserErrandStatus => ({
@@ -295,5 +308,37 @@ describe("ChatBrowserErrandCard", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(api.fetchBrowserErrandStatus.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("liveStepCopy", () => {
+  const base: BrowserErrandStatus = {
+    errandId: "errand-1",
+    toolRunId: "tool-run-1",
+    state: "running",
+    stepCount: 2,
+    stepText: "Opening the shop",
+    modelRequests: 2,
+  };
+
+  it("tells you to clear a bot check in the browser window rather than waiting for a decision", () => {
+    const copy = liveStepCopy({ ...base, state: "waiting_on_you", handOverReason: "bot_check" });
+    expect(copy).toContain("check you're a person");
+    expect(copy).toContain("Hand back");
+    expect(copy).not.toContain("decision");
+  });
+
+  it("tells you to sign in for a sign-in pause", () => {
+    expect(liveStepCopy({ ...base, state: "waiting_on_you", handOverReason: "sign_in" })).toContain("sign in");
+  });
+
+  it("keeps the approval wording when a step waits on an approval", () => {
+    expect(liveStepCopy({ ...base, state: "waiting_on_you", pendingApprovalId: "approval-1" })).toBe(
+      "Waiting for your decision before the next step.",
+    );
+  });
+
+  it("shows the live step while running", () => {
+    expect(liveStepCopy(base)).toBe("Opening the shop");
   });
 });

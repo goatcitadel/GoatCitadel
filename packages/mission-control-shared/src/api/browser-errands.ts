@@ -26,6 +26,8 @@ export interface BrowserErrandStatus {
   summary?: string;
   /** While the errand waits on a step approval: that approval. */
   pendingApprovalId?: string;
+  /** While the errand waits for you to clear a sign-in or bot check in its browser window and hand it back. */
+  handOverReason?: "sign_in" | "bot_check";
 }
 
 /**

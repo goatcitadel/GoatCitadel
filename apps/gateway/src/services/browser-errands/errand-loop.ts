@@ -23,6 +23,14 @@ import {
   ERRAND_TOOLS,
   HAND_OVER_TOOL_NAME,
 } from "./errand-model-tools.js";
+import {
+  isGoogleSearchUrl,
+  nextSearchEngine,
+  searchEngineLabel,
+  searchEngineOf,
+  searchQueryOf,
+  type ErrandSearchEngine,
+} from "./errand-search-engines.js";
 
 export interface ErrandApprovalInput {
   category: ErrandRiskCategory;
@@ -281,6 +289,8 @@ export async function runErrandLoop(
   let steps = 0;
   let modelRequests = 0;
   const visited: string[] = [];
+  /** Search engines that showed this errand a bot check (or, for Google, were refused): not suggested again. */
+  const walledEngines = new Set<ErrandSearchEngine>();
 
   const noteUrl = (): void => {
     if (!browser) return;
@@ -464,6 +474,11 @@ export async function runErrandLoop(
     } catch {
       // Intentionally ignored: a malformed hand_over falls back to reason "operator"; the operator sees the page.
     }
+    const switched = reason === "bot_check" ? switchSearchEngine() : undefined;
+    if (switched) {
+      onProgress({ step, text: switched.progress });
+      return await captureContent(switched.instruction);
+    }
     onProgress({ step, text: message || "Waiting for the operator" });
     const answer = await paused(() => deps.waitForHandBack(reason));
     if (answer === "stopped") {
@@ -471,6 +486,37 @@ export async function runErrandLoop(
     }
     noteUrl();
     return await captureContent(`The operator handed the ${surfaceName} back. Look at the screen and continue.`);
+  }
+
+  /**
+   * A bot check on a search page the errand has not been walled by before: the errand moves to the next search engine
+   * with the same search instead of waiting on the operator. A second check from the same engine, any check off a search
+   * page, or one once every engine has walled the errand is handed over as usual.
+   */
+  function switchSearchEngine(): { progress: string; instruction: string } | undefined {
+    if (!browser) return undefined;
+    const pageUrl = browser.currentUrl();
+    const engine = searchEngineOf(pageUrl);
+    if (!engine || walledEngines.has(engine)) return undefined;
+    walledEngines.add(engine);
+    const next = nextSearchEngine(walledEngines, searchQueryOf(pageUrl));
+    if (!next) return undefined;
+    const walled = searchEngineLabel(engine);
+    return {
+      progress: `${walled} showed a bot check, so the errand is searching with ${next.label} instead`,
+      instruction: `Not handed over: ${walled} showed a bot check. Search with ${next.label} instead: navigate to ${next.url}`,
+    };
+  }
+
+  /** A navigate to Google Search, which walls automated browsers: refused with the same search on another engine. */
+  function refuseGoogleSearch(actions: readonly ComputerAction[]): string | undefined {
+    if (!browser) return undefined;
+    const google = actions.find((action) => action.type === "navigate" && isGoogleSearchUrl(action.url));
+    if (google?.type !== "navigate") return undefined;
+    walledEngines.add("google");
+    const next = nextSearchEngine(walledEngines, searchQueryOf(google.url));
+    const alternative = next ? ` Search with ${next.label} instead: navigate to ${next.url}` : "";
+    return `Nothing was run. Google Search blocks automated browsers.${alternative}`;
   }
 
   async function handleComputer(call: ToolCallRecord, step: number): Promise<Array<Record<string, unknown>>> {
@@ -489,6 +535,10 @@ export async function runErrandLoop(
     }
     if (desktop && actions.some(({ type }) => type === "navigate")) {
       return await captureContent("Nothing was run. A desktop errand cannot open web addresses; work in the app.");
+    }
+    const googleRefusal = refuseGoogleSearch(actions);
+    if (googleRefusal) {
+      return await captureContent(googleRefusal);
     }
     const frameId = typeof parsed.frameId === "string" ? parsed.frameId : "";
     if (

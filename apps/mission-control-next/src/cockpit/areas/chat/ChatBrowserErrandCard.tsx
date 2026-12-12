@@ -78,6 +78,24 @@ function statusFromResult(toolRunId: string, result: Record<string, unknown>): B
   };
 }
 
+const HAND_OVER_COPY: Record<NonNullable<BrowserErrandStatus["handOverReason"]>, string> = {
+  bot_check:
+    "Paused: the site wants to check you're a person. Clear the check in the browser window, then press Hand back there, or press Stop.",
+  sign_in:
+    "Paused: the site needs you to sign in. Sign in in the browser window, then press Hand back there, or press Stop.",
+};
+
+/** What a running errand is doing, or what it is waiting on you for. */
+export function liveStepCopy(view: BrowserErrandStatus): string {
+  if (view.state === "waiting_on_you") {
+    return view.handOverReason
+      ? HAND_OVER_COPY[view.handOverReason]
+      : "Waiting for your decision before the next step.";
+  }
+  if (view.state === "taken_over") return "Paused so you can use the browser window.";
+  return view.stepText || "Getting started…";
+}
+
 /**
  * A `browser.errand` run inside a reply: the live step, the latest picture of the browser window and a Stop button
  * while the errand runs, then its answer, final picture and request count once it has finished. The Gateway's status
@@ -190,13 +208,7 @@ export function ChatBrowserErrandCard(props: {
         ) : null
       ) : (
         <>
-          <p className="mt-2 text-fg-secondary">
-            {view.state === "waiting_on_you"
-              ? "Waiting for your decision before the next step."
-              : view.state === "taken_over"
-                ? "Paused so you can use the browser window."
-                : view.stepText || "Getting started…"}
-          </p>
+          <p className="mt-2 text-fg-secondary">{liveStepCopy(view)}</p>
           {view.stepCount > 0 ? <p className="mt-1 text-xs text-fg-muted">Step {view.stepCount}</p> : null}
         </>
       )}
