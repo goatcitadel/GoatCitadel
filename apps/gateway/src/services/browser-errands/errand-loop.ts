@@ -291,6 +291,7 @@ export async function runErrandLoop(
 ): Promise<ErrandOutcome> {
   const { signal } = deps;
   const onProgress = deps.onProgress.bind(deps);
+  const callModel = deps.callModel.bind(deps);
   const desktop = "surface" in deps ? bindDesktopErrand(deps) : undefined;
   const browser = "browser" in deps ? deps.browser : undefined;
   /** A read-only browser errand skips steps that would ask the operator or hand a sign-in over, and says so. */
@@ -438,8 +439,10 @@ export async function runErrandLoop(
         return await finish("stopped", "The errand was stopped.");
       }
       if (steps >= ERRAND_MAX_STEPS) {
-        const partial = await askForPartialAnswer();
+        const partial = activeTimeExpired() ? undefined : await askForPartialAnswer();
         if (signal.aborted) return await finish("stopped", "The errand was stopped.");
+        // The found-so-far request never outlives the errand's active time: past it, the outcome is the time limit.
+        if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
         return partial
           ? await finish("step_limit", ERRAND_STEP_LIMIT_PARTIAL_SUMMARY, partial)
           : await finish("step_limit", `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`);
@@ -448,7 +451,7 @@ export async function runErrandLoop(
 
       modelRequests += 1;
       const response = await withBudget((requestSignal) =>
-        deps.callModel({
+        callModel({
           providerId: ERRAND_DEFAULT_PROVIDER_ID,
           model: ERRAND_DEFAULT_MODEL,
           messages: withRecentScreenshots(messages),
@@ -529,8 +532,9 @@ export async function runErrandLoop(
   }
 
   /**
-   * One last request, with tools switched off, for what the errand found before it ran out of steps. Any failure, or a
-   * reply that is not plain text, leaves the outcome without an answer.
+   * One last request, with tools switched off, for what the errand found before it ran out of steps. It gets at most
+   * ERRAND_PARTIAL_ANSWER_TIMEOUT_MS and never more than the active time left. Any failure, or a reply that is not plain
+   * text, leaves the outcome without an answer.
    */
   async function askForPartialAnswer(): Promise<string | undefined> {
     const deadline = performance.now() + ERRAND_PARTIAL_ANSWER_TIMEOUT_MS;
@@ -538,7 +542,7 @@ export async function runErrandLoop(
       modelRequests += 1;
       const response = await withBudget(
         (requestSignal) =>
-          deps.callModel({
+          callModel({
             providerId: ERRAND_DEFAULT_PROVIDER_ID,
             model: ERRAND_DEFAULT_MODEL,
             messages: withRecentScreenshots([...messages, { role: "user", content: STEP_LIMIT_ANSWER_REQUEST }]),
@@ -548,7 +552,7 @@ export async function runErrandLoop(
             stream: false,
             signal: requestSignal,
           }),
-        () => deadline - performance.now(),
+        () => Math.min(deadline - performance.now(), remainingActiveMs()),
       );
       const { text, calls, malformed } = readToolCalls(response);
       const answer = text.trim();

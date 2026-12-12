@@ -521,6 +521,48 @@ describe("runErrandLoop", () => {
     expect(JSON.stringify(last.messages.at(-1))).toContain("Do not call any tool");
   });
 
+  it("reports the time limit, not a found-so-far answer, when the final request crosses the active deadline", async () => {
+    let clock = 0;
+    let calls = 0;
+    const { deps } = makeDeps([], {
+      now: () => clock,
+      callModel: vi.fn(async () => {
+        calls += 1;
+        if (calls <= 60) return click();
+        clock = ERRAND_MAX_ACTIVE_MS;
+        return textReply("Cheapest so far: $89.");
+      }),
+    });
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("time_limit");
+    expect(outcome).not.toHaveProperty("answer");
+  });
+
+  it("caps the final request at the active time left, below its own 60 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let calls = 0;
+      let finalSignal: AbortSignal | undefined;
+      const { deps } = makeDeps([], {
+        now: () => Date.now() - startedAt + (calls >= 60 ? ERRAND_MAX_ACTIVE_MS - 5_000 : 0),
+        callModel: vi.fn(async ({ signal }: ChatCompletionRequest) => {
+          calls += 1;
+          if (calls <= 60) return click();
+          finalSignal = signal;
+          return new Promise<ChatCompletionResponse>(() => undefined);
+        }),
+      });
+      const running = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(running).resolves.toMatchObject({ status: "time_limit" });
+      expect(finalSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the plain step_limit outcome when the final request fails", async () => {
     let calls = 0;
     const { deps } = makeDeps([], {
