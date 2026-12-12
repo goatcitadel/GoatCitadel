@@ -531,14 +531,26 @@ describe("runErrandLoop", () => {
 
   it("records the after screenshot when the approved action ran and a later one halted", async () => {
     const afterApprovedAction = vi.fn(async (_png: Buffer) => undefined);
-    const { deps, browser } = makeDeps([click(), textReply("ok")], { afterApprovedAction });
-    browser.describeTarget.mockResolvedValue(target({ text: "Place your order" }));
-    browser.runActions.mockImplementation(async (actions: ComputerAction[], before: BeforeAction) => {
-      await before(actions[0]!, 0);
-      return { ran: 1, halted: true };
+    const approvedClick = { type: "click", x: 5, y: 6, button: "left" };
+    const actions = [approvedClick, { type: "wait" }];
+    const { deps, browser, ran } = makeDeps([click("Place the order", { actions }), textReply("ok")], {
+      afterApprovedAction,
     });
-    await runErrandLoop(deps, { goal: "buy" });
-    expect(afterApprovedAction).toHaveBeenCalledTimes(1);
+    browser.describeTarget.mockResolvedValue(target({ text: "Place your order" }));
+    const original = browser.runActions.getMockImplementation()!;
+    const reviewed: string[] = [];
+    browser.runActions.mockImplementation(async (batch, before) =>
+      original(batch, async (action, index) => {
+        expect(await before(action, index)).toBe("proceed");
+        reviewed.push(action.type);
+        return index === 0 ? "proceed" : "halt";
+      }),
+    );
+    await expect(runErrandLoop(deps, { goal: "buy" })).resolves.toMatchObject({ status: "done" });
+    expect(reviewed).toEqual(["click", "wait"]);
+    expect(deps.requestApproval).toHaveBeenCalledTimes(1);
+    expect(ran).toEqual([approvedClick]);
+    expect(afterApprovedAction).toHaveBeenCalledExactlyOnceWith(PEOPLE_PNG);
   });
 
   it("stops, without the raw storage error, when the after-action evidence cannot be recorded", async () => {
