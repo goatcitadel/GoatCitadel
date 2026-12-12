@@ -141,9 +141,16 @@ export function ChatBrowserErrandCard(props: {
         toolRunOpen,
       }),
   });
+  const fromResult = fallbackResult ? statusFromResult(toolRunId, fallbackResult) : undefined;
+  // A failed read keeps TanStack's last data, which may still say Running: the tool run's result wins then, and with
+  // no result the read error is shown rather than a stale status.
+  const lastStatus = query.data;
+  const view = query.isError
+    ? (fromResult ?? (lastStatus?.state === "finished" ? lastStatus : undefined))
+    : (lastStatus ?? fromResult);
   // A step approval comes from the errand, not the reply's stream, so Chat learns of it only by asking: at once for each
   // new approval, then now and then until Chat shows it, in case a read failed.
-  const waitingApprovalId = query.data?.state === "waiting_on_you" ? query.data.pendingApprovalId : undefined;
+  const waitingApprovalId = view?.state === "waiting_on_you" ? view.pendingApprovalId : undefined;
   const announceWaiting = useRef(onApprovalWaiting);
   announceWaiting.current = onApprovalWaiting;
   const readShown = useRef(shownApprovalId);
@@ -164,13 +171,24 @@ export function ChatBrowserErrandCard(props: {
     onError: (error) => setStopError(describeApiError(error).summary),
   });
 
-  const fromResult = fallbackResult ? statusFromResult(toolRunId, fallbackResult) : undefined;
-  // A failed read keeps TanStack's last data, which may still say Running: the tool run's result wins then, and with
-  // no result the read error is shown rather than a stale status.
-  const view = query.isError ? fromResult : (query.data ?? fromResult);
+  const stopTarget = view ?? lastStatus;
+  const stopButton =
+    stopTarget?.errandId && stopTarget.state !== "finished" ? (
+      <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate(stopTarget.errandId)}>
+        {stop.isPending ? "Stopping…" : "Stop"}
+      </Button>
+    ) : null;
   if (!view) {
     if (query.isError) {
-      return <p className="mt-3 text-sm text-status-failed">{describeApiError(query.error).summary}</p>;
+      return (
+        <section aria-label="Browser errand" className="mt-3 border-t border-line-subtle pt-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-status-failed">{describeApiError(query.error).summary}</p>
+            {stopButton}
+          </div>
+          {stopError ? <p className="mt-2 text-xs text-status-failed">{stopError}</p> : null}
+        </section>
+      );
     }
     return query.isPending || toolRunOpen ? (
       <p className="mt-3 text-xs text-fg-muted">Starting the browser errand…</p>
@@ -186,7 +204,6 @@ export function ChatBrowserErrandCard(props: {
   const imageId = finished
     ? (view.finalAttachmentId ?? text(fallbackResult?.finalScreenshotAttachmentId))
     : view.thumbnailAttachmentId;
-  const canStop = !finished && view.errandId !== "";
 
   return (
     <section aria-label="Browser errand" className="mt-3 border-t border-line-subtle pt-3 text-sm">
@@ -196,11 +213,7 @@ export function ChatBrowserErrandCard(props: {
           <h3 className="font-semibold text-fg">Browser errand</h3>
           <StatusBadge status={presentation} />
         </div>
-        {canStop ? (
-          <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate(view.errandId)}>
-            {stop.isPending ? "Stopping…" : "Stop"}
-          </Button>
-        ) : null}
+        {stopButton}
       </div>
       {finished ? (
         resultText ? (

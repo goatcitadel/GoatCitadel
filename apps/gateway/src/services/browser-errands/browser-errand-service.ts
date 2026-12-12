@@ -52,6 +52,8 @@ export const BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE =
 export const ERRAND_DISPOSE_SETTLE_MS = 5_000;
 export const BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY = "The errand window was closed.";
 export const BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY = "GoatCitadel couldn't record the approval, so it stopped.";
+export const BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY =
+  "The errand stopped. GoatCitadel couldn't confirm that its pending approval was withdrawn.";
 
 export const ERRAND_BANNER_TEXT = "GoatCitadel is using this browser";
 export const ERRAND_SIGN_IN_BANNER_TEXT = "Sign in, then press Hand back";
@@ -135,8 +137,10 @@ interface ActiveErrand {
   windowClosed: boolean;
   /** The gate could not record (or withdraw) an approval, so the errand was stopped without one. */
   approvalUnrecorded: boolean;
+  awaitingApproval: boolean;
   /** Set the moment Stop starts, before its withdrawal is awaited: from then on no approval or action goes ahead. */
   stopping: boolean;
+  approvalWithdrawal?: Promise<boolean>;
   /** Resolves once the run has finished its cleanup, whatever its outcome. */
   settled?: Promise<void>;
   /**
@@ -185,6 +189,7 @@ function stopApprovalUnrecorded(errand: ActiveErrand, error: unknown): void {
 export class BrowserErrandService {
   private active: ActiveErrand | undefined;
   private browser: ErrandBrowserSession | undefined;
+  private idleClose: Promise<void> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Map<string, ErrandStatusView>();
   private readonly gateDependencies: GateDeps;
@@ -356,10 +361,7 @@ export class BrowserErrandService {
     // Fence first, synchronously: an approval decided while the withdrawal below is in flight must not be acted on.
     errand.stopping = true;
     // Withdraw under the stopping actor before the abort lets the gate withdraw it as a system stop.
-    await this.settleWithin(
-      errand.gate?.withdrawPending(actorId).catch(() => undefined),
-      this.disposeSettleMs,
-    );
+    await this.withdrawApproval(errand, actorId);
     errand.controller.abort();
     this.resolveHandBack(errand, "stopped");
     return true;
@@ -375,10 +377,7 @@ export class BrowserErrandService {
       const settleMs = this.disposeSettleMs;
       const deadline = performance.now() + settleMs;
       // Withdraw while storage is still open, so no approval is left pending after shutdown.
-      await this.settleWithin(
-        errand.gate?.withdrawPending(ERRAND_STOPPED_ACTOR_ID).catch(() => undefined),
-        settleMs,
-      );
+      await this.withdrawApproval(errand, ERRAND_STOPPED_ACTOR_ID);
       errand.controller.abort();
       this.resolveHandBack(errand, "stopped");
       await this.settleWithin(errand.settled, deadline - performance.now());
@@ -386,6 +385,7 @@ export class BrowserErrandService {
     const browser = this.browser;
     this.browser = undefined;
     await browser?.close().catch(() => undefined);
+    await this.settleWithin(this.idleClose, this.disposeSettleMs);
   }
 
   public async run(request: ToolInvokeRequest): Promise<BrowserErrandToolResult> {
@@ -432,6 +432,7 @@ export class BrowserErrandService {
       takeoversAtCapture: 0,
       windowClosed: false,
       approvalUnrecorded: false,
+      awaitingApproval: false,
       stopping: false,
       deliveries: [],
       buttonsCleared: new Set(),
@@ -476,7 +477,9 @@ export class BrowserErrandService {
 
   /** Chrome text reads share the feature gate but never acquire a browser or open an action session. */
   public async canReadChromeHandoff(): Promise<boolean> {
-    return !this.disposed && (await this.readAvailability()) === "available";
+    if (this.disposed) return false;
+    const availability = await this.readAvailability();
+    return !this.disposed && availability === "available";
   }
 
   private readAvailability() {
@@ -495,6 +498,11 @@ export class BrowserErrandService {
 
   private async acquireBrowser(signal: AbortSignal): Promise<ErrandBrowserSession> {
     this.clearIdleTimer();
+    if (this.idleClose) {
+      await this.idleClose;
+      if (this.disposed) throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
+      signal.throwIfAborted();
+    }
     if (this.browser && !this.browser.isClosed()) {
       const cached = this.browser;
       if (this.hasVerifiedGatewayEgress(cached)) return cached;
@@ -563,7 +571,6 @@ export class BrowserErrandService {
     });
     errand.gate = gate;
     const hooks = errandLoopApprovalHooks(gate);
-    const uploads: Array<Promise<void>> = [];
     let lastThumbnailStep = -ERRAND_THUMBNAIL_EVERY_STEPS;
     let lastPublishedThumbnailStep = Number.NEGATIVE_INFINITY;
     const upload = async (fileName: string, png: Buffer): Promise<string> =>
@@ -600,6 +607,7 @@ export class BrowserErrandService {
           }
         : {}),
       requestApproval: async (input) => {
+        errand.awaitingApproval = true;
         errand.view.state = "waiting_on_you";
         try {
           const answer = await hooks.requestApproval(input);
@@ -614,6 +622,7 @@ export class BrowserErrandService {
           );
           return "stopped";
         } finally {
+          errand.awaitingApproval = false;
           this.settleState(errand);
           // Answered, from whichever surface: the channel messages that asked lose their buttons.
           this.clearAnsweredButtons(errand);
@@ -638,23 +647,26 @@ export class BrowserErrandService {
         if (progress.modelScreenshotPng && progress.step - lastThumbnailStep >= ERRAND_THUMBNAIL_EVERY_STEPS) {
           const thumbnailStep = progress.step;
           lastThumbnailStep = thumbnailStep;
-          uploads.push(
-            upload("errand-step.png", progress.modelScreenshotPng)
-              .then((attachmentId) => {
-                if (thumbnailStep > lastPublishedThumbnailStep) {
-                  lastPublishedThumbnailStep = thumbnailStep;
-                  errand.view.thumbnailAttachmentId = attachmentId;
-                }
-              })
-              .catch(() => undefined),
-          );
+          // Progress images are best effort. They must not hold the active slot open after the loop returns.
+          void upload("errand-step.png", progress.modelScreenshotPng)
+            .then((attachmentId) => {
+              if (errand.view.state !== "finished" && thumbnailStep > lastPublishedThumbnailStep) {
+                lastPublishedThumbnailStep = thumbnailStep;
+                errand.view.thumbnailAttachmentId = attachmentId;
+              }
+            })
+            .catch(() => undefined);
         }
         if (errand.view.state === "running") {
           void this.renderDriving(browser, `${ERRAND_BANNER_TEXT} · step ${progress.step}`).catch(() => undefined);
         }
       },
       // Time the operator spends driving the window does not count against the errand's time limit.
-      now: () => realNow() - errand.takenOverMs - (errand.takenOverSince ? realNow() - errand.takenOverSince : 0),
+      now: () => {
+        const currentTime = realNow();
+        const activeTakeoverMs = errand.takenOverSince === undefined ? 0 : currentTime - errand.takenOverSince;
+        return currentTime - errand.takenOverMs - activeTakeoverMs;
+      },
       signal,
     };
 
@@ -664,21 +676,23 @@ export class BrowserErrandService {
         goal: ids.goal,
         scope: browserErrandScopeOf(ids.request.args),
       });
-      const outcome: ErrandOutcome = errand.windowClosed
-        ? { ...loopOutcome, status: "window_closed", summary: BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY }
-        : errand.approvalUnrecorded
-          ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY }
-          : loopOutcome;
-      await Promise.all(uploads);
       let finalScreenshotAttachmentId: string | undefined;
-      if (outcome.finalScreenshotPng && !errand.windowClosed) {
-        finalScreenshotAttachmentId = await upload("errand-final.png", outcome.finalScreenshotPng).catch(
+      if (loopOutcome.finalScreenshotPng && !errand.windowClosed) {
+        finalScreenshotAttachmentId = await upload("errand-final.png", loopOutcome.finalScreenshotPng).catch(
           () => undefined,
         );
       }
       if (finalScreenshotAttachmentId) {
         errand.view.finalAttachmentId = finalScreenshotAttachmentId;
       }
+      const withdrawalUnconfirmed = errand.approvalWithdrawal && !(await errand.approvalWithdrawal);
+      const outcome: ErrandOutcome = errand.windowClosed
+        ? { ...loopOutcome, status: "window_closed", summary: BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY }
+        : errand.approvalUnrecorded
+          ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY }
+          : withdrawalUnconfirmed
+            ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY }
+            : loopOutcome;
       this.finishView(errand, outcome.status, outcome.summary);
       // A disposed service (the Gateway is shutting down) sends nothing more to channels.
       if (!this.disposed) {
@@ -729,13 +743,17 @@ export class BrowserErrandService {
       describeFocused: () => browser.describeFocused(),
       captureForPeople: () => browser.captureForPeople(),
       captureForModel: async () => {
-        await untilHandedBack();
+        while (errand.takenOverSince !== undefined && !errand.controller.signal.aborted) {
+          await untilHandedBack();
+        }
+        errand.controller.signal.throwIfAborted();
         this.assertGatewayEgress(browser);
         errand.takeoversAtCapture = errand.takeovers;
         return await browser.captureForModel();
       },
       runActions: async (actions, beforeAction) => {
         await untilHandedBack();
+        if (errand.stopping || errand.controller.signal.aborted) return { ran: 0, halted: true };
         this.assertGatewayEgress(browser);
         const batchTakeovers = errand.takeovers;
         if (batchTakeovers !== errand.takeoversAtCapture) {
@@ -772,7 +790,8 @@ export class BrowserErrandService {
               !errand.controller.signal.aborted &&
               errand.takeovers === batchTakeovers &&
               errand.takenOverSince === undefined &&
-              (typeof decision !== "object" || decision.canDispatch?.() !== false),
+              (typeof decision !== "object" || decision.canDispatch?.() !== false) &&
+              this.hasVerifiedGatewayEgress(browser),
           };
         });
       },
@@ -795,6 +814,7 @@ export class BrowserErrandService {
     event: ErrandOverlayEvent,
     now: () => number,
   ) {
+    if (errand.stopping || errand.controller.signal.aborted || errand.view.state === "finished") return;
     switch (event.type) {
       case "stop":
         void this.stop(errand.view.errandId, ERRAND_WINDOW_ACTOR_ID).catch(() => undefined);
@@ -816,7 +836,7 @@ export class BrowserErrandService {
           errand.takenOverSince = undefined;
         }
         this.resolveHandBack(errand, "resumed");
-        errand.view.state = "running";
+        errand.view.state = errand.awaitingApproval ? "waiting_on_you" : "running";
         void this.renderDriving(browser, ERRAND_BANNER_TEXT).catch(() => undefined);
         return;
     }
@@ -892,7 +912,7 @@ export class BrowserErrandService {
       }),
     );
     const delivered = ready.filter((item): item is ErrandTrackedDelivery => item !== undefined);
-    if (delivered.length > 0) await clearButtons(delivered);
+    if (!this.disposed && delivered.length > 0) await clearButtons(delivered);
   }
 
   private resolveHandBack(errand: ActiveErrand, answer: "resumed" | "stopped"): void {
@@ -933,6 +953,29 @@ export class BrowserErrandService {
     }
   }
 
+  private withdrawApproval(errand: ActiveErrand, actorId: string): Promise<boolean> {
+    return (errand.approvalWithdrawal ??= (async () => {
+      if (!errand.gate) return true;
+      let confirmed = false;
+      await this.settleWithin(
+        errand.gate.withdrawPending(actorId).then(
+          () => {
+            confirmed = true;
+          },
+          () => undefined,
+        ),
+        this.disposeSettleMs,
+      );
+      if (!confirmed) {
+        // eslint-disable-next-line no-console -- record the unconfirmed withdrawal without provider or approval details.
+        console.warn("[goatcitadel] browser errand approval withdrawal was not confirmed", {
+          errandId: errand.view.errandId,
+        });
+      }
+      return confirmed;
+    })());
+  }
+
   private async settleWithin(settled: Promise<void> | undefined, ms: number): Promise<void> {
     if (!settled || ms <= 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -964,7 +1007,14 @@ export class BrowserErrandService {
       if (this.active) return;
       const browser = this.browser;
       this.browser = undefined;
-      void browser?.close().catch(() => undefined);
+      if (browser) {
+        this.idleClose = browser
+          .close()
+          .catch(() => undefined)
+          .finally(() => {
+            this.idleClose = undefined;
+          });
+      }
     }, this.deps.idleCloseMs ?? ERRAND_IDLE_CLOSE_MS);
     this.idleTimer.unref?.();
   }

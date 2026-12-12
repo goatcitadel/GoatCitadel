@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { CapabilityCatalog } from "./CapabilityCatalog";
@@ -30,14 +29,6 @@ type NativeSection = (typeof NATIVE_SECTIONS)[number];
 
 export function LibraryArea() {
   const route = useCockpitRoute();
-  const pageRef = useRef<HTMLDivElement>(null);
-  const sectionPath = route.rest.join("/");
-  // Each page draws the tab row in its AreaHeader; keep the selected tab in view on narrow screens.
-  useEffect(() => {
-    pageRef.current
-      ?.querySelector<HTMLElement>('nav[aria-label="Library sections"] [aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [sectionPath]);
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
   const kind =
     route.rest.length === 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)
@@ -74,7 +65,7 @@ export function LibraryArea() {
       current={governance ? "" : (nativeSection ?? kind ?? "capabilities")}
       navigate={(href) => route.navigate(href)}
     >
-      <div ref={pageRef} className="flex h-full min-h-0 flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {release.status !== "ship" ? (
           <p role="status" className={`${AREA_COLUMN} px-4 pt-3 text-sm text-fg-secondary sm:px-6`}>
             {describeReleaseSurfaceStatus(release.status)}. {release.note}

@@ -48,11 +48,6 @@ export function WorkBoard() {
   // WK-12: closing the form returns focus to "New task" once it is enabled again, never to <body>.
   const newTaskButton = useRef<HTMLButtonElement>(null);
   const [returnFocus, setReturnFocus] = useState(false);
-  useEffect(() => {
-    if (!returnFocus || creating) return;
-    newTaskButton.current?.focus();
-    setReturnFocus(false);
-  }, [returnFocus, creating]);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
   // Select mode turns operator task cards into checkboxes for reviewed task actions; runtime runs stay links.
@@ -67,6 +62,11 @@ export function WorkBoard() {
   const runs = useWorkspaceDurableRuns(workspaceId);
   const tasks = useInfiniteQuery(workspaceTasksOptions(workspaceId));
   const writable = tasks.isSuccess && tasks.isFetchedAfterMount && !tasks.isFetching && !tasks.isPlaceholderData;
+  useEffect(() => {
+    if (!returnFocus || creating || !writable) return;
+    newTaskButton.current?.focus();
+    setReturnFocus(false);
+  }, [returnFocus, creating, writable]);
   const board = runs.data
     ? projectWorkBoard(
         runs.data.pages.flatMap((page) => page.items),
@@ -126,8 +126,9 @@ export function WorkBoard() {
     ]
       .filter(Boolean)
       .join(" · ");
-  // A bulk action applies only to the selected tasks the operator can see; the filter never hides a target.
-  const visibleTaskIds = new Set(COLUMNS.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
+  const columnDataReady = (kind === "run" || tasks.isSuccess) && (kind === "task" || runs.isSuccess);
+  const shownColumns = COLUMNS.filter((column) => !stacked || column.id === shownColumn);
+  const visibleTaskIds = new Set(shownColumns.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
   const selectedTasks = loadedTasks.filter((task) => selectedIds.has(task.taskId) && visibleTaskIds.has(task.taskId));
   const hiddenSelected = loadedTasks.filter(
     (task) => selectedIds.has(task.taskId) && !visibleTaskIds.has(task.taskId),
@@ -251,8 +252,8 @@ export function WorkBoard() {
       {selecting && hiddenSelected ? (
         <p role="status" className="text-sm text-fg-secondary">
           {hiddenSelected === 1
-            ? "1 selected task is hidden by the filter and won't change."
-            : `${hiddenSelected} selected tasks are hidden by the filter and won't change.`}
+            ? "1 selected task is outside the current view and won't change."
+            : `${hiddenSelected} selected tasks are outside the current view and won't change.`}
         </p>
       ) : null}
       {bulkNotice ? (
@@ -310,7 +311,7 @@ export function WorkBoard() {
             />
           ) : null}
           <div className="grid gap-6 lg:grid-cols-4">
-            {COLUMNS.filter((column) => !stacked || column.id === shownColumn).map((column) => (
+            {shownColumns.map((column) => (
               <WorkBoardColumn
                 key={column.id}
                 title={column.title}
@@ -318,9 +319,7 @@ export function WorkBoard() {
                 count={columnCount(column.id)}
                 tasks={visibleTasks(column.id)}
                 runs={visibleRuns(column.id)}
-                empty={
-                  !runs.isError && !tasks.isError && !visibleTasks(column.id).length && !visibleRuns(column.id).length
-                }
+                empty={columnDataReady && !visibleTasks(column.id).length && !visibleRuns(column.id).length}
                 filtered={Boolean(query) || kind !== "all"}
                 selecting={selecting}
                 selectedIds={selectedIds}
@@ -352,7 +351,7 @@ export function WorkBoard() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={tasks.isFetchingNextPage}
+              disabled={tasks.isFetching}
               onClick={() => void tasks.fetchNextPage()}
             >
               {tasks.isFetchingNextPage ? "Loading tasks…" : "Load more tasks"}
