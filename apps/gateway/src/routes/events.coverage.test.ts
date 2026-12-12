@@ -41,7 +41,7 @@ describe("events routes additional coverage", () => {
       ],
       nextCursor: "42",
     });
-    expect(realtimeEvents.listRealtimeEvents).toHaveBeenCalledWith(2, "40");
+    expect(realtimeEvents.listRealtimeEvents).toHaveBeenCalledWith(2, "40", undefined);
     expect(gap.statusCode).toBe(409);
     expect(gap.json()).toEqual({
       error: "replay_gap",
@@ -72,7 +72,7 @@ describe("events routes additional coverage", () => {
     const retained = { eventId: "event-11", sequence: 11 };
     app = buildApp({
       getRealtimeEventSequenceBounds: () => ({ oldestSequence: 11, newestSequence: 11, lastPrunedSequence: 10 }),
-      listRealtimeEvents: (_limit: number, cursor: string) => retained.sequence < Number(cursor) ? [retained] : [],
+      listRealtimeEvents: (_limit: number, cursor: string) => (retained.sequence < Number(cursor) ? [retained] : []),
     });
 
     const retainedPage = await app.inject({ method: "GET", url: "/api/v1/events?cursor=12" });
@@ -108,9 +108,9 @@ describe("events routes additional coverage", () => {
 
   it("rechecks retention after listing when pruning advances during the REST read", async () => {
     let reads = 0;
-    const getRealtimeEventSequenceBounds = vi.fn(() => ++reads === 1
-      ? { oldestSequence: 1, newestSequence: 3 }
-      : { lastPrunedSequence: 3 });
+    const getRealtimeEventSequenceBounds = vi.fn(() =>
+      ++reads === 1 ? { oldestSequence: 1, newestSequence: 3 } : { lastPrunedSequence: 3 },
+    );
     app = buildApp({ getRealtimeEventSequenceBounds, listRealtimeEvents: () => [] });
     const response = await app.inject({ method: "GET", url: "/api/v1/events?cursor=2" });
     expect(response.statusCode).toBe(409);

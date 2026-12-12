@@ -243,9 +243,15 @@ describe("dev diagnostics stream route", () => {
       throw new Error("socket write failed");
     });
 
-    await expect(
-      handler({ query: { replay: "1" }, raw: new EventEmitter(), ip: "127.0.0.1" }, createReply(failingRaw)),
-    ).rejects.toThrow("socket write failed");
+    const failedReply = createReply(failingRaw);
+    const warn = vi.fn();
+    const request = { query: { replay: "1" }, raw: new EventEmitter(), ip: "127.0.0.1", log: { warn } };
+    await handler(request, failedReply);
+    expect(failedReply.hijack).toHaveBeenCalledTimes(1);
+    expect(failedReply.send).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(request.raw.listenerCount("aborted")).toBe(0);
+    expect(failingRaw.listenerCount("close")).toBe(0);
 
     const nextRaw = new FakeRaw();
     await handler({ query: { replay: "1" }, raw: new EventEmitter(), ip: "127.0.0.1" }, createReply(nextRaw));
