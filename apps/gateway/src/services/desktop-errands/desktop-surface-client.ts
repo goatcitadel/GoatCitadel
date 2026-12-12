@@ -310,6 +310,7 @@ export class DesktopSurfaceClient {
   }
 
   async captureObservation(): Promise<{ id: string; png?: Buffer }> {
+    this.assertOpen();
     const previous = this.frame;
     const needsDelivery = previous && previous.id !== this.modelFrameId;
     const frame = needsDelivery ? previous : await this.capture(true);
@@ -325,6 +326,7 @@ export class DesktopSurfaceClient {
   }
 
   async captureEvidence(): Promise<DesktopEvidenceCapture> {
+    this.assertOpen();
     const { id: frameId, monitorId, leaseEpoch, dpi, png } = this.frame ?? (await this.capture());
     this.assertOpen();
     return { frame: { frameId, monitorId, leaseEpoch, dpi }, png };
@@ -333,7 +335,7 @@ export class DesktopSurfaceClient {
   async inspect(action: ComputerAction, frameId: string): Promise<DesktopNativeReply> {
     this.inspected = undefined;
     const frame = this.frame;
-    if (!frame || this.closed || frame.id !== frameId || this.modelFrameId !== frameId)
+    if (!frame || this.signal.aborted || frame.id !== frameId || this.modelFrameId !== frameId)
       return { status: "unavailable" };
     const inspectedAction = structuredClone(action);
     const result = await this.port.request("inspect", { frameId, action: encodeAction(inspectedAction) });
@@ -410,13 +412,27 @@ export class DesktopSurfaceClient {
     this.inspected = undefined;
     const handBackSignal = AbortSignal.any([signal, this.signal]);
     if (handBackSignal.aborted) return "stopped";
-    try {
+    let stop!: () => void;
+    const stopped = new Promise<"stopped">((resolve) => {
+      stop = () => {
+        resolve("stopped");
+        // A cancelled request may leave an unread reply. Retire the pipe instead of reusing its sequence.
+        this.close();
+      };
+    });
+    handBackSignal.addEventListener("abort", stop, { once: true });
+    const wait = async (): Promise<"resumed" | "stopped"> => {
       if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
       this.nativeHandover = false;
       return (await waitForLocalControl(this.port, handBackSignal)) ? "resumed" : "stopped";
+    };
+    try {
+      return await Promise.race([stopped, wait()]);
     } catch (error) {
       if (handBackSignal.aborted) return "stopped";
       throw error;
+    } finally {
+      handBackSignal.removeEventListener("abort", stop);
     }
   }
 
@@ -431,6 +447,7 @@ export class DesktopSurfaceClient {
 
   private assertOpen(): void {
     if (this.closed) throw new Error(DESKTOP_SURFACE_CLOSED_MESSAGE);
+    this.signal.throwIfAborted();
   }
 
   private async capture(forModel = false): Promise<Frame> {

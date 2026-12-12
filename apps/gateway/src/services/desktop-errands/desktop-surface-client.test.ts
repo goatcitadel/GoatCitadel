@@ -192,6 +192,29 @@ describe("desktop surface client", () => {
     },
   );
 
+  it.each(["handover", "status"] as const)(
+    "aborts a pending %s request even if the port never settles it",
+    async (operation) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      const controller = new AbortController();
+      if (operation === "status") native.request.mockResolvedValueOnce({ status: "protected_surface" });
+      let start!: () => void;
+      const started = new Promise<void>((resolve) => (start = resolve));
+      native.request.mockImplementationOnce(() => {
+        start();
+        return new Promise(() => undefined);
+      });
+
+      const handBack = surface.waitForHandBack(controller.signal);
+      await started;
+      expect(native.request).toHaveBeenLastCalledWith(operation);
+      controller.abort();
+      await expect(handBack).resolves.toBe("stopped");
+      expect(native.close).toHaveBeenCalledOnce();
+    },
+  );
+
   it("propagates non-cancellation errors while polling for hand-back", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
@@ -350,6 +373,20 @@ describe("desktop surface client", () => {
     await expect(capture).rejects.toThrow(/surface has closed/i);
     await expect(surface.captureEvidence()).rejects.toThrow(/surface has closed/i);
     expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(2);
+  });
+
+  it.each([false, true])("withholds cached frames after the open signal aborts (delivered: %s)", async (delivered) => {
+    const native = fixture();
+    const controller = new AbortController();
+    const surface = await DesktopSurfaceClient.open(native, controller.signal);
+    if (delivered) await surface.captureObservation();
+    controller.abort();
+
+    await expect(surface.captureObservation()).rejects.toMatchObject({ name: "AbortError" });
+    await expect(surface.captureEvidence()).rejects.toMatchObject({ name: "AbortError" });
+    await expect(surface.inspect({ type: "move", x: 7, y: 9 }, frameId)).resolves.toEqual({ status: "unavailable" });
+    expect(native.request.mock.calls.map(([operation]) => operation)).toEqual(["capture"]);
+    surface.close();
   });
 
   it("refuses an undelivered frame and refuses changed DPI", async () => {
