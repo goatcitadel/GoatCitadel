@@ -632,7 +632,11 @@ export async function runErrandLoop(
       approvedIndex = undefined;
       // A halt after the approval (Take over, Stop) means it never ran: no "after" evidence for it.
       if (ran > index && deps.afterApprovedAction) {
-        await deps.afterApprovedAction(await surface.captureForPeople());
+        try {
+          await deps.afterApprovedAction(await surface.captureForPeople());
+        } catch {
+          throw new StopErrand("failed", "GoatCitadel couldn't record the result of the approved action.");
+        }
       }
     };
 

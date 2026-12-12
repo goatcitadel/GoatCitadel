@@ -141,8 +141,16 @@ describe("desktop errand surface", () => {
 
   it("bounds coordinates and action count to the desktop surface and dispatches only after approval", async () => {
     const { deps, requests, ran } = desktopDeps([
-      toolReply("computer", { actions: [{ type: "click", x: 640, y: 0 }], about_to: "Outside the frame" }),
-      toolReply("computer", { actions: [{ type: "wait" }, { type: "wait" }], about_to: "Two actions" }),
+      toolReply("computer", {
+        actions: [{ type: "click", x: 640, y: 0, button: "left" }],
+        about_to: "Outside the frame",
+        frameId: currentFrameId,
+      }),
+      toolReply("computer", {
+        actions: [{ type: "wait" }, { type: "wait" }],
+        about_to: "Two actions",
+        frameId: currentFrameId,
+      }),
       desktopClick(currentFrameId),
       textReply("Done"),
     ]);
@@ -154,6 +162,10 @@ describe("desktop errand surface", () => {
     const outcome = await runErrandLoop(deps, { goal: "send" });
     expect(outcome.status).toBe("done");
     expect(requests[0]?.messages[0]?.content).toContain("640x360");
+    const lastToolResult = (request: ChatCompletionRequest | undefined) =>
+      JSON.stringify(request?.messages.filter((message) => message.role === "tool").at(-1)?.content);
+    expect(lastToolResult(requests[1])).toContain("outside the 640x360 screen");
+    expect(lastToolResult(requests[2])).toContain("Send exactly one desktop action per call.");
     expect(requests[0]?.tools?.[0]).toMatchObject({
       function: { parameters: { properties: { actions: { minItems: 1, maxItems: 1 } } } },
     });
@@ -553,7 +565,22 @@ describe("runErrandLoop", () => {
     expect(afterApprovedAction).toHaveBeenCalledExactlyOnceWith(PEOPLE_PNG);
   });
 
-  it("stops, without the raw storage error, when the after-action evidence cannot be recorded", async () => {
+  it("fails with a sanitized summary when after-action evidence cannot be recorded without cancellation", async () => {
+    const afterApprovedAction = vi.fn(async () => {
+      throw new Error("database is locked");
+    });
+    const { deps, browser, ran } = makeDeps([click(), textReply("ok")], { afterApprovedAction });
+    browser.describeTarget.mockResolvedValue(target({ text: "Place your order" }));
+    await expect(runErrandLoop(deps, { goal: "buy" })).resolves.toMatchObject({
+      status: "failed",
+      summary: "GoatCitadel couldn't record the result of the approved action.",
+    });
+    expect(ran).toHaveLength(1);
+    expect(afterApprovedAction).toHaveBeenCalledExactlyOnceWith(PEOPLE_PNG);
+    expect(deps.signal.aborted).toBe(false);
+  });
+
+  it("preserves Stop when cancellation and an after-action evidence failure coincide", async () => {
     const controller = new AbortController();
     const afterApprovedAction = vi.fn(async (_png: Buffer) => {
       controller.abort();
