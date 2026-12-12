@@ -7,7 +7,9 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   BROWSER_ERRAND_GOAL_MAX_CHARS,
+  browserErrandScopeOf,
   ErrandBrowserLaunchError,
+  type BrowserErrandScope,
   type ErrandBrowserSession,
   type ErrandOverlayEvent,
 } from "@goatcitadel/policy-engine";
@@ -109,7 +111,7 @@ export interface BrowserErrandServiceDeps {
   searchWeb?: ErrandWebSearch;
   now?(): number;
   /** Tests inject a fake loop or gate; production uses the real ones. */
-  runLoop?(deps: ErrandLoopDeps, input: { goal: string }): Promise<ErrandOutcome>;
+  runLoop?(deps: ErrandLoopDeps, input: { goal: string; scope: BrowserErrandScope }): Promise<ErrandOutcome>;
   createGate?: (deps: ErrandApprovalGateDeps) => ErrandApprovalGate;
   idleCloseMs?: number;
   disposeSettleMs?: number;
@@ -658,7 +660,10 @@ export class BrowserErrandService {
 
     try {
       await this.renderDriving(browser, ERRAND_BANNER_TEXT);
-      const loopOutcome = await (this.deps.runLoop ?? runErrandLoop)(loopDeps, { goal: ids.goal });
+      const loopOutcome = await (this.deps.runLoop ?? runErrandLoop)(loopDeps, {
+        goal: ids.goal,
+        scope: browserErrandScopeOf(ids.request.args),
+      });
       const outcome: ErrandOutcome = errand.windowClosed
         ? { ...loopOutcome, status: "window_closed", summary: BROWSER_ERRAND_WINDOW_CLOSED_SUMMARY }
         : errand.approvalUnrecorded

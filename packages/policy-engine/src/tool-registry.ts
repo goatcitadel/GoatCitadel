@@ -60,6 +60,14 @@ export const DESKTOP_ERRAND_TOOL_NAME = "desktop.errand";
 export const BROWSER_ERRAND_GOAL_MAX_CHARS = 2_000;
 /** A desktop errand refuses a trimmed goal longer than this. */
 export const DESKTOP_ERRAND_GOAL_MAX_CHARS = 4_000;
+/** What a browser errand may do: read only (risky steps are skipped without asking), or act with the user's approval. */
+export const BROWSER_ERRAND_SCOPES = ["read_only", "act_with_approval"] as const;
+export type BrowserErrandScope = (typeof BROWSER_ERRAND_SCOPES)[number];
+
+/** A browser errand's scope from its tool arguments; anything but an exact "read_only" keeps the asking default. */
+export function browserErrandScopeOf(args: Record<string, unknown>): BrowserErrandScope {
+  return args.scope === "read_only" ? "read_only" : "act_with_approval";
+}
 
 /** tests.run, lint.run and build.run only ever run a package script; they accept no command. */
 const RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA = {
@@ -1946,13 +1954,19 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     readOnly: false,
     codeModeAllowed: false,
     description:
-      "Do an errand in GoatCitadel's own visible browser window by looking at the screen and clicking, like a person. Use for tasks on websites that need signing in or clicking through pages. Asks the user before spending money, sending, deleting, or changing account settings.",
+      "Do an errand in GoatCitadel's own visible browser window by looking at the screen and clicking, like a person. Use for tasks on websites that need signing in or clicking through pages. Set scope to read_only for research, lookups and price comparisons: the errand then skips any step that would sign in, submit, send, buy, delete or change settings, without asking the user. With act_with_approval it asks the user before those steps.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {
       type: "object",
       properties: {
         goal: { type: "string", minLength: 1, description: "The errand, in plain words." },
+        scope: {
+          type: "string",
+          enum: [...BROWSER_ERRAND_SCOPES],
+          description:
+            "read_only: only look things up and read pages; risky steps are skipped without asking. act_with_approval (the default): may act on sites, asking the user before each risky step.",
+        },
       },
       required: ["goal"],
       additionalProperties: false,

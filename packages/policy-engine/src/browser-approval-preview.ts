@@ -6,6 +6,7 @@ import {
 import {
   BROWSER_ERRAND_GOAL_MAX_CHARS,
   BROWSER_ERRAND_TOOL_NAME,
+  browserErrandScopeOf,
   DESKTOP_ERRAND_GOAL_MAX_CHARS,
   DESKTOP_ERRAND_TOOL_NAME,
 } from "./tool-registry.js";
@@ -49,11 +50,14 @@ export function browserApprovalPreview(
     const cut = trimmed.length > errand.maxChars;
     const goal = text(trimmed.slice(0, errand.maxChars));
     if (!goal) return undefined;
+    const readOnly = toolName === BROWSER_ERRAND_TOOL_NAME && browserErrandScopeOf(args) === "read_only";
     return {
       target: errand.target,
       input: goal,
       summary:
-        "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings." +
+        (readOnly
+          ? "Start this read-only errand. It only looks things up and reads pages: it skips any step that would sign in, submit a form, send, buy, delete, or change settings, without asking you."
+          : "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings.") +
         (cut ? ` Only the first ${errand.maxChars} characters of the goal are used.` : ""),
     };
   }

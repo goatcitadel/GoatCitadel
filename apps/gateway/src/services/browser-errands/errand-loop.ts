@@ -11,6 +11,13 @@ import {
 import { classifyErrandAction, type ErrandRiskCategory } from "./errand-action-classifier.js";
 import { bindDesktopErrand, type DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
+  ERRAND_READ_ONLY_NOTE,
+  ERRAND_READ_ONLY_SIGN_IN_REFUSAL,
+  isReadOnly,
+  readOnlyRefusal,
+  type BrowserErrandScope,
+} from "./errand-scope.js";
+import {
   ERRAND_DEFAULT_MODEL,
   ERRAND_DEFAULT_PROVIDER_ID,
   ERRAND_MAX_ACTIVE_MS,
@@ -272,12 +279,14 @@ function withRecentScreenshots(messages: ChatCompletionMessage[]): ChatCompletio
 
 export async function runErrandLoop(
   deps: ErrandLoopDeps | DesktopErrandLoopDeps,
-  input: { goal: string },
+  input: { goal: string; scope?: BrowserErrandScope },
 ): Promise<ErrandOutcome> {
   const { signal } = deps;
   const onProgress = deps.onProgress.bind(deps);
   const desktop = "surface" in deps ? bindDesktopErrand(deps) : undefined;
   const browser = "browser" in deps ? deps.browser : undefined;
+  /** A read-only browser errand skips steps that would ask the operator or hand a sign-in over, and says so. */
+  const readOnly = !desktop && isReadOnly(input.scope);
   const selectedSurface = desktop?.surface ?? browser;
   if (!selectedSurface) throw new TypeError("An errand requires a surface.");
   const surface = selectedSurface;
@@ -364,7 +373,7 @@ export async function runErrandLoop(
     noteUrl();
     messages.push({
       role: "user",
-      content: await captureContent(`Errand: ${input.goal}`),
+      content: await captureContent(`Errand: ${input.goal}${readOnly ? `\n${ERRAND_READ_ONLY_NOTE}` : ""}`),
     });
 
     for (;;) {
@@ -527,6 +536,10 @@ export async function runErrandLoop(
     } catch {
       // Intentionally ignored: a malformed hand_over falls back to reason "operator"; the operator sees the page.
     }
+    if (readOnly && reason === "sign_in") {
+      onProgress({ step, text: "Skipped a sign-in: this errand is read-only" });
+      return await captureContent(ERRAND_READ_ONLY_SIGN_IN_REFUSAL);
+    }
     const switched = reason === "bot_check" ? switchSearchEngine() : undefined;
     if (switched) {
       onProgress({ step, text: switched.progress });
@@ -620,6 +633,8 @@ export async function runErrandLoop(
 
     let terminal: StopErrand | null = null;
     let handedBack = false;
+    /** Why a read-only errand skipped the rest of this call's actions, for the model's result. */
+    let skipped: string | undefined;
     /** The index of the approved action whose "after" evidence is still owed, once it has actually run. */
     let approvedIndex: number | undefined;
 
@@ -715,12 +730,21 @@ export async function runErrandLoop(
         return { target, focused, dragSource, verdict };
       };
       const { target, focused, dragSource, verdict } = await inspect();
+      const subject = isKeyboard ? focused : target;
 
+      // A read-only errand never asks or hands over: the step and the rest of the call are skipped.
+      if (readOnly && verdict.kind !== "go") {
+        skipped =
+          verdict.kind === "handover"
+            ? ERRAND_READ_ONLY_SIGN_IN_REFUSAL
+            : readOnlyRefusal(approvalTitle(action, subject, dragSource));
+        onProgress({ step, text: "Skipped a step: this errand is read-only" });
+        return "halt";
+      }
       if (verdict.kind === "handover") {
         return await handOver("sign_in");
       }
       if (verdict.kind === "ask") {
-        const subject = isKeyboard ? focused : target;
         const pageUrl = browser.currentUrl();
         const approved = await approve(async () =>
           deps.requestApproval({
@@ -771,6 +795,9 @@ export async function runErrandLoop(
     noteUrl();
 
     const parts = [`Ran ${result.ran} of ${actions.length} actions.`];
+    if (skipped) {
+      parts.push(skipped);
+    }
     if (handedBack) {
       parts.push(
         desktop
