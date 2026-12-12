@@ -314,7 +314,42 @@ export async function runErrandLoop(
     }
   };
 
-  const activeTimeExpired = () => deps.now() - startedAt - pausedMs >= ERRAND_MAX_ACTIVE_MS;
+  const remainingActiveMs = () => ERRAND_MAX_ACTIVE_MS - (deps.now() - startedAt - pausedMs);
+  const activeTimeExpired = () => remainingActiveMs() <= 0;
+
+  const callModelWithinBudget = async (
+    request: Omit<ChatCompletionRequest, "signal">,
+  ): Promise<ChatCompletionResponse> => {
+    const deadline = new AbortController();
+    const requestSignal = AbortSignal.any([signal, deadline.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectOnAbort!: (reason: unknown) => void;
+    const cancelled = new Promise<never>((_, reject) => (rejectOnAbort = reject));
+    const onAbort = () => rejectOnAbort(requestSignal.reason);
+    if (requestSignal.aborted) onAbort();
+    else requestSignal.addEventListener("abort", onAbort, { once: true });
+
+    const checkDeadline = () => {
+      const remaining = remainingActiveMs();
+      if (remaining <= 0) {
+        deadline.abort(new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE));
+      } else {
+        // Re-read the active clock when this fires. An overlay takeover can pause it during a model call.
+        timer = setTimeout(checkDeadline, Math.ceil(remaining));
+      }
+    };
+    try {
+      checkDeadline();
+      const response = Promise.resolve().then(() => {
+        requestSignal.throwIfAborted();
+        return deps.callModel({ ...request, signal: requestSignal });
+      });
+      return await Promise.race([cancelled, response]);
+    } finally {
+      clearTimeout(timer);
+      requestSignal.removeEventListener("abort", onAbort);
+    }
+  };
 
   let deliveredFrameId: string | undefined;
   const captureContent = async (text: string, progress?: { step: number; text: string }) => {
@@ -380,14 +415,13 @@ export async function runErrandLoop(
       if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
       modelRequests += 1;
-      const response = await deps.callModel({
+      const response = await callModelWithinBudget({
         providerId: ERRAND_DEFAULT_PROVIDER_ID,
         model: ERRAND_DEFAULT_MODEL,
         messages: withRecentScreenshots(messages),
         tools,
         memory: { enabled: false, mode: "off" },
         stream: false,
-        signal,
       });
       if (signal.aborted) {
         return await finish("stopped", "The errand was stopped.");
@@ -681,6 +715,7 @@ export async function runErrandLoop(
 
     const beforeAction = async (action: ComputerAction, index: number): Promise<ErrandActionDecision> => {
       // Asked before action `index`: every earlier action was dispatched.
+      if (index > 0) noteUrl();
       await flushAfter(index);
       if (!canContinueAction()) return "halt";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
