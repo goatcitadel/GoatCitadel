@@ -607,6 +607,7 @@ export class BrowserErrandService {
           }
         : {}),
       requestApproval: async (input) => {
+        if (errand.stopping || signal.aborted) return "stopped";
         errand.awaitingApproval = true;
         errand.view.state = "waiting_on_you";
         try {
@@ -661,7 +662,7 @@ export class BrowserErrandService {
           void this.renderDriving(browser, `${ERRAND_BANNER_TEXT} · step ${progress.step}`).catch(() => undefined);
         }
       },
-      // Time the operator spends driving the window does not count against the errand's time limit.
+      // Exclude overlay takeovers. The loop separately pauses its budget around approval and hand-over waits.
       now: () => {
         const currentTime = realNow();
         const activeTakeoverMs = errand.takenOverSince === undefined ? 0 : currentTime - errand.takenOverSince;
