@@ -247,47 +247,12 @@ type FetchWithDispatcher = (input: string, init: RequestInit & { dispatcher: Dis
 // logic on top of this — the helper already follows redirects safely.
 export async function fetchAllowlisted(url: string, options: FetchAllowlistedOptions): Promise<Response> {
   const allowlist = options.allowlist;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const maxRedirects = options.maxRedirects ?? DEFAULT_FETCH_MAX_REDIRECTS;
   let currentUrl = url;
   let hops = 0;
-  let lastResponse: Response | undefined;
 
   while (true) {
-    assertHostAllowed(currentUrl, allowlist);
-    for (const additionalAllowlist of options.additionalAllowlists ?? []) {
-      if (additionalAllowlist.length > 0) {
-        assertHostAllowed(currentUrl, additionalAllowlist);
-      }
-    }
-
-    const controller = new AbortController();
-    const userSignal = options.init?.signal;
-    if (userSignal) {
-      if (userSignal.aborted) {
-        controller.abort(userSignal.reason);
-      } else {
-        userSignal.addEventListener("abort", () => controller.abort(userSignal.reason), { once: true });
-      }
-    }
-    const timeout = setTimeout(() => controller.abort(new Error("fetchAllowlisted timed out")), timeoutMs);
-
-    try {
-      lastResponse = await fetchGuardedOnce(
-        currentUrl,
-        allowlist,
-        {
-          ...options.init,
-          redirect: "manual",
-          signal: controller.signal,
-          dnsLookup: options.dnsLookup,
-          dispatcher: options.dispatcher,
-        },
-        resolveFetchBodyReadLimits(options),
-      );
-    } finally {
-      clearTimeout(timeout);
-    }
+    const lastResponse = await fetchAllowlistedOnce(currentUrl, options);
 
     if (lastResponse.status < 300 || lastResponse.status >= 400) {
       return lastResponse;
@@ -297,6 +262,8 @@ export async function fetchAllowlisted(url: string, options: FetchAllowlistedOpt
     if (!location) {
       return lastResponse;
     }
+    // This response is discarded even when the next hop is refused.
+    await lastResponse.body?.cancel().catch(() => undefined);
     try {
       hops += 1;
       if (hops > maxRedirects) {
@@ -332,17 +299,32 @@ export async function fetchAllowlistedOnce(url: string, options: FetchAllowliste
       assertHostAllowed(url, additionalAllowlist);
     }
   }
-  return fetchGuardedOnce(
-    url,
-    options.allowlist,
-    {
-      ...options.init,
-      redirect: "manual",
-      dnsLookup: options.dnsLookup,
-      dispatcher: options.dispatcher,
-    },
-    resolveFetchBodyReadLimits(options),
+  const deadline = new AbortController();
+  const caller = options.init?.signal;
+  // Keep caller cancellation active during body reads without attaching a
+  // listener to a long-lived turn signal for every request and redirect.
+  const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
+  const timeout = setTimeout(
+    () => deadline.abort(new Error("fetchAllowlisted timed out")),
+    options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
   );
+  try {
+    return await fetchGuardedOnce(
+      url,
+      options.allowlist,
+      {
+        ...options.init,
+        redirect: "manual",
+        signal,
+        dnsLookup: options.dnsLookup,
+        dispatcher: options.dispatcher,
+      },
+      resolveFetchBodyReadLimits(options),
+    );
+  } finally {
+    // The bounded body reader owns its separate deadline after headers.
+    clearTimeout(timeout);
+  }
 }
 
 export function evaluateDangerousHostBypass(
@@ -655,12 +637,12 @@ async function readBoundedResponseArrayBuffer(response: Response, limits: FetchB
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   let timeout: NodeJS.Timeout | undefined;
-  let timedOut = false;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => {
-      timedOut = true;
-      void reader.cancel().catch(() => undefined);
+      // Cancellation resolves a pending read as EOF. Reject first so the
+      // deadline wins the race instead of accepting a partial response.
       reject(new Error("fetchAllowlisted blocked: response body read timed out"));
+      void reader.cancel().catch(() => undefined);
     }, limits.timeoutMs);
   });
 
@@ -678,11 +660,6 @@ async function readBoundedResponseArrayBuffer(response: Response, limits: FetchB
       }
       chunks.push(chunk);
     }
-  } catch (error) {
-    if (timedOut) {
-      throw error;
-    }
-    throw error;
   } finally {
     if (timeout) {
       clearTimeout(timeout);
@@ -705,6 +682,9 @@ async function readBoundedResponseArrayBuffer(response: Response, limits: FetchB
 // growing without limit on a long-lived process. When exceeded, the oldest
 // entry is evicted and its Agent destroyed.
 const MAX_GUARDED_DISPATCHERS_PER_LOOKUP = 64;
+// Reuse a validated socket briefly within the same policy bucket. Every
+// new connection still goes through the guarded lookup, with no DNS cache.
+const SHARED_KEEP_ALIVE_MS = 5_000;
 
 // `dnsLookup` is part of the Agent's behavioral signature (it drives the
 // guarded resolution). Keying via a WeakMap lets per-test custom lookups be
@@ -730,7 +710,7 @@ function getGuardedDispatcher(url: string, allowlist: string[], dnsLookup?: DnsL
   if (existing) {
     return existing;
   }
-  const dispatcher = createGuardedDispatcher(url, allowlist, resolvedLookup);
+  const dispatcher = createGuardedDispatcher(url, [...allowlist], resolvedLookup, SHARED_KEEP_ALIVE_MS);
   byKey.set(cacheKey, dispatcher);
   if (byKey.size > MAX_GUARDED_DISPATCHERS_PER_LOOKUP) {
     const oldestKey = byKey.keys().next().value;
@@ -762,13 +742,18 @@ function guardedDispatcherCacheKey(url: string, allowlist: string[]): string | u
   return `${hostKey}${separator}${allowlist.join(separator)}`;
 }
 
-function createGuardedDispatcher(url: string, allowlist: string[], dnsLookup?: DnsLookupFunction): Dispatcher {
+function createGuardedDispatcher(
+  url: string,
+  allowlist: string[],
+  dnsLookup?: DnsLookupFunction,
+  keepAliveMs = 1,
+): Dispatcher {
   return new Agent({
     connect: {
       lookup: createGuardedDnsLookup(url, allowlist, dnsLookup ?? nodeDnsLookup),
     },
-    keepAliveTimeout: 1,
-    keepAliveMaxTimeout: 1,
+    keepAliveTimeout: keepAliveMs,
+    keepAliveMaxTimeout: keepAliveMs,
   });
 }
 

@@ -970,6 +970,28 @@ export class MeshCapabilityPublicationRepository {
     return this.db.transaction("immediate", () => {
       const replay = this.findSettlement(normalized.workspaceId, normalized.invocationId);
       if (replay) return assertReplay(replay, requestSha256, "invocation settlement");
+      // The intent and publisher are immutable. A new lease may already exist
+      // before the replacement publisher is registered. Hold the live fence
+      // through commit (SQLite already owns the immediate write transaction).
+      const lease = this.db
+        .prepare(
+          `
+          SELECT lease.expires_at FROM mesh_capability_invocation_intents intent
+          JOIN mesh_capability_publishers publisher
+            ON publisher.workspace_id = intent.workspace_id AND publisher.node_id = intent.node_id
+           AND publisher.publisher_generation = intent.publisher_generation
+          JOIN mesh_leases lease ON lease.lease_key = publisher.publication_lease_key
+          WHERE intent.workspace_id = @workspaceId AND intent.invocation_id = @invocationId
+            AND lease.holder_node_id = intent.node_id
+            AND lease.fencing_token = intent.publication_lease_fencing_token
+          ${this.db.dialect === "postgres" ? "FOR UPDATE OF lease" : ""}
+        `,
+        )
+        .get<{ expires_at: string }>({ workspaceId: normalized.workspaceId, invocationId: normalized.invocationId });
+      const settledAt = this.databaseNow();
+      if (!lease || lease.expires_at <= settledAt) {
+        throw conflict("Mesh capability invocation settlement requires the original live publisher lease.");
+      }
       try {
         this.db
           .prepare(
@@ -991,7 +1013,7 @@ export class MeshCapabilityPublicationRepository {
             errorCode: normalized.errorCode ?? null,
             effectiveCostAttributionSha256: normalized.effectiveCostAttributionSha256 ?? null,
             requestSha256,
-            settledAt: this.databaseNow(),
+            settledAt,
           });
       } catch (error) {
         throw normalizeWriteError(error, "invocation settlement");

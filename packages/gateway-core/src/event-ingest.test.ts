@@ -1242,20 +1242,15 @@ describe("EventIngestService", () => {
           idempotencyKey: "idem-outbox-4a",
           payload: buildPayload(),
         });
-        const enqueue = storage.transcriptOutbox.enqueue.bind(storage.transcriptOutbox);
-        let rival: Promise<number> | undefined;
-        vi.spyOn(storage.transcriptOutbox, "enqueue").mockImplementation((...args) => {
-          const record = enqueue(...args);
-          rival = service.flushPendingTranscriptOutbox();
-          return record;
-        });
-
         const result = await service.ingest({
           endpoint: "/api/v1/gateway/events",
           idempotencyKey: "idem-outbox-4b",
           payload: { ...buildPayload(), eventId: "evt-2" },
+          // A competing drain can see the row only after the ingest transaction commits.
+          afterCommit: async () => {
+            expect(await service.flushPendingTranscriptOutbox()).toBe(1);
+          },
         });
-        await rival;
 
         const row = storage.transcriptOutbox.get("evt-2");
         expect(row?.transcriptOffset).toBeGreaterThan(0);

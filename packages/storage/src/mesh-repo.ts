@@ -87,8 +87,8 @@ export class MeshRepository {
   private readonly listNodesStmt;
   private readonly getLeaseStmt;
   private readonly listLeasesStmt;
-  private readonly insertLeaseStmt;
-  private readonly updateLeaseStmt;
+  private readonly acquireLeaseStmt;
+  private readonly renewLeaseStmt;
   private readonly releaseLeaseStmt;
   private readonly getSessionOwnerStmt;
   private readonly insertSessionOwnerStmt;
@@ -149,35 +149,48 @@ export class MeshRepository {
     this.getNodeStmt = db.prepare("SELECT * FROM mesh_nodes WHERE node_id = ?");
     this.listNodesStmt = db.prepare("SELECT * FROM mesh_nodes ORDER BY last_seen_at DESC LIMIT @limit");
 
-    this.getLeaseStmt = db.prepare("SELECT * FROM mesh_leases WHERE lease_key = ?");
+    this.getLeaseStmt = db.prepare("SELECT * FROM mesh_leases WHERE lease_key = ? AND holder_node_id <> ''");
     this.listLeasesStmt = db.prepare(`
       SELECT * FROM mesh_leases
+      WHERE holder_node_id <> ''
       ORDER BY updated_at DESC
       LIMIT @limit
     `);
-    this.insertLeaseStmt = db.prepare(`
+    // Decide ownership and return the winning version in the same write. Only
+    // an unexpired acquisition by the current holder may reuse a fence.
+    this.acquireLeaseStmt = db.prepare(`
       INSERT INTO mesh_leases (
         lease_key, holder_node_id, fencing_token, expires_at, updated_at
       ) VALUES (
-        @leaseKey, @holderNodeId, @fencingToken, @expiresAt, @updatedAt
+        @leaseKey, @holderNodeId, 1, @expiresAt, @updatedAt
       )
+      ON CONFLICT (lease_key) DO UPDATE SET
+        holder_node_id = excluded.holder_node_id,
+        fencing_token = CASE WHEN mesh_leases.expires_at <= excluded.updated_at
+          THEN mesh_leases.fencing_token + 1 ELSE mesh_leases.fencing_token END,
+        expires_at = excluded.expires_at,
+        updated_at = excluded.updated_at
+      WHERE mesh_leases.holder_node_id = excluded.holder_node_id
+         OR mesh_leases.expires_at <= excluded.updated_at
+      RETURNING *
     `);
-    // Compare-and-swap on the fencing token observed at read time so a concurrent
-    // acquire/renew (async Postgres backend or multi-process) cannot clobber the lease
-    // between the read and the write. `changes === 0` signals a lost race.
-    this.updateLeaseStmt = db.prepare(`
+    this.renewLeaseStmt = db.prepare(`
       UPDATE mesh_leases
-      SET holder_node_id = @holderNodeId,
-          fencing_token = @fencingToken,
-          expires_at = @expiresAt,
-          updated_at = @updatedAt
-      WHERE lease_key = @leaseKey
-        AND fencing_token = @expectedFencingToken
-    `);
-    this.releaseLeaseStmt = db.prepare(`
-      DELETE FROM mesh_leases
+      SET expires_at = @expiresAt, updated_at = @updatedAt
       WHERE lease_key = @leaseKey
         AND holder_node_id = @holderNodeId
+        AND fencing_token = @fencingToken
+        AND expires_at > @updatedAt
+      RETURNING *
+    `);
+    // Retain the last fence across release. The empty holder marks a hidden,
+    // expired row so a subsequent acquire cannot revive a prior publisher.
+    this.releaseLeaseStmt = db.prepare(`
+      UPDATE mesh_leases
+      SET holder_node_id = '', expires_at = '0001-01-01T00:00:00.000Z'
+      WHERE lease_key = @leaseKey
+        AND holder_node_id = @holderNodeId
+        AND holder_node_id <> ''
         AND fencing_token = @fencingToken
     `);
 
@@ -421,44 +434,20 @@ export class MeshRepository {
     ttlSeconds: number,
     now = new Date().toISOString(),
   ): MeshLeaseRecord {
-    const current = toMeshLeaseRow(this.getLeaseStmt.get(leaseKey));
-    const expiresAt = addSeconds(now, ttlSeconds);
-
-    if (!current) {
-      this.insertLeaseStmt.run({
-        leaseKey,
-        holderNodeId,
-        fencingToken: 1,
-        expiresAt,
-        updatedAt: now,
-      });
-      return this.getLease(leaseKey);
-    }
-
-    if (current.holder_node_id !== holderNodeId && Date.parse(current.expires_at) > Date.parse(now)) {
-      throw new ConflictError({
-        code: "STATE_CONFLICT",
-        message: `Lease ${leaseKey} is currently held by ${current.holder_node_id}`,
-      });
-    }
-
-    const nextToken = current.holder_node_id === holderNodeId ? current.fencing_token : current.fencing_token + 1;
-
-    const changes = this.updateLeaseStmt.run({
+    if (!holderNodeId) throw new ValidationError({ message: "Lease holder is required" });
+    const row = this.acquireLeaseStmt.get<MeshLeaseRow>({
       leaseKey,
       holderNodeId,
-      fencingToken: nextToken,
-      expectedFencingToken: current.fencing_token,
-      expiresAt,
-      updatedAt: now,
-    }).changes;
-    if (changes === 0) {
+      expiresAt: addSeconds(now, ttlSeconds),
+      updatedAt: new Date(now).toISOString(),
+    });
+    if (!row) {
       throw new ConflictError({
         code: "STATE_CONFLICT",
-        message: `Lease ${leaseKey} was concurrently modified during acquisition`,
+        message: `Lease ${leaseKey} is currently held by another node`,
       });
     }
-    return this.getLease(leaseKey);
+    return mapLeaseRow(row);
   }
 
   public renewLease(
@@ -468,26 +457,19 @@ export class MeshRepository {
     ttlSeconds: number,
     now = new Date().toISOString(),
   ): MeshLeaseRecord {
+    const row = this.renewLeaseStmt.get<MeshLeaseRow>({
+      leaseKey,
+      holderNodeId,
+      fencingToken,
+      expiresAt: addSeconds(now, ttlSeconds),
+      updatedAt: new Date(now).toISOString(),
+    });
+    if (row) return mapLeaseRow(row);
     const current = this.getLease(leaseKey);
     if (current.holderNodeId !== holderNodeId || current.fencingToken !== fencingToken) {
       throw new ConflictError({ code: "STATE_CONFLICT", message: `Lease ${leaseKey} fencing token mismatch` });
     }
-    if (Date.parse(current.expiresAt) <= Date.parse(now)) {
-      throw new ConflictError({ code: "STATE_CONFLICT", message: `Lease ${leaseKey} is expired` });
-    }
-
-    const changes = this.updateLeaseStmt.run({
-      leaseKey,
-      holderNodeId,
-      fencingToken,
-      expectedFencingToken: fencingToken,
-      expiresAt: addSeconds(now, ttlSeconds),
-      updatedAt: now,
-    }).changes;
-    if (changes === 0) {
-      throw new ConflictError({ code: "STATE_CONFLICT", message: `Lease ${leaseKey} fencing token mismatch` });
-    }
-    return this.getLease(leaseKey);
+    throw new ConflictError({ code: "STATE_CONFLICT", message: `Lease ${leaseKey} is expired` });
   }
 
   public releaseLease(leaseKey: string, holderNodeId: string, fencingToken: number): boolean {

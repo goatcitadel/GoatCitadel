@@ -686,8 +686,8 @@ describe("MeshCapabilityPublicationRepository", () => {
     );
   });
 
-  it("rejects a first settlement after the publisher generation becomes stale", () => {
-    const { db, repo, publisher } = createHarness();
+  function createPendingInvocation() {
+    const { db, repo, publisher, mesh, lease } = createHarness();
     const published = repo.publishManifest(manifest());
     const tool = published.entries.find((candidate) => candidate.kind === "tool")!;
     const activationInput = activationFor(published, tool, "stale-settlement-tool");
@@ -714,6 +714,32 @@ describe("MeshCapabilityPublicationRepository", () => {
       deadlineAt: boundedDeadline(),
       idempotencyKey: "stale-settlement-invoke",
     });
+    return { repo, publisher, mesh, lease, intent };
+  }
+
+  it("rejects a delayed settlement after lease replacement even before the node republishes", () => {
+    const { mesh, repo, lease, intent } = createPendingInvocation();
+    assert.equal(mesh.releaseLease(lease.leaseKey, lease.holderNodeId, lease.fencingToken), true);
+    mesh.acquireLease(lease.leaseKey, lease.holderNodeId, 3_600, FUTURE);
+    assert.throws(
+      () =>
+        repo.settleInvocation({
+          workspaceId: "default",
+          invocationId: intent.invocationId,
+          disposition: "succeeded",
+          settlementSha256: "c".repeat(64),
+          outputSha256: "d".repeat(64),
+          publisherGeneration: intent.publisherGeneration,
+          publicationLeaseFencingToken: intent.publicationLeaseFencingToken,
+          idempotencyKey: "stale-lease-settlement",
+        }),
+      /lease/i,
+    );
+    assert.equal(repo.findInvocationSettlement("default", intent.invocationId), undefined);
+  });
+
+  it("rejects a first settlement after the publisher generation becomes stale", () => {
+    const { repo, publisher, intent } = createPendingInvocation();
     repo.registerPublisher({
       workspaceId: "default",
       nodeId: "node-a",

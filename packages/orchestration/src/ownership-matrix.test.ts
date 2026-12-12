@@ -137,6 +137,15 @@ describe("findOwnershipConflicts", () => {
     expect(ownershipPathEscapesRoot("..foo/bar")).toBe(false);
   });
 
+  it.each(["**/../config.json", "apps\\*/../web", "apps/x?/dir/../../file", "[ab]/../file", "{a,b}/../file"])(
+    "rejects a parent step that would erase a glob in %s",
+    (path) => {
+      expect(ownershipPathEscapesRoot(path)).toBe(true);
+      expect(findOwnershipConflicts(waveOf(path, "other/config.json"))).toHaveLength(1);
+      expect(ownershipPathEscapesRoot("apps/*/dir/../file")).toBe(false);
+    },
+  );
+
   it("allows empty ownership", () => {
     const wave: OrchestrationWave = {
       waveId: "wave-1",

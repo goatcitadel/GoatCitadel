@@ -30,16 +30,17 @@ describe("appendRetainedActivity", () => {
     expect(client.getQueryData(queryKeys.systemActivity())).toBeUndefined();
   });
 
-  it("extends every cached Work activity read under a prefix", () => {
+  it("only extends the linked workspace and never displaces a quiet workspace's rows", () => {
     const client = new QueryClient();
     client.setQueryData(queryKeys.workActivity("ws-1"), { items: [ev("a")] });
     client.setQueryData(queryKeys.workActivity("ws-2"), { items: [ev("b")] });
-    appendRetainedActivity(client, ev("new"), queryKeys.workActivityAll());
+    appendRetainedActivity(client, { ...ev("new"), links: { workspaceId: "ws-1" } });
+    appendRetainedActivity(client, ev("global"));
     expect(
       client.getQueryData<{ items: { eventId: string }[] }>(queryKeys.workActivity("ws-1"))?.items[0]?.eventId,
     ).toBe("new");
     expect(
       client.getQueryData<{ items: { eventId: string }[] }>(queryKeys.workActivity("ws-2"))?.items[0]?.eventId,
-    ).toBe("new");
+    ).toBe("b");
   });
 });

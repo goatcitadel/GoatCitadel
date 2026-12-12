@@ -4,6 +4,7 @@ import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
+import { queryKeys, SETTINGS_READER_KEYS } from "../../data/query-keys";
 import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
@@ -58,6 +59,14 @@ import { isFeatureSwitchHash } from "./feature-switches";
 import { LLAMA_SETUP_HREF, MANAGED_RUNTIME_HREF, SettingsOwnerPointer } from "./SettingsOwnerPointer";
 
 const PAGES = buildSettingsIndex();
+const REFRESH_KEYS = [
+  ...SETTINGS_READER_KEYS,
+  ["settings"],
+  ["system", "onboarding"],
+  ["system", "first-run-verification"],
+  ["memory", "embeddings-status"],
+  queryKeys.capabilities(),
+];
 const DISCOVERABLE_PAGES = buildSettingsIndex({ discovery: true });
 const PAGE_TABS = DISCOVERABLE_PAGES.map((item) => ({ id: item.id, label: item.label, href: `/settings/${item.id}` }));
 
@@ -281,7 +290,14 @@ export function SettingsArea() {
                     Get started
                   </a>
                 ) : null}
-                <Button onClick={() => void queryClient.invalidateQueries()}>
+                <Button
+                  onClick={() =>
+                    void queryClient.invalidateQueries({
+                      predicate: ({ queryKey }) =>
+                        REFRESH_KEYS.some((prefix) => prefix.every((part, index) => queryKey[index] === part)),
+                    })
+                  }
+                >
                   <RefreshCw aria-hidden="true" className="size-4" /> Refresh
                 </Button>
               </>

@@ -1,4 +1,8 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DnsLookupFunction } from "./network-guard.js";
 
 // Regression coverage for POLICY-003 (per-request undici `Agent` defeated
 // connection reuse and churned handles/timers). The fix reuses one guarded
@@ -29,7 +33,7 @@ vi.mock("undici", async () => {
 });
 
 // Imported after vi.mock so the module under test binds the mocked `Agent`.
-const { fetchAllowlisted, fetchAllowlistedOnce } = await import("./network-guard.js");
+const { createIsolatedGuardedDispatcher, fetchAllowlisted, fetchAllowlistedOnce } = await import("./network-guard.js");
 
 interface CapturedCall {
   url: string;
@@ -57,6 +61,44 @@ afterEach(() => {
 });
 
 describe("guarded Agent reuse (POLICY-003)", () => {
+  it("reuses a live socket only for the same policy and rechecks DNS on reconnect", async () => {
+    let connections = 0;
+    const server = createServer((request, response) => {
+      if (request.url === "/close") response.setHeader("Connection", "close");
+      response.end("ok");
+    });
+    server.keepAliveTimeout = 12_000;
+    server.on("connection", () => connections++);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const host = `localhost:${(server.address() as AddressInfo).port}`;
+    const url = `http://${host}`;
+    let lookups = 0;
+    const dnsLookup: DnsLookupFunction = (_host, _options, callback) => {
+      lookups++;
+      callback(null, "127.0.0.1", 4);
+    };
+    const options = { allowlist: [host], dnsLookup };
+    const isolated = createIsolatedGuardedDispatcher(url, options.allowlist, dnsLookup);
+    try {
+      expect(await (await fetchAllowlisted(url, options)).text()).toBe("ok");
+      await delay(25);
+      expect(await (await fetchAllowlistedOnce(`${url}/close`, options)).text()).toBe("ok");
+      expect(connections).toBe(1);
+      expect(lookups).toBe(1);
+      await (await fetchAllowlisted(url, options)).text();
+      expect(lookups).toBe(2);
+      await delay(25);
+      await (await fetchAllowlisted(url, { ...options, allowlist: [host, "another.example"] })).text();
+      await (await fetchAllowlistedOnce(url, { ...options, dispatcher: isolated })).text();
+      expect(connections).toBe(4);
+      expect(lookups).toBe(4);
+    } finally {
+      await isolated.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("constructs a single Agent and reuses it across requests to the same host + allowlist", async () => {
     stubFetch(() => new Response("ok", { status: 200 }));
 

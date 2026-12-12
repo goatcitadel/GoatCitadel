@@ -9,7 +9,7 @@ import {
   type ToolGrantCreateInput,
   type ToolPolicyConfig,
 } from "@goatcitadel/contracts";
-import { assertWritePathInJail } from "./path-jail.js";
+import { assertWritePathInJail, resolvePathViaExistingAncestor } from "./path-jail.js";
 import { effectiveToolWriteRoots } from "./tool-write-gate.js";
 import {
   canonicalizeOperatorWriteRoot,
@@ -76,10 +76,21 @@ export function resolveOutsideRootWriteTarget(
     const lexicalRefusal = classifyWindowsLexicalTarget(trimmed);
     if (lexicalRefusal) return { ok: false, refusal: lexicalRefusal };
   }
-  const absolute = path.resolve(trimmed);
-  const { resolved, missingTail } = resolveThroughNativeAncestor(absolute);
-  if (platform === "win32" && hasWindowsShortNameSegment(missingTail)) {
-    return { ok: false, refusal: "short_name_segment" };
+  let target;
+  try {
+    target = resolvePathViaExistingAncestor(trimmed);
+  } catch {
+    // Never offer an approval for an inaccessible ancestor or link cycle.
+    return { ok: false, refusal: "symlink_escape" };
+  }
+  const { resolved, missingTail } = target;
+  if (missingTail === undefined) return { ok: false, refusal: "not_a_directory" };
+  if (platform === "win32") {
+    const refusal = classifyWindowsLexicalTarget(resolved);
+    if (refusal) return { ok: false, refusal };
+    if (hasWindowsShortNameSegment(missingTail.split(path.sep))) {
+      return { ok: false, refusal: "short_name_segment" };
+    }
   }
   const forbidden = classifyHardForbiddenWritePath(resolved, { ...ctx, platform });
   return forbidden ? { ok: false, refusal: forbidden } : { ok: true, resolved };
@@ -196,21 +207,6 @@ function assertBoundedExpiry(expiresAt: string | undefined, nowMs: number, fail:
   const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
   if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) fail("a future expiresAt is required");
   if (expiresMs - nowMs > OUTSIDE_ROOT_WRITE_GRANT_MAX_TTL_MS) fail("grants may last at most 24 hours");
-}
-
-function resolveThroughNativeAncestor(absolute: string): { resolved: string; missingTail: string[] } {
-  const missingTail: string[] = [];
-  let probe = absolute;
-  for (;;) {
-    if (fs.existsSync(probe)) {
-      const real = fs.realpathSync.native(probe);
-      return { resolved: missingTail.length ? path.join(real, ...missingTail) : real, missingTail };
-    }
-    const parent = path.dirname(probe);
-    if (parent === probe) return { resolved: absolute, missingTail };
-    missingTail.unshift(path.basename(probe));
-    probe = parent;
-  }
 }
 
 function nearestExistingDirectory(start: string): string | undefined {

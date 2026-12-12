@@ -8,6 +8,7 @@ import { writeSseChunk, writeSsePayload } from "./sse-writer.js";
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(500).default(100),
   cursor: z.string().optional(),
+  workspaceId: z.string().trim().min(1).optional(),
 });
 
 const streamQuerySchema = z.object({
@@ -53,7 +54,8 @@ export const eventsRoutes: FastifyPluginAsync = async (fastify) => {
     };
     if (isBackwardCursorBehindRetention(bounds)) return sendRetentionGap(bounds);
 
-    const items = await fastify.services.realtimeEvents.listRealtimeEvents(parsed.data.limit, parsed.data.cursor);
+    const { limit, cursor, workspaceId } = parsed.data;
+    const items = await fastify.services.realtimeEvents.listRealtimeEvents(limit, cursor, workspaceId);
     if (requestedSequenceCursor !== undefined) {
       const refreshedBounds = await readSequenceBounds();
       if (isBackwardCursorBehindRetention(refreshedBounds)) return sendRetentionGap(refreshedBounds);

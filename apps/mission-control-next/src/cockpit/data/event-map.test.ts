@@ -19,6 +19,16 @@ function event(eventType: string, source: string, extra: Partial<RealtimeEvent> 
 }
 
 describe("resolveRealtimeEvent", () => {
+  it.each([
+    ["system", "files"],
+    ["code_mode_run_completed", "capabilities"],
+  ])("refreshes the affected script inventory for %s from %s", (type, source) => {
+    const result = resolveRealtimeEvent(event(type, source, { links: { workspaceId: "quiet" } }));
+    expect(result).toMatchObject({ kind: "mapped", effect: { keys: expect.arrayContaining([["scripts", "quiet"]]) } });
+    const gap = resolveRealtimeEvent(event("system", "gateway", { payload: { kind: "replay_gap" } }));
+    expect(gap).toMatchObject({ kind: "mapped", effect: { keys: expect.arrayContaining([["scripts"]]) } });
+  });
+
   it("never derives the removed catch-all surface topic", () => {
     const result = resolveRealtimeEvent(event("guidance_updated", "system"));
     expect(JSON.stringify(result)).not.toContain('"surface"');

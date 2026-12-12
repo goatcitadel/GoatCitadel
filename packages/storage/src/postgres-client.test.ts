@@ -160,6 +160,21 @@ function createHealthSession(responses: QueryRows[], identityOids: string[] = []
 }
 
 describe("PostgresDatabaseClient", () => {
+  it("handles idle disconnects on its own pool without exposing connection details", async (t) => {
+    const client = new PostgresDatabaseClient({ database: "fixture" });
+    const pool = (client as unknown as { pool: Pool }).pool;
+    const warnings: string[] = [];
+    t.mock.method(process, "emitWarning", (warning: string | Error) => warnings.push(String(warning)));
+    try {
+      assert.equal(pool.emit("error", new Error("private connection details")), true);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0]!, /idle PostgreSQL connection/i);
+      assert.doesNotMatch(warnings[0]!, /private connection details/);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("preserves connection-string startup options before enforcing UTF-8", () => {
     const config = buildPostgresPoolConfig({
       connectionString: " postgres://operator:secret@example.test/goatcitadel?options=-csearch_path%3Dworkspace_a ",

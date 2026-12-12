@@ -10,7 +10,7 @@ export interface ReadPathAccessDecision {
 
 /** Assert the target is inside the jail; returns the target resolved through its closest existing ancestor. */
 export function assertWritePathInJail(targetPath: string, writeJailRoots: string[]): string {
-  const resolvedTarget = resolvePathViaExistingAncestor(targetPath, {
+  const { resolved: resolvedTarget } = resolvePathViaExistingAncestor(targetPath, {
     roots: writeJailRoots,
     scope: "write jail",
   });
@@ -39,7 +39,7 @@ export function resolveReadPathAccess(
   writeJailRoots: string[],
   readOnlyRoots: string[],
 ): ReadPathAccessDecision {
-  const resolvedPath = resolvePathViaExistingAncestor(targetPath);
+  const { resolved: resolvedPath } = resolvePathViaExistingAncestor(targetPath);
   return {
     resolvedPath,
     withinRoots: isWithinAnyRoot(resolvedPath, [...writeJailRoots, ...readOnlyRoots]),
@@ -57,7 +57,7 @@ function isWithin(root: string, target: string): boolean {
   return !rel.split(/[\\/]+/u).includes("..");
 }
 
-function isWithinAnyRoot(target: string, roots: string[]): boolean {
+export function isWithinAnyRoot(target: string, roots: string[]): boolean {
   return roots.some((root) =>
     normalizedRootsForComparison(root).some((normalizedRoot) => isWithin(normalizedRoot, target)),
   );
@@ -84,7 +84,11 @@ function assertWithinRoots(target: string, roots: string[], scope: string): void
   }
 }
 
-function resolvePathViaExistingAncestor(targetPath: string, rootGuard?: { roots: string[]; scope: string }): string {
+/** Share canonical targets and the unexpanded suffix between approval previews and execution. */
+export function resolvePathViaExistingAncestor(
+  targetPath: string,
+  rootGuard?: { roots: string[]; scope: string },
+): { resolved: string; missingTail?: string } {
   let absoluteTarget = path.resolve(targetPath);
   const lexicalRoots = rootGuard ? matchingLexicalRoots(absoluteTarget, rootGuard.roots) : [];
 
@@ -117,19 +121,19 @@ function resolvePathViaExistingAncestor(targetPath: string, rootGuard?: { roots:
           if (!sameFilesystemPath(realExisting, probe)) {
             throw new Error(`Path is outside ${rootGuard.scope}: ${realExisting}`);
           }
-          return absoluteTarget;
+          return { resolved: absoluteTarget, missingTail: path.relative(probe, absoluteTarget) };
         }
         assertWithinRoots(realExisting, rootGuard.roots, rootGuard.scope);
       }
       if (probe === absoluteTarget) {
-        return realExisting;
+        return { resolved: realExisting, missingTail: "" };
       }
       const relativeTail = path.relative(probe, absoluteTarget);
       const resolvedPath = path.resolve(realExisting, relativeTail);
       if (rootGuard) {
         assertWithinRoots(resolvedPath, rootGuard.roots, rootGuard.scope);
       }
-      return resolvedPath;
+      return { resolved: resolvedPath, missingTail: relativeTail };
     }
 
     const parent = path.dirname(probe);
@@ -142,7 +146,8 @@ function resolvePathViaExistingAncestor(targetPath: string, rootGuard?: { roots:
   if (rootGuard) {
     assertWithinRoots(absoluteTarget, rootGuard.roots, rootGuard.scope);
   }
-  return absoluteTarget;
+  // There is no canonical ancestor (for example, an unavailable drive).
+  return { resolved: absoluteTarget };
 }
 
 function canCreateMissingJailRoot(existingAncestor: string, lexicalRoots: string[]): boolean {

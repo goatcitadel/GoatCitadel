@@ -16,6 +16,28 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
 });
+it("shows each already paced preview in full without waiting for another timer", async () => {
+  for (const content of ["Start", "Start with the complete buffered sentence."]) {
+    await act(async () => {
+      root.render(<NativeMessageRenderer role="assistant" content={content} running previewPaced />);
+      await vi.dynamicImportSettled();
+    });
+    expect(container.textContent).toContain(content);
+  }
+});
+
+it("copies the visible reply and preserves literal voice markers in code", async () => {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  try {
+    const content = "Visible [[tts:text]]spoken only[[/tts:text]]and `[[tts]]`";
+    await act(async () => root.render(<NativeMessageRenderer role="assistant" content={content} />));
+    await act(async () => container.querySelector<HTMLButtonElement>(".mc-assistant-copy-button")!.click());
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Visible and `[[tts]]`"));
+  } finally {
+    writeText.mockRestore();
+  }
+});
+
 it.each([
   "Hello, world.",
   "First paragraph.\n\nSecond paragraph.",
@@ -103,21 +125,31 @@ it("copies the original answer across a plain-to-rich transition without losing 
   expect(writeText).toHaveBeenLastCalledWith("**Plain answer**");
 });
 
-it.each(["$$x^2$$", "$$x+y$$", "$x$"])("keeps supported math formatted while streaming, settled, and reopened: %s", async (content) => {
-  for (const running of [true, false]) {
+it.each(["$$x^2$$", "$$x+y$$", "$x$"])(
+  "keeps supported math formatted while streaming, settled, and reopened: %s",
+  async (content) => {
+    for (const running of [true, false]) {
+      await act(async () => {
+        root.render(
+          <NativeMessageRenderer
+            role="assistant"
+            content={content}
+            running={running}
+            streamPresentationMode="instant"
+          />,
+        );
+        await vi.dynamicImportSettled();
+      });
+      expect(container.querySelector("math, [data-math-source]")).toBeTruthy();
+    }
+    await act(async () => root.render(null));
     await act(async () => {
-      root.render(<NativeMessageRenderer role="assistant" content={content} running={running} streamPresentationMode="instant" />);
+      root.render(<NativeMessageRenderer role="assistant" content={content} />);
       await vi.dynamicImportSettled();
     });
     expect(container.querySelector("math, [data-math-source]")).toBeTruthy();
-  }
-  await act(async () => root.render(null));
-  await act(async () => {
-    root.render(<NativeMessageRenderer role="assistant" content={content} />);
-    await vi.dynamicImportSettled();
-  });
-  expect(container.querySelector("math, [data-math-source]")).toBeTruthy();
-});
+  },
+);
 it.each(["The price is $5.", "Prices are $5 and $10."])("keeps single-dollar text literal: %s", (content) => {
   expect(isPlainMessage(content)).toBe(true);
   expect(renderToStaticMarkup(<NativeMessageRenderer role="assistant" content={content} />)).toBe(

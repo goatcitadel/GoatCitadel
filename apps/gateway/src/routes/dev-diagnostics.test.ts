@@ -1,9 +1,60 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
+import { EventEmitter } from "node:events";
 import type { DevDiagnosticsEvent } from "@goatcitadel/contracts";
 import { devDiagnosticsRoutes, matchesDevDiagnosticsRouteFilter } from "./dev-diagnostics.js";
 
 describe("dev diagnostics routes", () => {
+  it.each(["replay", "keep-alive"])("releases stream resources on a failed %s write", async (stage) => {
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn(() => unsubscribe);
+    const get = vi.fn();
+    await devDiagnosticsRoutes(
+      {
+        get,
+        services: {
+          devDiagnostics: {
+            isDevDiagnosticsEnabled: () => true,
+            listDevDiagnostics: () => ({ items: stage === "replay" ? [{}] : [] }),
+            subscribeDevDiagnostics: subscribe,
+          },
+        },
+      } as never,
+      {},
+    );
+    const handler = get.mock.calls.find(([path]) => path.endsWith("/stream"))![1];
+    const raw = Object.assign(new EventEmitter(), {
+      writeHead: vi.fn(),
+      end: vi.fn(),
+      write: vi.fn(() => true),
+      destroyed: false,
+    });
+    const hijack = vi.fn();
+    if (stage === "replay")
+      raw.write.mockImplementationOnce(() => {
+        raw.destroyed = true;
+        return true;
+      });
+    vi.useFakeTimers();
+    try {
+      await handler({ raw: new EventEmitter(), query: {}, ip: "127.0.0.1" }, { raw, hijack, getHeader: vi.fn() });
+      expect(hijack).toHaveBeenCalledBefore(raw.writeHead);
+      if (stage === "keep-alive") {
+        raw.destroyed = true;
+        await vi.advanceTimersByTimeAsync(25000);
+        expect(unsubscribe).toHaveBeenCalledTimes(1);
+      } else {
+        expect(subscribe).not.toHaveBeenCalled();
+      }
+      expect(raw.end).toHaveBeenCalledTimes(1);
+      raw.emit("close");
+      expect(raw.end).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   let app: FastifyInstance | null = null;
 
   afterEach(async () => {

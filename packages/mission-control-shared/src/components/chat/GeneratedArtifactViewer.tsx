@@ -90,18 +90,27 @@ function MermaidArtifactRenderer({ source }: { source: string }) {
     setError(null);
     void import("mermaid")
       .then(async (module) => {
+        if (cancelled) return;
         const mermaid = module.default;
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          suppressErrorRendering: true,
           theme: "neutral",
           // The SVG hardener removes HTML foreignObject content. Use SVG text
           // labels so normal diagram labels survive that security boundary.
           htmlLabels: false,
         });
-        const rendered = await mermaid.render(`generated-artifact-${renderId}`, source);
-        if (!cancelled) {
-          setSvg(hardenMermaidSvg(rendered.svg));
+        // Own the staging element so failed diagrams cannot leave an error SVG in the document.
+        const staging = document.createElement("div");
+        staging.style.visibility = "hidden";
+        staging.style.position = "absolute";
+        document.body.append(staging);
+        try {
+          const rendered = await mermaid.render(`generated-artifact-${renderId}`, source, staging);
+          if (!cancelled) setSvg(hardenMermaidSvg(rendered.svg));
+        } finally {
+          staging.remove();
         }
       })
       .catch((cause) => {

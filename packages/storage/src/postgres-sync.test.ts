@@ -571,6 +571,14 @@ describe("PostgresSyncDatabaseClient statement adapter", () => {
     );
   });
 
+  it("rejects numeric values that overflow or round to a different integer", () => {
+    assert.equal(parsePostgresNumeric("9007199254740991.00"), Number.MAX_SAFE_INTEGER);
+    assert.equal(parsePostgresNumeric("-42.125"), -42.125);
+    for (const value of ["9007199254740993.1", "-9007199254740992", "9007199254740990.8", "NaN", "Infinity"]) {
+      assert.throws(() => parsePostgresNumeric(value), RangeError);
+    }
+  });
+
   it("covers sync-worker pool config defaults, cached server encoding, and transaction cleanup", async () => {
     assert.equal(parsePostgresNumeric("42.125"), 42.125);
 

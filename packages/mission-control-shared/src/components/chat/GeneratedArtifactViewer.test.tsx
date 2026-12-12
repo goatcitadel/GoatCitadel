@@ -98,7 +98,8 @@ describe("hardenMermaidSvg", () => {
 vi.mock("mermaid", () => ({
   default: {
     initialize: vi.fn(),
-    render: vi.fn(async () => {
+    render: vi.fn(async (_id: string, _source: string, staging: HTMLElement) => {
+      staging.append(document.createElement("svg"));
       throw new Error("Owned parse failure");
     }),
   },
@@ -129,6 +130,10 @@ it.each(["text", "code", "mermaid", "html"] as const)(
       // The title is the heading; no "Generated artifact" kicker above it (craft floor: no eyebrows).
       expect(host.querySelector(".generated-artifact-kicker")).toBeNull();
       expect(host.querySelector("h3")?.textContent).toBe("Generated note");
+      if (kind === "mermaid") {
+        expect(host.textContent).toContain("Owned parse failure");
+        expect(document.querySelector("body > div > svg")).toBeNull();
+      }
       if (kind === "html") {
         expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
         expect(host.querySelector("iframe")?.getAttribute("srcdoc")).toBe(content);

@@ -682,6 +682,43 @@ describe("executeTool", () => {
     }
   });
 
+  it("matches missing grant paths by platform case rules while rejecting sibling prefixes", async () => {
+    mocked.isBrowserToolName.mockReturnValue(false);
+    // With no realpath yet, the lexical comparison must agree with engine admission.
+    const root = path.join(os.tmpdir(), `grant-${randomUUID()}`);
+    const grant = {
+      grantId: "grant-stat",
+      toolPattern: "fs.stat",
+      decision: "allow",
+      scope: "session",
+      scopeRef: "sess-grant",
+      grantType: "persistent",
+      constraints: { allowedPaths: [path.join(root, "Granted")] },
+    };
+    const storage = {
+      toolGrants: { findActive: vi.fn(() => grant), listActive: vi.fn(() => []) },
+    } as unknown as AsyncStorage;
+    const stat = (target: string) =>
+      executeTool(
+        {
+          toolName: "fs.stat",
+          args: { path: target },
+          agentId: "agent",
+          sessionId: "sess-grant",
+          policyContext: { matchedGrantId: grant.grantId },
+        },
+        policyConfig,
+        storage,
+      );
+    await expect(stat(path.join(root, "Granted-sibling", "a"))).rejects.toThrow(/outside read allowlist/i);
+    const mixed = path.join(root, "granted", "a");
+    if (process.platform === "win32") {
+      await expect(stat(mixed.toLowerCase())).rejects.toThrow(/ENOENT/);
+    } else {
+      await expect(stat(mixed)).rejects.toThrow(/outside read allowlist/i);
+    }
+  });
+
   it("uses the matched consumed grant path constraints during execution", async () => {
     mocked.isBrowserToolName.mockReturnValue(false);
     const root = await fs.mkdtemp(path.join(os.tmpdir(), `tool-executor-consumed-grant-${randomUUID()}-`));

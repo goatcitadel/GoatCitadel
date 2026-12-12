@@ -13,6 +13,67 @@ const profile: MemoryEmbeddingProfile = {
   source: "request",
 };
 const metadata = { provider: profile.provider, modelId: profile.modelId, dimensions: 2, version: "1" };
+test("alternating sessions reuse only exact sealed scopes until the generation changes", async () => {
+  const index = new MemoryRecallVectorIndex();
+  const first = { workspaceId: "A", sessionId: "one", generation: 1, profile };
+  const second = { ...first, sessionId: "two" };
+  const search = (scope: typeof first) => index.search({ ...scope, vector: [1, 0], limit: 1 });
+  try {
+    for (const scope of [first, second]) {
+      await index.begin(scope);
+      await index.append({
+        ...scope,
+        entries: [{ sourceType: "memory_item", sourceRef: scope.sessionId, vector: [1, 0], metadata }],
+      });
+      assert.equal((await search(scope)).status, "building");
+      await index.seal(scope);
+    }
+    for (const scope of [first, second, first, second]) {
+      const result = await search(scope);
+      assert.equal(result.status, "ready");
+      assert.deepEqual(
+        result.hits.map((hit) => hit.sourceRef),
+        [scope.sessionId],
+      );
+    }
+    for (const scope of [
+      { ...first, workspaceId: "B" },
+      { ...first, sessionId: "three" },
+      { ...first, profile: { ...profile, version: "2" } },
+    ]) {
+      assert.deepEqual(await search(scope), { status: "building", hits: [], indexedCount: 0, unindexedCount: 0 });
+    }
+    const deleted = { ...first, generation: 2 };
+    await index.begin(deleted);
+    await index.seal(deleted);
+    assert.deepEqual((await search(deleted)).hits, []);
+    assert.equal((await search(first)).status, "building");
+    assert.equal((await search(second)).status, "building");
+  } finally {
+    await index.close();
+  }
+});
+
+test("evicts the previous scope when both sessions cannot fit the original vector budget", async () => {
+  const index = new MemoryRecallVectorIndex({ maxEntries: 1 });
+  const first = { workspaceId: "A", sessionId: "one", generation: 1, profile };
+  const second = { ...first, sessionId: "two" };
+  try {
+    for (const scope of [first, second]) {
+      await index.begin(scope);
+      await index.append({
+        ...scope,
+        entries: [{ sourceType: "memory_item", sourceRef: scope.sessionId, vector: [1, 0], metadata }],
+      });
+      await index.seal(scope);
+    }
+    assert.equal((await index.search({ ...first, vector: [1, 0], limit: 1 })).status, "building");
+    assert.equal((await index.search({ ...second, vector: [1, 0], limit: 1 })).hits[0]?.sourceRef, "two");
+  } finally {
+    await index.close();
+  }
+});
+
 test("ranks every current note chunk but returns one canonical item at its best score", async () => {
   const index = new MemoryRecallVectorIndex();
   const scope = { workspaceId: "A", generation: 1, profile };

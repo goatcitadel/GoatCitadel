@@ -23,16 +23,42 @@ function taskEventOptions(taskId: string) {
 }
 
 describe("RealtimeEventRepository", () => {
+  it("filters by the recorded workspace link before applying the limit and cursor", () => {
+    const repo = createRepo();
+    const first = repo.append("heartbeat", "tests", { workspaceId: "quiet" });
+    const last = repo.append("heartbeat", "tests", {}, { links: { workspaceId: "quiet" } });
+    repo.append("heartbeat", "tests", {});
+    for (let i = 0; i < 101; i++) repo.append("heartbeat", "tests", { workspaceId: "busy" });
+    assert.equal(repo.list(100).length, 100);
+    assert.deepEqual(
+      repo.list(1, undefined, "quiet").map((e) => e.eventId),
+      [last.eventId],
+    );
+    assert.deepEqual(
+      repo.list(1, String(last.sequence), "quiet").map((e) => e.eventId),
+      [first.eventId],
+    );
+    assert.deepEqual(repo.list(100, undefined, "empty"), []);
+  });
+
   it("prunes a sequence prefix despite delayed event timestamps", () => {
     const repo = createRepo();
     const first = repo.append("heartbeat", "tests", {}, undefined, "2026-11-02T12:00:00.000Z");
     const delayed = repo.appendIdempotent("heartbeat", "tests", {}, undefined, {
-      deliveryId: "delayed", occurredAt: "2026-10-01T00:00:00.000Z",
+      deliveryId: "delayed",
+      occurredAt: "2026-10-01T00:00:00.000Z",
     }).event;
     const last = repo.append("heartbeat", "tests", {}, undefined, "2026-11-02T12:01:00.000Z");
     assert.equal(repo.pruneToMaxRows(2), 1);
-    assert.deepEqual(repo.listAfterSequence(first.sequence, 10).map((event) => event.sequence), [delayed.sequence, last.sequence]);
-    assert.deepEqual(repo.getSequenceBounds(), { oldestSequence: delayed.sequence, newestSequence: last.sequence, lastPrunedSequence: first.sequence });
+    assert.deepEqual(
+      repo.listAfterSequence(first.sequence, 10).map((event) => event.sequence),
+      [delayed.sequence, last.sequence],
+    );
+    assert.deepEqual(repo.getSequenceBounds(), {
+      oldestSequence: delayed.sequence,
+      newestSequence: last.sequence,
+      lastPrunedSequence: first.sequence,
+    });
   });
 
   it("age retention removes the entire sequence prefix through a delayed old event", () => {
@@ -41,7 +67,10 @@ describe("RealtimeEventRepository", () => {
     repo.append("heartbeat", "tests", {}, undefined, "2026-10-01T00:00:00.000Z");
     const last = repo.append("heartbeat", "tests", {}, undefined, "2026-11-02T12:01:00.000Z");
     assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 2);
-    assert.deepEqual(repo.listAfterSequence(0, 10).map((event) => event.sequence), [last.sequence]);
+    assert.deepEqual(
+      repo.listAfterSequence(0, 10).map((event) => event.sequence),
+      [last.sequence],
+    );
     assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 0);
   });
 
@@ -50,7 +79,9 @@ describe("RealtimeEventRepository", () => {
     const repo = new RealtimeEventRepository(db);
     const event = repo.append("heartbeat", "tests", {}, undefined, "2026-10-01T00:00:00.000Z");
     // Models a same-delivery loser which allocated a sequence but inserted no new row.
-    db.prepare("UPDATE realtime_event_sequence_state SET last_sequence = last_sequence + 1 WHERE stream_name = 'events'").run();
+    db.prepare(
+      "UPDATE realtime_event_sequence_state SET last_sequence = last_sequence + 1 WHERE stream_name = 'events'",
+    ).run();
     assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 1);
     const empty = { oldestSequence: undefined, newestSequence: undefined, lastPrunedSequence: event.sequence };
     assert.deepEqual(repo.getSequenceBounds(), empty);
@@ -66,7 +97,10 @@ describe("RealtimeEventRepository", () => {
     db.exec(`CREATE TRIGGER fail_retention_floor BEFORE INSERT ON realtime_event_sequence_state
       WHEN NEW.stream_name = 'events:retention-floor' BEGIN SELECT RAISE(ABORT, 'retention marker rejected'); END;`);
     assert.throws(() => repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), /retention marker rejected/);
-    assert.deepEqual(repo.listAfterSequence(0, 10).map((item) => item.sequence), [event.sequence]);
+    assert.deepEqual(
+      repo.listAfterSequence(0, 10).map((item) => item.sequence),
+      [event.sequence],
+    );
     assert.deepEqual(repo.getSequenceBounds(), { oldestSequence: event.sequence, newestSequence: event.sequence });
   });
 
@@ -74,11 +108,16 @@ describe("RealtimeEventRepository", () => {
     const db = tempDbs.open({ dbPath: tempDbs.path("event-retention-allocation-gap") });
     const repo = new RealtimeEventRepository(db);
     repo.append("heartbeat", "tests", {});
-    db.prepare("UPDATE realtime_event_sequence_state SET last_sequence = last_sequence + 1 WHERE stream_name = 'events'").run();
+    db.prepare(
+      "UPDATE realtime_event_sequence_state SET last_sequence = last_sequence + 1 WHERE stream_name = 'events'",
+    ).run();
     const third = repo.append("heartbeat", "tests", {});
     const fourth = repo.append("heartbeat", "tests", {});
     assert.equal(repo.pruneToMaxRows(2), 1);
-    assert.deepEqual(repo.listAfterSequence(0, 10).map((event) => event.sequence), [third.sequence, fourth.sequence]);
+    assert.deepEqual(
+      repo.listAfterSequence(0, 10).map((event) => event.sequence),
+      [third.sequence, fourth.sequence],
+    );
   });
 
   it("stores and paginates realtime events", () => {

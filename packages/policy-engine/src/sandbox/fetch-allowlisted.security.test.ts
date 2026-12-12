@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getEventListeners } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fetchAllowlisted, fetchAllowlistedOnce } from "./network-guard.js";
@@ -269,6 +270,73 @@ describe("fetchAllowlisted (codex #11, #14)", () => {
     });
 
     await expect(response.text()).rejects.toThrow(/response body exceeded 8 bytes/);
+  });
+
+  it("applies the default header timeout to one-shot requests", async () => {
+    vi.useFakeTimers();
+    try {
+      global.fetch = (_url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          setTimeout(() => resolve(new Response("late")), 16_000);
+        });
+      const check = expect(
+        fetchAllowlistedOnce("https://source.example/slow", { allowlist: ["source.example"] }),
+      ).rejects.toThrow(/timed out/i);
+      await Promise.all([check, vi.advanceTimersByTimeAsync(16_000)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds delayed headers and honors caller cancellation before and after headers", async () => {
+    const server = createServer((request, response) => {
+      if (request.url === "/body") response.write("partial");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = `http://${host}`;
+    try {
+      await expect(
+        fetchAllowlistedOnce(url, { allowlist: [host], timeoutMs: 50, init: { signal: AbortSignal.timeout(2000) } }),
+      ).rejects.toThrow(/fetchAllowlisted timed out/);
+      const cancelled = AbortSignal.abort(new Error("already cancelled"));
+      await expect(fetchAllowlistedOnce(url, { allowlist: [host], init: { signal: cancelled } })).rejects.toThrow(
+        /already cancelled/,
+      );
+      const controller = new AbortController();
+      const response = await fetchAllowlisted(`${url}/body`, {
+        allowlist: [host],
+        init: { signal: controller.signal },
+      });
+      const reading = response.text();
+      controller.abort(new Error("cancel read"));
+      await expect(reading).rejects.toThrow(/cancel read|abort/i);
+      const slow = await fetchAllowlistedOnce(`${url}/body`, { allowlist: [host], bodyReadTimeoutMs: 50 });
+      await expect(slow.text()).rejects.toThrow(/body read timed out/i);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("releases discarded redirect bodies on follow, refusal and exhaustion without growing caller listeners", async () => {
+    const cancel = vi.fn();
+    const controller = new AbortController();
+    const source = "https://source.example/start";
+    const options = { allowlist: ["source.example"], init: { signal: controller.signal } };
+    let location = "/finish";
+    global.fetch = async (url) =>
+      url === source
+        ? new Response(new ReadableStream({ cancel }), { status: 302, headers: { location } })
+        : new Response("final");
+    const response = await fetchAllowlisted(source, options);
+    expect(await response.text()).toBe("final");
+    await expect(fetchAllowlisted(source, { ...options, maxRedirects: 0 })).rejects.toThrow(/too many redirects/);
+    location = "https://other.example/";
+    await expect(fetchAllowlisted(source, options)).rejects.toThrow(/allowlist/i);
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
   it("bounds response JSON reads from allowlisted fetches", async () => {

@@ -102,6 +102,26 @@ export const DETERMINISTIC_FIRECRAWL_RESULTS = new Map([
   ],
 ]);
 
+// Chat searches the prompt before the scripted provider calls. An empty
+// result there can trigger a separate native browser retry.
+const openingQuery = normalizeQuery("CCGs and what makes each one unique and better than the competition");
+const openingResults = [...DETERMINISTIC_FIRECRAWL_RESULTS.values()].map(([first]) => first);
+
+export function deterministicFirecrawlEnv(baseUrl) {
+  if (baseUrl !== `http://${DEFAULT_HOST}:${DEFAULT_PORT}`) {
+    throw new Error("Research proof requires the local deterministic Firecrawl stub.");
+  }
+  return {
+    GOATCITADEL_FIRECRAWL_ENABLED: "true",
+    GOATCITADEL_FIRECRAWL_BASE_URL: baseUrl,
+    GOATCITADEL_FIRECRAWL_DEFAULT_READ_BACKEND: "firecrawl",
+    GOATCITADEL_FIRECRAWL_FALLBACK_TO_NATIVE: "false",
+    GOATCITADEL_FIRECRAWL_API_KEY_ENV: "GOATCITADEL_FIRECRAWL_API_KEY",
+    GOATCITADEL_FIRECRAWL_API_KEY: "verification-fixture-key",
+    FIRECRAWL_BASE_URL: baseUrl,
+  };
+}
+
 export async function startDeterministicFirecrawlStub(options = {}) {
   const host = options.host ?? DEFAULT_HOST;
   const port = Number(options.port ?? DEFAULT_PORT);
@@ -121,7 +141,8 @@ export async function startDeterministicFirecrawlStub(options = {}) {
     }
     const query = typeof payload?.query === "string" ? payload.query.trim() : "";
     const limit = Math.max(1, Math.min(25, Number(payload?.limit ?? 5)));
-    const matched = DETERMINISTIC_FIRECRAWL_RESULTS.get(normalizeQuery(query));
+    const normalized = normalizeQuery(query);
+    const matched = normalized === openingQuery ? openingResults : DETERMINISTIC_FIRECRAWL_RESULTS.get(normalized);
     requests.push({ query, limit, matched: Boolean(matched) });
     if (!matched) {
       writeJson(response, 200, { success: true, data: [] });

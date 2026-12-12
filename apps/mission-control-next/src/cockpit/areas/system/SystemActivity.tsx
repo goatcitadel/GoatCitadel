@@ -87,27 +87,31 @@ function ActivityItem({ row }: { row: ActivityRow }) {
         )}
       </div>
       <TechnicalDetails label="Event identifiers and raw payload">
-        <dl className="grid gap-1 text-xs sm:grid-cols-2">
-          {activityMetadata(event).map(([label, value]) => (
-            <div key={label} className="min-w-0">
-              <dt className="font-medium text-fg">{label}</dt>
-              <dd className="break-all">{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <dl className="mt-2">
-          <dt>Event type</dt>
-          <dd>{event.eventType}</dd>
-          <dt>Event ID</dt>
-          <dd>{event.eventId}</dd>
-          <dt>Authority</dt>
-          <dd>{event.eventAuthority ?? "Unknown"}</dd>
-          <dt>Timestamp (UTC)</dt>
-          <dd>{event.timestamp}</dd>
-        </dl>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs">
-          {JSON.stringify(event.payload, null, 2)}
-        </pre>
+        {() => (
+          <>
+            <dl className="grid gap-1 text-xs sm:grid-cols-2">
+              {activityMetadata(event).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="font-medium text-fg">{label}</dt>
+                  <dd className="break-all">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <dl className="mt-2">
+              <dt>Event type</dt>
+              <dd>{event.eventType}</dd>
+              <dt>Event ID</dt>
+              <dd>{event.eventId}</dd>
+              <dt>Authority</dt>
+              <dd>{event.eventAuthority ?? "Unknown"}</dd>
+              <dt>Timestamp (UTC)</dt>
+              <dd>{event.timestamp}</dd>
+            </dl>
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs">
+              {JSON.stringify(event.payload, null, 2)}
+            </pre>
+          </>
+        )}
       </TechnicalDetails>
     </li>
   );

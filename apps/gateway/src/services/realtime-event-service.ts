@@ -62,14 +62,25 @@ export class RealtimeEventService implements RealtimePublisher {
     if (APPROVAL_OBSERVABILITY_REALTIME_ENVELOPE_KEY in payload && !deliveryEnvelope) {
       throw new Error("Invalid approval observability realtime envelope; refusing non-idempotent persistence.");
     }
-    const event = await this.persistAndEmit(eventType, source, stripApprovalObservabilityRealtimeEnvelope(payload), options, deliveryEnvelope);
+    const event = await this.persistAndEmit(
+      eventType,
+      source,
+      stripApprovalObservabilityRealtimeEnvelope(payload),
+      options,
+      deliveryEnvelope,
+    );
     try {
       const invalidation = deriveInboxChangeSignal(event);
       if (invalidation) {
         // Repeated owner delivery can repair a failed derivative append. The
         // deterministic delivery ID prevents duplicate retention/live emission.
-        await this.persistAndEmit(invalidation.eventType, invalidation.source, invalidation.payload,
-          invalidation.options, invalidation.delivery);
+        await this.persistAndEmit(
+          invalidation.eventType,
+          invalidation.source,
+          invalidation.payload,
+          invalidation.options,
+          invalidation.delivery,
+        );
       }
     } catch {
       // The original is already committed. Never revive its mutation/outbox
@@ -150,8 +161,8 @@ export class RealtimeEventService implements RealtimePublisher {
     };
   }
 
-  public async listRealtimeEvents(limit = 100, cursor?: string): Promise<RealtimeEvent[]> {
-    return (await this.deps.storage.realtimeEvents.list(limit, cursor)).map(projectRealtimeEventPayload);
+  public async listRealtimeEvents(limit = 100, cursor?: string, workspaceId?: string): Promise<RealtimeEvent[]> {
+    return (await this.deps.storage.realtimeEvents.list(limit, cursor, workspaceId)).map(projectRealtimeEventPayload);
   }
 
   public async listRealtimeEventsAfterSequence(afterSequence: number, limit = 100): Promise<RealtimeEvent[]> {
@@ -160,7 +171,11 @@ export class RealtimeEventService implements RealtimePublisher {
     );
   }
 
-  public async getRealtimeEventSequenceBounds(): Promise<{ oldestSequence?: number; newestSequence?: number; lastPrunedSequence?: number }> {
+  public async getRealtimeEventSequenceBounds(): Promise<{
+    oldestSequence?: number;
+    newestSequence?: number;
+    lastPrunedSequence?: number;
+  }> {
     return await this.deps.storage.realtimeEvents.getSequenceBounds();
   }
 
