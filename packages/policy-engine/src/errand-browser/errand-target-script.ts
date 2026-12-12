@@ -67,8 +67,14 @@ const TARGET_SCRIPT_BODY = String.raw`
   function isSubmitControl(el) {
     var tag = el.tagName.toLowerCase();
     var type = (el.getAttribute("type") || "").toLowerCase();
-    if (tag === "button") return type === "" || type === "submit";
+    // A button whose type is missing or invalid submits its form, as the browser treats it.
+    if (tag === "button") return type !== "button" && type !== "reset";
     return tag === "input" && (type === "submit" || type === "image");
+  }
+  function firstSubmitControl(form) {
+    var controls = form.elements || [];
+    for (var i = 0; i < controls.length; i++) if (isSubmitControl(controls[i])) return controls[i];
+    return null;
   }
   function formLooksLikeSearch(form) {
     if (clean(form.getAttribute("role")).toLowerCase() === "search") return true;
@@ -143,7 +149,10 @@ const TARGET_SCRIPT_BODY = String.raw`
     if (form) {
       var submitter = isSubmitControl(el);
       if (submitter) info.isSubmitControl = true;
-      info.formMethod = clean((submitter && el.getAttribute("formmethod")) || form.getAttribute("method") || "get").toLowerCase();
+      // Enter in a field submits through the form's first submit control, so its formmethod is the one that counts.
+      var defaultSubmitter = submitter ? el : firstSubmitControl(form);
+      var override = defaultSubmitter ? defaultSubmitter.getAttribute("formmethod") : null;
+      info.formMethod = clean(override || form.getAttribute("method") || "get").toLowerCase();
       info.formLooksLikeSearch = formLooksLikeSearch(form);
     }
     if (el.isContentEditable) info.isContentEditable = true;

@@ -33,6 +33,12 @@ const FORMS_PAGE = `<html><body style="margin:0">
   <input id="q" name="q" style="width:200px;height:30px"><input type="submit" value="Go" style="width:200px;height:40px">
 </form>
 <a href="/somewhere" style="position:absolute;left:20px;top:220px;width:200px;height:30px;display:block">Elsewhere</a>
+<form action="/find" onsubmit="return false" style="position:absolute;left:20px;top:320px">
+  <input id="q2" name="q" style="width:200px;height:30px"><button formmethod="post" style="width:200px;height:40px">Go</button>
+</form>
+<form method="post" onsubmit="return false" style="position:absolute;left:20px;top:420px">
+  <button type="buton" style="width:200px;height:40px">Continue</button>
+</form>
 </body></html>`;
 
 const DECOY_PAGE = `<html><body style="margin:0">
@@ -320,6 +326,12 @@ describe("errand browser computer actions", () => {
     const link = await browser.describeTarget(30, 235);
     expect(link?.formMethod).toBeUndefined();
     expect(link?.isSubmitControl).toBeUndefined();
+    // Enter in a search field submits through the default button, whose formmethod is post.
+    const postingSearch = await browser.describeTarget(30, 335);
+    expect(postingSearch).toMatchObject({ formMethod: "post", formLooksLikeSearch: true });
+    // A button with an invalid type still submits its form.
+    const mistyped = await browser.describeTarget(30, 440);
+    expect(mistyped).toMatchObject({ text: "Continue", isSubmitControl: true, formMethod: "post" });
   }, 60_000);
 
   it("describeTarget sees through pointer-events:none layers to the element a click would reach", async () => {

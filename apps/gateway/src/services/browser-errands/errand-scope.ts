@@ -20,6 +20,12 @@ function takesNewLines(info: ErrandTargetInfo): boolean {
   return info.tagName.toLowerCase() === "textarea" || info.isContentEditable === true;
 }
 
+/** Buttons and links act on Enter or Space; a text field's label says nothing about what Enter does. */
+function isActivatable(info: ErrandTargetInfo): boolean {
+  const tag = info.tagName.toLowerCase();
+  return tag === "button" || tag === "a" || ["button", "link", "menuitem"].includes(info.role.toLowerCase());
+}
+
 function keyTokens(keys: readonly string[]): string[] {
   return keys
     .flatMap((key) => (key.length > 1 && key.includes("+") ? key.split("+").filter((part) => part !== "") : [key]))
@@ -41,7 +47,13 @@ export function readOnlyWriteStep(
     if (READ_ONLY_WRITE_TEXT.test(target.text)) return `Clicking "${target.text}"`;
     return target.isSubmitControl === true && submitsWritingForm(target) ? SUBMITTING_A_FORM : undefined;
   }
-  if (!focused || !submitsWritingForm(focused)) return undefined;
+  if (!focused) return undefined;
+  if (action.type === "keypress" && isActivatable(focused) && READ_ONLY_WRITE_TEXT.test(focused.text)) {
+    const tokens = keyTokens(action.keys);
+    if (tokens.some((token) => ENTER_KEYS.has(token) || SPACE_KEYS.has(token)))
+      return `Pressing a key on "${focused.text}"`;
+  }
+  if (!submitsWritingForm(focused)) return undefined;
   if (action.type === "keypress") {
     const tokens = keyTokens(action.keys);
     const enter = !takesNewLines(focused) && tokens.some((token) => ENTER_KEYS.has(token));

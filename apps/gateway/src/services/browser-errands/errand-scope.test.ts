@@ -221,6 +221,28 @@ describe("read-only browser errands", () => {
     expect(resultText(requests)).toContain("Submitting a form is outside this read-only errand");
   });
 
+  it.each([["Enter"], ["Space"]])("skips %s on a focused Add to cart button outside any form", async (key) => {
+    const { deps, requests, ran } = makeDeps(
+      [toolReply("computer", { actions: [{ type: "keypress", keys: [key] }], about_to: "Add it" }), textReply("Done")],
+      () => target(),
+    );
+    vi.mocked(deps.browser.describeFocused).mockResolvedValue(target({ tagName: "BUTTON", text: "Add to cart" }));
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(ran).toEqual([]);
+    expect(deps.requestApproval).not.toHaveBeenCalled();
+    expect(resultText(requests)).toContain('Pressing a key on \\"Add to cart\\" is outside this read-only errand');
+  });
+
+  it("still presses Tab on a focused Add to cart button", async () => {
+    const { deps, ran } = makeDeps(
+      [toolReply("computer", { actions: [{ type: "keypress", keys: ["Tab"] }], about_to: "Next" }), textReply("Done")],
+      () => target(),
+    );
+    vi.mocked(deps.browser.describeFocused).mockResolvedValue(target({ tagName: "BUTTON", text: "Add to cart" }));
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(ran).toHaveLength(1);
+  });
+
   it("still presses Enter in a search box and types plain text into a form field", async () => {
     const { deps, ran } = makeDeps(
       [
