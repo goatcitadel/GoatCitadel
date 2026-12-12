@@ -15,6 +15,10 @@ describe("errand search engines", () => {
     expect(searchEngineOf("https://www.googleapis.com/search")).toBeUndefined();
     expect(searchEngineOf("https://shop.example/search?q=x")).toBeUndefined();
     expect(searchEngineOf("not a url")).toBeUndefined();
+    expect(searchEngineOf("https://duckduckgo.com/about")).toBeUndefined();
+    expect(searchEngineOf("https://duckduckgo.com/")).toBeUndefined();
+    expect(searchEngineOf("https://duckduckgo.com/?q=x")).toBe("duckduckgo");
+    expect(searchEngineOf("https://lite.duckduckgo.com/lite/?q=x")).toBe("duckduckgo");
     expect(isGoogleSearchUrl("https://mail.google.com/search")).toBe(false);
   });
 

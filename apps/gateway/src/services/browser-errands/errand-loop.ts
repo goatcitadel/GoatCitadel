@@ -550,9 +550,11 @@ export async function runErrandLoop(
     if (!browser) return undefined;
     const pageUrl = browser.currentUrl();
     const engine = searchEngineOf(pageUrl);
-    if (!engine || walledEngines.has(engine)) return undefined;
+    // Without the original search words there is nothing to repeat elsewhere: the operator gets the check.
+    const query = searchQueryOf(pageUrl);
+    if (!engine || !query || walledEngines.has(engine)) return undefined;
     walledEngines.add(engine);
-    const next = nextSearchEngine(walledEngines, searchQueryOf(pageUrl));
+    const next = nextSearchEngine(walledEngines, query);
     if (!next) return undefined;
     const walled = searchEngineLabel(engine);
     return {
@@ -567,7 +569,8 @@ export async function runErrandLoop(
     const google = actions.find((action) => action.type === "navigate" && isGoogleSearchUrl(action.url));
     if (google?.type !== "navigate") return undefined;
     walledEngines.add("google");
-    const next = nextSearchEngine(walledEngines, searchQueryOf(google.url));
+    const query = searchQueryOf(google.url);
+    const next = query ? nextSearchEngine(walledEngines, query) : undefined;
     const alternative = next ? ` Search with ${next.label} instead: navigate to ${next.url}` : "";
     return `Nothing was run. Google Search blocks automated browsers.${alternative}`;
   }

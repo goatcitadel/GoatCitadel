@@ -61,7 +61,7 @@ export function browserErrandProfileDir(config: Pick<GatewayRuntimeConfig, "root
 
 /** Builds the Gateway's errand service from live Gateway pieces; GatewayService only wires the result. */
 export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandInputs): BrowserErrandService {
-  const { config, approvals, sendChannelMessage } = inputs;
+  const { config, approvals, sendChannelMessage, invokeTool } = inputs;
   const origin = createErrandOriginDeps(inputs);
   // Read only once an approval escalates, after the service below exists.
   const escalate = createGatewayErrandEscalation(inputs, () => errandService);
@@ -72,7 +72,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
     },
     hasGatewayEgress: hasGatewayErrandEgress,
     origin,
-    ...(inputs.invokeTool ? { searchWeb: createErrandWebSearch(inputs.invokeTool) } : {}),
+    ...(invokeTool ? { searchWeb: createErrandWebSearch(invokeTool) } : {}),
     // APPROVE / DENY / STOP replies: the service's own deliveries, the owner rule, the approval runtime, a plain send.
     channelReplies: (service): ErrandChannelReplies => {
       const pendingDeliveryFor: ErrandReplyHandlerOptions["pendingDeliveryFor"] = (connectionId, target, sentAt) =>

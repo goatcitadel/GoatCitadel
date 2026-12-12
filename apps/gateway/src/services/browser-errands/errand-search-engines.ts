@@ -33,7 +33,13 @@ export function searchEngineOf(url: string): ErrandSearchEngine | undefined {
   if (!parsed) return undefined;
   const host = parsed.hostname.toLowerCase();
   if (isGoogleHost(host) && (parsed.pathname === "/search" || parsed.pathname.startsWith("/sorry"))) return "google";
-  if (host === "duckduckgo.com" || host.endsWith(".duckduckgo.com")) return "duckduckgo";
+  if (host === "duckduckgo.com" || host.endsWith(".duckduckgo.com")) {
+    // Results pages only: the HTML and lite pages, or the main page with a search. Other pages (about, settings) are not.
+    const path = parsed.pathname;
+    const results =
+      path.startsWith("/html") || path.startsWith("/lite") || (path === "/" && parsed.searchParams.has("q"));
+    return results ? "duckduckgo" : undefined;
+  }
   if ((host === "bing.com" || host === "www.bing.com") && parsed.pathname.startsWith("/search")) return "bing";
   return undefined;
 }

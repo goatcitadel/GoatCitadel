@@ -703,6 +703,41 @@ describe("runErrandLoop", () => {
     expect(deps.waitForHandBack).toHaveBeenCalledTimes(1);
   });
 
+  it("hands over a search page's bot check when its search words cannot be recovered", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue("https://www.google.com/sorry/index");
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
+  it("hands over a bot check on a non-results DuckDuckGo page", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue("https://duckduckgo.com/about");
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
+  it("refuses an empty Google search without offering an empty replacement search", async () => {
+    const { deps, ran, requests } = makeDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://www.google.com/search" }],
+        about_to: "Search",
+      }),
+      textReply("ok"),
+    ]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(ran).toEqual([]);
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("Google Search blocks automated browsers.");
+    expect(toolResult).not.toContain("?q=");
+  });
+
   it("hands over a bot check that is not on a search page", async () => {
     const { deps } = makeDeps([toolReply("hand_over", { reason: "bot_check", message: "Solve it" }), textReply("ok")]);
     await runErrandLoop(deps, { goal: "x" });

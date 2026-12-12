@@ -539,7 +539,7 @@ export class BrowserErrandService {
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
     const signal = errand.controller.signal;
-    const { now: injectedNow } = this.deps;
+    const { now: injectedNow, searchWeb } = this.deps;
     const realNow = injectedNow ?? Date.now;
     const offClosed = browser.onClosed(() => {
       errand.windowClosed = true;
@@ -586,10 +586,10 @@ export class BrowserErrandService {
         });
       },
       browser: this.pausable(errand, browser),
-      ...(this.deps.searchWeb
+      ...(searchWeb
         ? {
             searchWeb: (query: string, searchSignal: AbortSignal) =>
-              this.deps.searchWeb!({
+              searchWeb({
                 query,
                 sessionId: request.sessionId,
                 ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
