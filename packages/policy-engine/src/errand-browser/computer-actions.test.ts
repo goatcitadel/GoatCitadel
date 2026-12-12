@@ -39,6 +39,9 @@ const FORMS_PAGE = `<html><body style="margin:0">
 <form method="post" onsubmit="return false" style="position:absolute;left:20px;top:420px">
   <button type="buton" style="width:200px;height:40px">Continue</button>
 </form>
+<form action="/find" onsubmit="return false" style="position:absolute;left:20px;top:520px">
+  <input name="q" style="width:200px;height:30px"><input type="image" formmethod="post" alt="Go" style="width:40px;height:30px">
+</form>
 </body></html>`;
 
 const DECOY_PAGE = `<html><body style="margin:0">
@@ -332,6 +335,9 @@ describe("errand browser computer actions", () => {
     // A button with an invalid type still submits its form.
     const mistyped = await browser.describeTarget(30, 440);
     expect(mistyped).toMatchObject({ text: "Continue", isSubmitControl: true, formMethod: "post" });
+    // An image button is left out of form.elements but is still the default button Enter submits through.
+    const imageSubmit = await browser.describeTarget(30, 535);
+    expect(imageSubmit).toMatchObject({ formMethod: "post", formLooksLikeSearch: true });
   }, 60_000);
 
   it("describeTarget sees through pointer-events:none layers to the element a click would reach", async () => {

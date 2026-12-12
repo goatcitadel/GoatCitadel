@@ -72,8 +72,12 @@ const TARGET_SCRIPT_BODY = String.raw`
     return tag === "input" && (type === "submit" || type === "image");
   }
   function firstSubmitControl(form) {
-    var controls = form.elements || [];
-    for (var i = 0; i < controls.length; i++) if (isSubmitControl(controls[i])) return controls[i];
+    // form.elements leaves out image buttons, which can still be the default button, so walk the document in tree
+    // order (this also finds controls tied to the form by a form="" attribute).
+    var controls = (form.ownerDocument || document).querySelectorAll("button,input");
+    for (var i = 0; i < controls.length; i++) {
+      if (controls[i].form === form && isSubmitControl(controls[i])) return controls[i];
+    }
     return null;
   }
   function formLooksLikeSearch(form) {
