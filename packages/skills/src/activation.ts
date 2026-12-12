@@ -4,7 +4,10 @@ import { extractQualifiedSkillMentions, stripSkillFileReferences } from "./activ
 
 export function resolveSkillActivation(input: SkillResolveInput, allSkills: LoadedSkill[]): SkillActivationDecision {
   const text = stripSkillFileReferences(input.text).toLowerCase();
-  const explicit = new Set<string>(input.explicitSkills ?? extractExplicitSkills(input.text));
+  const explicit = new Set(
+    input.explicitSkills?.map((name) => name.trim().toLowerCase()) ?? extractExplicitSkills(input.text),
+  );
+  const matches = (trigger: string) => trigger.trim().length > 0 && text.includes(trigger.toLowerCase());
 
   const selectedBase: LoadedSkill[] = [];
   const reasons: Record<string, string[]> = {};
@@ -16,17 +19,17 @@ export function resolveSkillActivation(input: SkillResolveInput, allSkills: Load
       skillReasons.push("explicit");
     }
 
-    const keywordMatch = skill.keywords.some((keyword) => text.includes(keyword.toLowerCase()));
+    const keywordMatch = skill.keywords.some(matches);
     if (keywordMatch) {
       skillReasons.push("keyword");
     }
 
-    const routingKeywordMatch = skill.routingHints?.keywords.some((keyword) => text.includes(keyword.toLowerCase()));
+    const routingKeywordMatch = skill.routingHints?.keywords.some(matches);
     if (routingKeywordMatch) {
       skillReasons.push("routing_keyword");
     }
 
-    const routingPhraseMatch = skill.routingHints?.phrases.some((phrase) => text.includes(phrase.toLowerCase()));
+    const routingPhraseMatch = skill.routingHints?.phrases.some(matches);
     if (routingPhraseMatch) {
       skillReasons.push("routing_phrase");
     }

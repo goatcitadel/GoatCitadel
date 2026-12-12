@@ -63,6 +63,24 @@ test("resolveBootstrapPlan builds only stale runtime packages in auto mode", (t)
   assert.match(plan.reason, /@test\/missing-package \(package not found\)/);
 });
 
+test("auto bootstrap detects a changed nested input without a separate existence probe per file", (t) => {
+  const tmp = tempRepo(t);
+  createWorkspacePackage(tmp.path, "nested", "@test/nested", { sourceMtimeMs: 1_000, outputMtimeMs: 2_000 });
+  const nested = path.join(tmp.path, "packages", "nested", "src", "deep", "value.ts");
+  fs.mkdirSync(path.dirname(nested), { recursive: true });
+  fs.writeFileSync(nested, "export const value = 2;\n", "utf8");
+  setMtime(nested, 3_000);
+  const probes = t.mock.method(fs, "existsSync");
+
+  const plan = resolveBootstrapPlan(tmp.path, ["@test/nested"], "auto");
+  assert.deepEqual(plan.packages, ["@test/nested"]);
+  assert.match(plan.reason, /inputs newer than dist/);
+  assert.equal(
+    probes.mock.calls.some((call) => call.arguments[0] === nested),
+    false,
+  );
+});
+
 test("resolveBootstrapPlan keeps forced bootstrap modes explicit", (t) => {
   const tmp = tempRepo(t);
   createWorkspacePackage(tmp.path, "fresh", "@test/fresh", {

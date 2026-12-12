@@ -44,7 +44,12 @@ type AsyncSystemSettingsRepository = Omit<
   "get" | "set" | "compareAndSet"
 > & {
   get<T = unknown>(key: string): Promise<SystemSettingRecord<T> | undefined>;
-  set<T>(key: string, value: T, now?: string, telegramPoll?: TelegramPollCursorWriteGuard): Promise<SystemSettingRecord<T>>;
+  set<T>(
+    key: string,
+    value: T,
+    now?: string,
+    telegramPoll?: TelegramPollCursorWriteGuard,
+  ): Promise<SystemSettingRecord<T>>;
   compareAndSet<T>(
     key: string,
     expected: SystemSettingRecord<unknown> | undefined,
@@ -97,9 +102,14 @@ export type AsyncStorage = AsyncStorageShape & {
   runImmediateTransaction: AsyncImmediateTransactionMethod;
 };
 
-interface LocalTransactionContext {
+interface OperationQueue {
+  tail: Promise<void>;
+}
+
+interface LocalTransactionContext extends OperationQueue {
   id: string;
   depth: number;
+  settled?: boolean;
 }
 
 /**
@@ -128,7 +138,7 @@ export function createLocalAsyncStorage(storage: Storage): AsyncStorage {
 
 class LocalAsyncStorageClient {
   private readonly transactionContext = new AsyncLocalStorage<LocalTransactionContext>();
-  private operationTail: Promise<void> = Promise.resolve();
+  private readonly operations: OperationQueue = { tail: Promise.resolve() };
   private closePromise?: Promise<void>;
   private closed = false;
   private savepointCounter = 0;
@@ -283,10 +293,15 @@ class LocalAsyncStorageClient {
 
   private runTransaction<T>(mode: DbTransactionMode, callback: () => T | Promise<T>): Promise<Awaited<T>> {
     const current = this.transactionContext.getStore();
-    if (current) {
-      return this.executeTransaction(mode, { id: current.id, depth: current.depth + 1 }, callback);
-    }
-    return this.schedule(() => this.executeTransaction(mode, { id: randomUUID(), depth: 0 }, callback));
+    // Each level gets its own queue. Siblings (including ordinary writes) wait
+    // for the savepoint to close, while descendants can still make progress.
+    return this.schedule(() =>
+      this.executeTransaction(
+        mode,
+        { id: current?.id ?? randomUUID(), depth: current ? current.depth + 1 : 0, tail: Promise.resolve() },
+        callback,
+      ),
+    );
   }
 
   private async executeTransaction<T>(
@@ -299,7 +314,15 @@ class LocalAsyncStorageClient {
     if (savepoint) database.exec(`SAVEPOINT ${savepoint}`);
     else database.beginCompatibilityTransaction(context.id, mode);
     try {
-      const result = await this.transactionContext.run(context, callback);
+      let result: Awaited<T>;
+      try {
+        result = await this.transactionContext.run(context, callback);
+      } finally {
+        // Promise.all can reject with another sibling still in flight. Do not
+        // let that sibling write outside the parent's rollback boundary.
+        context.settled = true;
+        await context.tail;
+      }
       if (savepoint) database.exec(`RELEASE SAVEPOINT ${savepoint}`);
       else database.commitCompatibilityTransaction(context.id);
       return result as Awaited<T>;
@@ -322,15 +345,19 @@ class LocalAsyncStorageClient {
     if (this.closed) {
       return Promise.reject(new Error("Local async storage client is already closed."));
     }
-    if (this.transactionContext.getStore()) {
-      return Promise.resolve().then(operation) as Promise<Awaited<T>>;
+    const context = this.transactionContext.getStore();
+    if (context?.settled) {
+      return Promise.reject(new Error("Local async storage transaction is already settled."));
     }
-    return this.enqueueUnchecked(operation);
+    return this.enqueueUnchecked(operation, context);
   }
 
-  private enqueueUnchecked<T>(operation: () => T | Promise<T>): Promise<Awaited<T>> {
-    const result = this.operationTail.then(operation, operation) as Promise<Awaited<T>>;
-    this.operationTail = result.then(
+  private enqueueUnchecked<T>(
+    operation: () => T | Promise<T>,
+    queue: OperationQueue = this.operations,
+  ): Promise<Awaited<T>> {
+    const result = queue.tail.then(operation, operation) as Promise<Awaited<T>>;
+    queue.tail = result.then(
       () => undefined,
       () => undefined,
     );

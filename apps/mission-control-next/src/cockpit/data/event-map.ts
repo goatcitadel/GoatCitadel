@@ -17,6 +17,20 @@ export type EventResolution =
 type Rule = (event: RealtimeEvent) => EventEffect | "ignore" | undefined;
 const effect = (keys: readonly QueryKey[], refresh: readonly RefreshTopic[]): EventEffect => ({ keys, refresh });
 
+const SCRIPT_WRITERS = new Set(["fs.write", "fs.patch", "artifacts.create", "documents.create", "project.files.save"]);
+
+function changesScriptInventory(event: RealtimeEvent): boolean {
+  if (event.source === "files") return true;
+  if (event.source === "capabilities") {
+    return event.eventType === "code_mode_run_created" || event.eventType === "code_mode_run_completed";
+  }
+  return (
+    event.eventType === "tool_invoked" &&
+    typeof event.payload?.toolName === "string" &&
+    SCRIPT_WRITERS.has(event.payload.toolName)
+  );
+}
+
 /** Many owners publish `eventType: "system"` and name the real signal in `payload.type`. */
 export function realtimeEventKind(event: RealtimeEvent): string {
   const payloadType = event.payload?.type;
@@ -278,6 +292,7 @@ const REPLAY_GAP_TOPICS: readonly RefreshTopic[] = [
 const REPLAY_GAP_EFFECT = effect(
   [
     ...REPLAY_GAP_TOPICS.map((topic): QueryKey => [topic]),
+    queryKeys.scripts(),
     ["capability"],
     ["change-plan"],
     ["library"],
@@ -296,6 +311,12 @@ export function resolveRealtimeEvent(event: RealtimeEvent): EventResolution {
   if (IGNORED_TYPES.has(realtimeEventKind(event)) || IGNORED_SOURCES.has(event.source)) return { kind: "ignored" };
   const result = SOURCE_RULES.get(event.source)?.(event);
   if (result === "ignore") return { kind: "ignored" };
+  if (result && changesScriptInventory(event)) {
+    return {
+      kind: "mapped",
+      effect: effect([...result.keys, queryKeys.scripts(event.links?.workspaceId)], result.refresh),
+    };
+  }
   if (result) return { kind: "mapped", effect: result };
   const topics = deriveRealtimeRefresh(event).topics.filter((topic) => topic !== "surface");
   return { kind: "unmapped", topics };

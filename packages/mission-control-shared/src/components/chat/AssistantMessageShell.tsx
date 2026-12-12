@@ -34,7 +34,15 @@ export function AssistantMessageContainer({
       return;
     }
     try {
-      await copyTextToClipboard(content);
+      // The native fast path can mount the copy button before the Markdown body loads.
+      // Keep the parser lazy for plain replies and never copy hidden spoken text.
+      const visible =
+        content.includes("[[") || (running && content.endsWith("["))
+          ? (await import("@goatcitadel/contracts/voice-reply-tags")).hideVoiceReplyTags(content, {
+              streaming: running,
+            })
+          : content;
+      await copyTextToClipboard(visible);
       setCopyState("copied");
     } catch {
       setCopyState("failed");
@@ -92,7 +100,6 @@ export function AssistantMessageContainer({
     </div>
   );
 }
-
 
 export async function copyTextToClipboard(content: string): Promise<void> {
   if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {

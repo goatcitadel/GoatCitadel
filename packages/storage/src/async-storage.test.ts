@@ -81,6 +81,62 @@ test("SQLite async storage serializes unrelated work behind an owned async trans
   }
 });
 
+test("SQLite async storage isolates sibling savepoints and parent writes while allowing deeper nesting", async () => {
+  const storage = createStorage();
+  try {
+    await storage.runImmediateTransaction(async () => {
+      const outcomes = await Promise.allSettled([
+        storage.runImmediateTransaction(async () => {
+          await storage.sessions.upsert(session("failed-sibling"));
+          await waitForImmediate();
+          throw new Error("sibling failure");
+        }),
+        storage.gatewaySql.runImmediateTransaction(async () => {
+          await storage.db.transaction("immediate", async () => {
+            await storage.sessions.upsert(session("committed-grandchild"));
+          });
+        }),
+        storage.sessions.upsert(session("parent-write")),
+      ]);
+      assert.equal(outcomes[0].status, "rejected");
+      assert.equal(outcomes[1].status, "fulfilled");
+      assert.equal(outcomes[2].status, "fulfilled");
+      assert.match(outcomes[0].reason.message, /sibling failure/);
+    });
+    await assert.rejects(storage.sessions.getBySessionId("failed-sibling"), NotFoundError);
+    for (const id of ["committed-grandchild", "parent-write"]) {
+      assert.equal((await storage.sessions.getBySessionId(id)).sessionId, id);
+    }
+  } finally {
+    await storage.close();
+  }
+});
+
+test("SQLite async storage finishes pending sibling savepoints before rolling back their parent", async () => {
+  const storage = createStorage();
+  try {
+    await assert.rejects(
+      storage.runImmediateTransaction(async () => {
+        await Promise.all([
+          storage.runImmediateTransaction(() => {
+            throw new Error("rollback siblings");
+          }),
+          storage.runImmediateTransaction(async () => {
+            await waitForImmediate();
+            await storage.sessions.upsert(session("delayed-sibling"));
+          }),
+        ]);
+      }),
+      /rollback siblings/,
+    );
+    await waitForImmediate();
+    await assert.rejects(storage.sessions.getBySessionId("delayed-sibling"), NotFoundError);
+    assert.equal((await storage.sessions.upsert(session("next-write"))).sessionId, "next-write");
+  } finally {
+    await storage.close();
+  }
+});
+
 test("SQLite async storage uses savepoints for nested transaction rollback", async () => {
   const storage = createStorage();
   try {

@@ -36,6 +36,13 @@ export class RealtimeEventRepository {
 
   public constructor(private readonly db: DatabaseClient) {
     const optionalCursorCreatedAt = db.dialect === "postgres" ? "CAST(@cursorCreatedAt AS TEXT)" : "@cursorCreatedAt";
+    // Match only the persisted event link, just like Work History. Keep global reads
+    // (including SSE replay) unchanged and skip JSON extraction on that path.
+    const workspaceLink =
+      db.dialect === "postgres"
+        ? `CAST(payload_json AS jsonb) -> '${REALTIME_EVENT_LINKS_KEY}' ->> 'workspaceId'`
+        : `json_extract(payload_json, '$.${REALTIME_EVENT_LINKS_KEY}.workspaceId')`;
+    const inWorkspace = `(CAST(@workspaceId AS TEXT) IS NULL OR ${workspaceLink} = @workspaceId)`;
     this.allocateSequenceStmt = db.prepare(`
       UPDATE realtime_event_sequence_state
       SET last_sequence = last_sequence + 1
@@ -59,13 +66,14 @@ export class RealtimeEventRepository {
 
     this.listLatestStmt = db.prepare(`
       SELECT * FROM realtime_events
+      WHERE ${inWorkspace}
       ORDER BY sequence DESC
       LIMIT @limit
     `);
 
     this.listBySequenceStmt = db.prepare(`
       SELECT * FROM realtime_events
-      WHERE sequence < @cursorSequence
+      WHERE sequence < @cursorSequence AND ${inWorkspace}
       ORDER BY sequence DESC
       LIMIT @limit
     `);
@@ -88,7 +96,7 @@ export class RealtimeEventRepository {
 
     this.listStmt = db.prepare(`
       SELECT * FROM realtime_events
-      WHERE (
+      WHERE ${inWorkspace} AND (
         ${optionalCursorCreatedAt} IS NULL
         OR created_at < @cursorCreatedAt
         OR (created_at = @cursorCreatedAt AND event_id < @cursorEventId)
@@ -211,12 +219,13 @@ export class RealtimeEventRepository {
     return { event, inserted: write.inserted };
   }
 
-  public list(limit: number, cursor?: string): RealtimeEvent[] {
+  public list(limit: number, cursor?: string, workspaceId?: string): RealtimeEvent[] {
     const sequenceCursor = parseSequenceCursor(cursor);
     if (sequenceCursor !== undefined) {
       const rows = this.listBySequenceStmt.all({
         limit,
         cursorSequence: sequenceCursor,
+        workspaceId: workspaceId ?? null,
       });
       return toRealtimeEventRows(rows).map(mapRealtimeEventRow);
     }
@@ -226,9 +235,10 @@ export class RealtimeEventRepository {
       ? this.listStmt.all({
           limit,
           cursorCreatedAt: parsedCursor.timestamp,
+          workspaceId: workspaceId ?? null,
           cursorEventId: parsedCursor.key,
         })
-      : this.listLatestStmt.all({ limit });
+      : this.listLatestStmt.all({ limit, workspaceId: workspaceId ?? null });
 
     return toRealtimeEventRows(rows).map(mapRealtimeEventRow);
   }
@@ -255,14 +265,17 @@ export class RealtimeEventRepository {
       oldestSequence: typeof row?.oldest_sequence === "number" ? row.oldest_sequence : undefined,
       newestSequence: typeof row?.newest_sequence === "number" ? row.newest_sequence : undefined,
       ...(typeof row?.last_pruned_sequence === "number" && row.last_pruned_sequence > 0
-        ? { lastPrunedSequence: row.last_pruned_sequence } : {}),
+        ? { lastPrunedSequence: row.last_pruned_sequence }
+        : {}),
     };
   }
 
   public pruneOlderThan(cutoffIso: string): number {
     return this.db.transaction("immediate", () => {
       this.lockRetention();
-      const boundary = this.ageBoundaryStmt.get({ cutoff: cutoffIso }) as { through_sequence?: number | null } | undefined;
+      const boundary = this.ageBoundaryStmt.get({ cutoff: cutoffIso }) as
+        | { through_sequence?: number | null }
+        | undefined;
       return this.pruneThrough(boundary?.through_sequence);
     });
   }
@@ -277,7 +290,9 @@ export class RealtimeEventRepository {
         return 0;
       }
       const overflowRows = totalRows - normalizedMaxRows;
-      const boundary = this.overflowBoundaryStmt.get({ overflowRows }) as { through_sequence?: number | null } | undefined;
+      const boundary = this.overflowBoundaryStmt.get({ overflowRows }) as
+        | { through_sequence?: number | null }
+        | undefined;
       return this.pruneThrough(boundary?.through_sequence);
     });
   }

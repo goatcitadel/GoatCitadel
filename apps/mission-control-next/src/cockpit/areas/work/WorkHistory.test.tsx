@@ -68,6 +68,7 @@ it("names each history link by its destination and row", async () => {
     ),
   );
   await vi.waitFor(() => expect(container.textContent).toContain("Release notes"));
+  expect(fetchRealtimeEvents).toHaveBeenCalledWith(100, undefined, "workspace-a");
   const names = [...container.querySelectorAll("a")].map((link) => link.textContent);
   expect(names).toContain("Open conversation: Release notes");
   expect(names).toContain("Open conversation: Budget review");

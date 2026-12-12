@@ -33,7 +33,7 @@ export function WorkHistory() {
   const streamOpen = useEventStreamStatus().state === "open";
   const activity = useQuery({
     queryKey: queryKeys.workActivity(workspaceId),
-    queryFn: () => fetchRealtimeEvents(100),
+    queryFn: () => fetchRealtimeEvents(100, undefined, workspaceId),
     refetchInterval: streamOpen ? false : ACTIVITY_FALLBACK_MS,
   });
   const history =

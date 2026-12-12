@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { selectByMmr } from "./mmr.js";
 
 describe("selectByMmr", () => {
+  it("discards invalid scores and falls back to score order for an invalid lambda", () => {
+    const high = { id: "high", score: 2, text: "first" };
+    const low = { id: "low", score: 1, text: "last" };
+    const invalid = [NaN, Infinity, -Infinity].map((score) => ({ ...low, score }));
+    for (const lambda of [0.7, NaN, 1]) {
+      expect(selectByMmr([high, ...invalid, low], { lambda, limit: 3 })).toEqual([high, low]);
+      expect(selectByMmr(invalid, { lambda, limit: 1 })).toEqual([]);
+    }
+  });
+
   it("MMR drops near-duplicates", () => {
     const picked = selectByMmr(
       [

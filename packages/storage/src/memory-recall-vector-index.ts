@@ -104,9 +104,9 @@ export class MemoryRecallVectorIndex {
 // This fixed program accepts data over structured-clone messages; it never evaluates source text.
 const WORKER_SOURCE = String.raw`
 const {parentPort,workerData} = require('node:worker_threads');
-let identity = '', status = 'building';
-let rows = new Map(), excluded = new Set();
-const key = input => JSON.stringify([input.workspaceId,input.sessionId || null,input.generation,input.profile.profileId,input.profile.provider,input.profile.modelId,input.profile.dimensions,input.profile.version,input.profile.status]);
+let current, previous;
+const key = input => JSON.stringify([input.workspaceId,input.sessionId ?? null,input.generation,input.profile.profileId,input.profile.provider,input.profile.modelId,input.profile.dimensions,input.profile.version,input.profile.status]);
+const sourceCount = rows => new Set([...rows.values()].map(row => row.sourceType + ':' + row.sourceRef)).size;
 const supported = profile => profile && profile.status === 'active' && ['remote','llamacpp'].includes(profile.provider) && Number.isInteger(profile.dimensions) && profile.dimensions > 0 && profile.dimensions <= 4096;
 const normalize = (values,dimensions) => {
   if (!Array.isArray(values) || values.length !== dimensions || !values.every(Number.isFinite)) return;
@@ -117,11 +117,19 @@ const normalize = (values,dimensions) => {
 parentPort.on('message',message => {
   try {
     const {command,input} = message;
+    const identity = key(input);
     let result;
     if (command === 'begin') {
-      identity = key(input); rows = new Map(); excluded = new Set();
-      status = supported(input.profile) ? 'building' : 'profile_incompatible';
-    } else if (command === 'append' && key(input) === identity && status === 'building') {
+      // Retain one sealed, independently filtered scope. A corpus change or
+      // explicit refresh of the same scope must never expose the old rows.
+      previous = current?.status === 'ready' && current.generation === input.generation && current.identity !== identity
+        ? current : undefined;
+      current = {
+        identity, generation:input.generation, rows:new Map(), excluded:new Set(),
+        status:supported(input.profile) ? 'building' : 'profile_incompatible'
+      };
+    } else if (command === 'append' && current?.identity === identity && current.status === 'building') {
+      const {rows,excluded} = current;
       for (const entry of input.entries) {
         const rowKey = entry.sourceType + ':' + entry.sourceRef + (entry.vectorRef ? ':' + entry.vectorRef : '');
         const metadata = entry.metadata || {};
@@ -130,15 +138,19 @@ parentPort.on('message',message => {
         if (!vector) {rows.delete(rowKey);excluded.add(rowKey);continue;}
         excluded.delete(rowKey);
         rows.set(rowKey,{sourceType:entry.sourceType,sourceRef:entry.sourceRef,vector});
-        if (rows.size > workerData.maxEntries) {rows.clear();status = 'over_capacity';break;}
+        if (previous && rows.size + previous.rows.size > workerData.maxEntries) previous = undefined;
+        if (rows.size > workerData.maxEntries) {rows.clear();current.status = 'over_capacity';break;}
       }
-    } else if (command === 'seal' && key(input) === identity && status === 'building') status = 'ready';
-    else if (command === 'search') {
-      const actualStatus = !supported(input.profile) ? 'profile_incompatible' : key(input) !== identity ? 'building' : status;
-      result = {status:actualStatus,hits:[],indexedCount:new Set([...rows.values()].map(row=>row.sourceType+':'+row.sourceRef)).size,unindexedCount:excluded.size};
+    } else if (command === 'seal' && current?.identity === identity && current.status === 'building') {
+      current.indexedCount = sourceCount(current.rows);
+      current.status = 'ready';
+    } else if (command === 'search') {
+      const scope = current?.identity === identity ? current : previous?.identity === identity ? previous : undefined;
+      const actualStatus = !supported(input.profile) ? 'profile_incompatible' : scope?.status ?? 'building';
+      result = {status:actualStatus,hits:[],indexedCount:scope ? scope.indexedCount ?? sourceCount(scope.rows) : 0,unindexedCount:scope?.excluded.size ?? 0};
       const vector = normalize(input.vector,input.profile.dimensions);
       if (actualStatus === 'ready' && vector) {
-        for (const row of rows.values()) {
+        for (const row of scope.rows.values()) {
           let score = 0;
           for (let i=0;i<vector.length;i++) score += vector[i]*row.vector[i];
           if (score > 0) result.hits.push({sourceType:row.sourceType,sourceRef:row.sourceRef,score:Math.max(-1,Math.min(1,score))});

@@ -928,21 +928,15 @@ export class MeshCapabilityPublicationService {
       return undefined;
     }
     const nowIso = this.nowIso();
-    const extended =
-      lease.expiresAt > nowIso
-        ? await this.storage.mesh.renewLease(
-            current.publicationLeaseKey,
-            identity.nodeId,
-            lease.fencingToken,
-            this.leaseTtlSeconds,
-            nowIso,
-          )
-        : await this.storage.mesh.acquireLease(
-            current.publicationLeaseKey,
-            identity.nodeId,
-            this.leaseTtlSeconds,
-            nowIso,
-          );
+    // Reacquiring after expiry always creates a new fence and publisher generation.
+    if (lease.expiresAt <= nowIso) return undefined;
+    const extended = await this.storage.mesh.renewLease(
+      current.publicationLeaseKey,
+      identity.nodeId,
+      lease.fencingToken,
+      this.leaseTtlSeconds,
+      nowIso,
+    );
     if (extended.fencingToken !== current.publicationLeaseFencingToken) {
       return undefined;
     }
