@@ -41,6 +41,16 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  fastify.post("/api/v1/browser-errands/:errandId/finish", operatorOnly, async (request, reply) => {
+    try {
+      const { errandId } = errandParamsSchema.parse(request.params);
+      const accepted = fastify.gatewayRuntime.browserErrandService.finish(errandId);
+      if (!accepted) return reply.code(409).send({ error: "Wait for the current browser action to finish." });
+      return reply.send({ accepted });
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
   fastify.post("/api/v1/browser-errands/:errandId/stop", operatorOnly, async (request, reply) => {
     try {
       const { errandId } = errandParamsSchema.parse(request.params);

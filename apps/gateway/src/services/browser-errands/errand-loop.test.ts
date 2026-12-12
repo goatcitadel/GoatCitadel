@@ -139,6 +139,13 @@ describe("desktop errand surface", () => {
     app: "outlook",
   } as const;
 
+  it("keeps the fixed desktop limit without any extra model requests", async () => {
+    const { deps, requests } = desktopDeps([toolReply("computer", { actions: [{ type: "wait" }] })]);
+    const outcome = await runErrandLoop(deps, { goal: "wait" });
+    expect(outcome).toMatchObject({ status: "step_limit", steps: 60, modelRequests: 60 });
+    expect(requests).toHaveLength(60);
+  });
+
   it("bounds coordinates and action count to the desktop surface and dispatches only after approval", async () => {
     const { deps, requests, ran } = desktopDeps([
       toolReply("computer", { actions: [{ type: "click", x: 640, y: 0 }], about_to: "Outside the frame" }),
@@ -454,11 +461,226 @@ describe("runErrandLoop", () => {
     expect(requests[1]!.messages.some((m) => m.role === "assistant")).toBe(false);
   });
 
-  it("stops at 60 steps with status step_limit", async () => {
-    const { deps } = makeDeps([click()]);
+  it("never executes a tool returned during the last text-only request", async () => {
+    const { deps, ran, requests } = makeDeps([click()]);
     const outcome = await runErrandLoop(deps, { goal: "x" });
     expect(outcome.status).toBe("step_limit");
     expect(outcome.steps).toBe(60);
+    expect(ran).toHaveLength(60);
+    expect(requests).toHaveLength(61);
+    expect(requests.at(-1)?.tools).toBeUndefined();
+  });
+
+  it("uses the last observation to report partial findings even when no more actions are allowed", async () => {
+    const { deps, requests } = makeDeps([
+      ...Array.from({ length: 60 }, () => toolReply("computer", { actions: [{ type: "wait" }] })),
+      textReply("Best so far $99"),
+    ]);
+    const outcome = await runErrandLoop(deps, { goal: "compare" });
+    expect(outcome).toMatchObject({ status: "step_limit", steps: 60, modelRequests: 61 });
+    expect(outcome.summary).toContain("Best so far $99");
+    expect(requests[55]?.messages.at(-1)?.content).toContain("five more steps");
+    expect(requests.at(-1)?.messages.at(-1)?.content).toContain("Browsing has ended");
+  });
+
+  it("extends for a newly opened listing without web_search and ends normally after step 60", async () => {
+    const { deps, browser, ran, requests } = makeDeps([
+      ...Array.from({ length: 61 }, () => click()),
+      textReply("Found the lowest price"),
+    ]);
+    browser.captureForModel.mockImplementation(async () => Buffer.from(String(ran.length)));
+    browser.currentUrl.mockImplementation(() =>
+      ran.length < 60 ? "https://shop.example/" : "https://shop.example/box",
+    );
+    const outcome = await runErrandLoop(deps, { goal: "compare" });
+    expect(outcome).toMatchObject({ status: "done", steps: 61, modelRequests: 62 });
+    expect(requests[60]?.tools).toBeDefined();
+  });
+
+  it("does not renew a block on old leads, tracking parameters, or repeated actions", async () => {
+    const searchWeb = vi.fn(async (query: string) => ({
+      results: [{ title: "Box", url: "https://example.org/box?utm_source=" + query, snippet: "$99" }],
+    }));
+    const { deps, requests } = makeDeps(
+      [
+        ...Array.from({ length: 59 }, () => toolReply("computer", { actions: [{ type: "wait" }] })),
+        toolReply("web_search", { query: "a" }),
+        ...Array.from({ length: 14 }, () => toolReply("computer", { actions: [{ type: "wait" }] })),
+        toolReply("web_search", { query: "b" }),
+        textReply("Best price found $99"),
+      ],
+      { searchWeb },
+    );
+    const outcome = await runErrandLoop(deps, { goal: "compare" });
+    expect(outcome).toMatchObject({ status: "step_limit", steps: 75, modelRequests: 76 });
+    expect(outcome.summary).toContain("75-step");
+    expect(requests.at(-1)?.tools).toBeUndefined();
+  });
+
+  it("keeps the step-60 price on provider failure, without a second visit or another action", async () => {
+    const url = "https://store.example/box";
+    const finding = {
+      subject: "Beta box",
+      fact: "In stock",
+      seller: "Store",
+      stock: "available",
+      currency: "USD",
+      price: 89,
+      shipping: 10,
+    };
+    const saved = vi.fn(async () => undefined);
+    const { deps, browser, ran } = makeDeps(
+      [
+        toolReply("web_search", { query: "box" }),
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        ...Array.from({ length: 57 }, () => toolReply("computer", { actions: [{ type: "wait" }] })),
+        toolReply("computer", { findings: [finding], actions: [{ type: "screenshot" }] }),
+      ],
+      {
+        searchWeb: async () => ({ results: [{ title: "Box", snippet: "$2", url }] }),
+        onResearch: saved,
+        verifyPage: async (page, o) => page === url && o.price === 89,
+      },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const invoke = deps.callModel;
+    let requests = 0;
+    deps.callModel = (req) => {
+      if (++requests > 60) throw new Error("offline");
+      return invoke(req);
+    };
+    const outcome = await runErrandLoop(deps, { goal: "compare prices" });
+    expect(outcome).toMatchObject({
+      status: "failed",
+      steps: 60,
+      research: { partial: true, stepLimit: 75, best: { subtotal: 99 } },
+    });
+    expect(outcome.summary).toContain("subtotal 99.00");
+    expect(outcome.summary).not.toContain("$2");
+    expect(saved).toHaveBeenCalledWith(
+      expect.objectContaining({ best: expect.objectContaining({ subtotal: 99 }) }),
+      true,
+    );
+  });
+
+  it("batches at most two independent searches and orders the merged leads deterministically", async () => {
+    let busy = 0,
+      peak = 0;
+    const searchWeb = vi.fn(async (query: string) => {
+      peak = Math.max(peak, ++busy);
+      if (query === "a") await new Promise((resolve) => setTimeout(resolve, 5));
+      busy--;
+      return {
+        results: [{ title: query === "a" ? "Cards" : "Booster", url: "https://shop.example/" + query, snippet: "" }],
+      };
+    });
+    const { deps, requests } = makeDeps([toolReply("web_search", { query: "a", secondQuery: "b" }), textReply("ok")], {
+      parallelSearch: true,
+      searchWeb,
+    });
+    await runErrandLoop(deps, { goal: "find booster prices" });
+    const text = JSON.stringify(requests[1]?.messages.at(-1));
+    expect(peak).toBe(2);
+    expect(text.indexOf("Booster")).toBeLessThan(text.indexOf("Cards"));
+    expect(searchWeb).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps useful results on a partial search failure and does not add calls to a lookup", async () => {
+    const { deps, requests } = makeDeps(
+      [toolReply("web_search", { query: "hours", secondQuery: "tickets" }), textReply("Open")],
+      {
+        parallelSearch: true,
+        tunedBudget: true,
+        searchWeb: async (query) => {
+          if (query === "tickets") throw new Error("offline");
+          return { results: [{ title: "Open Monday", url: "https://museum.example/hours", snippet: "" }] };
+        },
+      },
+    );
+    const outcome = await runErrandLoop(deps, { goal: "Look up the museum hours" });
+    expect(outcome).toMatchObject({ status: "done", modelRequests: 2, research: { stepLimit: 15, searches: 2 } });
+    expect(JSON.stringify(requests[1]?.messages.at(-1))).toContain("Open Monday");
+  });
+
+  it("respects an operator finish requested during a model call", async () => {
+    let finish = false;
+    const { deps, ran, requests } = makeDeps([click(), textReply("Summary")], { finishRequested: () => finish });
+    const invoke = deps.callModel;
+    deps.callModel = (req) => {
+      finish = true;
+      return invoke(req);
+    };
+    const result = await runErrandLoop(deps, { goal: "compare" });
+    expect(ran).toHaveLength(0);
+    expect(requests.at(-1)?.tools).toBeUndefined();
+    expect(result.summary).toContain("Summary");
+  });
+
+  it("requires page evidence after one extension for unchecked links", async () => {
+    let count = 0;
+    const searchWeb = vi.fn(async () => ({
+      results: [{ title: "Box", url: "https://example.org/box?id=" + ++count, snippet: "$99" }],
+    }));
+    const { deps } = makeDeps([toolReply("web_search", { query: "box" })], { searchWeb });
+    const outcome = await runErrandLoop(deps, { goal: "compare" });
+    expect(outcome).toMatchObject({ status: "step_limit", steps: 75, modelRequests: 76 });
+    expect(searchWeb).toHaveBeenCalledTimes(75);
+  });
+
+  it("steers past duplicate results and restores search after opening an unchecked listing", async () => {
+    const searchWeb = vi.fn(async () => ({
+      results: [{ title: "Box", url: "https://example.org/box", snippet: "$99" }],
+    }));
+    const { deps, browser, requests, ran } = makeDeps(
+      [
+        ...["a", "b", "c", "d", "ignored"].map((query) => toolReply("web_search", { query }, query)),
+        click(),
+        textReply("Verified"),
+      ],
+      { searchWeb },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? "https://example.org/box" : "about:blank"));
+    await runErrandLoop(deps, { goal: "compare" });
+    expect(searchWeb).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(requests[2]?.messages.at(-1))).toContain("Move on");
+    expect(JSON.stringify(requests[4]?.tools)).not.toContain("web_search");
+    expect(JSON.stringify(requests[4]?.tools)).toContain("hand_over");
+    expect(JSON.stringify(requests[6]?.tools)).toContain("web_search");
+  });
+
+  it("keeps a new variant among repeated links and ignores query order and tracking changes", async () => {
+    const searchWeb = vi.fn(async (query: string) => ({
+      results:
+        query === "first"
+          ? [{ title: "old", url: "https://www.shop.example/box/?id=1&variant=a", snippet: "" }]
+          : [
+              { title: "duplicate", url: "https://shop.example/box?variant=a&gclid=123&id=1#price", snippet: "" },
+              { title: "fresh", url: "https://shop.example/box?id=1&variant=b", snippet: "" },
+            ],
+    }));
+    const { deps, requests } = makeDeps(
+      [toolReply("web_search", { query: "first" }), toolReply("web_search", { query: "second" }), textReply("ok")],
+      { searchWeb },
+    );
+    await runErrandLoop(deps, { goal: "compare" });
+    const result = JSON.stringify(requests[2]?.messages.at(-1));
+    expect(result).toContain("fresh");
+    expect(result).not.toContain("duplicate");
+  });
+
+  it("reserves a summary near the active deadline without allowing another action", async () => {
+    let clock = 0;
+    const { deps, ran, requests } = makeDeps([click(), textReply("Best so far")], {
+      now: () => clock,
+      onProgress: () => {
+        clock = 20 * 60_000 - 15_000;
+      },
+    });
+    const outcome = await runErrandLoop(deps, { goal: "compare" });
+    expect(outcome.status).toBe("time_limit");
+    expect(outcome.summary).toContain("Best so far");
+    expect(requests.at(-1)?.tools).toBeUndefined();
+    expect(ran).toHaveLength(1);
   });
 
   it("stops at the active time limit", async () => {

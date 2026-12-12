@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
   fetchBrowserErrandStatus,
+  finishBrowserErrand,
+  continueBrowserResearch,
+  canContinueBrowserResearch,
   stopBrowserErrand,
   type BrowserErrandOutcome,
   type BrowserErrandStatus,
@@ -61,12 +64,15 @@ const count = (value: unknown): number | undefined =>
 
 /** The status the Gateway can no longer give (after a restart), read back from the tool run's own result. */
 function statusFromResult(toolRunId: string, result: Record<string, unknown>): BrowserErrandStatus | undefined {
-  const outcome = text(result.outcome);
+  const saved = result.research as BrowserErrandStatus["research"];
+  const research = saved?.version === 1 && Array.isArray(saved.findings) ? saved : undefined;
+  const outcome = text(result.outcome) ?? (research?.partial ? "failed" : undefined);
   if (!outcome || !OUTCOMES.has(outcome)) return undefined;
   const finalAttachmentId = text(result.finalScreenshotAttachmentId);
   const summary = text(result.summary);
   return {
     errandId: "",
+    research,
     toolRunId,
     state: "finished",
     stepCount: count(result.steps) ?? 0,
@@ -103,6 +109,7 @@ export function liveStepCopy(view: BrowserErrandStatus): string {
  * 2 s, so none of its text is a live region: a screen reader would hear every step.
  */
 export function ChatBrowserErrandCard(props: {
+  sessionId?: string;
   toolRunId: string;
   /** The tool run's result, once it has one. */
   fallbackResult?: Record<string, unknown>;
@@ -164,10 +171,32 @@ export function ChatBrowserErrandCard(props: {
     onError: (error) => setStopError(describeApiError(error).summary),
   });
 
-  const fromResult = fallbackResult ? statusFromResult(toolRunId, fallbackResult) : undefined;
+  const finish = useMutation({
+    mutationFn: (id: string) => finishBrowserErrand(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
+  });
+  const resume = useMutation({
+    mutationFn: (session: string) => continueBrowserResearch(session, toolRunId),
+    onSuccess: () => onApprovalWaiting?.(),
+  });
+  const fromResult =
+    fallbackResult && (!toolRunOpen || fallbackResult.outcome)
+      ? statusFromResult(toolRunId, fallbackResult)
+      : undefined;
   // A failed read keeps TanStack's last data, which may still say Running: the tool run's result wins then, and with
   // no result the read error is shown rather than a stale status.
   const view = query.isError ? fromResult : (query.data ?? fromResult);
+  const eligible = useQuery({
+    queryKey: ["browser-errands", "continue", props.sessionId, toolRunId],
+    enabled:
+      !!props.sessionId &&
+      view?.state === "finished" &&
+      !!view.research?.partial &&
+      !toolRunOpen &&
+      !fallbackResult?.researchContinued,
+    retry: false,
+    queryFn: ({ signal }) => canContinueBrowserResearch(props.sessionId!, toolRunId, signal),
+  });
   if (!view) {
     if (query.isError) {
       return <p className="mt-3 text-sm text-status-failed">{describeApiError(query.error).summary}</p>;
@@ -177,7 +206,9 @@ export function ChatBrowserErrandCard(props: {
     ) : null;
   }
 
-  const presentation = presentBrowserErrand(view.state, view.outcome);
+  const research = view.research;
+  const partial = research?.partial === true && research.findings.length > 0;
+  const presentation = presentBrowserErrand(view.state, view.outcome, partial);
   const finished = view.state === "finished";
   const answer = fallbackResult && view.outcome === "done" ? text(fallbackResult.answer) : undefined;
   const resultText =
@@ -209,7 +240,14 @@ export function ChatBrowserErrandCard(props: {
       ) : (
         <>
           <p className="mt-2 text-fg-secondary">{liveStepCopy(view)}</p>
-          {view.stepCount > 0 ? <p className="mt-1 text-xs text-fg-muted">Step {view.stepCount}</p> : null}
+          {view.stepCount > 0 ? (
+            <p className="mt-1 text-xs text-fg-muted">
+              Step {view.stepCount}
+              {research
+                ? ` of ${research.stepLimit} · ${plural(research.pages, "page")} checked · ${plural(research.findings.length, "finding")}`
+                : null}
+            </p>
+          ) : null}
         </>
       )}
       {imageId ? (
@@ -218,6 +256,81 @@ export function ChatBrowserErrandCard(props: {
           alt={finished ? "Final view of the browser window" : "Latest view of the browser window"}
           className={IMAGE_CLASS}
         />
+      ) : null}
+      {research ? (
+        <div className="mt-2 min-w-0 space-y-2 text-fg-secondary">
+          {!finished && research.reason ? (
+            <p role="status" className="text-xs text-fg-muted">
+              {research.reason}
+            </p>
+          ) : null}
+          {research.best?.subtotal !== undefined ? (
+            <p className="font-semibold text-fg">
+              Best observed subtotal · {research.best.currency} {research.best.subtotal.toFixed(2)}
+              <span className="block text-xs font-normal text-fg-muted">
+                Includes listed shipping. Taxes and other charges may apply.
+              </span>
+            </p>
+          ) : null}
+          {research.findings.length ? (
+            <details>
+              <summary className="cursor-pointer text-accent focus-visible:outline">
+                View results ({research.findings.length})
+              </summary>
+              <ul className="divide-y divide-line-subtle">
+                {research.findings.map((f) => (
+                  <li
+                    key={[f.source, f.subject, f.seller, f.step, f.fact, f.price].join("|")}
+                    className="break-words py-2"
+                  >
+                    <strong className="text-fg">{f.subject}</strong> · {f.seller} {f.source} {f.condition}
+                    <p>
+                      {f.fact}
+                      {f.price !== undefined
+                        ? ` · ${f.currency} ${f.price.toFixed(2)} · ${f.shipping === undefined ? "Shipping unknown" : "Shipping " + f.shipping.toFixed(2)}`
+                        : null}
+                      {f.fees !== undefined ? ` · Fees ${f.fees.toFixed(2)}` : null}
+                      {f.stock === "unavailable" ? " · Unavailable" : null}
+                      {f.conflict ? " · Conflicting information" : null}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {research.saveFailed ? <p role="alert">Some findings could not be saved for recovery.</p> : null}
+          {canStop && view.state === "running" ? (
+            <Button
+              size="sm"
+              disabled={finish.isPending || finish.isSuccess || research.finishing || stop.isPending}
+              onClick={() => finish.mutate(view.errandId)}
+            >
+              {finish.isPending || finish.isSuccess || research.finishing
+                ? "Finishing…"
+                : "Finish with current results"}
+            </Button>
+          ) : null}
+          {finished &&
+          partial &&
+          !toolRunOpen &&
+          props.sessionId &&
+          eligible.data === true &&
+          !eligible.isError &&
+          !fallbackResult?.researchContinued &&
+          view.outcome !== "declined" &&
+          view.outcome !== "expired" ? (
+            <Button
+              size="sm"
+              disabled={resume.isPending || resume.isSuccess}
+              onClick={() => resume.mutate(props.sessionId!)}
+            >
+              {resume.isPending ? "Starting research…" : resume.isSuccess ? "Research requested" : "Continue research"}
+            </Button>
+          ) : null}
+          {(finish.error && !finished) || resume.error ? (
+            <p role="alert">{describeApiError(resume.error ?? finish.error).summary}</p>
+          ) : null}
+        </div>
       ) : null}
       {finished && requests > 0 ? (
         <p className="mt-2 text-xs text-fg-muted">{plural(requests, "model request")}</p>
@@ -241,6 +354,7 @@ export function ChatBrowserErrandCards({
     .map((run) => (
       <ChatBrowserErrandCard
         key={run.toolRunId}
+        sessionId={run.sessionId}
         toolRunId={run.toolRunId}
         fallbackResult={run.result}
         toolRunOpen={run.status === "started" || run.status === "approval_required"}
