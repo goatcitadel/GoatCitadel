@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "@goatcitadel/contracts";
-import { ErrandOverlayError, type ComputerAction, type ErrandTargetInfo } from "@goatcitadel/policy-engine";
+import {
+  ErrandOverlayError,
+  type ComputerAction,
+  type ErrandActionDecision,
+  type ErrandTargetInfo,
+} from "@goatcitadel/policy-engine";
+import { ERRAND_MAX_ACTIVE_MS } from "./errand-constants.js";
 import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import { ERRAND_TARGET_CHANGED_AFTER_APPROVAL, runErrandLoop, type ErrandLoopDeps } from "./errand-loop.js";
 
@@ -52,7 +58,7 @@ function textReply(text: string): ChatCompletionResponse {
 const click = (about = "Click it", extra: Record<string, unknown> = {}) =>
   toolReply("computer", { actions: [{ type: "click", x: 5, y: 6, button: "left" }], about_to: about, ...extra });
 
-type BeforeAction = (action: ComputerAction, index: number) => Promise<"proceed" | "halt">;
+type BeforeAction = (action: ComputerAction, index: number) => Promise<ErrandActionDecision>;
 
 function makeDeps(replies: ChatCompletionResponse[], overrides: Partial<ErrandLoopDeps> = {}) {
   const requests: ChatCompletionRequest[] = [];
@@ -69,7 +75,8 @@ function makeDeps(replies: ChatCompletionResponse[], overrides: Partial<ErrandLo
     runActions: vi.fn(async (actions: ComputerAction[], before: BeforeAction) => {
       let count = 0;
       for (const [i, action] of actions.entries()) {
-        if ((await before(action, i)) === "halt") {
+        const decision = await before(action, i);
+        if (decision === "halt" || (typeof decision === "object" && decision.canDispatch?.() === false)) {
           return { ran: count, halted: true };
         }
         ran.push(action);
@@ -486,6 +493,51 @@ describe("runErrandLoop", () => {
     expect((await runErrandLoop(deps, { goal: "x" })).status).toBe("time_limit");
   });
 
+  it.each([click(), textReply("done")])(
+    "times out after a model response crosses the active deadline",
+    async (reply) => {
+      let clock = 0;
+      const { deps, browser } = makeDeps([], {
+        now: () => clock,
+        callModel: async () => {
+          clock = ERRAND_MAX_ACTIVE_MS;
+          return reply;
+        },
+      });
+      await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "time_limit" });
+      expect(browser.runActions).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks a second action if the first action uses the remaining active budget", async () => {
+    let clock = 0;
+    const batch = toolReply("computer", { actions: [{ type: "wait" }, { type: "wait" }], about_to: "Wait" });
+    const { deps, browser, ran } = makeDeps([batch, textReply("done")], { now: () => clock });
+    const original = browser.runActions.getMockImplementation()!;
+    browser.runActions.mockImplementation((actions, before) =>
+      original(actions, (action, index) => {
+        if (index === 1) clock = ERRAND_MAX_ACTIVE_MS;
+        return before(action, index);
+      }),
+    );
+    await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "time_limit" });
+    expect(ran).toEqual([{ type: "wait" }]);
+  });
+
+  it("checks the active deadline again when input is ready to dispatch", async () => {
+    let clock = 0;
+    const { deps, browser } = makeDeps([click(), textReply("done")], { now: () => clock });
+    browser.runActions.mockImplementation(async ([action], before) => {
+      const decision = await before(action!, 0);
+      if (typeof decision !== "object") throw new Error("Dispatch guard missing");
+      expect(decision.canDispatch?.()).toBe(true);
+      clock = ERRAND_MAX_ACTIVE_MS;
+      expect(decision.canDispatch?.()).toBe(false);
+      return { ran: 0, halted: true };
+    });
+    await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "time_limit" });
+  });
+
   it("time spent waiting on approval does not count toward 20 minutes", async () => {
     let clock = 0;
     const { deps, browser } = makeDeps([click(), textReply("ok")], {
@@ -517,7 +569,7 @@ describe("runErrandLoop", () => {
     browser.runActions.mockImplementation(async (actions: ComputerAction[], before: BeforeAction) =>
       original(actions, async (action, i) => {
         const verdict = await before(action, i);
-        if (verdict === "proceed") order.push("run");
+        if (verdict !== "halt") order.push("run");
         return verdict;
       }),
     );
@@ -553,9 +605,10 @@ describe("runErrandLoop", () => {
     const reviewed: string[] = [];
     browser.runActions.mockImplementation(async (batch, before) =>
       original(batch, async (action, index) => {
-        expect(await before(action, index)).toBe("proceed");
+        const decision = await before(action, index);
+        expect(decision).toMatchObject({ canDispatch: expect.any(Function) });
         reviewed.push(action.type);
-        return index === 0 ? "proceed" : "halt";
+        return index === 0 ? decision : "halt";
       }),
     );
     await expect(runErrandLoop(deps, { goal: "buy" })).resolves.toMatchObject({ status: "done" });

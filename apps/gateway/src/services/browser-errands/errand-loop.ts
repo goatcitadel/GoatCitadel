@@ -123,6 +123,7 @@ class StopErrand extends Error {
 export const ERRAND_TARGET_CHANGED_AFTER_APPROVAL =
   "The page changed after your OK into something that needs a different approval, so GoatCitadel didn't act.";
 
+const ACTIVE_TIME_LIMIT_MESSAGE = "The errand reached its time limit.";
 const CAPTURE_FAILED_MESSAGE = "GoatCitadel could not safely take a screenshot of the page, so the errand was stopped.";
 
 function imageContent(text: string, png: Buffer): Array<Record<string, unknown>> {
@@ -313,6 +314,8 @@ export async function runErrandLoop(
     }
   };
 
+  const activeTimeExpired = () => deps.now() - startedAt - pausedMs >= ERRAND_MAX_ACTIVE_MS;
+
   let deliveredFrameId: string | undefined;
   const captureContent = async (text: string, progress?: { step: number; text: string }) => {
     if (desktop) {
@@ -374,9 +377,7 @@ export async function runErrandLoop(
       if (steps >= ERRAND_MAX_STEPS) {
         return await finish("step_limit", `The errand reached its ${ERRAND_MAX_STEPS}-step limit.`);
       }
-      if (deps.now() - startedAt - pausedMs >= ERRAND_MAX_ACTIVE_MS) {
-        return await finish("time_limit", "The errand reached its time limit.");
-      }
+      if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
       modelRequests += 1;
       const response = await deps.callModel({
@@ -391,6 +392,8 @@ export async function runErrandLoop(
       if (signal.aborted) {
         return await finish("stopped", "The errand was stopped.");
       }
+
+      if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
       const { text, calls, malformed } = readToolCalls(response);
       if (malformed > 0) {
@@ -662,6 +665,12 @@ export async function runErrandLoop(
       return terminal === null;
     };
 
+    const hasTimeForAction = (): boolean => {
+      if (!activeTimeExpired()) return true;
+      terminal = new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
+      return false;
+    };
+
     const beforeAction = async (action: ComputerAction, index: number): Promise<ErrandActionDecision> => {
       // Asked before action `index`: every earlier action was dispatched.
       await flushAfter(index);
@@ -669,13 +678,15 @@ export async function runErrandLoop(
         terminal = new StopErrand("stopped", "The errand was stopped.");
         return "halt";
       }
+      if (!hasTimeForAction()) return "halt";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       if (desktop) {
         const outcome = await desktop.decide(action, modelDeclared, frameId, approve);
         switch (outcome.kind) {
           case "go":
+            if (!hasTimeForAction()) return "halt";
             if (outcome.approved) approvedIndex = index;
-            return "proceed";
+            return { canDispatch: hasTimeForAction };
           case "handover":
             onProgress({ step, text: outcome.reason });
             return await handOver("operator");
@@ -719,6 +730,7 @@ export async function runErrandLoop(
         return { target, focused, dragSource, verdict };
       };
       const { target, focused, dragSource, verdict } = await inspect();
+      if (!hasTimeForAction()) return "halt";
 
       if (verdict.kind === "handover") {
         return await handOver("sign_in");
@@ -746,6 +758,7 @@ export async function runErrandLoop(
         // The decision took time: classify the target as it is now. A field that became a sign-in field is handed
         // over, and one that now needs a different kind of approval is not acted on.
         const recheck = (await inspect()).verdict;
+        if (!hasTimeForAction()) return "halt";
         if (recheck.kind === "handover") {
           return await handOver("sign_in");
         }
@@ -757,9 +770,11 @@ export async function runErrandLoop(
           declared = undefined;
         }
         approvedIndex = index;
-        if (approvedNavigationRevision !== undefined) return { approvedNavigationRevision };
+        if (approvedNavigationRevision !== undefined) {
+          return { approvedNavigationRevision, canDispatch: hasTimeForAction };
+        }
       }
-      return "proceed";
+      return { canDispatch: hasTimeForAction };
     };
 
     const result = await surface.runActions(actions, beforeAction);
@@ -772,6 +787,7 @@ export async function runErrandLoop(
     if (terminal) {
       throw terminal;
     }
+    if (activeTimeExpired()) throw new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
     noteUrl();
 
     const parts = [`Ran ${result.ran} of ${actions.length} actions.`];
