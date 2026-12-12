@@ -299,11 +299,8 @@ export class DesktopSurfaceClient {
     const previous = this.frame;
     const needsDelivery = previous && previous.id !== this.modelFrameId;
     const frame = needsDelivery ? previous : await this.capture(true);
+    this.assertOpen();
     const alreadyDelivered = frame === previous && frame.id === this.modelFrameId;
-    if (!alreadyDelivered && frame.id === this.modelFrameId) {
-      this.close();
-      throw new Error("The native desktop recycled an invalidated frame ID.");
-    }
     this.modelFrameId = frame.id;
     return alreadyDelivered ? { id: frame.id } : { id: frame.id, png: frame.png };
   }
@@ -315,6 +312,7 @@ export class DesktopSurfaceClient {
 
   async captureEvidence(): Promise<DesktopEvidenceCapture> {
     const { id: frameId, monitorId, leaseEpoch, dpi, png } = this.frame ?? (await this.capture());
+    this.assertOpen();
     return { frame: { frameId, monitorId, leaseEpoch, dpi }, png };
   }
 
@@ -404,14 +402,23 @@ export class DesktopSurfaceClient {
     this.port.close();
   }
 
+  private assertOpen(): void {
+    if (this.closed) throw new Error("The desktop surface has closed.");
+  }
+
   private async capture(forModel = false): Promise<Frame> {
+    this.assertOpen();
     const retained = this.frame?.id === this.modelFrameId ? this.frame : undefined;
     this.inspected = undefined;
     this.frame = undefined;
-    if (this.closed) throw new Error("The desktop surface has closed.");
     const frame = forModel
       ? await captureModelFrame(this.port, this.signal, retained)
       : parseFrame(await this.port.request("capture"));
+    this.assertOpen();
+    if (frame.id === this.modelFrameId && frame !== retained) {
+      this.close();
+      throw new Error("The native desktop recycled an invalidated frame ID.");
+    }
     const { width, height, dpi, monitorId } = this.geometry;
     if (frame.width !== width || frame.height !== height || frame.dpi !== dpi || frame.monitorId !== monitorId) {
       this.close();

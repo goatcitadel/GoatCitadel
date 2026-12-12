@@ -191,6 +191,51 @@ describe("desktop surface client", () => {
     await expect(surface.captureObservation()).rejects.toThrow();
   });
 
+  it("rejects a previously delivered frame ID returned by fresh evidence capture after input", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => "proceed")).resolves.toMatchObject({ dispatch: "sent" });
+
+    await expect(surface.captureEvidence()).rejects.toThrow(/recycled an invalidated frame ID/i);
+    expect(native.request).toHaveBeenLastCalledWith("capture");
+    expect(native.close).toHaveBeenCalledOnce();
+    await expect(surface.captureObservation()).rejects.toThrow(/surface has closed/i);
+  });
+
+  it.each(["observation", "evidence"] as const)("does not return %s if closed during capture", async (kind) => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => "proceed")).resolves.toMatchObject({ dispatch: "sent" });
+
+    let release!: () => void;
+    const pendingCapture = new Promise<void>((resolve) => (release = resolve));
+    native.request.mockImplementationOnce(async () => {
+      await pendingCapture;
+      return {
+        status: "captured",
+        frameId: randomUUID(),
+        monitorId,
+        width: 640,
+        height: 360,
+        dpi: 144,
+        leaseEpoch: 7,
+        png,
+      };
+    });
+    const capture = kind === "observation" ? surface.captureObservation() : surface.captureEvidence();
+    surface.close();
+    release();
+    await expect(capture).rejects.toThrow(/surface has closed/i);
+    await expect(surface.captureEvidence()).rejects.toThrow(/surface has closed/i);
+    expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(2);
+  });
+
   it("refuses an undelivered frame and refuses changed DPI", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
