@@ -147,6 +147,19 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it("denies Chrome handoff reads when disposal starts during the availability check", async () => {
+    let resolveAvailability!: (availability: "available") => void;
+    const readAvailability = vi.fn(() => new Promise<"available">((resolve) => (resolveAvailability = resolve)));
+    const { service } = buildService(vi.fn, { readAvailability });
+    const pending = service.canReadChromeHandoff();
+    expect(readAvailability).toHaveBeenCalledOnce();
+    await service.dispose();
+    resolveAvailability("available");
+    await expect(pending).resolves.toBe(false);
+    await expect(service.canReadChromeHandoff()).resolves.toBe(false);
+    expect(readAvailability).toHaveBeenCalledOnce();
+  });
+
   it("refuses when the flag is off", async () => {
     const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "disabled" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_DISABLED_MESSAGE);

@@ -186,6 +186,24 @@ describe("BrowserErrandService approval buttons", () => {
     await service.dispose();
   });
 
+  it("does not start a channel edit when disposal begins during a message ID read", async () => {
+    const { service, gate, clearButtons, answer } = waitingErrand();
+    const running = service.run(errandRequest());
+    await vi.waitFor(() => expect(gate.request).toHaveBeenCalled());
+    let resolveMessageId!: (id: string) => void;
+    const messageId = new Promise<string>((resolve) => (resolveMessageId = resolve));
+    const readMessageId = vi.fn(() => messageId);
+    service.recordDelivery({ ...tracked("run-1"), providerMessageId: readMessageId });
+
+    answer("approved");
+    await running;
+    expect(readMessageId).toHaveBeenCalled();
+    await service.dispose();
+    resolveMessageId("msg-run-1");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(clearButtons).not.toHaveBeenCalled();
+  });
+
   it("never lets a failed clear touch the errand", async () => {
     const { service, gate, clearButtons, answer } = waitingErrand();
     clearButtons.mockRejectedValue(new Error("channel offline"));

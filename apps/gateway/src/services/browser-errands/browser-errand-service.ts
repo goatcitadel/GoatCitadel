@@ -476,7 +476,9 @@ export class BrowserErrandService {
 
   /** Chrome text reads share the feature gate but never acquire a browser or open an action session. */
   public async canReadChromeHandoff(): Promise<boolean> {
-    return !this.disposed && (await this.readAvailability()) === "available";
+    if (this.disposed) return false;
+    const availability = await this.readAvailability();
+    return !this.disposed && availability === "available";
   }
 
   private readAvailability() {
@@ -898,7 +900,7 @@ export class BrowserErrandService {
       }),
     );
     const delivered = ready.filter((item): item is ErrandTrackedDelivery => item !== undefined);
-    if (delivered.length > 0) await clearButtons(delivered);
+    if (!this.disposed && delivered.length > 0) await clearButtons(delivered);
   }
 
   private resolveHandBack(errand: ActiveErrand, answer: "resumed" | "stopped"): void {
