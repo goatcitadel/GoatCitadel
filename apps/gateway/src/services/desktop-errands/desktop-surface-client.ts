@@ -335,7 +335,9 @@ export class DesktopSurfaceClient {
     const frame = this.frame;
     if (!frame || this.closed || frame.id !== frameId || this.modelFrameId !== frameId)
       return { status: "unavailable" };
-    const result = await this.port.request("inspect", { frameId, action: encodeAction(action) });
+    const inspectedAction = structuredClone(action);
+    const result = await this.port.request("inspect", { frameId, action: encodeAction(inspectedAction) });
+    if (this.signal.aborted || this.frame !== frame) return { status: "unavailable" };
     this.nativeHandover = requiresHandBack(result.status);
     if (this.nativeHandover) this.frame = undefined;
     if (
@@ -349,7 +351,7 @@ export class DesktopSurfaceClient {
       Number.isInteger(result.processId) &&
       result.processId! > 0
     ) {
-      this.inspected = { frame, id: result.inspectionId, action: structuredClone(action) };
+      this.inspected = { frame, id: result.inspectionId, action: inspectedAction };
     }
     return result;
   }

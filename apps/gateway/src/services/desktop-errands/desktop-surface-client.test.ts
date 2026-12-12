@@ -202,6 +202,52 @@ describe("desktop surface client", () => {
     surface.close();
   });
 
+  it.each(["original", "mutated"] as const)(
+    "binds a pending inspection to the original action (%s)",
+    async (candidate) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      try {
+        const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+        const callerAction = { ...action, x: 7 };
+        await surface.captureObservation();
+
+        let release!: () => void;
+        const blocked = new Promise<void>((resolve) => (release = resolve));
+        const normalRequest = native.request.getMockImplementation()!;
+        native.request.mockImplementationOnce(async (operation) => {
+          await blocked;
+          return await normalRequest(operation);
+        });
+        const inspection = surface.inspect(callerAction, frameId);
+        expect(native.request).toHaveBeenLastCalledWith("inspect", {
+          frameId,
+          action: { kind: "click", x: 7, y: 9, button: "left" },
+        });
+        callerAction.x = 8;
+        release();
+        await expect(inspection).resolves.toMatchObject({ status: "inspected" });
+        const result = await surface.runActions(
+          [candidate === "original" ? action : callerAction],
+          async () => "proceed",
+        );
+        if (candidate === "original") {
+          expect(result).toMatchObject({ ran: 1, dispatch: "sent" });
+          expect(native.request).toHaveBeenLastCalledWith("input", {
+            frameId,
+            inspectionId,
+            action: { kind: "click", x: 7, y: 9, button: "left" },
+          });
+        } else {
+          expect(result).toMatchObject({ ran: 0, halted: true });
+          expect(native.request).not.toHaveBeenCalledWith("input", expect.anything());
+        }
+      } finally {
+        surface.close();
+      }
+    },
+  );
+
   it("withholds inspected input if the action dispatch guard is withdrawn", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
