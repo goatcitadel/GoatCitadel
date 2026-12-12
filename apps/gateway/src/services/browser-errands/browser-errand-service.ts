@@ -563,7 +563,6 @@ export class BrowserErrandService {
     });
     errand.gate = gate;
     const hooks = errandLoopApprovalHooks(gate);
-    const uploads: Array<Promise<void>> = [];
     let lastThumbnailStep = -ERRAND_THUMBNAIL_EVERY_STEPS;
     let lastPublishedThumbnailStep = Number.NEGATIVE_INFINITY;
     const upload = async (fileName: string, png: Buffer): Promise<string> =>
@@ -640,16 +639,15 @@ export class BrowserErrandService {
         if (progress.modelScreenshotPng && progress.step - lastThumbnailStep >= ERRAND_THUMBNAIL_EVERY_STEPS) {
           const thumbnailStep = progress.step;
           lastThumbnailStep = thumbnailStep;
-          uploads.push(
-            upload("errand-step.png", progress.modelScreenshotPng)
-              .then((attachmentId) => {
-                if (thumbnailStep > lastPublishedThumbnailStep) {
-                  lastPublishedThumbnailStep = thumbnailStep;
-                  errand.view.thumbnailAttachmentId = attachmentId;
-                }
-              })
-              .catch(() => undefined),
-          );
+          // Progress images are best effort. They must not hold the active slot open after the loop returns.
+          void upload("errand-step.png", progress.modelScreenshotPng)
+            .then((attachmentId) => {
+              if (errand.view.state !== "finished" && thumbnailStep > lastPublishedThumbnailStep) {
+                lastPublishedThumbnailStep = thumbnailStep;
+                errand.view.thumbnailAttachmentId = attachmentId;
+              }
+            })
+            .catch(() => undefined);
         }
         if (errand.view.state === "running") {
           void this.renderDriving(browser, `${ERRAND_BANNER_TEXT} · step ${progress.step}`).catch(() => undefined);
@@ -668,7 +666,6 @@ export class BrowserErrandService {
         : errand.approvalUnrecorded
           ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY }
           : loopOutcome;
-      await Promise.all(uploads);
       let finalScreenshotAttachmentId: string | undefined;
       if (outcome.finalScreenshotPng && !errand.windowClosed) {
         finalScreenshotAttachmentId = await upload("errand-final.png", outcome.finalScreenshotPng).catch(
@@ -729,12 +726,14 @@ export class BrowserErrandService {
       captureForPeople: () => browser.captureForPeople(),
       captureForModel: async () => {
         await untilHandedBack();
+        errand.controller.signal.throwIfAborted();
         this.assertGatewayEgress(browser);
         errand.takeoversAtCapture = errand.takeovers;
         return await browser.captureForModel();
       },
       runActions: async (actions, beforeAction) => {
         await untilHandedBack();
+        if (errand.stopping || errand.controller.signal.aborted) return { ran: 0, halted: true };
         this.assertGatewayEgress(browser);
         const batchTakeovers = errand.takeovers;
         if (batchTakeovers !== errand.takeoversAtCapture) {

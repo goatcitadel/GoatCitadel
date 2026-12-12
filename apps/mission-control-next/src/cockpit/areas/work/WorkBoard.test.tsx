@@ -263,6 +263,23 @@ describe("23.1 lanes list tasks apart from runs", () => {
   });
 });
 
+it("waits for both record types before declaring a column empty", async () => {
+  let resolveRuns!: (result: Awaited<ReturnType<typeof fetchDurableRunHistory>>) => void;
+  vi.mocked(fetchDurableRunHistory).mockReturnValueOnce(new Promise((resolve) => (resolveRuns = resolve)));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+  const waiting = () => container.querySelector('section[aria-label="Needs attention"]')!;
+  expect(waiting().textContent).not.toContain("No recent work in this state.");
+  await act(async () => resolveRuns({ items: [] }));
+  await vi.waitFor(() => expect(waiting().textContent).toContain("No recent work in this state."));
+});
+
 describe("Task refetch", () => {
   it("keeps pagination disabled and restores New task focus when the refetch completes", async () => {
     const initial = { items: [task("a", "Outline release")], nextCursor: "next" } as Awaited<

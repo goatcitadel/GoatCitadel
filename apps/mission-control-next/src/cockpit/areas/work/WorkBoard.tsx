@@ -126,6 +126,7 @@ export function WorkBoard() {
     ]
       .filter(Boolean)
       .join(" · ");
+  const columnDataReady = (kind === "run" || tasks.isSuccess) && (kind === "task" || runs.isSuccess);
   const shownColumns = COLUMNS.filter((column) => !stacked || column.id === shownColumn);
   const visibleTaskIds = new Set(shownColumns.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
   const selectedTasks = loadedTasks.filter((task) => selectedIds.has(task.taskId) && visibleTaskIds.has(task.taskId));
@@ -318,9 +319,7 @@ export function WorkBoard() {
                 count={columnCount(column.id)}
                 tasks={visibleTasks(column.id)}
                 runs={visibleRuns(column.id)}
-                empty={
-                  !runs.isError && !tasks.isError && !visibleTasks(column.id).length && !visibleRuns(column.id).length
-                }
+                empty={columnDataReady && !visibleTasks(column.id).length && !visibleRuns(column.id).length}
                 filtered={Boolean(query) || kind !== "all"}
                 selecting={selecting}
                 selectedIds={selectedIds}

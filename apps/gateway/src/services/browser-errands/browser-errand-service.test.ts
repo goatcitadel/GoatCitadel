@@ -589,7 +589,7 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
-  it("keeps the newest successfully uploaded thumbnail when an older upload finishes last", async () => {
+  it("finishes with the newest published thumbnail without waiting for an older upload", async () => {
     let finishOldThumbnail!: () => void;
     const oldThumbnail = new Promise<{ attachmentId: string; sha256: string }>((resolve) => {
       finishOldThumbnail = () => resolve({ attachmentId: "old-thumbnail", sha256: "old" });
@@ -608,11 +608,12 @@ describe("BrowserErrandService", () => {
         deps.onProgress({ step: 1, text: "first", modelScreenshotPng: Buffer.from("older") });
         deps.onProgress({ step: 4, text: "latest", modelScreenshotPng: Buffer.from("newer") });
         await vi.waitFor(() => expect(service.getStatus("tool-run-1")?.thumbnailAttachmentId).toBe("new-thumbnail"));
-        finishOldThumbnail();
         return outcome("done", { steps: 4 });
       },
     });
     await service.run(errandRequest());
+    finishOldThumbnail();
+    await oldThumbnail;
     expect(service.getStatus("tool-run-1")).toMatchObject({
       state: "finished",
       thumbnailAttachmentId: "new-thumbnail",
@@ -652,6 +653,24 @@ describe("BrowserErrandService", () => {
 });
 
 describe("BrowserErrandService stop", () => {
+  it("aborts a capture paused for Hand back before it reaches the browser", async () => {
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        browser.fireOverlay({ type: "take_over" });
+        await expect(deps.browser.captureForModel()).rejects.toMatchObject({ name: "AbortError" });
+        return outcome("stopped");
+      },
+    });
+    const capture = vi.spyOn(browser, "captureForModel");
+    const running = service.run(errandRequest());
+    await vi.waitFor(() => expect(service.getStatus("tool-run-1")?.state).toBe("taken_over"));
+    const errandId = service.getStatus("tool-run-1")!.errandId;
+    await service.stop(errandId, "operator");
+    await expect(running).resolves.toMatchObject({ outcome: "stopped" });
+    expect(capture).not.toHaveBeenCalled();
+    await service.dispose();
+  });
+
   it("withdraws the pending approval under the stopping operator before it aborts the errand", async () => {
     const order: string[] = [];
     let asked!: () => void;
