@@ -22,6 +22,27 @@ test("deterministic Firecrawl stub returns bounded external evidence for known q
   }
 });
 
+test("the automatic opening search has evidence before the scripted gap queries", async () => {
+  const stub = await startDeterministicFirecrawlStub({ port: 0 });
+  try {
+    for (const [query, expected] of [
+      ["CCGs and what makes each one unique and better than the competition", true],
+      ["unrelated fixture", false],
+    ]) {
+      const response = await fetch(`${stub.baseUrl}/v2/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query }),
+      });
+      const { data } = await response.json();
+      assert.equal(data.length > 0, expected);
+      assert.equal(stub.requests().at(-1).matched, expected);
+    }
+  } finally {
+    await stub.close();
+  }
+});
+
 test("deterministic Firecrawl evidence spans the benchmark source floor", () => {
   const results = [...DETERMINISTIC_FIRECRAWL_RESULTS.values()].flat();
   assert.ok(results.length >= 12);

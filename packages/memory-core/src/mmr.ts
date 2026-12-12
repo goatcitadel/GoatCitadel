@@ -39,14 +39,18 @@ export function selectByMmr<T extends MmrCandidate>(candidates: readonly T[], op
   if (limit === 0 || candidates.length === 0) {
     return [];
   }
-  if (options.lambda >= 1 || candidates.length === 1) {
-    return [...candidates].sort((left, right) => right.score - left.score).slice(0, limit);
+  const valid = candidates.filter((candidate) => Number.isFinite(candidate.score));
+  if (!Number.isFinite(options.lambda) || options.lambda >= 1 || valid.length <= 1) {
+    return valid.sort((left, right) => right.score - left.score).slice(0, limit);
   }
-  const scores = candidates.map((candidate) => candidate.score);
-  const maxScore = Math.max(...scores);
-  const minScore = Math.min(...scores);
+  let maxScore = -Infinity;
+  let minScore = Infinity;
+  for (const { score } of valid) {
+    maxScore = Math.max(maxScore, score);
+    minScore = Math.min(minScore, score);
+  }
   const range = maxScore - minScore;
-  const remaining: PreparedCandidate<T>[] = candidates.map((candidate) => ({
+  const remaining: PreparedCandidate<T>[] = valid.map((candidate) => ({
     candidate,
     text: prepareText(candidate.text),
     relevance: range === 0 ? 1 : (candidate.score - minScore) / range,
@@ -65,6 +69,7 @@ export function selectByMmr<T extends MmrCandidate>(candidates: readonly T[], op
         bestIndex = index;
       }
     }
+    if (bestIndex < 0) break;
     const [picked] = remaining.splice(bestIndex, 1);
     if (!picked) {
       break;

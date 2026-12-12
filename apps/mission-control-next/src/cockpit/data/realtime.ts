@@ -281,8 +281,7 @@ export function useCockpitRealtime(input: {
             : sink,
         );
         if (event.eventAuthority !== "durable_history") {
-          appendRetainedActivity(queryClient, event, queryKeys.systemActivity());
-          appendRetainedActivity(queryClient, event, queryKeys.workActivityAll());
+          appendRetainedActivity(queryClient, event);
         }
         const settledApprovalId = event.eventType === "approval_resolved" ? event.links?.approvalId : undefined;
         if (settledApprovalId) {

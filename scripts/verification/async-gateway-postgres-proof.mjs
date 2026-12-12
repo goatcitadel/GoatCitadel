@@ -13,7 +13,10 @@ import {
   writeDeterministicLlmProviderConfig,
 } from "./lib/scenarios/deterministic-llm-stub.mjs";
 import { redactSensitiveEvidence } from "./lib/scenarios/gateway-chat-fault-recovery-lane.mjs";
-import { startDeterministicFirecrawlStub } from "./lib/scenarios/deterministic-firecrawl-stub.mjs";
+import {
+  deterministicFirecrawlEnv,
+  startDeterministicFirecrawlStub,
+} from "./lib/scenarios/deterministic-firecrawl-stub.mjs";
 import {
   RESEARCH_ARTIFACT_PROVIDER_ID,
   RESEARCH_ARTIFACT_PROVIDER_MODEL,
@@ -142,6 +145,7 @@ export async function runAsyncGatewayPostgresProof(context, correlationId, optio
       processLogPrefix: PROCESS_LOG_PREFIX,
       gatewayEnvOmit: [...POSTGRES_RECOVERY_SCRUBBED_ENV_KEYS, GUARD_METRICS_ENV, GUARD_VIOLATIONS_ENV],
       gatewayEnv: buildAsyncGatewayProofEnv({
+        firecrawlBaseUrl: firecrawlStub.baseUrl,
         scopedConnectionString: database.scopedConnectionString,
         metricsPath,
         violationsPath,
@@ -337,6 +341,7 @@ export function buildGuardNodeOptions(existingNodeOptions, guardPath) {
 }
 
 export function buildAsyncGatewayProofEnv({
+  firecrawlBaseUrl,
   scopedConnectionString,
   metricsPath,
   violationsPath,
@@ -345,6 +350,7 @@ export function buildAsyncGatewayProofEnv({
 }) {
   return {
     ...RESEARCH_ARTIFACT_GATEWAY_ENV,
+    ...deterministicFirecrawlEnv(firecrawlBaseUrl),
     GOATCITADEL_DISABLE_RICH_PRESENTATION_VISUALS: "false",
     GOATCITADEL_DATABASE_DRIVER: "postgres",
     GOATCITADEL_POSTGRES_MODE: "managed",

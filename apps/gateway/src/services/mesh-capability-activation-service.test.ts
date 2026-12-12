@@ -774,9 +774,9 @@ describe("MeshCapabilityActivationService freeze binding + pre-dispatch gate", (
     expect(await harness.service.resolvePreDispatchBlock("default", binding!)).toBe("mesh_capability_binding_drift");
   });
 
-  it("blocks on lease expiry, manifest supersession, revoke, and reconnect-new-generation", async () => {
+  it("keeps an expired binding blocked when the same node reacquires its lease", async () => {
     const harness = await createHarness();
-    const { manifest, tool, request } = await activateTool(harness);
+    const { manifest, tool } = await activateTool(harness);
     const bindingInput = {
       workspaceId: "default",
       capabilityId: tool.capabilityId,
@@ -793,7 +793,24 @@ describe("MeshCapabilityActivationService freeze binding + pre-dispatch gate", (
       .run("2000-01-01T00:00:00.000Z", publisher.publicationLeaseKey);
     expect(await harness.service.resolveProfileBinding(bindingInput)).toBeUndefined();
     expect(await harness.service.resolvePreDispatchBlock("default", binding)).toBe("mesh_capability_binding_drift");
-    await harness.storage.mesh.acquireLease(publisher.publicationLeaseKey, "node-a", 3_600, new Date().toISOString());
+    const next = await publish(harness, { publicationKey: "publication-after-expiry" });
+    expect(next.publicationLeaseFencingToken).toBeGreaterThan(publisher.publicationLeaseFencingToken);
+    expect(next.publisherGeneration).toBeGreaterThan(publisher.publisherGeneration);
+    expect(await harness.service.resolveProfileBinding(bindingInput)).toBeUndefined();
+    expect(await harness.service.resolvePreDispatchBlock("default", binding)).toBe("mesh_capability_binding_drift");
+  });
+
+  it("blocks on manifest supersession and revoke", async () => {
+    const harness = await createHarness();
+    const { manifest, tool, request } = await activateTool(harness);
+    const bindingInput = {
+      workspaceId: "default",
+      capabilityId: tool.capabilityId,
+      entrySha256: tool.entrySha256,
+      manifestSha256: manifest.manifestSha256,
+      publisherGeneration: manifest.publisherGeneration,
+    };
+    const binding = (await harness.service.resolveProfileBinding(bindingInput))!;
     expect(await harness.service.resolvePreDispatchBlock("default", binding)).toBe("mesh_capability_dispatch_unready");
 
     // Manifest supersession removes callability for the superseded entry.

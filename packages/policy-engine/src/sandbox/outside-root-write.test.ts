@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolGrantCreateInput, ToolPolicyConfig } from "@goatcitadel/contracts";
 import {
   deriveOutsideRootWriteCandidates,
@@ -86,6 +86,41 @@ describe("resolveOutsideRootWriteTarget", () => {
   it("resolves a missing file under an existing folder", () => {
     const target = path.join(fixture.outside, "new", "report.md");
     expect(resolveOutsideRootWriteTarget(target, ctx())).toEqual({ ok: true, resolved: target });
+  });
+
+  it("resolves dangling junctions before offering a target and checks the actual protected path", () => {
+    const safe = path.join(fixture.outside, "future");
+    const link = path.join(fixture.outside, "link");
+    fs.symlinkSync(safe, link, "junction");
+    expect(resolveOutsideRootWriteTarget(path.join(link, "report.md"), ctx())).toEqual({
+      ok: true,
+      resolved: path.join(safe, "report.md"),
+    });
+    const protectedLink = path.join(fixture.outside, "other");
+    fs.symlinkSync(path.join(fixture.secretsDir, "future"), protectedLink, "junction");
+    expect(resolveOutsideRootWriteTarget(path.join(protectedLink, "report.md"), ctx())).toEqual({
+      ok: false,
+      refusal: "runtime_protected_path",
+    });
+  });
+
+  it("refuses an approval when the ancestor cannot be inspected", () => {
+    const inspect = vi.spyOn(fs, "lstatSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("access denied"), { code: "EACCES" });
+    });
+    try {
+      expect(resolveOutsideRootWriteTarget(fixture.outside, ctx())).toMatchObject({ ok: false });
+    } finally {
+      inspect.mockRestore();
+    }
+  });
+
+  it("refuses an unresolvable approval target", () => {
+    const a = path.join(fixture.outside, "a");
+    const b = path.join(fixture.outside, "b");
+    fs.symlinkSync(a, b, "junction");
+    fs.symlinkSync(b, a, "junction");
+    expect(resolveOutsideRootWriteTarget(a, ctx())).toMatchObject({ ok: false });
   });
 
   it("refuses runtime-protected targets", () => {

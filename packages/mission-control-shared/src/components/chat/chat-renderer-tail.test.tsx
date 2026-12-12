@@ -565,15 +565,25 @@ describe("chat rendering tail coverage", () => {
     expect(textOf(renderer.toJSON())).toContain("Bold");
 
     renderer.unmount();
+    const append = vi.fn();
+    const remove = vi.fn();
+    vi.stubGlobal("document", {
+      createElement: () => ({ style: {}, remove }),
+      body: { append },
+    });
     renderer = create(<GeneratedArtifactViewer artifact={artifact({ kind: "mermaid", content: "graph TD; A-->B" })} />);
     expect(textOf(renderer.toJSON())).toContain("Rendering diagram");
     await waitForRenderedContent(renderer, "<svg><text>diagram</text></svg>");
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
 
     mermaidMocks.render.mockRejectedValueOnce(new Error("bad diagram"));
     renderer.update(<GeneratedArtifactViewer artifact={artifact({ kind: "mermaid", content: "graph TD; bad" })} />);
     await waitForRenderedContent(renderer, "Mermaid render failed");
     expect(textOf(renderer.toJSON())).toContain("bad diagram");
     expect(textOf(renderer.toJSON())).toContain("graph TD; bad");
+    expect(append).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it("submits and dismisses pending user input prompts", () => {

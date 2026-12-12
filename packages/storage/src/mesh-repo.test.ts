@@ -2,6 +2,7 @@ import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { DatabaseClient, DbStatement } from "./db.js";
 import { MeshRepository } from "./mesh-repo.js";
+import { verifyMeshLeaseWriters } from "./mesh-lease.test-support.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 
 const tempDbs = new TempSqliteFiles();
@@ -185,6 +186,11 @@ describe("MeshRepository", () => {
     setRawField(db, "mesh_nodes", "capabilities_json", "[1]", "node_id", "node-defaults");
     assert.deepEqual(repo.getNode("node-defaults").capabilities, []);
     assert.throws(() => repo.getNode("missing-node"), /Mesh node missing-node not found/);
+  });
+
+  it("fences independent SQLite writers across contention, expiry and release", () => {
+    const dbPath = tempDbs.path("mesh-writers");
+    verifyMeshLeaseWriters(tempDbs.open({ dbPath }), tempDbs.open({ dbPath }));
   });
 
   it("handles lease acquire, renew, and release with fencing tokens", () => {

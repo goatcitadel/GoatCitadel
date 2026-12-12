@@ -18,10 +18,27 @@ function skill(name: string, requires: string[] = [], keywords: string[] = []): 
 }
 
 describe("resolveSkillActivation", () => {
+  it("matches supplied names and qualified IDs regardless of case, preserving empty overrides", () => {
+    const skills = [skill("Audit"), { ...skill("Plan"), skillId: "bundled:Plan" }];
+    expect(resolveSkillActivation({ text: "", explicitSkills: ["AuDiT", " BUNDLED:PLAN "] }, skills).reasons).toEqual({
+      Audit: ["explicit"],
+      Plan: ["explicit"],
+    });
+    expect(resolveSkillActivation({ text: "use Audit", explicitSkills: [] }, skills).selected).toEqual([]);
+  });
+
+  it("ignores empty triggers even when a prompt contains whitespace", () => {
+    const item = {
+      ...skill("empty", [], ["", " "]),
+      routingHints: { keywords: [""], phrases: [" "], surfaces: [], whenToUse: [], whenNotToUse: [] },
+    };
+    expect(resolveSkillActivation({ text: "ordinary prompt" }, [item]).selected).toEqual([]);
+  });
+
   it.each([
     "Read C:\\personal-ai\\.tmp\\weekly-qa\\runtime-note.txt",
     "Read 'C:\\release diagnostics\\runtime-note.txt'",
-    "Read \"notes/weekly qa/runtime notes.txt\"",
+    'Read "notes/weekly qa/runtime notes.txt"',
     "Read ./weekly-qa/runtime-note.txt",
     "Read /runtime",
     "Use runtime.md for the answer",

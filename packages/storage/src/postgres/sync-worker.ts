@@ -13,7 +13,17 @@ types.setTypeParser(700, (value) => Number(value));
 types.setTypeParser(701, (value) => Number(value));
 
 export function parsePostgresNumeric(value: string): number {
-  return Number(value);
+  const parsed = Number(value);
+  // PostgreSQL sends numeric in decimal notation. Even a safe integer result
+  // can mask a lost fractional part near the limit (or an underflow to zero).
+  if (
+    !Number.isFinite(parsed) ||
+    Math.abs(parsed) > Number.MAX_SAFE_INTEGER ||
+    (Number.isInteger(parsed) && /\.\d*[1-9]/u.test(value))
+  ) {
+    throw new RangeError("PostgreSQL numeric value is outside the supported JavaScript number range");
+  }
+  return parsed;
 }
 
 /**

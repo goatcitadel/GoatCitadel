@@ -147,10 +147,11 @@ function newestMtime(pathsToCheck, fileFilter) {
 }
 
 function collectMtimes(targetPath, fileFilter = () => true) {
-  if (!fs.existsSync(targetPath)) {
+  // One metadata lookup per entry, including optional or just-removed files.
+  const stat = fs.statSync(targetPath, { throwIfNoEntry: false });
+  if (!stat) {
     return [];
   }
-  const stat = fs.statSync(targetPath);
   if (stat.isFile()) {
     return fileFilter(targetPath) ? [stat.mtimeMs] : [];
   }

@@ -102,7 +102,9 @@ function normalizeSegments(ownedPath: string): string[] | undefined {
       continue;
     }
     if (segment === "..") {
-      if (segments.length === 0) {
+      // A glob can span multiple segments or none. Popping it would narrow the claim.
+      const parent = segments.at(-1);
+      if (parent === undefined || GLOB_CHARACTER.test(parent)) {
         return undefined;
       }
       segments.pop();

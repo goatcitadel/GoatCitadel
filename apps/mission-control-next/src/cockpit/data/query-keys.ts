@@ -6,6 +6,12 @@ type TopicKey = readonly [RefreshTopic, ...unknown[]];
 
 /** An owner topic is the first segment so its realtime signals can invalidate it. */
 export const queryKeys = {
+  scripts: (workspaceId?: string, identity?: string) =>
+    workspaceId === undefined
+      ? ["scripts"]
+      : identity === undefined
+        ? ["scripts", workspaceId]
+        : ["scripts", workspaceId, identity],
   /** Workspace and Citadel listings share one prefix so directory events refresh them together. */
   directory: (): TopicKey => ["system", "directory"],
   workspaces: (citadelId?: string): TopicKey => ["system", "directory", "workspaces", citadelId ?? "all"],
@@ -113,7 +119,6 @@ export const queryKeys = {
   ],
   /** The channel catalogue the add-channel pages read. It is fixed for a GoatCitadel version, so no event refreshes it. */
   channelSetupDefinitions: () => ["channel-setup", "definitions"] as const,
-  workActivityAll: (): TopicKey => ["system", "work-activity"],
   workActivity: (workspaceId: string): TopicKey => ["system", "work-activity", workspaceId],
   schedules: (): TopicKey => ["tasks", "schedules"],
   systemActivity: (): TopicKey => ["system", "retained-activity"],

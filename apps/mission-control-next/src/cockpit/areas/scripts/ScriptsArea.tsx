@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { queryKeys } from "../../data/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ScriptInventoryItem } from "@goatcitadel/contracts";
 import {
@@ -66,7 +67,7 @@ function ScriptsDirectory({
   identity: string;
 }) {
   const client = useQueryClient();
-  const key = ["scripts", workspaceId, identity];
+  const key = queryKeys.scripts(workspaceId, identity);
   const inventory = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchScripts(workspaceId, signal) });
   const loadError = inventory.isLoadingError ? describeApiError(inventory.error) : null;
   const needsOperatorAccess = loadError?.category === "permission";

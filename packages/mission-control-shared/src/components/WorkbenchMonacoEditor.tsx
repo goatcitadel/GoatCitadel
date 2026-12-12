@@ -62,7 +62,7 @@ export function WorkbenchMonacoEditor({
 
     let disposed = false;
     let stopTheme: (() => void) | undefined;
-    void loadMonacoEditorRuntime(resolvedLanguage).then((monaco) => {
+    void loadMonacoEditorRuntime(latestPropsRef.current.language).then((monaco) => {
       if (disposed || !containerRef.current) {
         return;
       }
@@ -108,7 +108,7 @@ export function WorkbenchMonacoEditor({
       editorRef.current = null;
       modelRef.current = null;
     };
-  }, [resolvedLanguage, usesDiffLayout]);
+  }, [usesDiffLayout]);
 
   useEffect(() => {
     const monaco = monacoRef.current;

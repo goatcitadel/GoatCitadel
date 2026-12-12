@@ -95,6 +95,19 @@ describe("events stream route", () => {
     await reader!.cancel();
   });
 
+  it("passes workspace scope and the cursor together to the retained event reader", async () => {
+    app = Fastify();
+    const listRealtimeEvents = vi.fn(async () => []);
+    decorateRealtimeEvents(app, {
+      listRealtimeEvents,
+      getRealtimeEventSequenceBounds: async () => ({ oldestSequence: 1, newestSequence: 150 }),
+    });
+    await app.register(eventsRoutes);
+    const response = await app.inject({ url: "/api/v1/events?workspaceId=quiet&cursor=42&limit=5" });
+    expect(response.statusCode).toBe(200);
+    expect(listRealtimeEvents).toHaveBeenCalledWith(5, "42", "quiet");
+  });
+
   it("emits SSE event ids from the realtime sequence", async () => {
     app = Fastify();
     await app.register(cors, { origin: true });
@@ -165,16 +178,21 @@ describe("events stream route", () => {
       app = Fastify();
       const closeRealtimeStreamLease = vi.fn();
       decorateRealtimeEvents(app, {
-        listRealtimeEvents: () => [], listRealtimeEventsAfterSequence: () => [],
+        listRealtimeEvents: () => [],
+        listRealtimeEventsAfterSequence: () => [],
         getRealtimeEventSequenceBounds: () => ({ lastPrunedSequence: 10 }),
         subscribeRealtime: () => () => undefined,
         openRealtimeStreamLease: () => ({ leaseId: "empty", clientId: "empty", gatewayNodeId: "node" }),
-        touchRealtimeStreamLease: () => undefined, closeRealtimeStreamLease,
+        touchRealtimeStreamLease: () => undefined,
+        closeRealtimeStreamLease,
       });
       await app.register(eventsRoutes);
       const address = await app.listen({ host: "127.0.0.1", port: 0 });
       const response = await fetch(`${address}/api/v1/events/stream?afterCursor=${cursor}`);
-      const text = await readSseUntil(response, (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"));
+      const text = await readSseUntil(
+        response,
+        (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"),
+      );
       if (cursor < 10) {
         expect(text).toContain("event: replay-gap");
         expect(text).toContain('"lastPrunedCursor":10');
@@ -191,11 +209,21 @@ describe("events stream route", () => {
     app = Fastify();
     decorateRealtimeEvents(app, {
       listRealtimeEvents: () => [],
-      listRealtimeEventsAfterSequence: () => [{ eventId: "third", sequence: 3, eventType: "heartbeat", source: "tests", timestamp: "2026-11-02T00:00:00.000Z", payload: {} }],
+      listRealtimeEventsAfterSequence: () => [
+        {
+          eventId: "third",
+          sequence: 3,
+          eventType: "heartbeat",
+          source: "tests",
+          timestamp: "2026-11-02T00:00:00.000Z",
+          payload: {},
+        },
+      ],
       getRealtimeEventSequenceBounds: () => ({ oldestSequence: 1, newestSequence: 3 }),
       subscribeRealtime: () => () => undefined,
       openRealtimeStreamLease: () => ({ leaseId: "gap-control", clientId: "client", gatewayNodeId: "node" }),
-      touchRealtimeStreamLease: () => undefined, closeRealtimeStreamLease: () => undefined,
+      touchRealtimeStreamLease: () => undefined,
+      closeRealtimeStreamLease: () => undefined,
     });
     await app.register(eventsRoutes);
     const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -211,16 +239,29 @@ describe("events stream route", () => {
     const bounds = vi.fn(() => ({ oldestSequence: ++boundsRead === 1 ? 1 : 3, newestSequence: 3 }));
     decorateRealtimeEvents(app, {
       listRealtimeEvents: () => [],
-      listRealtimeEventsAfterSequence: () => [{ eventId: "third", sequence: 3, eventType: "heartbeat", source: "tests", timestamp: "2026-11-02T00:00:00.000Z", payload: {} }],
+      listRealtimeEventsAfterSequence: () => [
+        {
+          eventId: "third",
+          sequence: 3,
+          eventType: "heartbeat",
+          source: "tests",
+          timestamp: "2026-11-02T00:00:00.000Z",
+          payload: {},
+        },
+      ],
       getRealtimeEventSequenceBounds: bounds,
       subscribeRealtime: () => () => undefined,
       openRealtimeStreamLease: () => ({ leaseId: "concurrent-prune", clientId: "client", gatewayNodeId: "node" }),
-      touchRealtimeStreamLease: () => undefined, closeRealtimeStreamLease: () => undefined,
+      touchRealtimeStreamLease: () => undefined,
+      closeRealtimeStreamLease: () => undefined,
     });
     await app.register(eventsRoutes);
     const address = await app.listen({ host: "127.0.0.1", port: 0 });
     const response = await fetch(`${address}/api/v1/events/stream?afterCursor=1`);
-    const text = await readSseUntil(response, (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"));
+    const text = await readSseUntil(
+      response,
+      (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"),
+    );
     expect(text).toContain("event: replay-gap");
     expect(text).toContain('"oldestCursor":3');
     expect(text).not.toContain("id: 3");
@@ -233,18 +274,30 @@ describe("events stream route", () => {
     let reads = 0;
     decorateRealtimeEvents(app, {
       listRealtimeEvents: () => [],
-      listRealtimeEventsAfterSequence: () => [{ eventId: "second", sequence: 2, eventType: "heartbeat", source: "tests", timestamp: "2026-11-02T00:00:00.000Z", payload: {} }],
-      getRealtimeEventSequenceBounds: () => ++reads === 1
-        ? { lastPrunedSequence: 1 }
-        : { oldestSequence: 2, newestSequence: 2, lastPrunedSequence: 1 },
+      listRealtimeEventsAfterSequence: () => [
+        {
+          eventId: "second",
+          sequence: 2,
+          eventType: "heartbeat",
+          source: "tests",
+          timestamp: "2026-11-02T00:00:00.000Z",
+          payload: {},
+        },
+      ],
+      getRealtimeEventSequenceBounds: () =>
+        ++reads === 1 ? { lastPrunedSequence: 1 } : { oldestSequence: 2, newestSequence: 2, lastPrunedSequence: 1 },
       subscribeRealtime: () => () => undefined,
       openRealtimeStreamLease: () => ({ leaseId: "append-control", clientId: "client", gatewayNodeId: "node" }),
-      touchRealtimeStreamLease: () => undefined, closeRealtimeStreamLease: () => undefined,
+      touchRealtimeStreamLease: () => undefined,
+      closeRealtimeStreamLease: () => undefined,
     });
     await app.register(eventsRoutes);
     const address = await app.listen({ host: "127.0.0.1", port: 0 });
     const response = await fetch(`${address}/api/v1/events/stream?afterCursor=1`);
-    const text = await readSseUntil(response, (buffer) => buffer.includes("event: stream-ready") || buffer.includes("event: replay-gap"));
+    const text = await readSseUntil(
+      response,
+      (buffer) => buffer.includes("event: stream-ready") || buffer.includes("event: replay-gap"),
+    );
     expect(text).toContain("id: 2");
     expect(text).toContain("event: stream-ready");
     expect(text).not.toContain("event: replay-gap");

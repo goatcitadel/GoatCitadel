@@ -142,6 +142,22 @@ afterEach(() => {
 });
 
 describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
+  it("refreshes settings readers without invalidating Chat or System Activity", async () => {
+    await render();
+    const keys = [
+      ["settings", "gateway-auth"],
+      ["system", "settings-web-search"],
+      ["chat", "sessions"],
+      ["system", "retained-activity"],
+    ];
+    for (const key of keys) queryClient.setQueryData(key, {});
+    const refresh = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Refresh",
+    );
+    await act(async () => refresh!.click());
+    expect(keys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([true, true, false, false]);
+  });
+
   it.each([
     ["/settings/general", "General"],
     ["/settings/models", "Models"],

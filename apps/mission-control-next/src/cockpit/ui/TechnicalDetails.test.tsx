@@ -6,6 +6,32 @@ import { TechnicalDetails } from "./TechnicalDetails";
 const { prefs, play } = vi.hoisted(() => ({ prefs: { showTechnicalDetails: false }, play: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => prefs }));
 vi.mock("./use-control-wave", () => ({ useControlWave: () => ({ play }), warmControlWave: vi.fn() }));
+it("defers expensive fields until the summary opens, then keeps them mounted", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const fields = vi.fn(() => <pre>diagnostic details</pre>);
+  try {
+    prefs.showTechnicalDetails = true;
+    act(() => root.render(<TechnicalDetails>{fields}</TechnicalDetails>));
+    expect(fields).not.toHaveBeenCalled();
+    const details = container.querySelector("details")!;
+    act(() => {
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    const content = container.querySelector("pre");
+    expect(content?.textContent).toBe("diagnostic details");
+    act(() => {
+      details.open = false;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    expect(container.querySelector("pre")).toBe(content);
+  } finally {
+    act(() => root.unmount());
+    prefs.showTechnicalDetails = false;
+  }
+});
+
 function Review() {
   const [accepted, setAccepted] = useState(false);
   return (

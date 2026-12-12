@@ -131,6 +131,8 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         return;
       }
       closed = true;
+      raw.off("close", cleanup);
+      request.raw.off("aborted", cleanup);
       controller.abort(new Error("dev_diagnostics_sse_closed"));
       if (keepAlive !== undefined) {
         clearInterval(keepAlive);
@@ -151,6 +153,7 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
     };
 
     try {
+      reply.hijack();
       raw.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
@@ -162,9 +165,7 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       });
       raw.flushHeaders?.();
       const wroteConnected = await writeSseChunk(raw, ": connected\n\n", controller.signal);
-      if (!wroteConnected) {
-        throw new Error("dev_diagnostics_sse_initial_write_failed");
-      }
+      if (!wroteConnected || closed) return cleanup();
 
       const replay = fastify.services.devDiagnostics
         .listDevDiagnostics({
@@ -181,13 +182,15 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         .items.reverse();
       for (const item of replay) {
         const wroteReplayItem = await send(item);
-        if (!wroteReplayItem) {
-          throw new Error("dev_diagnostics_sse_replay_write_failed");
-        }
+        if (!wroteReplayItem || closed) return cleanup();
       }
 
       keepAlive = setInterval(() => {
-        void writeSseChunk(raw, ": keep-alive\n\n", controller.signal).catch(() => cleanup());
+        void writeSseChunk(raw, ": keep-alive\n\n", controller.signal)
+          .then((wrote) => {
+            if (!wrote) cleanup();
+          })
+          .catch(cleanup);
       }, 25000);
 
       unsubscribe = fastify.services.devDiagnostics.subscribeDevDiagnostics((event: DevDiagnosticsEvent) => {
@@ -203,11 +206,10 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
           })
           .catch(() => cleanup());
       });
-
-      reply.hijack();
-    } catch (error) {
+    } catch {
+      // After hijack only the raw stream can be ended, even if replay failed.
+      if (!closed) request.log.warn("Dev diagnostics stream ended during setup");
       cleanup();
-      throw error;
     }
   });
 };

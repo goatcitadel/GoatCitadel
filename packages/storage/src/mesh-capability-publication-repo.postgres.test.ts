@@ -30,6 +30,7 @@ import {
   type ActivateMeshCapabilityInput,
 } from "./mesh-capability-publication-repo.js";
 import { MeshRepository } from "./mesh-repo.js";
+import { verifyMeshLeaseWriters } from "./mesh-lease.test-support.js";
 
 // HX-408 M4 live-PostgreSQL parity proof (packet proof-matrix row: "manifest
 // canonicalization, exact replay, conflict, caps, and SQLite/PostgreSQL
@@ -82,6 +83,17 @@ describe("HX-408 mesh capability publication live PostgreSQL parity (skips witho
           schemaName,
         );
         await runPostgresMigrations(migrations, POSTGRES_MIGRATIONS);
+
+        const other = new PostgresSyncDatabaseClient({
+          connectionString: scopedUrl.toString(),
+          database,
+          pool: { max: 1, connectionTimeoutMs: 10_000 },
+        });
+        try {
+          verifyMeshLeaseWriters(db, other);
+        } finally {
+          other.close();
+        }
 
         // --- Admitted publisher chain through the real repositories ---
         const mesh = new MeshRepository(db);
@@ -311,6 +323,19 @@ describe("HX-408 mesh capability publication live PostgreSQL parity (skips witho
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
         assert.deepEqual(projected, [expiring.invocationId], "the expired unsettled intent projects for recovery");
+
+        assert.equal(mesh.releaseLease(lease.leaseKey, NODE_ID, lease.fencingToken), true);
+        mesh.acquireLease(lease.leaseKey, NODE_ID, 3_600, FUTURE);
+        assert.throws(
+          () =>
+            repo.settleInvocation({
+              ...settlementInput,
+              invocationId: expiring.invocationId,
+              idempotencyKey: "stale-lease-settlement",
+            }),
+          /lease/i,
+        );
+        assert.equal(repo.settleInvocation(settlementInput).settledAt, settled.settledAt);
       } finally {
         db.close();
         await migrations.close().catch(() => undefined);

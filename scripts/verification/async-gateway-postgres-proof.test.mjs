@@ -209,7 +209,10 @@ test("runtime log evaluator rejects reconnect, repair, timeout, and provider fai
 });
 
 test("Gateway proof env forces async PostgreSQL and appends the main-thread preload", () => {
+  assert.throws(() => buildAsyncGatewayProofEnv({}), /local deterministic Firecrawl/);
+  assert.throws(() => buildAsyncGatewayProofEnv({ firecrawlBaseUrl: "https://example.invalid" }), /local deterministic Firecrawl/);
   const env = buildAsyncGatewayProofEnv({
+    firecrawlBaseUrl: "http://127.0.0.1:3002",
     scopedConnectionString: "postgresql://redacted.invalid/test",
     metricsPath: "C:/proof/metrics.json",
     violationsPath: "C:/proof/violations.json",
@@ -217,6 +220,10 @@ test("Gateway proof env forces async PostgreSQL and appends the main-thread prel
     existingNodeOptions: "--enable-source-maps",
   });
   assert.equal(env.GOATCITADEL_DATABASE_DRIVER, "postgres");
+  assert.equal(env.GOATCITADEL_FIRECRAWL_BASE_URL, "http://127.0.0.1:3002");
+  assert.equal(env.GOATCITADEL_FIRECRAWL_FALLBACK_TO_NATIVE, "false");
+  assert.equal(env.GOATCITADEL_FIRECRAWL_API_KEY_ENV, "GOATCITADEL_FIRECRAWL_API_KEY");
+  assert.equal(env[env.GOATCITADEL_FIRECRAWL_API_KEY_ENV], "verification-fixture-key");
   assert.equal(env.GOATCITADEL_POSTGRES_ASYNC_GATEWAY_ENABLED, "true");
   assert.equal(env.GOATCITADEL_BUNDLED_POSTGRES_ENABLED, "false");
   assert.equal(env.GOATCITADEL_DISABLE_RICH_PRESENTATION_VISUALS, "false");
