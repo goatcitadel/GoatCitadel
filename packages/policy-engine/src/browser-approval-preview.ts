@@ -6,6 +6,7 @@ import {
 import {
   BROWSER_ERRAND_GOAL_MAX_CHARS,
   BROWSER_ERRAND_TOOL_NAME,
+  browserErrandScopeOf,
   DESKTOP_ERRAND_GOAL_MAX_CHARS,
   DESKTOP_ERRAND_TOOL_NAME,
 } from "./tool-registry.js";
@@ -49,11 +50,14 @@ export function browserApprovalPreview(
     const cut = trimmed.length > errand.maxChars;
     const goal = text(trimmed.slice(0, errand.maxChars));
     if (!goal) return undefined;
+    const readOnly = toolName === BROWSER_ERRAND_TOOL_NAME && browserErrandScopeOf(args) === "read_only";
     return {
       target: errand.target,
       input: goal,
       summary:
-        "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings." +
+        (readOnly
+          ? "Start this read-only errand. It only looks things up and reads pages: it skips steps that look like signing in, submitting a form, adding to a cart, sending, buying, deleting, or changing settings, without asking you. A step GoatCitadel doesn't recognize as one of these can still run without asking."
+          : "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings.") +
         (cut ? ` Only the first ${errand.maxChars} characters of the goal are used.` : ""),
     };
   }

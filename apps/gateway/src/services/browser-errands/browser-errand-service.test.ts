@@ -74,6 +74,17 @@ describe("BrowserErrandService", () => {
     expect(browser.close).toHaveBeenCalledOnce();
   });
 
+  it("runs the errand with the scope its start approval showed", async () => {
+    const runLoop = vi.fn(async () => outcome("done"));
+    const { service } = buildService(vi.fn, { runLoop });
+    await service.run(errandRequest({ args: { goal: "compare prices", scope: "read_only" } }));
+    await service.run(errandRequest({ toolRunId: "second-run" }));
+    expect(runLoop.mock.calls.map((call) => (call as unknown[])[1])).toEqual([
+      { goal: "compare prices", scope: "read_only" },
+      { goal: "find a USB-C hub under $40", scope: "act_with_approval" },
+    ]);
+  });
+
   it("waits for idle Chrome to close before launching a new errand browser", async () => {
     let finishClose!: () => void;
     const first = fakeBrowser(vi.fn);

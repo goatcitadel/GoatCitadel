@@ -63,6 +63,34 @@ const TARGET_SCRIPT_BODY = String.raw`
     var submit = form.querySelector('button:not([type]),button[type="submit"],input[type="submit"],input[type="image"]');
     return submit ? visibleText(submit) || undefined : undefined;
   }
+  var SEARCH_NAME = /(^|[^a-z])(q|query|search|keywords?|s)([^a-z]|$)/i;
+  function isSubmitControl(el) {
+    var tag = el.tagName.toLowerCase();
+    var type = (el.getAttribute("type") || "").toLowerCase();
+    // A button whose type is missing or invalid submits its form, as the browser treats it.
+    if (tag === "button") return type !== "button" && type !== "reset";
+    return tag === "input" && (type === "submit" || type === "image");
+  }
+  function firstSubmitControl(form) {
+    // form.elements leaves out image buttons, which can still be the default button, so walk the document in tree
+    // order (this also finds controls tied to the form by a form="" attribute).
+    var controls = (form.ownerDocument || document).querySelectorAll("button,input");
+    for (var i = 0; i < controls.length; i++) {
+      if (controls[i].form === form && isSubmitControl(controls[i])) return controls[i];
+    }
+    return null;
+  }
+  function formLooksLikeSearch(form) {
+    if (clean(form.getAttribute("role")).toLowerCase() === "search") return true;
+    if (form.closest && form.closest('[role="search"],search')) return true;
+    if (form.querySelector('input[type="search"]')) return true;
+    if (/search/i.test(form.getAttribute("action") || "") || /search/i.test(form.id || "")) return true;
+    var fields = form.querySelectorAll("input[name]");
+    for (var i = 0; i < fields.length; i += 1) {
+      if (SEARCH_NAME.test(fields[i].getAttribute("name") || "")) return true;
+    }
+    return false;
+  }
   function isFrame(el) {
     var tag = el.tagName.toLowerCase();
     return tag === "iframe" || tag === "frame";
@@ -121,6 +149,16 @@ const TARGET_SCRIPT_BODY = String.raw`
     if (autocomplete !== undefined) info.autocomplete = autocomplete;
     var submitText = submitTextFor(el);
     if (submitText !== undefined) info.formSubmitText = submitText;
+    var form = el.form || (el.closest ? el.closest("form") : null);
+    if (form) {
+      var submitter = isSubmitControl(el);
+      if (submitter) info.isSubmitControl = true;
+      // Enter in a field submits through the form's first submit control, so its formmethod is the one that counts.
+      var defaultSubmitter = submitter ? el : firstSubmitControl(form);
+      var override = defaultSubmitter ? defaultSubmitter.getAttribute("formmethod") : null;
+      info.formMethod = clean(override || form.getAttribute("method") || "get").toLowerCase();
+      info.formLooksLikeSearch = formLooksLikeSearch(form);
+    }
     if (el.isContentEditable) info.isContentEditable = true;
     return info;
   }

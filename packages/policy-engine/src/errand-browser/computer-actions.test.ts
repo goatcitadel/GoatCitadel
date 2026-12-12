@@ -25,6 +25,25 @@ document.addEventListener("keydown", function (e) { window.__keys.push(e.key); }
 </script>
 </body></html>`;
 
+const FORMS_PAGE = `<html><body style="margin:0">
+<form method="post" onsubmit="return false" style="position:absolute;left:20px;top:20px">
+  <input id="name" style="width:200px;height:30px"><button id="send" style="width:200px;height:40px">Submit</button>
+</form>
+<form action="/find" onsubmit="return false" style="position:absolute;left:20px;top:120px">
+  <input id="q" name="q" style="width:200px;height:30px"><input type="submit" value="Go" style="width:200px;height:40px">
+</form>
+<a href="/somewhere" style="position:absolute;left:20px;top:220px;width:200px;height:30px;display:block">Elsewhere</a>
+<form action="/find" onsubmit="return false" style="position:absolute;left:20px;top:320px">
+  <input id="q2" name="q" style="width:200px;height:30px"><button formmethod="post" style="width:200px;height:40px">Go</button>
+</form>
+<form method="post" onsubmit="return false" style="position:absolute;left:20px;top:420px">
+  <button type="buton" style="width:200px;height:40px">Continue</button>
+</form>
+<form action="/find" onsubmit="return false" style="position:absolute;left:20px;top:520px">
+  <input name="q" style="width:200px;height:30px"><input type="image" formmethod="post" alt="Go" style="width:40px;height:30px">
+</form>
+</body></html>`;
+
 const DECOY_PAGE = `<html><body style="margin:0">
 <button id="buy" style="position:absolute;left:20px;top:20px;width:200px;height:40px">Place your order</button>
 <div style="position:absolute;left:0;top:0;width:400px;height:200px;pointer-events:none;background:transparent">
@@ -219,6 +238,7 @@ describe("errand browser computer actions", () => {
       else if (route.startsWith("/closed")) res.end(CLOSED_PAGE);
       else if (route.startsWith("/shadow")) res.end(SHADOW_PAGE);
       else if (route.startsWith("/decoy")) res.end(DECOY_PAGE);
+      else if (route.startsWith("/forms")) res.end(FORMS_PAGE);
       else if (route.startsWith("/inner")) res.end(INNER_PAGE);
       else if (route.startsWith("/frame")) res.end(FRAME_PAGE);
       else if (route.startsWith("/xorigin")) res.end(crossOriginPage(otherUrl));
@@ -290,6 +310,34 @@ describe("errand browser computer actions", () => {
     expect(info?.text).toBe("Place your order");
     const field = await browser.describeTarget(30, 130);
     expect(field?.formSubmitText).toBe("Place your order");
+  }, 60_000);
+
+  it("describeTarget reports a form's method, whether it looks like a search, and its submit controls", async () => {
+    const browser = await launch("forms");
+    const send = await browser.describeTarget(320, 40);
+    expect(send).toMatchObject({
+      text: "Submit",
+      isSubmitControl: true,
+      formMethod: "post",
+      formLooksLikeSearch: false,
+    });
+    const field = await browser.describeTarget(30, 35);
+    expect(field).toMatchObject({ formMethod: "post", formLooksLikeSearch: false });
+    expect(field?.isSubmitControl).toBeUndefined();
+    const go = await browser.describeTarget(320, 140);
+    expect(go).toMatchObject({ text: "Go", isSubmitControl: true, formMethod: "get", formLooksLikeSearch: true });
+    const link = await browser.describeTarget(30, 235);
+    expect(link?.formMethod).toBeUndefined();
+    expect(link?.isSubmitControl).toBeUndefined();
+    // Enter in a search field submits through the default button, whose formmethod is post.
+    const postingSearch = await browser.describeTarget(30, 335);
+    expect(postingSearch).toMatchObject({ formMethod: "post", formLooksLikeSearch: true });
+    // A button with an invalid type still submits its form.
+    const mistyped = await browser.describeTarget(30, 440);
+    expect(mistyped).toMatchObject({ text: "Continue", isSubmitControl: true, formMethod: "post" });
+    // An image button is left out of form.elements but is still the default button Enter submits through.
+    const imageSubmit = await browser.describeTarget(30, 535);
+    expect(imageSubmit).toMatchObject({ formMethod: "post", formLooksLikeSearch: true });
   }, 60_000);
 
   it("describeTarget sees through pointer-events:none layers to the element a click would reach", async () => {
