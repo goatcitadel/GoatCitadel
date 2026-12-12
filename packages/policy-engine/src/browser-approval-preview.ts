@@ -56,7 +56,7 @@ export function browserApprovalPreview(
       input: goal,
       summary:
         (readOnly
-          ? "Start this read-only errand. It only looks things up and reads pages: it skips steps that look like signing in, submitting a form, adding to a cart, sending, buying, deleting, or changing settings, without asking you."
+          ? "Start this read-only errand. It only looks things up and reads pages: it skips steps that look like signing in, submitting a form, adding to a cart, sending, buying, deleting, or changing settings, without asking you. A step GoatCitadel doesn't recognize as one of these can still run without asking."
           : "Start this errand. It asks again before steps that look like spending money, sending, deleting, or changing account settings.") +
         (cut ? ` Only the first ${errand.maxChars} characters of the goal are used.` : ""),
     };

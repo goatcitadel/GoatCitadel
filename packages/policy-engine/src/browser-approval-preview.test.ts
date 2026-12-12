@@ -59,6 +59,7 @@ describe("browser approval previews", () => {
     const readOnly = browserApprovalPreview("browser.errand", { goal: "compare prices", scope: "read_only" });
     expect(readOnly?.summary).toContain("read-only");
     expect(readOnly?.summary).toContain("skips steps that look like signing in, submitting a form");
+    expect(readOnly?.summary).toContain("doesn't recognize as one of these can still run without asking");
     expect(readOnly?.summary).not.toContain("asks again before");
     const acting = browserApprovalPreview("browser.errand", { goal: "order it", scope: "act_with_approval" });
     expect(acting?.summary).toContain("asks again before");
