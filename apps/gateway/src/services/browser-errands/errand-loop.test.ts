@@ -8,7 +8,12 @@ import {
 } from "@goatcitadel/policy-engine";
 import { ERRAND_MAX_ACTIVE_MS } from "./errand-constants.js";
 import type { DesktopErrandLoopDeps } from "./errand-desktop-action.js";
-import { ERRAND_TARGET_CHANGED_AFTER_APPROVAL, runErrandLoop, type ErrandLoopDeps } from "./errand-loop.js";
+import {
+  ERRAND_FINAL_CAPTURE_TIMEOUT_MS,
+  ERRAND_TARGET_CHANGED_AFTER_APPROVAL,
+  runErrandLoop,
+  type ErrandLoopDeps,
+} from "./errand-loop.js";
 
 const PNG = Buffer.from("png-bytes");
 const PEOPLE_PNG = Buffer.from("people-png");
@@ -518,6 +523,134 @@ describe("runErrandLoop", () => {
     },
   );
 
+  it("aborts an unresponsive model at the active deadline without counting a takeover", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let takenOverMs = 0;
+      let modelSignal: AbortSignal | undefined;
+      const { deps, browser } = makeDeps([], {
+        now: () => Date.now() - startedAt - takenOverMs,
+        callModel: ({ signal }) => {
+          modelSignal = signal;
+          return new Promise(() => undefined);
+        },
+      });
+      const running = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(modelSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      takenOverMs = 5_000;
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS - 5_000);
+      expect(modelSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(running).resolves.toMatchObject({ status: "time_limit" });
+      expect(modelSignal?.aborted).toBe(true);
+      expect(browser.runActions).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("aborts a stalled Web search at the deadline without falling back to browser input", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let searchSignal: AbortSignal | undefined;
+      const { deps, browser } = makeDeps([toolReply("web_search", { query: "fixture result" }), textReply("done")], {
+        now: () => Date.now() - startedAt,
+        searchWeb: (_query, signal) => {
+          searchSignal = signal;
+          return new Promise(() => undefined);
+        },
+      });
+      const running = runErrandLoop(deps, { goal: "Search fixture" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(searchSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
+      await expect(running).resolves.toMatchObject({ status: "time_limit" });
+      expect(searchSignal?.aborted).toBe(true);
+      expect(browser.runActions).not.toHaveBeenCalled();
+      expect(deps.callModel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets Stop release an unresponsive model without waiting for the deadline", async () => {
+    const controller = new AbortController();
+    let started!: () => void;
+    const requestStarted = new Promise<void>((resolve) => (started = resolve));
+    const { deps, browser } = makeDeps([], {
+      signal: controller.signal,
+      callModel: () => {
+        started();
+        return new Promise(() => undefined);
+      },
+    });
+    browser.captureForPeople.mockImplementation(() => new Promise(() => undefined));
+    const running = runErrandLoop(deps, { goal: "x" });
+    await requestStarted;
+    controller.abort();
+    await expect(running).resolves.toMatchObject({ status: "stopped" });
+    expect(browser.runActions).not.toHaveBeenCalled();
+    expect(browser.captureForPeople).not.toHaveBeenCalled();
+  });
+
+  it("times out a stalled initial screenshot before starting a model request", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const { deps, browser } = makeDeps([textReply("done")], { now: () => Date.now() - startedAt });
+      browser.captureForModel.mockImplementation(() => new Promise(() => undefined));
+      const result = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
+      await expect(result).resolves.toMatchObject({ status: "time_limit" });
+      expect(deps.callModel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns a completed result when final screenshot capture never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps, browser } = makeDeps([textReply("done")]);
+      browser.captureForPeople.mockImplementation(() => new Promise(() => undefined));
+      const result = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(browser.captureForPeople).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(ERRAND_FINAL_CAPTURE_TIMEOUT_MS + 1);
+      const outcome = await result;
+      expect(outcome.status).toBe("done");
+      expect(outcome).not.toHaveProperty("finalScreenshotPng");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out stalled inspection and blocks input when the inspection later resolves", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const { deps, browser, ran } = makeDeps([click()], { now: () => Date.now() - startedAt });
+      let finishInspection!: (result: ErrandTargetInfo) => void;
+      browser.describeTarget.mockReturnValue(new Promise((resolve) => (finishInspection = resolve)));
+      const result = runErrandLoop(deps, { goal: "x" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(browser.describeTarget).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
+      await expect(result).resolves.toMatchObject({ status: "time_limit" });
+
+      finishInspection(target());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ran).toEqual([]);
+      expect(deps.requestApproval).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("blocks a second action if the first action uses the remaining active budget", async () => {
     let clock = 0;
     const batch = toolReply("computer", { actions: [{ type: "wait" }, { type: "wait" }], about_to: "Wait" });
@@ -571,6 +704,28 @@ describe("runErrandLoop", () => {
     expect(browser.describeTarget).toHaveBeenCalledOnce();
     expect(ran).toEqual([]);
     expect(deps.requestApproval).not.toHaveBeenCalled();
+  });
+
+  it("does not expire a running action budget during a pending approval", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let approve!: (answer: "approved") => void;
+      const { deps, browser, ran } = makeDeps([click(), textReply("done")], {
+        now: () => Date.now() - startedAt,
+        requestApproval: vi.fn(() => new Promise<"approved">((resolve) => (approve = resolve))),
+      });
+      browser.describeTarget.mockResolvedValue(target({ text: "Place your order" }));
+      const result = runErrandLoop(deps, { goal: "buy" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(deps.requestApproval).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS + 1_000);
+      approve("approved");
+      await expect(result).resolves.toMatchObject({ status: "done" });
+      expect(ran).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops when the signal aborts", async () => {
@@ -668,6 +823,34 @@ describe("runErrandLoop", () => {
     expect(outcome.summary).not.toContain("database is locked");
   });
 
+  it("keeps sanitized, deduplicated intermediate URLs from a multi-action batch", async () => {
+    const actions = [
+      { type: "navigate", url: "https://shop.example/selection?token=first" },
+      { type: "navigate", url: "https://shop.example/selection?token=second" },
+      { type: "navigate", url: "https://shop.example/review#details" },
+    ];
+    const { deps, browser, ran } = makeDeps([
+      toolReply("computer", { actions, about_to: "Open fixture pages" }),
+      textReply("done"),
+    ]);
+    browser.runActions.mockImplementation(async (batch, before) => {
+      for (const [index, action] of batch.entries()) {
+        const decision = await before(action, index);
+        if (decision === "halt" || (typeof decision === "object" && decision.canDispatch?.() === false)) {
+          return { ran: ran.length, halted: true };
+        }
+        if (action.type === "navigate") browser.currentUrl.mockReturnValue(action.url);
+        ran.push(action);
+      }
+      return { ran: ran.length, halted: false };
+    });
+    await expect(runErrandLoop(deps, { goal: "Open fixture pages" })).resolves.toMatchObject({
+      status: "done",
+      visitedUrls: ["https://shop.example/cart", "https://shop.example/selection", "https://shop.example/review"],
+    });
+    expect(ran).toHaveLength(3);
+  });
+
   it("keeps only the origin and path of visited URLs", async () => {
     const { deps, browser } = makeDeps([click(), textReply("ok")]);
     browser.currentUrl.mockReturnValue("https://user:pw@shop.example/reset?token=secret#frag");
@@ -709,7 +892,7 @@ describe("runErrandLoop", () => {
     );
     const outcome = await runErrandLoop(deps, { goal: "x" });
     expect(outcome.status).toBe("done");
-    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", deps.signal);
+    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", expect.any(AbortSignal));
     expect(ran).toEqual([]);
     const first = requests[0]!;
     expect(JSON.stringify(first.tools)).toContain('"web_search"');

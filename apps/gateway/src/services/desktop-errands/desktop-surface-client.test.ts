@@ -132,6 +132,20 @@ describe("desktop surface client", () => {
     expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0, halted: true });
   });
 
+  it("withholds inspected input if the action dispatch guard is withdrawn", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => ({ canDispatch: () => false }))).resolves.toEqual({
+      ran: 0,
+      halted: true,
+    });
+    expect(native.request).not.toHaveBeenCalledWith("input", expect.anything());
+    surface.close();
+  });
+
   it("refuses unknown geometry and closes after an ambiguous dispatch without retry", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);

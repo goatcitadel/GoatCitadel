@@ -2,7 +2,7 @@ import type { DesktopEvidenceCapture } from "../browser-errands/errand-desktop-a
 import { createConnection, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import type { ComputerAction } from "@goatcitadel/policy-engine";
+import type { ComputerAction, ErrandActionDecision } from "@goatcitadel/policy-engine";
 import { desktopInputKey } from "./desktop-action-classifier.js";
 
 const MAX_REPLY_BYTES = 8192;
@@ -344,11 +344,14 @@ export class DesktopSurfaceClient {
 
   async runActions(
     actions: ComputerAction[],
-    before: (action: ComputerAction, index: number) => Promise<"proceed" | "halt">,
+    before: (action: ComputerAction, index: number) => Promise<ErrandActionDecision>,
   ) {
     const action = actions[0];
-    if (this.closed || actions.length !== 1 || !action || (await before(action, 0)) === "halt")
+    if (this.closed || actions.length !== 1 || !action) return { ran: 0, halted: true };
+    const decision = await before(action, 0);
+    if (this.closed || decision === "halt" || (typeof decision === "object" && decision.canDispatch?.() === false)) {
       return { ran: 0, halted: true };
+    }
     if (action.type === "wait") await delay(1_000);
     if (action.type === "wait" || action.type === "screenshot") return { ran: 1, halted: false };
     const inspected = this.inspected;

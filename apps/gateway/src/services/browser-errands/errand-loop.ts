@@ -131,6 +131,7 @@ class StopErrand extends Error {
 export const ERRAND_TARGET_CHANGED_AFTER_APPROVAL =
   "The page changed after your OK into something that needs a different approval, so GoatCitadel didn't act.";
 
+export const ERRAND_FINAL_CAPTURE_TIMEOUT_MS = 3_000;
 const ACTIVE_TIME_LIMIT_MESSAGE = "The errand reached its time limit.";
 const CAPTURE_FAILED_MESSAGE = "GoatCitadel could not safely take a screenshot of the page, so the errand was stopped.";
 
@@ -301,6 +302,7 @@ export async function runErrandLoop(
   const progressText = desktop ? "Working in the app" : "Working on the page";
   const startedAt = deps.now();
   let pausedMs = 0;
+  let pauseStartedAt: number | undefined;
   let steps = 0;
   let modelRequests = 0;
   const visited: string[] = [];
@@ -317,19 +319,60 @@ export async function runErrandLoop(
 
   const paused = async <T>(wait: () => Promise<T>): Promise<T> => {
     const before = deps.now();
+    pauseStartedAt = before;
     try {
       return await wait();
     } finally {
       pausedMs += deps.now() - before;
+      pauseStartedAt = undefined;
     }
   };
 
-  const activeTimeExpired = () => deps.now() - startedAt - pausedMs >= ERRAND_MAX_ACTIVE_MS;
+  const remainingActiveMs = () => ERRAND_MAX_ACTIVE_MS - ((pauseStartedAt ?? deps.now()) - startedAt - pausedMs);
+  const activeTimeExpired = () => remainingActiveMs() <= 0;
+
+  const withBudget = async <T>(
+    run: (requestSignal: AbortSignal) => Promise<T>,
+    remainingMs = remainingActiveMs,
+  ): Promise<T> => {
+    const deadline = new AbortController();
+    const requestSignal = AbortSignal.any([signal, deadline.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectOnAbort!: (reason: unknown) => void;
+    const cancelled = new Promise<never>((_, reject) => (rejectOnAbort = reject));
+    const onAbort = () => rejectOnAbort(requestSignal.reason);
+    if (requestSignal.aborted) onAbort();
+    else requestSignal.addEventListener("abort", onAbort, { once: true });
+
+    const checkDeadline = () => {
+      const remaining = remainingMs();
+      if (remaining <= 0) {
+        deadline.abort(new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE));
+      } else {
+        // An overlay takeover can pause the active clock while a request is in flight.
+        timer = setTimeout(checkDeadline, Math.ceil(remaining));
+      }
+    };
+    try {
+      checkDeadline();
+      const response = Promise.resolve().then(() => {
+        requestSignal.throwIfAborted();
+        return run(requestSignal);
+      });
+      const result = await Promise.race([cancelled, response]);
+      requestSignal.throwIfAborted();
+      if (remainingMs() <= 0) throw new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
+      return result;
+    } finally {
+      clearTimeout(timer);
+      requestSignal.removeEventListener("abort", onAbort);
+    }
+  };
 
   let deliveredFrameId: string | undefined;
   const captureContent = async (text: string, progress?: { step: number; text: string }) => {
     if (desktop) {
-      const { id, png } = await desktop.surface.captureObservation();
+      const { id, png } = await withBudget(() => desktop.surface.captureObservation());
       if (!png && deliveredFrameId !== id) throw new StopErrand("failed", "The desktop image is unavailable.");
       deliveredFrameId = id;
       const observation = `${text}\nframeId: ${id}`;
@@ -340,10 +383,11 @@ export async function runErrandLoop(
     for (let attempt = 0; ; attempt += 1) {
       try {
         if (!browser) throw new TypeError("A browser surface is required.");
-        const png = await browser.captureForModel();
+        const png = await withBudget(() => browser.captureForModel());
         if (progress) onProgress({ ...progress, modelScreenshotPng: png });
         return imageContent(text, png);
       } catch (error) {
+        if (signal.aborted || error instanceof StopErrand) throw error;
         if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
           throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
         }
@@ -353,9 +397,13 @@ export async function runErrandLoop(
 
   const finish = async (status: ErrandStatus, summary: string, answer?: string): Promise<ErrandOutcome> => {
     let finalScreenshotPng: Buffer | undefined;
-    if (!desktop || (status !== "stopped" && !signal.aborted)) {
+    if (status !== "stopped" && !signal.aborted) {
       try {
-        finalScreenshotPng = await surface.captureForPeople();
+        const captureDeadline = performance.now() + ERRAND_FINAL_CAPTURE_TIMEOUT_MS;
+        finalScreenshotPng = await withBudget(
+          () => surface.captureForPeople(),
+          () => captureDeadline - performance.now(),
+        );
       } catch {
         finalScreenshotPng = undefined;
       }
@@ -390,15 +438,17 @@ export async function runErrandLoop(
       if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
       modelRequests += 1;
-      const response = await deps.callModel({
-        providerId: ERRAND_DEFAULT_PROVIDER_ID,
-        model: ERRAND_DEFAULT_MODEL,
-        messages: withRecentScreenshots(messages),
-        tools,
-        memory: { enabled: false, mode: "off" },
-        stream: false,
-        signal,
-      });
+      const response = await withBudget((requestSignal) =>
+        deps.callModel({
+          providerId: ERRAND_DEFAULT_PROVIDER_ID,
+          model: ERRAND_DEFAULT_MODEL,
+          messages: withRecentScreenshots(messages),
+          tools,
+          memory: { enabled: false, mode: "off" },
+          stream: false,
+          signal: requestSignal,
+        }),
+      );
       if (signal.aborted) {
         return await finish("stopped", "The errand was stopped.");
       }
@@ -501,9 +551,9 @@ export async function runErrandLoop(
     onProgress({ step, text: "Searching the web" });
     let response: ErrandWebSearchResponse;
     try {
-      response = await search(query, signal);
+      response = await withBudget((requestSignal) => search(query, requestSignal));
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || error instanceof StopErrand) throw error;
       const reason = error instanceof Error ? error.message.slice(0, 200) : "it failed";
       return [{ type: "input_text", text: `web_search failed (${reason}). Search in the browser instead.` }];
     }
@@ -685,8 +735,8 @@ export async function runErrandLoop(
       return terminal === null;
     };
 
-    const canContinueAction = (): boolean => {
-      if (signal.aborted) {
+    const canContinueAction = (actionSignal: AbortSignal): boolean => {
+      if (actionSignal.aborted) {
         terminal = new StopErrand("stopped", "The errand was stopped.");
         return false;
       }
@@ -695,18 +745,25 @@ export async function runErrandLoop(
       return false;
     };
 
-    const beforeAction = async (action: ComputerAction, index: number): Promise<ErrandActionDecision> => {
+    const beforeAction = async (
+      action: ComputerAction,
+      index: number,
+      actionSignal: AbortSignal,
+    ): Promise<ErrandActionDecision> => {
+      const canDispatch = () => canContinueAction(actionSignal);
+      if (actionSignal.aborted) return "halt";
       // Asked before action `index`: every earlier action was dispatched.
+      if (index > 0) noteUrl();
       await flushAfter(index);
-      if (!canContinueAction()) return "halt";
+      if (!canDispatch()) return "halt";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       if (desktop) {
         const outcome = await desktop.decide(action, modelDeclared, frameId, approve);
         switch (outcome.kind) {
           case "go":
-            if (!canContinueAction()) return "halt";
+            if (!canDispatch()) return "halt";
             if (outcome.approved) approvedIndex = index;
-            return { canDispatch: canContinueAction };
+            return { canDispatch };
           case "handover":
             onProgress({ step, text: outcome.reason });
             return await handOver("operator");
@@ -750,15 +807,14 @@ export async function runErrandLoop(
         return { target, focused, dragSource, verdict };
       };
       const { target, focused, dragSource, verdict } = await inspect();
-      if (!canContinueAction()) return "halt";
-      const subject = isKeyboard ? focused : target;
+      if (!canDispatch()) return "halt";
 
       // A read-only errand never asks or hands over: the step and the rest of the call are skipped.
       if (readOnly && verdict.kind !== "go") {
         skipped =
           verdict.kind === "handover"
             ? ERRAND_READ_ONLY_SIGN_IN_REFUSAL
-            : readOnlyRefusal(approvalTitle(action, subject, dragSource));
+            : readOnlyRefusal(approvalTitle(action, isKeyboard ? focused : target, dragSource));
         onProgress({ step, text: "Skipped a step: this errand is read-only" });
         return "halt";
       }
@@ -773,8 +829,11 @@ export async function runErrandLoop(
         return await handOver("sign_in");
       }
       if (verdict.kind === "ask") {
+        const subject = isKeyboard ? focused : target;
         const pageUrl = browser.currentUrl();
-        const approved = await approve(async () =>
+        const peopleScreenshotPng = await browser.captureForPeople();
+        if (!canDispatch()) return "halt";
+        const approved = await approve(() =>
           deps.requestApproval({
             category: verdict.category,
             title: approvalTitle(action, subject, dragSource),
@@ -786,7 +845,7 @@ export async function runErrandLoop(
             ...(isKeyboard ? { targetsFocus: true, ...(focused === null ? { nothingFocused: true } : {}) } : {}),
             ...(action.type === "navigate" ? { navigateTo: action.url } : {}),
             pageUrl,
-            peopleScreenshotPng: await browser.captureForPeople(),
+            peopleScreenshotPng,
           }),
         );
         if (!approved) return "halt";
@@ -794,7 +853,7 @@ export async function runErrandLoop(
         // The decision took time: classify the target as it is now. A field that became a sign-in field is handed
         // over, and one that now needs a different kind of approval is not acted on.
         const recheck = (await inspect()).verdict;
-        if (!canContinueAction()) return "halt";
+        if (!canDispatch()) return "halt";
         if (recheck.kind === "handover") {
           return await handOver("sign_in");
         }
@@ -807,19 +866,24 @@ export async function runErrandLoop(
         }
         approvedIndex = index;
         if (approvedNavigationRevision !== undefined) {
-          return { approvedNavigationRevision, canDispatch: canContinueAction };
+          return { approvedNavigationRevision, canDispatch };
         }
       }
-      return { canDispatch: canContinueAction };
+      return { canDispatch };
     };
 
-    const result = await surface.runActions(actions, beforeAction);
-    if (desktop && approvedIndex !== undefined) {
-      await desktop.recordDispatch(result);
-    } else {
-      // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
-      await flushAfter(result.ran + (result.error && !result.halted ? 1 : 0));
-    }
+    const result = await withBudget(async (actionSignal) => {
+      const dispatched = await surface.runActions(actions, (action, index) =>
+        beforeAction(action, index, actionSignal),
+      );
+      if (desktop && approvedIndex !== undefined) {
+        await desktop.recordDispatch(dispatched);
+      } else {
+        // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
+        await flushAfter(dispatched.ran + (dispatched.error && !dispatched.halted ? 1 : 0));
+      }
+      return dispatched;
+    });
     if (terminal) {
       throw terminal;
     }
