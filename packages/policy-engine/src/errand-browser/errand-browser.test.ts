@@ -128,6 +128,20 @@ describe("errand browser launcher", () => {
     return browser;
   }
 
+  it("checks only visible bounded passages in the active listing", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    await page.setContent(
+      "<main><article><h1>Night City Beta Box 36 packs</h1><span>In stock</span><p>$249.00</p></article><p hidden>Secret listing</p></main>",
+    );
+    expect(
+      await browser.checkPublicPassage!("In stock", (text) => text.includes("36 packs") && text.includes("$249.00")),
+    ).toBe(true);
+    expect(await browser.checkPublicPassage!("Secret listing", () => true)).toBe(false);
+    expect(page.context().pages()).toHaveLength(1);
+  }, 90000);
+
   it("launches with a 1280x800 viewport and persists localStorage across relaunch", async () => {
     const profileDir = makeProfileDir();
     const first = await launch(profileDir);

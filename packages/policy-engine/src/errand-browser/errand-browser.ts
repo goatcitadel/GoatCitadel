@@ -12,7 +12,7 @@ import {
 } from "../playwright-runtime.js";
 import { COMPUTER_SCREEN, type ErrandTargetInfo } from "./computer-actions.js";
 import { dispatchComputerAction, pointOf } from "./computer-dispatch.js";
-import { createErrandOverlay } from "./errand-overlay.js";
+import { createErrandOverlay, ErrandOverlayError } from "./errand-overlay.js";
 import type { ErrandSurfaceSession } from "./errand-surface.js";
 import { describeFocusedOverCdp, describePointOverCdp } from "./errand-target-cdp.js";
 
@@ -43,6 +43,8 @@ export interface ErrandBrowserLaunchOptions {
 /** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
 export interface ErrandBrowserSession extends ErrandSurfaceSession {
   currentUrl(): string;
+  /** Check a short public observation against visible text. Never return the page text to the model. */
+  checkPublicPassage?(fact: string, matches: (text: string) => boolean): Promise<boolean>;
   /** Changes when the active page or any document in it navigates. */
   navigationRevision(): number;
   /**
@@ -466,6 +468,43 @@ async function createErrandBrowser(
     page: () => activePage,
     currentUrl: () => (closing || closed || !isFollowableErrandPage(activePage) ? "" : activePage.url()),
     navigationRevision: () => navigationRevision,
+    async checkPublicPassage(fact, matches) {
+      if (closing || closed || !isFollowableErrandPage(activePage)) return false;
+      const page = activePage;
+      const revision = navigationRevision;
+      try {
+        return await overlay.withOverlayHidden(async (visible) => {
+          if (page !== visible) return false;
+          const passages = await page.getByText(fact, { exact: false }).evaluateAll((elements) => {
+            const candidates: string[] = [];
+            for (const item of elements.slice(0, 6)) {
+              const box = item.getBoundingClientRect();
+              if (
+                !box.width ||
+                !box.height ||
+                box.top >= innerHeight ||
+                box.bottom <= 0 ||
+                box.left >= innerWidth ||
+                box.right <= 0
+              )
+                continue;
+              let el: HTMLElement | null = item instanceof HTMLElement ? item : null;
+              for (let i = 0; i < 5 && el && el !== document.body; i++, el = el.parentElement) {
+                if (el.querySelector("input[type=password],textarea,[contenteditable=true]")) break;
+                const text = el.innerText;
+                if (!text || text.length > 450) break;
+                candidates.push(text);
+              }
+            }
+            return candidates;
+          });
+          return page === activePage && revision === navigationRevision && passages.some(matches);
+        });
+      } catch (error) {
+        if (error instanceof ErrandOverlayError) throw error;
+        return false;
+      }
+    },
     async captureForModel() {
       // The overlay is hidden on, and the screenshot taken of, the same page, even if another tab opens meanwhile.
       return overlay.withOverlayHidden(async (page) => {

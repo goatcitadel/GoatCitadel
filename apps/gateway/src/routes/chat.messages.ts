@@ -582,6 +582,80 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
     });
   });
 
+  const researchParams = z.object({
+    sessionId: z.string().min(1).max(200),
+    toolRunId: z.string().regex(/^[a-zA-Z0-9_.:-]{1,200}$/),
+  });
+  const continuationPath = "/api/v1/chat/sessions/:sessionId/browser-research/:toolRunId/continue";
+  fastify.get(continuationPath, withRouteAccess(fastify, "operator"), async (request, reply) => {
+    try {
+      const ids = researchParams.parse(request.params);
+      await assertPolicyScope(ids.sessionId, {});
+      const content = await fastify.gatewayRuntime.browserErrandService.continuation({
+        ...ids,
+        actorId: request.authActorId ?? "",
+        actorSource: request.authActorSource ?? "",
+      });
+      return reply.header("Cache-Control", "no-store").send({ eligible: !!content });
+    } catch (error) {
+      return sendChatWriteError(reply, error);
+    }
+  });
+
+  // An explicit research continuation is a fresh operator turn. It carries no previous tool grants.
+  fastify.post(continuationPath, withRouteAccess(fastify, "operator"), async (request, reply) => {
+    const parsed = researchParams.safeParse(request.params);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid research reference." });
+    const { sessionId } = parsed.data;
+    const key = { ...parsed.data, actorId: request.authActorId ?? "", actorSource: request.authActorSource ?? "" };
+    const service = fastify.gatewayRuntime.browserErrandService;
+    try {
+      await assertPolicyScope(sessionId, {});
+      const content = await service.continuation(key);
+      if (!content)
+        return reply.code(409).send({ error: "This research is unavailable, expired or already continued." });
+      const route = await fastify.services.chatMessages.routePreflight(sessionId, {
+        action: "send",
+        content,
+        operatorId: request.authActorId,
+        authActorId: request.authActorId,
+        authActorSource: request.authActorSource,
+      });
+      if (route.blockedReason) return reply.code(409).send({ error: "Review the model selection in Chat first." });
+      const body = sendMessageSchema.parse({
+        content,
+        routeDecision: route.decision,
+        providerId: route.decision.effectiveProviderId,
+        model: route.decision.effectiveModel,
+      });
+      if (
+        await requireFreshRouteDecision(reply, fastify.services.chatMessages, {
+          sessionId,
+          action: "send",
+          body,
+          actor: request,
+        })
+      )
+        return reply;
+      const desk = await resolveDeskSend(fastify, request, sessionId, body);
+      if (desk?.mode === "blocked" || desk?.mode === "refused" || desk?.mode === "ask")
+        return reply.code(409).send({ error: "Review this request in Chat." });
+      const admission = resolveSendAdmissionArgs(request, undefined);
+      if ((await service.continuation(key, true)) !== content)
+        return reply.code(409).send({ error: "Research changed. Refresh Chat." });
+      await markMutationCommitted(request);
+      const sent = await fastify.services.chatMessages.agentSendChatMessage(
+        sessionId,
+        stampChatOperatorContext(request, body),
+        ...admission,
+      );
+      return reply.send({ sessionId: sent.sessionId });
+    } catch (error) {
+      await markMutationCommittedFromError(request, error);
+      return sendChatWriteError(reply, error);
+    }
+  });
+
   fastify.post("/api/v1/chat/sessions/:sessionId/agent-send", operatorOrCompanionRoute, async (request, reply) => {
     const params = sessionParamsSchema.safeParse(request.params);
     const body = sendMessageSchema.safeParse(request.body);
