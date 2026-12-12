@@ -63,6 +63,24 @@ const TARGET_SCRIPT_BODY = String.raw`
     var submit = form.querySelector('button:not([type]),button[type="submit"],input[type="submit"],input[type="image"]');
     return submit ? visibleText(submit) || undefined : undefined;
   }
+  var SEARCH_NAME = /(^|[^a-z])(q|query|search|keywords?|s)([^a-z]|$)/i;
+  function isSubmitControl(el) {
+    var tag = el.tagName.toLowerCase();
+    var type = (el.getAttribute("type") || "").toLowerCase();
+    if (tag === "button") return type === "" || type === "submit";
+    return tag === "input" && (type === "submit" || type === "image");
+  }
+  function formLooksLikeSearch(form) {
+    if (clean(form.getAttribute("role")).toLowerCase() === "search") return true;
+    if (form.closest && form.closest('[role="search"],search')) return true;
+    if (form.querySelector('input[type="search"]')) return true;
+    if (/search/i.test(form.getAttribute("action") || "") || /search/i.test(form.id || "")) return true;
+    var fields = form.querySelectorAll("input[name]");
+    for (var i = 0; i < fields.length; i += 1) {
+      if (SEARCH_NAME.test(fields[i].getAttribute("name") || "")) return true;
+    }
+    return false;
+  }
   function isFrame(el) {
     var tag = el.tagName.toLowerCase();
     return tag === "iframe" || tag === "frame";
@@ -121,6 +139,13 @@ const TARGET_SCRIPT_BODY = String.raw`
     if (autocomplete !== undefined) info.autocomplete = autocomplete;
     var submitText = submitTextFor(el);
     if (submitText !== undefined) info.formSubmitText = submitText;
+    var form = el.form || (el.closest ? el.closest("form") : null);
+    if (form) {
+      var submitter = isSubmitControl(el);
+      if (submitter) info.isSubmitControl = true;
+      info.formMethod = clean((submitter && el.getAttribute("formmethod")) || form.getAttribute("method") || "get").toLowerCase();
+      info.formLooksLikeSearch = formLooksLikeSearch(form);
+    }
     if (el.isContentEditable) info.isContentEditable = true;
     return info;
   }
