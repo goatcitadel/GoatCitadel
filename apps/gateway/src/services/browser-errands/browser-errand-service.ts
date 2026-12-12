@@ -725,7 +725,9 @@ export class BrowserErrandService {
       describeFocused: () => browser.describeFocused(),
       captureForPeople: () => browser.captureForPeople(),
       captureForModel: async () => {
-        await untilHandedBack();
+        while (errand.takenOverSince !== undefined && !errand.controller.signal.aborted) {
+          await untilHandedBack();
+        }
         errand.controller.signal.throwIfAborted();
         this.assertGatewayEgress(browser);
         errand.takeoversAtCapture = errand.takeovers;
@@ -770,7 +772,8 @@ export class BrowserErrandService {
               !errand.controller.signal.aborted &&
               errand.takeovers === batchTakeovers &&
               errand.takenOverSince === undefined &&
-              (typeof decision !== "object" || decision.canDispatch?.() !== false),
+              (typeof decision !== "object" || decision.canDispatch?.() !== false) &&
+              this.hasVerifiedGatewayEgress(browser),
           };
         });
       },

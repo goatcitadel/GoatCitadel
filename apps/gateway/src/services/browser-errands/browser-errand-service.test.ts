@@ -111,6 +111,31 @@ describe("BrowserErrandService", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it("refuses dispatch if network protection stops after the action review returns", async () => {
+    let verified = true;
+    const { service, browser } = buildService(vi.fn, {
+      hasGatewayEgress: () => verified,
+      runLoop: async (deps) => {
+        await expect(deps.browser.runActions([{ type: "wait" }], async () => "proceed")).resolves.toMatchObject({
+          ran: 0,
+          halted: true,
+        });
+        return outcome("done");
+      },
+    });
+    browser.runActions = async ([action], beforeAction) => {
+      const decision = await beforeAction(action!, 0);
+      expect(typeof decision).toBe("object");
+      if (typeof decision !== "object") throw new Error("Dispatch guard missing");
+      expect(decision.canDispatch?.()).toBe(true);
+      verified = false;
+      const allowed = decision.canDispatch?.() ?? false;
+      return { ran: allowed ? 1 : 0, halted: !allowed };
+    };
+    await service.run(errandRequest());
+    await service.dispose();
+  });
+
   it("refuses when the flag is off", async () => {
     const { service, launchBrowser } = buildService(vi.fn, { readAvailability: async () => "disabled" });
     await expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_DISABLED_MESSAGE);
@@ -618,6 +643,27 @@ describe("BrowserErrandService", () => {
       state: "finished",
       thumbnailAttachmentId: "new-thumbnail",
     });
+    await service.dispose();
+  });
+
+  it("keeps capture paused when the operator takes over again during Hand back", async () => {
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        browser.fireOverlay({ type: "take_over" });
+        await deps.browser.captureForModel();
+        return outcome("done");
+      },
+    });
+    const capture = vi.spyOn(browser, "captureForModel");
+    const running = service.run(errandRequest());
+    await vi.waitFor(() => expect(service.getStatus("tool-run-1")?.state).toBe("taken_over"));
+    browser.fireOverlay({ type: "hand_back" });
+    browser.fireOverlay({ type: "take_over" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(capture).not.toHaveBeenCalled();
+    browser.fireOverlay({ type: "hand_back" });
+    await expect(running).resolves.toMatchObject({ outcome: "done" });
+    expect(capture).toHaveBeenCalledOnce();
     await service.dispose();
   });
 
