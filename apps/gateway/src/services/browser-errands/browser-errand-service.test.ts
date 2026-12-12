@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ErrandBrowserLaunchError, type ComputerAction, type ErrandBrowserSession } from "@goatcitadel/policy-engine";
 import {
   BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY,
+  BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY,
   BROWSER_ERRAND_BUSY_MESSAGE,
   BROWSER_ERRAND_DISABLED_MESSAGE,
   BROWSER_ERRAND_OWNER_ONLY_MESSAGE,
@@ -71,6 +72,25 @@ describe("BrowserErrandService", () => {
     expect(capture).not.toHaveBeenCalled();
     expect(actions).not.toHaveBeenCalled();
     expect(browser.close).toHaveBeenCalledOnce();
+  });
+
+  it("waits for idle Chrome to close before launching a new errand browser", async () => {
+    let finishClose!: () => void;
+    const first = fakeBrowser(vi.fn);
+    const next = fakeBrowser(vi.fn);
+    first.close = vi.fn(() => new Promise<void>((resolve) => (finishClose = resolve)));
+    const launchBrowser = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+    const { service } = buildService(vi.fn, { idleCloseMs: 10, launchBrowser, runLoop: async () => outcome("done") });
+    await service.run(errandRequest());
+    await vi.waitFor(() => expect(first.close).toHaveBeenCalledOnce());
+
+    const running = service.run(errandRequest({ toolRunId: "after-idle" }));
+    await vi.waitFor(() => expect(service.getStatus("after-idle")).toBeDefined());
+    expect(launchBrowser).toHaveBeenCalledOnce();
+    finishClose();
+    await expect(running).resolves.toMatchObject({ outcome: "done" });
+    expect(launchBrowser).toHaveBeenCalledTimes(2);
+    await service.dispose();
   });
 
   it("refuses a reused browser after its network protection stops", async () => {
@@ -851,6 +871,36 @@ describe("BrowserErrandService stop", () => {
 });
 
 describe("BrowserErrandService dispose", () => {
+  it.each(["stop", "dispose"] as const)("%s reports an approval withdrawal rejection while stopping", async (mode) => {
+    let started!: () => void;
+    const loopStarted = new Promise<void>((resolve) => (started = resolve));
+    const gate = fakeGate(vi.fn, { withdrawPending: vi.fn().mockRejectedValue(new Error("storage unavailable")) });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { service } = buildService(vi.fn, {
+      createGate: () => gate,
+      runLoop: async (deps) => {
+        started();
+        return await untilAborted(deps);
+      },
+    });
+    try {
+      const running = service.run(errandRequest());
+      await loopStarted;
+      const errandId = service.getStatus("tool-run-1")!.errandId;
+      if (mode === "stop") await service.stop(errandId, "operator");
+      else await service.dispose();
+      const summary = BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY;
+      await expect(running).resolves.toMatchObject({ outcome: "stopped", summary });
+      expect(service.getStatus("tool-run-1")).toMatchObject({ state: "finished", summary });
+      expect(warn).toHaveBeenCalledWith("[goatcitadel] browser errand approval withdrawal was not confirmed", {
+        errandId,
+      });
+    } finally {
+      await service.dispose();
+      warn.mockRestore();
+    }
+  });
+
   it.each(["stop", "dispose"] as const)("%s aborts the errand even when approval withdrawal stalls", async (mode) => {
     let started!: () => void;
     const running = new Promise<void>((resolve) => {
