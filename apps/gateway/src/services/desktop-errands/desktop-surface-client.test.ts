@@ -132,6 +132,53 @@ describe("desktop surface client", () => {
     expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0, halted: true });
   });
 
+  it.each(["close", "abort"] as const)("halts a desktop wait on %s", async (mode) => {
+    const native = fixture();
+    const controller = new AbortController();
+    const surface = await DesktopSurfaceClient.open(native, controller.signal);
+    let review!: () => void;
+    const reviewed = new Promise<void>((resolve) => (review = resolve));
+    const waiting = surface.runActions([{ type: "wait" }], async () => {
+      review();
+      return "proceed";
+    });
+    await reviewed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (mode === "close") surface.close();
+    else controller.abort();
+    await expect(waiting).resolves.toEqual({ ran: 0, halted: true });
+    surface.close();
+  });
+
+  it("returns stopped when cancellation arrives during hand-back polling", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const controller = new AbortController();
+    let poll!: () => void;
+    const polled = new Promise<void>((resolve) => (poll = resolve));
+    native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockImplementationOnce(async () => {
+      poll();
+      return { status: "human_has_control" };
+    });
+    const handBack = surface.waitForHandBack(controller.signal);
+    await polled;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort();
+    await expect(handBack).resolves.toBe("stopped");
+    expect(native.request).toHaveBeenLastCalledWith("status");
+    surface.close();
+  });
+
+  it("propagates non-cancellation errors while polling for hand-back", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    native.request
+      .mockResolvedValueOnce({ status: "protected_surface" })
+      .mockRejectedValueOnce(new Error("pipe failed"));
+    await expect(surface.waitForHandBack(new AbortController().signal)).rejects.toThrow("pipe failed");
+    surface.close();
+  });
+
   it("withholds inspected input if the action dispatch guard is withdrawn", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);

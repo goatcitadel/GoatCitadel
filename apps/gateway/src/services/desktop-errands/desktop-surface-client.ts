@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ComputerAction, ErrandActionDecision } from "@goatcitadel/policy-engine";
 import { desktopInputKey } from "./desktop-action-classifier.js";
 
+const DESKTOP_SURFACE_CLOSED_MESSAGE = "The desktop surface has closed.";
 const MAX_REPLY_BYTES = 8192;
 const MAX_PNG_BYTES = 4 * 1024 * 1024;
 const GUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
@@ -172,12 +173,22 @@ function requiresHandBack(status: string): boolean {
   return status === "protected_surface" || status === "human_has_control";
 }
 
+async function waitUnlessCancelled(ms: number, signal: AbortSignal): Promise<boolean> {
+  try {
+    await delay(ms, undefined, { signal });
+    return !signal.aborted;
+  } catch (error) {
+    if (signal.aborted && error instanceof Error && error.name === "AbortError") return false;
+    throw error;
+  }
+}
+
 async function waitForLocalControl(port: DesktopNativePort, signal: AbortSignal): Promise<boolean> {
   while (!signal.aborted) {
     const { status } = await port.request("status");
+    if (signal.aborted) return false;
     if (status === "active") return true;
-    if (!requiresHandBack(status)) break;
-    await delay(500, undefined, { signal });
+    if (!requiresHandBack(status) || !(await waitUnlessCancelled(500, signal))) return false;
   }
   return false;
 }
@@ -273,12 +284,15 @@ export class DesktopSurfaceClient {
   private inspected: { frame: Frame; id: string; action: ComputerAction } | undefined;
   private nativeHandover = false;
   private closed = false;
+  private readonly closeController = new AbortController();
+  private readonly signal: AbortSignal;
 
   private constructor(
     private readonly port: DesktopNativePort,
     first: Frame,
-    private readonly signal: AbortSignal,
+    signal: AbortSignal,
   ) {
+    this.signal = AbortSignal.any([signal, this.closeController.signal]);
     this.frame = first;
     this.geometry = { width: first.width, height: first.height, dpi: first.dpi, monitorId: first.monitorId };
   }
@@ -345,12 +359,16 @@ export class DesktopSurfaceClient {
     before: (action: ComputerAction, index: number) => Promise<ErrandActionDecision>,
   ) {
     const action = actions[0];
-    if (this.closed || actions.length !== 1 || !action) return { ran: 0, halted: true };
+    if (this.signal.aborted || actions.length !== 1 || !action) return { ran: 0, halted: true };
     const decision = await before(action, 0);
-    if (this.closed || decision === "halt" || (typeof decision === "object" && decision.canDispatch?.() === false)) {
+    const canDispatch = () =>
+      !this.signal.aborted &&
+      decision !== "halt" &&
+      (typeof decision !== "object" || decision.canDispatch?.() !== false);
+    if (!canDispatch()) return { ran: 0, halted: true };
+    if (action.type === "wait" && (!(await waitUnlessCancelled(1_000, this.signal)) || !canDispatch())) {
       return { ran: 0, halted: true };
     }
-    if (action.type === "wait") await delay(1_000);
     if (action.type === "wait" || action.type === "screenshot") return { ran: 1, halted: false };
     const inspected = this.inspected;
     this.inspected = undefined;
@@ -388,22 +406,24 @@ export class DesktopSurfaceClient {
   async waitForHandBack(signal: AbortSignal): Promise<"resumed" | "stopped"> {
     this.frame = undefined;
     this.inspected = undefined;
-    if (this.closed || signal.aborted) return "stopped";
+    const handBackSignal = AbortSignal.any([signal, this.signal]);
+    if (handBackSignal.aborted) return "stopped";
     if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
     this.nativeHandover = false;
-    return (await waitForLocalControl(this.port, signal)) ? "resumed" : "stopped";
+    return (await waitForLocalControl(this.port, handBackSignal)) ? "resumed" : "stopped";
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.closeController.abort(new Error(DESKTOP_SURFACE_CLOSED_MESSAGE));
     this.frame = undefined;
     this.inspected = undefined;
     this.port.close();
   }
 
   private assertOpen(): void {
-    if (this.closed) throw new Error("The desktop surface has closed.");
+    if (this.closed) throw new Error(DESKTOP_SURFACE_CLOSED_MESSAGE);
   }
 
   private async capture(forModel = false): Promise<Frame> {
