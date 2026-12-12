@@ -1954,7 +1954,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     readOnly: false,
     codeModeAllowed: false,
     description:
-      "Do an errand in GoatCitadel's own visible browser window by looking at the screen and clicking, like a person. Use for tasks on websites that need signing in or clicking through pages. Set scope to read_only for research, lookups and price comparisons: the errand then skips any step that would sign in, submit, send, buy, delete or change settings, without asking the user. With act_with_approval it asks the user before those steps.",
+      "Do an errand in GoatCitadel's own visible browser window by looking at the screen and clicking, like a person. Use for tasks on websites that need signing in or clicking through pages. Set scope to read_only for research, lookups and price comparisons: the errand then skips steps that look like signing in, submitting a form, adding to a cart, sending, buying, deleting or changing settings, without asking the user. With act_with_approval it asks the user before those steps.",
     pack: "core",
     recommendedContexts: ["chat"],
     argSchema: {

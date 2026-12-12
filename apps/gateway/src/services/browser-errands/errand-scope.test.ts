@@ -174,6 +174,82 @@ describe("read-only browser errands", () => {
     expect(ran).toHaveLength(2);
   });
 
+  const postForm = { formMethod: "post", formLooksLikeSearch: false, formSubmitText: "Submit" };
+  const searchForm = { formMethod: "get", formLooksLikeSearch: true, formSubmitText: "Go" };
+
+  it.each([
+    ["a form's submit button", target({ text: "Done", isSubmitControl: true, ...postForm }), "Submitting a form"],
+    ["a button labelled Submit", target({ text: "Submit" }), 'Clicking \\"Submit\\"'],
+    [
+      "a submit button on a form with no method",
+      target({ text: "Continue", isSubmitControl: true, formMethod: "get", formLooksLikeSearch: false }),
+      "Submitting a form",
+    ],
+    ["Add to cart", target({ text: "Add to cart" }), 'Clicking \\"Add to cart\\"'],
+    ["Sign up", target({ role: "link", text: "Sign up" }), 'Clicking \\"Sign up\\"'],
+  ])("skips clicking %s without asking", async (_label, hit, expected) => {
+    const { deps, requests, ran } = makeDeps([click(), textReply("Done")], () => hit);
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(deps.requestApproval).not.toHaveBeenCalled();
+    expect(ran).toEqual([]);
+    expect(resultText(requests)).toContain(`${expected}`);
+    expect(resultText(requests)).toContain("outside this read-only errand");
+  });
+
+  it("still clicks a search form's button, a plain button and a link", async () => {
+    const hits = [
+      target({ text: "Go", isSubmitControl: true, ...searchForm }),
+      target({ role: "link", text: "Specs" }),
+    ];
+    const { deps, ran } = makeDeps([click(), textReply("Done")], (x) => (x === 5 ? hits[0]! : hits[1]!));
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(ran).toHaveLength(2);
+  });
+
+  it.each([
+    ["Enter in a form field", target({ tagName: "INPUT", role: "textbox", text: "Name", ...postForm }), ["Enter"]],
+    ["Space on a submit button", target({ text: "Done", isSubmitControl: true, ...postForm }), ["Space"]],
+  ])("skips %s that would submit the form", async (_label, focused, keys) => {
+    const { deps, requests, ran } = makeDeps(
+      [toolReply("computer", { actions: [{ type: "keypress", keys }], about_to: "Submit" }), textReply("Done")],
+      () => target(),
+    );
+    vi.mocked(deps.browser.describeFocused).mockResolvedValue(focused);
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(ran).toEqual([]);
+    expect(deps.requestApproval).not.toHaveBeenCalled();
+    expect(resultText(requests)).toContain("Submitting a form is outside this read-only errand");
+  });
+
+  it("still presses Enter in a search box and types plain text into a form field", async () => {
+    const { deps, ran } = makeDeps(
+      [
+        toolReply("computer", {
+          actions: [
+            { type: "type", text: "booster box" },
+            { type: "keypress", keys: ["Enter"] },
+          ],
+          about_to: "Search",
+        }),
+        textReply("Done"),
+      ],
+      () => target(),
+    );
+    vi.mocked(deps.browser.describeFocused).mockResolvedValue(
+      target({ tagName: "INPUT", role: "textbox", text: "Search", ...searchForm }),
+    );
+    await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(ran).toHaveLength(2);
+  });
+
+  it("does not skip form submissions in an errand that may act", async () => {
+    const { deps, ran } = makeDeps([click(), textReply("Done")], () =>
+      target({ text: "Submit", isSubmitControl: true, ...postForm }),
+    );
+    await runErrandLoop(deps, { goal: "fill the form", scope: "act_with_approval" });
+    expect(ran).toHaveLength(2);
+  });
+
   it("asks as before when no scope is given", async () => {
     const { deps } = makeDeps([click(), textReply("Done")], () => target({ text: "Buy now" }));
     await runErrandLoop(deps, { goal: "order it" });

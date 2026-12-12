@@ -15,6 +15,7 @@ import {
   ERRAND_READ_ONLY_SIGN_IN_REFUSAL,
   isReadOnly,
   readOnlyRefusal,
+  readOnlyWriteStep,
   type BrowserErrandScope,
 } from "./errand-scope.js";
 import {
@@ -738,6 +739,13 @@ export async function runErrandLoop(
           verdict.kind === "handover"
             ? ERRAND_READ_ONLY_SIGN_IN_REFUSAL
             : readOnlyRefusal(approvalTitle(action, subject, dragSource));
+        onProgress({ step, text: "Skipped a step: this errand is read-only" });
+        return "halt";
+      }
+      // Some steps need no approval yet still write: submitting a form, adding to a cart. Read-only skips those too.
+      const write = readOnly ? readOnlyWriteStep(action, target, focused) : undefined;
+      if (write) {
+        skipped = readOnlyRefusal(write);
         onProgress({ step, text: "Skipped a step: this errand is read-only" });
         return "halt";
       }

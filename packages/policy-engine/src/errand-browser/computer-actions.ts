@@ -34,6 +34,12 @@ export interface ErrandTargetInfo {
   /** The target is a cross-origin frame or an unreadable shadow host; only the host element is described. */
   isOpaque: boolean;
   formSubmitText?: string;
+  /** The enclosing form's submit method, lower-cased: a submit control's formmethod, else the form's, else "get". */
+  formMethod?: string;
+  /** The enclosing form looks like a search (role="search", a search field, or a search-named field or action). */
+  formLooksLikeSearch?: boolean;
+  /** The element submits its form when activated (a submit button or a submit/image input). */
+  isSubmitControl?: boolean;
   /** The element is editable rich text (contenteditable, including its descendants), such as a chat message box. */
   isContentEditable?: boolean;
   rect: { x: number; y: number; width: number; height: number };
