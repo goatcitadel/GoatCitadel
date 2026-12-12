@@ -817,6 +817,42 @@ describe("BrowserErrandService stop", () => {
     await built.service.dispose();
   });
 
+  it("does not request a fresh approval while Stop waits for withdrawal", async () => {
+    let loopStarted!: () => void;
+    let resumeModel!: () => void;
+    let finishWithdrawal!: () => void;
+    const started = new Promise<void>((resolve) => (loopStarted = resolve));
+    const modelResponse = new Promise<void>((resolve) => (resumeModel = resolve));
+    const withdrawal = new Promise<void>((resolve) => (finishWithdrawal = resolve));
+    const gate = fakeGate(vi.fn, { withdrawPending: vi.fn(() => withdrawal) });
+    const answer = vi.fn();
+    const { service } = buildService(vi.fn, {
+      createGate: () => gate,
+      runLoop: async (deps) => {
+        loopStarted();
+        await modelResponse;
+        expect(deps.signal.aborted).toBe(false);
+        answer(await deps.requestApproval({} as never));
+        return outcome("stopped");
+      },
+    });
+    const running = service.run(errandRequest());
+    await started;
+    const errandId = service.getStatus("tool-run-1")!.errandId;
+    const stopping = service.stop(errandId, "operator");
+    expect(gate.withdrawPending).toHaveBeenCalledWith("operator");
+    try {
+      resumeModel();
+      await vi.waitFor(() => expect(answer).toHaveBeenCalledWith("stopped"));
+      expect(gate.request).not.toHaveBeenCalled();
+    } finally {
+      finishWithdrawal();
+      await stopping;
+      await running;
+      await service.dispose();
+    }
+  });
+
   it("acts on no approval that lands while Stop is still withdrawing it", async () => {
     let asked!: () => void;
     const approvalAsked = new Promise<void>((resolve) => (asked = resolve));

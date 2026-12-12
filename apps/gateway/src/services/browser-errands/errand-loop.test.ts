@@ -293,8 +293,15 @@ describe("runErrandLoop", () => {
     }
   });
 
-  it("hands over on a password field and resumes after Hand back", async () => {
-    const { deps, browser, ran, requests } = makeDeps([click(), textReply("done")]);
+  it("resumes after a password handover that lasts longer than the active time limit", async () => {
+    let clock = 0;
+    const { deps, browser, ran, requests } = makeDeps([click(), textReply("done")], {
+      now: () => clock,
+      waitForHandBack: vi.fn(async () => {
+        clock += 25 * 60_000;
+        return "resumed" as const;
+      }),
+    });
     browser.describeTarget.mockResolvedValue(target({ tagName: "INPUT", role: "textbox", isPasswordLike: true }));
     const outcome = await runErrandLoop(deps, { goal: "sign in" });
     expect(deps.waitForHandBack).toHaveBeenCalledWith("sign_in");
@@ -738,9 +745,16 @@ describe("runErrandLoop", () => {
     expect(toolResult).not.toContain("?q=");
   });
 
-  it("hands over a bot check that is not on a search page", async () => {
-    const { deps } = makeDeps([toolReply("hand_over", { reason: "bot_check", message: "Solve it" }), textReply("ok")]);
-    await runErrandLoop(deps, { goal: "x" });
+  it("resumes after a non-search bot-check handover longer than the active time limit", async () => {
+    let clock = 0;
+    const { deps } = makeDeps([toolReply("hand_over", { reason: "bot_check", message: "Solve it" }), textReply("ok")], {
+      now: () => clock,
+      waitForHandBack: vi.fn(async () => {
+        clock += 25 * 60_000;
+        return "resumed" as const;
+      }),
+    });
+    await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "done" });
     expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
   });
 
