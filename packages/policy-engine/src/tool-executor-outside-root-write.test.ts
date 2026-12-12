@@ -135,6 +135,42 @@ describe("executeTool outside-root write admission", () => {
     expect(fs.existsSync(other)).toBe(false);
   });
 
+  it("does not reuse an approve-once registration after a junction changes target", async () => {
+    const fake = createOutsideRootStorage();
+    const link = path.join(fixture.outside, "link");
+    const first = path.join(fixture.outside, "first");
+    const second = path.join(fixture.outside, "second");
+    fs.mkdirSync(first);
+    fs.mkdirSync(second);
+    fs.symlinkSync(first, link, "junction");
+    const request = writeRequest(path.join(link, "file.txt"));
+    fake.seedApproval({
+      approvalId: "approval-link",
+      request: { ...request },
+      registration: {
+        outsideRootWrite: {
+          kind: "outside_root_write",
+          targets: [path.join(first, "file.txt")],
+          candidates: [],
+          durations: ["1h"],
+          defaultDuration: "1h",
+        },
+      },
+    });
+    fs.unlinkSync(link);
+    fs.symlinkSync(second, link, "junction");
+    await expect(
+      executeTool(
+        { ...request, consentContext: { source: "ui", reason: "approval:approval-link" } },
+        outsideRootConfig(fixture),
+        fake.storage,
+        hooks,
+      ),
+    ).rejects.toThrow(/outside write jail/iu);
+    expect(fs.existsSync(path.join(second, "file.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(first, "file.txt"))).toBe(false);
+  });
+
   it("refuses everything when the mode is deny", async () => {
     const fake = createOutsideRootStorage();
     const grant = await folderGrant(fake, "session", "session-1");

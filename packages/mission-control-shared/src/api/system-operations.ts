@@ -99,6 +99,7 @@ export async function runCheaper(): Promise<{ mode: string; actions: string[] }>
 export async function fetchRealtimeEvents(
   limit = 100,
   cursor?: string,
+  workspaceId?: string,
 ): Promise<{ items: RealtimeEvent[]; nextCursor?: string }> {
   const query = new URLSearchParams({
     limit: String(limit),
@@ -106,6 +107,7 @@ export async function fetchRealtimeEvents(
   if (cursor?.trim()) {
     query.set("cursor", cursor.trim());
   }
+  if (workspaceId?.trim()) query.set("workspaceId", workspaceId.trim());
   return request<{ items: RealtimeEvent[]; nextCursor?: string }>(`/api/v1/events?${query.toString()}`);
 }
 

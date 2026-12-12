@@ -8,6 +8,7 @@ describe("errand search engines", () => {
     expect(searchEngineOf("https://www.google.com/sorry/index?continue=x")).toBe("google");
     expect(searchEngineOf("https://html.duckduckgo.com/html/?q=x")).toBe("duckduckgo");
     expect(searchEngineOf("https://www.bing.com/search?q=x")).toBe("bing");
+    expect(searchEngineOf("https://bing.com/search/?q=x")).toBe("bing");
   });
 
   it("leaves other pages alone", () => {
@@ -21,6 +22,7 @@ describe("errand search engines", () => {
     expect(searchEngineOf("https://lite.duckduckgo.com/lite/?q=x")).toBe("duckduckgo");
     expect(searchEngineOf("https://duckduckgo.com/literature?q=x")).toBeUndefined();
     expect(searchEngineOf("https://duckduckgo.com/htmlfoo?q=x")).toBeUndefined();
+    expect(searchEngineOf("https://www.bing.com/searchfoo?q=x")).toBeUndefined();
     expect(isGoogleSearchUrl("https://mail.google.com/search")).toBe(false);
   });
 

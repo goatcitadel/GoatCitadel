@@ -26,11 +26,13 @@ describe("RealtimeEventService", () => {
     expect(listener).toHaveBeenCalledWith(event);
     expect(await service.listRealtimeEvents()).toEqual([{ sequence: 1 }]);
     expect(await service.listRealtimeEvents(5, "cursor-1")).toEqual([{ sequence: 1 }]);
+    expect(await service.listRealtimeEvents(10, "30", "quiet")).toEqual([{ sequence: 1 }]);
     expect(await service.listRealtimeEventsAfterSequence(2)).toEqual([{ sequence: 3 }]);
     expect(await service.listRealtimeEventsAfterSequence(2, 7)).toEqual([{ sequence: 3 }]);
     expect(await service.getRealtimeEventSequenceBounds()).toEqual({ oldestSequence: 1, newestSequence: 3 });
-    expect(storage.realtimeEvents.list).toHaveBeenNthCalledWith(1, 100, undefined);
-    expect(storage.realtimeEvents.list).toHaveBeenNthCalledWith(2, 5, "cursor-1");
+    expect(storage.realtimeEvents.list).toHaveBeenNthCalledWith(1, 100, undefined, undefined);
+    expect(storage.realtimeEvents.list).toHaveBeenNthCalledWith(2, 5, "cursor-1", undefined);
+    expect(storage.realtimeEvents.list).toHaveBeenNthCalledWith(3, 10, "30", "quiet");
     expect(storage.realtimeEvents.listAfterSequence).toHaveBeenNthCalledWith(1, 2, 100);
     expect(storage.realtimeEvents.listAfterSequence).toHaveBeenNthCalledWith(2, 2, 7);
   });

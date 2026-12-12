@@ -1,5 +1,4 @@
 /* eslint-disable max-lines -- This established owner exceeds the line limit; decomposition belongs in a separate behavior-preserving tranche. */
-import fsSync from "node:fs";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -31,7 +30,12 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import { hasVerifiedApprovalBypass } from "./approval-bypass.js";
 import type { GoogleFilePort } from "./tool-executor/google-workspace-common.js";
 import type { PreparedGoogleMail } from "./tool-executor/google-mail-compose.js";
-import { assertReadPathAllowed, assertWritePathInJail, resolveReadPathAccess } from "./sandbox/path-jail.js";
+import {
+  assertReadPathAllowed,
+  assertWritePathInJail,
+  isWithinAnyRoot,
+  resolveReadPathAccess,
+} from "./sandbox/path-jail.js";
 import { assertToolWritePath, toolReadableWriteRoots, withExecutionWriteAdmission } from "./sandbox/tool-write-gate.js";
 import { resolveExecutionWriteAdmission } from "./tool-executor/outside-root-write-admission.js";
 import { assertHostAllowed, fetchAllowlistedOnce, redactUrlForError } from "./sandbox/network-guard.js";
@@ -1927,28 +1931,5 @@ function matchesGrantToolPattern(pattern: string, toolName: string): boolean {
 }
 
 function isPathWithinAnyGrantRoot(candidate: string, roots: string[]): boolean {
-  const resolvedCandidate = normalizePathForGrantMatch(candidate);
-  return roots.some((root) => {
-    if (root.trim() === "*") {
-      return true;
-    }
-    return normalizePathVariantsForGrantMatch(root).some((resolvedRoot) => {
-      const prefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
-      return resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(prefix);
-    });
-  });
-}
-
-function normalizePathForGrantMatch(candidate: string): string {
-  return path.resolve(candidate);
-}
-
-function normalizePathVariantsForGrantMatch(candidate: string): string[] {
-  const resolvedCandidate = normalizePathForGrantMatch(candidate);
-  try {
-    const realCandidate = fsSync.realpathSync.native(resolvedCandidate);
-    return realCandidate === resolvedCandidate ? [resolvedCandidate] : [resolvedCandidate, realCandidate];
-  } catch {
-    return [resolvedCandidate];
-  }
+  return roots.some((root) => root.trim() === "*") || isWithinAnyRoot(candidate, roots);
 }

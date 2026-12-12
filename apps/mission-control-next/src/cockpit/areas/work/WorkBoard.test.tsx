@@ -113,20 +113,20 @@ describe("Work board selection", () => {
 
     await setValue("Search loaded work", "notes");
     expect(targets()).toBe("b");
-    expect(container.textContent).toContain("2 selected tasks are hidden by the filter and won't change.");
+    expect(container.textContent).toContain("2 selected tasks are outside the current view and won't change.");
 
     await setValue("Search loaded work", "draft");
     expect(targets()).toBe("b,c");
-    expect(container.textContent).toContain("1 selected task is hidden by the filter and won't change.");
+    expect(container.textContent).toContain("1 selected task is outside the current view and won't change.");
 
     await setValue("Search loaded work", "");
     await setValue("Record type", "run");
     expect(targets()).toBe("none");
-    expect(container.textContent).toContain("3 selected tasks are hidden by the filter and won't change.");
+    expect(container.textContent).toContain("3 selected tasks are outside the current view and won't change.");
 
     await setValue("Record type", "all");
     expect(targets()).toBe("a,b,c");
-    expect(container.textContent).not.toContain("hidden by the filter");
+    expect(container.textContent).not.toContain("outside the current view");
   });
 });
 
@@ -155,6 +155,16 @@ describe("Work board on narrow widths", () => {
     expect(container.querySelector('section[aria-label="Active"]')).not.toBeNull();
     expect(container.querySelector('section[aria-label="Needs attention"]')).toBeNull();
     expect(container.textContent).toContain("Outline release");
+
+    const select = [...container.querySelectorAll("button")].find((button) => button.textContent === "Select tasks")!;
+    await act(async () => select.click());
+    await check("Outline release");
+    expect(targets()).toBe("a");
+    await act(async () => choice("Needs attention").click());
+    expect(targets()).toBe("none");
+    expect(container.textContent).toContain("1 selected task is outside the current view and won't change.");
+    await act(async () => choice("Active").click());
+    expect(targets()).toBe("a");
   });
 
   it("keeps all four columns and no picker at desktop width", async () => {
@@ -250,6 +260,60 @@ describe("23.1 lanes list tasks apart from runs", () => {
         "At least 1 task · 0 runs",
       ),
     );
+  });
+});
+
+it("waits for both record types before declaring a column empty", async () => {
+  let resolveRuns!: (result: Awaited<ReturnType<typeof fetchDurableRunHistory>>) => void;
+  vi.mocked(fetchDurableRunHistory).mockReturnValueOnce(new Promise((resolve) => (resolveRuns = resolve)));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+  const waiting = () => container.querySelector('section[aria-label="Needs attention"]')!;
+  expect(waiting().textContent).not.toContain("No recent work in this state.");
+  await act(async () => resolveRuns({ items: [] }));
+  await vi.waitFor(() => expect(waiting().textContent).toContain("No recent work in this state."));
+});
+
+describe("Task refetch", () => {
+  it("keeps pagination disabled and restores New task focus when the refetch completes", async () => {
+    const initial = { items: [task("a", "Outline release")], nextCursor: "next" } as Awaited<
+      ReturnType<typeof fetchTasks>
+    >;
+    vi.mocked(fetchTasks).mockResolvedValue(initial);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+    await vi.waitFor(() => expect(button("New task").disabled).toBe(false));
+    await act(async () => button("New task").click());
+    let resolveRefetch!: (result: typeof initial) => void;
+    vi.mocked(fetchTasks).mockReturnValueOnce(new Promise((resolve) => (resolveRefetch = resolve)));
+    let refreshing!: Promise<void>;
+    await act(async () => {
+      refreshing = client.refetchQueries({ predicate: (query) => query.state.dataUpdatedAt > 0 });
+    });
+    await vi.waitFor(() => expect(button("Load more tasks").disabled).toBe(true));
+    await act(async () => button("Load more tasks").click());
+    expect(fetchTasks).toHaveBeenCalledTimes(2);
+    await act(async () => button("Close new task").click());
+    await act(async () => {
+      resolveRefetch({ ...initial, items: [{ ...initial.items[0]!, title: "Updated release" }] });
+      await refreshing;
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("New task")));
+    expect(button("Load more tasks").disabled).toBe(false);
+    expect(container.textContent).toContain("Updated release");
   });
 });
 

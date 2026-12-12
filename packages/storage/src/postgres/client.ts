@@ -634,7 +634,13 @@ function findMigrationNameDrift(appliedMigrations: ReadonlyArray<{ version: numb
 
 function createPostgresPool(options: PostgresConnectionOptions): Pool {
   const { Pool: PgPool } = requirePostgresDriver("pg") as Pick<typeof import("pg"), "Pool">;
-  return new PgPool(buildPostgresPoolConfig(options));
+  const pool = new PgPool(buildPostgresPoolConfig(options));
+  // pg removes the failed idle client before emitting "error". Handle the
+  // event so the next query can reconnect, without logging connection data.
+  pool.on("error", () => {
+    process.emitWarning("An idle PostgreSQL connection was lost.", { code: "GOATCITADEL_POSTGRES_IDLE_DISCONNECT" });
+  });
+  return pool;
 }
 
 export function buildPostgresPoolConfig(options: PostgresConnectionOptions): PoolConfig {

@@ -720,7 +720,16 @@ fn run_launcher<const N: usize>(args: [&str; N]) -> Result<String, String> {
     let output = if args.first() == Some(&"status") {
         launcher_process::output(&mut command, Duration::from_secs(8))
     } else {
-        command.output()
+        // The lifecycle lock can wait 190s. Launch can then wait another 180s for readiness.
+        let deadline = if args.first() == Some(&"stop") { 240 } else { 420 };
+        launcher_process::lifecycle_output(&mut command, Duration::from_secs(deadline))
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::TimedOut {
+                    std::io::Error::new(error.kind(), "Runtime command timed out. Check runtime status before retrying.")
+                } else {
+                    error
+                }
+            })
     }.map_err(|error| format!("Failed to run GoatCitadel launcher: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

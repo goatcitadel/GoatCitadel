@@ -41,20 +41,51 @@ pub fn output(command: &mut Command, deadline: Duration) -> io::Result<Output> {
             return Err(error);
         }
     };
-    let mut owned = LauncherChild {
+    let owned = LauncherChild {
         child,
-        group,
+        group: Some(group),
         cleaned: false,
     };
     #[cfg(windows)]
-    owned.group.resume(&owned.child)?;
-    let stdout = owned
-        .child
+    owned
+        .group
+        .as_ref()
+        .expect("status job")
+        .resume(&owned.child)?;
+    read_output(owned, started, deadline)
+}
+
+// Launch and stop may leave a healthy managed runtime behind. Only the direct
+// command belongs to the queue. Never assign its descendants to the status job.
+pub fn lifecycle_output(command: &mut Command, deadline: Duration) -> io::Result<Output> {
+    let started = Instant::now();
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    read_output(
+        LauncherChild {
+            child,
+            group: None,
+            cleaned: false,
+        },
+        started,
+        deadline,
+    )
+}
+
+fn read_output(
+    mut owned: LauncherChild,
+    started: Instant,
+    deadline: Duration,
+) -> io::Result<Output> {
+    let child = &mut owned.child;
+    let stdout = child
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("Missing status stdout pipe."))?;
-    let stderr = owned
-        .child
+    let stderr = child
         .stderr
         .take()
         .ok_or_else(|| io::Error::other("Missing status stderr pipe."))?;
@@ -92,7 +123,7 @@ pub fn output(command: &mut Command, deadline: Duration) -> io::Result<Output> {
                 "Desktop status launcher exceeded its deadline.",
             ));
         }
-        let status = match owned.child.try_wait() {
+        let status = match child.try_wait() {
             Ok(status) => status,
             Err(error) => break Err(error),
         };
@@ -168,7 +199,7 @@ fn reap_direct(child: &mut Child) -> io::Result<()> {
 }
 struct LauncherChild {
     child: Child,
-    group: ProcessGroup,
+    group: Option<ProcessGroup>,
     cleaned: bool,
 }
 impl LauncherChild {
@@ -177,7 +208,7 @@ impl LauncherChild {
             return Ok(());
         }
         self.cleaned = true;
-        let group_result = self.group.terminate();
+        let group_result = self.group.as_ref().map_or(Ok(()), ProcessGroup::terminate);
         reap_direct(&mut self.child)?;
         group_result
     }
@@ -504,13 +535,15 @@ mod tests {
         });
         let mut owned = LauncherChild {
             child,
-            group,
+            group: Some(group),
             cleaned: false,
         };
         thread::sleep(Duration::from_millis(80));
         let ran_before_resume = marker.exists();
         owned
             .group
+            .as_ref()
+            .expect("fixture job")
             .resume(&owned.child)
             .expect("resume only after job ownership");
         let until = Instant::now() + Duration::from_secs(2);
@@ -538,5 +571,17 @@ mod tests {
         let result = output(&mut command, Duration::from_secs(2)).expect("fixture completes");
         assert!(result.status.success());
         assert!(String::from_utf8_lossy(&result.stdout).contains("launcher_fixture"));
+    }
+
+    #[test]
+    fn lifecycle_deadline_releases_the_queue_for_the_next_command() {
+        let marker = env::temp_dir().join(format!("goatcitadel-lifecycle-{}", std::process::id()));
+        let mut slow = fixture_command();
+        slow.env("GOATCITADEL_STATUS_TEST_MARKER", &marker);
+        let error = lifecycle_output(&mut slow, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let next = lifecycle_output(&mut fixture_command(), Duration::from_secs(10)).unwrap();
+        assert!(next.status.success());
+        assert!(!marker.exists());
     }
 }

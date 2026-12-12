@@ -2,7 +2,17 @@ import { ERRAND_INITIAL_STEPS, ERRAND_RESEARCH_MAX_STEPS, ERRAND_RESEARCH_STEP_B
 import type { BrowserResearch } from "@goatcitadel/contracts";
 import { ResearchNotebook } from "./errand-notebook.js";
 import { searchEngineOf } from "./errand-search-engines.js";
-import type { ErrandSearchResult } from "./errand-web-search.js";
+import type { ErrandSearchResult, ErrandWebSearchResponse } from "./errand-web-search.js";
+
+/** Merge independent queries by relevance, with stable ordering regardless of which finished first. */
+export function rankSearchResults(goal: string, hits: ErrandWebSearchResponse[]): ErrandSearchResult[] {
+  const words = goal
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((word) => word.length > 3);
+  const score = (title: string) => words.filter((word) => title.toLowerCase().includes(word)).length;
+  return hits.flatMap((h) => h.results).sort((a, b) => score(b.title) - score(a.title) || a.url.localeCompare(b.url));
+}
 
 // Run-local comparison only. Never display or persist these keys. Keep product IDs and variants,
 // but ignore common tracking differences, fragment jumps and query ordering.

@@ -19,6 +19,7 @@ import {
 } from "./lib/scenarios/deterministic-llm-stub.mjs";
 import {
   DETERMINISTIC_FIRECRAWL_RESULTS,
+  deterministicFirecrawlEnv,
   startDeterministicFirecrawlStub,
 } from "./lib/scenarios/deterministic-firecrawl-stub.mjs";
 import { parseGatewayChatSse } from "./lib/scenarios/gateway-chat-fault-recovery-lane.mjs";
@@ -157,6 +158,7 @@ export async function runThreeTaskReplay(context, correlationId) {
       processLogPrefix: PROCESS_LOG_PREFIX,
       gatewayEnv: {
         ...RESEARCH_ARTIFACT_GATEWAY_ENV,
+        ...deterministicFirecrawlEnv(firecrawlStub.baseUrl),
         [DETERMINISTIC_LLM_KEY_ENV]: "verification-fixture-key",
       },
     });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { browserApprovalPreview } from "./browser-approval-preview.js";
-import { BROWSER_ERRAND_GOAL_MAX_CHARS, DESKTOP_ERRAND_GOAL_MAX_CHARS } from "./tool-registry.js";
+import { BROWSER_ERRAND_GOAL_MAX_CHARS, browserErrandScopeOf, DESKTOP_ERRAND_GOAL_MAX_CHARS } from "./tool-registry.js";
 
 describe("browser approval previews", () => {
   it("shows the search query, backend and result limit", () => {
@@ -53,5 +53,26 @@ describe("browser approval previews", () => {
       browserApprovalPreview("desktop.errand", { goal: "b".repeat(DESKTOP_ERRAND_GOAL_MAX_CHARS + 1) }),
     ).toBeUndefined();
     expect(browserApprovalPreview("desktop.errand", { goal: "b".repeat(DESKTOP_ERRAND_GOAL_MAX_CHARS) })).toBeDefined();
+  });
+
+  it("says a read-only browser errand skips risky steps instead of asking", () => {
+    const readOnly = browserApprovalPreview("browser.errand", { goal: "compare prices", scope: "read_only" });
+    expect(readOnly?.summary).toContain("read-only");
+    expect(readOnly?.summary).toContain("skips steps that look like signing in, submitting a form");
+    expect(readOnly?.summary).toContain("doesn't recognize as one of these can still run without asking");
+    expect(readOnly?.summary).not.toContain("asks again before");
+    const acting = browserApprovalPreview("browser.errand", { goal: "order it", scope: "act_with_approval" });
+    expect(acting?.summary).toContain("asks again before");
+    // A desktop errand has no scope: an unexpected one changes nothing.
+    expect(browserApprovalPreview("desktop.errand", { goal: "x", scope: "read_only" })?.summary).toContain(
+      "asks again before",
+    );
+  });
+
+  it("reads a browser errand's scope, treating anything but read_only as acting with approval", () => {
+    expect(browserErrandScopeOf({ scope: "read_only" })).toBe("read_only");
+    expect(browserErrandScopeOf({ scope: "act_with_approval" })).toBe("act_with_approval");
+    expect(browserErrandScopeOf({})).toBe("act_with_approval");
+    expect(browserErrandScopeOf({ scope: "READ_ONLY" })).toBe("act_with_approval");
   });
 });

@@ -79,6 +79,8 @@ interface AssistantMessageBodyProps {
   content: string;
   running?: boolean;
   streamPresentationMode?: AssistantStreamPresentationMode;
+  /** The Chat preview buffer already limited this text to the current animation frame. */
+  previewPaced?: boolean;
   // Identifies the streaming turn so the incremental markdown split can reset its carried
   // parser state when a new message starts. Optional: omitted for settled / user content.
   streamTurnId?: string;
@@ -102,6 +104,7 @@ function AssistantMessageMarkdown({
   content,
   running = false,
   streamPresentationMode = "smooth",
+  previewPaced = false,
   streamTurnId,
 }: AssistantMessageBodyProps) {
   // While streaming, `content` grows on every preview flush, so a plain
@@ -118,7 +121,7 @@ function AssistantMessageMarkdown({
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const pacedContent = useSteadyStreamText(
     content,
-    role === "assistant" && running && streamPresentationMode === "smooth" && !reducedMotion,
+    role === "assistant" && running && streamPresentationMode === "smooth" && !reducedMotion && !previewPaced,
   );
   const displayContent = useMemo(() => {
     if (role !== "assistant") {

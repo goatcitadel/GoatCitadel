@@ -132,6 +132,159 @@ describe("desktop surface client", () => {
     expect(await surface.runActions([action], async () => "proceed")).toMatchObject({ ran: 0, halted: true });
   });
 
+  it.each(["close", "abort"] as const)("halts a desktop wait on %s", async (mode) => {
+    const native = fixture();
+    const controller = new AbortController();
+    const surface = await DesktopSurfaceClient.open(native, controller.signal);
+    let review!: () => void;
+    const reviewed = new Promise<void>((resolve) => (review = resolve));
+    const waiting = surface.runActions([{ type: "wait" }], async () => {
+      review();
+      return "proceed";
+    });
+    await reviewed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (mode === "close") surface.close();
+    else controller.abort();
+    await expect(waiting).resolves.toEqual({ ran: 0, halted: true });
+    surface.close();
+  });
+
+  it("returns stopped when cancellation arrives during hand-back polling", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const controller = new AbortController();
+    let poll!: () => void;
+    const polled = new Promise<void>((resolve) => (poll = resolve));
+    native.request.mockResolvedValueOnce({ status: "protected_surface" }).mockImplementationOnce(async () => {
+      poll();
+      return { status: "human_has_control" };
+    });
+    const handBack = surface.waitForHandBack(controller.signal);
+    await polled;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort();
+    await expect(handBack).resolves.toBe("stopped");
+    expect(native.request).toHaveBeenLastCalledWith("status");
+    surface.close();
+  });
+
+  it.each(["handover", "status"] as const)(
+    "returns stopped when Close interrupts a pending %s request",
+    async (operation) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      if (operation === "status") native.request.mockResolvedValueOnce({ status: "protected_surface" });
+      let rejectRequest!: (error: Error) => void;
+      let requestStarted!: () => void;
+      const started = new Promise<void>((resolve) => (requestStarted = resolve));
+      native.request.mockImplementationOnce(() => {
+        requestStarted();
+        return new Promise((_, reject) => (rejectRequest = reject));
+      });
+      native.close.mockImplementation(() => rejectRequest(new Error("desktop pipe closed")));
+
+      const handBack = surface.waitForHandBack(new AbortController().signal);
+      await started;
+      expect(native.request).toHaveBeenLastCalledWith(operation);
+      surface.close();
+      await expect(handBack).resolves.toBe("stopped");
+    },
+  );
+
+  it.each(["handover", "status"] as const)(
+    "aborts a pending %s request even if the port never settles it",
+    async (operation) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      const controller = new AbortController();
+      if (operation === "status") native.request.mockResolvedValueOnce({ status: "protected_surface" });
+      let start!: () => void;
+      const started = new Promise<void>((resolve) => (start = resolve));
+      native.request.mockImplementationOnce(() => {
+        start();
+        return new Promise(() => undefined);
+      });
+
+      const handBack = surface.waitForHandBack(controller.signal);
+      await started;
+      expect(native.request).toHaveBeenLastCalledWith(operation);
+      controller.abort();
+      await expect(handBack).resolves.toBe("stopped");
+      expect(native.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("propagates non-cancellation errors while polling for hand-back", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    native.request
+      .mockResolvedValueOnce({ status: "protected_surface" })
+      .mockRejectedValueOnce(new Error("pipe failed"));
+    await expect(surface.waitForHandBack(new AbortController().signal)).rejects.toThrow("pipe failed");
+    surface.close();
+  });
+
+  it.each(["original", "mutated"] as const)(
+    "binds a pending inspection to the original action (%s)",
+    async (candidate) => {
+      const native = fixture();
+      const surface = await DesktopSurfaceClient.open(native);
+      try {
+        const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+        const callerAction = { ...action, x: 7 };
+        await surface.captureObservation();
+
+        let release!: () => void;
+        const blocked = new Promise<void>((resolve) => (release = resolve));
+        const normalRequest = native.request.getMockImplementation()!;
+        native.request.mockImplementationOnce(async (operation) => {
+          await blocked;
+          return await normalRequest(operation);
+        });
+        const inspection = surface.inspect(callerAction, frameId);
+        expect(native.request).toHaveBeenLastCalledWith("inspect", {
+          frameId,
+          action: { kind: "click", x: 7, y: 9, button: "left" },
+        });
+        callerAction.x = 8;
+        release();
+        await expect(inspection).resolves.toMatchObject({ status: "inspected" });
+        const result = await surface.runActions(
+          [candidate === "original" ? action : callerAction],
+          async () => "proceed",
+        );
+        if (candidate === "original") {
+          expect(result).toMatchObject({ ran: 1, dispatch: "sent" });
+          expect(native.request).toHaveBeenLastCalledWith("input", {
+            frameId,
+            inspectionId,
+            action: { kind: "click", x: 7, y: 9, button: "left" },
+          });
+        } else {
+          expect(result).toMatchObject({ ran: 0, halted: true });
+          expect(native.request).not.toHaveBeenCalledWith("input", expect.anything());
+        }
+      } finally {
+        surface.close();
+      }
+    },
+  );
+
+  it("withholds inspected input if the action dispatch guard is withdrawn", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => ({ canDispatch: () => false }))).resolves.toEqual({
+      ran: 0,
+      halted: true,
+    });
+    expect(native.request).not.toHaveBeenCalledWith("input", expect.anything());
+    surface.close();
+  });
+
   it("refuses unknown geometry and closes after an ambiguous dispatch without retry", async () => {
     const native = fixture();
     const surface = await DesktopSurfaceClient.open(native);
@@ -175,6 +328,65 @@ describe("desktop surface client", () => {
     expect(await surface.captureForPeople()).toEqual(png);
     native.request.mockResolvedValueOnce({ ...unchanged, leaseEpoch: 8 });
     await expect(surface.captureObservation()).rejects.toThrow();
+  });
+
+  it("rejects a previously delivered frame ID returned by fresh evidence capture after input", async () => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => "proceed")).resolves.toMatchObject({ dispatch: "sent" });
+
+    await expect(surface.captureEvidence()).rejects.toThrow(/recycled an invalidated frame ID/i);
+    expect(native.request).toHaveBeenLastCalledWith("capture");
+    expect(native.close).toHaveBeenCalledOnce();
+    await expect(surface.captureObservation()).rejects.toThrow(/surface has closed/i);
+  });
+
+  it.each(["observation", "evidence"] as const)("does not return %s if closed during capture", async (kind) => {
+    const native = fixture();
+    const surface = await DesktopSurfaceClient.open(native);
+    const action = { type: "click", x: 7, y: 9, button: "left" } as const;
+    await surface.captureObservation();
+    await surface.inspect(action, frameId);
+    await expect(surface.runActions([action], async () => "proceed")).resolves.toMatchObject({ dispatch: "sent" });
+
+    let release!: () => void;
+    const pendingCapture = new Promise<void>((resolve) => (release = resolve));
+    native.request.mockImplementationOnce(async () => {
+      await pendingCapture;
+      return {
+        status: "captured",
+        frameId: randomUUID(),
+        monitorId,
+        width: 640,
+        height: 360,
+        dpi: 144,
+        leaseEpoch: 7,
+        png,
+      };
+    });
+    const capture = kind === "observation" ? surface.captureObservation() : surface.captureEvidence();
+    surface.close();
+    release();
+    await expect(capture).rejects.toThrow(/surface has closed/i);
+    await expect(surface.captureEvidence()).rejects.toThrow(/surface has closed/i);
+    expect(native.request.mock.calls.filter(([operation]) => operation === "capture")).toHaveLength(2);
+  });
+
+  it.each([false, true])("withholds cached frames after the open signal aborts (delivered: %s)", async (delivered) => {
+    const native = fixture();
+    const controller = new AbortController();
+    const surface = await DesktopSurfaceClient.open(native, controller.signal);
+    if (delivered) await surface.captureObservation();
+    controller.abort();
+
+    await expect(surface.captureObservation()).rejects.toMatchObject({ name: "AbortError" });
+    await expect(surface.captureEvidence()).rejects.toMatchObject({ name: "AbortError" });
+    await expect(surface.inspect({ type: "move", x: 7, y: 9 }, frameId)).resolves.toEqual({ status: "unavailable" });
+    expect(native.request.mock.calls.map(([operation]) => operation)).toEqual(["capture"]);
+    surface.close();
   });
 
   it("refuses an undelivered frame and refuses changed DPI", async () => {

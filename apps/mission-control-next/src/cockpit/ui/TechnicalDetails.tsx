@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { cn } from "../lib/cn";
@@ -10,14 +10,25 @@ export function TechnicalDetails({
   label = "Technical details",
   animate = false,
 }: {
-  children: ReactNode;
+  /** A function defers expensive content until first open. Normal children keep their existing lifecycle. */
+  children: ReactNode | (() => ReactNode);
   label?: string;
   animate?: boolean;
 }) {
   const { showTechnicalDetails } = useUiPreferences();
+  const [opened, setOpened] = useState(false);
   if (!showTechnicalDetails) return null;
   return (
-    <details className={cn("text-sm text-fg-secondary", animate && "cockpit-evidence-disclosure")}>
+    <details
+      className={cn("text-sm text-fg-secondary", animate && "cockpit-evidence-disclosure")}
+      onToggle={
+        typeof children === "function" && !opened
+          ? (event) => {
+              if (event.currentTarget.open) setOpened(true);
+            }
+          : undefined
+      }
+    >
       <DisclosureSummary
         className={cn(
           "cursor-pointer font-medium text-accent",
@@ -27,7 +38,9 @@ export function TechnicalDetails({
         {animate && <ChevronRight aria-hidden="true" className="cockpit-evidence-chevron size-4 shrink-0" />}
         {label}
       </DisclosureSummary>
-      <div className="mt-2 min-w-0 break-words">{children}</div>
+      <div className="mt-2 min-w-0 break-words">
+        {typeof children === "function" ? (opened ? children() : null) : children}
+      </div>
     </details>
   );
 }

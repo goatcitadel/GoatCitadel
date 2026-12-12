@@ -2,9 +2,10 @@ import type { DesktopEvidenceCapture } from "../browser-errands/errand-desktop-a
 import { createConnection, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import type { ComputerAction } from "@goatcitadel/policy-engine";
+import type { ComputerAction, ErrandActionDecision } from "@goatcitadel/policy-engine";
 import { desktopInputKey } from "./desktop-action-classifier.js";
 
+const DESKTOP_SURFACE_CLOSED_MESSAGE = "The desktop surface has closed.";
 const MAX_REPLY_BYTES = 8192;
 const MAX_PNG_BYTES = 4 * 1024 * 1024;
 const GUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
@@ -172,12 +173,22 @@ function requiresHandBack(status: string): boolean {
   return status === "protected_surface" || status === "human_has_control";
 }
 
+async function waitUnlessCancelled(ms: number, signal: AbortSignal): Promise<boolean> {
+  try {
+    await delay(ms, undefined, { signal });
+    return !signal.aborted;
+  } catch (error) {
+    if (signal.aborted && error instanceof Error && error.name === "AbortError") return false;
+    throw error;
+  }
+}
+
 async function waitForLocalControl(port: DesktopNativePort, signal: AbortSignal): Promise<boolean> {
   while (!signal.aborted) {
     const { status } = await port.request("status");
+    if (signal.aborted) return false;
     if (status === "active") return true;
-    if (!requiresHandBack(status)) break;
-    await delay(500, undefined, { signal });
+    if (!requiresHandBack(status) || !(await waitUnlessCancelled(500, signal))) return false;
   }
   return false;
 }
@@ -273,12 +284,15 @@ export class DesktopSurfaceClient {
   private inspected: { frame: Frame; id: string; action: ComputerAction } | undefined;
   private nativeHandover = false;
   private closed = false;
+  private readonly closeController = new AbortController();
+  private readonly signal: AbortSignal;
 
   private constructor(
     private readonly port: DesktopNativePort,
     first: Frame,
-    private readonly signal: AbortSignal,
+    signal: AbortSignal,
   ) {
+    this.signal = AbortSignal.any([signal, this.closeController.signal]);
     this.frame = first;
     this.geometry = { width: first.width, height: first.height, dpi: first.dpi, monitorId: first.monitorId };
   }
@@ -296,14 +310,12 @@ export class DesktopSurfaceClient {
   }
 
   async captureObservation(): Promise<{ id: string; png?: Buffer }> {
+    this.assertOpen();
     const previous = this.frame;
     const needsDelivery = previous && previous.id !== this.modelFrameId;
     const frame = needsDelivery ? previous : await this.capture(true);
+    this.assertOpen();
     const alreadyDelivered = frame === previous && frame.id === this.modelFrameId;
-    if (!alreadyDelivered && frame.id === this.modelFrameId) {
-      this.close();
-      throw new Error("The native desktop recycled an invalidated frame ID.");
-    }
     this.modelFrameId = frame.id;
     return alreadyDelivered ? { id: frame.id } : { id: frame.id, png: frame.png };
   }
@@ -314,16 +326,20 @@ export class DesktopSurfaceClient {
   }
 
   async captureEvidence(): Promise<DesktopEvidenceCapture> {
+    this.assertOpen();
     const { id: frameId, monitorId, leaseEpoch, dpi, png } = this.frame ?? (await this.capture());
+    this.assertOpen();
     return { frame: { frameId, monitorId, leaseEpoch, dpi }, png };
   }
 
   async inspect(action: ComputerAction, frameId: string): Promise<DesktopNativeReply> {
     this.inspected = undefined;
     const frame = this.frame;
-    if (!frame || this.closed || frame.id !== frameId || this.modelFrameId !== frameId)
+    if (!frame || this.signal.aborted || frame.id !== frameId || this.modelFrameId !== frameId)
       return { status: "unavailable" };
-    const result = await this.port.request("inspect", { frameId, action: encodeAction(action) });
+    const inspectedAction = structuredClone(action);
+    const result = await this.port.request("inspect", { frameId, action: encodeAction(inspectedAction) });
+    if (this.signal.aborted || this.frame !== frame) return { status: "unavailable" };
     this.nativeHandover = requiresHandBack(result.status);
     if (this.nativeHandover) this.frame = undefined;
     if (
@@ -337,19 +353,26 @@ export class DesktopSurfaceClient {
       Number.isInteger(result.processId) &&
       result.processId! > 0
     ) {
-      this.inspected = { frame, id: result.inspectionId, action: structuredClone(action) };
+      this.inspected = { frame, id: result.inspectionId, action: inspectedAction };
     }
     return result;
   }
 
   async runActions(
     actions: ComputerAction[],
-    before: (action: ComputerAction, index: number) => Promise<"proceed" | "halt">,
+    before: (action: ComputerAction, index: number) => Promise<ErrandActionDecision>,
   ) {
     const action = actions[0];
-    if (this.closed || actions.length !== 1 || !action || (await before(action, 0)) === "halt")
+    if (this.signal.aborted || actions.length !== 1 || !action) return { ran: 0, halted: true };
+    const decision = await before(action, 0);
+    const canDispatch = () =>
+      !this.signal.aborted &&
+      decision !== "halt" &&
+      (typeof decision !== "object" || decision.canDispatch?.() !== false);
+    if (!canDispatch()) return { ran: 0, halted: true };
+    if (action.type === "wait" && (!(await waitUnlessCancelled(1_000, this.signal)) || !canDispatch())) {
       return { ran: 0, halted: true };
-    if (action.type === "wait") await delay(1_000);
+    }
     if (action.type === "wait" || action.type === "screenshot") return { ran: 1, halted: false };
     const inspected = this.inspected;
     this.inspected = undefined;
@@ -387,28 +410,59 @@ export class DesktopSurfaceClient {
   async waitForHandBack(signal: AbortSignal): Promise<"resumed" | "stopped"> {
     this.frame = undefined;
     this.inspected = undefined;
-    if (this.closed || signal.aborted) return "stopped";
-    if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
-    this.nativeHandover = false;
-    return (await waitForLocalControl(this.port, signal)) ? "resumed" : "stopped";
+    const handBackSignal = AbortSignal.any([signal, this.signal]);
+    if (handBackSignal.aborted) return "stopped";
+    let stop!: () => void;
+    const stopped = new Promise<"stopped">((resolve) => {
+      stop = () => {
+        resolve("stopped");
+        // A cancelled request may leave an unread reply. Retire the pipe instead of reusing its sequence.
+        this.close();
+      };
+    });
+    handBackSignal.addEventListener("abort", stop, { once: true });
+    const wait = async (): Promise<"resumed" | "stopped"> => {
+      if (!this.nativeHandover && !requiresHandBack((await this.port.request("handover")).status)) return "stopped";
+      this.nativeHandover = false;
+      return (await waitForLocalControl(this.port, handBackSignal)) ? "resumed" : "stopped";
+    };
+    try {
+      return await Promise.race([stopped, wait()]);
+    } catch (error) {
+      if (handBackSignal.aborted) return "stopped";
+      throw error;
+    } finally {
+      handBackSignal.removeEventListener("abort", stop);
+    }
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.closeController.abort(new Error(DESKTOP_SURFACE_CLOSED_MESSAGE));
     this.frame = undefined;
     this.inspected = undefined;
     this.port.close();
   }
 
+  private assertOpen(): void {
+    if (this.closed) throw new Error(DESKTOP_SURFACE_CLOSED_MESSAGE);
+    this.signal.throwIfAborted();
+  }
+
   private async capture(forModel = false): Promise<Frame> {
+    this.assertOpen();
     const retained = this.frame?.id === this.modelFrameId ? this.frame : undefined;
     this.inspected = undefined;
     this.frame = undefined;
-    if (this.closed) throw new Error("The desktop surface has closed.");
     const frame = forModel
       ? await captureModelFrame(this.port, this.signal, retained)
       : parseFrame(await this.port.request("capture"));
+    this.assertOpen();
+    if (frame.id === this.modelFrameId && frame !== retained) {
+      this.close();
+      throw new Error("The native desktop recycled an invalidated frame ID.");
+    }
     const { width, height, dpi, monitorId } = this.geometry;
     if (frame.width !== width || frame.height !== height || frame.dpi !== dpi || frame.monitorId !== monitorId) {
       this.close();

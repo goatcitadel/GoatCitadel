@@ -43,9 +43,7 @@ import { turnReadsDraft, type TurnActions } from "./use-turn-actions";
 import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
 const ChatContinueAction = lazy(async () => ({ default: (await import("./ChatContinueAction")).ChatContinueAction }));
-const ChatTurnFailureCard = lazy(async () => ({
-  default: (await import("./ChatTurnFailureCard")).ChatTurnFailureCard,
-}));
+const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailureCard")).ChatTurnFailureCard }));
 const ChatTurnThinking = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).ChatTurnThinking }));
 const TurnReceipt = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).TurnReceipt }));
 const ChatReminderReview = lazy(async () => ({ default: (await import("./ChatReminderReview")).ChatReminderReview }));
@@ -206,6 +204,7 @@ export const Turn = memo(function Turn({
               role="assistant"
               content={assistantText}
               running={streaming}
+              previewPaced={previewText !== null}
               streamTurnId={turn.turnId}
             />
           ) : streaming && !turn.thinking?.trim() ? (
@@ -254,7 +253,7 @@ export const Turn = memo(function Turn({
             </p>
           }
         >
-          <ChatTurnFailureCard
+          <FailureCard
             failed={failed}
             answered={Boolean(assistantText)}
             failureClass={turn.trace.failure?.failureClass}
@@ -385,6 +384,7 @@ export function ChatTranscriptFooter({ context }: { context?: TranscriptFooterCo
               role="assistant"
               content={preview.visibleText}
               running
+              previewPaced
               streamTurnId={pendingTurnId}
             />
           </div>
