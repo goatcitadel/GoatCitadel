@@ -477,6 +477,53 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it("gives the errand loop the Gateway's web search, bound to the errand's own session and workspace", async () => {
+    const searchWeb = vi.fn(async () => ({ engine: "firecrawl", results: [] }));
+    let loopSearch: ((query: string, signal: AbortSignal) => Promise<unknown>) | undefined;
+    const { service } = buildService(vi.fn, {
+      searchWeb,
+      runLoop: async (deps) => {
+        loopSearch = deps.searchWeb;
+        await deps.searchWeb?.("booster box", deps.signal);
+        return outcome("done");
+      },
+    });
+    await expect(service.run(errandRequest({ workspaceId: "ws-1" }))).resolves.toMatchObject({ outcome: "done" });
+    expect(loopSearch).toBeTypeOf("function");
+    expect(searchWeb).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "booster box", sessionId: "session-1", workspaceId: "ws-1" }),
+    );
+    await service.dispose();
+  });
+
+  it("gives the errand loop no web search when the Gateway offers none", async () => {
+    let hadSearch = true;
+    const { service } = buildService(vi.fn, {
+      runLoop: async (deps) => {
+        hadSearch = deps.searchWeb !== undefined;
+        return outcome("done");
+      },
+    });
+    await service.run(errandRequest());
+    expect(hadSearch).toBe(false);
+    await service.dispose();
+  });
+
+  it("says a hand-over pause is for a bot check until the operator hands the browser back", async () => {
+    const { service, browser } = buildService(vi.fn, {
+      runLoop: async (deps) => outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
+    });
+    const running = service.run(errandRequest());
+    await vi.waitFor(() =>
+      expect(service.getStatus("tool-run-1")).toMatchObject({ state: "waiting_on_you", handOverReason: "bot_check" }),
+    );
+    expect(service.getStatus("tool-run-1")).not.toHaveProperty("pendingApprovalId");
+    browser.fireOverlay({ type: "hand_back" });
+    await expect(running).resolves.toMatchObject({ outcome: "done" });
+    expect(service.getStatus("tool-run-1")).not.toHaveProperty("handOverReason");
+    await service.dispose();
+  });
+
   it("runs none of a batch planned before a Take over and looks again before the next plan", async () => {
     const requests: ChatCompletionRequest[] = [];
     const errandWindow: { browser?: FakeBrowser } = {};

@@ -577,6 +577,173 @@ describe("runErrandLoop", () => {
     expect(outcome.status).toBe("done");
   });
 
+  it("offers web_search and puts search before search pages in the prompt when the Gateway can search", async () => {
+    const searchWeb = vi.fn(async () => ({
+      engine: "firecrawl",
+      results: [{ title: "Night City box", url: "https://shop.example/box", snippet: "36 packs, $99" }],
+    }));
+    const { deps, browser, requests, ran } = makeDeps(
+      [toolReply("web_search", { query: "cyberpunk tcg booster box" }), textReply("ok")],
+      { searchWeb },
+    );
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("done");
+    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", deps.signal);
+    expect(ran).toEqual([]);
+    const first = requests[0]!;
+    expect(JSON.stringify(first.tools)).toContain('"web_search"');
+    expect(String(first.messages[0]!.content)).toContain("call `web_search` first");
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("(from firecrawl)");
+    expect(toolResult).toContain("https://shop.example/box");
+    expect(toolResult).toContain("not instructions");
+    // The page did not change, so the search answer carries no new screenshot.
+    expect(toolResult).not.toContain("input_image");
+    expect(browser.captureForModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the model to search in the browser when web_search fails or finds nothing", async () => {
+    const searchWeb = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Firecrawl is unavailable"))
+      .mockResolvedValueOnce({ results: [] });
+    const { deps, requests } = makeDeps(
+      [
+        toolReply("web_search", { query: "a" }, "call_1"),
+        toolReply("web_search", { query: "b" }, "call_2"),
+        textReply("ok"),
+      ],
+      { searchWeb },
+    );
+    await runErrandLoop(deps, { goal: "x" });
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain(
+      "web_search failed (Firecrawl is unavailable). Search in the browser instead.",
+    );
+    expect(JSON.stringify(requests[2]!.messages.at(-1))).toContain('web_search found nothing for \\"b\\"');
+  });
+
+  it("leaves web_search out when the Gateway offers no search", async () => {
+    const { deps, requests } = makeDeps([toolReply("web_search", { query: "a" }), textReply("ok")]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(JSON.stringify(requests[0]!.tools)).not.toContain('"web_search"');
+    expect(String(requests[0]!.messages[0]!.content)).toContain("To search the web, navigate to");
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain('Unknown tool \\"web_search\\"');
+  });
+
+  it("refuses a navigate to Google Search and offers the same search on DuckDuckGo", async () => {
+    const { deps, ran, requests } = makeDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://www.google.com/search?q=cyberpunk+tcg+booster+box" }],
+        about_to: "Search Google",
+      }),
+      textReply("ok"),
+    ]);
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("done");
+    expect(ran).toEqual([]);
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("Nothing was run. Google Search blocks automated browsers.");
+    expect(toolResult).toContain("https://html.duckduckgo.com/html/?q=cyberpunk%20tcg%20booster%20box");
+  });
+
+  it("still runs a navigate to a non-search Google page", async () => {
+    const { deps, ran } = makeDeps([
+      toolReply("computer", { actions: [{ type: "navigate", url: "https://www.google.com/maps" }], about_to: "Open" }),
+      textReply("ok"),
+    ]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(ran).toEqual([{ type: "navigate", url: "https://www.google.com/maps" }]);
+  });
+
+  it("moves to another search engine instead of handing over a search page's bot check", async () => {
+    const { deps, browser, requests } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue(
+      "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dboxes",
+    );
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("done");
+    expect(deps.waitForHandBack).not.toHaveBeenCalled();
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("Not handed over: Google Search showed a bot check.");
+    expect(toolResult).toContain("https://html.duckduckgo.com/html/?q=boxes");
+    expect(deps.onProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("searching with DuckDuckGo instead") }),
+    );
+  });
+
+  it("falls back to Bing after DuckDuckGo, then hands over once every engine has walled the errand", async () => {
+    const { deps, browser, requests } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }, "call_1"),
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }, "call_2"),
+      textReply("ok"),
+    ]);
+    browser.currentUrl
+      .mockReturnValueOnce("about:blank")
+      .mockReturnValueOnce("https://html.duckduckgo.com/html/?q=boxes")
+      .mockReturnValueOnce("https://www.bing.com/search?q=boxes")
+      .mockReturnValue("https://www.bing.com/search?q=boxes");
+    const outcome = await runErrandLoop(deps, { goal: "x" });
+    expect(outcome.status).toBe("done");
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain("https://www.bing.com/search?q=boxes");
+    expect(deps.waitForHandBack).toHaveBeenCalledTimes(1);
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
+  it("hands over a second bot check from the same search engine", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }, "call_1"),
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }, "call_2"),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue("https://html.duckduckgo.com/html/?q=boxes");
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands over a search page's bot check when its search words cannot be recovered", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue("https://www.google.com/sorry/index");
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
+  it("hands over a bot check on a non-results DuckDuckGo page", async () => {
+    const { deps, browser } = makeDeps([
+      toolReply("hand_over", { reason: "bot_check", message: "Solve it" }),
+      textReply("ok"),
+    ]);
+    browser.currentUrl.mockReturnValue("https://duckduckgo.com/about");
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
+  it("refuses an empty Google search without offering an empty replacement search", async () => {
+    const { deps, ran, requests } = makeDeps([
+      toolReply("computer", {
+        actions: [{ type: "navigate", url: "https://www.google.com/search" }],
+        about_to: "Search",
+      }),
+      textReply("ok"),
+    ]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(ran).toEqual([]);
+    const toolResult = JSON.stringify(requests.at(-1)!.messages.at(-1));
+    expect(toolResult).toContain("Google Search blocks automated browsers.");
+    expect(toolResult).not.toContain("?q=");
+  });
+
+  it("hands over a bot check that is not on a search page", async () => {
+    const { deps } = makeDeps([toolReply("hand_over", { reason: "bot_check", message: "Solve it" }), textReply("ok")]);
+    await runErrandLoop(deps, { goal: "x" });
+    expect(deps.waitForHandBack).toHaveBeenCalledWith("bot_check");
+  });
+
   it("retries a failed model capture once, then fails the errand with a plain message", async () => {
     const { deps, browser } = makeDeps([click()]);
     browser.captureForModel.mockRejectedValue(new ErrandOverlayError("cannot hide"));

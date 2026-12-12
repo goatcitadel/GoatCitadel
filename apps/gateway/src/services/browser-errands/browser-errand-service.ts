@@ -20,6 +20,7 @@ import {
   type ErrandApprovalGateDeps,
 } from "./errand-approval-gate.js";
 import { runErrandLoop, type ErrandLoopDeps, type ErrandOutcome, type ErrandProgress } from "./errand-loop.js";
+import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandTrackedDelivery } from "./errand-approval-delivery.js";
 import { warnErrandButtonClearFailure } from "./errand-approval-buttons.js";
@@ -77,6 +78,8 @@ export interface ErrandStatusView {
   summary?: string;
   /** While the errand waits on a step approval: that approval, so Chat can show it as soon as it exists. */
   pendingApprovalId?: string;
+  /** While the errand waits for the operator to clear a sign-in or bot check in the browser window and hand it back. */
+  handOverReason?: "sign_in" | "bot_check";
 }
 
 export interface BrowserErrandToolResult extends Record<string, unknown> {
@@ -102,6 +105,8 @@ export interface BrowserErrandServiceDeps {
     lineage: { errandId: string; sessionId: string; turnId: string; workspaceId?: string },
   ): Promise<ChatCompletionResponse>;
   gate: GateDeps;
+  /** The Gateway's governed web search for the errand's research; without it, errands search in their browser. */
+  searchWeb?: ErrandWebSearch;
   now?(): number;
   /** Tests inject a fake loop or gate; production uses the real ones. */
   runLoop?(deps: ErrandLoopDeps, input: { goal: string }): Promise<ErrandOutcome>;
@@ -331,7 +336,14 @@ export class BrowserErrandService {
       view.state === "waiting_on_you" && active?.view.toolRunId === toolRunId
         ? active.gate?.pendingApprovalId()
         : undefined;
-    return { ...view, ...(pendingApprovalId ? { pendingApprovalId } : {}) };
+    const { handOverReason, ...rest } = view;
+    // Only a live hand-over pause says why; an approval wait never does.
+    const pausedFor = view.state === "waiting_on_you" && !pendingApprovalId ? handOverReason : undefined;
+    return {
+      ...rest,
+      ...(pendingApprovalId ? { pendingApprovalId } : {}),
+      ...(pausedFor ? { handOverReason: pausedFor } : {}),
+    };
   }
 
   public async stop(errandId: string, actorId: string): Promise<boolean> {
@@ -527,7 +539,7 @@ export class BrowserErrandService {
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
     const signal = errand.controller.signal;
-    const { now: injectedNow } = this.deps;
+    const { now: injectedNow, searchWeb } = this.deps;
     const realNow = injectedNow ?? Date.now;
     const offClosed = browser.onClosed(() => {
       errand.windowClosed = true;
@@ -574,6 +586,17 @@ export class BrowserErrandService {
         });
       },
       browser: this.pausable(errand, browser),
+      ...(searchWeb
+        ? {
+            searchWeb: (query: string, searchSignal: AbortSignal) =>
+              searchWeb({
+                query,
+                sessionId: request.sessionId,
+                ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+                signal: searchSignal,
+              }),
+          }
+        : {}),
       requestApproval: async (input) => {
         errand.view.state = "waiting_on_you";
         try {
@@ -803,6 +826,11 @@ export class BrowserErrandService {
       return "stopped";
     }
     errand.view.state = reason === "operator" ? "taken_over" : "waiting_on_you";
+    if (reason === "operator") {
+      delete errand.view.handOverReason;
+    } else {
+      errand.view.handOverReason = reason;
+    }
     // Wait before drawing the banner, so a Stop, window close or Hand back during the render still reaches this wait.
     const handedBack = new Promise<"resumed" | "stopped">((resolve) => errand.handBackWaiters.add(resolve));
     await browser.overlay
@@ -865,6 +893,7 @@ export class BrowserErrandService {
   private resolveHandBack(errand: ActiveErrand, answer: "resumed" | "stopped"): void {
     const waiters = [...errand.handBackWaiters];
     errand.handBackWaiters.clear();
+    delete errand.view.handOverReason;
     for (const resolve of waiters) {
       resolve(answer);
     }

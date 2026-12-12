@@ -174,6 +174,15 @@ explicit C0 gate-reconciliation scope exception. Moving these reads there keeps
 their original baseline-owner limits, which remain unchanged. This does not permit
 future growth above these caps.
 
+Additional operator clarification, December 11: browser errands research with the
+Gateway's own governed `browser.search` (Firecrawl first) before opening pages (#937).
+The errand composition gains one `invokeTool` input and the errand service one
+`searchWeb` dependency, each read once. `GatewayService` gains one line. Record the
+dependency/host caps of **9/0** for `browser-errand-composition.ts` and **13/0** for
+`browser-errand-service.ts` as explicit C0 gate-reconciliation scope exceptions,
+replacing their November 1 caps. Every original baseline-owner limit remains unchanged;
+this does not permit future growth above these caps.
+
 ### 2. Simplify onboarding through the first useful response
 
 Use the existing guided setup and Change Plans to provide one continuous flow:

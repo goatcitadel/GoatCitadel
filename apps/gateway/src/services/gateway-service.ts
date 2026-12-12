@@ -2596,6 +2596,7 @@ export class GatewayService {
       isEnabled: () => this.isFeatureEnabled("browserErrandsEnabled"),
       sendChannelMessage: (input) => this.commsSend(input, OWN_DELIVERY),
       clearChannelMessageButtons: (input) => this.buildIntegrationChannelService().clearMessageButtons(input),
+      invokeTool: (request) => this.invokeTool(request),
     });
     this.steerService = new ChatSteerService();
     this.chatCompactionBreakerActionService = createChatCompactionBreakerActionServiceForGateway({
