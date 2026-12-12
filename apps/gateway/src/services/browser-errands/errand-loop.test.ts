@@ -547,6 +547,31 @@ describe("runErrandLoop", () => {
     }
   });
 
+  it("aborts a stalled Web search at the deadline without falling back to browser input", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let searchSignal: AbortSignal | undefined;
+      const { deps, browser } = makeDeps([toolReply("web_search", { query: "fixture result" }), textReply("done")], {
+        now: () => Date.now() - startedAt,
+        searchWeb: (_query, signal) => {
+          searchSignal = signal;
+          return new Promise(() => undefined);
+        },
+      });
+      const running = runErrandLoop(deps, { goal: "Search fixture" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(searchSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
+      await expect(running).resolves.toMatchObject({ status: "time_limit" });
+      expect(searchSignal?.aborted).toBe(true);
+      expect(browser.runActions).not.toHaveBeenCalled();
+      expect(deps.callModel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets Stop release an unresponsive model without waiting for the deadline", async () => {
     const controller = new AbortController();
     let started!: () => void;
@@ -784,7 +809,7 @@ describe("runErrandLoop", () => {
     );
     const outcome = await runErrandLoop(deps, { goal: "x" });
     expect(outcome.status).toBe("done");
-    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", deps.signal);
+    expect(searchWeb).toHaveBeenCalledWith("cyberpunk tcg booster box", expect.any(AbortSignal));
     expect(ran).toEqual([]);
     const first = requests[0]!;
     expect(JSON.stringify(first.tools)).toContain('"web_search"');

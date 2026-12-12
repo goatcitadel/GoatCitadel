@@ -317,9 +317,7 @@ export async function runErrandLoop(
   const remainingActiveMs = () => ERRAND_MAX_ACTIVE_MS - (deps.now() - startedAt - pausedMs);
   const activeTimeExpired = () => remainingActiveMs() <= 0;
 
-  const callModelWithinBudget = async (
-    request: Omit<ChatCompletionRequest, "signal">,
-  ): Promise<ChatCompletionResponse> => {
+  const withActiveBudget = async <T>(run: (requestSignal: AbortSignal) => Promise<T>): Promise<T> => {
     const deadline = new AbortController();
     const requestSignal = AbortSignal.any([signal, deadline.signal]);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -334,7 +332,7 @@ export async function runErrandLoop(
       if (remaining <= 0) {
         deadline.abort(new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE));
       } else {
-        // Re-read the active clock when this fires. An overlay takeover can pause it during a model call.
+        // An overlay takeover can pause the active clock while a request is in flight.
         timer = setTimeout(checkDeadline, Math.ceil(remaining));
       }
     };
@@ -342,9 +340,12 @@ export async function runErrandLoop(
       checkDeadline();
       const response = Promise.resolve().then(() => {
         requestSignal.throwIfAborted();
-        return deps.callModel({ ...request, signal: requestSignal });
+        return run(requestSignal);
       });
-      return await Promise.race([cancelled, response]);
+      const result = await Promise.race([cancelled, response]);
+      requestSignal.throwIfAborted();
+      if (activeTimeExpired()) throw new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
+      return result;
     } finally {
       clearTimeout(timer);
       requestSignal.removeEventListener("abort", onAbort);
@@ -415,14 +416,17 @@ export async function runErrandLoop(
       if (activeTimeExpired()) return await finish("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
 
       modelRequests += 1;
-      const response = await callModelWithinBudget({
-        providerId: ERRAND_DEFAULT_PROVIDER_ID,
-        model: ERRAND_DEFAULT_MODEL,
-        messages: withRecentScreenshots(messages),
-        tools,
-        memory: { enabled: false, mode: "off" },
-        stream: false,
-      });
+      const response = await withActiveBudget((requestSignal) =>
+        deps.callModel({
+          providerId: ERRAND_DEFAULT_PROVIDER_ID,
+          model: ERRAND_DEFAULT_MODEL,
+          messages: withRecentScreenshots(messages),
+          tools,
+          memory: { enabled: false, mode: "off" },
+          stream: false,
+          signal: requestSignal,
+        }),
+      );
       if (signal.aborted) {
         return await finish("stopped", "The errand was stopped.");
       }
@@ -525,9 +529,9 @@ export async function runErrandLoop(
     onProgress({ step, text: "Searching the web" });
     let response: ErrandWebSearchResponse;
     try {
-      response = await search(query, signal);
+      response = await withActiveBudget((requestSignal) => search(query, requestSignal));
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || error instanceof StopErrand) throw error;
       const reason = error instanceof Error ? error.message.slice(0, 200) : "it failed";
       return [{ type: "input_text", text: `web_search failed (${reason}). Search in the browser instead.` }];
     }
