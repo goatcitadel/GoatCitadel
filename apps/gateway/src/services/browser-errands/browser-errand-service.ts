@@ -21,6 +21,9 @@ import {
   type ErrandApprovalGate,
   type ErrandApprovalGateDeps,
 } from "./errand-approval-gate.js";
+import type { BrowserResearch } from "@goatcitadel/contracts";
+import type { researchCheckpoints, ResearchKey } from "./errand-checkpoint.js";
+import { supportsObservation } from "./errand-notebook.js";
 import { runErrandLoop, type ErrandLoopDeps, type ErrandOutcome, type ErrandProgress } from "./errand-loop.js";
 import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
@@ -70,6 +73,7 @@ const VIEWPORT_CENTER = { x: 640, y: 400 } as const;
 export type ErrandViewState = "running" | "waiting_on_you" | "taken_over" | "finished";
 
 export interface ErrandStatusView {
+  research?: BrowserResearch;
   errandId: string;
   toolRunId: string;
   state: ErrandViewState;
@@ -87,6 +91,7 @@ export interface ErrandStatusView {
 }
 
 export interface BrowserErrandToolResult extends Record<string, unknown> {
+  research?: BrowserResearch;
   outcome: ErrandOutcome["status"];
   answer?: string;
   summary: string;
@@ -140,6 +145,8 @@ interface ActiveErrand {
   awaitingApproval: boolean;
   /** Set the moment Stop starts, before its withdrawal is awaited: from then on no approval or action goes ahead. */
   stopping: boolean;
+  finishing?: boolean;
+  dispatching?: boolean;
   approvalWithdrawal?: Promise<boolean>;
   /** Resolves once the run has finished its cleanup, whatever its outcome. */
   settled?: Promise<void>;
@@ -199,7 +206,10 @@ export class BrowserErrandService {
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
   public readonly channelReplies: ErrandChannelReplies | undefined;
 
-  public constructor(private readonly deps: BrowserErrandServiceDeps) {
+  public constructor(
+    private readonly deps: BrowserErrandServiceDeps,
+    private readonly checkpoints?: ReturnType<typeof researchCheckpoints>,
+  ) {
     this.gateDependencies = deps.gate;
     this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;
     this.channelReplies = deps.channelReplies?.(this);
@@ -351,6 +361,29 @@ export class BrowserErrandService {
       ...(pendingApprovalId ? { pendingApprovalId } : {}),
       ...(pausedFor ? { handOverReason: pausedFor } : {}),
     };
+  }
+
+  public async continuation(key: ResearchKey, claim = false) {
+    await this.assertAllowed();
+    if (this.active || this.disposed) return;
+    return this.checkpoints?.continuation(key, claim);
+  }
+
+  public finish(errandId: string): boolean {
+    const active = this.active;
+    if (
+      !active ||
+      active.view.errandId !== errandId ||
+      active.stopping ||
+      active.dispatching ||
+      active.view.state !== "running" ||
+      active.gate?.pendingApprovalId() ||
+      !active.view.research
+    )
+      return false;
+    active.finishing = true;
+    active.view.research.finishing = true;
+    return true;
   }
 
   public async stop(errandId: string, actorId: string): Promise<boolean> {
@@ -584,7 +617,42 @@ export class BrowserErrandService {
         })
       ).attachmentId;
 
+    let revision = 0;
+    let saveFailed = false;
     const loopDeps: ErrandLoopDeps = {
+      tunedBudget: process.env.GOATCITADEL_ERRAND_TUNED_BUDGET === "1",
+      parallelSearch: process.env.GOATCITADEL_ERRAND_PARALLEL_SEARCH === "1",
+      finishRequested: () => !!errand.finishing,
+      observationRevision: () => browser.navigationRevision(),
+      ...(errand.origin.kind === "pc" && browser.checkPublicPassage
+        ? {
+            verifyPage: async (url, observation) => {
+              if (
+                errand.stopping ||
+                errand.finishing ||
+                errand.takeovers !== errand.takeoversAtCapture ||
+                errand.view.state !== "running" ||
+                url !== browser.currentUrl()
+              )
+                return false;
+              this.assertGatewayEgress(browser);
+              const matched = await browser.checkPublicPassage!(observation.fact, (text) =>
+                supportsObservation(text, observation),
+              );
+              return matched && errand.view.state === "running" && errand.takeovers === errand.takeoversAtCapture;
+            },
+          }
+        : {}),
+      onResearch: async (research, changed) => {
+        if (changed && this.checkpoints && !saveFailed) {
+          try {
+            await this.checkpoints.save(request, errand.view.errandId, ++revision, research);
+          } catch {
+            saveFailed = true;
+          }
+        }
+        errand.view.research = { ...research, saveFailed, finishing: errand.finishing };
+      },
       callModel: async (modelRequest) => {
         errand.view.modelRequests += 1;
         return await this.deps.callModel(modelRequest, {
@@ -694,6 +762,7 @@ export class BrowserErrandService {
           : withdrawalUnconfirmed
             ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY }
             : loopOutcome;
+      if (outcome.research) errand.view.research = { ...outcome.research, saveFailed };
       this.finishView(errand, outcome.status, outcome.summary);
       // A disposed service (the Gateway is shutting down) sends nothing more to channels.
       if (!this.disposed) {
@@ -708,6 +777,7 @@ export class BrowserErrandService {
       errand.view.modelRequests = outcome.modelRequests;
       return {
         outcome: outcome.status,
+        ...(errand.view.research ? { research: errand.view.research } : {}),
         ...(outcome.answer !== undefined ? { answer: outcome.answer } : {}),
         summary: outcome.summary,
         steps: outcome.steps,
@@ -762,39 +832,45 @@ export class BrowserErrandService {
           // none of it runs, and the loop looks again before the next plan.
           return { ran: 0, halted: true, error: ERRAND_PLANNED_BEFORE_TAKEOVER_MESSAGE };
         }
-        return await browser.runActions(actions, async (action, index) => {
-          // A Take over mid-batch stops the rest of it: wait for Hand back, then let the model look again.
-          if (errand.takenOverSince !== undefined) {
-            await untilHandedBack();
-            return "halt";
-          }
-          if (errand.stopping || errand.takeovers !== batchTakeovers) {
-            return "halt";
-          }
-          const decision = await beforeAction(action, index);
-          this.assertGatewayEgress(browser);
-          // Re-checked after the (possibly long) approval wait, right before the action is dispatched.
-          if (errand.stopping) {
-            return "halt";
-          }
-          if (errand.takeovers !== batchTakeovers || errand.takenOverSince !== undefined) {
-            // The operator took over while the approval was prepared or awaited: the page may have changed, so the
-            // action is not dispatched; wait for Hand back and let the model look again.
-            await untilHandedBack();
-            return "halt";
-          }
-          if (decision === "halt") return decision;
-          return {
-            ...(typeof decision === "object" ? decision : {}),
-            canDispatch: () =>
-              !errand.stopping &&
-              !errand.controller.signal.aborted &&
-              errand.takeovers === batchTakeovers &&
-              errand.takenOverSince === undefined &&
-              (typeof decision !== "object" || decision.canDispatch?.() !== false) &&
-              this.hasVerifiedGatewayEgress(browser),
-          };
-        });
+        if (errand.finishing) return { ran: 0, halted: true };
+        errand.dispatching = true;
+        try {
+          return await browser.runActions(actions, async (action, index) => {
+            // A Take over mid-batch stops the rest of it: wait for Hand back, then let the model look again.
+            if (errand.takenOverSince !== undefined) {
+              await untilHandedBack();
+              return "halt";
+            }
+            if (errand.stopping || errand.takeovers !== batchTakeovers) {
+              return "halt";
+            }
+            const decision = await beforeAction(action, index);
+            this.assertGatewayEgress(browser);
+            // Re-checked after the (possibly long) approval wait, right before the action is dispatched.
+            if (errand.stopping) {
+              return "halt";
+            }
+            if (errand.takeovers !== batchTakeovers || errand.takenOverSince !== undefined) {
+              // The operator took over while the approval was prepared or awaited: the page may have changed, so the
+              // action is not dispatched; wait for Hand back and let the model look again.
+              await untilHandedBack();
+              return "halt";
+            }
+            if (decision === "halt") return decision;
+            return {
+              ...(typeof decision === "object" ? decision : {}),
+              canDispatch: () =>
+                !errand.stopping &&
+                !errand.controller.signal.aborted &&
+                errand.takeovers === batchTakeovers &&
+                errand.takenOverSince === undefined &&
+                (typeof decision !== "object" || decision.canDispatch?.() !== false) &&
+                this.hasVerifiedGatewayEgress(browser),
+            };
+          });
+        } finally {
+          errand.dispatching = false;
+        }
       },
     };
   }

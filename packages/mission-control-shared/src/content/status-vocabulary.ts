@@ -122,7 +122,12 @@ const browserErrandOutcomes: Record<BrowserErrandOutcome, StatusPresentation> = 
 };
 
 /** A browser errand's label: its live state while it runs, its outcome once it has finished. */
-export function presentBrowserErrand(state: BrowserErrandState, outcome?: BrowserErrandOutcome): StatusPresentation {
+export function presentBrowserErrand(
+  state: BrowserErrandState,
+  outcome?: BrowserErrandOutcome,
+  partial = false,
+): StatusPresentation {
+  if (state === "finished" && partial) return status("Partial results", "waiting");
   if (state !== "finished") return browserErrandStates[state];
   return outcome ? browserErrandOutcomes[outcome] : status("Done", "done");
 }

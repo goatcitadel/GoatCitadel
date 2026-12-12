@@ -5,7 +5,10 @@ export const DESKTOP_ERRAND_APPROVAL_KIND = "desktop.errand.action";
 export function isSelfPolledApprovalKind(kind: string): boolean {
   return kind === ERRAND_APPROVAL_KIND || kind === DESKTOP_ERRAND_APPROVAL_KIND;
 }
-export const ERRAND_MAX_STEPS = 60;
+/** Desktop keeps the fixed limit. Browser research can earn another block at each checkpoint. */
+export const ERRAND_INITIAL_STEPS = 60;
+export const ERRAND_RESEARCH_STEP_BLOCK = 15;
+export const ERRAND_RESEARCH_MAX_STEPS = 150;
 export const ERRAND_MAX_ACTIVE_MS = 20 * 60_000;
 export const ERRAND_APPROVAL_TTL_MS = 10 * 60_000;
 /** How long a PC-started errand's approval waits in the window and Chat before it also goes to the phone and a channel. */

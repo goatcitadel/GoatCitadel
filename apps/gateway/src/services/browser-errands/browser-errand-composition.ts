@@ -15,7 +15,8 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
-import { BrowserErrandService } from "./browser-errand-service.js";
+import { researchCheckpoints } from "./errand-checkpoint.js";
+import { BrowserErrandService, type BrowserErrandServiceDeps } from "./browser-errand-service.js";
 import type { ErrandApprovalRuntime } from "./errand-approval-gate.js";
 import { createErrandPressGuard } from "./errand-approval-press-guard.js";
 import {
@@ -61,11 +62,11 @@ export function browserErrandProfileDir(config: Pick<GatewayRuntimeConfig, "root
 
 /** Builds the Gateway's errand service from live Gateway pieces; GatewayService only wires the result. */
 export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandInputs): BrowserErrandService {
-  const { config, approvals, sendChannelMessage, invokeTool } = inputs;
+  const { config, storage, approvals, sendChannelMessage, invokeTool } = inputs;
   const origin = createErrandOriginDeps(inputs);
   // Read only once an approval escalates, after the service below exists.
   const escalate = createGatewayErrandEscalation(inputs, () => errandService);
-  const errandService: BrowserErrandService = new BrowserErrandService({
+  const deps: BrowserErrandServiceDeps = {
     readAvailability: async () => {
       if (!(await inputs.isEnabled())) return "disabled";
       return config.assistant.deploymentProfile === "remote_hardened" ? "remote_hardened" : "available";
@@ -118,7 +119,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
     gate: {
       approvals,
       escalate,
-      storage: inputs.storage,
+      storage,
       realtime: { subscribeRealtime: (listener) => inputs.subscribeRealtime(listener) },
       attachments: {
         // The record's sha256 is computed from exactly these bytes as they are stored.
@@ -128,6 +129,7 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
         },
       },
     },
-  });
+  };
+  const errandService = new BrowserErrandService(deps, researchCheckpoints(storage));
   return errandService;
 }

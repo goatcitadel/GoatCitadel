@@ -1,3 +1,4 @@
+import type { BrowserResearch } from "@goatcitadel/contracts";
 import { request } from "./client-core.js";
 import { isApiRequestError } from "./http-internal.js";
 
@@ -14,6 +15,7 @@ export type BrowserErrandOutcome =
 
 /** The Gateway's live view of one browser errand, keyed by the chat tool run that started it. */
 export interface BrowserErrandStatus {
+  research?: BrowserResearch;
   errandId: string;
   toolRunId: string;
   state: BrowserErrandState;
@@ -47,6 +49,25 @@ export async function fetchBrowserErrandStatus(
     if (isApiRequestError(error) && error.kind === "http" && error.status === 404) return null;
     throw error;
   }
+}
+
+export function finishBrowserErrand(errandId: string) {
+  return request<{ accepted: boolean }>(`/api/v1/browser-errands/${encodeURIComponent(errandId)}/finish`, {
+    method: "POST",
+  });
+}
+export async function canContinueBrowserResearch(sessionId: string, toolRunId: string, signal?: AbortSignal) {
+  const result = await request<{ eligible: boolean }>(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/browser-research/${encodeURIComponent(toolRunId)}/continue`,
+    { cache: "no-store", signal },
+  );
+  return result.eligible === true;
+}
+export function continueBrowserResearch(sessionId: string, toolRunId: string) {
+  return request<{ sessionId: string }>(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/browser-research/${encodeURIComponent(toolRunId)}/continue`,
+    { method: "POST" },
+  );
 }
 
 export function stopBrowserErrand(errandId: string): Promise<{ stopped: boolean }> {

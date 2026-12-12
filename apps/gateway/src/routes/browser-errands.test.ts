@@ -61,6 +61,9 @@ describe("browser errand routes", () => {
     expect(status.json()).toMatchObject({ toolRunId: "tool-run-1", state: "waiting_on_you" });
     const errandId = status.json().errandId as string;
 
+    expect(
+      (await fastify.inject({ method: "POST", url: `/api/v1/browser-errands/${errandId}/finish` })).statusCode,
+    ).toBe(409);
     const stopped = await fastify.inject({ method: "POST", url: `/api/v1/browser-errands/${errandId}/stop` });
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json()).toEqual({ stopped: true });
