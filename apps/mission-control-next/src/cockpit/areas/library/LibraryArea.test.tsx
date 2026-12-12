@@ -252,17 +252,31 @@ it("retains shipped direct governance access without adding unsupported menu ent
   expect(container.querySelector('nav a[href*="citadel-vault"]')).toBeNull();
 });
 
-it("reveals the selected Library section on direct and history navigation without changing focus", async () => {
-  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
-  await navigate("/library/artifacts?shell=cockpit");
-  const artifact = container.querySelector('[aria-current="page"]')!;
-  expect(artifact.textContent).toBe("Artifacts");
-  expect(scroll.mock.contexts.at(-1)).toBe(artifact);
-  await navigate("/library/notes?shell=cockpit");
-  expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector('[aria-current="page"]'));
-  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
-  expect(document.activeElement).not.toBe(container.querySelector('[aria-current="page"]'));
-  scroll.mockRestore();
+it("reveals direct and history-selected tabs by scrolling only the Library row", async () => {
+  const prototype = HTMLElement.prototype;
+  const scroll = vi.spyOn(prototype, "scrollIntoView");
+  const width = vi.spyOn(prototype, "clientWidth", "get").mockReturnValue(120);
+  const tabWidth = vi.spyOn(prototype, "offsetWidth", "get").mockReturnValue(40);
+  const offset = vi.spyOn(prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+    return this.textContent === "Artifacts" ? 180 : 260;
+  });
+  const row = () => container.querySelector<HTMLElement>('nav[aria-label="Library sections"]')!;
+  try {
+    await navigate("/library/artifacts?shell=cockpit");
+    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Artifacts");
+    expect(row().scrollLeft).toBe(100);
+    const focused = document.activeElement;
+    await navigate("/library/notes?shell=cockpit");
+    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Notes");
+    expect(row().scrollLeft).toBe(180);
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(focused);
+  } finally {
+    offset.mockRestore();
+    tabWidth.mockRestore();
+    width.mockRestore();
+    scroll.mockRestore();
+  }
 });
 
 it("selects the native knowledge route instead of the capability catalog", async () => {

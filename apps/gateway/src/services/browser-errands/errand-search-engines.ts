@@ -42,7 +42,9 @@ export function searchEngineOf(url: string): ErrandSearchEngine | undefined {
       DUCKDUCKGO_RESULTS_PATHS.has(parsed.pathname) || (parsed.pathname === "/" && parsed.searchParams.has("q"));
     return results ? "duckduckgo" : undefined;
   }
-  if ((host === "bing.com" || host === "www.bing.com") && parsed.pathname.startsWith("/search")) return "bing";
+  if ((host === "bing.com" || host === "www.bing.com") && ["/search", "/search/"].includes(parsed.pathname)) {
+    return "bing";
+  }
   return undefined;
 }
 

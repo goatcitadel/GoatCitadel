@@ -844,7 +844,7 @@ describe("BrowserErrandService channel deliveries", () => {
       await running;
       await built.service.dispose();
     };
-    return { service: built.service, gate, errandId, finish };
+    return { service: built.service, browser: built.browser, gate, errandId, finish };
   }
 
   /** A delivery whose provider send completed at `at` (default: when it is recorded). */
@@ -855,8 +855,13 @@ describe("BrowserErrandService channel deliveries", () => {
 
   it("reports the step approval the errand waits on in its status, so Chat can show it", async () => {
     const state = { current: "approval-1" as string | undefined, pending: new Set(["approval-1"]) };
-    const { service, finish } = await runningErrand(state);
+    const { service, browser, finish } = await runningErrand(state);
     expect(service.getStatus("tool-run-1")).toMatchObject({ state: "waiting_on_you", pendingApprovalId: "approval-1" });
+    browser.fireOverlay({ type: "take_over" });
+    expect(service.getStatus("tool-run-1")).toMatchObject({ state: "taken_over" });
+    state.current = undefined;
+    browser.fireOverlay({ type: "hand_back" });
+    expect(service.getStatus("tool-run-1")).toMatchObject({ state: "waiting_on_you" });
     state.current = "approval-2";
     expect(service.getStatus("tool-run-1")?.pendingApprovalId).toBe("approval-2");
     await finish();

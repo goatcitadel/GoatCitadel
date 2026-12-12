@@ -113,20 +113,20 @@ describe("Work board selection", () => {
 
     await setValue("Search loaded work", "notes");
     expect(targets()).toBe("b");
-    expect(container.textContent).toContain("2 selected tasks are hidden by the filter and won't change.");
+    expect(container.textContent).toContain("2 selected tasks are outside the current view and won't change.");
 
     await setValue("Search loaded work", "draft");
     expect(targets()).toBe("b,c");
-    expect(container.textContent).toContain("1 selected task is hidden by the filter and won't change.");
+    expect(container.textContent).toContain("1 selected task is outside the current view and won't change.");
 
     await setValue("Search loaded work", "");
     await setValue("Record type", "run");
     expect(targets()).toBe("none");
-    expect(container.textContent).toContain("3 selected tasks are hidden by the filter and won't change.");
+    expect(container.textContent).toContain("3 selected tasks are outside the current view and won't change.");
 
     await setValue("Record type", "all");
     expect(targets()).toBe("a,b,c");
-    expect(container.textContent).not.toContain("hidden by the filter");
+    expect(container.textContent).not.toContain("outside the current view");
   });
 });
 
@@ -155,6 +155,16 @@ describe("Work board on narrow widths", () => {
     expect(container.querySelector('section[aria-label="Active"]')).not.toBeNull();
     expect(container.querySelector('section[aria-label="Needs attention"]')).toBeNull();
     expect(container.textContent).toContain("Outline release");
+
+    const select = [...container.querySelectorAll("button")].find((button) => button.textContent === "Select tasks")!;
+    await act(async () => select.click());
+    await check("Outline release");
+    expect(targets()).toBe("a");
+    await act(async () => choice("Needs attention").click());
+    expect(targets()).toBe("none");
+    expect(container.textContent).toContain("1 selected task is outside the current view and won't change.");
+    await act(async () => choice("Active").click());
+    expect(targets()).toBe("a");
   });
 
   it("keeps all four columns and no picker at desktop width", async () => {

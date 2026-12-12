@@ -126,8 +126,8 @@ export function WorkBoard() {
     ]
       .filter(Boolean)
       .join(" · ");
-  // A bulk action applies only to the selected tasks the operator can see; the filter never hides a target.
-  const visibleTaskIds = new Set(COLUMNS.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
+  const shownColumns = COLUMNS.filter((column) => !stacked || column.id === shownColumn);
+  const visibleTaskIds = new Set(shownColumns.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
   const selectedTasks = loadedTasks.filter((task) => selectedIds.has(task.taskId) && visibleTaskIds.has(task.taskId));
   const hiddenSelected = loadedTasks.filter(
     (task) => selectedIds.has(task.taskId) && !visibleTaskIds.has(task.taskId),
@@ -251,8 +251,8 @@ export function WorkBoard() {
       {selecting && hiddenSelected ? (
         <p role="status" className="text-sm text-fg-secondary">
           {hiddenSelected === 1
-            ? "1 selected task is hidden by the filter and won't change."
-            : `${hiddenSelected} selected tasks are hidden by the filter and won't change.`}
+            ? "1 selected task is outside the current view and won't change."
+            : `${hiddenSelected} selected tasks are outside the current view and won't change.`}
         </p>
       ) : null}
       {bulkNotice ? (
@@ -310,7 +310,7 @@ export function WorkBoard() {
             />
           ) : null}
           <div className="grid gap-6 lg:grid-cols-4">
-            {COLUMNS.filter((column) => !stacked || column.id === shownColumn).map((column) => (
+            {shownColumns.map((column) => (
               <WorkBoardColumn
                 key={column.id}
                 title={column.title}

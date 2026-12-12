@@ -291,10 +291,15 @@ describe("ChatBrowserErrandCard", () => {
     });
     await vi.waitFor(() => expect(container.querySelector("p.text-status-failed")).not.toBeNull());
     expect(container.textContent).not.toContain("Searching for flights");
-    expect(buttons().some((button) => button.textContent === "Stop")).toBe(false);
+    api.stopBrowserErrand.mockResolvedValue({ stopped: true });
+    const stopButton = buttons().find((button) => button.textContent === "Stop");
+    expect(stopButton).toBeDefined();
+    await act(async () => stopButton!.click());
+    expect(api.stopBrowserErrand).toHaveBeenCalledWith("errand-1");
     await mount({ fallback: { outcome: "done", summary: "Found the cheapest flight.", steps: 5 } });
     await vi.waitFor(() => expect(container.textContent).toContain("Found the cheapest flight."));
     expect(container.textContent).toContain("Done");
+    expect(buttons().some((button) => button.textContent === "Stop")).toBe(false);
     expect(container.querySelector("p.text-status-failed")).toBeNull();
   });
 

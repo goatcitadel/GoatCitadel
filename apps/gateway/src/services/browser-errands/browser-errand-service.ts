@@ -133,6 +133,7 @@ interface ActiveErrand {
   windowClosed: boolean;
   /** The gate could not record (or withdraw) an approval, so the errand was stopped without one. */
   approvalUnrecorded: boolean;
+  awaitingApproval: boolean;
   /** Set the moment Stop starts, before its withdrawal is awaited: from then on no approval or action goes ahead. */
   stopping: boolean;
   /** Resolves once the run has finished its cleanup, whatever its outcome. */
@@ -430,6 +431,7 @@ export class BrowserErrandService {
       takeoversAtCapture: 0,
       windowClosed: false,
       approvalUnrecorded: false,
+      awaitingApproval: false,
       stopping: false,
       deliveries: [],
       buttonsCleared: new Set(),
@@ -598,6 +600,7 @@ export class BrowserErrandService {
           }
         : {}),
       requestApproval: async (input) => {
+        errand.awaitingApproval = true;
         errand.view.state = "waiting_on_you";
         try {
           const answer = await hooks.requestApproval(input);
@@ -612,6 +615,7 @@ export class BrowserErrandService {
           );
           return "stopped";
         } finally {
+          errand.awaitingApproval = false;
           this.settleState(errand);
           // Answered, from whichever surface: the channel messages that asked lose their buttons.
           this.clearAnsweredButtons(errand);
@@ -806,12 +810,13 @@ export class BrowserErrandService {
         }
         return;
       case "hand_back":
+        if (errand.stopping || errand.view.state === "finished") return;
         if (errand.takenOverSince !== undefined) {
           errand.takenOverMs += now() - errand.takenOverSince;
           errand.takenOverSince = undefined;
         }
         this.resolveHandBack(errand, "resumed");
-        errand.view.state = "running";
+        errand.view.state = errand.awaitingApproval ? "waiting_on_you" : "running";
         void this.renderDriving(browser, ERRAND_BANNER_TEXT).catch(() => undefined);
         return;
     }
