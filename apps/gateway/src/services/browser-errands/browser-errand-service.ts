@@ -794,6 +794,7 @@ export class BrowserErrandService {
     event: ErrandOverlayEvent,
     now: () => number,
   ) {
+    if (errand.stopping || errand.controller.signal.aborted || errand.view.state === "finished") return;
     switch (event.type) {
       case "stop":
         void this.stop(errand.view.errandId, ERRAND_WINDOW_ACTOR_ID).catch(() => undefined);
@@ -810,7 +811,6 @@ export class BrowserErrandService {
         }
         return;
       case "hand_back":
-        if (errand.stopping || errand.view.state === "finished") return;
         if (errand.takenOverSince !== undefined) {
           errand.takenOverMs += now() - errand.takenOverSince;
           errand.takenOverSince = undefined;

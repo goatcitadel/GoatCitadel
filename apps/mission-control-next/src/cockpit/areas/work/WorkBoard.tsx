@@ -48,11 +48,6 @@ export function WorkBoard() {
   // WK-12: closing the form returns focus to "New task" once it is enabled again, never to <body>.
   const newTaskButton = useRef<HTMLButtonElement>(null);
   const [returnFocus, setReturnFocus] = useState(false);
-  useEffect(() => {
-    if (!returnFocus || creating) return;
-    newTaskButton.current?.focus();
-    setReturnFocus(false);
-  }, [returnFocus, creating]);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
   // Select mode turns operator task cards into checkboxes for reviewed task actions; runtime runs stay links.
@@ -67,6 +62,11 @@ export function WorkBoard() {
   const runs = useWorkspaceDurableRuns(workspaceId);
   const tasks = useInfiniteQuery(workspaceTasksOptions(workspaceId));
   const writable = tasks.isSuccess && tasks.isFetchedAfterMount && !tasks.isFetching && !tasks.isPlaceholderData;
+  useEffect(() => {
+    if (!returnFocus || creating || !writable) return;
+    newTaskButton.current?.focus();
+    setReturnFocus(false);
+  }, [returnFocus, creating, writable]);
   const board = runs.data
     ? projectWorkBoard(
         runs.data.pages.flatMap((page) => page.items),
@@ -352,7 +352,7 @@ export function WorkBoard() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={tasks.isFetchingNextPage}
+              disabled={tasks.isFetching}
               onClick={() => void tasks.fetchNextPage()}
             >
               {tasks.isFetchingNextPage ? "Loading tasks…" : "Load more tasks"}

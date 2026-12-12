@@ -41,6 +41,22 @@ function computerReply(actions: ComputerAction[]): ChatCompletionResponse {
 }
 
 describe("BrowserErrandService", () => {
+  it("keeps the final status when Take over arrives before the overlay listener is removed", async () => {
+    const { service, browser } = buildService(vi.fn, { runLoop: async () => outcome("done") });
+    const register = browser.overlay.onEvent;
+    browser.overlay.onEvent = (listener) => {
+      const remove = register(listener);
+      return () => {
+        listener({ type: "take_over" });
+        remove();
+      };
+    };
+
+    await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
+    expect(service.getStatus("tool-run-1")).toMatchObject({ state: "finished", outcome: "done" });
+    await service.dispose();
+  });
+
   it("refuses an unattested browser before capturing the page or dispatching actions", async () => {
     const runLoop = vi.fn();
     const { service, browser, createGate } = buildService(vi.fn, {

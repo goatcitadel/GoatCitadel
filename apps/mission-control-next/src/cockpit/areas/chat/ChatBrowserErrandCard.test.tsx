@@ -149,6 +149,25 @@ describe("ChatBrowserErrandCard", () => {
     expect(onApprovalWaiting).toHaveBeenCalledTimes(2);
   });
 
+  it("stops announcing a cached approval when a failed read is superseded by a finished tool result", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const onApprovalWaiting = vi.fn();
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      state: "waiting_on_you",
+      pendingApprovalId: "approval-1",
+    });
+    await mount({ onApprovalWaiting, toolRunOpen: true });
+    await vi.waitFor(() => expect(onApprovalWaiting).toHaveBeenCalledTimes(1));
+    api.fetchBrowserErrandStatus.mockRejectedValue(new Error("Gateway unavailable"));
+    await act(async () => client.refetchQueries());
+    await vi.waitFor(() => expect(container.querySelector(".text-status-failed")).not.toBeNull());
+    await mount({ onApprovalWaiting, fallback: { outcome: "done", summary: "Errand completed." } });
+    await vi.waitFor(() => expect(container.textContent).toContain("Errand completed."));
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(onApprovalWaiting).toHaveBeenCalledTimes(1);
+  });
+
   it("shows step text and Stop while running", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue(running);
     await mount();

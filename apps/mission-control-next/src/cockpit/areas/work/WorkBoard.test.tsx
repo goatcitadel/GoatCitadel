@@ -263,6 +263,43 @@ describe("23.1 lanes list tasks apart from runs", () => {
   });
 });
 
+describe("Task refetch", () => {
+  it("keeps pagination disabled and restores New task focus when the refetch completes", async () => {
+    const initial = { items: [task("a", "Outline release")], nextCursor: "next" } as Awaited<
+      ReturnType<typeof fetchTasks>
+    >;
+    vi.mocked(fetchTasks).mockResolvedValue(initial);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+    await vi.waitFor(() => expect(button("New task").disabled).toBe(false));
+    await act(async () => button("New task").click());
+    let resolveRefetch!: (result: typeof initial) => void;
+    vi.mocked(fetchTasks).mockReturnValueOnce(new Promise((resolve) => (resolveRefetch = resolve)));
+    let refreshing!: Promise<void>;
+    await act(async () => {
+      refreshing = client.refetchQueries({ predicate: (query) => query.state.dataUpdatedAt > 0 });
+    });
+    await vi.waitFor(() => expect(button("Load more tasks").disabled).toBe(true));
+    await act(async () => button("Load more tasks").click());
+    expect(fetchTasks).toHaveBeenCalledTimes(2);
+    await act(async () => button("Close new task").click());
+    await act(async () => {
+      resolveRefetch({ ...initial, items: [{ ...initial.items[0]!, title: "Updated release" }] });
+      await refreshing;
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("New task")));
+    expect(button("Load more tasks").disabled).toBe(false);
+    expect(container.textContent).toContain("Updated release");
+  });
+});
+
 describe("WK-12 New task focus", () => {
   it("returns focus to New task when the form closes", async () => {
     await act(async () =>
