@@ -421,6 +421,15 @@ describe("runErrandLoop", () => {
     expect(deps.requestApproval).not.toHaveBeenCalled();
   });
 
+  it.each(["null", "[]", "false", "1", '"text"'])("recovers when tool arguments are JSON %s", async (args) => {
+    const { deps, browser, requests } = makeDeps([toolReply("computer", args), textReply("done")]);
+    await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "done" });
+    expect(browser.runActions).not.toHaveBeenCalled();
+    expect(JSON.stringify(requests[1]?.messages.find((message) => message.role === "tool")?.content)).toContain(
+      "The tool arguments must be a JSON object.",
+    );
+  });
+
   it("reports a malformed arguments error to the model and continues", async () => {
     const { deps, requests } = makeDeps([toolReply("computer", "{not json"), textReply("fine")]);
     const outcome = await runErrandLoop(deps, { goal: "x" });
@@ -549,6 +558,19 @@ describe("runErrandLoop", () => {
     });
     browser.describeTarget.mockResolvedValue(target({ text: "Place your order" }));
     expect((await runErrandLoop(deps, { goal: "buy" })).status).toBe("done");
+  });
+
+  it("stops without dispatch when cancellation arrives during target inspection", async () => {
+    const controller = new AbortController();
+    const { deps, browser, ran } = makeDeps([click(), textReply("done")], { signal: controller.signal });
+    browser.describeTarget.mockImplementation(async () => {
+      controller.abort();
+      return target({ text: "Next" });
+    });
+    await expect(runErrandLoop(deps, { goal: "x" })).resolves.toMatchObject({ status: "stopped" });
+    expect(browser.describeTarget).toHaveBeenCalledOnce();
+    expect(ran).toEqual([]);
+    expect(deps.requestApproval).not.toHaveBeenCalled();
   });
 
   it("stops when the signal aborts", async () => {
@@ -1002,6 +1024,47 @@ describe("browser errand drag destinations", () => {
       target: { ...destinationPoint, text },
       dragSource: { ...sourcePoint, text: "Report" },
     });
+  });
+
+  it.each([
+    ["Delete", "Draft column", "delete"],
+    ["Buy Now", "Publish", "send"],
+  ] as const)(
+    "gates a drag from %s to %s using %s approval and evidence for both ends",
+    async (source, destination, category) => {
+      const { deps, browser, ran } = makeDeps([drag(), textReply("done")], {
+        requestApproval: vi.fn(async () => "denied" as const),
+      });
+      browser.describeTarget.mockImplementation(async (x) =>
+        x === destinationPoint.x
+          ? target({ ...destinationPoint, text: destination })
+          : target({ ...sourcePoint, text: source }),
+      );
+
+      await expect(runErrandLoop(deps, { goal: "Move the card" })).resolves.toMatchObject({ status: "declined" });
+      expect(deps.requestApproval).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          category,
+          target: expect.objectContaining({ ...destinationPoint, text: destination }),
+          dragSource: expect.objectContaining({ ...sourcePoint, text: source }),
+        }),
+      );
+      expect(ran).toEqual([]);
+    },
+  );
+
+  it("hands over a password-like drag source even when the destination requires approval", async () => {
+    const { deps, browser, ran } = makeDeps([drag(), textReply("done")]);
+    browser.describeTarget.mockImplementation(async (x) =>
+      x === destinationPoint.x
+        ? target({ ...destinationPoint, text: "Delete" })
+        : target({ ...sourcePoint, tagName: "INPUT", role: "textbox", isPasswordLike: true }),
+    );
+
+    await expect(runErrandLoop(deps, { goal: "Move the card" })).resolves.toMatchObject({ status: "done" });
+    expect(deps.waitForHandBack).toHaveBeenCalledExactlyOnceWith("sign_in");
+    expect(deps.requestApproval).not.toHaveBeenCalled();
+    expect(ran).toEqual([]);
   });
 
   it.each(["unreadable", "opaque"] as const)("does not drop onto an %s destination without approval", async (kind) => {

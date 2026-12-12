@@ -579,12 +579,16 @@ export async function runErrandLoop(
   }
 
   async function handleComputer(call: ToolCallRecord, step: number): Promise<Array<Record<string, unknown>>> {
-    let parsed: { actions?: unknown; about_to?: unknown; risk?: unknown; frameId?: unknown };
+    let value: unknown;
     try {
-      parsed = JSON.parse(call.arguments) as typeof parsed;
+      value = JSON.parse(call.arguments);
     } catch {
       return await captureContent("The tool arguments were not valid JSON. Send the call again.");
     }
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return await captureContent("The tool arguments must be a JSON object. Send the call again.");
+    }
+    const parsed = value as Record<string, unknown>;
     if (desktop && (!Array.isArray(parsed.actions) || parsed.actions.length !== 1)) {
       return await captureContent("Nothing was run. Send exactly one desktop action per call.");
     }
@@ -665,7 +669,11 @@ export async function runErrandLoop(
       return terminal === null;
     };
 
-    const hasTimeForAction = (): boolean => {
+    const canContinueAction = (): boolean => {
+      if (signal.aborted) {
+        terminal = new StopErrand("stopped", "The errand was stopped.");
+        return false;
+      }
       if (!activeTimeExpired()) return true;
       terminal = new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
       return false;
@@ -674,19 +682,15 @@ export async function runErrandLoop(
     const beforeAction = async (action: ComputerAction, index: number): Promise<ErrandActionDecision> => {
       // Asked before action `index`: every earlier action was dispatched.
       await flushAfter(index);
-      if (signal.aborted) {
-        terminal = new StopErrand("stopped", "The errand was stopped.");
-        return "halt";
-      }
-      if (!hasTimeForAction()) return "halt";
+      if (!canContinueAction()) return "halt";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       if (desktop) {
         const outcome = await desktop.decide(action, modelDeclared, frameId, approve);
         switch (outcome.kind) {
           case "go":
-            if (!hasTimeForAction()) return "halt";
+            if (!canContinueAction()) return "halt";
             if (outcome.approved) approvedIndex = index;
-            return { canDispatch: hasTimeForAction };
+            return { canDispatch: canContinueAction };
           case "handover":
             onProgress({ step, text: outcome.reason });
             return await handOver("operator");
@@ -730,7 +734,7 @@ export async function runErrandLoop(
         return { target, focused, dragSource, verdict };
       };
       const { target, focused, dragSource, verdict } = await inspect();
-      if (!hasTimeForAction()) return "halt";
+      if (!canContinueAction()) return "halt";
 
       if (verdict.kind === "handover") {
         return await handOver("sign_in");
@@ -758,7 +762,7 @@ export async function runErrandLoop(
         // The decision took time: classify the target as it is now. A field that became a sign-in field is handed
         // over, and one that now needs a different kind of approval is not acted on.
         const recheck = (await inspect()).verdict;
-        if (!hasTimeForAction()) return "halt";
+        if (!canContinueAction()) return "halt";
         if (recheck.kind === "handover") {
           return await handOver("sign_in");
         }
@@ -771,10 +775,10 @@ export async function runErrandLoop(
         }
         approvedIndex = index;
         if (approvedNavigationRevision !== undefined) {
-          return { approvedNavigationRevision, canDispatch: hasTimeForAction };
+          return { approvedNavigationRevision, canDispatch: canContinueAction };
         }
       }
-      return { canDispatch: hasTimeForAction };
+      return { canDispatch: canContinueAction };
     };
 
     const result = await surface.runActions(actions, beforeAction);
