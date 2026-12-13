@@ -93,10 +93,14 @@ export interface ErrandOutcome {
   finalScreenshotPng?: Buffer;
 }
 
+export type InterruptedBrowserAction = "pending" | "approved";
+
 export interface ErrandLoopDeps {
   verifyPage?: PageVerifier;
   onResearch?(research: BrowserResearch, changed: boolean): Promise<void>;
   finishRequested?(): boolean;
+  /** Retire the session if the loop exits with an unresolved browser dispatch or its evidence. */
+  onInterruptedBrowserAction?(stage: InterruptedBrowserAction): void;
   tunedBudget?: boolean;
   parallelSearch?: boolean;
   observationRevision?(): number;
@@ -406,6 +410,7 @@ export async function runErrandLoop(
     }
   };
 
+  let browserAction: InterruptedBrowserAction | undefined;
   let deliveredFrameId: string | undefined;
   const captureContent = async (text: string, progress?: { step: number; text: string }) => {
     if (desktop) {
@@ -438,7 +443,8 @@ export async function runErrandLoop(
 
   const finish = async (status: ErrandStatus, summary: string, answer?: string): Promise<ErrandOutcome> => {
     let finalScreenshotPng: Buffer | undefined;
-    if (status !== "stopped" && !signal.aborted) {
+    if (browserAction) web?.onInterruptedBrowserAction?.(browserAction);
+    else if (status !== "stopped" && !signal.aborted) {
       try {
         const captureDeadline = performance.now() + ERRAND_FINAL_CAPTURE_TIMEOUT_MS;
         finalScreenshotPng = await withBudget(
@@ -869,20 +875,20 @@ export async function runErrandLoop(
     let approvedIndex: number | undefined;
 
     /** `ran` actions have been dispatched: record the "after" evidence only if the approved one is among them. */
-    const flushAfter = async (ran: number): Promise<void> => {
-      if (approvedIndex === undefined) {
-        return;
-      }
+    const flushAfter = async (ran: number, actionSignal: AbortSignal): Promise<void> => {
+      if (approvedIndex === undefined || actionSignal.aborted) return;
       const index = approvedIndex;
       approvedIndex = undefined;
       // A halt after the approval (Take over, Stop) means it never ran: no "after" evidence for it.
       if (ran > index && deps.afterApprovedAction) {
         try {
-          await deps.afterApprovedAction(await surface.captureForPeople());
+          const png = await surface.captureForPeople();
+          if (!actionSignal.aborted) await deps.afterApprovedAction(png);
         } catch {
           throw new StopErrand("failed", "GoatCitadel couldn't record the result of the approved action.");
         }
       }
+      if (!actionSignal.aborted) browserAction = "pending";
     };
 
     const handOver = async (reason: "sign_in" | "operator"): Promise<"halt"> => {
@@ -926,7 +932,7 @@ export async function runErrandLoop(
       if (actionSignal.aborted) return "halt";
       // Asked before action `index`: every earlier action was dispatched.
       if (index > 0) noteUrl();
-      await flushAfter(index);
+      await flushAfter(index, actionSignal);
       if (!canDispatch()) return "halt";
       const modelDeclared = carriesDeclaredRisk(action) ? declared : undefined;
       if (desktop) {
@@ -1033,10 +1039,9 @@ export async function runErrandLoop(
           terminal = new StopErrand("declined", ERRAND_TARGET_CHANGED_AFTER_APPROVAL);
           return "halt";
         }
-        if (modelDeclared) {
-          declared = undefined;
-        }
+        if (modelDeclared) declared = undefined;
         approvedIndex = index;
+        browserAction = "approved";
         if (approvedNavigationRevision !== undefined) {
           return { approvedNavigationRevision, canDispatch };
         }
@@ -1051,20 +1056,24 @@ export async function runErrandLoop(
       return await captureContent("Nothing ran. Repeated action with no progress. Change source or answer now.");
     }
     const result = await withBudget(async (actionSignal) => {
-      const dispatched = await surface.runActions(actions, (action, index) =>
-        beforeAction(action, index, actionSignal),
-      );
-      if (desktop && approvedIndex !== undefined) {
-        await desktop.recordDispatch(dispatched);
-      } else {
-        // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
-        await flushAfter(dispatched.ran + (dispatched.error && !dispatched.halted ? 1 : 0));
+      // The timeout race can finish the loop before Playwright returns. Keep ownership through evidence capture.
+      if (browser) browserAction = "pending";
+      try {
+        const dispatched = await surface.runActions(actions, (action, index) =>
+          beforeAction(action, index, actionSignal),
+        );
+        if (desktop && approvedIndex !== undefined) {
+          await desktop.recordDispatch(dispatched);
+        } else {
+          // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
+          await flushAfter(dispatched.ran + (dispatched.error && !dispatched.halted ? 1 : 0), actionSignal);
+        }
+        return dispatched;
+      } finally {
+        if (!actionSignal.aborted) browserAction = undefined;
       }
-      return dispatched;
     });
-    if (terminal) {
-      throw terminal;
-    }
+    if (terminal) throw terminal;
     if (activeTimeExpired()) throw new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);
     const page = noteUrl();
     const parts = [`Ran ${result.ran} of ${actions.length} actions.`];

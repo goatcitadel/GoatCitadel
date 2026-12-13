@@ -100,6 +100,15 @@ describe("admin CLI database cutover revision handoff", () => {
   });
 });
 
+async function offlineGatewayAddress() {
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const address = listener.address();
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  if (!address || typeof address === "string") throw new Error("Expected a disposable port");
+  return { GATEWAY_HOST: "127.0.0.1", GATEWAY_PORT: String(address.port) };
+}
+
 describe("admin CLI offline backup commands", () => {
   it("routes rollback inventory, verification and restore without starting the Gateway", async () => {
     const providerConfig = await readFile(path.join(repoRoot, "config", "llm-providers.example.json"), "utf8");
@@ -136,16 +145,10 @@ describe("admin CLI offline backup commands", () => {
       }),
     );
 
-    const listener = createServer();
-    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
-    const address = listener.address();
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
-    if (!address || typeof address === "string") throw new Error("Expected a disposable port");
     const env = {
       GOATCITADEL_ROOT_DIR: runtimeRoot,
       GOATCITADEL_BACKUP_DIR: backupDir,
-      GATEWAY_HOST: "127.0.0.1",
-      GATEWAY_PORT: String(address.port),
+      ...(await offlineGatewayAddress()),
     };
     const pairs = JSON.parse((await runCli(["backup", "rollback-pairs"], env)).stdout);
     expect(pairs).toMatchObject({ databaseDriver: "sqlite", backups: [{ targetBuild, backupName }] });
@@ -189,6 +192,7 @@ describe("admin CLI offline backup commands", () => {
     await rm(path.join(runtimeRoot, "data", "index.db"), { force: true });
 
     await runCli(["backup", "restore", "--file", "fixture.backup", "--confirm"], {
+      ...(await offlineGatewayAddress()),
       GOATCITADEL_ROOT_DIR: runtimeRoot,
       GOATCITADEL_BACKUP_DIR: backupDir,
     });

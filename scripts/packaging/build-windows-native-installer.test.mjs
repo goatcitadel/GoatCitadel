@@ -39,9 +39,15 @@ test("Start-menu shortcut carries the unpackaged notification sender and activat
     assert.ok(value, `Expected native host constant ${constant}`);
     assert.ok(iss.includes(`#define ${name} "${value.replace(/[{}]/gu, "")}"`));
   }
-  assert.match(iss, /^Name: "\{autoprograms\}.*AppUserModelID: "\{#MyToastAppId\}"; AppUserModelToastActivatorCLSID: "\{#MyToastActivator\}"$/mu);
+  assert.match(
+    iss,
+    /^Name: "\{autoprograms\}.*AppUserModelID: "\{#MyToastAppId\}"; AppUserModelToastActivatorCLSID: "\{#MyToastActivator\}"$/mu,
+  );
   assert.match(iss, /ValueName: "CustomActivator"; ValueData: "\{\{\{#MyToastActivator\}\}"; Flags: uninsdeletekey/u);
-  assert.match(iss, /CLSID\\\{\{\{#MyToastActivator\}\}\\LocalServer32.*MyDesktopExe.*----AppNotificationActivated:.*uninsdeletekey/u);
+  assert.match(
+    iss,
+    /CLSID\\\{\{\{#MyToastActivator\}\}\\LocalServer32.*MyDesktopExe.*----AppNotificationActivated:.*uninsdeletekey/u,
+  );
 });
 
 test("uninstaller tells an interactive operator which of their data it kept", () => {
@@ -61,14 +67,32 @@ test("uninstaller payload deletes are guarded by the install marker at uninstall
   assert.match(iss, /WriteGoatCitadelInstallMarker\(\);/);
 
   const removePayload = iss.match(/procedure RemoveGoatCitadelPayload\(\);[\s\S]*?\nend;/)?.[0] ?? "";
-  assert.match(removePayload, /^procedure RemoveGoatCitadelPayload\(\);\nvar\n[\s\S]*?\nbegin\n  if not GoatCitadelInstallMarkerExists\(\) then\n  begin\n    Exit;\n  end;\n  AppPayloadPath :=/u);
-  assert.match(removePayload, /DelTree\(AppPayloadPath, True, True, True\);\n  DelTree\(BinPayloadPath, True, True, True\);/u);
-  assert.match(removePayload, /RunUninstallOrFail\([\s\S]*?PowerShellLiteral\('\\\\\?\\' \+ AppPayloadPath\)[\s\S]*?PowerShellLiteral\('\\\\\?\\' \+ BinPayloadPath\)/u);
-  assert.match(removePayload, /if DirExists\(AppPayloadPath\) or DirExists\(BinPayloadPath\) then\n  begin\n    RaiseException\('The previous GoatCitadel payload is still in use/u);
+  assert.match(
+    removePayload,
+    /^procedure RemoveGoatCitadelPayload\(\);\nvar\n[\s\S]*?\nbegin\n  if not GoatCitadelInstallMarkerExists\(\) then\n  begin\n    Exit;\n  end;\n  AppPayloadPath :=/u,
+  );
+  assert.match(
+    removePayload,
+    /DelTree\(AppPayloadPath, True, True, True\);\n  DelTree\(BinPayloadPath, True, True, True\);/u,
+  );
+  assert.match(
+    removePayload,
+    /RunUninstallOrFail\([\s\S]*?PowerShellLiteral\('\\\\\?\\' \+ AppPayloadPath\)[\s\S]*?PowerShellLiteral\('\\\\\?\\' \+ BinPayloadPath\)/u,
+  );
+  assert.match(
+    removePayload,
+    /if DirExists\(AppPayloadPath\) or DirExists\(BinPayloadPath\) then\n  begin\n    RaiseException\('The previous GoatCitadel payload is still in use/u,
+  );
 
   const uninstallRun = uninstallRunSection(iss);
-  assert.match(uninstallRun, /Get-AppxPackage \{#MyIdentityPackageName\} \| Remove-AppxPackage[\s\S]*?RunOnceId: "goatcitadel-remove-identity"/u);
-  assert.match(iss, /\[UninstallDelete\]\nType: dirifempty; Name: "\{app\}\\app"\nType: dirifempty; Name: "\{app\}\\bin"\nType: dirifempty; Name: "\{app\}"/u);
+  assert.match(
+    uninstallRun,
+    /Get-AppxPackage \{#MyIdentityPackageName\} \| Remove-AppxPackage[\s\S]*?RunOnceId: "goatcitadel-remove-identity"/u,
+  );
+  assert.match(
+    iss,
+    /\[UninstallDelete\]\nType: dirifempty; Name: "\{app\}\\app"\nType: dirifempty; Name: "\{app\}\\bin"\nType: dirifempty; Name: "\{app\}"/u,
+  );
   assert.doesNotMatch(uninstallRun, /Remove-Item|\[System\.IO\.Directory\]::Delete|\{app\}/u);
 });
 
@@ -114,7 +138,8 @@ test("installer promotes during ssInstall before Inno managed state can commit",
     iss,
     /if FileExists\(NodePath\) and FileExists\(LauncherPath\) then[\s\S]*?StopCommand := PowerShellLiteral\(NodePath\) \+ ' ' \+ PowerShellLiteral\(LauncherPath\)/,
   );
-  const curSteps = iss.match(/procedure CurStepChanged\(CurStep: TSetupStep\);[\s\S]*?procedure CurUninstallStepChanged/)?.[0] ?? "";
+  const curSteps =
+    iss.match(/procedure CurStepChanged\(CurStep: TSetupStep\);[\s\S]*?procedure CurUninstallStepChanged/)?.[0] ?? "";
   const postInstallIndex = curSteps.indexOf("if CurStep = ssPostInstall then");
   assert.ok(postInstallIndex > 0);
   const installStep = curSteps.slice(0, postInstallIndex);
@@ -179,7 +204,8 @@ test("installer stages and validates the complete bundle before stopping the wor
     iss,
     /function PrepareToInstall[\s\S]*?if StageCreatedByCurrentSetup then[\s\S]*?RemoveOwnedTransactionDirectory\([\s\S]*?Cleaning failed GoatCitadel installer staging/,
   );
-  const prepareToInstall = iss.match(/function PrepareToInstall[\s\S]*?procedure RegisterGoatCitadelIdentity/)?.[0] ?? "";
+  const prepareToInstall =
+    iss.match(/function PrepareToInstall[\s\S]*?procedure RegisterGoatCitadelIdentity/)?.[0] ?? "";
   const failureIndex = prepareToInstall.indexOf("FailureMessage := GetExceptionMessage();");
   const ownershipGuardIndex = prepareToInstall.indexOf("if StageCreatedByCurrentSetup then");
   const cleanupIndex = prepareToInstall.indexOf("RemoveOwnedTransactionDirectory(");
@@ -200,9 +226,8 @@ test("installer promotion keeps a same-volume backup until final validation and 
     iss,
     /ValidateGoatCitadelPayload\(ExpandConstant\('\{app\}'\), True\)[\s\S]*?WriteGoatCitadelInstallMarker\(\);[\s\S]*?except[\s\S]*?RollBackGoatCitadelPayload\(\)/,
   );
-  const promotion = iss.match(
-    /procedure PromoteStagedGoatCitadelPayload\(\);[\s\S]*?procedure DeinitializeSetup\(\);/,
-  )?.[0] ?? "";
+  const promotion =
+    iss.match(/procedure PromoteStagedGoatCitadelPayload\(\);[\s\S]*?procedure DeinitializeSetup\(\);/)?.[0] ?? "";
   const capturedMarkerIndex = promotion.indexOf("InstallHadMarker := GoatCitadelInstallMarkerExists();");
   const capturedBinPathIndex = promotion.indexOf("BinPayloadPath := ExpandConstant('{app}\\bin');");
   const promotionStartedIndex = promotion.indexOf("InstallPromotionStarted := True;");
@@ -215,14 +240,18 @@ test("installer promotion keeps a same-volume backup until final validation and 
     /InstallCommitted := True|CleanupCommittedInstallTransaction\(\)|InstallChromiumRuntime\(\)|InstallVoiceRuntime\(\)|RegisterGoatCitadelIdentity\(\)/,
   );
   assert.match(iss, /function RollBackGoatCitadelPayload\(\): Boolean;/);
-  assert.match(iss, /RemoveDirectoryTree\(AppPayloadPath[\s\S]*?RenameFile\(AddBackslash\(BackupRoot\) \+ 'app', AppPayloadPath\)/);
+  assert.match(
+    iss,
+    /RemoveDirectoryTree\(AppPayloadPath[\s\S]*?RenameFile\(AddBackslash\(BackupRoot\) \+ 'app', AppPayloadPath\)/,
+  );
   assert.match(iss, /The previous GoatCitadel payload was restored\./);
   assert.match(iss, /previous payload remains preserved at[\s\S]*?Do not delete that directory/);
 });
 
 test("ssPostInstall commits before best-effort cleanup and identity work", () => {
   const iss = renderSample();
-  const curSteps = iss.match(/procedure CurStepChanged\(CurStep: TSetupStep\);[\s\S]*?procedure CurUninstallStepChanged/)?.[0] ?? "";
+  const curSteps =
+    iss.match(/procedure CurStepChanged\(CurStep: TSetupStep\);[\s\S]*?procedure CurUninstallStepChanged/)?.[0] ?? "";
   const postInstall = curSteps.slice(curSteps.indexOf("if CurStep = ssPostInstall then"));
   const identityIndex = postInstall.indexOf("RegisterGoatCitadelIdentity();");
   const commitIndex = postInstall.indexOf("InstallCommitted := True;");
@@ -247,7 +276,10 @@ test("setup exit rolls back promoted payload until ssPostInstall commits", () =>
     iss,
     /procedure DeinitializeSetup\(\);[\s\S]*?InstallPromotionStarted and \(not InstallCommitted\)[\s\S]*?RollBackGoatCitadelPayload\(\)[\s\S]*?Exit;[\s\S]*?StageCreatedByCurrentSetup and \(not InstallPromotionStarted\) and \(not InstallCommitted\)[\s\S]*?GoatCitadelInstallStageRoot\(\)/,
   );
-  assert.match(iss, /Inno rolls back its own state[\s\S]*?killed setup process cannot run this hook[\s\S]*?next installer run fails closed/);
+  assert.match(
+    iss,
+    /Inno rolls back its own state[\s\S]*?killed setup process cannot run this hook[\s\S]*?next installer run fails closed/,
+  );
   const deinitialize = iss.match(/procedure DeinitializeSetup\(\);[\s\S]*?procedure CurStepChanged/)?.[0] ?? "";
   assert.match(deinitialize, /previous payload[\s\S]*?GoatCitadelInstallBackupRoot\(\)[\s\S]*?must not be deleted/);
 });
@@ -269,15 +301,20 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
     /if CurUninstallStep = usUninstall then[\s\S]*?StopExistingGoatCitadelRuntime\(True\);[\s\S]*?StopExistingGoatCitadelPayloadProcesses\(True\);[\s\S]*?RemoveGoatCitadelPayload\(\);/,
   );
 
-  const uninstallHelpers = iss.match(
-    /procedure RunUninstallOrFail[\s\S]*?procedure RunUninstallBestEffort[\s\S]*?function GoatCitadelInstallMarkerPath/,
-  )?.[0] ?? "";
+  const uninstallHelpers =
+    iss.match(
+      /procedure RunUninstallOrFail[\s\S]*?procedure RunUninstallBestEffort[\s\S]*?function GoatCitadelInstallMarkerPath/,
+    )?.[0] ?? "";
   assert.match(uninstallHelpers, /UninstallProgressForm\.StatusLabel\.Caption := StatusText/);
   assert.doesNotMatch(uninstallHelpers, /WizardForm/);
-  const removePayload = iss.match(/procedure RemoveGoatCitadelPayload\(\);[\s\S]*?procedure WriteTransactionMarker/)?.[0] ?? "";
+  const removePayload =
+    iss.match(/procedure RemoveGoatCitadelPayload\(\);[\s\S]*?procedure WriteTransactionMarker/)?.[0] ?? "";
   assert.match(removePayload, /RunUninstallOrFail\(/);
   assert.doesNotMatch(removePayload, /RunOrFail\(/);
-  assert.match(removePayload, /try \{ \[System\.IO\.Directory\]::Delete\(\$a, \$true\) \} catch \{\}; try \{ \[System\.IO\.Directory\]::Delete\(\$b, \$true\) \} catch \{\};/);
+  assert.match(
+    removePayload,
+    /try \{ \[System\.IO\.Directory\]::Delete\(\$a, \$true\) \} catch \{\}; try \{ \[System\.IO\.Directory\]::Delete\(\$b, \$true\) \} catch \{\};/,
+  );
 });
 
 test("installer consumes only the exact adjacent release-evidence files", () => {
@@ -377,7 +414,6 @@ test("installer never passes paths to PowerShell as trailing -Command arguments"
   assert.doesNotMatch(iss, /''\\\?\\{app\}/);
 });
 
-
 function renderedPowerShellLiteral(value) {
   const helper = renderSample().match(/function PowerShellLiteral\(Value: String\): String;[\s\S]*?\nend;/)?.[0];
   assert.ok(helper?.includes("Escaped := Value;"));
@@ -417,14 +453,19 @@ test("installer doubles PowerShell single-quote delimiters in rendered path lite
   );
 });
 
-test("Windows PowerShell parser preserves paths escaped by the rendered helper", {
-  skip: process.platform !== "win32" && "Windows PowerShell 5.1 required",
-}, () => {
-  const cases = quotePathFixtures().map(({ label, value }) => ({
-    label, value, input: "$fixturePath = " + renderedPowerShellLiteral(value),
-  }));
-  // The child evaluates only this fixed parser harness. Generated assignments stay inert.
-  const parser = String.raw`
+test(
+  "Windows PowerShell parser preserves paths escaped by the rendered helper",
+  {
+    skip: process.platform !== "win32" && "Windows PowerShell 5.1 required",
+  },
+  () => {
+    const cases = quotePathFixtures().map(({ label, value }) => ({
+      label,
+      value,
+      input: "$fixturePath = " + renderedPowerShellLiteral(value),
+    }));
+    // The child evaluates only this fixed parser harness. Generated assignments stay inert.
+    const parser = String.raw`
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
   throw 'Windows PowerShell 5.1 required.'
@@ -448,17 +489,25 @@ $results = foreach ($fixture in $fixtures) {
 }
 ConvertTo-Json -InputObject @($results) -Compress
 `;
-  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const result = spawnSync(powershell, [
-    "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(parser, "utf16le").toString("base64"),
-  ], {
-    input: Buffer.from(JSON.stringify(cases), "utf8").toString("base64"),
-    encoding: "utf8", timeout: 10_000, windowsHide: true,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), cases.map(({ label }) => ({ label, exact: true })));
-});
+    const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const result = spawnSync(
+      powershell,
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(parser, "utf16le").toString("base64")],
+      {
+        input: Buffer.from(JSON.stringify(cases), "utf8").toString("base64"),
+        encoding: "utf8",
+        timeout: 10_000,
+        windowsHide: true,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      JSON.parse(result.stdout),
+      cases.map(({ label }) => ({ label, exact: true })),
+    );
+  },
+);
 
 test("the optional runtimes say what they are and that setup downloads them (U-FR-011)", () => {
   const iss = renderSample();
@@ -474,7 +523,10 @@ test("the optional runtimes say what they are and that setup downloads them (U-F
 
 test("a silent install skips wizard progress pages and optional runtimes", () => {
   const iss = renderSample();
-  assert.match(iss, /if not WizardSilent\(\) then\s+begin\s+EnsurePayloadProgressPage\(\);[\s\S]*?PayloadProgressPage\.Show\(\)/u);
+  assert.match(
+    iss,
+    /if not WizardSilent\(\) then\s+begin\s+EnsurePayloadProgressPage\(\);[\s\S]*?PayloadProgressPage\.Show\(\)/u,
+  );
   assert.match(iss, /if not WizardSilent\(\) then\s+begin\s+ArchiveProgressPage := CreateOutputMarqueeProgressPage/u);
   assert.match(iss, /\(not WizardSilent\(\)\) and IsComponentSelected\('chromium'\)/u);
   assert.match(iss, /\(not WizardSilent\(\)\) and IsComponentSelected\('voice'\)/u);
@@ -490,17 +542,19 @@ test("the default type installs Chromium and the voice runtime; either can be un
 });
 
 test("setup installs the default voice model into the install folder without replacing one already chosen", () => {
-  assert.match(
-    renderSample(),
-    /voice-runtime-cli\.js" install --model base\.en --keep-selection --home "\{app\}"'/u,
-  );
+  assert.match(renderSample(), /voice-runtime-cli\.js" install --model base\.en --keep-selection --home "\{app\}"'/u);
 });
 
 test("installer retains the running setup only after the payload commits", () => {
   const iss = renderSample();
   const helper = iss.match(/procedure RetainInstalledGoatCitadelSetup\(\);[\s\S]*?\nend;/u)?.[0] ?? "";
-  const postInstall = iss.split("if CurStep = ssPostInstall then")[1]?.split("procedure CurUninstallStepChanged")[0] ?? "";
+  const postInstall =
+    iss.split("if CurStep = ssPostInstall then")[1]?.split("procedure CurUninstallStepChanged")[0] ?? "";
   assert.match(iss, /Source: "\{#MyRetentionHelper\}".*DestName: "windows-retain-installer.mjs"; Flags: dontcopy/u);
   assert.match(helper, /AddQuotes\(ExpandConstant\('\{srcexe\}'\)\)/u);
-  assert.match(postInstall, /InstallCommitted := True;[\s\S]*?CleanupCommittedInstallTransaction\(\);[\s\S]*?RetainInstalledGoatCitadelSetup\(\);/u);
+  assert.match(helper, /BackedUpAppPayload[\s\S]*?--has-previous/u);
+  assert.match(
+    postInstall,
+    /InstallCommitted := True;[\s\S]*?RetainInstalledGoatCitadelSetup\(\);[\s\S]*?CleanupCommittedInstallTransaction\(\);/u,
+  );
 });

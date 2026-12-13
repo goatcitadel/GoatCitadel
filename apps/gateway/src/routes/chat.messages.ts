@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Chat message admission keeps send, retry, edit, and stream request schemas with their shared route registration so turn-policy validation cannot drift. */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  ConflictError,
   MOBILE_NATIVE_CAPABILITY_IDS,
   NotFoundError,
   type ChatSendMessageRequest,
@@ -26,7 +27,11 @@ import {
   sendChatWriteError,
   assertChatPolicyScope,
 } from "./chat.shared.js";
-import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
+import {
+  commitMutationIdempotencyAlongsideCanonicalWrite,
+  markMutationCommitted,
+  markMutationCommittedFromError,
+} from "../plugins/idempotency.js";
 import { projectAndCapChatHistoryWindow, projectChatHistoryContinuation } from "../services/chat-history-service.js";
 import { withRouteAccess } from "./route-access.js";
 import {
@@ -640,14 +645,20 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
       const desk = await resolveDeskSend(fastify, request, sessionId, body);
       if (desk?.mode === "blocked" || desk?.mode === "refused" || desk?.mode === "ask")
         return reply.code(409).send({ error: "Review this request in Chat." });
-      const admission = resolveSendAdmissionArgs(request, undefined);
-      if ((await service.continuation(key, true)) !== content)
-        return reply.code(409).send({ error: "Research changed. Refresh Chat." });
-      await markMutationCommitted(request);
       const sent = await fastify.services.chatMessages.agentSendChatMessage(
         sessionId,
         stampChatOperatorContext(request, body),
-        ...admission,
+        resolveAuthenticatedOperatorAdmissionContext(request),
+        undefined,
+        {
+          commitAlongsideCanonicalWrite: async () => {
+            if ((await service.continuation(key, content)) !== content) {
+              throw new ConflictError({ message: "Research changed. Refresh Chat." });
+            }
+            await commitMutationIdempotencyAlongsideCanonicalWrite(request);
+          },
+          markCommitted: () => markMutationCommitted(request),
+        },
       );
       return reply.send({ sessionId: sent.sessionId });
     } catch (error) {

@@ -1826,7 +1826,7 @@ export async function* streamPreparedAgentChatTurn(
   const canonicalWriteFence: ChatTurnCanonicalWriteFence = options?.mutationLifecycle
     ? async <T>(work: () => T | Promise<T>): Promise<Awaited<T>> => {
         const result = await baseCanonicalWriteFence(work);
-        options.mutationLifecycle?.markCommitted();
+        await options.mutationLifecycle?.markCommitted();
         return result;
       }
     : baseCanonicalWriteFence;

@@ -64,31 +64,37 @@ export function supportsObservation(passage: string, o: PageObservation): boolea
   if (/\b(used|damaged|opened|preowned|pre-owned)\b/i.test(text) && !o.condition) return false;
   if (!o.currency || !o.seller || !text.includes(fold(o.seller))) return false;
   const symbol = { USD: "\\$", EUR: "€", GBP: "£", CAD: "ca\\$", AUD: "a\\$" }[o.currency];
-  const amount = (price: number) =>
-    "(?:^|[^a-z0-9])(?:" +
-    symbol +
-    "|" +
-    o.currency +
-    ")\\s*" +
-    (Number.isInteger(price) ? price + "(?:\\.00)?" : price.toFixed(2).replace(".", "\\.")) +
-    "(?![\\d.,]\\d|\\d)";
+  // Classify each monetary occurrence separately. An item and its delivery
+  // charge can share a value, but one occurrence cannot verify both.
   const normalized = text.replace(/(\d),(?=\d{3}\b)/g, "$1");
-  // Exclude shipping, tax and fee amounts from possible item prices.
-  const item = normalized.replace(/\b(?:shipping|tax|fees?)\s*:?\s*(?:[$€£]|[a-z]{3})\s*\d+(?:\.\d+)?/gi, "");
-  if (!new RegExp(amount(o.price), "i").test(item)) return false;
+  const prices = new Set<number>();
+  const shipping = new Set<number>();
+  const fees = new Set<number>();
+  const pattern = new RegExp(
+    "(?<![a-z0-9])(?:" + symbol + "|" + o.currency + ")\\s*(\\d+(?:\\.\\d{2})?)(?![\\d.,]\\d|\\d)",
+    "gi",
+  );
+  for (const match of normalized.matchAll(pattern)) {
+    const before = normalized.slice(0, match.index);
+    const after = normalized.slice(match.index + match[0].length);
+    const prefix = /(?<!free )\b(shipping|tax(?:es)?|fees?)\s*:?\s*$/.exec(before)?.[1];
+    const suffix = /^\s*(shipping|tax(?:es)?|fees?)\b(?!\s*:)/.exec(after)?.[1];
+    const charge = prefix ?? suffix;
+    const value = Number(match[1]);
+    if (!charge) prices.add(value);
+    else if (charge === "shipping") shipping.add(value);
+    else if (charge.startsWith("fee")) fees.add(value);
+  }
+  if (!prices.has(o.price)) return false;
   if (
     o.stock === "available" &&
     (!/\bin stock\b/.test(text) || /sold out|out of stock|not in stock|unavailable|pre[- ]?order/.test(text))
   )
     return false;
   if (o.stock === "unavailable" && !/sold out|out of stock|unavailable/.test(text)) return false;
-  if (
-    o.shipping !== undefined &&
-    !(o.shipping === 0 && /\bfree shipping\b/.test(text)) &&
-    !new RegExp("shipping:?" + amount(o.shipping), "i").test(normalized)
-  )
+  if (o.shipping !== undefined && !(o.shipping === 0 && /\bfree shipping\b/.test(text)) && !shipping.has(o.shipping))
     return false;
-  return o.fees === undefined || new RegExp("fees?:" + amount(o.fees), "i").test(normalized);
+  return o.fees === undefined || fees.has(o.fees);
 }
 
 export class ResearchNotebook {
@@ -111,9 +117,6 @@ export class ResearchNotebook {
       if (!parsed.success) continue;
       const o = parsed.data;
       const row: BrowserFinding = { source, step, observedAt: new Date().toISOString(), ...o };
-      if (o.price !== undefined && o.shipping !== undefined && o.stock === "available") {
-        row.subtotal = Math.round((o.price + o.shipping + (o.fees ?? 0)) * 100) / 100;
-      }
       const key = signature(row);
       if (this.seen.has(key) || !(await verify(url, o))) continue;
       this.seen.add(key);
@@ -125,8 +128,17 @@ export class ResearchNotebook {
           (prior.shipping !== undefined && row.shipping !== undefined && prior.shipping !== row.shipping) ||
           (prior.fees !== undefined && row.fees !== undefined && prior.fees !== row.fees) ||
           (prior.stock !== undefined && row.stock !== undefined && prior.stock !== row.stock);
-        if (!row.conflict && row.subtotal === undefined && prior.subtotal !== undefined) continue;
+        if (!row.conflict) {
+          row.fees ??= prior.fees;
+          row.shipping ??= prior.shipping;
+          row.stock ??= prior.stock;
+          if (signature(row) === signature(prior)) continue;
+          this.seen.add(signature(row));
+        }
         this.rows = this.rows.filter((r) => r !== prior);
+      }
+      if (row.price !== undefined && row.shipping !== undefined && row.stock === "available") {
+        row.subtotal = Math.round((row.price + row.shipping + (row.fees ?? 0)) * 100) / 100;
       }
       this.rows.unshift(row);
       const best = this.best;

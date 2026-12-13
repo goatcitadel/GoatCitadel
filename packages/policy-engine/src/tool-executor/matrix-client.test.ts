@@ -34,6 +34,27 @@ describe("matrix client", () => {
     vi.unstubAllGlobals();
   });
 
+  it("allows Matrix response headers inside its 20 second deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const delayed = vi.fn<typeof fetch>(
+        async (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+            setTimeout(() => resolve(new Response(JSON.stringify({ event_id: "$ok" }))), 16_000);
+          }),
+      );
+      vi.stubGlobal("fetch", delayed);
+      const sent = matrixSendText(ctx, { roomId: "!r:x", body: "hi", txnId: "tx" });
+      const result = expect(sent).resolves.toEqual({ eventId: "$ok" });
+      await vi.advanceTimersByTimeAsync(16_000);
+      await result;
+      expect(delayed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends m.text with PUT send/m.room.message/<txnId>", async () => {
     const fetchMock = stubFetch(200, { event_id: "$evt1" });
     const result = await matrixSendText(ctx, { roomId: "!room:example.com", body: "hello", txnId: "txn 1" });

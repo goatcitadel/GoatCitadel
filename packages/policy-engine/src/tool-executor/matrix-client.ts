@@ -158,6 +158,7 @@ async function defaultFetch(ctx: MatrixClientContext, url: string, init: Request
   }
   return fetchAllowlistedOnce(url, {
     allowlist: ctx.allowlist,
+    timeoutMs: MATRIX_REQUEST_TIMEOUT_MS,
     additionalAllowlists: ctx.grantAllowlist ? [ctx.grantAllowlist] : undefined,
     init: { ...init, signal: AbortSignal.timeout(MATRIX_REQUEST_TIMEOUT_MS) },
   });

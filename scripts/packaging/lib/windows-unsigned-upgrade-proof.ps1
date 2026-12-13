@@ -27,7 +27,7 @@ function Invoke-UnsignedWindowsRollbackProof {
     $preparedText = & $node $launcher desktop-rollback prepare $request.targetBuild $request.installerSha256 $request.backupName
     if ($LASTEXITCODE -ne 0) { throw "Rollback preflight refused the reviewed SQLite backup." }
     $prepared = ($preparedText -join [Environment]::NewLine) | ConvertFrom-Json
-    if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback preflight omitted its startup interlock." }
+    if (Test-Path -LiteralPath $pending) { throw "Preparation blocked startup before Setup handoff." }
     $stoppedText = & $node $launcher stop --json
     if ($LASTEXITCODE -ne 0) { throw "Could not stop the disposable runtime." }
     $stopped = ($stoppedText -join [Environment]::NewLine) | ConvertFrom-Json
@@ -35,6 +35,8 @@ function Invoke-UnsignedWindowsRollbackProof {
     if ($refused.Count -gt 0) { throw "A disposable runtime endpoint did not stop." }
 
     $common = @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS','/NORESTARTAPPLICATIONS',('/DIR="' + $InstallDir + '"'))
+    & $node $launcher desktop-rollback arm $prepared.handoff | Out-Host
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pending -PathType Leaf)) { throw "Rollback handoff omitted its startup interlock." }
     $ordinary = Start-Process -FilePath $prepared.installer -ArgumentList $common -WindowStyle Hidden -Wait -PassThru
     if ($ordinary.ExitCode -eq 0) { throw "The older retained installer accepted a regular downgrade." }
     $setupLog = Join-Path $InstallDir 'runtime/updates/rollback-proof-setup.log'

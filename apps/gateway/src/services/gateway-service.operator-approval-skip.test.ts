@@ -2,39 +2,37 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { aroundEach, describe, expect, it, vi } from "vitest";
 import type { ChangePlanRuntimeFeatureFlag, ToolGroupChange } from "@goatcitadel/contracts";
 import { loadGatewayConfig } from "../config.js";
 import type { EvolutionControlPlaneActor } from "./evolution-control-plane-service.js";
 import { GatewayService } from "./gateway-service.js";
 
-interface GatewayFixture {
-  readonly tempRoot: string;
-  readonly gateway: GatewayService;
-  readonly previousDriver: string | undefined;
-}
+// These approval tests exercise real config commits. Give each case its own profile so a pending plan or
+// a remote_hardened override cannot leak into the next case. Provider credentials are unrelated to the
+// decision, and probing the host keychain on every settings read can exhaust the test timeout on Windows.
+let gateway: GatewayService;
 
-/** A real Gateway on a temp copy of the repository config fixtures, with the operator's approval skip turned on. */
-async function startGatewayFixture(): Promise<GatewayFixture> {
+aroundEach(async (runTest) => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "gc-operator-skip-"));
-  const previousDriver = process.env.GOATCITADEL_DATABASE_DRIVER;
-  process.env.GOATCITADEL_DATABASE_DRIVER = "sqlite";
-  // Seed the temp root with the repository config fixtures (same pattern as the MCP approval relief test).
-  const repoRoot = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "..");
-  await fs.cp(path.join(repoRoot, "config"), path.join(tempRoot, "config"), { recursive: true });
-  const config = await loadGatewayConfig(tempRoot);
-  const gateway = new GatewayService(config);
-  await gateway.updateFeatureFlags({ settingsApprovalSkipEnabled: true }, { resumeParkedRuns: false });
-  return { tempRoot, gateway, previousDriver };
-}
-
-async function stopGatewayFixture(fixture: GatewayFixture | undefined): Promise<void> {
-  if (!fixture) return;
-  if (fixture.previousDriver === undefined) delete process.env.GOATCITADEL_DATABASE_DRIVER;
-  else process.env.GOATCITADEL_DATABASE_DRIVER = fixture.previousDriver;
-  await fixture.gateway.close().catch(() => undefined);
-  await fs.rm(fixture.tempRoot, { recursive: true, force: true }).catch(() => undefined);
-}
+  try {
+    vi.stubEnv("GOATCITADEL_DATABASE_DRIVER", "sqlite");
+    vi.stubEnv("GOATCITADEL_DISABLE_SECRET_STORE", "1");
+    const configDir = fileURLToPath(new URL("../../../../config/", import.meta.url));
+    await fs.cp(configDir, path.join(tempRoot, "config"), { recursive: true });
+    const service = new GatewayService(await loadGatewayConfig(tempRoot));
+    try {
+      await service.updateFeatureFlags({ settingsApprovalSkipEnabled: true }, { resumeParkedRuns: false });
+      gateway = service;
+      await runTest();
+    } finally {
+      await service.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(tempRoot, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 120_000);
 
 async function planEventTypes(gateway: GatewayService, planId: string) {
   return (await gateway.storage.changePlans.listEvents(planId)).map((event) => event.eventType);
@@ -44,22 +42,11 @@ async function planEventTypes(gateway: GatewayService, planId: string) {
 // Capabilities install through the Gateway's own control plane with the operator's skip turned on. R95: a Capabilities
 // plan of any other kind keeps its approval.
 describe("GatewayService operator approval skip for Capabilities installs", () => {
-  let fixture: GatewayFixture | undefined;
-  let gateway: GatewayService | undefined;
   const operator = { workspaceId: "default", actorId: "operator-capabilities", surface: "capabilities" as const };
-
-  beforeAll(async () => {
-    fixture = await startGatewayFixture();
-    gateway = fixture.gateway;
-  }, 120_000);
-
-  afterAll(async () => {
-    await stopGatewayFixture(fixture);
-  });
 
   /** Creates and confirms a danger install plan as the Capabilities install route does. */
   async function confirmInstall(templateId: string) {
-    const plans = gateway!.evolutionControlPlaneService;
+    const plans = gateway.evolutionControlPlaneService;
     const plan = await plans.create({
       actor: operator,
       request: { kind: "connector_install", templateId, enableChatConnectors: false },
@@ -72,11 +59,11 @@ describe("GatewayService operator approval skip for Capabilities installs", () =
   }
 
   async function eventTypes(planId: string) {
-    return await planEventTypes(gateway!, planId);
+    return await planEventTypes(gateway, planId);
   }
 
   it("installs from Capabilities without an Inbox approval when the operator turned the skip on", async () => {
-    expect(await gateway!.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(true);
+    expect(await gateway.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(true);
 
     const settled = await confirmInstall("aws-knowledge");
 
@@ -86,7 +73,7 @@ describe("GatewayService operator approval skip for Capabilities installs", () =
 
   it("keeps the Inbox approval for a Capabilities plan that isn't an install, even with the skip on", async () => {
     const flag: ChangePlanRuntimeFeatureFlag = "claudeCliWarmContinuationEnabled";
-    const plans = gateway!.evolutionControlPlaneService;
+    const plans = gateway.evolutionControlPlaneService;
     const plan = await plans.create({
       actor: operator,
       request: { kind: "runtime_configuration", change: { operation: "feature_flag", flag, enabled: false } },
@@ -101,7 +88,7 @@ describe("GatewayService operator approval skip for Capabilities installs", () =
   });
 
   it("always asks under remote_hardened, even with the skip on", async () => {
-    const service = gateway!;
+    const service = gateway;
     const previous = service.config.assistant.deploymentProfile;
     service.config.assistant.deploymentProfile = "remote_hardened";
     try {
@@ -123,10 +110,8 @@ describe("GatewayService operator approval skip for Capabilities installs", () =
 });
 
 // A tool group switch is a governed Settings change: off is safe and applies at once, on is caution and follows the
-// operator's approval skip. Each test works on its own group so a plan left waiting in Inbox can't block the next one.
+// operator's approval skip.
 describe("GatewayService tool group switches", () => {
-  let fixture: GatewayFixture | undefined;
-  let gateway: GatewayService | undefined;
   // Switching a group off and back on commits and reconciles two real config generations.
   const roundTripTimeoutMs = 30_000;
   const settingsActor = { workspaceId: "default", actorId: "operator-settings", surface: "settings" as const };
@@ -137,17 +122,8 @@ describe("GatewayService tool group switches", () => {
     sessionId: "tool-group-session",
   };
 
-  beforeAll(async () => {
-    fixture = await startGatewayFixture();
-    gateway = fixture.gateway;
-  }, 120_000);
-
-  afterAll(async () => {
-    await stopGatewayFixture(fixture);
-  });
-
   async function createGroupSwitchPlan(change: ToolGroupChange, actor: EvolutionControlPlaneActor = settingsActor) {
-    return await gateway!.evolutionControlPlaneService.create({
+    return await gateway.evolutionControlPlaneService.create({
       actor,
       request: { kind: "runtime_configuration", change: { operation: "tool_group_access", ...change } },
     });
@@ -158,7 +134,7 @@ describe("GatewayService tool group switches", () => {
     plan: Awaited<ReturnType<typeof createGroupSwitchPlan>>,
     actor: EvolutionControlPlaneActor = settingsActor,
   ) {
-    return await gateway!.evolutionControlPlaneService.confirm(
+    return await gateway.evolutionControlPlaneService.confirm(
       actor,
       plan.planId,
       plan.revision,
@@ -173,7 +149,7 @@ describe("GatewayService tool group switches", () => {
 
   /** What the live policy engine says about a tool, the way the Chat runner probes it before offering the tool. */
   async function reasonCodesFor(toolName: string): Promise<readonly string[]> {
-    const access = await gateway!.policyEngine.inspectAccess({
+    const access = await gateway.policyEngine.inspectAccess({
       toolName,
       args: {},
       agentId: "assistant",
@@ -184,12 +160,12 @@ describe("GatewayService tool group switches", () => {
   }
 
   async function switchedOffGroups() {
-    return (await gateway!.getSettings()).switchedOffToolGroups;
+    return (await gateway.getSettings()).switchedOffToolGroups;
   }
 
   async function setApprovalSkip(enabled: boolean) {
-    await gateway!.updateFeatureFlags({ settingsApprovalSkipEnabled: enabled }, { resumeParkedRuns: false });
-    expect(await gateway!.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(enabled);
+    await gateway.updateFeatureFlags({ settingsApprovalSkipEnabled: enabled }, { resumeParkedRuns: false });
+    expect(await gateway.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(enabled);
   }
 
   it("applies switching off without an approval", async () => {
@@ -199,7 +175,7 @@ describe("GatewayService tool group switches", () => {
     expect(settled.status).toBe("completed");
     expect(settled.title).toBe("Switch off the Git tools");
     expect(settled.result?.summary).toBe("The AI can't use the Git tools in any chat.");
-    const events = await planEventTypes(gateway!, settled.planId);
+    const events = await planEventTypes(gateway, settled.planId);
     expect(events).toEqual(expect.arrayContaining(["apply_started", "verification_settled"]));
     expect(events).not.toContain("operator_approval_skipped");
     expect(settled.target.resourceId).toBe("tool_group_access:git");
@@ -240,7 +216,7 @@ describe("GatewayService tool group switches", () => {
       expect(waiting.title).toBe("Switch the Webhooks tools back on");
       expect(waiting.status).toBe("awaiting_approval");
       expect(waiting.requiredAction?.kind).toBe("approval");
-      expect(await planEventTypes(gateway!, waiting.planId)).not.toContain("operator_approval_skipped");
+      expect(await planEventTypes(gateway, waiting.planId)).not.toContain("operator_approval_skipped");
       // Nothing changed while it waits: the group is still off for the AI.
       expect(await switchedOffGroups()).toContain("webhooks");
       expect(await reasonCodesFor("webhook.send")).toContain("tool_group_off");
@@ -259,11 +235,11 @@ describe("GatewayService tool group switches", () => {
       const approvalId = waiting.requiredAction?.kind === "approval" ? waiting.requiredAction.approvalId : undefined;
       expect(approvalId).toBeTruthy();
 
-      await gateway!.resolveApproval(approvalId!, { decision: "approve", resolvedBy: "operator" });
+      await gateway.resolveApproval(approvalId!, { decision: "approve", resolvedBy: "operator" });
 
       await vi.waitFor(
         async () => {
-          const plan = await gateway!.evolutionControlPlaneService.get(settingsActor, waiting.planId);
+          const plan = await gateway.evolutionControlPlaneService.get(settingsActor, waiting.planId);
           expect(plan.status).toBe("completed");
         },
         { timeout: 8_000, interval: 100 },
@@ -287,7 +263,7 @@ describe("GatewayService tool group switches", () => {
       expect(settled.risk).toBe("caution");
       expect(settled.status).toBe("completed");
       expect(settled.result?.summary).toBe("The Schedules tools are back on. Other safety rules still apply.");
-      expect(await planEventTypes(gateway!, settled.planId)).toContain("operator_approval_skipped");
+      expect(await planEventTypes(gateway, settled.planId)).toContain("operator_approval_skipped");
       expect(await switchedOffGroups()).not.toContain("schedules");
       // Switching back on lifts only the group's switch; the engine decides the rest as it did before.
       expect(await reasonCodesFor("schedule.manage")).not.toContain("tool_group_off");
@@ -300,7 +276,7 @@ describe("GatewayService tool group switches", () => {
     // The plan is prepared first, as on an install that already has the auth remote_hardened requires; only the
     // Gateway's own skip callback reads the profile when the operator confirms.
     const plan = await createGroupSwitchPlan({ groupId: "subagents", enabled: true });
-    const service = gateway!;
+    const service = gateway;
     const previous = service.config.assistant.deploymentProfile;
     service.config.assistant.deploymentProfile = "remote_hardened";
     try {
@@ -319,17 +295,17 @@ describe("GatewayService tool group switches", () => {
 
   it("keeps the approval for a Chat request to switch a group on, even with the skip on", async () => {
     await saveGroupSwitch({ groupId: "documents", enabled: false });
-    expect(await gateway!.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(true);
+    expect(await gateway.isFeatureEnabled("settingsApprovalSkipEnabled")).toBe(true);
 
     const waiting = await saveGroupSwitch({ groupId: "documents", enabled: true }, chatActor);
 
     expect(waiting.status).toBe("awaiting_approval");
-    expect(await planEventTypes(gateway!, waiting.planId)).not.toContain("operator_approval_skipped");
+    expect(await planEventTypes(gateway, waiting.planId)).not.toContain("operator_approval_skipped");
     expect(await reasonCodesFor("docs.search")).toContain("tool_group_off");
   });
 
   it("saves directly when Change Plans are off, and the switch is stored for the next start", async () => {
-    const live = gateway!;
+    const live = gateway;
     await live.updateFeatureFlags({ evolutionControlPlaneV1Enabled: false }, { resumeParkedRuns: false });
     try {
       expect(await live.evolutionControlPlaneService.isEnabled()).toBe(false);
@@ -345,7 +321,7 @@ describe("GatewayService tool group switches", () => {
       // tools.allow and tools.deny are not the switch's to touch.
       expect(after.globalToolAccess).toEqual(before.globalToolAccess);
       // The list is stored with the rest of the tool policy, so a restart reads it back.
-      const reloaded = await loadGatewayConfig(fixture!.tempRoot);
+      const reloaded = await loadGatewayConfig(live.config.rootDir);
       expect(reloaded.toolPolicy.tools.disabledGroups).toContain("browser");
     } finally {
       await live.updateFeatureFlags({ evolutionControlPlaneV1Enabled: true }, { resumeParkedRuns: false });

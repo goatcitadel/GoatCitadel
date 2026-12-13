@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { aborted } from "node:util";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -24,7 +25,13 @@ import {
 import type { BrowserResearch } from "@goatcitadel/contracts";
 import type { researchCheckpoints, ResearchKey } from "./errand-checkpoint.js";
 import { supportsObservation } from "./errand-notebook.js";
-import { runErrandLoop, type ErrandLoopDeps, type ErrandOutcome, type ErrandProgress } from "./errand-loop.js";
+import {
+  runErrandLoop,
+  type ErrandLoopDeps,
+  type ErrandOutcome,
+  type ErrandProgress,
+  type InterruptedBrowserAction,
+} from "./errand-loop.js";
 import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandTrackedDelivery } from "./errand-approval-delivery.js";
@@ -197,6 +204,7 @@ export class BrowserErrandService {
   private active: ActiveErrand | undefined;
   private browser: ErrandBrowserSession | undefined;
   private idleClose: Promise<void> | undefined;
+  private interruptedBrowser: ErrandBrowserSession | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Map<string, ErrandStatusView>();
   private readonly gateDependencies: GateDeps;
@@ -363,10 +371,10 @@ export class BrowserErrandService {
     };
   }
 
-  public async continuation(key: ResearchKey, claim = false) {
+  public async continuation(key: ResearchKey, expectedContent?: string) {
     await this.assertAllowed();
     if (this.active || this.disposed) return;
-    return this.checkpoints?.continuation(key, claim);
+    return this.checkpoints?.continuation(key, expectedContent);
   }
 
   public finish(errandId: string): boolean {
@@ -419,6 +427,12 @@ export class BrowserErrandService {
     this.browser = undefined;
     await browser?.close().catch(() => undefined);
     await this.settleWithin(this.idleClose, this.disposeSettleMs);
+    if (!this.idleClose && this.interruptedBrowser && !this.interruptedBrowser.isClosed()) {
+      await this.settleWithin(
+        this.interruptedBrowser.close().catch(() => undefined),
+        this.disposeSettleMs,
+      );
+    }
   }
 
   public async run(request: ToolInvokeRequest): Promise<BrowserErrandToolResult> {
@@ -532,10 +546,15 @@ export class BrowserErrandService {
   private async acquireBrowser(signal: AbortSignal): Promise<ErrandBrowserSession> {
     this.clearIdleTimer();
     if (this.idleClose) {
-      await this.idleClose;
+      // A busy profile may take longer to close than our shutdown grace. Stop can still cancel this wait.
+      await Promise.race([this.idleClose, aborted(signal, this.idleClose)]);
       if (this.disposed) throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
       signal.throwIfAborted();
     }
+    if (this.interruptedBrowser && !this.interruptedBrowser.isClosed()) {
+      throw new Error(BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE);
+    }
+    this.interruptedBrowser = undefined;
     if (this.browser && !this.browser.isClosed()) {
       const cached = this.browser;
       if (this.hasVerifiedGatewayEgress(cached)) return cached;
@@ -619,7 +638,11 @@ export class BrowserErrandService {
 
     let revision = 0;
     let saveFailed = false;
+    let interrupted: InterruptedBrowserAction | undefined;
     const loopDeps: ErrandLoopDeps = {
+      onInterruptedBrowserAction: (stage) => {
+        interrupted = stage;
+      },
       tunedBudget: process.env.GOATCITADEL_ERRAND_TUNED_BUDGET === "1",
       parallelSearch: process.env.GOATCITADEL_ERRAND_PARALLEL_SEARCH === "1",
       finishRequested: () => !!errand.finishing,
@@ -763,7 +786,11 @@ export class BrowserErrandService {
             ? { ...loopOutcome, summary: BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY }
             : loopOutcome;
       if (outcome.research) errand.view.research = { ...outcome.research, saveFailed };
-      this.finishView(errand, outcome.status, outcome.summary);
+      const summary =
+        interrupted === "approved"
+          ? `${outcome.summary} The approved action may have run. Check the result before trying again.`
+          : outcome.summary;
+      this.finishView(errand, outcome.status, summary);
       // A disposed service (the Gateway is shutting down) sends nothing more to channels.
       if (!this.disposed) {
         void this.channelReplies?.notices
@@ -779,7 +806,7 @@ export class BrowserErrandService {
         outcome: outcome.status,
         ...(errand.view.research ? { research: errand.view.research } : {}),
         ...(outcome.answer !== undefined ? { answer: outcome.answer } : {}),
-        summary: outcome.summary,
+        summary,
         steps: outcome.steps,
         modelRequests: outcome.modelRequests,
         visitedUrls: [...outcome.visitedUrls],
@@ -790,7 +817,12 @@ export class BrowserErrandService {
       this.clearAnsweredButtons(errand);
       offClosed();
       offOverlay();
-      if (!browser.isClosed()) {
+      if (interrupted && this.browser === browser) {
+        // An aborted Playwright operation may still act. Detach synchronously and never lend this window again.
+        this.browser = undefined;
+        this.interruptedBrowser = browser;
+        this.closeUnusedBrowser(browser);
+      } else if (!browser.isClosed()) {
         // The window stays on the final page with GoatCitadel's overlay gone.
         await browser.overlay.render({ mode: "hidden" }).catch(() => undefined);
       }
@@ -1074,6 +1106,16 @@ export class BrowserErrandService {
     }
   }
 
+  private closeUnusedBrowser(browser: ErrandBrowserSession): void {
+    this.idleClose = browser
+      .close()
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.interruptedBrowser === browser && browser.isClosed()) this.interruptedBrowser = undefined;
+        this.idleClose = undefined;
+      });
+  }
+
   private scheduleIdleClose(): void {
     this.clearIdleTimer();
     if (!this.browser || this.active || this.disposed) {
@@ -1084,14 +1126,7 @@ export class BrowserErrandService {
       if (this.active) return;
       const browser = this.browser;
       this.browser = undefined;
-      if (browser) {
-        this.idleClose = browser
-          .close()
-          .catch(() => undefined)
-          .finally(() => {
-            this.idleClose = undefined;
-          });
-      }
+      if (browser) this.closeUnusedBrowser(browser);
     }, this.deps.idleCloseMs ?? ERRAND_IDLE_CLOSE_MS);
     this.idleTimer.unref?.();
   }

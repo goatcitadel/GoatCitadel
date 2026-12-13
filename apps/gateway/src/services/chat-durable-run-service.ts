@@ -454,7 +454,7 @@ export async function beginDurableChatRun(
     throw new Error(`Durable Chat turn ${prepared.turnId} requires atomic mutation-admission binding.`);
   }
   let run!: DurableRunRecord;
-  const admit = async (beforeStreamPersist?: () => void) => {
+  const admit = async (beforeStreamPersist?: () => void | Promise<void>) => {
     if (prepared.turnAdmission) {
       if (!deps.assertTurnAdmissionWrite) {
         throw new Error(`Durable Chat turn ${prepared.turnId} cannot verify its mutation admission.`);
@@ -586,7 +586,7 @@ export async function beginDurableChatRun(
       }
       await deps.activatePreparedBranch(prepared);
     }
-    beforeStreamPersist?.();
+    await beforeStreamPersist?.();
     await deps.persistChatStreamChunk(
       {
         type: "message_start",
@@ -602,7 +602,7 @@ export async function beginDurableChatRun(
   };
   if (deps.runImmediateTransaction) {
     await deps.runImmediateTransaction(admit);
-    options?.mutationLifecycle?.markCommitted();
+    await options?.mutationLifecycle?.markCommitted();
   } else {
     // Compatibility for legacy/profile-less hosts: durable creation itself is
     // already committed before the first stream chunk is attempted.

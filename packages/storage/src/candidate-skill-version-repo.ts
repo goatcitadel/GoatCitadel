@@ -88,6 +88,7 @@ export class CandidateSkillVersionRepository {
       SELECT * FROM candidate_skill_versions
       WHERE source_kind IN ('background_workflow', 'learned_correction', 'history_workshop')
         AND lifecycle_state IN ('approved', 'trusted')
+        AND (updated_at > @updatedAt OR (updated_at = @updatedAt AND version_id > @versionId))
       ORDER BY updated_at ASC, version_id ASC
       LIMIT @limit
     `);
@@ -201,9 +202,16 @@ export class CandidateSkillVersionRepository {
   }
 
   /** Every workspace's learned skills that are switched on, the longest unchanged first. */
-  public listSwitchedOnLearned(limit = 200): CandidateSkillVersionRecord[] {
+  public listSwitchedOnLearned(
+    limit = 200,
+    after?: Pick<CandidateSkillVersionRecord, "updatedAt" | "versionId">,
+  ): CandidateSkillVersionRecord[] {
     return (
-      this.listSwitchedOnLearnedStmt.all({ limit: normalizeLimit(limit) }) as unknown as CandidateSkillVersionRow[]
+      this.listSwitchedOnLearnedStmt.all({
+        limit: normalizeLimit(limit),
+        updatedAt: after?.updatedAt ?? "",
+        versionId: after?.versionId ?? "",
+      }) as unknown as CandidateSkillVersionRow[]
     ).map((row) => this.mapAndValidateRow(row));
   }
 

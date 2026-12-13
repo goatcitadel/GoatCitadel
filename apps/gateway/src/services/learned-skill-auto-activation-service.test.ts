@@ -89,6 +89,19 @@ describe("switching on a learned skill", () => {
     expect(a.state()).toBe("candidate");
   });
 
+  it("respects an operator rejection while checking the candidate again", async () => {
+    const f = await backgroundDraft();
+    const a = activationFor(f);
+    readChat.mockImplementation(async () => {
+      const pending = a.approvals().find((approval) => approval.status === "pending");
+      if (pending) f.storage.approvals.resolve(pending.approvalId, { decision: "reject", resolvedBy: "op" });
+      return SAFE_CHAT;
+    });
+    expect(await a.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "decided" });
+    expect(a.resolveApproval).not.toHaveBeenCalled();
+    expect(a.state()).toBe("candidate");
+  });
+
   it("switches nothing on when the setting goes off during the check", async () => {
     const f = await backgroundDraft();
     const a = activationFor(f);
@@ -115,6 +128,34 @@ describe("switching on a learned skill", () => {
     const results = await Promise.all([1, 2].map(() => a.service.activate(f.version.candidateId)));
     expect(results).toEqual([{ status: "switched_on" }, { status: "switched_on" }]);
     expect(a.resolveApproval).toHaveBeenCalledOnce();
+  });
+
+  it("honors an old rejection after 200 newer decisions, a correction and a restart", async () => {
+    const f = await learnedCorrection();
+    const a = activationFor(f);
+    const { candidateId, versionId, workspaceId } = f.version;
+    const asked = await a.capabilities.promoteCandidate(candidateId, a.revision(), versionId, "op");
+    const approvals = f.storage.approvals;
+    approvals.resolve(asked.pendingApproval!.approvalId, { decision: "reject", resolvedBy: "op" });
+    await f.learn("chat-d");
+    for (const count of [199, 1, 1]) {
+      f.storage.db.transaction("immediate", () => {
+        for (let i = 0; i < count; i++) {
+          const other = approvals.create({
+            kind: "shell.exec",
+            riskLevel: "danger",
+            payload: {},
+            preview: {},
+            linkage: { workspaceId },
+          });
+          approvals.resolve(other.approvalId, { decision: "reject", resolvedBy: "op" });
+        }
+      });
+      expect(await a.create().whyOff(f.version)).toBe("decided");
+    }
+    await a.create().recoverPending(new Date(f.version.updatedAt));
+    expect(a.resolveApproval).not.toHaveBeenCalled();
+    expect(a.state()).toBe("candidate");
   });
 
   it("leaves a skill the operator declined alone, even after its revision moves on", async () => {
@@ -308,6 +349,27 @@ describe("archiving unused learned skills", () => {
     const a = await switchedOn();
     vi.spyOn(a.f.storage.candidateSkillVersions, "list").mockReturnValue([]);
     expect(await a.service.archiveUnused(new Date(a.start + 30 * DAY))).toHaveLength(1);
+  });
+
+  it("archives an eligible skill beyond a full page of pinned versions", async () => {
+    const a = await switchedOn();
+    const versions = a.f.storage.candidateSkillVersions;
+    const older = new Date(a.start - DAY).toISOString();
+    a.f.storage.db.transaction("immediate", () => {
+      for (let index = 0; index < 500; index++) {
+        const id = "pinned-" + index;
+        versions.upsert({ ...a.f.version, candidateId: id, versionId: id, createdAt: older, updatedAt: older });
+        versions.updateLifecycleState(id, "approved", older);
+        a.uses[candidateRuntimeSkillId(id)] = { pinned: true };
+      }
+    });
+    const list = vi.spyOn(versions, "listSwitchedOnLearned");
+    const late = new Date(a.start + 30 * DAY);
+    expect(await a.service.archiveUnused(late)).toEqual([a.f.version.candidateId]);
+    expect(await a.service.archiveUnused(late)).toEqual([]);
+    expect(list).toHaveBeenCalledTimes(4);
+    expect(a.state()).toBe("revoked");
+    expect(versions.get("pinned-0").lifecycleState).toBe("approved");
   });
 
   it("looks once a day", async () => {

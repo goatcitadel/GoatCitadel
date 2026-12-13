@@ -19,6 +19,7 @@ export interface ReviewedMcpPackageOptions {
 }
 const installations = new Map<string, Promise<void>>();
 const DOWNLOAD_LIMIT = 32 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 /** Only the exact shipped template opts into the reviewed installer. Legacy/custom
  * stdio definitions retain their existing trusted-process execution semantics. */
@@ -71,18 +72,19 @@ async function ensureInstalled(root: string, destination: string, options: Revie
     for (const pkg of manifest.packages) {
       options.signal?.throwIfAborted();
       const signal = options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)])
-        : AbortSignal.timeout(60_000);
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+        : AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
       const response = await fetchAllowlistedOnce(pkg.url, {
         allowlist: options.networkAllowlist ?? [],
         maxResponseBytes: DOWNLOAD_LIMIT,
-        bodyReadTimeoutMs: 60_000,
+        timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        bodyReadTimeoutMs: DOWNLOAD_TIMEOUT_MS,
         init: { signal, redirect: "error" },
       });
       if (!response.ok) throw new Error(`Reviewed MCP package download failed (${response.status}).`);
       const bytes = await readBoundedResponseBytes(response, {
         maxBytes: DOWNLOAD_LIMIT,
-        timeoutMs: 60_000,
+        timeoutMs: DOWNLOAD_TIMEOUT_MS,
         label: "reviewed MCP package",
       });
       verifyReviewedArchive(bytes, pkg.integrity);

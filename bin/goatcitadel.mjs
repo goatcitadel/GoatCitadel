@@ -51,6 +51,8 @@ import {
 } from "../scripts/lib/installed-profile-windows.mjs";
 
 import {
+  armWindowsRollback,
+  awaitSetupDispatch,
   completeWindowsRollback,
   listWindowsRollback,
   prepareWindowsRollback,
@@ -778,11 +780,14 @@ function withInstalledProfileLock(operation) {
 function withDesktopProfileLock(profileHome, operation) {
   // Seed, stop, and switch under the same lock so a second launcher can't
   // create or start a profile between the shutdown and the directory moves.
-  return withManagedLifecycleLock({
-    lockPath: path.join(profileHome, "runtime", "locks", "desktop-profile.lifecycle.lock"),
-    service: "desktop-profile",
-    timeoutMs: MANAGED_LIFECYCLE_LOCK_TIMEOUT_MS,
-  }, operation);
+  return withManagedLifecycleLock(
+    {
+      lockPath: path.join(profileHome, "runtime", "locks", "desktop-profile.lifecycle.lock"),
+      service: "desktop-profile",
+      timeoutMs: MANAGED_LIFECYCLE_LOCK_TIMEOUT_MS,
+    },
+    operation,
+  );
 }
 
 async function runInstalledProfileAction(args) {
@@ -814,10 +819,14 @@ async function runInstalledProfileAction(args) {
 
     checkProfileSwitchAvailable();
     const selected = restore ? history.backups.find(({ id }) => id === value) : null;
-    if (restore && !selected) throw new Error("That backup is no longer available. Reopen Reset and restore to try again.");
+    if (restore && !selected)
+      throw new Error("That backup is no longer available. Reopen Reset and restore to try again.");
     const postgres = inspectLocalProfileStorage(packagedRuntimeRoot);
     if (selected) {
-      inspectLocalProfileStorage(packagedRuntimeRoot, path.join(baseDir, "profile-recovery", "backups", selected.id, "profile"));
+      inspectLocalProfileStorage(
+        packagedRuntimeRoot,
+        path.join(baseDir, "profile-recovery", "backups", selected.id, "profile"),
+      );
     }
     const stopped = await stopGoatCitadelRuntime();
     // A Gateway that exited before readiness can leave stale PID metadata.
@@ -836,8 +845,10 @@ async function runInstalledProfileAction(args) {
 
 function checkProfileSwitchAvailable() {
   const endpoints = resolveLauncherRuntimeEndpoints();
-  if ([endpoints.gateway, endpoints.ui].some((endpoint) => endpoint.attachmentMode !== "managed")
-    || process.env.GOATCITADEL_LOCAL_ENV_FILE?.trim()) {
+  if (
+    [endpoints.gateway, endpoints.ui].some((endpoint) => endpoint.attachmentMode !== "managed") ||
+    process.env.GOATCITADEL_LOCAL_ENV_FILE?.trim()
+  ) {
     throw new Error("Disconnect the external runtime or environment file before resetting this install.");
   }
   if (fs.existsSync(path.join(baseDir, "profile-recovery", "pending.json"))) {
@@ -940,7 +951,10 @@ async function inspectLauncherEndpointOwnership(endpoint, timeoutMs, options = {
       Number.isSafeInteger(health.managedProcessId) &&
       health.managedProcessId > 0;
     if (markerMatched) {
-      processBinding = await inspectProcessBindingWithRetry({ rootPid: pidInfo.pid, servingPid: health.managedProcessId });
+      processBinding = await inspectProcessBindingWithRetry({
+        rootPid: pidInfo.pid,
+        servingPid: health.managedProcessId,
+      });
       if (processBinding.status === "unavailable") {
         pidInfo = { ...pidInfo, state: "unverified", reason: "process_identity_unavailable" };
       } else if (processBinding.status !== "verified") {
@@ -952,7 +966,10 @@ async function inspectLauncherEndpointOwnership(endpoint, timeoutMs, options = {
           pidInfo.servingPid === health.managedProcessId &&
           pidInfo.servingProcessIdentity === processBinding.servingIdentity;
         if (!identityMatched && options.bindServingIdentity === true) {
-          const serving = { servingPid: health.managedProcessId, servingProcessIdentity: processBinding.servingIdentity };
+          const serving = {
+            servingPid: health.managedProcessId,
+            servingProcessIdentity: processBinding.servingIdentity,
+          };
           const publish = atomicCompareAndPublishJson({
             filePath: endpoint.pidPath,
             expectedFingerprint: fingerprint,
@@ -1941,9 +1958,12 @@ async function runDesktopRollback(args) {
   const [action, targetBuild, installerSha256, backupName] = args;
   const active = await readRollbackBuild(appDir);
   const runBackupAction = (name, ...values) => runPackagedAdmin(["backup", name, ...values], undefined, true);
+  const verify = (request) => JSON.parse(runBackupAction("rollback-verify", request.targetBuild, request.backupName));
   if (action === "journal" && args.length === 1) {
     const journal = await readRollbackJournal(baseDir);
-    process.stdout.write(JSON.stringify({ canResume: Boolean(journal && active.build === journal.request.targetBuild) }) + "\n");
+    process.stdout.write(
+      JSON.stringify({ canResume: Boolean(journal && active.build === journal.request.targetBuild) }) + "\n",
+    );
     return;
   }
   if (action === "list" && args.length === 1) {
@@ -1959,9 +1979,16 @@ async function runDesktopRollback(args) {
         active,
         pairs,
         { targetBuild, installerSha256, backupName },
-        (request) => JSON.parse(runBackupAction("rollback-verify", request.targetBuild, request.backupName)),
+        verify,
       );
       process.stdout.write(JSON.stringify(prepared) + "\n");
+    });
+    return;
+  }
+  if (action === "arm" && (args.length === 2 || (args.length === 3 && args[2] === "--wait-for-dispatch"))) {
+    await withInstalledProfileLock(async () => {
+      const pairs = JSON.parse(runBackupAction("rollback-pairs"));
+      await armWindowsRollback(baseDir, pairs, args[1], verify, args.length === 3 ? awaitSetupDispatch : undefined);
     });
     return;
   }
@@ -2188,10 +2215,13 @@ async function waitForLauncherEndpointDecision(endpoint, deadline) {
     if (snapshot.assessment.launchAction === "wait_managed") {
       // The local health response wakes the full ownership check. Process identity
       // is still verified before attaching or spawning, including on timeout.
-      await waitForManagedEndpointHealth(async (timeoutMs) => {
-        const health = await probeEndpointHealth(`${endpoint.url}${endpoint.healthPath}`, timeoutMs);
-        return health.healthy;
-      }, Math.min(deadline, Date.now() + 1_000));
+      await waitForManagedEndpointHealth(
+        async (timeoutMs) => {
+          const health = await probeEndpointHealth(`${endpoint.url}${endpoint.healthPath}`, timeoutMs);
+          return health.healthy;
+        },
+        Math.min(deadline, Date.now() + 1_000),
+      );
     } else {
       await sleep(Math.min(1000, Math.max(100, remainingMs)));
     }
@@ -2233,12 +2263,18 @@ function startPackagedGateway(nodeExecutable, gatewayUrl, expectedFingerprint) {
   const ui = resolveLauncherRuntimeEndpoints().ui;
   // Preserve the configured origins and add the exact locally managed UI origin.
   // External UI attachments continue to use the configured policy.
-  const allowedOrigins = ui.attachmentMode === "managed"
-    ? [...new Set([
-        ...configuredOrigins.split(",").map((origin) => origin.trim()).filter(Boolean),
-        new URL(ui.url).origin,
-      ])].join(",")
-    : configuredOrigins;
+  const allowedOrigins =
+    ui.attachmentMode === "managed"
+      ? [
+          ...new Set([
+            ...configuredOrigins
+              .split(",")
+              .map((origin) => origin.trim())
+              .filter(Boolean),
+            new URL(ui.url).origin,
+          ]),
+        ].join(",")
+      : configuredOrigins;
   startManagedDetachedProcess({
     pidPath: gatewayPidPath,
     service: "gateway",
@@ -2338,9 +2374,10 @@ function resolveSourceEvolutionRuntimeEnv(gatewayUrl) {
     path.join(appDir, "apps", "product-source-update-helper", "bin", architecture, "Debug", framework, helperName),
   ];
   const explicitHelperPath = process.env.GOATCITADEL_SOURCE_UPDATE_HELPER_PATH?.trim();
-  const helperPath = explicitHelperPath && fs.existsSync(explicitHelperPath) && fs.statSync(explicitHelperPath).isFile()
-    ? path.resolve(explicitHelperPath)
-    : candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+  const helperPath =
+    explicitHelperPath && fs.existsSync(explicitHelperPath) && fs.statSync(explicitHelperPath).isFile()
+      ? path.resolve(explicitHelperPath)
+      : candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
   if (!helperPath) return {};
   const launcherPath = path.join(appDir, "bin", "goatcitadel.mjs");
   if (!fs.existsSync(launcherPath)) return {};

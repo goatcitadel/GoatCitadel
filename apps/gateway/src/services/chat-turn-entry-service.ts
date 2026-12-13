@@ -123,6 +123,8 @@ export interface AgentChatTurnIdentity {
 
 export interface AgentChatTurnRequestOptions {
   abortSignal?: AbortSignal;
+  /** Server-only lifecycle for writes coupled to the canonical user message. */
+  mutationLifecycle?: ChatStreamMutationLifecycle;
   /** Internal delegation only; the parent resumes through its durable watcher. */
   returnAfterDurableAdmission?: boolean;
   /** Canonical local child linkage only; runs inside the admission transaction. */
@@ -462,6 +464,7 @@ export async function agentSendChatMessage(
         userMessageId: turnIdentity.userMessageId,
         assistantMessageId: turnIdentity.assistantMessageId,
         turnAdmission,
+        ...(options?.mutationLifecycle ? { mutationLifecycle: options.mutationLifecycle } : {}),
       });
       await assertEntryAdmissionActive(host, turnAdmission, admissionHeartbeat);
       const useDurableExecution = await chatTurnDispatchService.shouldUseDurableExecution(

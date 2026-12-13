@@ -885,11 +885,11 @@ export async function prepareAgentChatTurn(
           onCommit: async () => {
             await assertPrepTurnAdmission(host, options?.turnAdmission);
             userIngestAdmissionChecked = true;
-            options?.mutationLifecycle?.commitAlongsideCanonicalWrite?.();
+            await options?.mutationLifecycle?.commitAlongsideCanonicalWrite?.();
           },
-          afterCommit: () => {
-            options?.mutationLifecycle?.markCommitted();
+          afterCommit: async () => {
             userMessageCommitted = true;
+            await options?.mutationLifecycle?.markCommitted();
           },
         },
       );

@@ -1,8 +1,5 @@
 import {
-  APPROVAL_EXPIRY_ACTOR_ID,
-  CAPABILITY_LIFECYCLE_APPROVAL_KIND,
   canAutoActivateLearnedSkill,
-  type ApprovalRequest,
   type ApprovalResolveInput,
   type CandidateSkillVersionRecord,
 } from "@goatcitadel/contracts";
@@ -75,10 +72,10 @@ export class LearnedSkillAutoActivationService {
 
   /** Why a skill that is still a draft did not switch on. Undefined when nothing stands in its way. */
   public async whyOff(version: CandidateSkillVersionRecord): Promise<LearnedSkillAskReason | undefined> {
-    if (await this.wasDeclined(version)) return "decided";
-    const known = this.refusals.get(version.versionId);
-    if (known) return known;
     try {
+      if (await this.wasDeclined(version)) return "decided";
+      const known = this.refusals.get(version.versionId);
+      if (known) return known;
       const reason = await this.refusal(version);
       // Settings can change back. What a chat contained can't, so Chat need not read it all again on every refresh.
       if (reason && reason !== "setting_off" && reason !== "remote_hardened") {
@@ -149,7 +146,7 @@ export class LearnedSkillAutoActivationService {
   public async archiveUnused(now: Date): Promise<string[]> {
     if (await this.closedGate()) return [];
     const { storage } = this.deps;
-    const versions = await storage.candidateSkillVersions.listSwitchedOnLearned(ARCHIVE_SCAN_LIMIT);
+    let versions = await storage.candidateSkillVersions.listSwitchedOnLearned(ARCHIVE_SCAN_LIMIT);
     if (versions.length === 0) return [];
     const since = new Date(now.getTime() - UNUSED_ARCHIVE_MS).toISOString();
     const [uses, turns, jobs] = await Promise.all([
@@ -164,21 +161,30 @@ export class LearnedSkillAutoActivationService {
       .filter((job) => job.action === "agent_turn" || job.action === "task")
       .map((job) => spaced(JSON.stringify([job.name, job.description, job.actionConfig])));
     const archived: string[] = [];
-    for (const version of versions) {
-      const skillId = candidateRuntimeSkillId(version.candidateId);
-      const { pinned, lastUsedAt } = uses[skillId] ?? {};
-      if (pinned || schedules.some((text) => text.includes(spaced(version.title)) || text.includes(spaced(skillId))))
-        continue;
-      try {
-        const switchedOn = await findSwitchOn(storage, version);
-        if (switchedOn?.actorId !== LEARNED_SKILL_ACTOR_ID) continue;
-        const seen = [switchedOn.occurredAt, lastUsedAt, turnUses.get(skillId)].flatMap((time) => time ?? []);
-        const idleSince = Math.max(...seen.map((time) => Date.parse(time)));
-        if (now.getTime() - idleSince < UNUSED_ARCHIVE_MS) continue;
-        if (await this.archive(version)) archived.push(version.candidateId);
-      } catch (error) {
-        this.deps.onError(version.candidateId, error);
+    for (;;) {
+      for (const version of versions) {
+        const skillId = candidateRuntimeSkillId(version.candidateId);
+        const { pinned, lastUsedAt } = uses[skillId] ?? {};
+        if (pinned || schedules.some((text) => text.includes(spaced(version.title)) || text.includes(spaced(skillId))))
+          continue;
+        try {
+          const switchedOn = await findSwitchOn(storage, version);
+          if (switchedOn?.actorId !== LEARNED_SKILL_ACTOR_ID) continue;
+          const seen = [switchedOn.occurredAt, lastUsedAt, turnUses.get(skillId)].flatMap((time) => time ?? []);
+          const idleSince = Math.max(...seen.map((time) => Date.parse(time)));
+          if (now.getTime() - idleSince < UNUSED_ARCHIVE_MS) continue;
+          if (await this.archive(version)) archived.push(version.candidateId);
+        } catch (error) {
+          this.deps.onError(version.candidateId, error);
+        }
       }
+      if (versions.length < ARCHIVE_SCAN_LIMIT || (await this.closedGate())) break;
+      // Advance even when everything on this page was pinned or has since been archived.
+      const { updatedAt, versionId } = versions[versions.length - 1]!;
+      versions = await storage.candidateSkillVersions.listSwitchedOnLearned(ARCHIVE_SCAN_LIMIT, {
+        updatedAt,
+        versionId,
+      });
     }
     return archived;
   }
@@ -224,6 +230,7 @@ export class LearnedSkillAutoActivationService {
     if (pendingApproval?.status !== "pending") return asks("decided");
     const refusedSince = await this.refusal(version);
     if (refusedSince) return asks(refusedSince);
+    if (await this.wasDeclined(version)) return asks("decided");
     await this.deps.resolveApproval(pendingApproval.approvalId, {
       decision: "approve",
       resolvedBy: LEARNED_SKILL_ACTOR_ID,
@@ -253,28 +260,20 @@ export class LearnedSkillAutoActivationService {
 
   /** A correction in another chat moves the revision on, which makes a new approval; the operator's no still stands. */
   private async wasDeclined(version: CandidateSkillVersionRecord): Promise<boolean> {
-    return (await this.requests("rejected", version)).some((approval) => !hasExpired(approval));
+    return (await this.decisions(version)).declined;
   }
 
   /** The last request ran out, and no one has asked since. */
   private async requestExpired(version: CandidateSkillVersionRecord): Promise<boolean> {
-    return (
-      (await this.requests("rejected", version)).some(hasExpired) &&
-      (await this.requests("pending", version)).length === 0
-    );
+    const { declined, expired, pending } = await this.decisions(version);
+    return expired && !declined && !pending;
   }
 
-  private async requests(status: "pending" | "rejected", { candidateId, workspaceId }: CandidateSkillVersionRecord) {
-    const approvals = await this.deps.storage.approvals.list(status, RECOVERY_SCAN_LIMIT, workspaceId);
-    return approvals.filter(
-      (approval) =>
-        approval.kind === CAPABILITY_LIFECYCLE_APPROVAL_KIND && approval.preview.candidateId === candidateId,
-    );
+  private decisions({ candidateId, workspaceId }: CandidateSkillVersionRecord) {
+    if (!workspaceId) throw new Error("A learned skill must have a workspace to check its approvals.");
+    return this.deps.storage.approvals.getCandidateLifecycleDecisions(candidateId, workspaceId);
   }
 }
-
-/** An approval nobody answered in time is stored as rejected. */
-const hasExpired = (approval: Pick<ApprovalRequest, "resolvedBy">) => approval.resolvedBy === APPROVAL_EXPIRY_ACTOR_ID;
 
 /** "weekly-report" and "Weekly report" are the same name. */
 const spaced = (text: string) => text.toLowerCase().replace(/[-_\s]+/gu, " ");

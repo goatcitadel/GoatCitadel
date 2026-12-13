@@ -140,6 +140,39 @@ describe("CandidateSkillVersionRepository", () => {
       ["learned_correction", "history_workshop"],
     );
   });
+  it("paginates tied learned versions even when the previous page is revoked", () => {
+    const { repo } = createStore();
+    for (const id of ["a", "b", "c"]) {
+      repo.upsert(
+        version({
+          candidateId: id,
+          versionId: id,
+          sourceKind: "learned_correction",
+          workspaceId: "alpha",
+          sourceFingerprint: createHash("sha256").update(id).digest("hex"),
+          createdByActorId: "operator",
+          programArtifact: undefined,
+          schemaArtifact: undefined,
+          originatingRunId: undefined,
+          wrapperManifestHash: undefined,
+        }),
+      );
+      repo.updateLifecycleState(id, "approved", "2026-03-26T00:02:00.000Z");
+    }
+    const first = repo.listSwitchedOnLearned(2);
+    assert.deepEqual(
+      first.map((item) => item.versionId),
+      ["a", "b"],
+    );
+    repo.updateLifecycleState("b", "revoked", "2026-03-26T00:03:00.000Z");
+    const second = repo.listSwitchedOnLearned(2, first.at(-1));
+    assert.deepEqual(
+      second.map((item) => item.versionId),
+      ["c"],
+    );
+    assert.deepEqual(repo.listSwitchedOnLearned(2, second.at(-1)), []);
+  });
+
   it("inserts, lists, and updates candidate skill lifecycle state", () => {
     const { repo } = createStore();
     const first = repo.upsert(version());

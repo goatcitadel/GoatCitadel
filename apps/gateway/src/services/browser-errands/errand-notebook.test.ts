@@ -58,6 +58,51 @@ describe("Browser research", () => {
     expect(book.best?.subtotal).toBe(95);
     expect(book.summary()).toContain("conflicting evidence");
   });
+  it("keeps verified charges across partial observations without inventing progress", async () => {
+    const book = new ResearchNotebook();
+    const verify = async () => true;
+    const offer = { ...box, fees: 12 };
+    const other = { ...box, seller: "Rival", price: 99, shipping: 0 };
+    await book.observe([offer, other], url, 1, verify);
+    expect(book.best?.subtotal).toBe(99);
+    expect(await book.observe([box], url, 2, verify)).toBe(false);
+    expect(book.findings.find((row) => row.seller === box.seller)).toMatchObject({ fees: 12, subtotal: 107, step: 1 });
+    expect(book.best?.subtotal).toBe(99);
+    await book.observe([{ ...box, fees: 0 }], url, 3, verify);
+    expect(book.findings.find((row) => row.seller === box.seller)?.conflict).toBe(true);
+    expect(book.best?.subtotal).toBe(99);
+  });
+
+  it("combines compatible partial evidence, including free shipping and zero fees", async () => {
+    const book = new ResearchNotebook();
+    const verify = async () => true;
+    await book.observe([{ ...box, fees: 0, shipping: undefined }], url, 1, verify);
+    await book.observe([{ ...box, shipping: 0 }], url, 2, verify);
+    expect(book.best).toMatchObject({ shipping: 0, fees: 0, subtotal: 90 });
+  });
+
+  it.each(["Shipping: $5.00", "$5.00 shipping", "tax $5", "$5 fee", "fees: $5", "$5.00 tax"])(
+    "does not accept %s as evidence for the item price",
+    (charge) => {
+      const text = "Night City Beta Box 36 packs Store $90.00 In stock + " + charge;
+      const partial = { ...box, shipping: undefined };
+      expect(supportsObservation(text, { ...partial, price: 5 })).toBe(false);
+      expect(supportsObservation(text, partial)).toBe(true);
+    },
+  );
+
+  it("accepts equal item and shipping amounts only when both are independently visible", () => {
+    const text = "Night City Beta Box 36 packs Store €5.00 In stock + €5.00 shipping";
+    const offer = { ...box, price: 5, currency: "EUR" as const };
+    expect(supportsObservation(text, offer)).toBe(true);
+    expect(supportsObservation(text.replace("€5.00 In stock", "In stock"), offer)).toBe(false);
+    expect(supportsObservation(passage + " Fees: $0.00", { ...box, fees: 0 })).toBe(true);
+    const ambiguous = "Night City Beta Box 36 packs Store In stock $5 shipping $12 fee";
+    expect(supportsObservation(ambiguous, { ...box, price: 5, shipping: undefined })).toBe(false);
+    const canadian = "Night City Beta Box 36 packs Store In stock Free shipping CA$90.00";
+    expect(supportsObservation(canadian, { ...box, currency: "CAD", shipping: 0 })).toBe(true);
+  });
+
   it("keeps verified facts through rotation and rejects private observations", async () => {
     const book = new ResearchNotebook();
     await book.observe([box], url, 1, async () => true);

@@ -63,7 +63,12 @@ describe("reviewed MCP package enforcement", () => {
     ).rejects.toThrow("integrity");
     expect(fetchAllowlistedOnce).toHaveBeenCalledWith(
       "https://registry.npmjs.org/@playwright/mcp/-/mcp-0.0.80.tgz",
-      expect.objectContaining({ allowlist: ["registry.npmjs.org"], maxResponseBytes: 32 * 1024 * 1024 }),
+      expect.objectContaining({
+        allowlist: ["registry.npmjs.org"],
+        timeoutMs: 60_000,
+        bodyReadTimeoutMs: 60_000,
+        maxResponseBytes: 32 * 1024 * 1024,
+      }),
     );
     expect(await readdir(root)).toEqual(["operator-file.txt"]);
   });

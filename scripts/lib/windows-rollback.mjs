@@ -1,7 +1,9 @@
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createInterface } from "node:readline";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, open, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { atomicCompareAndPublishJson, atomicCompareAndRemove } from "./managed-runtime-lifecycle.mjs";
 
 const SHA = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
@@ -184,7 +186,7 @@ export async function listWindowsRollback(root, active, pairs) {
   return options.sort((a, b) => Date.parse(b.installedAt) - Date.parse(a.installedAt)).slice(0, 2);
 }
 
-export async function prepareWindowsRollback(root, active, pairs, request, verifyBackup) {
+async function inspectRollback(root, active, pairs, request, verifyBackup) {
   const options = await listWindowsRollback(root, active, pairs);
   const selected = options.find(
     (option) => option.state === "ready" && bindingKey(option.request) === bindingKey(request),
@@ -205,20 +207,80 @@ export async function prepareWindowsRollback(root, active, pairs, request, verif
     if (
       existing.sourceBuild !== active.build ||
       bindingKey(existing.request) !== bindingKey(request) ||
+      existing.recoveryBackupName !== journal.recoveryBackupName ||
       existing.backupManifestSha256 !== backupManifestSha256
     ) {
       throw new Error("A different rollback transaction is already pending.");
     }
-  } else {
-    const file = await open(locations(root).pending, "wx");
-    try {
-      await file.writeFile(JSON.stringify(journal) + "\n");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
   }
-  return { installer, recoveryBackupName: journal.recoveryBackupName };
+  return { installer, journal, existing };
+}
+
+// This value crosses the desktop/helper boundary. It is a comparison value, never authority to arm.
+function encodeHandoff(journal) {
+  return Buffer.from(JSON.stringify(journal)).toString("base64url");
+}
+
+export async function prepareWindowsRollback(root, active, pairs, request, verifyBackup) {
+  const { installer, journal } = await inspectRollback(root, active, pairs, request, verifyBackup);
+  return { installer, recoveryBackupName: journal.recoveryBackupName, handoff: encodeHandoff(journal) };
+}
+
+// The helper that armed this attempt owns the pipe. EOF or a timeout is ambiguous.
+export function awaitSetupDispatch() {
+  return new Promise((resolve) => {
+    const input = createInterface({ input: process.stdin, terminal: false });
+    const timer = setTimeout(() => input.close(), 15_000);
+    input.once("close", () => {
+      clearTimeout(timer);
+      resolve("unknown");
+    });
+    input.once("line", (line) => {
+      resolve(line);
+      input.close();
+    });
+    process.stdout.write("armed\n");
+  });
+}
+
+// The source launcher owns the profile lock through the detached helper's dispatch acknowledgement.
+// A lost reply, a rejected Setup or a retry of a previous journal must leave the interlock in place.
+export async function armWindowsRollback(root, pairs, handoff, verifyBackup, dispatch) {
+  if (typeof handoff !== "string" || !/^[a-zA-Z0-9_-]{1,4096}$/u.test(handoff)) {
+    throw new Error("The rollback handoff is invalid.");
+  }
+  const reviewed = JSON.parse(Buffer.from(handoff, "base64url").toString("utf8"));
+  const app = path.join(root, "app");
+  const active = await readRollbackBuild(app);
+  if (reviewed?.sourceBuild !== active.build || !reviewed.request) throw new Error("The installed build changed.");
+  const { journal, existing } = await inspectRollback(root, active, pairs, reviewed.request, verifyBackup);
+  if (encodeHandoff(journal) !== handoff) throw new Error("The reviewed rollback changed before handoff.");
+
+  const verified = await readRollbackBuild(app);
+  if (verified.build !== active.build || verified.target !== active.target)
+    throw new Error("The installed build changed.");
+  const filePath = locations(root).pending;
+  let created;
+  if (!existing) {
+    await assertRegularRollbackPath(filePath);
+    created = atomicCompareAndPublishJson({
+      filePath,
+      expectedFingerprint: null,
+      value: { ...journal, attemptId: randomUUID() },
+    });
+    if (!created.published) throw new Error("The rollback transaction changed before handoff.");
+  }
+  const outcome = await dispatch?.();
+  if (!created || outcome !== "not-started") return;
+  const current = await readRollbackBuild(app);
+  await assertRegularRollbackPath(filePath);
+  if (
+    current.build !== active.build ||
+    current.target !== active.target ||
+    !atomicCompareAndRemove({ filePath, expectedFingerprint: created.fingerprint }).removed
+  ) {
+    throw new Error("The rollback transaction changed. The startup hold remains in place.");
+  }
 }
 
 async function validateRetainedSetup(root, request) {

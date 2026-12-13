@@ -1128,12 +1128,16 @@ begin
 end;
 
 procedure RetainInstalledGoatCitadelSetup();
+var
+  PreviousArgument: String;
 begin
+  PreviousArgument := '';
+  if BackedUpAppPayload then PreviousArgument := ' --has-previous';
   ExtractTemporaryFile('windows-retain-installer.mjs');
   RunPayloadOperation(
     ExpandConstant('{app}\\app\\runtime\\node\\node.exe'),
     AddQuotes(ExpandConstant('{tmp}\\windows-retain-installer.mjs')) + ' ' +
-      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')),
+      AddQuotes(ExpandConstant('{app}')) + ' ' + AddQuotes(ExpandConstant('{srcexe}')) + PreviousArgument,
     ExpandConstant('{app}'),
     'Saving the committed installer for rollback'
   );
@@ -1169,12 +1173,13 @@ begin
     // DeinitializeSetup must never restore the previous payload after Inno has committed.
     InstallCommitted := True;
     StagedPayloadPrepared := False;
-    CleanupCommittedInstallTransaction();
+    // Preserve the outgoing manifest until retention has identified the immediate predecessor.
     try
       RetainInstalledGoatCitadelSetup();
     except
       Log('GoatCitadel: could not retain this installer for rollback: ' + GetExceptionMessage());
     end;
+    CleanupCommittedInstallTransaction();
     try
       RegisterGoatCitadelIdentity();
     except

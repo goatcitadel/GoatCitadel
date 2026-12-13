@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   copyFile,
@@ -99,7 +99,20 @@ async function readOwnedEntry(directory, build) {
   return { evidence, hasDetached, sidecars };
 }
 
-async function prunePreviousInstallers(store, currentBuild) {
+async function previousBuild(installRoot, target) {
+  // The outgoing Setup may predate the timestamp refresh. Use the payload this transaction moved.
+  const backup = path.join(installRoot, ".goatcitadel-install-backup");
+  const app = path.join(backup, "app");
+  if (!(await lstat(backup)).isDirectory() || !(await lstat(app)).isDirectory()) {
+    throw new Error("The outgoing payload is not a regular directory.");
+  }
+  const prior = await readEvidence(path.join(app, "release-manifest.json"), 16 * 1024 * 1024);
+  const build = [prior.version, prior.sourceCommit].join("-");
+  if (!BUILD.test(build) || prior.target !== target) throw new Error("The outgoing build identity is incomplete.");
+  return build;
+}
+
+async function prunePreviousInstallers(store, currentBuild, outgoingBuild) {
   const entries = [];
   for (const item of await readdir(store, { withFileTypes: true })) {
     if (!item.isDirectory() || item.name === currentBuild || !BUILD.test(item.name)) continue;
@@ -113,7 +126,11 @@ async function prunePreviousInstallers(store, currentBuild) {
     }
     if (entry) entries.push({ directory, ...entry });
   }
-  entries.sort((left, right) => Date.parse(right.evidence.installedAt) - Date.parse(left.evidence.installedAt));
+  entries.sort(
+    (left, right) =>
+      Number(right.evidence.build === outgoingBuild) - Number(left.evidence.build === outgoingBuild) ||
+      Date.parse(right.evidence.installedAt) - Date.parse(left.evidence.installedAt),
+  );
   for (const entry of entries.slice(2)) {
     // Delete only the files belonging to this exact owned entry.
     const current = await readOwnedEntry(entry.directory, entry.evidence.build);
@@ -129,7 +146,12 @@ async function prunePreviousInstallers(store, currentBuild) {
   }
 }
 
-export async function retainWindowsInstaller({ installRoot, installer, installedAt = new Date().toISOString() }) {
+export async function retainWindowsInstaller({
+  installRoot,
+  installer,
+  installedAt = new Date().toISOString(),
+  hasPrevious = false,
+}) {
   if (!path.isAbsolute(installRoot) || !path.isAbsolute(installer) || !Number.isFinite(Date.parse(installedAt))) {
     throw new Error("Retention requires absolute paths and an installed timestamp.");
   }
@@ -148,9 +170,34 @@ export async function retainWindowsInstaller({ installRoot, installer, installed
     const existing = await readOwnedEntry(destination, build);
     if (
       existing?.evidence.installerSha256 !== sha256 ||
+      existing.evidence.version !== manifest.version ||
+      existing.evidence.sourceCommit !== manifest.sourceCommit ||
+      existing.evidence.target !== manifest.target ||
+      existing.evidence.installerSizeBytes !== source.size ||
       (await fileDigest(path.join(destination, INSTALLER))) !== sha256
     ) {
       throw new Error("Existing retained installer does not match the committed installer.");
+    }
+    const retained = existing.evidence.detachedEvidence ?? {};
+    if (existing.sidecars.length || Object.keys(retained).length) {
+      for (const name of RELEASE_FILES) {
+        const sidecar = path.join(destination, RELEASE_DIRECTORY, name);
+        if (
+          !existing.sidecars.some((file) => file.name === name) ||
+          !DIGEST.test(retained[name]) ||
+          (await requireFile(sidecar)).size > 2 * 1024 * 1024 ||
+          (await fileDigest(sidecar)) !== retained[name]
+        )
+          throw new Error("The retained release evidence is incomplete or changed.");
+      }
+    }
+    // Refresh only installation recency. Keep the original hashes, protocol and signed sidecars intact.
+    const temporary = path.join(store, ".evidence-" + randomUUID() + ".tmp");
+    await writeFile(temporary, JSON.stringify({ ...existing.evidence, installedAt }), { flag: "wx" });
+    try {
+      await rename(temporary, path.join(destination, EVIDENCE));
+    } finally {
+      await rm(temporary, { force: true });
     }
   } else {
     const stage = await mkdtemp(path.join(store, ".install-"));
@@ -197,14 +244,15 @@ export async function retainWindowsInstaller({ installRoot, installer, installed
       await rm(stage, { recursive: true, force: true });
     }
   }
-  await prunePreviousInstallers(store, build);
+  const outgoing = hasPrevious ? await previousBuild(installRoot, manifest.target) : undefined;
+  await prunePreviousInstallers(store, build, outgoing);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [installRoot, installer] = process.argv.slice(2);
   try {
     if (!installRoot || !installer) throw new Error("Missing the install root or Setup executable path.");
-    await retainWindowsInstaller({ installRoot, installer });
+    await retainWindowsInstaller({ installRoot, installer, hasPrevious: process.argv[4] === "--has-previous" });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

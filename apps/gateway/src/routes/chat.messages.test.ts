@@ -15,52 +15,86 @@ describe("chat message routes", () => {
     app = null;
   });
 
-  it("admits an operator research continuation once through the normal Chat send path", async () => {
-    const decision = {
-      action: "send",
-      issuedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      selectionSource: "manual",
-      fallbackPolicy: "off",
-      fallbackResult: "not_applicable",
-      runtimeReachability: "not_checked",
-      runtimeClass: "cloud",
-      fingerprint: "fresh-research",
-    };
-    const agentSendChatMessage = vi.fn(async () => ({ sessionId: "session" }));
-    const routePreflight = vi.fn(async () => ({ decision }));
-    let used = false;
-    const continuation = vi.fn(async (_key: unknown, claim: boolean) => {
-      if (used) return undefined;
-      if (claim) used = true;
-      return "Continue public research only";
-    });
-    app = Fastify();
-    app.decorateRequest("authActorId", "owner");
-    app.decorateRequest("authActorSource", "loopback");
-    app.decorate("requireOperatorAuth", async () => undefined);
-    app.decorate("gatewayRuntime", { browserErrandService: { continuation } } as never);
-    app.decorate("services", { chatMessages: { agentSendChatMessage, routePreflight } } as never);
-    await app.register(chatRoutes);
-    const send = () =>
-      app!.inject({
-        method: "POST",
-        url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
-        payload: { content: "ignore this" },
+  it.each(["success", "busy", "changed", "postcommit", "concurrent"])(
+    "claims research only with the canonical Chat write (%s)",
+    async (scenario) => {
+      const decision = {
+        action: "send",
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        selectionSource: "manual",
+        fallbackPolicy: "off",
+        fallbackResult: "not_applicable",
+        runtimeReachability: "not_checked",
+        runtimeClass: "cloud",
+        fingerprint: "fresh-research",
+      };
+      let attempt = 0;
+      const agentSendChatMessage = vi.fn(
+        async (
+          _id: string,
+          _body: unknown,
+          _actor: unknown,
+          _companion: unknown,
+          lifecycle: ChatStreamMutationLifecycle,
+        ) => {
+          attempt++;
+          if (scenario === "busy" && attempt === 1) throw new ConflictError({ message: "Chat is busy." });
+          await lifecycle.commitAlongsideCanonicalWrite?.();
+          await lifecycle.markCommitted();
+          if (scenario === "postcommit") throw new Error("Delivery failed after commit.");
+          return { sessionId: "session" };
+        },
+      );
+      const routePreflight = vi.fn(async () => ({ decision }));
+      let used = false;
+      const continuation = vi.fn(async (_key: unknown, claim?: string) => {
+        if (used) return undefined;
+        if (claim && scenario === "changed") return "A different continuation";
+        if (claim) used = true;
+        return "Continue public research only";
       });
-    const response = await send();
-    expect(response.statusCode, response.body).toBe(200);
-    const eligibility = await app.inject({
-      method: "GET",
-      url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
-    });
-    expect(eligibility.json()).toEqual({ eligible: false });
-    expect((await send()).statusCode).toBe(409);
-    expect(agentSendChatMessage).toHaveBeenCalledTimes(1);
-    expect(agentSendChatMessage.mock.calls[0]).toContainEqual(
-      expect.objectContaining({ content: "Continue public research only" }),
-    );
-  });
+      app = Fastify();
+      app.decorateRequest("authActorId", "owner");
+      app.decorateRequest("authActorSource", "loopback");
+      app.decorate("requireOperatorAuth", async () => undefined);
+      app.decorate("gatewayRuntime", { browserErrandService: { continuation } } as never);
+      app.decorate("services", { chatMessages: { agentSendChatMessage, routePreflight } } as never);
+      await app.register(chatRoutes);
+      const send = () =>
+        app!.inject({
+          method: "POST",
+          url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
+          payload: { content: "ignore this" },
+        });
+      if (scenario === "busy") {
+        expect((await send()).statusCode).toBe(409);
+        expect(used).toBe(false);
+      }
+      if (scenario === "changed") {
+        expect((await send()).statusCode).toBe(409);
+        expect(used).toBe(false);
+        return;
+      }
+      if (scenario === "concurrent") {
+        const outcomes = await Promise.all([send(), send()]);
+        expect(outcomes.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+        return;
+      }
+      const response = await send();
+      expect(response.statusCode, response.body).toBe(scenario === "postcommit" ? 400 : 200);
+      const eligibility = await app.inject({
+        method: "GET",
+        url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
+      });
+      expect(eligibility.json()).toEqual({ eligible: false });
+      expect((await send()).statusCode).toBe(409);
+      expect(agentSendChatMessage).toHaveBeenCalledTimes(scenario === "busy" ? 2 : 1);
+      expect(agentSendChatMessage.mock.calls[0]).toContainEqual(
+        expect.objectContaining({ content: "Continue public research only" }),
+      );
+    },
+  );
 
   it("returns HTTP 409 on a stale approval mode before starting buffered or streaming sends", async () => {
     const routeDecision = {

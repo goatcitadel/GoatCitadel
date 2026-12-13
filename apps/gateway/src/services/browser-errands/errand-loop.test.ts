@@ -723,6 +723,35 @@ describe("runErrandLoop", () => {
     expect(ran).toHaveLength(1);
   });
 
+  it("limits the text-only summary to the remaining active time even when the provider ignores abort", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      let elapsed = 0;
+      let summarySignal: AbortSignal | undefined;
+      const { deps, ran } = makeDeps([], {
+        now: () => Date.now() - start + elapsed,
+        callModel: async (request) => {
+          if (request.tools) return click();
+          summarySignal = request.signal;
+          return new Promise(() => undefined);
+        },
+        onProgress: () => {
+          elapsed = ERRAND_MAX_ACTIVE_MS - 15_000;
+        },
+      });
+      const running = runErrandLoop(deps, { goal: "compare" });
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(summarySignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(running).resolves.toMatchObject({ status: "time_limit", modelRequests: 2 });
+      expect(summarySignal?.aborted).toBe(true);
+      expect(ran).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops at the active time limit", async () => {
     let clock = 0;
     const { deps } = makeDeps([click()], { now: () => (clock += 5 * 60_000) });
@@ -863,7 +892,11 @@ describe("runErrandLoop", () => {
     vi.useFakeTimers();
     try {
       const startedAt = Date.now();
-      const { deps, browser, ran } = makeDeps([click()], { now: () => Date.now() - startedAt });
+      const onInterruptedBrowserAction = vi.fn();
+      const { deps, browser, ran } = makeDeps([click()], {
+        now: () => Date.now() - startedAt,
+        onInterruptedBrowserAction,
+      });
       let finishInspection!: (result: ErrandTargetInfo) => void;
       browser.describeTarget.mockReturnValue(new Promise((resolve) => (finishInspection = resolve)));
       const result = runErrandLoop(deps, { goal: "x" });
@@ -872,6 +905,7 @@ describe("runErrandLoop", () => {
       await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
       await expect(result).resolves.toMatchObject({ status: "time_limit" });
 
+      expect(onInterruptedBrowserAction).toHaveBeenCalledExactlyOnceWith("pending");
       finishInspection(target());
       await vi.advanceTimersByTimeAsync(0);
       expect(ran).toEqual([]);
@@ -983,6 +1017,55 @@ describe("runErrandLoop", () => {
     await runErrandLoop(deps, { goal: "buy" });
     expect(afterApprovedAction).toHaveBeenCalledWith(PEOPLE_PNG);
     expect(order).toEqual(["run", "after"]);
+  });
+
+  it.each([
+    ["stopped", "dispatch"],
+    ["stopped", "capture"],
+    ["time_limit", "dispatch"],
+    ["time_limit", "capture"],
+  ] as const)("prevents late evidence after %s during %s", async (status, stage) => {
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<void>();
+    try {
+      const controller = new AbortController();
+      const afterApprovedAction = vi.fn(async () => undefined);
+      const onInterruptedBrowserAction = vi.fn();
+      const { deps, browser, ran } = makeDeps([click("Send", { risk: "send" })], {
+        onInterruptedBrowserAction,
+        signal: controller.signal,
+        now: () => Date.now(),
+        afterApprovedAction,
+      });
+      if (stage === "dispatch") {
+        const dispatch = browser.runActions.getMockImplementation()!;
+        browser.runActions.mockImplementation(async (batch, before) => {
+          const result = await dispatch(batch, before);
+          await pending.promise;
+          return result;
+        });
+      } else {
+        browser.captureForPeople.mockResolvedValueOnce(PEOPLE_PNG).mockImplementationOnce(async () => {
+          await pending.promise;
+          return Buffer.from("foreign page");
+        });
+      }
+      const running = runErrandLoop(deps, { goal: "send" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(deps.requestApproval).toHaveBeenCalledOnce();
+      expect(ran).toHaveLength(1);
+      if (status === "stopped") controller.abort();
+      else await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
+      await expect(running).resolves.toMatchObject({ status });
+      expect(onInterruptedBrowserAction).toHaveBeenCalledExactlyOnceWith("approved");
+      pending.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(browser.captureForPeople).toHaveBeenCalledTimes(stage === "dispatch" ? 1 : 2);
+      expect(afterApprovedAction).not.toHaveBeenCalled();
+    } finally {
+      pending.resolve();
+      vi.useRealTimers();
+    }
   });
 
   it("records no after screenshot for an approved action a Take over or Stop halted before it ran", async () => {

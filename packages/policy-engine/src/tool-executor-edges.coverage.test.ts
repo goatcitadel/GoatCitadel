@@ -704,6 +704,42 @@ describe("tool executor edge coverage", () => {
     expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ summary: "Coverage sync", location: "Room 7" });
   });
 
+  it.each(["http.get", "slack.send"])("preserves the 20 second header deadline for %s", async (tool) => {
+    vi.useFakeTimers();
+    try {
+      const delayed = vi.fn<typeof fetch>(
+        async (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+            setTimeout(() => resolve(new Response("ok")), 16_000);
+          }),
+      );
+      vi.stubGlobal("fetch", delayed);
+      const sending =
+        tool === "http.get"
+          ? executeTool(
+              request(tool, { url: "https://example.com/start" }),
+              withAllowlist(config, "example.com"),
+              storageStub(),
+            )
+          : executeTool(
+              request(tool, { connectionId: "slack-webhook", message: "Slow response" }),
+              withAllowlist(config, "hooks.slack.com"),
+              commsStorage({
+                connectionId: "slack-webhook",
+                key: "custom-slack-wrapper",
+                config: { webhookUrl: "https://hooks.slack.com/services/T/B/C" },
+              }),
+            );
+      const result = expect(sending).resolves.toMatchObject({ status: tool === "http.get" ? 200 : "sent" });
+      await vi.advanceTimersByTimeAsync(16_000);
+      await result;
+      expect(delayed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("covers direct channel suffix routing, Slack webhooks, and unsupported inline webhook attachments", async () => {
     const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;

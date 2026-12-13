@@ -104,6 +104,78 @@ describe("BrowserErrandService", () => {
     await service.dispose();
   });
 
+  it.each(["closed", "failed", "disposed", "cancelled"])(
+    "isolates a stopped approved click until its browser closes (%s)",
+    async (mode) => {
+      const first = fakeBrowser(vi.fn);
+      const second = fakeBrowser(vi.fn);
+      const launchBrowser = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+      const callModel = vi
+        .fn()
+        .mockResolvedValueOnce(computerReply([{ type: "click", x: 8, y: 8, button: "left" }]))
+        .mockResolvedValue({ choices: [{ message: { role: "assistant", content: "Done" } }] });
+      const { service, gate } = buildService(vi.fn, { runLoop: undefined, launchBrowser, callModel });
+      const sent = Promise.withResolvers<void>();
+      const action = Promise.withResolvers<void>();
+      const closing = Promise.withResolvers<void>();
+      const capture = vi.spyOn(first, "captureForPeople");
+      first.runActions = async (actions, before) => {
+        const decision = await before(actions[0]!, 0);
+        if (decision === "halt" || (typeof decision === "object" && !decision.canDispatch?.())) {
+          return { ran: 0, halted: true };
+        }
+        sent.resolve();
+        await action.promise;
+        return { ran: 1, halted: false };
+      };
+      first.close = vi.fn(async () => {
+        await closing.promise;
+        if (mode === "failed") throw new Error("close failed");
+        first.fireClosed();
+      });
+      try {
+        const running = service.run(errandRequest());
+        await sent.promise;
+        expect(gate.request).toHaveBeenCalledOnce();
+        await service.stop(service.getStatus("tool-run-1")!.errandId, "operator");
+        const summary = expect.stringContaining(
+          "The approved action may have run. Check the result before trying again.",
+        );
+        await expect(running).resolves.toMatchObject({ outcome: "stopped", summary });
+        expect(service.getStatus("tool-run-1")).toMatchObject({ outcome: "stopped", summary });
+        expect(first.close).toHaveBeenCalledOnce();
+        const next = mode === "disposed" ? service.dispose() : service.run(errandRequest({ toolRunId: "second" }));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(launchBrowser).toHaveBeenCalledOnce();
+        if (mode === "cancelled") {
+          const rejected = expect(next).rejects.toMatchObject({ name: "AbortError" });
+          await service.stop(service.getStatus("second")!.errandId, "operator");
+          await rejected;
+          expect(launchBrowser).toHaveBeenCalledOnce();
+        }
+        closing.resolve();
+        if (mode === "closed") {
+          await expect(next).resolves.toMatchObject({ outcome: "done" });
+          expect(launchBrowser).toHaveBeenCalledTimes(2);
+        } else if (mode === "failed") {
+          await expect(next).rejects.toThrow(BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE);
+          expect(launchBrowser).toHaveBeenCalledOnce();
+        } else if (mode === "disposed") {
+          await expect(next).resolves.toBeUndefined();
+          expect(first.isClosed()).toBe(true);
+        }
+        action.resolve();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(capture).toHaveBeenCalledOnce();
+        expect(gate.recordAfterScreenshot).not.toHaveBeenCalled();
+      } finally {
+        action.resolve();
+        closing.resolve();
+        await service.dispose();
+      }
+    },
+  );
+
   it("refuses a reused browser after its network protection stops", async () => {
     let verified = true;
     const runLoop = vi.fn(async () => outcome("done"));

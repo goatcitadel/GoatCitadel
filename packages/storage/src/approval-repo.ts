@@ -19,6 +19,7 @@ import {
 import type { DatabaseClient } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { safeJsonParse } from "./safe-json.js";
+import { createCandidateLifecycleDecisionReader } from "./approval-candidate-lifecycle.js";
 import { assertCanonicalApprovalIdentifier, assertSafePlainApprovalRecord } from "./approval-input-guards.js";
 
 const APPROVAL_LINKAGE_KEY = "__gcApprovalLinkage";
@@ -66,6 +67,7 @@ export class ApprovalRepository {
   private readonly databaseTtlWindowStmt;
   private readonly listStmt;
   private readonly listByStatusStmt;
+  private readonly readCandidateLifecycleDecisions;
   private readonly listActivePendingStmt;
   private readonly listExpiredPendingStmt;
   private readonly listPageStmt;
@@ -126,6 +128,11 @@ export class ApprovalRepository {
     this.listByStatusStmt = db.prepare(
       "SELECT * FROM approvals WHERE status = @status ORDER BY created_at DESC LIMIT @limit",
     );
+    this.readCandidateLifecycleDecisions = createCandidateLifecycleDecisionReader(db, {
+      expiresAtValue,
+      databaseNowInstant,
+      mapRows: (rows) => toApprovalRows(rows).map(mapRow),
+    });
     this.listActivePendingStmt = db.prepare(`
       SELECT * FROM approvals
       WHERE status = 'pending'
@@ -392,6 +399,10 @@ export class ApprovalRepository {
       throw new ConflictError({ code: "STATE_CONFLICT", message: "An approved action is required" });
     }
     return approval;
+  }
+
+  public getCandidateLifecycleDecisions(candidateId: string, workspaceId: string) {
+    return this.readCandidateLifecycleDecisions(candidateId, workspaceId);
   }
 
   public list(status?: ApprovalRequest["status"], limit = 100, workspaceId?: string): ApprovalRequest[] {

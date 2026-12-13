@@ -14,6 +14,21 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 public class DesktopUpdateTests
 {
     [TestMethod]
+    public void RollbackHandoffIsBoundToTheReviewedPreparation()
+    {
+        using var host = Process.GetCurrentProcess();
+        var release = new DesktopUpdateRelease("1.0.0", new string('a', 40), 0, "", "", DateTimeOffset.UtcNow, "",
+            new DesktopUpdateAsset("installer.exe", "", 100, new string('b', 64)), false);
+        var info = DesktopUpdateHandoff.CreateStartInfo(_root, "fixture.exe", release, host, null, "test-handoff");
+        Assert.AreEqual("1", info.Environment["GOAT_UPDATE_ROLLBACK"]);
+        Assert.AreEqual("test-handoff", info.Environment["GOAT_UPDATE_HANDOFF"]);
+        Assert.IsTrue(info.ArgumentList.Sum(arg => arg.Length + 1) + info.FileName.Length < 32760);
+        var update = DesktopUpdateHandoff.CreateStartInfo(_root, "fixture.exe", release, host, null);
+        Assert.AreEqual("0", update.Environment["GOAT_UPDATE_ROLLBACK"]);
+        Assert.AreEqual("", update.Environment["GOAT_UPDATE_HANDOFF"]);
+    }
+
+    [TestMethod]
     public void RollbackMessageRequiresReviewedIdentityAndExpectedOrigin()
     {
         const string origin = "http://127.0.0.1:5173";

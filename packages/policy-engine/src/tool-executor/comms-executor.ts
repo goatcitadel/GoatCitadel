@@ -48,6 +48,7 @@ import { clearQqbotAccessToken, getQqbotAccessToken, qqbotPassiveReplyLimit, qqb
 import { clearWecomAccessToken, getWecomAccessToken, wecomSendText } from "./wecom-client.js";
 
 const MAX_HTTP_REDIRECTS = 5;
+const HTTP_REQUEST_TIMEOUT_MS = 20_000;
 const MAX_HTTP_RETRIES = 2;
 const MAX_HTTP_RETRY_DELAY_MS = 50;
 const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 502, 503, 504]);
@@ -3826,10 +3827,11 @@ async function fetchAllowlisted(
       }
       response = await fetchAllowlistedOnce(current, {
         allowlist,
+        timeoutMs: HTTP_REQUEST_TIMEOUT_MS,
         init: {
           ...init,
           redirect: "manual",
-          signal: composeAbortSignal(20000, signal),
+          signal: composeAbortSignal(HTTP_REQUEST_TIMEOUT_MS, signal),
         },
       });
       if (boundaryState && crossesExternalSideEffect) {

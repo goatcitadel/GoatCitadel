@@ -538,12 +538,19 @@ export function composeChatRouteDependencies(
   const chatMessages: GatewayRouteServiceDependencies["chatMessages"] = {
     prepareWorkflowSkillCapture: (sessionId, input, actor) => skillCapture.prepare(sessionId, input, actor),
     stageWorkflowSkillCapture: (sessionId, input, actor) => skillCapture.stage(sessionId, input, actor),
-    agentSendChatMessage: async (sessionId, input, authenticatedOperator, externalCompanion) =>
+    agentSendChatMessage: async (
+      sessionId,
+      input,
+      authenticatedOperator,
+      externalCompanion,
+      mutationLifecycle?: ChatStreamMutationLifecycle,
+    ) =>
       await gateway.chatTurnRuntime.agentSendChatMessage(
         sessionId,
         await gateway.resolveChatRunVariableInput(sessionId, input),
-        authenticatedOperator || externalCompanion
+        authenticatedOperator || externalCompanion || mutationLifecycle
           ? {
+              ...(mutationLifecycle ? { mutationLifecycle } : {}),
               ...(authenticatedOperator ? { authenticatedOperator } : {}),
               ...(externalCompanion ? { externalCompanion } : {}),
             }

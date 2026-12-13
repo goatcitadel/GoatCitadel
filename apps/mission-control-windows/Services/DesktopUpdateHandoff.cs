@@ -19,16 +19,16 @@ internal static class DesktopUpdateHandoff
         return root;
     }
 
-    public static void Begin(string installRoot, string file, DesktopUpdateRelease release, DesktopUpdateEvidence? evidence, bool rollback = false)
+    public static void Begin(string installRoot, string file, DesktopUpdateRelease release, DesktopUpdateEvidence? evidence, string? rollbackHandoff = null)
     {
         using var host = Process.GetCurrentProcess();
-        var start = CreateStartInfo(installRoot, file, release, host, evidence, rollback);
+        var start = CreateStartInfo(installRoot, file, release, host, evidence, rollbackHandoff);
         using var helper = Process.Start(start)
             ?? throw new InvalidOperationException("The Windows update helper could not start.");
     }
 
     internal static ProcessStartInfo CreateStartInfo(
-        string installRoot, string file, DesktopUpdateRelease release, Process host, DesktopUpdateEvidence? evidence, bool rollback = false)
+        string installRoot, string file, DesktopUpdateRelease release, Process host, DesktopUpdateEvidence? evidence, string? rollbackHandoff = null)
     {
         if (release.PublisherSigned != (evidence is not null))
             throw new InvalidOperationException("The signed update evidence could not be confirmed. Check for updates and try again.");
@@ -48,7 +48,8 @@ internal static class DesktopUpdateHandoff
         start.Environment["GOAT_UPDATE_SHA256"] = release.Installer.Sha256;
         start.Environment["GOAT_UPDATE_CERTIFICATE_SHA256"] = evidence?.CertificateSha256 ?? "";
         start.Environment["GOAT_UPDATE_PROOF_SHA256"] = evidence?.ProofSha256 ?? "";
-        start.Environment["GOAT_UPDATE_ROLLBACK"] = rollback ? "1" : "0";
+        start.Environment["GOAT_UPDATE_ROLLBACK"] = rollbackHandoff is null ? "0" : "1";
+        start.Environment["GOAT_UPDATE_HANDOFF"] = rollbackHandoff ?? "";
         start.Environment["GOAT_UPDATE_VERSION"] = release.Version;
         start.Environment["GOAT_UPDATE_COMMIT"] = release.SourceCommit;
         start.Environment["GOAT_UPDATE_PARENT"] = host.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -96,6 +97,19 @@ internal static class DesktopUpdateHandoff
                 throw
             }
         }
+        function New-RollbackCommand([string]$operation) {
+            $launcher = Join-Path $root 'app\bin\goatcitadel.mjs'
+            $command = New-Object Diagnostics.ProcessStartInfo
+            $command.FileName = Join-Path $root 'app\runtime\node\node.exe'
+            $command.Arguments = '"' + $launcher + '" desktop-rollback ' + $operation
+            $command.WorkingDirectory = $root
+            $command.UseShellExecute = $false
+            $command.CreateNoWindow = $true
+            $command.EnvironmentVariables['GOATCITADEL_DESKTOP_HOST'] = '1'
+            $command.EnvironmentVariables['GOATCITADEL_HOME'] = $root
+            $command.EnvironmentVariables['GOATCITADEL_APP_DIR'] = Join-Path $root 'app'
+            return $command
+        }
         $root = $env:GOAT_UPDATE_ROOT
         $updates = Join-Path $root 'runtime\updates'
         $desktop = Join-Path $root 'app\desktop\GoatCitadel-Mission-Control-Windows.exe'
@@ -138,9 +152,37 @@ internal static class DesktopUpdateHandoff
                 $start.WorkingDirectory = $updates
                 $start.UseShellExecute = $false
                 $start.Arguments = '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR="' + $root + '" /LOG="' + $log + '"'
-                if ($rollback) { $start.Arguments += ' /ROLLBACK' }
-                $setup = [Diagnostics.Process]::Start($start)
-                if ($null -eq $setup) { throw 'Windows did not start the installer.' }
+                $arming = $null
+                try {
+                    if ($rollback) {
+                        $start.Arguments += ' /ROLLBACK'
+                        $binding = $env:GOAT_UPDATE_HANDOFF
+                        if ($binding -cnotmatch '^[A-Za-z0-9_-]{1,4096}$') { throw 'Invalid rollback handoff.' }
+                        $command = New-RollbackCommand ('arm ' + $binding + ' --wait-for-dispatch')
+                        $command.RedirectStandardInput = $true
+                        $command.RedirectStandardOutput = $true
+                        $arming = [Diagnostics.Process]::Start($command)
+                        if ($null -eq $arming -or $arming.StandardOutput.ReadLine() -cne 'armed') {
+                            throw 'Could not confirm the rollback interlock.'
+                        }
+                    }
+                    try { $setup = [Diagnostics.Process]::Start($start) }
+                    catch [System.ComponentModel.Win32Exception] {
+                        if ($arming) { $arming.StandardInput.WriteLine('not-started') }
+                        throw
+                    }
+                    if ($null -eq $setup) {
+                        if ($arming) { $arming.StandardInput.WriteLine('not-started') }
+                        throw 'Windows did not start the installer.'
+                    }
+                } finally {
+                    if ($arming) {
+                        try {
+                            $arming.StandardInput.Close()
+                            $arming.WaitForExit()
+                        } finally { $arming.Dispose() }
+                    }
+                }
                 try {
                     $setup.WaitForExit()
                     if ($setup.ExitCode -ne 0) { throw ('Setup exited with code ' + $setup.ExitCode + '.') }
@@ -156,17 +198,7 @@ internal static class DesktopUpdateHandoff
                 $verified.Dispose()
             }
             if ($rollback) {
-                $node = Join-Path $root 'app\runtime\node\node.exe'
-                $launcher = Join-Path $root 'app\bin\goatcitadel.mjs'
-                $restore = New-Object Diagnostics.ProcessStartInfo
-                $restore.FileName = $node
-                $restore.Arguments = '"' + $launcher + '" desktop-rollback restore'
-                $restore.WorkingDirectory = $root
-                $restore.UseShellExecute = $false
-                $restore.CreateNoWindow = $true
-                $restore.EnvironmentVariables['GOATCITADEL_DESKTOP_HOST'] = '1'
-                $restore.EnvironmentVariables['GOATCITADEL_HOME'] = $root
-                $restore.EnvironmentVariables['GOATCITADEL_APP_DIR'] = Join-Path $root 'app'
+                $restore = New-RollbackCommand 'restore'
                 $process = [Diagnostics.Process]::Start($restore)
                 if ($null -eq $process) { throw 'Could not start offline rollback restore.' }
                 try {

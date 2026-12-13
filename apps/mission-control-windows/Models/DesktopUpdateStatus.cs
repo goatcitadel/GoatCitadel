@@ -4,7 +4,7 @@ public sealed record DesktopUpdateRequest(string RequestId, string Action, strin
 public sealed record DesktopRollbackRequest(string TargetBuild, string InstallerSha256, string BackupName);
 public sealed record DesktopRollbackOption(string TargetBuild, string Version, DateTimeOffset InstalledAt, string State,
     string? Reason, DateTimeOffset? RestorePointAt, string? RecoveryBackupName, DesktopRollbackRequest? Request);
-internal sealed record PreparedDesktopRollback(string Installer, string RecoveryBackupName);
+internal sealed record PreparedDesktopRollback(string Installer, string RecoveryBackupName, string Handoff);
 
 // Wire names are camelCase. Keep aligned with contracts/src/desktop-updates.ts.
 public sealed record DesktopUpdateAsset(string Name, string Url, long SizeBytes, string Sha256);

@@ -253,7 +253,7 @@ export async function consumePreparedAgentChatTurn(
       await activatePreparedAlternativeBranch(host, prepared);
     };
     await storage.runImmediateTransaction(admit);
-    options?.mutationLifecycle?.markCommitted();
+    await options?.mutationLifecycle?.markCommitted();
   }
   // Wire the external abort signal to both the in-process turn controller
   // (used by the inline orchestration path that registers via
@@ -933,7 +933,7 @@ export async function launchPreparedAgentChatTurnStream(
         }
         await admit();
       }
-      options?.mutationLifecycle?.markCommitted();
+      await options?.mutationLifecycle?.markCommitted();
     }
     if (durableRequested) {
       if (
@@ -943,7 +943,7 @@ export async function launchPreparedAgentChatTurnStream(
             )
           : await persistDurableUnavailableFailure(host, sessionId, prepared, streamRegistration)
       ) {
-        options?.mutationLifecycle?.markCommitted();
+        await options?.mutationLifecycle?.markCommitted();
       }
       return undefined;
     }
@@ -1125,7 +1125,7 @@ export async function sendPreparedIntegrationChatTurn(
       await admit();
     }
     traceCreated = true;
-    options?.mutationLifecycle?.markCommitted();
+    await options?.mutationLifecycle?.markCommitted();
     await assertIntegrationCompletionWritable(host, prepared.turnId, controller.signal, deliveryCommitted);
     if (!binding.connectionId || !binding.target) {
       throw new Error("Integration binding is missing connectionId or target");

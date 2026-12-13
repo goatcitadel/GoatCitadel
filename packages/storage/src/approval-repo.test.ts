@@ -1,6 +1,10 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { canonicalJsonString } from "@goatcitadel/contracts";
+import {
+  APPROVAL_EXPIRY_ACTOR_ID,
+  CAPABILITY_LIFECYCLE_APPROVAL_KIND,
+  canonicalJsonString,
+} from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { ApprovalRepository, type DeterministicDetachedApprovalCreateInput } from "./approval-repo.js";
 import { createDatabase } from "./sqlite.js";
@@ -130,6 +134,46 @@ describe("ApprovalRepository", () => {
       scoped.items.map((approval) => approval.linkage?.workspaceId),
       ["workspace-a", "workspace-a"],
     );
+  });
+
+  it("keeps candidate lifecycle decisions across workspace pages and distinguishes expiry from rejection", () => {
+    const { db, repo } = createInMemoryHarness();
+    const request = {
+      kind: CAPABILITY_LIFECYCLE_APPROVAL_KIND,
+      riskLevel: "danger" as const,
+      payload: {},
+      preview: { candidateId: "draft" },
+      linkage: { workspaceId: "alpha" },
+    };
+    const read = () => repo.getCandidateLifecycleDecisions("draft", "alpha");
+    const expired = repo.create(request);
+    repo.resolve(expired.approvalId, { decision: "reject", resolvedBy: APPROVAL_EXPIRY_ACTOR_ID });
+    repo.create({ ...request, expiresAt: "2000-01-01T00:00:00.000Z" });
+    repo.create({ ...request, kind: "shell.exec" });
+    repo.create({ ...request, preview: { candidateId: "draft-other" } });
+    const foreign = { ...request, linkage: { workspaceId: "beta" } };
+    const declined = repo.create(foreign);
+    repo.resolve(declined.approvalId, { decision: "reject", resolvedBy: "op" });
+    assert.deepEqual(read(), { declined: false, expired: true, pending: false });
+    const manual = repo.create(request);
+    repo.resolve(manual.approvalId, { decision: "reject", resolvedBy: "op" });
+    // Preserve legacy payload linkage and move the scoped rejection behind all the other approvals.
+    db.prepare("UPDATE approvals SET linkage_json = NULL, created_at = ? WHERE approval_id = ?").run(
+      "2020-01-01T00:00:00.000Z",
+      manual.approvalId,
+    );
+    for (let index = 0; index < 2001; index++) {
+      const other = repo.create(foreign);
+      repo.resolve(other.approvalId, { decision: "reject", resolvedBy: "op" });
+    }
+    repo.create(request);
+    assert.deepEqual(read(), { declined: true, expired: true, pending: true });
+    assert.deepEqual(repo.getCandidateLifecycleDecisions("draft", "beta"), {
+      declined: true,
+      expired: false,
+      pending: false,
+    });
+    assert.throws(() => repo.getCandidateLifecycleDecisions("draft", ""));
   });
 
   it("finds a scoped approval beyond the legacy global over-fetch window", () => {

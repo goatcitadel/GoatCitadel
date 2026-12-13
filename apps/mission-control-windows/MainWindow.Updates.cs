@@ -275,7 +275,7 @@ public sealed partial class MainWindow
                 ?? throw new InvalidOperationException("Could not verify the prepared rollback.");
             var expectedInstaller = Path.Join(root, "runtime", "updates", "installed", request.TargetBuild, "installer.exe");
             if (!string.Equals(expectedInstaller, prepared.Installer, StringComparison.OrdinalIgnoreCase)
-                || prepared.RecoveryBackupName != choice.RecoveryBackupName)
+                || prepared.RecoveryBackupName != choice.RecoveryBackupName || string.IsNullOrWhiteSpace(prepared.Handoff))
                 throw new InvalidOperationException("The prepared recovery backup or installer changed.");
             DesktopUpdateStore.AssertRegularPath(expectedInstaller);
             var sidecars = Path.Join(Path.GetDirectoryName(expectedInstaller), "release-evidence");
@@ -296,7 +296,7 @@ public sealed partial class MainWindow
                 evidence is not null);
             if (!await StopRuntimeAsync())
                 throw new InvalidOperationException("The runtime could not stop. No installer was started.");
-            DesktopUpdateHandoff.Begin(root, expectedInstaller, release, evidence, rollback: true);
+            DesktopUpdateHandoff.Begin(root, expectedInstaller, release, evidence, prepared.Handoff);
             if (!DispatcherQueue.TryEnqueue(Quit))
                 throw new InvalidOperationException("GoatCitadel could not schedule its rollback shutdown.");
         }

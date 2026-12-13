@@ -184,7 +184,7 @@ describe("prepareAgentChatTurn stream mutation commit truth", () => {
     const commitAlongsideCanonicalWrite = vi.fn();
     const onUserMessageCommitted = vi.fn();
     const ingestEvent = vi.fn(async (_key, _payload, options?: { onCommit?: () => void; afterCommit?: () => void }) => {
-      options?.onCommit?.();
+      await options?.onCommit?.();
       options?.afterCommit?.();
       throw new Error("transcript projection failed after commit");
     });
@@ -245,12 +245,17 @@ describe("prepareAgentChatTurn stream mutation commit truth", () => {
 
   it("does not signal commit when user-event ingestion rolls back", async () => {
     const markCommitted = vi.fn();
-    const commitAlongsideCanonicalWrite = vi.fn();
-    const onUserMessageCommitted = vi.fn();
-    const ingestEvent = vi.fn(async (_key, _payload, options?: { onCommit?: () => void; afterCommit?: () => void }) => {
-      options?.onCommit?.();
+    const commitAlongsideCanonicalWrite = vi.fn(async () => {
+      await Promise.resolve();
       throw new Error("usage write failed inside ingest transaction");
     });
+    const onUserMessageCommitted = vi.fn();
+    const ingestEvent = vi.fn(
+      async (_key, _payload, options?: { onCommit?: () => Promise<void>; afterCommit?: () => void }) => {
+        await options?.onCommit?.();
+        options?.afterCommit?.();
+      },
+    );
     const host = {
       storage: {
         chatSessionMeta: {

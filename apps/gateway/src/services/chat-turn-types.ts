@@ -23,8 +23,8 @@ export type InspectableChatStreamChunk = ChatStreamChunk | ChatStreamChunkDraft;
  */
 export interface ChatStreamMutationLifecycle {
   markAdmitted?(): Promise<void>;
-  commitAlongsideCanonicalWrite?(): void;
-  markCommitted(): void;
+  commitAlongsideCanonicalWrite?(): void | Promise<void>;
+  markCommitted(): void | Promise<void>;
 }
 
 /**
