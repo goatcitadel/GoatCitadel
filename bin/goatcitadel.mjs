@@ -48,6 +48,7 @@ import {
   inspectLocalProfileStorage,
   retireProfileCredentials,
   stopProfilePostgres,
+  stopInstalledNativePostgres,
 } from "../scripts/lib/installed-profile-windows.mjs";
 
 import {
@@ -217,7 +218,16 @@ async function main() {
   }
 
   if (command === "stop") {
-    await printRuntimeCommandResult(() => withInstalledProfileLock(stopGoatCitadelRuntime), rest);
+    await printRuntimeCommandResult(() => withInstalledProfileLock(async () => {
+      const status = await stopGoatCitadelRuntime();
+      if (process.platform === "win32" && isPackagedInstall() &&
+        ["stopped", "stale"].includes(status.status) && !status.notStopped.some(item => item.reason !== "metadata_stale" || item.endpointResponded)
+        && !Object.values(status.endpointOwnership).some(endpoint => endpoint.endpointResponded)
+        && resolveLauncherRuntimeEndpoints().gateway.attachmentMode === "managed") {
+        stopInstalledNativePostgres(packagedRuntimeRoot);
+      }
+      return status;
+    }), rest);
     return;
   }
 
@@ -2066,7 +2076,12 @@ async function runInstallerBackupPreflight(input) {
     runBackup();
     return;
   }
-  await withDesktopProfileLock(profileHome, runBackup);
+  await withDesktopProfileLock(profileHome, () => {
+    runBackup();
+    // Old launchers can leave the cluster running. Backup preflight only stops
+    // servers it started itself. Release the outgoing payload before promotion.
+    stopInstalledNativePostgres(path.join(profileHome, "runtime-root"));
+  });
 }
 
 function defaultGatewayOrigin() {
