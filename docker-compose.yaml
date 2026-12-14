@@ -59,6 +59,7 @@ services:
     environment:
       NODE_ENV: production
       GATEWAY_HOST: 0.0.0.0
+      GOATCITADEL_ALLOWED_HOSTS: "${GOATCITADEL_ALLOWED_HOSTS:-}"
       GATEWAY_PORT: 8787
       MISSION_CONTROL_HOST: 0.0.0.0
       MISSION_CONTROL_PORT: 4173
