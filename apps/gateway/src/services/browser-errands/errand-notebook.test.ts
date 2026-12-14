@@ -14,6 +14,16 @@ const box = {
 } as const;
 const passage = "Night City Beta Box 36 packs Store $90.00 In stock Shipping: $5.00";
 describe("Browser research", () => {
+  it("never combines same-price listings from the same seller", async () => {
+    const book = new ResearchNotebook();
+    await book.observe([{ ...box, shipping: undefined }], url, 1, async () => true);
+    for (const other of [url + "-2", "https://other.example/box"]) {
+      await book.observe([{ ...box, stock: undefined, shipping: 0 }], other, 2, async () => true);
+      expect(book.best).toBeUndefined();
+    }
+    expect(book.findings.length).toBeGreaterThan(1);
+  });
+
   it("blocks a third identical attempt, detects cycles and resets on progress", () => {
     const stalls = new ErrandStalls();
     const act = (url: string) => stalls.check([{ type: "navigate", url }], "https://store.example");

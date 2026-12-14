@@ -1,7 +1,45 @@
+import { DEFAULT_CITADEL_ID, readDurableChatTurnExecutionPayloadAuthority } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { BrowserResearch, ToolInvokeRequest } from "@goatcitadel/contracts";
 
-type Store = Pick<AsyncStorage, "chatToolRuns" | "chatTurnCapabilityProfiles" | "sessions" | "runImmediateTransaction">;
+type Store = Pick<
+  AsyncStorage,
+  | "chatToolRuns"
+  | "chatTurnCapabilityProfiles"
+  | "sessions"
+  | "runImmediateTransaction"
+  | "sessionMutationAdmissions"
+  | "durableRuns"
+  | "workspaces"
+>;
+
+async function researchOwner(storage: Store, sessionId: string, turnId: string) {
+  const legacy = await storage.chatTurnCapabilityProfiles.findByTurn(turnId);
+  if (legacy) return legacy.identity;
+  const runId = await storage.sessionMutationAdmissions.findDurableRunIdForTurn(sessionId, turnId);
+  if (!runId) return;
+  const run = await storage.durableRuns.getRun(runId);
+  if (run.runId !== runId) return;
+  const admission = readDurableChatTurnExecutionPayloadAuthority({
+    workflowKey: run.workflowKey,
+    durableRunId: runId,
+    payload: run.payload,
+  });
+  if (!admission || admission.capabilityProfileId || admission.turnId !== turnId || admission.sessionId !== sessionId)
+    return;
+  const { authActorId, authActorSource, actorKind } = admission.requestActor;
+  if (actorKind !== "operator" || !authActorId || !authActorSource) return;
+  const workspace = await storage.workspaces.find(admission.workspaceId);
+  if (!workspace) return;
+  return {
+    sessionId,
+    turnId,
+    workspaceId: admission.workspaceId,
+    authActorId,
+    authActorSource,
+    citadelId: workspace.citadelId ?? DEFAULT_CITADEL_ID,
+  };
+}
 export interface ResearchKey {
   sessionId: string;
   toolRunId: string;
@@ -17,7 +55,7 @@ export function researchCheckpoints(storage: Store) {
       const id = req.toolRunId;
       await storage.runImmediateTransaction(async () => {
         const run = await storage.chatToolRuns.getForUpdate(id);
-        const identity = (await storage.chatTurnCapabilityProfiles.findByTurn(run.turnId))?.identity;
+        const identity = await researchOwner(storage, run.sessionId, run.turnId);
         const current = run.result ?? {};
         if (
           !identity ||
@@ -65,7 +103,7 @@ export function researchCheckpoints(storage: Store) {
           !Number.isFinite(Date.parse(run.startedAt))
         )
           return;
-        const identity = (await storage.chatTurnCapabilityProfiles.findByTurn(run.turnId))?.identity;
+        const identity = await researchOwner(storage, run.sessionId, run.turnId);
         const session = await storage.sessions.getBySessionId(key.sessionId);
         if (
           !key.actorId ||

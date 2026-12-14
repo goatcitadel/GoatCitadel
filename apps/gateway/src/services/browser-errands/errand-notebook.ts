@@ -99,7 +99,24 @@ export function supportsObservation(passage: string, o: PageObservation): boolea
 
 export class ResearchNotebook {
   private rows: BrowserFinding[] = [];
+  // Keep full URLs in memory only. Two offers can share a seller, host and price.
+  private readonly listing = new WeakMap<BrowserFinding, string>();
   private seen = new Set<string>();
+  readFindings(toolArguments: string): unknown {
+    try {
+      return JSON.parse(toolArguments)?.findings;
+    } catch {
+      return undefined;
+    }
+  }
+
+  rejectedObservationFeedback() {
+    return {
+      type: "input_text",
+      text: "No new verified finding was recorded. The observation was repeated, incomplete, or unsupported by the current page. Check the listing itself, omit unknown fields, or pursue another source.",
+    };
+  }
+
   get findings() {
     return this.rows.map((f) => ({ ...f }));
   }
@@ -117,10 +134,15 @@ export class ResearchNotebook {
       if (!parsed.success) continue;
       const o = parsed.data;
       const row: BrowserFinding = { source, step, observedAt: new Date().toISOString(), ...o };
-      const key = signature(row);
+      const listing = new URL(url).href;
+      this.listing.set(row, listing);
+      const key = JSON.stringify([listing, signature(row)]);
       if (this.seen.has(key) || !(await verify(url, o))) continue;
       this.seen.add(key);
-      const prior = this.rows.find((r) => identity(r) === identity(row) && r.price !== undefined);
+      const prior = this.rows.find(
+        (r) => this.listing.get(r) === listing && identity(r) === identity(row) && r.price !== undefined,
+      );
+      if (!prior && this.rows.some((r) => r.source === source && signature(r) === signature(row))) continue;
       if (prior) {
         row.conflict =
           prior.conflict ||
@@ -133,7 +155,7 @@ export class ResearchNotebook {
           row.shipping ??= prior.shipping;
           row.stock ??= prior.stock;
           if (signature(row) === signature(prior)) continue;
-          this.seen.add(signature(row));
+          this.seen.add(JSON.stringify([listing, signature(row)]));
         }
         this.rows = this.rows.filter((r) => r !== prior);
       }
