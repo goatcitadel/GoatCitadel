@@ -954,7 +954,11 @@ function serializeSummarySource(turnIds: string[], messages: ChatMessageRecord[]
 }
 
 function hasRichMessageContent(message: ChatMessageRecord): boolean {
-  return Boolean(message.attachments?.length || message.parts?.length);
+  if (message.attachments?.length) return true;
+  // The send path always persists a text part. Only drop redundant framing.
+  const parts = message.parts;
+  if (!parts?.length) return false;
+  return parts.length !== 1 || parts[0]?.type !== "text" || parts[0].text !== message.content;
 }
 
 function isExactPrefix(prefix: string[], path: string[]): boolean {
