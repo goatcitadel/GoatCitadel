@@ -14,6 +14,24 @@ const box = {
 } as const;
 const passage = "Night City Beta Box 36 packs Store $90.00 In stock Shipping: $5.00";
 describe("Browser research", () => {
+  it("retains identical partial evidence per listing without counting duplicates as progress", async () => {
+    const book = new ResearchNotebook();
+    const verify = async () => true;
+    const partial = { ...box, shipping: undefined };
+    const second = url + "?sku=two";
+    expect(await book.observe([partial], url, 1, verify)).toBe(true);
+    expect(await book.observe([partial], second, 2, verify)).toBe(false);
+    expect(book.findings).toHaveLength(1);
+    expect(book.summary().split("\n")).toHaveLength(1);
+    expect(await book.observe([{ ...box, stock: undefined }], second, 3, verify)).toBe(true);
+    expect(book.best).toMatchObject({ step: 3, stock: "available", shipping: 5, subtotal: 95 });
+    expect(book.findings).toHaveLength(2);
+    expect(JSON.stringify(book.findings)).not.toContain("sku=two");
+    expect(await book.observe([partial], second, 4, verify)).toBe(false);
+    await book.observe([{ ...box, stock: undefined, shipping: 2 }], url, 5, verify);
+    expect(book.best).toMatchObject({ step: 5, subtotal: 92 });
+  });
+
   it("never combines same-price listings from the same seller", async () => {
     const book = new ResearchNotebook();
     await book.observe([{ ...box, shipping: undefined }], url, 1, async () => true);
