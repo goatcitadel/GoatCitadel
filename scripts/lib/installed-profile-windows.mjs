@@ -28,15 +28,17 @@ export function inspectLocalProfileStorage(activeRoot, storedRoot = activeRoot, 
     const postgres = database?.postgres;
     const driver = envDriver === "sqlite" || envDriver === "postgres" ? envDriver : database?.driver;
     const mode = effectiveEnv.GOATCITADEL_POSTGRES_MODE?.trim().toLowerCase() || postgres?.mode;
+    // A former bundled cluster can retain its native marker after switching to a managed host and port.
+    const external = (mode !== undefined && mode !== "bundled") || postgres?.connectionString ||
+      postgres?.connectionStringEnv || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING ||
+      effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING_ENV;
     if (nativeOnly) {
-      if (driver === "sqlite" || mode === "external" || postgres?.connectionString || postgres?.connectionStringEnv || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING ||
-        effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING_ENV) return [];
+      if (driver === "sqlite" || external) return [];
       postgresDirectories.add(effectiveEnv.GOATCITADEL_BUNDLED_POSTGRES_DATA_DIR?.trim() ||
         database?.bundledPostgres?.dataDir || "data/postgres");
       break;
     }
-    if (driver !== "sqlite" && (mode === "external" || postgres?.connectionString || postgres?.connectionStringEnv
-      || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING_ENV)) {
+    if (driver !== "sqlite" && external) {
       throw new Error("Reset and restore needs a local database. This profile uses an external PostgreSQL connection.");
     }
     if (driver === "sqlite") sqliteDirectories.add(assistant.dataDir ?? "data");
