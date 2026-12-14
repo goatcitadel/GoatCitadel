@@ -1,17 +1,17 @@
 # Security Policy
 
-Last updated: 2026-10-30
+Last updated: 2026-12-13
 
 ## Supported Versions
 
-The published product line is the `0.1.0-rc.1` release candidate, shipped as the GitHub prerelease `GoatCitadel 0.1.0 RC`. Workspace libraries such as `@goatcitadel/extensions-sdk` are versioned and published independently of the product. `@goatcitadel/extensions-sdk@1.0.0` is the last published version; the workspace's `2.0.0` is not published yet. Security fixes cover the package, but its retired add-on and integration-plugin helpers don't work with current GoatCitadel. Security support follows the current published release candidate first; source builds are supported at the current `main` commit only.
+GoatCitadel remains in beta while the 1.0 candidate is evaluated. Workspace libraries such as `@goatcitadel/extensions-sdk` are versioned and published independently of the product. `@goatcitadel/extensions-sdk@1.0.0` is the last published version; the workspace's `2.0.0` is not published yet. Security fixes cover the package, but its retired add-on and integration-plugin helpers don't work with current GoatCitadel. Security support follows the current published release candidate first; source builds are supported at the current `main` commit only.
 
 | Line | Supported |
 |---|---|
-| `0.1.0-rc.x` release candidate | Yes |
+| Current beta or release candidate | Yes |
 | Published workspace packages (today `@goatcitadel/extensions-sdk@1.0.0`, and `2.0.0` once it is published) | Yes |
 | `main` source builds | Best effort, current commit only |
-| The historical `v1.0.0` git tag and earlier prerelease builds | No |
+| Superseded prerelease builds | No |
 
 Fixes land on the current release candidate line. There is no long-term support branch, and older tags are not backported.
 

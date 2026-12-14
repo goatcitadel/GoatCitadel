@@ -312,6 +312,9 @@ if (
 if (/release-1\.0\.0/i.test(readme) || /latest published release is `v1\.0\.0`/i.test(readme)) {
   errors.push("README.md must not claim v1.0.0 as the current published release line.");
 }
+if (!/remains in beta/i.test(readme) || !readme.includes("(./docs/windows-unsigned.md)") || !/Stable requires a signed release/i.test(readme)) {
+  errors.push("README.md must distinguish the beta and unsigned manual route from signed Stable.");
+}
 for (const arch of ["x64", "arm64"]) {
   const installer = `GoatCitadel-Setup-windows-${arch}.exe`;
   if (!readme.includes("`" + installer + "`") || !readme.includes("`" + installer + ".sha256`")) {
@@ -719,14 +722,9 @@ for (const fileName of visualBaselineCoverage.unexpectedFiles) {
   );
 }
 
-// The root package carries the released product-line version (0.1.0 RC since
-// 2026-07-04); workspace packages stay on their independently published 1.0.0
-// line. The extensions SDK is the exception: it moved to 2.0.0 when integration
-// plugins and add-ons left it, though 1.0.0 stays its last published version
-// until 2.0.0 is tagged. A deliberate version bump must update this pin in the
-// same change.
+// Candidate source identity and the separately versioned SDK.
 const expectedPackageVersions = {
-  "package.json": "0.1.0-rc.1",
+  "package.json": "1.0.0",
   "packages/extensions-sdk/package.json": "2.0.0",
 };
 

@@ -57,7 +57,11 @@ $matrixUpgrade = $null -ne $UnsignedUpgradeProof
 $rollbackProof = $matrixUpgrade -and $UnsignedUpgradeProof["Rollback"] -eq $true
 $rollbackResult = $null
 $upgradeStorageBackend = "sqlite"
-$expectedBetaCommit = "627c83d8afa870f5278816a30b1677e29d7fda83"
+$expectedBetaCommit = $null
+if ($upgradeMode -and -not $matrixUpgrade) {
+  $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot "windows-upgrade-baselines.json") -Raw | ConvertFrom-Json -AsHashtable
+  $expectedBetaCommit = $pins["preview-0.9.18"].SourceCommit
+}
 if ($matrixUpgrade) {
   $runnerArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
   if (-not $upgradeMode -or $signedMode -or $env:GITHUB_ACTIONS -ne "true" -or
@@ -376,21 +380,12 @@ try {
     $betaManifest = Get-Content -LiteralPath (Join-Path $appHome "release-manifest.json") -Raw | ConvertFrom-Json
     if ($betaManifest.target -cne $Target -or $betaManifest.sourceCommit -cne $expectedBetaCommit -or
         [string]::IsNullOrWhiteSpace([string]$betaManifest.version) -or
-        (-not $matrixUpgrade -and $betaManifest.version -cne "0.9.2-beta.2") -or
+        (-not $matrixUpgrade -and $betaManifest.version -cne "0.9.18") -or
         $betaManifest.sourceModified -ne $false) {
       throw "Installed beta manifest does not match the pinned upgrade source."
     }
-    $originalNodePath = [Environment]::GetEnvironmentVariable("NODE_PATH", "Process")
-    try {
-      if ($Target -eq "windows-arm64" -and -not $matrixUpgrade) {
-        $env:NODE_PATH = New-BetaArm64SeedModulePath $appHome $detachedReleaseManifestPath (Join-Path $smokeRoot "beta-seed-modules")
-      }
-      $betaLaunchOutput = & $bundledNode $launcher launch --no-open --wait --json 2>$launchStderr
-      $betaLaunchExitCode = $LASTEXITCODE
-    }
-    finally {
-      [Environment]::SetEnvironmentVariable("NODE_PATH", $originalNodePath, "Process")
-    }
+    $betaLaunchOutput = & $bundledNode $launcher launch --no-open --wait --json 2>$launchStderr
+    $betaLaunchExitCode = $LASTEXITCODE
     $betaLaunchOutput | ForEach-Object { Redact-DiagnosticLine $_ } | Set-Content -LiteralPath $launchStdout -Encoding UTF8
     $betaLaunchLine = $betaLaunchOutput | Where-Object { $_.TrimStart().StartsWith("{") } | Select-Object -Last 1
     if ($betaLaunchExitCode -ne 0 -or -not $betaLaunchLine) {
@@ -402,8 +397,9 @@ try {
     }
     $betaSnapshot = New-BetaUpgradeProfile $betaLaunch.gatewayUrl
     if ($postgresBin) { $originalPostgresId = Get-UnsignedUpgradePostgresClusterId $postgresBin $upgradeRuntimeRoot }
-    Stop-InstalledProcesses
     if ($matrixUpgrade) {
+      # Stop only for disposable fault injection. The successful upgrade below starts live.
+      Stop-InstalledProcesses
       if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
       $refusal = @{ Installer = $installer; SetupArgs = $installerArgs; AppHome = $appHome; Scratch = $smokeRoot }
       $blockedBackupRoot = Join-Path $smokeRoot "file-blocking-backup-directory"
@@ -448,8 +444,7 @@ try {
         throw "Backup refusals changed the outgoing preview's seeded data."
       }
       $retrySnapshot = New-BetaUpgradeProfile $prior.gatewayUrl "Installer upgrade retry verification"
-      Stop-InstalledProcesses
-      if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
+      # The installer must release the running profile itself.
     }
     $env:GOATCITADEL_DEV_DIAGNOSTICS_ENABLED = "false"
   }
@@ -855,9 +850,10 @@ try {
     throw "Clean Windows install did not create its default SQLite database."
   }
 
-  Stop-InstalledProcesses
-  if ($postgresBin) { Stop-UnsignedUpgradePostgresCluster $postgresBin $upgradeRuntimeRoot }
-  Start-Sleep -Seconds 2
+  if (-not $upgradeMode) {
+    Stop-InstalledProcesses
+    Start-Sleep -Seconds 2
+  }
 
   if ($liveMode) {
     & $bundledNode (Join-Path $PSScriptRoot "windows-installed-live.mjs") `
@@ -883,6 +879,9 @@ try {
   ) -Wait -PassThru
   if ($uninstall.ExitCode -ne 0) {
     throw "Uninstaller exited with $($uninstall.ExitCode)"
+  }
+  if ($postgresBin -and (Test-Path -LiteralPath (Join-Path $upgradeRuntimeRoot "data/postgres/postmaster.pid"))) {
+    throw "The uninstaller left the managed PostgreSQL cluster running."
   }
   $uninstalled = $true
 
@@ -922,7 +921,7 @@ try {
       candidateVersion = $releaseManifest.version
       candidateCommit = $releaseManifest.sourceCommit
       candidateInstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-      betaSeedDependency = if ($Target -eq "windows-arm64" -and -not $matrixUpgrade) { "@img/sharp-win32-arm64 from the manifested candidate" } else { $null }
+      betaSeedDependency = $null
       retained = @("workspace", "chat transcript", "guidance file", "workspace setting", "uninstalled profile data")
     }
     if ($matrixUpgrade) {
@@ -991,7 +990,10 @@ finally {
             "/NORESTART"
           ) -Wait -PassThru
           if ($cleanup.ExitCode -eq 0) {
-            $uninstalled = $true
+            if ($postgresBin -and (Test-Path -LiteralPath (Join-Path $upgradeRuntimeRoot "data/postgres/postmaster.pid"))) {
+    throw "The uninstaller left the managed PostgreSQL cluster running."
+  }
+  $uninstalled = $true
           }
           else {
             $cleanupFailures.Add("Cleanup uninstaller exited with $($cleanup.ExitCode).")
