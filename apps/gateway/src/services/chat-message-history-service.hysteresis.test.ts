@@ -348,7 +348,7 @@ async function build(
     readTranscriptOrEmpty: vi.fn(async () => []),
     loadChatTurnSessionState: vi.fn(async () => state),
     buildUserMessageContent: vi.fn(async (record: ChatMessageRecord) =>
-      record.parts?.length
+      record.parts?.some((part) => part.type !== "text")
         ? [{ type: "text", text: record.content }, ...record.parts.map((part) => ({ ...part }))]
         : record.content,
     ),
@@ -453,6 +453,7 @@ function message(messageId: string, role: ChatMessageRecord["role"], content: st
     actorId: role === "assistant" ? "assistant" : "operator",
     sourceAuthority: role === "assistant" ? "agent_proposed" : "operator",
     content,
+    parts: role === "user" ? [{ type: "text", text: content }] : undefined,
     timestamp: "2026-07-13T00:00:00.000Z",
   };
 }
