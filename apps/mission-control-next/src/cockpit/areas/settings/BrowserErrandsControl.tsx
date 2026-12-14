@@ -1,3 +1,4 @@
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useQuery } from "@tanstack/react-query";
 import { CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS, type ChangePlanRecord } from "@goatcitadel/contracts";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
@@ -69,6 +70,12 @@ export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId
             {LABEL?.label}
           </h3>
           <p className="mt-1 text-sm text-fg-secondary">{LABEL?.description}</p>
+          <p className="mt-1 text-sm text-fg-secondary">
+            Browser Errands uses ChatGPT (Codex) even when Chat uses a different model.{" "}
+            <NativeOwnerLink href="/settings/models" scope="browser-errands">
+              Connect ChatGPT in Models
+            </NativeOwnerLink>
+          </p>
         </div>
       </div>
       <GovernedSettingLoadState

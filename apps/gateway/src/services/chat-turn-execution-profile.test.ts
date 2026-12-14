@@ -16,6 +16,7 @@ describe("chat turn execution profile", () => {
   it("keeps deep research, repo, URL, file, memory, and mutation prompts on the standard path", () => {
     const blockedPrompts = [
       "deep dive OpenClaw and Hermes Agent orchestration",
+      "Use Browser Errands to look up the cheapest Cyberpunk TCG booster box",
       "look up openclaw/openclaw and review the repo",
       "look up https://example.com and summarize the whole page",
       "find the test file that mentions browser.search",

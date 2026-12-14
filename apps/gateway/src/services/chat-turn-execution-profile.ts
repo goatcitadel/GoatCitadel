@@ -87,6 +87,7 @@ export function shouldUseQuickWebProfile(input: ResolveChatTurnExecutionProfileI
     return false;
   }
   if (
+    /\b(?:use|run|start|launch|via|using)\s+(?:the\s+|a\s+)?browser\s+errands?\b/i.test(content) ||
     DIRECT_URL_RE.test(content) ||
     hasPublicAmazonLookupIntent(content) ||
     DEEP_RESEARCH_RE.test(content) ||

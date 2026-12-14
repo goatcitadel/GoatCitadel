@@ -33,6 +33,19 @@ import { createErrandWebSearch } from "./errand-web-search.js";
 
 export const BROWSER_ERRAND_UTILITY_KIND = "browser_errand";
 
+/** Check before approval and again on execution without changing the approved request. */
+export function checkProvider(
+  request: ToolInvokeRequest,
+  provider: { getOpenAICodexOAuthStatus(): { connected: boolean } },
+): ToolInvokeRequest {
+  if (request.toolName === "browser.errand" && !provider.getOpenAICodexOAuthStatus().connected) {
+    throw new Error(
+      "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
+    );
+  }
+  return request;
+}
+
 export interface GatewayBrowserErrandInputs {
   config: GatewayRuntimeConfig;
   storage: AsyncStorage;
