@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
+import { observeMountedPresence } from "./mounted-presence.mjs";
 import { chooseWorkView, runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
 
 // Weekly scheduling is supported by the canonical simple-cron owner.
@@ -107,6 +107,7 @@ export async function runCockpitScheduleLifecycleProof({
           const theme = variant === "mobile" ? "light" : "dark";
           // New guided schedules default to the browser timezone; UTC keeps the expected default expression "0 9 * * *".
           browserContext = await browser.newContext({ viewport, colorScheme: theme, timezoneId: "UTC" });
+          const checkPresence = await observeMountedPresence(browserContext, stack.gatewayUrl);
           await browserContext.addInitScript((value) => {
             window.localStorage.setItem("goatcitadel.ui.shell.v1", "cockpit");
             window.localStorage.setItem("goatcitadel.ui.theme.v1", value);
@@ -395,12 +396,11 @@ export async function runCockpitScheduleLifecycleProof({
           const expectedPresence = await page.evaluate(() => ({
             workspaceId: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1"),
             clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id"),
-            leaseId: window.sessionStorage.getItem("goatcitadel.notification-lease-id"),
           }));
           await Promise.all(presence.map((item) => item.completed));
           for (const item of presence) {
             if (item.error) throw item.error;
-            assertCitadelPresenceHeartbeat(item, expectedPresence);
+            checkPresence(page, item, expectedPresence);
           }
           return {
             status: "passed",

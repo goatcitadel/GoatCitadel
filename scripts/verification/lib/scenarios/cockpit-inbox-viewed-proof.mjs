@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
+import { observeMountedPresence } from "./mounted-presence.mjs";
 
 export function assertInboxDeliverableProjection({ projection, workspaceId, task, deliverable }) {
   assert.equal(projection.authority, "derived_projection");
@@ -164,6 +164,7 @@ export async function runCockpitInboxViewedProof({ context, browser, stack, cita
           });
           const theme = variant === "mobile" ? "light" : "dark";
           browserContext = await browser.newContext({ viewport, colorScheme: theme });
+          const checkPresence = await observeMountedPresence(browserContext, stack.gatewayUrl);
           await browserContext.addInitScript((value) => {
             window.localStorage.setItem("goatcitadel.ui.shell.v1", "cockpit");
             window.localStorage.setItem("goatcitadel.ui.theme.v1", value);
@@ -329,12 +330,11 @@ export async function runCockpitInboxViewedProof({ context, browser, stack, cita
           const identity = await page.evaluate(() => ({
             workspaceId: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1"),
             clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id"),
-            leaseId: window.sessionStorage.getItem("goatcitadel.notification-lease-id"),
           }));
           await Promise.all(presence.map((entry) => entry.completed));
           for (const entry of presence) {
             if (entry.error) throw entry.error;
-            assertCitadelPresenceHeartbeat(entry, identity);
+            checkPresence(page, entry, identity);
           }
           outcome = {
             status: "passed",

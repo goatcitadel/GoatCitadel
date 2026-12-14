@@ -2704,7 +2704,12 @@ export async function runBackupRoundtripLane(context, _options = {}) {
             cwd: repoRoot,
             artifactRoot: path.join(context.artifactRoot, "diagnostics"),
             logName: "backup-roundtrip-restore-cli",
-            env: gatewayEnv,
+            // Probe the same disposable endpoint we just stopped, even with a live desktop on 8787.
+            env: {
+              ...gatewayEnv,
+              GATEWAY_HOST: new URL(stack.gatewayUrl).hostname,
+              GATEWAY_PORT: new URL(stack.gatewayUrl).port,
+            },
             omitEnv: gatewayEnvOmit,
           },
         );
