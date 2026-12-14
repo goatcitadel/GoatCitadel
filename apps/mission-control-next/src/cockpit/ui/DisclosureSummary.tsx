@@ -2,11 +2,16 @@ import type { ComponentProps } from "react";
 import { useControlWave, warmControlWave } from "./use-control-wave";
 
 /** Keeps the browser's own disclosure behavior and animates only its heading. */
-export function DisclosureSummary({ onClick, onFocus, onPointerEnter, ...props }: ComponentProps<"summary">) {
-  const { play } = useControlWave();
+export function DisclosureSummary({ onBlur, onClick, onFocus, onPointerEnter, ...props }: ComponentProps<"summary">) {
+  const { play, stop } = useControlWave();
   return (
     <summary
       {...props}
+      onBlur={(event) => {
+        // The wave snapshot sits above dialogs. Release it when focus moves to the next control.
+        stop();
+        onBlur?.(event);
+      }}
       onFocus={(event) => {
         onFocus?.(event);
         if (!event.defaultPrevented) warmControlWave();

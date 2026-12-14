@@ -46,13 +46,35 @@ describe.each([
     bridge.status = structuredClone(available);
     bridge.requestDesktopUpdate.mockReset().mockResolvedValue(undefined);
   });
-  it("keeps an unsigned notice separate from the installer action", async () => {
-    bridge.status = { ...available, phase: "idle", availableRelease: null, unsignedNoticeVersion: "1.0.1" };
+  it.each(["1.0.1", "0.9.19"])("shows the manual guide for %s alongside a Stable error", async (version) => {
+    bridge.status = {
+      ...available,
+      channel: "stable",
+      phase: "error",
+      message: "Stable verification failed.",
+      availableRelease: null,
+      unsignedNoticeVersion: version,
+    };
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(<Panel />);
     });
-    expect(JSON.stringify(renderer.toJSON())).toContain("releases/tag/windows-unsigned-1.0.1");
+    const output = JSON.stringify(renderer.toJSON());
+    expect(output).toContain("releases/tag/windows-unsigned-" + version);
+    expect(output).toContain("Stable verification failed.");
+    expect(renderer.root.findAllByType("button").some((button) => button.children.includes("Download"))).toBe(false);
+    expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+  it.each(["0.9", "00.9.19", "1.0.0.1", "1.0.0+build", "1.0.0/other"])("rejects invalid %s", async (version) => {
+    bridge.status = { ...available, phase: "idle", availableRelease: null, unsignedNoticeVersion: version };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("releases/tag/windows-unsigned-");
     expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
     await act(async () => {
       renderer.unmount();
@@ -249,7 +271,12 @@ describe("Cockpit rollback controls", () => {
       const confirm = () =>
         renderer.root.findAllByType("button").find(({ children }) => children.includes("Back up and roll back"));
       expect(confirm()).toBeTruthy();
-      expect(JSON.stringify(renderer.toJSON())).toContain("pre-rollback-2026-12-03");
+      const reviewText = JSON.stringify(renderer.toJSON());
+      expect(reviewText).toContain("pre-rollback-2026-12-03");
+      expect(reviewText).toContain("upgrade again to the version that created it");
+      expect(reviewText).toContain("separate offline step");
+      expect(reviewText).toContain("config/");
+      expect(reviewText).toContain("runtime-root/.env");
       await act(async () => {
         confirm()?.props.onClick();
       });
