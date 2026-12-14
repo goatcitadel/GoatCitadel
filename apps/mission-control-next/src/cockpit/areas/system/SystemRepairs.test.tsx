@@ -135,7 +135,9 @@ it("lists open findings in plain words, links each to the thing it names, and of
     ),
   );
   expect(container.querySelector("h1")?.textContent).toBe("Repairs");
-  expect(container.textContent).toContain("Stuck work GoatCitadel noticed, and what it fixed by itself.");
+  expect(container.textContent).toContain(
+    "Experimental. Review stuck work and any retries. Automatic repairs are off by default.",
+  );
   expect(container.textContent).toContain(
     "Now: On. A run that stopped after a temporary failure is retried once, at most 5 repairs an hour.",
   );

@@ -49,7 +49,7 @@ export function SystemRepairs() {
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Repairs"
-        description="Stuck work GoatCitadel noticed, and what it fixed by itself."
+        description="Experimental. Review stuck work and any retries. Automatic repairs are off by default."
         actions={
           <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
             <RefreshCw aria-hidden="true" className="size-4" /> Refresh repairs

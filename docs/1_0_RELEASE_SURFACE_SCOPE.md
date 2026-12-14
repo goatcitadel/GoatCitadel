@@ -36,7 +36,7 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/library` | `ship` | Inspect capability candidates, provenance and mesh availability. |
 | `/library/memory` | `ship` | Inspect and manage workspace memory through its saved records. |
 | `/library/notes` | `ship` | Browse and edit workspace notes. |
-| `/library/files` | `ship` | Browse files in the active workspace. |
+| `/library/files` | `ship` | Browse the installation’s shared files. Switching workspaces does not change this root. |
 | `/library/artifacts` | `ship` | Reopen artifacts and follow source evidence. |
 | `/library/agents` | `ship` | Inspect reusable agent profiles. |
 | `/library/knowledge` | `ship` | Inspect knowledge sources and review proposed imports. |
@@ -63,7 +63,7 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/system/dashboards` | `ship` | Manage saved layouts whose widgets read canonical data. |
 | `/system/browser-sessions` | `ship` | Inspect browser sessions and their granted access. |
 | `/system/improvement` | `experimental` | Inspect improvement proposals and their evidence. |
-| `/system/repairs` | `experimental` | See stuck work the detect-only repair sweep noticed; it watches and changes nothing. |
+| `/system/repairs` | `experimental` | Review stuck work and retry outcomes. Automatic retries are off by default and unavailable in remote-hardened mode. |
 | `/settings/general` | `ship` | Configure general and appearance defaults. |
 | `/settings/models` | `ship` | Configure providers, test connections and inspect model or local runtime options. |
 | `/settings/safety` | `ship` | Review approvals, trust policy and permission settings. |
@@ -90,7 +90,7 @@ The Classic route model and release registry own the compatibility table. [Class
 | `/library/knowledge` | `ship` | Inspect knowledge sources with source visibility and provenance links. |
 | `/library/notes` | `ship` | Capture workspace-scoped notes, checklists, reminders, and follow-up state outside learned-memory promotion. |
 | `/library/communications` | `ship` | Inspect mail, agenda, contacts, and approval-gated drafts without storing raw credentials or sending without approval. |
-| `/library/files` | `ship` | Browse uploaded and workspace files. |
+| `/library/files` | `ship` | Browse the shared installation file root across workspaces. |
 | `/library/artifacts` | `ship` | Reopen artifacts and expose linked run/source/decision provenance. |
 | `/library/prompt-packs` | `ship` | Author, export, benchmark, review prompt packs, and inspect model-comparison judgments. |
 | `/library/curator` | `experimental` | Skill-health proposals only; not release automation. |
