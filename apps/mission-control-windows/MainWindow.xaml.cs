@@ -230,6 +230,7 @@ public sealed partial class MainWindow : Window
                 throw new InvalidOperationException("WebView2 selected a different storage folder for this profile.");
             await view.EnsureCoreWebView2Async(environment, null);
             if (_cleanedUp) return;
+            view.CoreWebView2.Settings.IsStatusBarEnabled = false;
             _webViewDataFolder = userDataFolder;
             _startupDiagnostics?.RecordPhase("webview-initialized", browserVersion: environment.BrowserVersionString);
             _webMessageReceived = (sender, args) =>

@@ -225,6 +225,10 @@ export function FirstRunArea() {
                 <p className="text-sm text-fg-secondary">
                   Current tool approval rule: {describeToolApprovalMode(state.settings.toolApprovalMode)}.
                 </p>
+                <p className="text-sm text-fg-secondary">
+                  On a shared computer, other local users and apps may be able to read your chats and memory if sign-in
+                  is off or local connections skip it. Require sign-in for local connections before adding private data.
+                </p>
                 <ApprovalModeEditor control={approval} safeOnly />
                 {progress.safeApprovalMode ? (
                   <Button disabled={!setup.canKeep} onClick={() => void setup.keepCurrentRule()}>

@@ -3,6 +3,7 @@ import { startupReadRoutes } from "./routes/startup-reads.js";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import cors from "@fastify/cors";
+import { registerGatewayHostGuard } from "./gateway-host-guard.js";
 import rateLimit from "@fastify/rate-limit";
 import { MISSION_CONTROL_SHELL_CSP } from "@goatcitadel/policy-engine";
 import { enterRequestAttribution } from "@goatcitadel/storage";
@@ -177,6 +178,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
       lifecycle: sharedHostLifecycle,
       activateImmediately: false,
     });
+    registerGatewayHostGuard(app);
     installEmptyBodyTolerantJsonParser(app);
     const allowedOrigins = resolveAllowedOrigins();
     const allowTailnetDevOrigins = resolveAllowTailnetDevOrigins();
