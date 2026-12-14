@@ -49,6 +49,7 @@ import {
   normalizeToolProtocolRetryRequest,
   insertMemoryContextMessage,
   isAuthoritativeChatDispatchError,
+  parseParenthesizedHttpStatus,
   shouldAttemptCrossProviderFallback,
   shouldReportProviderRetryCooldownExhausted,
   shouldRetryToolProtocolError,
@@ -123,14 +124,18 @@ export type { LlmCompletionHost } from "./llm-completion-host.js";
 // A regional restriction, policy refusal or unknown 403 must not be routed around.
 function backupAccountFailure(error: Error): string | undefined {
   const failure = classifyProviderFailure(error);
-  if (/\b(region|restricted|unsupported|forbidden by policy|not available)\b/i.test(error.message)) return;
+  const status = parseParenthesizedHttpStatus(error.message);
+  if (/\b(region|restricted|unsupported|policy|not available)\b/i.test(error.message.replace(/[_-]/g, " "))) return;
   if (
     failure === "auth_denial" &&
-    (/\(401\)/.test(error.message) || /credential|api[ _-]?key|token expired|authentication/i.test(error.message))
+    (status === 401 || /credential|api[ _-]?key|token expired|authentication/i.test(error.message))
   ) {
     return "A configured backup could not sign in. Trying the next authorized model.";
   }
-  if (failure === "business_denial" && /\(402\)|billing|payment|credits?|subscription/i.test(error.message)) {
+  if (
+    failure === "business_denial" &&
+    (status === 402 || /billing|payment|credits?|subscription/i.test(error.message))
+  ) {
     return "A configured backup reported a billing problem. Trying the next authorized model.";
   }
 }
@@ -578,8 +583,8 @@ export async function createChatCompletion(
             break fallbackLoop;
           }
           // Only the admitted, pre-output backup chain can advance on account failures.
-          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) {
-            const reason = backupAccountFailure(lastError);
+          if (!shouldAttemptCrossProviderFallback(lastError)) {
+            const reason = authorizedFallbacks ? backupAccountFailure(lastError) : undefined;
             if (reason && fallbackOrdinal + 1 < fallbacks.length) {
               routing.fallbackReason = reason;
               continue fallbackLoop;
@@ -1326,8 +1331,8 @@ export async function* createChatCompletionStream(
             break;
           }
           // Only the admitted, pre-output backup chain can advance on account failures.
-          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) {
-            const reason = backupAccountFailure(lastError);
+          if (!shouldAttemptCrossProviderFallback(lastError)) {
+            const reason = authorizedFallbacks ? backupAccountFailure(lastError) : undefined;
             if (reason && fallbackOrdinal + 1 < fallbacks.length) {
               routing.fallbackReason = reason;
               continue fallbackLoop;

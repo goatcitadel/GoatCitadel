@@ -259,7 +259,7 @@ export function isProviderQuotaExhaustedError(error: Error): boolean {
 
 // A status is a 3-digit code directly inside parentheses, e.g. "(429)" or "(503 Service Unavailable)".
 // "(4096 tokens)" must not read as 409.
-function parseParenthesizedHttpStatus(message: string): number | undefined {
+export function parseParenthesizedHttpStatus(message: string): number | undefined {
   const match = message.match(/\((\d{3})(?=[)\s:])/);
   return match ? Number(match[1]) : undefined;
 }
