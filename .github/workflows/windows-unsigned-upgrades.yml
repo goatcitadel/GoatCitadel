@@ -3,18 +3,23 @@ name: Windows Unsigned Upgrades
 on:
   workflow_dispatch:
     inputs:
+      candidate_run:
+        description: Successful unsigned release-installers.yml run with both beta upgrade proofs
+        required: true
+        type: string
       candidate_commit:
         description: Full source SHA of the combined Windows candidate
         required: true
         type: string
       candidate_version:
         description: Version to embed in the unsigned candidate
-        default: 1.0.0-rc.1
+        default: 1.0.0
         required: true
         type: string
 
 permissions:
   contents: read
+  actions: read
 
 env:
   PNPM_VERSION: 10.31.0
@@ -87,30 +92,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm package:windows-msix --allow-unsigned --version $env:CANDIDATE_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm package:bundle --target $env:TARGET --version $env:CANDIDATE_VERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm package:windows --target $env:TARGET --version $env:CANDIDATE_VERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Bind the installer and manifest to this commit
+      - name: Verify and download the actual acceptance candidate
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER: ${{ inputs.candidate_run }}
         run: |
-          $manifestPath = "artifacts/installers/bundles/GoatCitadel-$env:CANDIDATE_VERSION-$env:TARGET/app/release-manifest.json"
-          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-          if ($manifest.sourceCommit -cne $env:CANDIDATE_COMMIT -or $manifest.sourceModified -ne $false -or
-              $manifest.target -cne $env:TARGET -or $manifest.version -cne $env:CANDIDATE_VERSION) {
-            throw "The unsigned bundle does not describe the pinned clean candidate."
-          }
-          $asset = "GoatCitadel-Setup-$env:TARGET.exe"
-          $installer = "artifacts/installers/windows/$asset"
-          if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'NotSigned') {
-            throw "The unsigned lane requires an unsigned installer."
-          }
+          if ($env:PRODUCER -cnotmatch '^[1-9][0-9]+$') { throw "Invalid run" }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PRODUCER" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.conclusion -cne "success" -or $run.event -cne "workflow_dispatch" -or
+              $run.path -cne ".github/workflows/release-installers.yml" -or $run.head_sha -cne $env:CANDIDATE_COMMIT -or
+              $run.head_repository.full_name -cne $env:GITHUB_REPOSITORY) { throw "Candidate producer mismatch" }
           $out = Join-Path $env:RUNNER_TEMP 'windows-upgrade-candidate'
-          New-Item -ItemType Directory -Path $out | Out-Null
-          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          Copy-Item -LiteralPath $installer -Destination $out
-          Copy-Item -LiteralPath $manifestPath -Destination $out
-          Set-Content -LiteralPath (Join-Path $out "$asset.sha256") -Value "$digest *$asset"
+          foreach ($suffix in 'unsigned-package-smoke-assets','unsigned-manifest','beta-upgrade-proof') {
+            gh run download $env:PRODUCER --repo $env:GITHUB_REPOSITORY --name "$env:TARGET-$suffix" --dir $out
+            if ($LASTEXITCODE) { throw "Missing acceptance artifact $suffix" }
+          }
+          $manifests = @(Get-ChildItem -LiteralPath $out -Recurse -Filter 'release-manifest.json' -File)
+          if ($manifests.Count -ne 1) { throw "Expected one payload manifest" }
+          if ($manifests[0].DirectoryName -ne $out) { Copy-Item -LiteralPath $manifests[0].FullName -Destination $out }
+          $proof = Get-Content -LiteralPath (Join-Path $out "$env:TARGET-beta-upgrade-proof.json") -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath (Join-Path $out "GoatCitadel-Setup-$env:TARGET.exe")).Hash.ToLowerInvariant()
+          if ($proof.candidateCommit -cne $env:GITHUB_SHA -or $proof.candidateInstallerSha256 -cne $hash -or
+              $proof.candidateVersion -cne $env:CANDIDATE_VERSION -or $proof.target -cne $env:TARGET) { throw "Candidate digest or identity mismatch" }
       - name: Build a rollback-aware predecessor from the pinned source
         shell: pwsh
         run: |
@@ -144,7 +148,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [windows-x64, windows-arm64]
-        preview: [preview-0.9.10-r2, preview-0.9.11, f11-retained]
+        preview: [preview-0.9.17, preview-0.9.18, f11-retained]
         storage: [sqlite, bundled-postgres]
         include:
           - target: windows-x64

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][ValidateSet("windows-x64", "windows-arm64")][string]$Target,
-  [Parameter(Mandatory)][ValidateSet("preview-0.9.10-r2", "preview-0.9.11", "f11-retained")][string]$Preview,
+  [Parameter(Mandatory)][ValidateSet("preview-0.9.17", "preview-0.9.18", "f11-retained")][string]$Preview,
   [Parameter(Mandatory)][ValidateSet("sqlite", "bundled-postgres")][string]$StorageBackend,
   [Parameter(Mandatory)][ValidatePattern("^[0-9a-f]{40}$")][string]$CandidateCommit,
   [Parameter(Mandatory)][string]$CandidateVersion
@@ -17,22 +17,7 @@ if ($env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hoste
   throw "Upgrade proof requires the pinned candidate on its disposable native Windows GitHub runner."
 }
 
-$previews = @{
-  "preview-0.9.10-r2" = @{
-    SourceCommit = "0dd1d656c6cbb7fccec8fd3cb62a9f37ad190755"
-    Installers = @{
-      "windows-x64" = "ce1a186e537469d552882322a8a9e67c986d11840676d61b76a980c3497bc410"
-      "windows-arm64" = "7bd3ee52535b402cb60aee55f4eeb6c431b08ebbaee82e5be048d22707f23c75"
-    }
-  }
-  "preview-0.9.11" = @{
-    SourceCommit = "3574f4432897cc900afda8c8797670ebbf0cc61c"
-    Installers = @{
-      "windows-x64" = "51ba160bdf01075c8c92adea140ad2a7a40188ae7576ea8e29b9d96a8edc64e7"
-      "windows-arm64" = "5ace06aff409f422d567b2fe80123e40e1e68f6cdf366c80b531a0994061e62e"
-    }
-  }
-}
+$previews = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-upgrade-baselines.json') -Raw | ConvertFrom-Json -AsHashtable
 $source = $previews[$Preview]
 $asset = "GoatCitadel-Setup-$Target.exe"
 $candidateDirectory = Join-Path $env:RUNNER_TEMP "windows-upgrade-candidate"

@@ -4,6 +4,15 @@ All notable changes to GoatCitadel are documented in this file.
 
 ## [Unreleased]
 
+### Windows 1.0 candidate
+
+- Setup verifies a backup before stopping the installation's own local PostgreSQL cluster. Direct upgrade proof targets 0.9.17 and 0.9.18 on both Windows architectures and both bundled storage choices.
+- Gateway checks the requested host. Shared computers should require authentication even on loopback.
+- Browser Errands requires ChatGPT (Codex). Recovery checks the durable Chat admission when there is no legacy profile. Shopping costs stay tied to one listing.
+- Plain text can compact even when stored as text parts. A failed backup model can advance to another authorized backup before any output or effects.
+- [Unsigned Windows builds](./docs/windows-unsigned.md) have manual download notices, separate from signed Stable.
+
+
 ### Added
 
 - A skill a plugin left behind can be removed from Capabilities › Skills (**Remove skill**, `POST /api/v1/capabilities/skills/removals`). It is a Skill Hub `remove` step that always waits for your approval, with the two-step review, even when "Apply my Settings and Capabilities changes without asking first" is on, and it deletes only the skill's runtime folder (when it still matches its check), its runtime record and its saved state (on or off, pinned, its saved note and stored idle snapshot), so installing it again doesn't bring those back. Its past use in Chat is still counted in Capabilities › Skills. The check and every approval, settlement and evidence record stay, and the same source can be checked and installed again afterwards.

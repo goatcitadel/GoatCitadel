@@ -1,0 +1,16 @@
+{
+  "preview-0.9.17": {
+    "SourceCommit": "89ad89d89ca986908c5a57085327cce122c7c588",
+    "Installers": {
+      "windows-x64": "3e1a4a1bacaaae94cfe2cece6c3f0d2023e607145a64dadc9c3fc78d8118f81f",
+      "windows-arm64": "b7bd85aafb7f16fad24fab45db2f98d6f1bc1725cfb2ce10ce24b1d8945effc2"
+    }
+  },
+  "preview-0.9.18": {
+    "SourceCommit": "3f0d7679b2323c082e3ce8a559663ff06cac95a7",
+    "Installers": {
+      "windows-x64": "1407342b455e36e298a84ff4a966ba5e2ca219128e30c9f4b94691f3c315cfcd",
+      "windows-arm64": "9a8d94f2a0b6741bde1966e468a441f91576916e8db1aa16a4c6d9a1ce9a6d26"
+    }
+  }
+}

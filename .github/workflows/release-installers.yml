@@ -15,7 +15,7 @@ on:
           - "true"
           - "false"
       beta_upgrade:
-        description: "Also test an unattended upgrade from the pinned 0.9.2 Beta 2 installer"
+        description: "Also test an unattended upgrade from the pinned 0.9.18 installer"
         type: boolean
         default: false
       recall_x64_only:
@@ -242,12 +242,10 @@ jobs:
           foreach ($upgrade in @($false, ('${{ inputs.beta_upgrade }}' -eq 'true')) | Select-Object -Unique) {
             $upgradeOptions = @{}
             if ($upgrade) {
-              $beta = Join-Path $env:RUNNER_TEMP "GoatCitadel-Setup-${{ matrix.target }}-beta.2.exe"
-              $betaHashes = @{
-                "windows-x64" = "ec92babd695001161f69738381765f494592722ff2b0f9a27a13891c4663ff99"
-                "windows-arm64" = "da8fdd91039dc2614912439d36467328101c90d8136b81c953607d3ec78f0798"
-              }
-              Invoke-WebRequest -Uri "https://github.com/goatcitadel/GoatCitadel/releases/download/preview-0.9.2-beta.2/GoatCitadel-Setup-${{ matrix.target }}.exe" -OutFile $beta -TimeoutSec 180
+              $beta = Join-Path $env:RUNNER_TEMP "GoatCitadel-Setup-${{ matrix.target }}-baseline.exe"
+              $pins = Get-Content scripts/packaging/windows-upgrade-baselines.json -Raw | ConvertFrom-Json -AsHashtable
+              $betaHashes = $pins["preview-0.9.18"].Installers
+              Invoke-WebRequest -Uri "https://github.com/goatcitadel/GoatCitadel/releases/download/preview-0.9.18/GoatCitadel-Setup-${{ matrix.target }}.exe" -OutFile $beta -TimeoutSec 180
               $upgradeOptions = @{
                 ScratchRoot = Join-Path $env:RUNNER_TEMP "beta-upgrade"
                 BetaInstallerPath = $beta
@@ -280,6 +278,14 @@ jobs:
           path: |
             artifacts/installers/windows/GoatCitadel-Setup-${{ matrix.target }}.exe
             artifacts/installers/windows/GoatCitadel-Setup-${{ matrix.target }}.exe.sha256
+          if-no-files-found: error
+
+      - name: Retain the unsigned candidate payload manifest
+        if: github.event_name == 'workflow_dispatch' && inputs.allow_unsigned == 'true' && inputs.beta_upgrade
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.target }}-unsigned-manifest
+          path: artifacts/installers/bundles/GoatCitadel-*-${{ matrix.target }}/app/release-manifest.json
           if-no-files-found: error
 
       - name: Upload Windows beta upgrade evidence

@@ -302,18 +302,15 @@ if (!/contractVerified/i.test(readme)) {
 if (/late beta/i.test(readme) || /release-0\.9/i.test(readme) || /before `1\.0`/i.test(readme)) {
   errors.push("README.md must not describe GoatCitadel as late-beta or resurrect the retired 0.9 pre-release line.");
 }
-// The published product line is the 0.1.0 release candidate (single GitHub
-// prerelease `GoatCitadel 0.1.0 RC`, tag 0.1.0-rc.1); the `1.0` contract docs
-// remain the product-scope vocabulary. A deliberate release renumber must
-// update the badge, the Release line row, and these assertions together.
-if (!/release-0\.1\.0--rc\.1/i.test(readme)) {
-  errors.push("README.md must expose the 0.1.0-rc.1 release-candidate badge.");
+// The package version identifies the candidate bytes. Publication is a separate decision.
+if (!/badge\/release-beta-/i.test(readme)) {
+  errors.push("README.md must show the beta badge pending acceptance.");
 }
 if (/release-1\.0\.0/i.test(readme) || /latest published release is `v1\.0\.0`/i.test(readme)) {
   errors.push("README.md must not claim v1.0.0 as the current published release line.");
 }
-if (!/published release line is the `0\.1\.0-rc\.1` release candidate/i.test(readme)) {
-  errors.push("README.md must name the 0.1.0-rc.1 release candidate as the published release line.");
+if (!/\| Release line \| Beta\..*windows-unsigned\.md.*Stable requires a signed release/i.test(readme)) {
+  errors.push("README.md must distinguish the unsigned manual route from signed Stable.");
 }
 if (!/offline_restore_required/i.test(readme) || !/offline-only/i.test(readme)) {
   errors.push("README.md must describe filesystem-backed restore as offline-only and name the offline_restore_required live-route response.");
@@ -726,14 +723,9 @@ for (const fileName of visualBaselineCoverage.unexpectedFiles) {
   );
 }
 
-// The root package carries the released product-line version (0.1.0 RC since
-// 2026-07-04); workspace packages stay on their independently published 1.0.0
-// line. The extensions SDK is the exception: it moved to 2.0.0 when integration
-// plugins and add-ons left it, though 1.0.0 stays its last published version
-// until 2.0.0 is tagged. A deliberate version bump must update this pin in the
-// same change.
+// Candidate source identity and the separately versioned SDK.
 const expectedPackageVersions = {
-  "package.json": "0.1.0-rc.1",
+  "package.json": "1.0.0",
   "packages/extensions-sdk/package.json": "2.0.0",
 };
 

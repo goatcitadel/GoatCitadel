@@ -24,18 +24,26 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PUBLISHED_TAG: ${{ inputs.published_tag || github.event.release.tag_name }}
     steps:
-      - name: Keep the two newest published prereleases
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/packaging
+      - name: Keep pinned upgrade sources and the two newest previews
         shell: bash
         run: |
           set -euo pipefail
           releases_endpoint="repos/${GITHUB_REPOSITORY}/releases"
+          pins=$(jq -ce 'keys | select(length > 0)' scripts/packaging/windows-upgrade-baselines.json)
           stale_release_ids=$(
             gh api --paginate --slurp "$releases_endpoint?per_page=100" |
-              jq -r --arg published_tag "$PUBLISHED_TAG" '
+              jq -r --argjson pins "$pins" --arg published_tag "$PUBLISHED_TAG" '
                 [ .[][] | select(.draft == false and .prerelease == true and .published_at != null) ]
                 | unique_by(.id)
                 | if any(.[]; .tag_name == $published_tag) then
-                    sort_by(.published_at, .id) | reverse | .[2:] | .[].id
+                    map(select(.tag_name | startswith("preview-"))) |
+                    sort_by(.published_at, .id) | reverse | .[2:] | .[] |
+                    select(.tag_name as $tag | $pins | index($tag) == null) | .id
                   else
                     error("The published prerelease is missing from the release list")
                   end
