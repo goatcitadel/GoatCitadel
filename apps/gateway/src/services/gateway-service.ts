@@ -1556,7 +1556,10 @@ export class GatewayService {
       // services populate. Same contract as scheduleManage: policy/approval/
       // audit fire first in `engine.invoke`.
       subagentFanout: (request) => this.subagentFanout.execute(request),
-      runBrowserErrand: (request) => this.browserErrandService.run(request),
+      runBrowserErrand: (request) => {
+        this.assertErrandProviderReady();
+        return this.browserErrandService.run(request);
+      },
       runDesktopErrand: (request) => this.desktopErrandService.run(request),
       getChatSessionStatus: (sessionId) => this.chatSessionStatusService.getModelProjection(sessionId),
       previewChatReminder: async (request) => {
@@ -9194,10 +9197,19 @@ export class GatewayService {
     return this.databaseCutoverService.verify(input);
   }
 
+  private assertErrandProviderReady(): void {
+    if (!this.llmService.getOpenAICodexOAuthStatus().connected) {
+      throw new Error(
+        "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
+      );
+    }
+  }
+
   public async invokeTool(
     request: ToolInvokeRequest,
     options?: ToolInvocationRuntimeOptions,
   ): Promise<ToolInvokeResult> {
+    if (request.toolName === "browser.errand") this.assertErrandProviderReady();
     return this.toolInvocationCoordinator.invokeTool(request, options);
   }
 
