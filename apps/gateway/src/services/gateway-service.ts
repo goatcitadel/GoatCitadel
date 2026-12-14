@@ -466,7 +466,7 @@ import { createBackgroundLearningQueueRuntime } from "./gateway/background-learn
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
 import * as chatAttachmentService from "./chat-attachment-service.js";
 import { createGatewayErrandPressGuard } from "./browser-errands/errand-approval-press-guard.js";
-import { createGatewayBrowserErrandService } from "./browser-errands/browser-errand-composition.js";
+import * as browserErrands from "./browser-errands/browser-errand-composition.js";
 import { createGatewayDesktopErrandService } from "./desktop-errands/desktop-errand-composition.js";
 import type { DesktopErrandHostPort, DesktopErrandService } from "./desktop-errands/desktop-errand-service.js";
 import type { BrowserErrandService } from "./browser-errands/browser-errand-service.js";
@@ -1556,10 +1556,8 @@ export class GatewayService {
       // services populate. Same contract as scheduleManage: policy/approval/
       // audit fire first in `engine.invoke`.
       subagentFanout: (request) => this.subagentFanout.execute(request),
-      runBrowserErrand: (request) => {
-        this.assertErrandProviderReady();
-        return this.browserErrandService.run(request);
-      },
+      runBrowserErrand: (request) =>
+        this.browserErrandService.run(browserErrands.checkProvider(request, this.llmService)),
       runDesktopErrand: (request) => this.desktopErrandService.run(request),
       getChatSessionStatus: (sessionId) => this.chatSessionStatusService.getModelProjection(sessionId),
       previewChatReminder: async (request) => {
@@ -2594,7 +2592,7 @@ export class GatewayService {
       readDiscordPairings: () => this.readDiscordPairings(),
     };
     this.desktopErrandService = createGatewayDesktopErrandService(errandInputs, options.desktopErrandHost);
-    this.browserErrandService = createGatewayBrowserErrandService({
+    this.browserErrandService = browserErrands.createGatewayBrowserErrandService({
       ...errandInputs,
       isEnabled: () => this.isFeatureEnabled("browserErrandsEnabled"),
       sendChannelMessage: (input) => this.commsSend(input, OWN_DELIVERY),
@@ -9197,20 +9195,11 @@ export class GatewayService {
     return this.databaseCutoverService.verify(input);
   }
 
-  private assertErrandProviderReady(): void {
-    if (!this.llmService.getOpenAICodexOAuthStatus().connected) {
-      throw new Error(
-        "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
-      );
-    }
-  }
-
   public async invokeTool(
     request: ToolInvokeRequest,
     options?: ToolInvocationRuntimeOptions,
   ): Promise<ToolInvokeResult> {
-    if (request.toolName === "browser.errand") this.assertErrandProviderReady();
-    return this.toolInvocationCoordinator.invokeTool(request, options);
+    return this.toolInvocationCoordinator.invokeTool(browserErrands.checkProvider(request, this.llmService), options);
   }
 
   private remoteWorkerExecutionOwnersCache?: ReturnType<typeof createRemoteWorkerExecutionOwners>;
