@@ -4,21 +4,37 @@ import { spawnSync } from "node:child_process";
 import { parseEnv } from "node:util";
 import { directoryExists } from "./installed-profile-recovery.mjs";
 
-export function inspectLocalProfileStorage(activeRoot, storedRoot = activeRoot, env = process.env) {
+export function stopInstalledNativePostgres(root, env = process.env) {
+  if (!directoryExists(root)) return;
+  // Only a cluster marked as native inside this installation can be stopped.
+  // The shared helper rechecks the PID, start time, command line and data directory.
+  const directories = inspectLocalProfileStorage(root, root, env, true);
+  stopProfilePostgres(directories.filter(directory =>
+    readProfileFile(path.join(directory, ".goatcitadel-native-bundled-postgres")) !== undefined));
+}
+
+export function inspectLocalProfileStorage(activeRoot, storedRoot = activeRoot, env = process.env, nativeOnly = false) {
   const fileEnv = parseEnv(readProfileFile(path.join(storedRoot, ".env")) ?? "");
   const effectiveEnv = { ...fileEnv, ...env };
   const configDir = path.join(storedRoot, "config");
   const canonical = directoryExists(configDir) ? readConfig(path.join(configDir, "goatcitadel.json")) : null;
   const split = directoryExists(configDir) ? readConfig(path.join(configDir, "assistant.config.json")) : null;
 
-  const postgresDirectories = new Set(["data/postgres"]);
+  const postgresDirectories = new Set(nativeOnly ? [] : ["data/postgres"]);
   const sqliteDirectories = new Set();
   const envDriver = effectiveEnv.GOATCITADEL_DATABASE_DRIVER?.trim().toLowerCase();
-  for (const assistant of [canonical?.assistant ?? {}, split ?? {}]) {
+  for (const assistant of nativeOnly ? [canonical?.assistant ?? split ?? {}] : [canonical?.assistant ?? {}, split ?? {}]) {
     const database = assistant.database;
     const postgres = database?.postgres;
     const driver = envDriver === "sqlite" || envDriver === "postgres" ? envDriver : database?.driver;
     const mode = effectiveEnv.GOATCITADEL_POSTGRES_MODE?.trim().toLowerCase() || postgres?.mode;
+    if (nativeOnly) {
+      if (driver === "sqlite" || mode === "external" || postgres?.connectionString || postgres?.connectionStringEnv || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING ||
+        effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING_ENV) return [];
+      postgresDirectories.add(effectiveEnv.GOATCITADEL_BUNDLED_POSTGRES_DATA_DIR?.trim() ||
+        database?.bundledPostgres?.dataDir || "data/postgres");
+      break;
+    }
     if (driver !== "sqlite" && (mode === "external" || postgres?.connectionString || postgres?.connectionStringEnv
       || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING || effectiveEnv.GOATCITADEL_POSTGRES_CONNECTION_STRING_ENV)) {
       throw new Error("Reset and restore needs a local database. This profile uses an external PostgreSQL connection.");
