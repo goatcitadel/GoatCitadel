@@ -178,7 +178,17 @@ public sealed class DesktopUpdateService : IDisposable
             Status.InstalledVersion, Status.InstalledCommit, _installedSequence) ? candidate : null;
         // One unverifiable release must not hide a good update, but it must not read as "up to date" either:
         // when nothing newer verified, report the failure and leave the ETag uncached so the next check retries.
-        if (available is null && lastVerificationError is not null) throw lastVerificationError;
+        if (available is null && lastVerificationError is not null)
+        {
+            _preferences = _preferences with { Etag = null, CachedRelease = null };
+            _cachedStableEvidence = null;
+            ReportError(lastVerificationError, Status with
+            {
+                UnsignedNoticeVersion = unsignedNotice, AvailableRelease = null,
+                DownloadedPath = null, DownloadedBytes = 0,
+            });
+            return;
+        }
         string? downloaded = null;
         if (available is not null)
         {
@@ -371,7 +381,7 @@ public sealed class DesktopUpdateService : IDisposable
     }
 
     private void SetStatus(DesktopUpdateStatus value) { Status = value; Changed?.Invoke(value); }
-    private void ReportError(Exception error)
+    private void ReportError(Exception error, DesktopUpdateStatus? status = null)
     {
         var next = error is DesktopUpdateRateLimitException limited ? limited.RetryAt : _now().AddMinutes(5);
         _preferences = _preferences with { NextCheckAt = next,
@@ -380,7 +390,7 @@ public sealed class DesktopUpdateService : IDisposable
         try { _store.Write(_preferences); }
         catch (Exception storageError) when (storageError is IOException or UnauthorizedAccessException)
         { storageMessage = " Update preferences could not be saved: " + storageError.Message; }
-        SetStatus(Status with { Phase = "error", NextCheckAt = next,
+        SetStatus((status ?? Status) with { Phase = "error", NextCheckAt = next,
             Message = error is OperationCanceledException ? "Update operation timed out or was cancelled. You can retry."
                 : error is HttpRequestException ? "GitHub could not be reached. Your installed app is unchanged."
                 : error is JsonException or KeyNotFoundException or InvalidOperationException ? "Update metadata was invalid. Try again later."

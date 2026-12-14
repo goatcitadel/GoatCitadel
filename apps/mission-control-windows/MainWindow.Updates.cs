@@ -262,8 +262,9 @@ public sealed partial class MainWindow
                 XamlRoot = Content.XamlRoot,
                 Title = $"Roll back to {choice.Version}?",
                 Content = $"Changes since {choice.RestorePointAt?.ToLocalTime():g} will leave the running copy. "
-                    + $"The installer must first create and verify {choice.RecoveryBackupName}. Restoring it is a separate offline step. "
-                    + "Keep separate copies of other files and be ready to reconnect accounts.",
+                    + $"The installer must first create and verify {choice.RecoveryBackupName}. "
+                    + "To recover those changes, upgrade again to the version that created it. Then restore the recovery backup in a separate offline step. "
+                    + "The backup includes settings under config/. Save runtime-root/.env and other files separately. You may need to reconnect accounts.",
                 PrimaryButtonText = "Back up and roll back",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,

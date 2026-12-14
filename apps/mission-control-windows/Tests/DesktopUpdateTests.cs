@@ -13,20 +13,59 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 [TestClass]
 public class DesktopUpdateTests
 {
-    [TestMethod]
-    public void NoticesRequireNewerImmutableUnsignedBuildsWithBothInstallers()
+    private static JsonElement UnsignedRelease(string version = "1.0.1", bool immutable = true, int count = 7)
     {
         var files = new[] { "windows-unsigned.json", "INSTALL.md", "SHA256SUMS",
             "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-arm64.exe",
             "GoatCitadel-Setup-windows-x64.exe.sha256", "GoatCitadel-Setup-windows-arm64.exe.sha256" };
-        JsonElement Releases(bool immutable, int count) => JsonSerializer.SerializeToElement(new[] {
-            new { tag_name = "windows-unsigned-1.0.1", prerelease = true, draft = false, immutable,
-                assets = files.Take(count).Select(name => new { name, state = "uploaded" }) }
+        return JsonSerializer.SerializeToElement(new {
+            tag_name = "windows-unsigned-" + version, prerelease = true, draft = false, immutable,
+            assets = files.Take(count).Select(name => new { name, state = "uploaded" })
         });
-        Assert.AreEqual("1.0.1", DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 7), "1.0.0"));
-        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(false, 7), "1.0.0"));
-        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 6), "1.0.0"));
-        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 7), "1.0.1"));
+    }
+
+    [TestMethod]
+    public void NoticesRequireNewerImmutableUnsignedBuildsWithBothInstallers()
+    {
+        static JsonElement Releases(params JsonElement[] items) => JsonSerializer.SerializeToElement(items);
+        var complete = Releases(UnsignedRelease());
+        Assert.AreEqual("1.0.1", DesktopUpdatePolicy.FindUnsignedNotice(complete, "1.0.0"));
+        Assert.AreEqual("1.0.1", DesktopUpdatePolicy.FindUnsignedNotice(complete, "1.0.0+reset.1"));
+        Assert.AreEqual("0.9.19", DesktopUpdatePolicy.FindUnsignedNotice(Releases(UnsignedRelease("0.9.19")), "0.9.18"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(UnsignedRelease(immutable: false)), "1.0.0"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(UnsignedRelease(count: 6)), "1.0.0"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(complete, "1.0.1"));
+        var mixed = Releases(UnsignedRelease("1.0.2"), UnsignedRelease("1.1.0", count: 6), UnsignedRelease(),
+            UnsignedRelease("1.2.0+reset.1"), UnsignedRelease("1.2.0.1"), UnsignedRelease("2.0"), UnsignedRelease("02.0.0"));
+        Assert.AreEqual("1.0.2", DesktopUpdatePolicy.FindUnsignedNotice(mixed, "1.0.0-rc.1+reset.1"));
+    }
+
+    [TestMethod]
+    public async Task FailedStableVerificationPublishesOnlyTheCurrentManualNotice()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var stable = Release(stable: true);
+        var requests = 0;
+        var http = new DesktopUpdateHttp(new Handler(request =>
+        {
+            Assert.AreEqual(DesktopUpdatePolicy.ReleasesUrl, request.RequestUri!.ToString());
+            Assert.AreEqual(0, request.Headers.IfNoneMatch.Count);
+            return Json(++requests == 1 ? $"[{UnsignedRelease()},{stable}]" : $"[{stable}]");
+        }));
+        using var service = new DesktopUpdateService(_root, http, () => now, "x64",
+            (_, _) => throw new IOException("Stable verification failed."));
+        await service.SetChannelAsync("stable");
+        Assert.AreEqual("error", service.Status.Phase);
+        Assert.AreEqual("Stable verification failed.", service.Status.Message);
+        Assert.AreEqual("1.0.1", service.Status.UnsignedNoticeVersion);
+        Assert.IsNull(service.Status.AvailableRelease);
+        Assert.IsNull(service.Status.DownloadedPath);
+        Assert.IsNull(service.Status.LastSuccessfulCheck);
+        now = service.Status.NextCheckAt!.Value;
+        await service.CheckAsync(true);
+        Assert.AreEqual(2, requests);
+        Assert.IsNull(service.Status.UnsignedNoticeVersion);
+        Assert.IsNull(service.Status.AvailableRelease);
     }
 
     [TestMethod]

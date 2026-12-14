@@ -1,6 +1,6 @@
 /** Never use a release-provided URL or download action here. */
 export function UnsignedUpdateNotice({ version }: { version?: string | null }) {
-  if (!version || !/^[1-9]\d*\.\d+\.\d+$/.test(version)) return null;
+  if (!version || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return null;
   return (
     <p className="text-sm text-fg-secondary">
       Unsigned Windows {version} is available. Windows cannot verify the publisher.{" "}

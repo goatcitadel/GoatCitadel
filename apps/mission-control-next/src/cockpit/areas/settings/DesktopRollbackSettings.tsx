@@ -104,11 +104,12 @@ export function DesktopRollbackSettings({
             <p className="text-sm text-fg-secondary">
               Changes made since this restore point will be lost from the running copy. Setup must first verify the
               recovery backup <strong className="break-words font-mono text-fg">{selected.recoveryBackupName}</strong>.
-              Restoring that backup is a separate offline step.
+              To recover those changes, upgrade again to the version that created it. Then restore the recovery backup
+              in a separate offline step.
             </p>
             <p className="text-sm text-fg-secondary">
-              The backup covers the SQLite database, transcripts, audit logs and configuration. Keep separate copies of
-              other files and be ready to reconnect accounts.
+              The backup covers the SQLite database, transcripts, audit logs and settings under config/. Save
+              runtime-root/.env and other files separately. You may need to reconnect accounts.
             </p>
             {!current ? (
               <p id={staleDescription} className="text-sm text-status-failed">

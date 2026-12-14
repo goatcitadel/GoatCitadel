@@ -3,9 +3,13 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { TechnicalDetails } from "./TechnicalDetails";
-const { prefs, play } = vi.hoisted(() => ({ prefs: { showTechnicalDetails: false }, play: vi.fn() }));
+const { prefs, play, stop } = vi.hoisted(() => ({
+  prefs: { showTechnicalDetails: false },
+  play: vi.fn(),
+  stop: vi.fn(),
+}));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => prefs }));
-vi.mock("./use-control-wave", () => ({ useControlWave: () => ({ play }), warmControlWave: vi.fn() }));
+vi.mock("./use-control-wave", () => ({ useControlWave: () => ({ play, stop }), warmControlWave: vi.fn() }));
 it("defers expensive fields until the summary opens, then keeps them mounted", () => {
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -65,6 +69,8 @@ it("controls secondary payloads without resetting mounted review or removing dec
     act(() => summary.dispatchEvent(click));
     expect(click.defaultPrevented).toBe(false);
     expect(play).toHaveBeenCalledExactlyOnceWith(summary, summary, click, { preserveText: true });
+    act(() => summary.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(stop).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("Revision 7");
     prefs.showTechnicalDetails = false;
     act(() => root.render(<Review />));

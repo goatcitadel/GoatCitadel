@@ -611,9 +611,23 @@ An installed Windows build can offer up to two earlier versions under **Settings
 
 The integrated rollback path supports SQLite. PostgreSQL profiles require an offline database recovery procedure and the app refuses to roll back those profiles. The Windows unsigned upgrade workflow exercises SQLite rollback and PostgreSQL refusal on x64 and ARM64. Preparing a rollback verifies the reviewed backup and installer. Startup stays available if shutdown fails or the desktop cannot hand off to Setup. After the app exits, the helper verifies the selection again and blocks startup immediately before launching Setup. If Windows confirms that Setup could not start, the helper can release only its own new hold while the original build is still installed. An interrupted handoff, a failed Setup, or a failed restore can leave a startup hold. Keep the installer log, rollback journal, and pre-rollback backup while recovering the profile.
 
+To recover later changes after a rollback, upgrade again to the version that created the recovery backup. Restore that backup in a separate offline step. Keep a separate, secure copy of `runtime-root/.env`. The backup includes JSON settings under `config/` and excludes the profile's `.env` file.
+
 ## Browser Automation Prerequisite
 
-Interactive Windows Setup can provision Playwright Chromium. Silent installs skip this step. Check browser readiness before starting a Browser Errand and use the installed repair flow if Chromium is missing. Browser Errands also requires a ChatGPT (Codex) connection even when Chat uses another provider.
+Interactive Windows Setup can download **Chromium runtime for browser errands**. Silent installs skip this step. Browser Errands also requires a ChatGPT (Codex) connection even when Chat uses another provider.
+
+For an installed Windows package with missing Chromium, sign in as the Windows user who will run the errands and connect to the internet. Run the same Playwright command that Setup uses in PowerShell. Replace the default install folder if you chose another location.
+
+```powershell
+$install = Join-Path $env:LOCALAPPDATA 'GoatCitadel'
+$node = Join-Path $install 'app\runtime\node\node.exe'
+$playwright = Join-Path $install 'app\gateway\node_modules\playwright\cli.js'
+& $node $playwright install chromium
+if ($LASTEXITCODE -ne 0) { throw 'Chromium installation failed.' }
+```
+
+Check browser readiness again before starting an errand. System › Repairs does not install Chromium.
 
 If you are running from a raw source clone, install Chromium once with:
 
