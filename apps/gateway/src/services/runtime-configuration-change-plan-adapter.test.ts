@@ -335,6 +335,26 @@ describe("RuntimeConfigurationChangePlanAdapter", () => {
       ).risk,
     ).toBe("danger");
   });
+  it.each([
+    [0, "$0.00"],
+    [0.0000001, "$0.0000001"],
+    [1e-30, "$1e-30"],
+  ] as const)("shows the exact daily cap of %s before and after saving", async (limitUsd, display) => {
+    const adapter = new RuntimeConfigurationChangePlanAdapter({
+      ...authCredentialDeps,
+      getSettings: async () => settings({ automaticBackgroundUsdCap: 0.0000002 }),
+      updateSettings: async () => settings({ revision: 8, automaticBackgroundUsdCap: limitUsd }),
+    });
+    const request = {
+      kind: "runtime_configuration",
+      change: { operation: "automatic_background_budget", limitUsd },
+    } as const;
+    const prepared = await adapter.prepare(context, request);
+    expect(prepared.summary).toBe(`Change the daily cap from $0.0000002 to ${display}.`);
+    const outcome = await adapter.apply(context, { request, target: prepared.target } as ChangePlanRecord);
+    expect(outcome.result?.summary).toBe(`Automatic background budget is ${display} per UTC day.`);
+  });
+
   it("maps only registered typed operations to the settings owner", async () => {
     const updateSettings = vi.fn(async (input) => settings({ revision: 8, budgetMode: input.budgetMode }));
     const adapter = new RuntimeConfigurationChangePlanAdapter({
