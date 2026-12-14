@@ -1,3 +1,4 @@
+import { UnsignedUpdateNotice } from "./UnsignedUpdateNotice";
 import type { DesktopUpdateChannel } from "@goatcitadel/contracts";
 import { NativeCard } from "../native-routes/NativeRoutePageLayout";
 import { NativeButton } from "../native-routes/primitives";
@@ -25,6 +26,7 @@ export function DesktopUpdatesPanel() {
               Installed: <strong>{status.installedVersion}</strong>
               {status.installedCommit ? <span> · {status.installedCommit.slice(0, 8)}</span> : null}
             </p>
+            <UnsignedUpdateNotice version={status.unsignedNoticeVersion} />
             <SettingsField label="Update channel">
               <select
                 className="mc-next-settings-input"

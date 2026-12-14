@@ -102,12 +102,13 @@ export function DesktopRollbackSettings({
               </div>
             </dl>
             <p className="text-sm text-fg-secondary">
-              Changes made since this restore point will be lost from the running copy. They stay in backup{" "}
-              <strong className="break-words font-mono text-fg">{selected.recoveryBackupName}</strong>, which you can
-              restore after you upgrade again.
+              Changes made since this restore point will be lost from the running copy. Setup must first verify the
+              recovery backup <strong className="break-words font-mono text-fg">{selected.recoveryBackupName}</strong>.
+              Restoring that backup is a separate offline step.
             </p>
             <p className="text-sm text-fg-secondary">
-              GoatCitadel must create and verify the recovery backup before switching versions.
+              The backup covers the SQLite database, transcripts, audit logs and configuration. Keep separate copies of
+              other files and be ready to reconnect accounts.
             </p>
             {!current ? (
               <p id={staleDescription} className="text-sm text-status-failed">

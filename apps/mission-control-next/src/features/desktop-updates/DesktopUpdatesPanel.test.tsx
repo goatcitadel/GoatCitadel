@@ -46,6 +46,18 @@ describe.each([
     bridge.status = structuredClone(available);
     bridge.requestDesktopUpdate.mockReset().mockResolvedValue(undefined);
   });
+  it("keeps an unsigned notice separate from the installer action", async () => {
+    bridge.status = { ...available, phase: "idle", availableRelease: null, unsignedNoticeVersion: "1.0.1" };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    expect(JSON.stringify(renderer.toJSON())).toContain("releases/tag/windows-unsigned-1.0.1");
+    expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
   it("names the card App updates in both shells", async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => {
