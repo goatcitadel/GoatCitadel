@@ -609,7 +609,8 @@ function targetResourceId(request: ChangePlanRuntimeConfigurationRequest): strin
 }
 
 const settingLabel = (value: string) => value.replaceAll("_", " ");
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
+const formatBudget = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
 
 function describe(request: ChangePlanRuntimeConfigurationRequest, settings: RuntimeSettings) {
   switch (request.change.operation) {
@@ -626,8 +627,8 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
     case "automatic_background_budget":
       return {
         title: "Set automatic background budget",
-        summary: `Change the daily cap from ${usd.format(settings.automaticBackgroundUsdCap ?? 0.25)} to ${usd.format(request.change.limitUsd)}.`,
-        completedSummary: `Automatic background budget is ${usd.format(request.change.limitUsd)} per UTC day.`,
+        summary: `Change the daily cap from ${formatBudget(settings.automaticBackgroundUsdCap ?? 0.25)} to ${formatBudget(request.change.limitUsd)}.`,
+        completedSummary: `Automatic background budget is ${formatBudget(request.change.limitUsd)} per UTC day.`,
         impact:
           request.change.limitUsd === 0
             ? "Paid automatic background calls stop. Eligible local models remain available."
