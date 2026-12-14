@@ -275,10 +275,7 @@ const readme = await readFile(path.join(root, "README.md"), "utf8");
 if (!/mesh-core/i.test(readme) || !/verify:mesh:readiness/i.test(readme) || !/evidence-gated/i.test(readme)) {
   errors.push("README.md must describe mesh-core readiness as evidence-gated by verify:mesh:readiness.");
 }
-if (
-  !/NPU sidecar maturity or local-inference completeness as a `1\.0` signal/i.test(readme) ||
-  !/retired from the shipped 1\.0 source and installer/i.test(readme)
-) {
+if (!/NPU sidecar is retired from the shipped 1\.0 source and installer/i.test(readme)) {
   errors.push("README.md must keep the NPU sidecar retired from the shipped 1.0 path.");
 }
 if (!/docs\/1_0_CONTRACT\.md/.test(readme)) {
@@ -293,49 +290,45 @@ if (!/visible `beta` integrations in Mission Control now expose real operator ac
 if (!/verify:visual:regression` compares checked-in shell and route baselines/i.test(readme)) {
   errors.push("README.md must describe verify:visual:regression as baseline comparison, not screenshot capture only.");
 }
-if (!/verify:backup:roundtrip` now restores and verifies the full minimum operator backup set/i.test(readme)) {
-  errors.push("README.md must describe verify:backup:roundtrip as restoring the full minimum operator backup set.");
+if (!/verify:backup:roundtrip` restores and verifies the full minimum operator backup set.*SQLite/i.test(readme)) {
+  errors.push("README.md must describe the full minimum backup set and SQLite scope of verify:backup:roundtrip.");
 }
 if (!/contractVerified/i.test(readme)) {
   errors.push("README.md must describe backup verify as reporting contractVerified minimum-set truth.");
 }
-if (/late beta/i.test(readme) || /release-0\.9/i.test(readme) || /before `1\.0`/i.test(readme)) {
-  errors.push("README.md must not describe GoatCitadel as late-beta or resurrect the retired 0.9 pre-release line.");
+// Windows previews have their own tags. The workspace package version and the
+// 1.0 product contract do not identify the installers on GitHub Releases.
+if (/late beta|before `1\.0`|release-0\.9|release-0\.1\.0--rc\.1|published release line.*0\.1\.0-rc\.1/i.test(readme)) {
+  errors.push("README.md must not advertise obsolete beta or release-candidate builds.");
 }
-// The published product line is the 0.1.0 release candidate (single GitHub
-// prerelease `GoatCitadel 0.1.0 RC`, tag 0.1.0-rc.1); the `1.0` contract docs
-// remain the product-scope vocabulary. A deliberate release renumber must
-// update the badge, the Release line row, and these assertions together.
-if (!/release-0\.1\.0--rc\.1/i.test(readme)) {
-  errors.push("README.md must expose the 0.1.0-rc.1 release-candidate badge.");
+const releasesUrl = "https://github.com/goatcitadel/GoatCitadel/releases";
+if (
+  !readme.includes(`href="${releasesUrl}"><img alt="Unsigned Windows preview"`) ||
+  !readme.includes(`[GitHub Releases](${releasesUrl})`) ||
+  !/\*\*unsigned Windows preview\*\*/i.test(readme)
+) {
+  errors.push("README.md must link to GitHub Releases and mark the preview unsigned in setup and the badge.");
 }
 if (/release-1\.0\.0/i.test(readme) || /latest published release is `v1\.0\.0`/i.test(readme)) {
   errors.push("README.md must not claim v1.0.0 as the current published release line.");
 }
-if (!/published release line is the `0\.1\.0-rc\.1` release candidate/i.test(readme)) {
-  errors.push("README.md must name the 0.1.0-rc.1 release candidate as the published release line.");
+for (const arch of ["x64", "arm64"]) {
+  const installer = `GoatCitadel-Setup-windows-${arch}.exe`;
+  if (!readme.includes("`" + installer + "`") || !readme.includes("`" + installer + ".sha256`")) {
+    errors.push(`README.md must name the Windows preview installer ${installer} and its matching checksum.`);
+  }
 }
 if (!/offline_restore_required/i.test(readme) || !/offline-only/i.test(readme)) {
   errors.push("README.md must describe filesystem-backed restore as offline-only and name the offline_restore_required live-route response.");
 }
-if (!/verify:catalog:parity` now executes the runtime-backed operator action classes declared in its parity scenario/i.test(readme)) {
-  errors.push("README.md must describe verify:catalog:parity as runtime action proof.");
-}
-if (!/Proof-type shorthand/i.test(readme) || !/Architecture debt guard/i.test(readme)) {
+if (!/What the specialized checks cover/i.test(readme) || !/Architecture debt guard/i.test(readme)) {
   errors.push("README.md must label verification lanes by proof type, including the architecture debt guard.");
 }
-if (
-  !/verify:catalog:parity` now executes the runtime-backed operator action classes declared in its parity scenario[\s\S]*it is a parity sample, not proof every future visible catalog entry has a live action/i.test(
-    readme,
-  )
-) {
+if (!/verify:catalog:parity` runs the actions.*against the runtime.*limited to that sample/i.test(readme)) {
   errors.push("README.md must describe verify:catalog:parity as a parity sample, not complete product-wide proof.");
 }
-if (
-  !/verify:agentic:proof` is targeted contract\/behavior proof/i.test(readme) ||
-  !/not live end-to-end product proof/i.test(readme)
-) {
-  errors.push("README.md must describe verify:agentic:proof as targeted proof, not complete product-wide or live E2E proof.");
+if (!/verify:agentic:proof` checks recorded delegation.*does not run a live end-to-end test/i.test(readme)) {
+  errors.push("README.md must distinguish targeted verify:agentic:proof checks from a live end-to-end test.");
 }
 if (!/multi-user RBAC is not shipped/i.test(readme) || !/gateway auth is deployment-level/i.test(readme)) {
   errors.push("README.md must keep auth posture clear that multi-user RBAC is not shipped for 1.0.");
@@ -880,10 +873,10 @@ function validateReleaseEvidenceCounts(source, canonicalRoutes) {
 function validateReadmeRouteCounts(source, canonicalRoutes) {
   const expectedCounts = countReleaseStatuses(canonicalRoutes);
   const match = source.match(
-    /current visible route surface is (\d+) routes: (\d+) `ship`, (\d+) `needs_release_polish`, and (\d+) `experimental`/i,
+    /Classic has (\d+) visible routes \((\d+) `ship`, (\d+) `needs_release_polish`, and (\d+) `experimental`\)/i,
   );
   if (!match) {
-    errors.push("README.md must declare the current visible route status counts in the Current Release Truth table.");
+    errors.push("README.md must declare the current visible route status counts for Classic.");
     return;
   }
   const actual = {
