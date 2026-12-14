@@ -14,6 +14,22 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 public class DesktopUpdateTests
 {
     [TestMethod]
+    public void NoticesRequireNewerImmutableUnsignedBuildsWithBothInstallers()
+    {
+        var files = new[] { "windows-unsigned.json", "INSTALL.md", "SHA256SUMS",
+            "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-arm64.exe",
+            "GoatCitadel-Setup-windows-x64.exe.sha256", "GoatCitadel-Setup-windows-arm64.exe.sha256" };
+        JsonElement Releases(bool immutable, int count) => JsonSerializer.SerializeToElement(new[] {
+            new { tag_name = "windows-unsigned-1.0.1", prerelease = true, draft = false, immutable,
+                assets = files.Take(count).Select(name => new { name, state = "uploaded" }) }
+        });
+        Assert.AreEqual("1.0.1", DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 7), "1.0.0"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(false, 7), "1.0.0"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 6), "1.0.0"));
+        Assert.IsNull(DesktopUpdatePolicy.FindUnsignedNotice(Releases(true, 7), "1.0.1"));
+    }
+
+    [TestMethod]
     public void RollbackHandoffIsBoundToTheReviewedPreparation()
     {
         using var host = Process.GetCurrentProcess();

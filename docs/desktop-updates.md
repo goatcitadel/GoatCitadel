@@ -1,5 +1,7 @@
 # Windows daily installation and updates
 
+[Unsigned Windows 1.0](./windows-unsigned.md) uses an informational link and manual verification. Older preview builds without desktop-update.json require manual discovery. A windows-unsigned tag never enters the Stable or Preview installer selection.
+
 The native Windows host owns update checks, preferences, notifications, and downloads. It can check GitHub from the tray or startup recovery screen even when the Gateway cannot start. Settings → General contains the same controls; the shell shows an update badge.
 
 ## Channels and installation

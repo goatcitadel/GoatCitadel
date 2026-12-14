@@ -41,6 +41,7 @@ export interface DesktopUpdateStatus {
   channel: DesktopUpdateChannel;
   phase: "idle" | "checking" | "available" | "downloading" | "downloaded" | "error";
   installedVersion: string;
+  unsignedNoticeVersion?: string | null;
   installedCommit: string | null;
   rollbackOptions?: DesktopRollbackOption[];
   availableRelease: DesktopUpdateRelease | null;

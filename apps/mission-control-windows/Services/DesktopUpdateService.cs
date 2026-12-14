@@ -115,6 +115,7 @@ public sealed class DesktopUpdateService : IDisposable
             _checkedThisProcess ? _preferences.Etag : null, token);
         DesktopUpdateRelease? candidate = null;
         DesktopUpdateEvidence? candidateEvidence = null;
+        var unsignedNotice = Status.UnsignedNoticeVersion;
         IOException? lastVerificationError = null;
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
@@ -126,6 +127,7 @@ public sealed class DesktopUpdateService : IDisposable
             var text = await DesktopUpdateHttp.ReadBoundedAsync(response, 2 * 1024 * 1024, token);
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.ValueKind != JsonValueKind.Array) throw new IOException("GitHub returned invalid update metadata.");
+            unsignedNotice = DesktopUpdatePolicy.FindUnsignedNotice(document.RootElement, Status.InstalledVersion);
             var inspected = 0;
             var channelReleases = document.RootElement.EnumerateArray().Where(release =>
                 !release.GetProperty("draft").GetBoolean()
@@ -207,11 +209,13 @@ public sealed class DesktopUpdateService : IDisposable
         SetStatus(Status with
         {
             Phase = available is null ? "idle" : downloaded is null ? "available" : "downloaded",
+            UnsignedNoticeVersion = unsignedNotice,
             AvailableRelease = available, LastSuccessfulCheck = _preferences.LastSuccessfulCheck,
             NextCheckAt = _preferences.NextCheckAt, DownloadedPath = downloaded,
             DownloadedBytes = downloaded is null ? 0 : available!.Installer.SizeBytes,
             Message = downloaded is not null ? ReadyToInstallMessage(available!)
                 : available is not null ? "An update is available. Download and install when you are ready."
+                : unsignedNotice is not null ? $"Unsigned Windows {unsignedNotice} is available for manual download in App updates."
                 : candidate is null && Status.Channel == "stable" ? "No stable release available."
                 : candidate is null ? "No newer complete preview release available." : "You are up to date.",
         });

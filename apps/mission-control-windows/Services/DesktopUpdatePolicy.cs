@@ -8,6 +8,35 @@ public static class DesktopUpdatePolicy
 {
     public const string Repository = "goatcitadel/GoatCitadel";
     public const string ReleasesUrl = "https://api.github.com/repos/" + Repository + "/releases?per_page=100";
+    // Informational only. This never creates a release eligible for download or install.
+    public static string? FindUnsignedNotice(JsonElement releases, string installed)
+    {
+        if (!System.Version.TryParse(installed.Split('-')[0], out var current)) return null;
+        const string prefix = "windows-unsigned-";
+        System.Version? latest = null;
+        string[] files = ["windows-unsigned.json", "INSTALL.md", "SHA256SUMS",
+            "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-arm64.exe",
+            "GoatCitadel-Setup-windows-x64.exe.sha256", "GoatCitadel-Setup-windows-arm64.exe.sha256"];
+        foreach (var item in releases.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("tag_name", out var name) || name.ValueKind != JsonValueKind.String ||
+                name.GetString() is not string tag || !tag.StartsWith(prefix, StringComparison.Ordinal) ||
+                !System.Version.TryParse(tag[prefix.Length..], out var version) || version.Build < 0 ||
+                version.Revision >= 0 || tag != prefix + version || version <= current || (latest is not null && version <= latest) ||
+                !item.TryGetProperty("prerelease", out var pre) || pre.ValueKind != JsonValueKind.True ||
+                !item.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
+                !item.TryGetProperty("immutable", out var locked) || locked.ValueKind != JsonValueKind.True ||
+                !item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) continue;
+            var uploaded = assets.EnumerateArray().Where(asset => asset.ValueKind == JsonValueKind.Object &&
+                asset.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String &&
+                state.GetString() == "uploaded" && asset.TryGetProperty("name", out var file) &&
+                file.ValueKind == JsonValueKind.String).Select(asset => asset.GetProperty("name").GetString()).ToHashSet();
+            if (files.All(uploaded.Contains)) latest = version;
+        }
+        return latest?.ToString();
+    }
+
     public const string ManifestName = "desktop-update.json";
     public const long MaxInstallerBytes = 2L * 1024 * 1024 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

@@ -1,3 +1,4 @@
+import { UnsignedUpdateNotice } from "../../../features/desktop-updates/UnsignedUpdateNotice";
 import { useState } from "react";
 import { formatBytes } from "@goatcitadel/mission-control-shared/content/format";
 import { Dialog } from "../../ui/Dialog";
@@ -45,6 +46,7 @@ export function DesktopUpdateSettings() {
           <p className="text-sm text-fg-secondary">
             Installed: <strong className="text-fg">{status.installedVersion}</strong>
           </p>
+          <UnsignedUpdateNotice version={status.unsignedNoticeVersion} />
           {offered ? null : buildDetails}
           <label className="block text-sm text-fg-secondary">
             Update channel
