@@ -2499,9 +2499,11 @@ describe("admitted Chat provider fallback", () => {
       };
       try {
         await invoke("cooled", streamFirst, ["backup-model", "secondary-model"]);
-        backupFailure = new Error("Access denied (401)");
+        backupFailure = new Error("Chat completion failed (401 Unauthorized): unauthorized");
         await invoke("expired-account", streamFirst, ["backup-model", "secondary-model"]);
-        backupFailure = new Error("Billing suspended (402)");
+        backupFailure = new Error("Messages failed (401 ): unauthorized");
+        await invoke("empty-status", !streamFirst, ["backup-model", "secondary-model"]);
+        backupFailure = new Error("Messages failed (402 ): account suspended");
         await invoke("billing", !streamFirst, ["backup-model", "secondary-model"]);
         backupFailure = undefined;
         await invoke("other-session", !streamFirst, ["backup-model"]);
@@ -2528,6 +2530,52 @@ describe("admitted Chat provider fallback", () => {
       }
     },
   );
+
+  it.each([
+    ["Messages failed (403 Forbidden): denied (401 Unauthorized)", true],
+    ["Messages failed (401 Unauthorized): forbidden by policy", true],
+    ["Messages failed (401 Unauthorized): organization_policy_denied", true],
+    ["Messages failed (401 Unauthorized): region restricted", true],
+    ["Messages failed (401 Unauthorized): unauthorized", false],
+  ] as const)("stops both transports on %s (admitted chain: %s)", async (message, admitted) => {
+    const calls: string[] = [];
+    const fail = (request: ChatCompletionRequest): never => {
+      const model = request.model ?? "primary-model";
+      calls.push(model);
+      throw new Error(model === "primary-model" ? "primary offline" : message);
+    };
+    const fallbacks = [
+      { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+      { providerId: "backup", model: "unused-model", allowLocalToCloud: false },
+    ];
+    const host = createCompletionHost({ completion: async (request) => fail(request), fallbacks });
+    host.llmService.chatCompletionsStream = vi.fn(async function* (request: ChatCompletionRequest) {
+      yield fail(request);
+    }) as never;
+    const request = () =>
+      admitted ? authorizeTestRequest(host, createRequest(), { fallbacks }).request : createRequest();
+    await expect(createChatCompletion(host, request())).rejects.toThrow(message);
+    expect((await collectStream(createChatCompletionStream(host, request()))).error?.message).toContain(message);
+    expect(calls).toEqual(["primary-model", "backup-model", "primary-model", "backup-model"]);
+  });
+
+  it("never advances after a backup has streamed output, even on a formatted 401", async () => {
+    const host = createHost(async function* (request) {
+      if (request.providerId === "primary") throw new Error("primary offline");
+      yield { model: request.model, choices: [{ delta: { content: "partial" } }] };
+      throw new Error("Messages failed (401 Unauthorized): unauthorized");
+    });
+    const input = authorizeTestRequest(host, createRequest(), {
+      fallbacks: [
+        { providerId: "backup", model: "backup-model", allowLocalToCloud: false },
+        { providerId: "backup", model: "unused-model", allowLocalToCloud: false },
+      ],
+    });
+    const result = await collectStream(createChatCompletionStream(host, input.request));
+    expect(result.error?.message).toContain("401 Unauthorized");
+    expect(host.llmService.chatCompletionsStream).toHaveBeenCalledTimes(2);
+    expect(input.revalidate).toHaveBeenCalledTimes(1);
+  });
 
   it("uses exactly the admitted target once and invokes both live guards", async () => {
     const calls: string[] = [];
