@@ -99,8 +99,8 @@ export function supportsObservation(passage: string, o: PageObservation): boolea
 
 export class ResearchNotebook {
   private rows: BrowserFinding[] = [];
-  // Keep full URLs in memory only. Two offers can share a seller, host and price.
-  private readonly listing = new WeakMap<BrowserFinding, string>();
+  // Identical findings share a display row. Keep each verified URL private and split it off on change.
+  private readonly listings = new WeakMap<BrowserFinding, Set<string>>();
   private seen = new Set<string>();
   readFindings(toolArguments: string): unknown {
     try {
@@ -135,14 +135,12 @@ export class ResearchNotebook {
       const o = parsed.data;
       const row: BrowserFinding = { source, step, observedAt: new Date().toISOString(), ...o };
       const listing = new URL(url).href;
-      this.listing.set(row, listing);
       const key = JSON.stringify([listing, signature(row)]);
       if (this.seen.has(key) || !(await verify(url, o))) continue;
       this.seen.add(key);
       const prior = this.rows.find(
-        (r) => this.listing.get(r) === listing && identity(r) === identity(row) && r.price !== undefined,
+        (r) => this.listings.get(r)?.has(listing) && identity(r) === identity(row) && r.price !== undefined,
       );
-      if (!prior && this.rows.some((r) => r.source === source && signature(r) === signature(row))) continue;
       if (prior) {
         row.conflict =
           prior.conflict ||
@@ -157,8 +155,18 @@ export class ResearchNotebook {
           if (signature(row) === signature(prior)) continue;
           this.seen.add(JSON.stringify([listing, signature(row)]));
         }
-        this.rows = this.rows.filter((r) => r !== prior);
+        const urls = this.listings.get(prior)!;
+        urls.delete(listing);
+        if (!urls.size) this.rows = this.rows.filter((r) => r !== prior);
       }
+      const duplicate = this.rows.find(
+        (r) => r.source === source && !!r.conflict === !!row.conflict && signature(r) === signature(row),
+      );
+      if (duplicate) {
+        this.listings.get(duplicate)!.add(listing);
+        continue;
+      }
+      this.listings.set(row, new Set([listing]));
       if (row.price !== undefined && row.shipping !== undefined && row.stock === "available") {
         row.subtotal = Math.round((row.price + row.shipping + (row.fees ?? 0)) * 100) / 100;
       }
