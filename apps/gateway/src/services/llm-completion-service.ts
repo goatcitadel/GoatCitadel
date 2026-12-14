@@ -120,6 +120,21 @@ function resolvePrimaryCompletionModel(
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
 
+// A regional restriction, policy refusal or unknown 403 must not be routed around.
+function backupAccountFailure(error: Error): string | undefined {
+  const failure = classifyProviderFailure(error);
+  if (/\b(region|restricted|unsupported|forbidden by policy|not available)\b/i.test(error.message)) return;
+  if (
+    failure === "auth_denial" &&
+    (/\(401\)/.test(error.message) || /credential|api[ _-]?key|token expired|authentication/i.test(error.message))
+  ) {
+    return "A configured backup could not sign in. Trying the next authorized model.";
+  }
+  if (failure === "business_denial" && /\(402\)|billing|payment|credits?|subscription/i.test(error.message)) {
+    return "A configured backup reported a billing problem. Trying the next authorized model.";
+  }
+}
+
 // Retry after normalizing provider tool-call output into GoatCitadel's expected protocol shape.
 const TOOL_PROTOCOL_RETRY_NORMALIZED = 1;
 // Retry with minimal provider reasoning metadata to reduce tool-call compatibility friction.
@@ -542,7 +557,7 @@ export async function createChatCompletion(
           routing.fallbackProviderId = fallback.providerId;
           routing.fallbackModel = response.model ?? fallback.model;
           routing.fallbackApiStyle = llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
-          routing.fallbackReason = `primary failed (${lastError?.message ?? "unknown error"})`;
+          routing.fallbackReason ??= `primary failed (${lastError?.message ?? "unknown error"})`;
           routing.effectiveProviderId = fallback.providerId;
           routing.effectiveModel = routing.fallbackModel;
           routing.effectiveApiStyle = routing.fallbackApiStyle;
@@ -562,7 +577,15 @@ export async function createChatCompletion(
           if (isAuthoritativeChatDispatchError(lastError)) {
             break fallbackLoop;
           }
-          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) break fallbackLoop;
+          // Only the admitted, pre-output backup chain can advance on account failures.
+          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) {
+            const reason = backupAccountFailure(lastError);
+            if (reason && fallbackOrdinal + 1 < fallbacks.length) {
+              routing.fallbackReason = reason;
+              continue fallbackLoop;
+            }
+            break fallbackLoop;
+          }
           if (transientRetryIndex < fallbackAttemptLimit - 1 && shouldRetryTransientProviderError(lastError)) {
             if (
               await delayChatCompletionRetry(
@@ -1248,7 +1271,7 @@ export async function* createChatCompletionStream(
           routing.fallbackProviderId = fallback.providerId;
           routing.fallbackModel = returnedModel ?? fallback.model;
           routing.fallbackApiStyle = host.llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
-          routing.fallbackReason = `primary failed (${lastError?.message ?? "unknown error"})`;
+          routing.fallbackReason ??= `primary failed (${lastError?.message ?? "unknown error"})`;
           routing.effectiveProviderId = fallback.providerId;
           routing.effectiveModel = routing.fallbackModel;
           routing.effectiveApiStyle = routing.fallbackApiStyle;
@@ -1302,7 +1325,15 @@ export async function* createChatCompletionStream(
             streamFailedAfterEmit = true;
             break;
           }
-          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) break fallbackLoop;
+          // Only the admitted, pre-output backup chain can advance on account failures.
+          if (authorizedFallbacks && !shouldAttemptCrossProviderFallback(lastError)) {
+            const reason = backupAccountFailure(lastError);
+            if (reason && fallbackOrdinal + 1 < fallbacks.length) {
+              routing.fallbackReason = reason;
+              continue fallbackLoop;
+            }
+            break fallbackLoop;
+          }
           if (transientRetryIndex < fallbackAttemptLimit - 1 && shouldRetryTransientProviderError(lastError)) {
             if (
               await delayChatCompletionRetry(

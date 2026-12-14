@@ -2499,6 +2499,10 @@ describe("admitted Chat provider fallback", () => {
       };
       try {
         await invoke("cooled", streamFirst, ["backup-model", "secondary-model"]);
+        backupFailure = new Error("Access denied (401)");
+        await invoke("expired-account", streamFirst, ["backup-model", "secondary-model"]);
+        backupFailure = new Error("Billing suspended (402)");
+        await invoke("billing", !streamFirst, ["backup-model", "secondary-model"]);
         backupFailure = undefined;
         await invoke("other-session", !streamFirst, ["backup-model"]);
 
