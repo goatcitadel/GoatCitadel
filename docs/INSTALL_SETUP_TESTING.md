@@ -613,7 +613,7 @@ The integrated rollback path supports SQLite. PostgreSQL profiles require an off
 
 ## Browser Automation Prerequisite
 
-Installer-based installs provision Playwright Chromium automatically.
+Interactive Windows Setup can provision Playwright Chromium. Silent installs skip this step. Check browser readiness before starting a Browser Errand and use the installed repair flow if Chromium is missing. Browser Errands also requires a ChatGPT (Codex) connection even when Chat uses another provider.
 
 If you are running from a raw source clone, install Chromium once with:
 

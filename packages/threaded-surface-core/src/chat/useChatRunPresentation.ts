@@ -190,7 +190,7 @@ export function useChatRunPresentation({
       notices.push({
         id: `lifecycle-approval-${activeWorkflowTurn?.turnId ?? "active"}`,
         tone: "neutral",
-        content: "Waiting for your approval below.",
+        content: "Waiting for your approval.",
         timestamp,
       });
     }

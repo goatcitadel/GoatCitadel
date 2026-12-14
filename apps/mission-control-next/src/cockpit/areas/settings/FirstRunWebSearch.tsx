@@ -133,7 +133,9 @@ export function FirstRunWebSearch({
         </Button>
       </div>
       {!canContinue && !checking ? (
-        <p className="text-xs text-fg-muted">Skipping keeps your saved search settings.</p>
+        <p className="text-xs text-fg-muted">
+          Skipping keeps your saved search settings. You can finish setup without testing the connection.
+        </p>
       ) : null}
       <McpDraftLeave {...leave.dialogProps} />
     </section>

@@ -608,14 +608,17 @@ function targetResourceId(request: ChangePlanRuntimeConfigurationRequest): strin
   }
 }
 
+const settingLabel = (value: string) => value.replaceAll("_", " ");
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+
 function describe(request: ChangePlanRuntimeConfigurationRequest, settings: RuntimeSettings) {
   switch (request.change.operation) {
     case "tool_approval_mode": {
       const risk = request.change.mode === "bypass" ? ("danger" as const) : ("caution" as const);
       return {
         title: "Change tool approval mode",
-        summary: `Change tool approval mode from ${settings.toolApprovalMode} to ${request.change.mode}.`,
-        completedSummary: `Tool approval mode is now ${request.change.mode}.`,
+        summary: `Change tool approval mode from ${settingLabel(settings.toolApprovalMode)} to ${settingLabel(request.change.mode)}.`,
+        completedSummary: `Tool approval mode is now ${settingLabel(request.change.mode)}.`,
         impact: "Future tool invocations use the selected approval posture; deny-wins policy remains authoritative.",
         risk,
       };
@@ -623,8 +626,8 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
     case "automatic_background_budget":
       return {
         title: "Set automatic background budget",
-        summary: `Change the daily cap from ${settings.automaticBackgroundUsdCap ?? 0.25} to ${request.change.limitUsd}.`,
-        completedSummary: `Automatic background budget is ${request.change.limitUsd} per UTC day.`,
+        summary: `Change the daily cap from ${usd.format(settings.automaticBackgroundUsdCap ?? 0.25)} to ${usd.format(request.change.limitUsd)}.`,
+        completedSummary: `Automatic background budget is ${usd.format(request.change.limitUsd)} per UTC day.`,
         impact:
           request.change.limitUsd === 0
             ? "Paid automatic background calls stop. Eligible local models remain available."
@@ -634,24 +637,24 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
     case "budget_mode":
       return {
         title: "Change runtime budget mode",
-        summary: `Change runtime budget mode from ${settings.budgetMode} to ${request.change.mode}.`,
-        completedSummary: `Runtime budget mode is now ${request.change.mode}.`,
+        summary: `Change runtime budget mode from ${settingLabel(settings.budgetMode)} to ${settingLabel(request.change.mode)}.`,
+        completedSummary: `Runtime budget mode is now ${settingLabel(request.change.mode)}.`,
         impact: "Future routing and execution use the selected cost posture.",
         risk: "safe" as const,
       };
     case "deployment_profile":
       return {
         title: "Change deployment profile",
-        summary: `Change the deployment profile from ${settings.deploymentProfile} to ${request.change.profile}.`,
-        completedSummary: `Deployment profile is now ${request.change.profile}.`,
+        summary: `Change the deployment profile from ${settingLabel(settings.deploymentProfile)} to ${settingLabel(request.change.profile)}.`,
+        completedSummary: `Deployment profile is now ${settingLabel(request.change.profile)}.`,
         impact: "Authentication, network, and runtime safeguards are revalidated for the selected deployment posture.",
         risk: request.change.profile === "remote_hardened" ? ("caution" as const) : ("danger" as const),
       };
     case "read_access_policy":
       return {
         title: "Change filesystem read policy",
-        summary: `Change filesystem read access from ${settings.readAccessMode} to ${request.change.mode}.`,
-        completedSummary: `Filesystem read access is now ${request.change.mode}.`,
+        summary: `Change filesystem read access from ${settingLabel(settings.readAccessMode)} to ${settingLabel(request.change.mode)}.`,
+        completedSummary: `Filesystem read access is now ${settingLabel(request.change.mode)}.`,
         impact:
           "Future file reads use the new policy; write access (the workspace jail and operator write roots) and deny-wins policy remain unchanged.",
         risk: request.change.mode === "roots_only" ? ("caution" as const) : ("danger" as const),
