@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { startBackgroundChildProvider } from "./cockpit-chat-background-fixture.mjs";
 import { readConsistentBackgroundIdentity, assertBackgroundControl, assertBackgroundCancellationConflict, assertBackgroundLeaseAdvance, assertProviderBaseUrlChange } from "./cockpit-chat-background-assertions.mjs";
-import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
+import { observeMountedPresence } from "./mounted-presence.mjs";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
 import { recordCockpitObserverRequest, assertCockpitObserverRequests } from "./cockpit-observer-requests.mjs";
 
@@ -104,6 +104,7 @@ export async function runCockpitChatBackgroundActiveProof({ context, browser, st
       } };
       const theme = variant === "mobile" ? "light" : "dark";
       browserContext = await browser.newContext({ viewport, colorScheme: theme });
+      const checkPresence = await observeMountedPresence(browserContext, stack.gatewayUrl);
       await browserContext.addInitScript(({ theme, token }) => {
         window.localStorage.setItem("goatcitadel.ui.shell.v1", "cockpit"); window.localStorage.setItem("goatcitadel.ui.theme.v1", theme);
         window.localStorage.setItem("goatcitadel.gateway.auth.storageMode", "session");
@@ -277,9 +278,9 @@ export async function runCockpitChatBackgroundActiveProof({ context, browser, st
         controlAttempts.filter(item => item.status !== null).map(item => ({ method: "POST", pathname: controlRoute(), body: item.request })));
       await dialog.waitFor({ state: "hidden" }); await capture("cancelled");
       const expectedPresence = await page.evaluate(() => ({ workspaceId: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1"),
-        clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id"), leaseId: window.sessionStorage.getItem("goatcitadel.notification-lease-id") }));
+        clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id") }));
       await Promise.all(presence.map(item => item.completed));
-      for (const item of presence) { if (item.error) throw item.error; assertCitadelPresenceHeartbeat(item, expectedPresence); }
+      for (const item of presence) { if (item.error) throw item.error; checkPresence(page, item, expectedPresence); }
       await assertCockpitObserverRequests(observers);
       assert.deepEqual(await api(`${sessionRoute()}/prefs`), prefsBefore, "Background inspection changed saved Chat preferences.");
       const controlsPath = path.join(context.artifactRoot, "diagnostics", `cockpit-chat-background-active-${variant}-controls.json`);

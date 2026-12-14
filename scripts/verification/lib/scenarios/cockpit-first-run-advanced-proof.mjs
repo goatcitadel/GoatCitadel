@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
-import { assertCitadelPresenceHeartbeat } from "./cockpit-citadel-directory-proof.mjs";
+import { observeMountedPresence } from "./mounted-presence.mjs";
 import { setFirstRunFixtureAuthBypass } from "./cockpit-first-run-auth-fixture.mjs";
 import { recordCockpitObserverRequest, assertCockpitObserverRequests } from "./cockpit-observer-requests.mjs";
 import {
@@ -82,6 +82,7 @@ export async function runCockpitFirstRunAdvancedProof({ context, browser, stack,
           const before = await readOnboarding();
           const theme = variant === "mobile" ? "light" : "dark";
           browserContext = await browser.newContext({ viewport, colorScheme: theme });
+          const checkPresence = await observeMountedPresence(browserContext, stack.gatewayUrl);
           await browserContext.addInitScript(
             ({ theme, token }) => {
               window.localStorage.setItem("goatcitadel.ui.shell.v1", "cockpit");
@@ -372,13 +373,12 @@ export async function runCockpitFirstRunAdvancedProof({ context, browser, stack,
           });
           const presenceIdentity = await page.evaluate(() => ({
             clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id"),
-            leaseId: window.sessionStorage.getItem("goatcitadel.notification-lease-id"),
           }));
           await Promise.all(presence.map((entry) => entry.completed));
           for (const entry of presence) {
             if (entry.error) throw entry.error;
             assert.ok(["default", workspace.workspaceId].includes(entry.body.workspaceId));
-            assertCitadelPresenceHeartbeat(entry, { ...presenceIdentity, workspaceId: entry.body.workspaceId });
+            checkPresence(page, entry, { ...presenceIdentity, workspaceId: entry.body.workspaceId });
           }
           await capture("unknown-classic");
           outcome = {
