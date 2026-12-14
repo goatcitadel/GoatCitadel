@@ -1,8 +1,14 @@
+import { createHash } from "node:crypto";
+import { computeEffectiveChatTurnRequestMaterialSha256 } from "@goatcitadel/contracts";
 import { expect, it, vi } from "vitest";
 import type { BrowserResearch, ChatToolRunRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
 import { researchCheckpoints } from "./errand-checkpoint.js";
 
-it("retains tool ownership and consumes a scoped continuation once", async () => {
+it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continuation once", async (kind) => {
+  const request = { content: "research" };
+  const admissionMaterialSha256 = createHash("sha256")
+    .update('{"request":{"content":"research"},"version":2}')
+    .digest("hex");
   const ids = { sessionId: "session", toolRunId: "tool", turnId: "turn", toolName: "browser.errand" };
   const run: ChatToolRunRecord = {
     ...ids,
@@ -14,7 +20,37 @@ it("retains tool ownership and consumes a scoped continuation once", async () =>
   const patch = vi.fn(async (_id: string, update: Partial<ChatToolRunRecord>) => Object.assign(run, update));
   const store = researchCheckpoints({
     chatToolRuns: { getForUpdate: async () => run, patch },
-    chatTurnCapabilityProfiles: { findByTurn: async () => ({ identity }) },
+    chatTurnCapabilityProfiles: { findByTurn: async () => (kind === "legacy" ? { identity } : undefined) },
+    workspaces: { find: async () => ({ citadelId: "home" }) },
+    sessionMutationAdmissions: { findDurableRunIdForTurn: async () => "durable" },
+    durableRuns: {
+      getRun: async () => ({
+        runId: "durable",
+        workflowKey: "chat.turn.execute",
+        payload: {
+          version: "chat.turn.execute.v2",
+          admissionId: "admission",
+          sessionIncarnationId: "incarnation",
+          workspaceId: "work",
+          sessionId: "session",
+          turnId: "turn",
+          admissionAggregateRevision: 1,
+          admissionControllerGeneration: 1,
+          admissionMaterialSha256,
+          request,
+          effectiveRequestMaterialSha256: computeEffectiveChatTurnRequestMaterialSha256(
+            admissionMaterialSha256,
+            request,
+          ),
+          userMessageId: "user",
+          assistantMessageId: "assistant",
+          branchKind: "main",
+          threadEventType: "message",
+          requestActor: { actorKind: "operator", actorId: "owner", authActorId: "owner", authActorSource: "token" },
+          policyRunIdDerivation: { version: 1, kind: "durable_run_id", runId: "durable" },
+        },
+      }),
+    },
     sessions: { getBySessionId: async () => ({ channel: "mission", workspaceId: "work" }) },
     runImmediateTransaction: async (fn: () => Promise<unknown>) => fn(),
   } as never);

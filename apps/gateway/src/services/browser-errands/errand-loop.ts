@@ -605,6 +605,7 @@ export async function runErrandLoop(
           });
           continue;
         }
+        let rejectedObservation = false;
         if (
           research &&
           web?.verifyPage &&
@@ -613,18 +614,14 @@ export async function runErrandLoop(
           research.hasLead(observationUrl) &&
           (call.name === COMPUTER_TOOL_NAME || call.name === WEB_SEARCH_TOOL_NAME)
         ) {
-          let findings: unknown;
-          try {
-            findings = JSON.parse(call.arguments)?.findings;
-          } catch {
-            findings = undefined;
-          }
+          const findings = research.notebook.readFindings(call.arguments);
           const verify = web.verifyPage;
           const changed = await research.notebook.observe(findings, observationUrl, steps, async (url, o) => {
             const current = () =>
               !signal.aborted && browser.currentUrl() === url && revision === web.observationRevision?.();
             return current() && (await withBudget(() => verify(url, o))) && current();
           });
+          rejectedObservation = !changed && Array.isArray(findings) && findings.length > 0;
           if (changed) {
             research.evidence(steps);
             stalls?.reset();
@@ -636,6 +633,7 @@ export async function runErrandLoop(
         const result = web?.finishRequested?.()
           ? [{ type: "input_text", text: "No further action requested." }]
           : await handleCall(call, steps);
+        if (rejectedObservation && research) result.push(research.notebook.rejectedObservationFeedback());
         toolMessages.push({ role: "tool", tool_call_id: call.id, content: result });
       }
 
