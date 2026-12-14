@@ -150,6 +150,8 @@ export function defaultThinkingTokens(level: ChatThinkingLevel): number | undefi
   if (level === "extended") {
     return 1800;
   }
+  if (level === "ultra") return 8192;
+  if (level === "max") return 4096;
   if (level === "deep") {
     return 2600;
   }
