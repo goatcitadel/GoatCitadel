@@ -1942,7 +1942,22 @@ async function executeWorkbenchCommand(
   args: string[],
   options: WorkbenchCommandExecutionOptions,
 ): Promise<WorkbenchCommandExecutionResult> {
-  const executable = resolveExecutableCommand(command, args);
+  let executable: ReturnType<typeof resolveExecutableCommand>;
+  try {
+    executable = resolveExecutableCommand(command, args);
+  } catch (error) {
+    // Arguments the Windows package-manager wrapper refuses (a line break or a
+    // double quote) fail the run with the reason, like a spawn error, so the
+    // started run is still completed.
+    return {
+      timedOut: false,
+      spawnError: error instanceof Error ? error.message : String(error),
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    };
+  }
   const stdout = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   const stderr = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   return await new Promise<WorkbenchCommandExecutionResult>((resolve) => {

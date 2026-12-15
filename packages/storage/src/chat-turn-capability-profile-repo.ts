@@ -1209,7 +1209,9 @@ function assertSecretFree(value: unknown): void {
       if (RAW_SECRET_PATTERNS.some((pattern) => pattern.test(current))) {
         throw new Error(`Capability profile contains secret-like material at ${path}.`);
       }
-      if (/^(?:https?|git\+https):\/\/[^/@\s]+:[^/@\s]+@/i.test(current)) {
+      // The user part ends at its first ":" after the first character, so the
+      // match cannot try every ":" as the split point (quadratic before).
+      if (/^(?:https?|git\+https):\/\/[^/@\s][^/@\s:]*:[^/@\s]+@/i.test(current)) {
         throw new Error(`Capability profile contains credential-bearing source material at ${path}.`);
       }
       if (rejectScalar && current.trim().length > 0) {

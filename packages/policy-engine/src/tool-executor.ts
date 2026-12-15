@@ -1538,6 +1538,12 @@ const CMD_META_CHARACTERS = new Set('\t ()[]%!^"`<>&|;,*?');
 function quoteForCmd(value: string): string {
   if (/[\r\n]/u.test(value) || value.includes("\u0000"))
     throw new Error("Windows package-manager arguments cannot contain line breaks or null bytes");
+  // A double quote is refused rather than escaped. npm.cmd and pnpm.cmd hand
+  // their arguments to cmd.exe again, and pnpm relaunches itself through
+  // cmd.exe once more when the project pins another pnpm version, quoting with
+  // \" there. cmd has no backslash escape, so an embedded quote would end the
+  // quoted span and a following & or | would start another command.
+  if (value.includes('"')) throw new Error('Windows package-manager arguments cannot contain double quotes (")');
   if (/^[a-zA-Z0-9_@./:\\=+-]+$/u.test(value)) return value;
 
   // Encode the argv for the forwarded Node process first, then escape the
@@ -1547,12 +1553,6 @@ function quoteForCmd(value: string): string {
   for (const char of value) {
     if (char === "\\") {
       pendingBackslashes += 1;
-      continue;
-    }
-    if (char === '"') {
-      escaped += "\\".repeat(pendingBackslashes * 2 + 1);
-      escaped += '"';
-      pendingBackslashes = 0;
       continue;
     }
     if (pendingBackslashes > 0) {

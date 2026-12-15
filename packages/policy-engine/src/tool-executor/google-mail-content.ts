@@ -124,19 +124,126 @@ function decodeHeader(value: string): string {
       }
     });
 }
+const HIDDEN_BLOCK_OPENING = /<(?:(script)|(style)|(head))\b/giu;
+const HIDDEN_BLOCK_CLOSINGS = {
+  script: /<\/script\s*>/giu,
+  style: /<\/style\s*>/giu,
+  head: /<\/head\s*>/giu,
+} as const;
+const LINE_BREAK_TAG = /<(?:br|\/p|\/div|\/li)\b/iuy;
+const RESOURCE_ATTRIBUTE = /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu;
+
+// Received mail is hostile input of up to 10 MiB. The earlier chain of
+// regexes rescanned unclosed tags, quotes and hidden blocks from every "<",
+// and its time grew with the cube of the length (6 s for 8 KB), so a small
+// crafted email stalled the gateway. These forward passes make the same
+// steps in the same order, each in linear time: remove script/style/head
+// blocks, turn tags with an href/src into link notes and line-break tags into
+// line breaks, then strip what is left from each "<" to the first ">" after
+// it. Output only changes for an href or src value that holds a raw ">"
+// inside quotes (the tag now ends there, like every other tag) or text such
+// as "src=x", as a tracking link's query can: the link note now gives the
+// whole value, where the old chain gave only the part after "src=".
 function htmlToPlainText(value: string): string {
-  return value
-    .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, "")
-    .replace(
-      /<[^>]+\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/giu,
-      (_tag, quoted, single, bare) => ` [link/resource: ${quoted ?? single ?? bare}] `,
-    )
-    .replace(/<(?:br|\/p|\/div|\/li)\b[^>]*>/giu, "\n")
-    .replace(/<[^>]*>/gu, "")
+  return stripTags(convertLineBreaks(convertLinks(removeHiddenBlocks(value))))
     .replace(
       /&(?:amp|lt|gt|quot|apos|nbsp);/gu,
       (entity) =>
         ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&nbsp;": " " })[entity] ?? entity,
     )
     .trim();
+}
+
+// Removes each script/style/head block, from its opening tag to the first
+// matching closing tag, wherever it opens. A kind with no closing tag keeps
+// its text and is remembered, so later openings of that kind skip the search
+// instead of rescanning to the end, and the ">" that ends an opening tag is
+// found once for every opening before it.
+function removeHiddenBlocks(value: string): string {
+  const unclosed = new Set<keyof typeof HIDDEN_BLOCK_CLOSINGS>();
+  const kept: string[] = [];
+  let keptStart = 0;
+  let openingEnd = -1;
+  HIDDEN_BLOCK_OPENING.lastIndex = 0;
+  for (let opening = HIDDEN_BLOCK_OPENING.exec(value); opening; opening = HIDDEN_BLOCK_OPENING.exec(value)) {
+    const name = opening[1] ? "script" : opening[2] ? "style" : "head";
+    if (unclosed.has(name)) continue;
+    if (openingEnd < HIDDEN_BLOCK_OPENING.lastIndex) openingEnd = value.indexOf(">", HIDDEN_BLOCK_OPENING.lastIndex);
+    if (openingEnd < 0) break;
+    const closing = HIDDEN_BLOCK_CLOSINGS[name];
+    closing.lastIndex = openingEnd + 1;
+    const found = closing.exec(value);
+    if (!found) {
+      unclosed.add(name);
+      continue;
+    }
+    kept.push(value.slice(keptStart, opening.index));
+    keptStart = found.index + found[0].length;
+    HIDDEN_BLOCK_OPENING.lastIndex = keptStart;
+  }
+  kept.push(value.slice(keptStart));
+  return kept.join("");
+}
+
+// Turns each tag, from a "<" to the first ">" after it (any "<" in between
+// belongs to the tag), into a link note when its last href/src comes at least
+// one character after the "<".
+function convertLinks(value: string): string {
+  const lastTagEnd = value.lastIndexOf(">");
+  const text: string[] = [];
+  let textStart = 0;
+  let tagStart = value.indexOf("<");
+  while (tagStart >= 0 && tagStart < lastTagEnd) {
+    const tagEnd = value.indexOf(">", tagStart) + 1;
+    const resource = lastResourceAttribute(value.slice(tagStart, tagEnd));
+    if (resource !== undefined) {
+      text.push(value.slice(textStart, tagStart), ` [link/resource: ${resource}] `);
+      textStart = tagEnd;
+    }
+    tagStart = value.indexOf("<", tagEnd);
+  }
+  text.push(value.slice(textStart));
+  return text.join("");
+}
+
+function lastResourceAttribute(tag: string): string | undefined {
+  let resource: string | undefined;
+  for (const match of tag.matchAll(RESOURCE_ATTRIBUTE)) {
+    if ((match.index ?? 0) >= 2) resource = match[1] ?? match[2] ?? match[3];
+  }
+  return resource;
+}
+
+// Turns each line-break tag, up to the first ">" after it, into a line break.
+// That ">" is found once for every "<br" before it, and a "<br" with no ">"
+// after it ends the search.
+function convertLineBreaks(value: string): string {
+  const text: string[] = [];
+  let textStart = 0;
+  let tagEnd = -1;
+  for (let at = value.indexOf("<"); at >= 0; at = value.indexOf("<", at + 1)) {
+    LINE_BREAK_TAG.lastIndex = at;
+    if (!LINE_BREAK_TAG.test(value)) continue;
+    if (tagEnd < at) tagEnd = value.indexOf(">", at);
+    if (tagEnd < 0) break;
+    text.push(value.slice(textStart, at), "\n");
+    textStart = tagEnd + 1;
+    at = tagEnd;
+  }
+  text.push(value.slice(textStart));
+  return text.join("");
+}
+
+function stripTags(value: string): string {
+  const lastTagEnd = value.lastIndexOf(">");
+  const text: string[] = [];
+  let textStart = 0;
+  let tagStart = value.indexOf("<");
+  while (tagStart >= 0 && tagStart < lastTagEnd) {
+    text.push(value.slice(textStart, tagStart));
+    textStart = value.indexOf(">", tagStart) + 1;
+    tagStart = value.indexOf("<", textStart);
+  }
+  text.push(value.slice(textStart));
+  return text.join("");
 }

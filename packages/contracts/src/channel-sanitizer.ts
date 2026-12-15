@@ -215,10 +215,22 @@ function neutralizeOutboundMentions(message: string): { message: string; count: 
 }
 
 function normalizeWhitespaceAfterSanitizing(value: string): string {
+  // Lines are trimmed by index: `/[ \t]+\n/g` rescanned a long space and tab
+  // run with no line break after it from every position (quadratic).
   return value
-    .replace(/[ \t]+\n/g, "\n")
+    .split("\n")
+    .map(trimTrailingSpacesAndTabs)
+    .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function trimTrailingSpacesAndTabs(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t")) {
+    end -= 1;
+  }
+  return line.slice(0, end);
 }
 
 function emptySanitizeResult(message: string): ChannelOutboundSanitizeResult {

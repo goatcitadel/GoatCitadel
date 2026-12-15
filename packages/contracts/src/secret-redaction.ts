@@ -343,8 +343,13 @@ function isCanonicalBase64Payload(value: string): boolean {
 
 function isBasicAuthorizationCredential(value: string): boolean {
   const token = value.trim();
-  const unpadded = token.replace(/=+$/u, "");
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(token) || unpadded.length < 2 || unpadded.length % 4 === 1) {
+  // Check the shape before trimming padding: an unbounded trailing "=" trim
+  // ran in quadratic time on a long run of "=".
+  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(token)) {
+    return false;
+  }
+  const unpadded = token.replace(/={1,2}$/u, "");
+  if (unpadded.length < 2 || unpadded.length % 4 === 1) {
     return false;
   }
   const padded = `${unpadded}${"=".repeat((4 - (unpadded.length % 4)) % 4)}`;
@@ -782,7 +787,16 @@ function createCredentialAssignmentPattern(): RegExp {
   // backtracks). Same bound applies to the other assignment-shaped patterns;
   // longer labels are re-expanded by expandBoundedCredentialLabel before
   // sensitivity checks so classification still sees the full identifier.
-  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^()\r\n])*\)\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
+  // Call arguments: a quote opens a quoted argument when a closing quote
+  // follows, and is a plain character only when none does, so each quote has
+  // one reading. When it could be either, an unclosed call followed by a run
+  // of `""` took exponential time. A call that only parses with every quote
+  // as a plain character still matches through the `[^()\r\n]*\)` fallback.
+  // What no longer matches is a call that needs its quotes paired the other
+  // way round and also holds a parenthesis or line break inside a quoted
+  // argument (for example `f("""",  ("")`); allowing both pairings is what
+  // made the scan exponential.
+  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
 }
 
 function isNonSecretCredentialAssignment(label: string, assignedValue: string, separator = ""): boolean {
@@ -1308,7 +1322,9 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
       replace: (_match, linePrefix, indent, header) => `${linePrefix}${indent}${header}: ${marker}`,
     },
     {
-      pattern: /(^|[ \t]+)(Authorization|Proxy-Authorization)\s*:\s*[^\r\n]+/gi,
+      // The run of spaces and tabs may only start where the run starts:
+      // otherwise a long run was rescanned from each of its positions.
+      pattern: /(^|(?<![ \t])[ \t]+)(Authorization|Proxy-Authorization)\s*:\s*[^\r\n]+/gi,
       shouldRedact: (match, _prefix, _header, offset, input) =>
         !match.includes(marker) &&
         !isAuthorizationObjectLiteralContext(input, Number(offset)) &&

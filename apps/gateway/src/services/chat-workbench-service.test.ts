@@ -300,6 +300,30 @@ describe("chat workbench helpers", () => {
     }
   }, 60_000);
 
+  it("fails a run whose package-manager argument Windows refuses, with the reason", async () => {
+    const { deps } = await createWorkbenchFixture();
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      const response = await runChatSessionWorkbenchCommand(deps, "sess-1", {
+        command: "npm",
+        args: ["run", "test:pass", "--", 'x" & echo INJECTED & "y'],
+        timeoutMs: 30_000,
+      });
+      expect(response.run).toMatchObject({ status: "failed", validationStatus: "failed", timedOut: false });
+      expect(response.run.stderrPreview).toMatch(/cannot contain double quotes/);
+      expect(response.state.validationStatus).toBe("failed");
+      expect(deps.publishRealtime).toHaveBeenCalledWith(
+        "chat_workbench_updated",
+        "chat",
+        expect.objectContaining({ type: "chat_workbench_command_completed", status: "failed" }),
+        expect.any(Object),
+      );
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+
   it("marks timed out workbench commands as failed validation", async () => {
     const { deps } = await createWorkbenchFixture();
 

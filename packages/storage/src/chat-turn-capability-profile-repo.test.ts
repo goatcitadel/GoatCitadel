@@ -1216,6 +1216,27 @@ describe("ChatTurnCapabilityProfileRepository", () => {
     assert.throws(() => verifyChatTurnCapabilityProfile(profile), /exceeds the 50000 JSON node limit/);
   });
 
+  it("scans long colon-heavy URL strings for credentials in linear time", () => {
+    // Regression guard: the user:password check let the user part run across
+    // every ":", so "http://" plus a long "!:" run took 2.2 s at 64 KiB.
+    const profile = sealChatTurnCapabilityProfile(
+      buildDraftWithProviderDefinition(
+        {
+          type: "function",
+          function: {
+            name: "credential_probe",
+            description: `http://${"!:".repeat(32_000)}`,
+            parameters: { type: "object", properties: {} },
+          },
+        },
+        "colon-heavy-url",
+      ),
+    );
+    const startedAt = performance.now();
+    verifyChatTurnCapabilityProfile(profile);
+    assert.ok(performance.now() - startedAt < 250, "credential URL scan took too long");
+  });
+
   it("fails closed on deep, oversized, secret-bearing, and hash-corrupt profiles", () => {
     const { db, repo } = createStore();
 
@@ -1237,6 +1258,15 @@ describe("ChatTurnCapabilityProfileRepository", () => {
     const secretBearing = buildDraft();
     secretBearing.source.account = "api_key=0123456789abcdef0123456789abcdef";
     assert.throws(() => repo.create(sealChatTurnCapabilityProfile(secretBearing)), /secret-like material/);
+
+    for (const credentialUrl of ["https://user:pass@host.example/repo", "git+https://:a:b@host.example/repo"]) {
+      const credentialBearing = buildDraft();
+      credentialBearing.source.account = credentialUrl;
+      assert.throws(
+        () => repo.create(sealChatTurnCapabilityProfile(credentialBearing)),
+        /credential-bearing source material/,
+      );
+    }
 
     const hashCorrupt = sealChatTurnCapabilityProfile(buildDraft());
     hashCorrupt.hashes.profileHash = "0".repeat(64);
