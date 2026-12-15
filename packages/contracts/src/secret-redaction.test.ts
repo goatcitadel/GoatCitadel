@@ -729,6 +729,19 @@ describe("redactSecretText", () => {
     const triplesStartedAt = performance.now();
     for (const text of triples) expect(redactSecretText(text).value).toBe(text);
     expect(performance.now() - triplesStartedAt).toBeLessThan(1_000);
+
+    // Credential calls that do not parse are widened once each, not rescanned.
+    for (const text of [
+      "password=f(".repeat(10_000),
+      `${"password=f(".repeat(10_000)})`,
+      `)${"password=f(".repeat(10_000)}`,
+      `${'password=f("""",  ('.repeat(5_000)})`,
+      "password=f(\n".repeat(4_000),
+    ]) {
+      const startedAt = performance.now();
+      redactSecretText(text);
+      expect(performance.now() - startedAt).toBeLessThan(1_500);
+    }
   });
 
   it("stays linear on a long run of spaces and tabs", () => {
@@ -767,6 +780,23 @@ describe("redactSecretText", () => {
     expect(redactSecretText(`password=f(abc"def)`).value).toBe("password=[REDACTED]");
     expect(redactSecretText(`secret=encode(O'Brien)`).value).toBe("secret=[REDACTED]");
     expect(redactSecretText(`password=f(a"b) text "x`).value).toBe(`password=[REDACTED] text "x`);
+  });
+
+  it("redacts a credential's call through its closing parenthesis when its quotes do not parse", () => {
+    // Read with one meaning per quote, this call never closes; redacting only
+    // `f(` would leave "rosebud" visible.
+    expect(redactSecretText(`password=f("""",  ("rosebud")`).value).toBe("password=[REDACTED]");
+    expect(redactSecretText(`password=f("""",  ("rosebud") tail`).value).toBe("password=[REDACTED] tail");
+    expect(redactSecretText(`password = f("""",  ("rosebud")\nnext = g(1)`).value).toBe(
+      "password = [REDACTED]\nnext = g(1)",
+    );
+    // Without quotes, the parentheses that balance the call bound it.
+    expect(redactSecretText("token=f(g(x)) was used").value).toBe("token=[REDACTED] was used");
+    expect(redactSecretText("password=f(g(x)), user=h(y)").value).toBe("password=[REDACTED], user=h(y)");
+    // Only a credential's call is widened.
+    expect(redactSecretText(`config = dict(get_opts(), password="hunter2")`).value).toBe(
+      `config = dict(get_opts(), password="[REDACTED]")`,
+    );
   });
 
   it("redacts the whole call when an argument is a Python triple-quoted string", () => {

@@ -33,11 +33,13 @@ export interface StructuredSecretRedactionResult<T> {
   redactions: StructuredSecretRedaction[];
 }
 
-type SecretPattern = {
-  pattern: RegExp;
-  replace: (match: string, ...groups: string[]) => string;
-  shouldRedact?: (match: string, ...groups: string[]) => boolean;
-};
+type SecretPattern =
+  | {
+      pattern: RegExp;
+      replace: (match: string, ...groups: string[]) => string;
+      shouldRedact?: (match: string, ...groups: string[]) => boolean;
+    }
+  | { transform: (value: string) => SecretTextRedactionResult };
 
 export function redactSecretText(value: string, options: SecretTextRedactionOptions = {}): SecretTextRedactionResult {
   if (!value) {
@@ -50,6 +52,12 @@ export function redactSecretText(value: string, options: SecretTextRedactionOpti
   let redacted = collectionProjection.value;
 
   for (const item of buildSecretPatterns(marker, options)) {
+    if ("transform" in item) {
+      const projected = item.transform(redacted);
+      redacted = projected.value;
+      redactionCount += projected.redactionCount;
+      continue;
+    }
     item.pattern.lastIndex = 0;
     redacted = redacted.replace(item.pattern, (match, ...groups: string[]) => {
       if (item.shouldRedact && !item.shouldRedact(match, ...groups)) {
@@ -798,7 +806,8 @@ function createCredentialAssignmentPattern(): RegExp {
   // What no longer matches is a call that needs its quotes paired the other
   // way round and also holds a parenthesis or line break inside a quoted
   // argument (for example `f("""",  ("")`); allowing both pairings is what
-  // made the scan exponential.
+  // made the scan exponential. For a credential, redactUnparsedCredentialCalls
+  // still redacts such a call through its closing parenthesis.
   return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
 }
 
@@ -1170,6 +1179,121 @@ function isProjectedCredentialCallPrefix(
   return statement.includes(marker);
 }
 
+function shouldRedactCredentialAssignment(
+  input: string,
+  offset: number,
+  quote: string,
+  label: string,
+  separator: string,
+  assignedValue: string,
+  marker: string,
+): boolean {
+  const fullLabel = expandBoundedCredentialLabel(input, offset + quote.length, label);
+  return (
+    isSensitiveCredentialLabel(fullLabel) &&
+    !isSafeDynamicAuthorizationStatement(input, offset, label) &&
+    !isProjectedCredentialCallPrefix(input, offset, assignedValue, marker) &&
+    !isNonSecretCredentialAssignment(fullLabel, assignedValue, separator) &&
+    !isNonLiteralCredentialDeclaration(input, offset, assignedValue, separator, quote) &&
+    !isCredentialTypeAnnotationBeforeInitializer(input, offset, separator, quote) &&
+    !isCredentialTypeProperty(input, offset, separator, quote) &&
+    !isCredentialTypeAlias(input, offset, separator, quote) &&
+    !isNonLiteralCredentialParameterDefault(input, offset, assignedValue, separator, quote) &&
+    !isCredentialControlFlowLabel(input, offset, separator, quote) &&
+    !isNonLiteralCredentialObjectProperty(input, offset, assignedValue, separator, quote)
+  );
+}
+
+/**
+ * When the assignment pattern cannot parse a credential's call (for example
+ * `password=f("""",  ("rosebud")`, whose quotes pair only a way the pattern no
+ * longer reads), it falls back to a bare token and would redact just `f(`,
+ * leaving the arguments visible. Redact such a value through its call instead:
+ * to the `)` that balances its parentheses (quotes ignored), or the last `)` on
+ * the line when none does, keeping whatever follows. This only widens a
+ * redaction the assignment rule makes anyway, skips calls the call-literal rule
+ * already rewrote, and reads each stretch of text once.
+ */
+function redactUnparsedCredentialCalls(input: string, marker: string): SecretTextRedactionResult {
+  if (!input.includes("(")) {
+    return { value: input, redactionCount: 0 };
+  }
+  const pattern = createCredentialAssignmentPattern();
+  const parts: string[] = [];
+  let cursor = 0;
+  let redactionCount = 0;
+  let line = { end: -1, lastClose: -1 };
+  for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
+    const quote = match[1] ?? "";
+    const value = match[6] ?? "";
+    const valueEnd = match.index + match[0].length;
+    const valueStart = valueEnd - value.length;
+    if (!value.includes("(") || /\)\??$/.test(value)) {
+      continue;
+    }
+    if (!shouldRedactCredentialAssignment(input, match.index, quote, match[2] ?? "", match[4] ?? "", value, marker)) {
+      continue;
+    }
+    if (valueEnd > line.end) {
+      line = lineWithLastCloseParen(input, valueEnd);
+    }
+    if (line.lastClose < valueEnd) {
+      continue;
+    }
+    const close = balancedCloseParen(input, valueStart, line.lastClose);
+    pattern.lastIndex = close + 1;
+    const call = input.slice(valueStart, close + 1);
+    if (call.includes(marker) || call.includes("[REDACTED")) {
+      continue;
+    }
+    parts.push(input.slice(cursor, valueStart), replaceCredentialLiteral(call, marker));
+    cursor = close + 1;
+    redactionCount += 1;
+  }
+  if (redactionCount === 0) {
+    return { value: input, redactionCount };
+  }
+  parts.push(input.slice(cursor));
+  return { value: parts.join(""), redactionCount };
+}
+
+/** The end of the line holding `from`, and its last `)` at or after `from` (-1 when none). */
+function lineWithLastCloseParen(input: string, from: number): { end: number; lastClose: number } {
+  let end = from;
+  while (end < input.length && input[end] !== "\n" && input[end] !== "\r") {
+    end += 1;
+  }
+  let lastClose = end - 1;
+  while (lastClose >= from && input[lastClose] !== ")") {
+    lastClose -= 1;
+  }
+  return { end, lastClose: lastClose >= from ? lastClose : -1 };
+}
+
+/**
+ * The `)` that balances the call starting at `start`, or `limit` (the line's
+ * last `)`) when none does or when a quote comes first: the quotes are what the
+ * pattern could not read, so a parenthesis after one may be inside a string.
+ */
+function balancedCloseParen(input: string, start: number, limit: number): number {
+  let depth = 0;
+  for (let index = start; index < limit; index += 1) {
+    const char = input[index];
+    if (char === '"' || char === "'" || char === "`") {
+      return limit;
+    }
+    if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  return limit;
+}
+
 function isSafeDynamicAuthorizationStatement(input: string, offset: number, label: string): boolean {
   if (!isAuthorizationCredentialLabel(label)) {
     return false;
@@ -1488,6 +1612,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
       replace: (_match, label, beforeType, typeExpression, beforeValue, literal) =>
         `${label}${beforeType}${typeExpression}${beforeValue}${replaceCredentialLiteral(literal, marker)}`,
     },
+    { transform: (text) => redactUnparsedCredentialCalls(text, marker) },
     {
       pattern: createCredentialAssignmentPattern(),
       shouldRedact: (
@@ -1500,22 +1625,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
         assignedValue,
         offset,
         input,
-      ) =>
-        isSensitiveCredentialLabel(expandBoundedCredentialLabel(input, Number(offset) + quote.length, label)) &&
-        !isSafeDynamicAuthorizationStatement(input, Number(offset), label) &&
-        !isProjectedCredentialCallPrefix(input, Number(offset), assignedValue, marker) &&
-        !isNonSecretCredentialAssignment(
-          expandBoundedCredentialLabel(input, Number(offset) + quote.length, label),
-          assignedValue,
-          separator,
-        ) &&
-        !isNonLiteralCredentialDeclaration(input, Number(offset), assignedValue, separator, quote) &&
-        !isCredentialTypeAnnotationBeforeInitializer(input, Number(offset), separator, quote) &&
-        !isCredentialTypeProperty(input, Number(offset), separator, quote) &&
-        !isCredentialTypeAlias(input, Number(offset), separator, quote) &&
-        !isNonLiteralCredentialParameterDefault(input, Number(offset), assignedValue, separator, quote) &&
-        !isCredentialControlFlowLabel(input, Number(offset), separator, quote) &&
-        !isNonLiteralCredentialObjectProperty(input, Number(offset), assignedValue, separator, quote),
+      ) => shouldRedactCredentialAssignment(input, Number(offset), quote, label, separator, assignedValue, marker),
       replace: (_match, quote, label, beforeSeparator, separator, afterSeparator, assignedValue) => {
         const replacement = replaceCredentialLiteral(assignedValue, marker);
         return `${quote}${label}${quote}${beforeSeparator}${separator}${afterSeparator}${replacement}`;
