@@ -790,13 +790,16 @@ function createCredentialAssignmentPattern(): RegExp {
   // Call arguments: a quote opens a quoted argument when a closing quote
   // follows, and is a plain character only when none does, so each quote has
   // one reading. When it could be either, an unclosed call followed by a run
-  // of `""` took exponential time. A call that only parses with every quote
-  // as a plain character still matches through the `[^()\r\n]*\)` fallback.
+  // of `""` took exponential time. A Python triple-quoted argument ("""…"""
+  // or '''…''') is read first and ends at the first closing triple quote; an
+  // ordinary quote may not start one that closes. A call that only parses
+  // with every quote as a plain character still matches through the
+  // `[^()\r\n]*\)` fallback.
   // What no longer matches is a call that needs its quotes paired the other
   // way round and also holds a parenthesis or line break inside a quoted
   // argument (for example `f("""",  ("")`); allowing both pairings is what
   // made the scan exponential.
-  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
+  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
 }
 
 function isNonSecretCredentialAssignment(label: string, assignedValue: string, separator = ""): boolean {

@@ -723,6 +723,12 @@ describe("redactSecretText", () => {
     expect(redactSecretText(long)).toEqual({ value: long, redactionCount: 0 });
     expect(redactStructuredSecrets({ note: long }).value).toEqual({ note: long });
     expect(performance.now() - longStartedAt).toBeLessThan(1_000);
+
+    // Triple quotes have one reading too.
+    const triples = [`x=f(${'"""'.repeat(10_000)}`, `x=f(${"'''".repeat(10_000)}`, 'x=f("""'.repeat(5_000)];
+    const triplesStartedAt = performance.now();
+    for (const text of triples) expect(redactSecretText(text).value).toBe(text);
+    expect(performance.now() - triplesStartedAt).toBeLessThan(1_000);
   });
 
   it("stays linear on a long run of spaces and tabs", () => {
@@ -761,6 +767,13 @@ describe("redactSecretText", () => {
     expect(redactSecretText(`password=f(abc"def)`).value).toBe("password=[REDACTED]");
     expect(redactSecretText(`secret=encode(O'Brien)`).value).toBe("secret=[REDACTED]");
     expect(redactSecretText(`password=f(a"b) text "x`).value).toBe(`password=[REDACTED] text "x`);
+  });
+
+  it("redacts the whole call when an argument is a Python triple-quoted string", () => {
+    // A triple-quoted string may hold single quotes and parentheses; read as
+    // short strings, the call did not parse and only `f(` was redacted.
+    expect(redactSecretText(`password=f("""abc"def(x)""")`).value).toBe("password=[REDACTED]");
+    expect(redactSecretText(`password=f('''abc'def(x)''')`).value).toBe("password=[REDACTED]");
   });
 });
 
