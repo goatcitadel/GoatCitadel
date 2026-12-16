@@ -72,7 +72,7 @@ export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId
           <p className="mt-1 text-sm text-fg-secondary">{LABEL?.description}</p>
           <p className="mt-1 text-sm text-fg-secondary">
             Browser Errands uses ChatGPT (Codex) even when Chat uses a different model.{" "}
-            <NativeOwnerLink href="/settings/models" scope="browser-errands">
+            <NativeOwnerLink href="/settings/models" scope="browser-errands" className="underline">
               Connect ChatGPT in Models
             </NativeOwnerLink>
           </p>
