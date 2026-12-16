@@ -50,20 +50,17 @@ export async function handleChatSteerRequest(input: {
   body: ChatSteerRequest;
   steerService: ChatSteerService;
 }): Promise<ChatSteerResponse> {
-  const instruction = input.body.instruction?.trim();
+  const { sessionId, body, steerService } = input;
+  const instruction = body.instruction?.trim();
   if (!instruction) {
     return {
-      sessionId: input.sessionId,
+      sessionId,
       turnId: "",
       accepted: false,
       reason: "instruction is required.",
     };
   }
-  return input.steerService.enqueue({
-    sessionId: input.sessionId,
-    expectedTurnId: input.body.expectedTurnId,
-    instruction,
-  });
+  return steerService.enqueue({ sessionId, expectedTurnId: body.expectedTurnId, instruction });
 }
 
 export async function handleChatGoalSetRequest(input: {
