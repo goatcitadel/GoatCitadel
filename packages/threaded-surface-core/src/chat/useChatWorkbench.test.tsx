@@ -462,6 +462,11 @@ describe("useChatWorkbench", () => {
       expect(latest!.workbenchError).toBe(message);
 
       const backgroundRefresh = hookMocks.useRefreshSubscription.mock.calls.at(-1)![1] as () => Promise<void>;
+      apiMocks.fetchChatSessionWorkbench.mockRejectedValueOnce(new Error("background unavailable"));
+      await act(async () => {
+        await backgroundRefresh();
+      });
+      expect(latest!.workbenchError).toBe(message);
       await act(async () => {
         await backgroundRefresh();
       });

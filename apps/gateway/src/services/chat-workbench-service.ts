@@ -723,10 +723,18 @@ export async function applyChatSessionWorkbenchPatch(
         }
         // Even after --check, Git can write earlier paths before a later one fails.
         writeStarted = !checkOnly;
-        return applyPatchWithScope(context, patch, checkOnly, guarded);
+        const result = applyPatchWithScope(context, patch, checkOnly, guarded);
+        if (writeStarted && result.exitCode !== 0) {
+          await deps.storage.chatSessionWorkbench.patch(sessionId, {
+            projectId: context.project.projectId,
+            outputArtifactId: artifactId,
+            validationStatus: "failed",
+          });
+          throw new Error("Git could not finish applying the patch.");
+        }
+        return result;
       }),
     );
-    if (writeStarted && applyResult.exitCode !== 0) throw new Error("Git could not finish applying the patch.");
     const applied = !checkOnly && applyResult.exitCode === 0;
     const changedFiles = await listChangedFiles(context);
     const validation = applied
@@ -967,8 +975,6 @@ export async function getChatSessionWorkbenchOutput(
   sessionId: string,
 ): Promise<ChatSessionWorkbenchOutputResponse> {
   await deps.requireChatSession(sessionId);
-  const state = await syncWorkbenchState(deps, sessionId);
-  const projectId = (await deps.storage.chatSessionProjects.get(sessionId))?.projectId;
   const codeModeRuns =
     (await deps.listCodeModeRuns?.({ sessionId, limit: 8 })) ??
     (typeof deps.storage.codeModeRuns.listFiltered === "function"
@@ -985,6 +991,9 @@ export async function getChatSessionWorkbenchOutput(
     createdAt: run.createdAt,
   }));
   const latest = helperRuns[0];
+  const state = await syncWorkbenchState(deps, sessionId);
+  // Helper history cannot certify a partially written patch. A new Workbench validation can.
+  const failedPatch = state.validationStatus === "failed" && state.outputArtifactId?.startsWith("workbench-patch:");
   const validationStatus = latest
     ? latest.status === "completed"
       ? "passed"
@@ -1004,11 +1013,14 @@ export async function getChatSessionWorkbenchOutput(
             return body ? `${header}\n${body}` : header;
           })
           .join("\n\n");
-  const nextState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
-    projectId,
-    outputArtifactId: latest ? `code-mode-run:${latest.runId}` : undefined,
-    validationStatus,
-  });
+  const nextState =
+    latest && !failedPatch
+      ? await deps.storage.chatSessionWorkbench.patch(sessionId, {
+          projectId: state.projectId,
+          outputArtifactId: `code-mode-run:${latest.runId}`,
+          validationStatus,
+        })
+      : state;
   const diagnostics = buildWorkbenchCommandDiagnostics({
     status: latest?.status,
     command: latest?.language ? `${latest.language} helper` : "code helper",
@@ -1017,7 +1029,7 @@ export async function getChatSessionWorkbenchOutput(
     timedOut: latest?.status === "expired",
   });
   return {
-    state: hydrateWorkbenchRecord(deps, nextState, projectId),
+    state: hydrateWorkbenchRecord(deps, nextState, state.projectId),
     helperRuns,
     output,
     diagnostics: diagnostics.length > 0 ? diagnostics : undefined,

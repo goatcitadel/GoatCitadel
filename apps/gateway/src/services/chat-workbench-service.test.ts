@@ -645,6 +645,7 @@ describe("chat workbench helpers", () => {
     await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch, checkOnly: true })).resolves.toMatchObject({
       applied: false,
     });
+    expect(deps.storage.chatSessionWorkbench.ensure("sess-1").validationStatus).toBe("passed");
     vi.mocked(deps.publishRealtime).mockClear();
     await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toMatchObject({
       mutationCommitted: true,
@@ -652,6 +653,22 @@ describe("chat workbench helpers", () => {
     });
     expect(await readNormalized(path.join(projectRoot, "second", "child.txt"))).toBe("content\n");
     expect(deps.publishRealtime).not.toHaveBeenCalled();
+    expect(deps.storage.chatSessionWorkbench.ensure("sess-1").validationStatus).toBe("failed");
+    expect((await getChatSessionWorkbenchDiff(deps, "sess-1")).state.validationStatus).toBe("failed");
+    expect((await getChatSessionWorkbenchOutput(deps, "sess-1")).state.validationStatus).toBe("failed");
+
+    // A previous helper result is still inspectable, but cannot validate the partial write.
+    deps.storage.codeModeRuns.list = vi.fn(() => [
+      { runId: "old", sessionId: "sess-1", status: "completed", language: "typescript" },
+    ]) as never;
+    const output = await getChatSessionWorkbenchOutput(deps, "sess-1");
+    expect(output.helperRuns[0]?.status).toBe("completed");
+    expect(output.state.validationStatus).toBe("failed");
+    expect(deps.storage.chatSessionWorkbench.ensure("sess-1").validationStatus).toBe("failed");
+
+    const fresh = await runChatSessionWorkbenchCommand(deps, "sess-1", { command: "git", args: ["diff", "--check"] });
+    expect(fresh.state.validationStatus).toBe("passed");
+    expect(fresh.state.outputArtifactId).toBe(fresh.run.commandRunId);
   }, 30_000);
 
   it("retains patch commit truth on publication failure only when Git wrote files", async () => {

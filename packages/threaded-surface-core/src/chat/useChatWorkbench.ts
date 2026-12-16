@@ -410,7 +410,7 @@ export function useChatWorkbench(input: {
       if (source === "subscription") {
         // A background status update cannot acknowledge a rejected or uncertain write.
         readOwner.setError = (next) =>
-          setError((current) => (next === null && typeof current === "object" ? current : next));
+          setError((current) => (typeof current === "object" && current?.view === view ? current : next));
       }
       try {
         const code = await loadWorkbenchReadCode();
@@ -418,7 +418,7 @@ export function useChatWorkbench(input: {
         await code.createWorkbenchReadCode(readOwner).refresh(sessionId);
       } catch (cause) {
         if (readOwner.isCurrentSession(sessionId))
-          setError(describeWorkbenchActionError(cause, "Unable to load workbench."));
+          readOwner.setError(describeWorkbenchActionError(cause, "Unable to load workbench."));
       } finally {
         if (readLoadingAttemptRef.current === token) {
           readLoadingAttemptRef.current = null;
