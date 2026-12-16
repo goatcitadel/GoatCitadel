@@ -807,6 +807,67 @@ describe("redactSecretText", () => {
   });
 });
 
+describe("credential scanning inside ordinary calls", () => {
+  it("projects named credentials without removing the call or unrelated arguments", () => {
+    const source = 'config = dict(password="sample-one", region="west", token="sample-two")';
+    const result = redactSecretText(source);
+    expect(result.value).toBe('config = dict(password="[REDACTED]", region="west", token="[REDACTED]")');
+    expect(result.redactionCount).toBe(2);
+    expect(redactSecretText("client = Client(url, token=process.env.CLIENT_TOKEN)").value).toBe(
+      "client = Client(url, token=process.env.CLIENT_TOKEN)",
+    );
+  });
+
+  it("keeps the custom marker and handles nested wrappers and multiple calls", () => {
+    const source = 'app = setup(client = Client(url, token="dummy-value")); cfg = dict(password="sample")';
+    expect(redactSecretText(source, { marker: "<private>" }).value).toBe(
+      'app = setup(client = Client(url, token="<private>")); cfg = dict(password="<private>")',
+    );
+  });
+
+  it("recognizes qualified calls at the start of the assigned value", () => {
+    for (const callee of ["await store.client", "Service::build", "$helper.$setup"]) {
+      const prefix = "config = " + callee + " (";
+      expect(redactSecretText(prefix + 'password="sample")').value).toBe(prefix + 'password="[REDACTED]")');
+    }
+    const note = 'note = "use Client(password=reference)"';
+    expect(redactSecretText(note).value).toBe(note);
+  });
+
+  it("scans deeply nested ordinary calls in one pass and still projects the innermost literal", () => {
+    const wrappers = "arg=wrap(".repeat(8000);
+    const suffix = ")".repeat(8000);
+    const start = performance.now();
+    const result = redactSecretText(wrappers + 'password="example"' + suffix);
+    expect(result.redactionCount).toBe(1);
+    expect(result.value).toBe(wrappers + 'password="[REDACTED]"' + suffix);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("scans long configuration keys and escaped quote runs without repeated suffix scans", () => {
+    for (const text of ["part-".repeat(8000), '\\"'.repeat(20000)]) {
+      const start = performance.now();
+      expect(redactSecretText(text, { redactEmailAddresses: true })).toEqual({ value: text, redactionCount: 0 });
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+  });
+
+  it("still projects a header following a harmless quoted string and a Unicode escaped key", () => {
+    const text = String.raw`"ordinary" "Cookie: synthetic" {\"pass\u0077ord\":\"fixture\"}`;
+    expect(redactSecretText(text).value).toBe(
+      String.raw`"ordinary" "Cookie: [REDACTED]" {\"pass\u0077ord\":\"[REDACTED]\"}`,
+    );
+  });
+
+  it("recognizes sensitive segments at both ends of long configuration labels", () => {
+    const label = "segment-".repeat(100);
+    for (const key of ["secret-" + label + "name", label + "password"]) {
+      expect(redactSecretText(key + ': string = "dummy-value"').value).not.toContain("dummy-value");
+      expect(redactSecretText(key + ": |\n  dummy-value").value).not.toContain("dummy-value");
+    }
+  });
+});
+
 describe("redactStructuredSecrets", () => {
   it("redacts sensitive keys and secret-bearing string leaves without mutating safe references or metrics", () => {
     const input = {

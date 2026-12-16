@@ -746,6 +746,77 @@ function looksLikeExplicitCredential(value: string): boolean {
   );
 }
 
+// Parse a qualified callee only at the value start. Never search forward
+// for a new candidate inside a failed identifier or materialize the suffix.
+function ordinaryCallBodyStart(input: string, start: number): number | undefined {
+  let cursor = start;
+  if (input.slice(cursor, cursor + 5).toLowerCase() === "await" && /\s/.test(input.charAt(cursor + 5))) {
+    cursor += 5;
+    while (/\s/.test(input.charAt(cursor))) cursor++;
+    if (input.charAt(cursor) === "(") return cursor + 1;
+  }
+  for (;;) {
+    if (!/[A-Za-z_$]/.test(input.charAt(cursor))) return undefined;
+    cursor++;
+    while (/[\w$]/.test(input.charAt(cursor))) cursor++;
+    if (input.charAt(cursor) === ".") cursor++;
+    else if (input.startsWith("::", cursor)) cursor += 2;
+    else break;
+  }
+  while (/\s/.test(input.charAt(cursor))) cursor++;
+  return input.charAt(cursor) === "(" ? cursor + 1 : undefined;
+}
+
+// Keep offsets in the original text. Read only the head of an ordinary
+// call before checking its named arguments. Consuming a complete value
+// then rewinding to each nested opener repeatedly scans the same suffix.
+function* credentialAssignments(input: string, pattern: RegExp) {
+  const literal = createCredentialValuePattern();
+  for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
+    const quote = match[1] ?? "";
+    const label = expandBoundedCredentialLabel(input, match.index + quote.length, match[2] ?? "");
+    const sensitive = isSensitiveCredentialLabel(label);
+    const start = pattern.lastIndex;
+    const bodyStart = sensitive ? undefined : ordinaryCallBodyStart(input, start);
+    if (bodyStart !== undefined) {
+      pattern.lastIndex = bodyStart;
+      continue;
+    }
+    // Stick to this assignment. Skip ordinary strings as a unit so their
+    // contents are not reinterpreted as separate arguments.
+    literal.lastIndex = start;
+    const value = literal.exec(input)?.[0];
+    if (!value) continue;
+    pattern.lastIndex = literal.lastIndex;
+    if (sensitive) yield { match, label, value, start };
+  }
+}
+
+function redactCredentialAssignments(input: string, marker: string): SecretTextRedactionResult {
+  const parts: string[] = [];
+  let cursor = 0;
+  let redactionCount = 0;
+  for (const { match, value, start } of credentialAssignments(input, createCredentialAssignmentPattern())) {
+    if (
+      !shouldRedactCredentialAssignment(
+        input,
+        match.index,
+        match[1] ?? "",
+        match[2] ?? "",
+        match[4] ?? "",
+        value,
+        marker,
+      )
+    )
+      continue;
+    parts.push(input.slice(cursor, start), replaceCredentialLiteral(value, marker));
+    cursor = start + value.length;
+    redactionCount += 1;
+  }
+  parts.push(input.slice(cursor));
+  return { value: parts.join(""), redactionCount };
+}
+
 function containsCredentialAssignmentText(value: string): boolean {
   if (/(\\["'])([A-Za-z_$][A-Za-z0-9_$-]*)\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(\\["'])([\s\S]*?)\6/i.test(value)) {
     const escaped = /(\\["'])([A-Za-z_$][A-Za-z0-9_$-]*)\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(\\["'])([\s\S]*?)\6/gi;
@@ -758,11 +829,11 @@ function containsCredentialAssignmentText(value: string): boolean {
       }
     }
   }
-  const pattern = createCredentialAssignmentPattern();
-  for (let match = pattern.exec(value); match; match = pattern.exec(value)) {
-    const label = match[2] ?? "";
-    const assignedValue = match[6] ?? "";
-    if (isSensitiveCredentialLabel(label) && !isNonSecretCredentialAssignment(label, assignedValue, match[4] ?? "")) {
+  for (const { match, label, value: assignedValue } of credentialAssignments(
+    value,
+    createCredentialAssignmentPattern(),
+  )) {
+    if (!isNonSecretCredentialAssignment(label, assignedValue, match[4] ?? "")) {
       return true;
     }
   }
@@ -795,6 +866,10 @@ function createCredentialAssignmentPattern(): RegExp {
   // backtracks). Same bound applies to the other assignment-shaped patterns;
   // longer labels are re-expanded by expandBoundedCredentialLabel before
   // sensitivity checks so classification still sees the full identifier.
+  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)/gi;
+}
+
+function createCredentialValuePattern(): RegExp {
   // Call arguments: a quote opens a quoted argument when a closing quote
   // follows, and is a plain character only when none does, so each quote has
   // one reading. When it could be either, an unclosed call followed by a run
@@ -808,7 +883,7 @@ function createCredentialAssignmentPattern(): RegExp {
   // argument (for example `f("""",  ("")`); allowing both pairings is what
   // made the scan exponential. For a credential, redactUnparsedCredentialCalls
   // still redacts such a call through its closing parenthesis.
-  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
+  return /(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/iy;
 }
 
 function isNonSecretCredentialAssignment(label: string, assignedValue: string, separator = ""): boolean {
@@ -1060,8 +1135,9 @@ function isNonLiteralCredentialParameterDefault(
   ) {
     return false;
   }
-  const value = unwrapCredentialLiteral(assignedValue.trim());
-  return /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(value);
+  // A quoted literal is still a credential even when its contents look
+  // like a variable name. Only the unquoted reference can be exempt.
+  return /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(assignedValue.trim());
 }
 
 function isCredentialControlFlowLabel(input: string, offset: number, separator: string, labelQuote: string): boolean {
@@ -1223,11 +1299,9 @@ function redactUnparsedCredentialCalls(input: string, marker: string): SecretTex
   let cursor = 0;
   let redactionCount = 0;
   let line = { end: -1, lastClose: -1 };
-  for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
+  for (const { match, value, start: valueStart } of credentialAssignments(input, pattern)) {
     const quote = match[1] ?? "";
-    const value = match[6] ?? "";
-    const valueEnd = match.index + match[0].length;
-    const valueStart = valueEnd - value.length;
+    const valueEnd = valueStart + value.length;
     if (!value.includes("(") || /\)\??$/.test(value)) {
       continue;
     }
@@ -1426,20 +1500,26 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
     pattern: /\b([A-Z][A-Z0-9_]{2,}=)\S{16,}\b/g,
     replace: () => envAssignmentReplacement,
   };
+  // When a quoted span has no header, consume its body once. Otherwise
+  // each escaped quote can rescan the entire suffix. Leave the closer
+  // available as an opener and only count actual header replacements.
   const patterns: SecretPattern[] = [
     {
       pattern:
-        /(?<![A-Za-z0-9_)\]}])`((?:\\.|[^`\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^`\\])*`/gi,
+        /(?<![A-Za-z0-9_)\]}])`(?:((?:\\.|[^`\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^`\\])*`|(?:\\.|[^`\\])*)/gi,
+      shouldRedact: (_match, header) => header !== undefined,
       replace: (_match, prefix) => `\`${prefix}${marker}\``,
     },
     {
       pattern:
-        /(?<![A-Za-z0-9_)\]}])"((?:\\.|[^"\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^"\\])*"/gi,
+        /(?<![A-Za-z0-9_)\]}])"(?:((?:\\.|[^"\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^"\\])*"|(?:\\.|[^"\\])*)/gi,
+      shouldRedact: (_match, header) => header !== undefined,
       replace: (_match, prefix) => `"${prefix}${marker}"`,
     },
     {
       pattern:
-        /(?<![A-Za-z0-9_)\]}])'((?:\\.|[^'\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^'\\])*'/gi,
+        /(?<![A-Za-z0-9_)\]}])'(?:((?:\\.|[^'\\])*?\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)(?:\\.|[^'\\])*'|(?:\\.|[^'\\])*)/gi,
+      shouldRedact: (_match, header) => header !== undefined,
       replace: (_match, prefix) => `'${prefix}${marker}'`,
     },
     {
@@ -1472,13 +1552,17 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
         !isNonSecretCredentialAssignment(header, assignedValue, ":"),
       replace: (_match, header, separator) => `${header}${separator}${marker}`,
     },
+    // Only start at the beginning of the identifier run. Re-scanning at
+    // every hyphen is quadratic; truncating keys loses sensitive segments.
     {
-      pattern: /\b([A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)[|>][+\-0-9]*[^\r\n]*(?:\r?\n(?:[ \t]+[^\r\n]*|(?=\r?\n)))+/gi,
+      pattern:
+        /(?<![A-Za-z0-9_$-])([0-9-]*[A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)[|>][+\-0-9]*[^\r\n]*(?:\r?\n(?:[ \t]+[^\r\n]*|(?=\r?\n)))+/gi,
       shouldRedact: (_match, label) => isSensitiveCredentialLabel(label),
       replace: (_match, label, beforeValue) => `${label}${beforeValue}${marker}`,
     },
     {
-      pattern: /\b([A-Za-z_$][A-Za-z0-9_$-]*)\b([ \t]*:[ \t]*)(\r?\n(?:[ \t]+[^\r\n]*(?:\r?\n|$)|\r?\n)+)/gi,
+      pattern:
+        /(?<![A-Za-z0-9_$-])([0-9-]*[A-Za-z_$][A-Za-z0-9_$-]*)\b([ \t]*:[ \t]*)(\r?\n(?:[ \t]+[^\r\n]*(?:\r?\n|$)|\r?\n)+)/gi,
       shouldRedact: (_match, label, _beforeValue, _block, offset, input) =>
         isSensitiveCredentialLabel(label) &&
         !isSafeCredentialMetadataLabel(label) &&
@@ -1487,14 +1571,15 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
         `${label}${beforeValue.endsWith(" ") ? beforeValue : `${beforeValue} `}${marker}${/\r?\n$/.test(match) ? "\n" : ""}`,
     },
     {
-      pattern: /\b([A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)(?:(?:!!|!|&)[^\s\r\n]+\s+|\*[^\s\r\n]+)[^\r\n]*/gi,
+      pattern:
+        /(?<![A-Za-z0-9_$-])([0-9-]*[A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)(?:(?:!!|!|&)[^\s\r\n]+\s+|\*[^\s\r\n]+)[^\r\n]*/gi,
       shouldRedact: (match, label) =>
         isSensitiveCredentialLabel(label) && !isSafeCredentialMetadataLabel(label) && !/\s=/.test(match),
       replace: (_match, label, beforeValue) => `${label}${beforeValue}${marker}`,
     },
     {
       pattern:
-        /(\\["'])((?=[^\r\n]*\\u[0-9a-f]{4})(?:\\u[0-9a-f]{4}|[A-Za-z0-9_$-])+?)\1(\s*:\s*)(\\["'])([\s\S]*?)\4/gi,
+        /(\\["'])((?=[A-Za-z0-9_$-]*\\u[0-9a-f]{4})(?:\\u[0-9a-f]{4}|[A-Za-z0-9_$-])+?)\1(\s*:\s*)(\\["'])([\s\S]*?)\4/gi,
       shouldRedact: (_match, _quote, encodedLabel, _beforeValue, _valueQuote, assignedValue) => {
         const label = decodeJsonUnicodeLabel(encodedLabel);
         return (
@@ -1508,7 +1593,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
     },
     {
       pattern:
-        /(["'])((?=[^"'\r\n]*\\u[0-9a-f]{4})(?:\\u[0-9a-f]{4}|[A-Za-z0-9_$-])+?)\1(\s*:\s*)([rubf]{0,2}"(?:\\.|[^"\\])*"|[rubf]{0,2}'(?:\\.|[^'\\])*'|\[[^\]\r\n]*\]|\{[^}\r\n]*\}|[^\s,}\]]+)/gi,
+        /(["'])((?=[A-Za-z0-9_$-]*\\u[0-9a-f]{4})(?:\\u[0-9a-f]{4}|[A-Za-z0-9_$-])+?)\1(\s*:\s*)([rubf]{0,2}"(?:\\.|[^"\\])*"|[rubf]{0,2}'(?:\\.|[^'\\])*'|\[[^\]\r\n]*\]|\{[^}\r\n]*\}|[^\s,}\]]+)/gi,
       shouldRedact: (_match, _quote, encodedLabel, _beforeValue, assignedValue) => {
         const label = decodeJsonUnicodeLabel(encodedLabel);
         return (
@@ -1607,30 +1692,13 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
     },
     {
       pattern:
-        /\b([A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)((?:(?:=>)|[^=;}\r\n]){1,256}?)(\s*=\s*)([rubf]{0,2}"(?:\\.|[^"\\])*"|[rubf]{0,2}'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/gi,
+        /(?<![A-Za-z0-9_$-])([0-9-]*[A-Za-z_$][A-Za-z0-9_$-]*)\b(\s*:\s*)((?:(?:=>)|[^=;}\r\n]){1,256}?)(\s*=\s*)([rubf]{0,2}"(?:\\.|[^"\\])*"|[rubf]{0,2}'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/gi,
       shouldRedact: (_match, label) => isSensitiveCredentialLabel(label),
       replace: (_match, label, beforeType, typeExpression, beforeValue, literal) =>
         `${label}${beforeType}${typeExpression}${beforeValue}${replaceCredentialLiteral(literal, marker)}`,
     },
     { transform: (text) => redactUnparsedCredentialCalls(text, marker) },
-    {
-      pattern: createCredentialAssignmentPattern(),
-      shouldRedact: (
-        _match,
-        quote,
-        label,
-        _beforeSeparator,
-        separator,
-        _afterSeparator,
-        assignedValue,
-        offset,
-        input,
-      ) => shouldRedactCredentialAssignment(input, Number(offset), quote, label, separator, assignedValue, marker),
-      replace: (_match, quote, label, beforeSeparator, separator, afterSeparator, assignedValue) => {
-        const replacement = replaceCredentialLiteral(assignedValue, marker);
-        return `${quote}${label}${quote}${beforeSeparator}${separator}${afterSeparator}${replacement}`;
-      },
-    },
+    { transform: (text) => redactCredentialAssignments(text, marker) },
     {
       pattern: /\bBearer\s+[A-Za-z0-9._~+/-]+={0,}/giu,
       replace: (match) => `${match.split(/\s+/, 1)[0]} ${marker}`,
@@ -1646,7 +1714,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
       replace: (match) => `${match.split(/\s+/, 1)[0]} ${marker}`,
     },
     {
-      pattern: /(\b[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#\s]+@/g,
+      pattern: /((?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#\s]+@/g,
       replace: (_match, prefix) => `${prefix}${marker}@`,
     },
     {
@@ -1694,9 +1762,12 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
       replace: () => marker,
     },
     {
-      pattern:
-        /\b(?=[A-Za-z0-9_.-]*(?:secret|token|api[-_]?key))(?=[A-Za-z0-9_.-]*[-_])(?=[A-Za-z0-9_.-]{16,}\b)[A-Za-z0-9_.-]+\b/gi,
-      shouldRedact: (match) => !isCredentialReferenceExpression(match) && !/^[A-Z_][A-Z0-9_]*$/.test(match),
+      pattern: /\b[A-Za-z0-9_.-]{16,}\b/g,
+      shouldRedact: (match) =>
+        /[-_]/.test(match) &&
+        /secret|token|api[-_]?key/i.test(match) &&
+        !isCredentialReferenceExpression(match) &&
+        !/^[A-Z_][A-Z0-9_]*$/.test(match),
       replace: () => marker,
     },
     ...(options.redactEnvAssignmentsAsWhole ? [] : [envAssignmentPattern]),
@@ -1713,7 +1784,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
 
   if (options.redactEmailAddresses) {
     patterns.push({
-      pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+      pattern: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
       replace: () => marker,
     });
   }
