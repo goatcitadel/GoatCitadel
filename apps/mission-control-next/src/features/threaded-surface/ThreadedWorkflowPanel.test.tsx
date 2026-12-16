@@ -964,6 +964,9 @@ describe("ThreadedWorkflowPanel", () => {
     const openConfirm = renderer!.root.findAllByType(ConfirmModal).find((modal) => modal.props.open);
     expect(openConfirm).toBeTruthy();
     expect(openConfirm?.props.title).toBe("Revert this file?");
+    expect(openConfirm?.props.message).toContain(
+      "A file saved by another app during the revert can be overwritten or deleted. You can't undo this here.",
+    );
     expect(openConfirm?.props.danger).toBe(true);
     act(() => {
       openConfirm?.props.onCancel();

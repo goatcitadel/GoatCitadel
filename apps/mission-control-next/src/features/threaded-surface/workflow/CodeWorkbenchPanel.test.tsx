@@ -815,7 +815,7 @@ describe("NextCodeWorkbenchPanel first step", () => {
     expect(renderedText(description)).toBe(reason);
   });
 
-  it("explains the reviewed count, ignore protection and lack of undo for Revert all (U-CH-012)", async () => {
+  it("explains the review, ignored files, concurrent saves and lack of undo for Revert all (U-CH-012)", async () => {
     const { renderer } = await render({
       workbenchState: { worktreeStatus: "ready" },
       workbenchTree: { items: [], changedFiles: ["a.ts", "folder/"] },
@@ -831,7 +831,7 @@ describe("NextCodeWorkbenchPanel first step", () => {
     )[0]!;
     expect(modal.props.open).toBe(true);
     expect(modal.props.message).toBe(
-      "This review covers 4 files in this conversation's worktree. Reverting discards staged and unstaged changes. It removes untracked files unless restored ignore rules protect them. You can't undo this here.",
+      "This review covers 4 files in this conversation's worktree. Reverting discards staged and unstaged changes. It removes untracked files unless restored ignore rules protect them. A file saved by another app during the revert can be overwritten or deleted. You can't undo this here.",
     );
   });
 });

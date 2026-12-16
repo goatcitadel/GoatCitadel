@@ -710,7 +710,6 @@ export async function applyChatSessionWorkbenchPatch(
   const checkOnly = Boolean(input.checkOnly);
   const startedAt = new Date().toISOString();
   const artifactId = `workbench-patch:${randomUUID()}`;
-  let applied = false;
   try {
     const applyResult = await refuseBeforeWrite(() =>
       withWorkbenchWriteLock(context.projectRoot, async () => {
@@ -718,13 +717,17 @@ export async function applyChatSessionWorkbenchPatch(
         if (!checkOnly) await readWorkbenchStatus(workbenchGitScope(context));
         if (guarded) {
           assertGuardedWorkbenchPatchApplies(context, patch, input);
+        } else if (!checkOnly) {
+          const check = applyPatchWithScope(context, patch, true);
+          if (check.exitCode !== 0) return check;
         }
-        writeStarted = true;
-        const result = applyPatchWithScope(context, patch, checkOnly, guarded);
-        applied = result.exitCode === 0 && !checkOnly;
-        return result;
+        // Even after --check, Git can write earlier paths before a later one fails.
+        writeStarted = !checkOnly;
+        return applyPatchWithScope(context, patch, checkOnly, guarded);
       }),
     );
+    if (writeStarted && applyResult.exitCode !== 0) throw new Error("Git could not finish applying the patch.");
+    const applied = !checkOnly && applyResult.exitCode === 0;
     const changedFiles = await listChangedFiles(context);
     const validation = applied
       ? await runWorkbenchPostWriteValidation(deps, sessionId, context, changedFiles)
@@ -740,7 +743,7 @@ export async function applyChatSessionWorkbenchPatch(
     const output = buildWorkbenchOperationOutput(
       hydrated,
       formatCommandOutput(
-        checkOnly ? "git apply --check" : "git apply",
+        applied ? "git apply" : "git apply --check",
         [],
         applyResult.exitCode === 0 ? "passed" : "failed",
         applyResult.stdoutPreview,
@@ -754,12 +757,12 @@ export async function applyChatSessionWorkbenchPatch(
       "chat_workbench_updated",
       "chat",
       {
-        type: checkOnly ? "chat_workbench_patch_checked" : "chat_workbench_patch_applied",
+        type: applied ? "chat_workbench_patch_applied" : "chat_workbench_patch_checked",
         sessionId,
         projectId: context.project.projectId,
         patchArtifactId: artifactId,
         applied,
-        checkOnly,
+        checkOnly: !applied,
         changedFiles,
         validationStatus,
         validation,
@@ -785,7 +788,7 @@ export async function applyChatSessionWorkbenchPatch(
       diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
     };
   } catch (cause) {
-    if (!applied) throw cause;
+    if (!writeStarted) throw cause;
     throw unconfirmedWorkbenchWrite("patch", cause);
   }
 }

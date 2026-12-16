@@ -184,7 +184,6 @@ export function useChatWorkbench(input: {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const ownerRef = useRef({ sessionId, enabled });
   if (ownerRef.current.sessionId !== sessionId || ownerRef.current.enabled !== enabled)
     ownerRef.current = { sessionId, enabled };
@@ -221,6 +220,7 @@ export function useChatWorkbench(input: {
   )
     actionViewRef.current = nextActionView;
   const actionView = actionViewRef.current;
+  const [error, setError] = useState<string | { view: typeof actionView; message: string } | null>(null);
   type ActionAttempt = { view: typeof actionView; lifetime: number; saving: boolean };
   const busyAttemptRef = useRef<ActionAttempt | null>(null);
   const saveAttemptRef = useRef<ActionAttempt | null>(null);
@@ -355,6 +355,7 @@ export function useChatWorkbench(input: {
   );
 
 
+  const reviewGenerationRef = useRef(0);
   const readLoadingAttemptRef = useRef<{ view: typeof actionView; lifetime: number } | null>(null);
   useEffect(() => {
     const attempt = readLoadingAttemptRef.current;
@@ -365,8 +366,13 @@ export function useChatWorkbench(input: {
   }, [actionView, isCurrentAction]);
   const makeReadOwner = useCallback((view: typeof actionView, lifetime: number, loadingToken?: object): WorkbenchReadOwner => {
     const pathWrite = pathWriteRef.current;
-    const current = () => isCurrentAction(view) && actionLifetimeRef.current === lifetime &&
-      pathWriteRef.current === pathWrite && !isPathWritePending();
+    const reviewGeneration = reviewGenerationRef.current;
+    const current = () =>
+      isCurrentAction(view) &&
+      actionLifetimeRef.current === lifetime &&
+      (loadingToken === undefined || reviewGenerationRef.current === reviewGeneration) &&
+      pathWriteRef.current === pathWrite &&
+      !isPathWritePending();
     return {
       requireCurrent: () => { if (!current()) throw new Error("The workbench read owner changed."); },
       isCurrentSession: candidate => current() && isCurrentSession(candidate),
@@ -390,28 +396,38 @@ export function useChatWorkbench(input: {
     if (!readOwner.isCurrentSession(requestSessionId) || readId !== fileReadRef.current) return null;
     return code.createWorkbenchReadCode(readOwner).loadFileSelection(requestSessionId, relativePath, options);
   }, [isCurrentAction, isCurrentSession, isPathWritePending, makeReadOwner]);
-  const refresh = useCallback(async () => {
-    // Read attempts capture the live action view without changing the enabled subscription cadence.
-    const view = actionViewRef.current;
-    if (!enabled || !sessionId || !isCurrentSession(sessionId) || !isCurrentAction(view) || isPathWritePending()) return;
-    const lifetime = actionLifetimeRef.current;
-    const token = { view, lifetime };
-    readLoadingAttemptRef.current = token;
-    setLoading(true);
-    const readOwner = makeReadOwner(view, lifetime, token);
-    try {
-      const code = await loadWorkbenchReadCode();
-      if (!readOwner.isCurrentSession(sessionId)) return;
-      await code.createWorkbenchReadCode(readOwner).refresh(sessionId);
-    } catch (cause) {
-      if (readOwner.isCurrentSession(sessionId)) setError(describeWorkbenchActionError(cause, "Unable to load workbench."));
-    } finally {
-      if (readLoadingAttemptRef.current === token) {
-        readLoadingAttemptRef.current = null;
-        if (readOwner.isCurrentSession(sessionId)) setLoading(false);
+  const refresh = useCallback(
+    async (source?: "subscription") => {
+      // Read attempts capture the live action view without changing the enabled subscription cadence.
+      const view = actionViewRef.current;
+      if (!enabled || !sessionId || !isCurrentSession(sessionId) || !isCurrentAction(view) || isPathWritePending())
+        return;
+      const lifetime = actionLifetimeRef.current;
+      const token = { view, lifetime };
+      readLoadingAttemptRef.current = token;
+      setLoading(true);
+      const readOwner = makeReadOwner(view, lifetime, token);
+      if (source === "subscription") {
+        // A background status update cannot acknowledge a rejected or uncertain write.
+        readOwner.setError = (next) =>
+          setError((current) => (next === null && typeof current === "object" ? current : next));
       }
-    }
-  }, [enabled, isCurrentAction, isCurrentSession, isPathWritePending, makeReadOwner, sessionId]);
+      try {
+        const code = await loadWorkbenchReadCode();
+        if (!readOwner.isCurrentSession(sessionId)) return;
+        await code.createWorkbenchReadCode(readOwner).refresh(sessionId);
+      } catch (cause) {
+        if (readOwner.isCurrentSession(sessionId))
+          setError(describeWorkbenchActionError(cause, "Unable to load workbench."));
+      } finally {
+        if (readLoadingAttemptRef.current === token) {
+          readLoadingAttemptRef.current = null;
+          if (readOwner.isCurrentSession(sessionId)) setLoading(false);
+        }
+      }
+    },
+    [enabled, isCurrentAction, isCurrentSession, isPathWritePending, makeReadOwner, sessionId],
+  );
 
   const loadFile = useCallback(
     async (relativePath: string) => {
@@ -504,12 +520,17 @@ export function useChatWorkbench(input: {
           setSelectedFileDiff,
           setDraftContent,
           setError,
+          setRecoveryNotice: (message) => setError({ view: attempt.view, message }),
           setPersistedExpandedPaths,
           deriveDefaultExpandedPaths,
           readWorkbenchUiState,
           describeWorkbenchActionError,
           applySelectedFileState,
-          refresh,
+          refresh: () => {
+            // Reads started before the action result cannot restore an invalidated review, even if recovery fails.
+            reviewGenerationRef.current += 1;
+            return refresh();
+          },
         };
         return await execute(code.createWorkbenchActionCode(owner), admittedInput as Input);
       } catch (cause) {
@@ -776,7 +797,7 @@ export function useChatWorkbench(input: {
   useRefreshSubscription(
     "chat",
     async () => {
-      await refresh();
+      await refresh("subscription");
     },
     {
       enabled: enabled && Boolean(sessionId),
@@ -798,7 +819,7 @@ export function useChatWorkbench(input: {
     workbenchLoading: loading,
     workbenchBusy: busy,
     workbenchSaving: saving,
-    workbenchError: error,
+    workbenchError: typeof error === "string" ? error : error?.view === actionView ? error.message : null,
     hasDirtyWorkbenchDraft: hasDirtyDraft,
     workbenchHasRemoteChanges: hasRemoteChanges,
     workbenchDraftPaths: retainedDraftPaths,

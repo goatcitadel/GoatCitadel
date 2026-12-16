@@ -49,6 +49,9 @@ import { WorkbenchMonacoEditor } from "@goatcitadel/mission-control-shared/compo
 import { GeneratedArtifactViewer } from "@goatcitadel/mission-control-shared/components/chat/GeneratedArtifactViewer";
 import { getValidationCommandPresets, type WorkbenchPaneId, extractCodeBlocks, isPendingPatchBlock } from "./format";
 
+const REVERT_WARNING =
+  "A file saved by another app during the revert can be overwritten or deleted. You can't undo this here.";
+
 export function NextCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
   if (panel.props.workbenchRuntimeStatus === "loading") {
     return (
@@ -819,7 +822,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       <ConfirmModal
         open={reviewIsCurrent && !revertReview?.path}
         title="Revert all worktree changes?"
-        message={`This review covers ${plural(diff?.changedFiles.length ?? 0, "file")} in this conversation's worktree. Reverting discards staged and unstaged changes. It removes untracked files unless restored ignore rules protect them. You can't undo this here.`}
+        message={`This review covers ${plural(diff?.changedFiles.length ?? 0, "file")} in this conversation's worktree. Reverting discards staged and unstaged changes. It removes untracked files unless restored ignore rules protect them. ${REVERT_WARNING}`}
         confirmLabel="Revert all changes"
         danger
         pending={busy}
@@ -836,7 +839,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       <ConfirmModal
         open={reviewIsCurrent && Boolean(revertReview?.path)}
         title="Revert this file?"
-        message="This will discard the selected file changes in this session. Review the file diff before confirming."
+        message={`Review the diff before discarding changes to this file. ${REVERT_WARNING}`}
         confirmLabel="Revert file"
         danger
         pending={busy}

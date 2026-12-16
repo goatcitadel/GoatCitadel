@@ -628,6 +628,32 @@ describe("chat workbench helpers", () => {
     }
   }, 30_000);
 
+  it("treats a partial Git apply as an unconfirmed write even when preflight passed", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const addFile = (name: string) =>
+      [
+        `diff --git a/workspace/demo/${name} b/workspace/demo/${name}`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/workspace/demo/${name}`,
+        "@@ -0,0 +1 @@",
+        "+content",
+        "",
+      ].join("\n");
+    // Git can check both paths before creating the directory needed for the first one.
+    const patch = addFile("second/child.txt") + addFile("second");
+    await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch, checkOnly: true })).resolves.toMatchObject({
+      applied: false,
+    });
+    vi.mocked(deps.publishRealtime).mockClear();
+    await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toMatchObject({
+      mutationCommitted: true,
+      details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+    });
+    expect(await readNormalized(path.join(projectRoot, "second", "child.txt"))).toBe("content\n");
+    expect(deps.publishRealtime).not.toHaveBeenCalled();
+  }, 30_000);
+
   it("retains patch commit truth on publication failure only when Git wrote files", async () => {
     const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
     const { patch, pin } = await preparePinnedWorkbenchPatch(deps, projectRoot, rootDir);
@@ -1157,6 +1183,12 @@ describe("chat workbench helpers", () => {
 
     await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toThrow(/patch/i);
     expect(deps.storage.chatSessionWorkbench.ensure("sess-1").validationStatus).toBe("failed");
+    expect(deps.publishRealtime).toHaveBeenLastCalledWith(
+      "chat_workbench_updated",
+      "chat",
+      expect.objectContaining({ type: "chat_workbench_patch_checked", applied: false, checkOnly: true }),
+      expect.anything(),
+    );
   }, 30_000);
 
   it("guarded apply refuses when HEAD moved without touching files", async () => {

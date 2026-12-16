@@ -64,7 +64,9 @@ project-relative `path`. The editor also sends its displayed file revision as
 `expectedFileRevision`. A missing or malformed worktree revision returns 400.
 The Gateway rechecks the session, project, HEAD, index and changed files
 under the project lock. An intervening change returns 409 / `WRITE_CONFLICT`.
-Refresh and review again before confirming. If the diff has no revision,
+For `WORKBENCH_REVERT_REVISION_CONFLICT`, Mission Control discards the
+rejected review and requests a new one without resubmitting the revert.
+Lock contention leaves the review in place. If the diff has no revision,
 check `revertBlockedReason` and review in Git. Review is bounded to 500 paths
 and 32 MiB of working file contents.
 
@@ -76,14 +78,20 @@ rechecks Git before removing ordinary files. Restoring an ignore rule or
 removing an override can protect a file or expose another one. Both are
 preserved.
 `revertedFiles` lists only the paths actually reverted. This operation has
-no Workbench undo.
+no Workbench undo. Stop other editors from writing during the revert.
+An external save between the last check and the filesystem operation
+can be overwritten or deleted, even if the Gateway reports that file as reverted.
 
-Patch application checks that Git status is readable before writing. If a
-patch was applied or a revert started and confirmation fails, the Gateway
+Patch application checks Git status and runs `git apply --check` before
+writing. A preflight refusal is safe to retry after fixing its cause. A
+real apply can write some files and then exit with an error. If a patch or
+revert starts writing and the Gateway cannot confirm the outcome, it
 retains the request key and returns HTTP 500 with
 `details.reason = WORKBENCH_WRITE_UNCONFIRMED`. Mission Control drops
 the previous review, requests fresh state and displays recovery guidance.
-Inspect the files before retrying. A check-only patch performs no write.
+A read started before recovery cannot restore an obsolete revision, even
+when the new read fails. Inspect the files before retrying. A check-only
+patch performs no write.
 
 ## Filesystem coordination and boundaries
 

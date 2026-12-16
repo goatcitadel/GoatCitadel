@@ -10,6 +10,7 @@ import type {
   ChatSessionWorkbenchFileOperationPreviewRequest,
   ChatSessionWorkbenchFileOperationRequest,
 } from "@goatcitadel/contracts";
+import { withFreshReads } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   fetchChatSessionWorkbenchFile as canonicalFetchChatSessionWorkbenchFile,
@@ -51,6 +52,7 @@ export interface WorkbenchActionOwner {
   setSelectedFileDiff: Setter<ChatSessionWorkbenchFileDiffResponse | null>;
   setDraftContent: Setter<string>;
   setError: Setter<string | null>;
+  setRecoveryNotice: Setter<string>;
   setPersistedExpandedPaths: (paths: string[]) => void;
   deriveDefaultExpandedPaths: (
     tree: ChatSessionWorkbenchTreeResponse,
@@ -114,20 +116,21 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
   const refresh = guarded(owner.refresh);
   const reportWriteFailure = async (sessionId: string, cause: unknown, fallback: string) => {
     if (!isCurrentSession(sessionId)) return;
-    const body =
-      isApiRequestError(cause) && cause.status === 500
-        ? (cause.body as { error?: unknown; details?: { reason?: unknown } } | undefined)
-        : undefined;
-    if (body?.details?.reason !== "WORKBENCH_WRITE_UNCONFIRMED") {
+    const requestError = isApiRequestError(cause) ? cause : undefined;
+    const body = requestError?.body as { error?: unknown; details?: { reason?: unknown } } | undefined;
+    const reason = body?.details?.reason;
+    const unconfirmed = requestError?.status === 500 && reason === "WORKBENCH_WRITE_UNCONFIRMED";
+    const staleReview = requestError?.status === 409 && reason === "WORKBENCH_REVERT_REVISION_CONFLICT";
+    if (!unconfirmed && !staleReview) {
       setError(describeWorkbenchActionError(cause, fallback));
       return;
     }
-    // Drop the stale review even if the refresh fails. Never retry the write here.
+    // A failed refresh must leave the old revision unusable. Never retry the write here.
     setDiff(null);
-    await refresh();
-    if (isCurrentSession(sessionId)) {
-      setError(typeof body.error === "string" ? body.error : "Inspect the worktree before retrying this change.");
-    }
+    await withFreshReads(refresh);
+    if (!isCurrentSession(sessionId)) return;
+    const guidance = typeof body?.error === "string" ? body.error : "Inspect the worktree before retrying this change.";
+    owner.setRecoveryNotice(unconfirmed ? guidance : describeWorkbenchActionError(cause, fallback));
   };
   return {
     saveFile: async ({
