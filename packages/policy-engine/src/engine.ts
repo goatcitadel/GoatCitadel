@@ -3111,21 +3111,25 @@ export class ToolPolicyEngine {
         executeManagedChatFile: () => restriction.execute(policy.reserve),
       };
     }
-    if (hasDeepProcessBoundary && options.beforeExecute) {
+    const marksConservativeBoundary =
+      Boolean(options.externalSideEffect) &&
+      isMutationTool(this.registry.get(executionRequest.toolName)) &&
+      !executorReportsConcreteExternalSideEffectBoundary(executionRequest.toolName);
+    if (hasDeepProcessBoundary && (options.beforeExecute || marksConservativeBoundary)) {
       const baseRuntimeHooks = executorRuntimeHooks;
       executorRuntimeHooks = {
         ...baseRuntimeHooks,
         beforeProcessSpawn: async (boundary) => {
           await baseRuntimeHooks.beforeProcessSpawn?.(boundary);
           await options.beforeExecute?.(boundary);
+          // A process tool crosses its boundary only here, just before spawn:
+          // a command its executor refuses (script syntax, a Windows
+          // package-manager argument holding a double quote) started nothing.
+          if (marksConservativeBoundary) await markExternalSideEffectStarted();
         },
       };
     }
-    if (
-      options.externalSideEffect &&
-      isMutationTool(this.registry.get(executionRequest.toolName)) &&
-      !executorReportsConcreteExternalSideEffectBoundary(executionRequest.toolName)
-    ) {
+    if (marksConservativeBoundary && !hasDeepProcessBoundary) {
       // Executors without a deeper provider adapter remain conservative. This
       // preserves non-replayability for local mutations while comms/http can
       // report their exact dispatch boundary after validation.

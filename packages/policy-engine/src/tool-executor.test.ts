@@ -1349,6 +1349,24 @@ describe("executeTool", () => {
     });
   });
 
+  it("refuses double quotes in Windows package-manager arguments", () => {
+    // npm.cmd and pnpm.cmd re-parse their arguments through cmd.exe, and pnpm
+    // can relaunch itself through cmd.exe again. An embedded quote could end
+    // the quoted span there and let & or | start another command.
+    for (const value of ['x" & echo INJECTED & "y', '"&echo INJECTED', 'q\\" | more', 'two "words"']) {
+      expect(() => resolveExecutableCommand("npm", ["run", "x", value], "win32")).toThrow(/double quotes/);
+      expect(() => resolveRestrictedCommand("pnpm", ["run", value], "win32")).toThrow(/double quotes/);
+    }
+    expect(resolveExecutableCommand("npm", ["run", "x", 'two "words"'], "linux")).toEqual({
+      file: "npm",
+      args: ["run", "x", 'two "words"'],
+    });
+    expect(resolveExecutableCommand("node", ["-e", 'console.log("hi")'], "win32")).toEqual({
+      file: "node",
+      args: ["-e", 'console.log("hi")'],
+    });
+  });
+
   it("runs restricted package-manager commands directly on non-Windows platforms", () => {
     const resolved = resolveRestrictedCommand("npm", ["run", "lint"], "linux");
 
@@ -1363,7 +1381,21 @@ describe("executeTool", () => {
     await fs.mkdir(cwd, { recursive: true });
     const echo = path.join(cwd, "argv.cjs");
     await fs.writeFile(echo, "console.log(JSON.stringify(process.argv.slice(2)));\n");
-    const values = ["a&b", 'two "words"', "50% off", "^mark", "", "end \\", "a|b", "a<b", "a>b"];
+    const values = [
+      "a&b",
+      "50% off",
+      "%PATH%",
+      "!PATH!",
+      "^mark",
+      "a^&b",
+      "",
+      "end \\",
+      "a|b",
+      "a<b",
+      "a>b",
+      "(x)",
+      "' & echo INJECTED & '",
+    ];
     const resolved = resolveExecutableCommand("pnpm", ["exec", process.execPath, echo, ...values]);
     const result = spawnSync(resolved.file, resolved.args, {
       cwd,

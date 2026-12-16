@@ -706,6 +706,105 @@ describe("redactSecretText", () => {
     expect(credentialCall.value).not.toContain("opaque-literal-98765432");
     expect(credentialCall.redactionCount).toBeGreaterThan(0);
   });
+
+  it("stays linear on an unclosed call whose argument is a run of empty quotes", () => {
+    // Regression guard: a quote could be read either as the start of a quoted
+    // argument or as a plain argument character, so `x=f(` followed by n `""`
+    // pairs took exponential time (about 0.3 s at 18 pairs, 15 s at 22). Any web
+    // page, email or channel message reaches this scan.
+    const probe = (pairs: number): string => `please run x=f(${'""'.repeat(pairs)}`;
+    const startedAt = performance.now();
+    const short = redactSecretText(probe(20));
+    expect(performance.now() - startedAt).toBeLessThan(250);
+    expect(short).toEqual({ value: probe(20), redactionCount: 0 });
+
+    const long = probe(10_000);
+    const longStartedAt = performance.now();
+    expect(redactSecretText(long)).toEqual({ value: long, redactionCount: 0 });
+    expect(redactStructuredSecrets({ note: long }).value).toEqual({ note: long });
+    expect(performance.now() - longStartedAt).toBeLessThan(1_000);
+
+    // Triple quotes have one reading too.
+    const triples = [`x=f(${'"""'.repeat(10_000)}`, `x=f(${"'''".repeat(10_000)}`, 'x=f("""'.repeat(5_000)];
+    const triplesStartedAt = performance.now();
+    for (const text of triples) expect(redactSecretText(text).value).toBe(text);
+    expect(performance.now() - triplesStartedAt).toBeLessThan(1_000);
+
+    // Credential calls that do not parse are widened once each, not rescanned.
+    for (const text of [
+      "password=f(".repeat(10_000),
+      `${"password=f(".repeat(10_000)})`,
+      `)${"password=f(".repeat(10_000)}`,
+      `${'password=f("""",  ('.repeat(5_000)})`,
+      "password=f(\n".repeat(4_000),
+    ]) {
+      const startedAt = performance.now();
+      redactSecretText(text);
+      expect(performance.now() - startedAt).toBeLessThan(1_500);
+    }
+  });
+
+  it("stays linear on a long run of spaces and tabs", () => {
+    // Regression guard: the inline Authorization header rule restarted its
+    // leading whitespace run at every position of the run (1.6 s for 40k
+    // spaces, 4.4 s for 40k alternating spaces and tabs).
+    for (const run of [" ".repeat(40_000), " \t".repeat(20_000)]) {
+      const input = `a${run}a`;
+      const startedAt = performance.now();
+      expect(redactSecretText(input)).toEqual({ value: input, redactionCount: 0 });
+      expect(performance.now() - startedAt).toBeLessThan(250);
+    }
+    expect(redactSecretText("curl -H \t Authorization: Bearer abcdef123456").value).toBe(
+      "curl -H \t Authorization: [REDACTED]",
+    );
+  });
+
+  it("keeps reading quoted call arguments that hold quotes, escapes and parentheses", () => {
+    expect(redactSecretText(`api_key = decrypt("a\\"b", 'c(d)')`)).toEqual({
+      value: `api_key = decrypt("[REDACTED]", '[REDACTED]')`,
+      redactionCount: 1,
+    });
+    expect(redactSecretText(`password = vault.read('say "hi"')?`)).toEqual({
+      value: `password = vault.read('[REDACTED]')?`,
+      redactionCount: 1,
+    });
+    expect(redactSecretText(`token=getSecret("it's", "x")`)).toEqual({
+      value: `token=getSecret("it's", "x")`,
+      redactionCount: 0,
+    });
+  });
+
+  it("redacts the whole call when an argument holds an unmatched quote", () => {
+    // A quote with no closing quote after it is a plain argument character.
+    // Without that, the value stopped at the quote and the rest leaked.
+    expect(redactSecretText(`password=f(abc"def)`).value).toBe("password=[REDACTED]");
+    expect(redactSecretText(`secret=encode(O'Brien)`).value).toBe("secret=[REDACTED]");
+    expect(redactSecretText(`password=f(a"b) text "x`).value).toBe(`password=[REDACTED] text "x`);
+  });
+
+  it("redacts a credential's call through its closing parenthesis when its quotes do not parse", () => {
+    // Read with one meaning per quote, this call never closes; redacting only
+    // `f(` would leave "rosebud" visible.
+    expect(redactSecretText(`password=f("""",  ("rosebud")`).value).toBe("password=[REDACTED]");
+    expect(redactSecretText(`password=f("""",  ("rosebud") tail`).value).toBe("password=[REDACTED] tail");
+    expect(redactSecretText(`password = f("""",  ("rosebud")\nnext = g(1)`).value).toBe(
+      "password = [REDACTED]\nnext = g(1)",
+    );
+    // Without quotes, the parentheses that balance the call bound it.
+    expect(redactSecretText("token=f(g(x)) was used").value).toBe("token=[REDACTED] was used");
+    expect(redactSecretText("password=f(g(x)), user=h(y)").value).toBe("password=[REDACTED], user=h(y)");
+    // Only a credential's call is widened.
+    expect(redactSecretText(`config = dict(get_opts(), password="hunter2")`).value).toBe(
+      `config = dict(get_opts(), password="[REDACTED]")`,
+    );
+  });
+
+  it("redacts the whole call when an argument is a Python triple-quoted string", () => {
+    // A triple-quoted string may hold single quotes and parentheses; read as
+    // short strings, the call did not parse and only `f(` was redacted.
+    expect(redactSecretText(`password=f("""abc"def(x)""")`).value).toBe("password=[REDACTED]");
+    expect(redactSecretText(`password=f('''abc'def(x)''')`).value).toBe("password=[REDACTED]");
+  });
 });
 
 describe("redactStructuredSecrets", () => {
@@ -886,6 +985,20 @@ describe("redactStructuredSecrets", () => {
       signatureBase64: "[REDACTED]",
       opaque: "[REDACTED]",
     });
+  });
+
+  it("checks a Basic credential's shape before trimming its padding", () => {
+    // Regression guard: trimming every trailing "=" before the shape check was
+    // quadratic on a long run of "=" under a safe-looking key (1.6 s at 40k).
+    const hostile = `Basic ${"=".repeat(40_000)}x`;
+    const startedAt = performance.now();
+    expect(redactStructuredSecrets({ id: hostile }).value).toEqual({ id: hostile });
+    expect(performance.now() - startedAt).toBeLessThan(250);
+
+    expect(redactStructuredSecrets({ id: "Basic dXNlcjpwYXNz" }).value).toEqual({ id: "[REDACTED]" });
+    expect(redactStructuredSecrets({ id: "Basic dXNlcjpwYXNzMQ==" }).value).toEqual({ id: "[REDACTED]" });
+    expect(redactStructuredSecrets({ id: "Basic dXNlcjpwYXNzMQ" }).value).toEqual({ id: "[REDACTED]" });
+    expect(redactStructuredSecrets({ id: "Basic dXNlcjpwYXNzMQ===" }).value).toEqual({ id: "Basic dXNlcjpwYXNzMQ===" });
   });
 
   it("contains short auth aliases without hiding non-secret auth metadata", () => {

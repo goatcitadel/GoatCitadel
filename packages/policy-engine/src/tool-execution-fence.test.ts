@@ -194,6 +194,56 @@ describe("ToolPolicyEngine execution fence", () => {
       });
       expect(boundaries).toEqual([{ toolName, cwd: root }]);
     });
+
+    it("records the external boundary just before a process tool spawns", { timeout: 20_000 }, async () => {
+      const events: string[] = [];
+      const result = await engine.invoke(
+        {
+          toolName: "shell.exec",
+          args: { command: "node --version", cwd: root },
+          agentId: "assistant",
+          sessionId: "s",
+        },
+        {
+          beforeExecute: async () => {
+            events.push("beforeExecute");
+          },
+          externalSideEffect: {
+            markStarted: async () => {
+              events.push("markStarted");
+            },
+            markNotRequired: () => events.push("markNotRequired"),
+          },
+        },
+      );
+      expect(result).toMatchObject({ outcome: "executed" });
+      expect(events).toEqual(["beforeExecute", "markStarted"]);
+    });
+
+    it.each([
+      ["shell script syntax", "shell.exec", "node --version && node --version", undefined, /script|&&/i],
+      ["a Windows npm argument with a double quote", "shell.exec", `npm run x 'two "words"'`, "win32", /double quotes/],
+      ["the same, in the background", "shell.exec_background", `npm run x 'two "words"'`, "win32", /double quotes/],
+    ] as const)(
+      "records no boundary when the executor refuses %s",
+      async (_label, toolName, command, platform, reason) => {
+        const markStarted = vi.fn(async () => undefined);
+        const markNotRequired = vi.fn();
+        const realPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+        if (platform) Object.defineProperty(process, "platform", { value: platform });
+        try {
+          const result = await engine.invoke(
+            { toolName, args: { command, cwd: root }, agentId: "assistant", sessionId: `refused-${toolName}` },
+            { beforeExecute: async () => undefined, externalSideEffect: { markStarted, markNotRequired } },
+          );
+          expect(result.policyReason).toMatch(reason);
+        } finally {
+          if (realPlatform) Object.defineProperty(process, "platform", realPlatform);
+        }
+        expect(markStarted).not.toHaveBeenCalled();
+        expect(markNotRequired).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   it("still propagates a durable fence failure from the deepest process boundary", { timeout: 20_000 }, async () => {

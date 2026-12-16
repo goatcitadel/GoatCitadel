@@ -217,17 +217,15 @@ describe("tool executor edge coverage", () => {
   });
 
   it("quotes Windows package-manager command arguments that require cmd escaping", () => {
-    const resolved = resolveExecutableCommand(
-      "pnpm",
-      ["", "run", "test&lint", 'C:\\tmp\\path with "quote"\\'],
-      "win32",
-    );
+    const resolved = resolveExecutableCommand("pnpm", ["", "run", "test&lint", "C:\\tmp\\path with spaces\\"], "win32");
 
     const renderedCommand = resolved.args.at(-1) ?? "";
     expect(renderedCommand).toContain('^"^"');
     expect(renderedCommand).toContain('^"test^&lint^"');
-    expect(renderedCommand).toContain('\\^"quote\\^"');
-    expect(renderedCommand).toContain("\\\\");
+    expect(renderedCommand).toContain('^"C:\\tmp\\path^ with^ spaces\\\\^"');
+    expect(() => resolveExecutableCommand("pnpm", ["run", 'C:\\tmp\\path with "quote"\\'], "win32")).toThrow(
+      /double quotes/,
+    );
   });
 
   it("classifies channel delivery failures without throwing out of channel.send", async () => {

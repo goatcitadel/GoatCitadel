@@ -63,4 +63,18 @@ describe("sanitizeChannelOutboundMessage", () => {
     expect(result.message).toBe("Here is my key: [REDACTED]");
     expect(result.redactedSecretCount).toBe(1);
   });
+
+  it("trims spaces before line breaks without rescanning long space and tab runs", () => {
+    // Regression guard: a whitespace run with no line break after it was
+    // rescanned from every position (2.3 s for 40k characters). Removing a
+    // hidden reasoning block is enough to start the cleanup pass.
+    const hostile = `<think>x</think>a${" \t".repeat(20_000)}a`;
+    const startedAt = performance.now();
+    expect(sanitizeChannelOutboundMessage(hostile).message).toBe(`a${" \t".repeat(20_000)}a`);
+    expect(performance.now() - startedAt).toBeLessThan(250);
+
+    expect(sanitizeChannelOutboundMessage("<think>x</think>one \t \nTwo\t\n\n\n\nthree  ").message).toBe(
+      "one\nTwo\n\nthree",
+    );
+  });
 });
