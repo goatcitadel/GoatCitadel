@@ -199,8 +199,17 @@ public enum WatchdogRestartPlan
 /// </summary>
 public static class WatchdogRestartPlanner
 {
-    public static WatchdogRestartPlan For(DesktopRuntimeStatus? lastStatus) =>
-        // Only a hung Gateway (its process still running) needs stopping first. A crashed one (stale record) would
-        // make stop refuse and block the relaunch, and stopping it would also take down a UI that is still fine.
-        lastStatus?.Pids.Gateway.State == "running" ? WatchdogRestartPlan.StopThenLaunch : WatchdogRestartPlan.LaunchOnly;
+    public static WatchdogRestartPlan For(DesktopRuntimeStatus? lastStatus)
+    {
+        // Launch rechecks ownership for each endpoint. A stale or absent UI
+        // can be started independently without stopping a healthy Gateway
+        // and its bundled database. A hung process still needs a stop first.
+        if (lastStatus is null || lastStatus.Pids.Gateway.State != "running") return WatchdogRestartPlan.LaunchOnly;
+        if (lastStatus.Readiness.Gateway && !lastStatus.Readiness.Ui
+            && lastStatus.Pids.Ui.State is "missing" or "stale")
+        {
+            return WatchdogRestartPlan.LaunchOnly;
+        }
+        return WatchdogRestartPlan.StopThenLaunch;
+    }
 }

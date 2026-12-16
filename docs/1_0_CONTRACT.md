@@ -214,7 +214,7 @@ mapped separately through `release-certificate.json` and [docs/1_0_RELEASE_EVIDE
 When the OpenClaw and Hermes parity program finished on 2026-12-10, these gates were still open. The owner decides when to tag `1.0`.
 
 - **Signed installers.** Signing is out of scope for now by owner decision. No signed Windows installer or signed identity package has been accepted for a `1.0` candidate.
-- **Native install and first launch.** No `1.0` candidate has a retained [release-candidate acceptance](./1_0_RELEASE_EVIDENCE.md#release-candidate-acceptance) record yet. That record covers unsigned x64 and arm64 clean install and first launch, unattended beta upgrade, uninstall, and the installed live provider, channel and approval rows.
+- **Native install and first launch.** The unsigned Windows 1.0.0 candidate at `fdaefb5f1` has a retained [acceptance record](https://github.com/goatcitadel/GoatCitadel/actions/runs/49418584979) and a [complete upgrade matrix](https://github.com/goatcitadel/GoatCitadel/actions/runs/49407632774). Those results apply only to the recorded installers. A new commit or version needs [fresh acceptance](./windows-1.0-candidate.md#local-and-hosted-proof).
 - **Installed-app manual passes.** The [voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md) pass on an installed app (real speech-to-text, Piper and the Windows desktop app) is not recorded. Hosted-installer proof for the recommended skill packs and a live Trello link are not recorded either.
 
 ## Source of Truth Order

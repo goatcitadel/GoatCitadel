@@ -7,6 +7,40 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 public sealed class RuntimeStatusServiceTests
 {
     [TestMethod]
+    public async Task StatusDeadlineIsDistinctFromOperatorCancellation()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("The launcher fixture uses cmd.exe.");
+        var root = Path.Join(Path.GetTempPath(), "goatcitadel-deadline-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var launcher = Path.Join(root, "fixture.cmd");
+            await File.WriteAllTextAsync(launcher, "@echo off\r\npowershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 20\"\r\n");
+            var service = new RuntimeStatusService(new LauncherService(new LauncherEnvironment(
+                new Dictionary<string, string?> { ["GOATCITADEL_HOME"] = root, ["GOATCITADEL_DESKTOP_LAUNCHER"] = launcher })));
+            var error = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => service.ReadStatusAsync());
+            StringAssert.Contains(error.Message, "timed out after 8 seconds");
+            Assert.IsInstanceOfType<OperationCanceledException>(error.InnerException);
+            using var stop = new CancellationTokenSource();
+            var pending = service.ReadStatusAsync(stop.Token);
+            stop.Cancel();
+            try
+            {
+                await pending;
+                Assert.Fail("Operator cancellation was ignored.");
+            }
+            catch (OperationCanceledException)
+            {
+                Assert.IsTrue(pending.IsCanceled, "Cancellation must not become a launcher timeout.");
+            }
+
+            var canceled = await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => service.ReadStatusAsync(stop.Token));
+            Assert.AreEqual(stop.Token, canceled.CancellationToken);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
     public async Task RefusedStopDoesNotBecomeSuccessfulJustBecauseLauncherExitedZero()
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive("The launcher fixture uses cmd.exe.");

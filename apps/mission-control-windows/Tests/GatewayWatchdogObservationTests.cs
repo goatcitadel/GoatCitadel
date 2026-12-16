@@ -71,6 +71,25 @@ public sealed class GatewayWatchdogObservationTests
     }
 
     [TestMethod]
+    public void MissingUiDoesNotTakeDownAHealthyGateway()
+    {
+        foreach (var state in new[] { "missing", "stale" })
+        {
+            var status = Status("running", gateway: true);
+            status.Pids.Ui.State = state;
+            Assert.AreEqual(WatchdogRestartPlan.LaunchOnly, WatchdogRestartPlanner.For(status), state);
+        }
+    }
+
+    [TestMethod]
+    public void HungUiStillNeedsAnOwnershipCheckedStop()
+    {
+        var status = Status("running", gateway: true);
+        status.Pids.Ui.State = "running";
+        Assert.AreEqual(WatchdogRestartPlan.StopThenLaunch, WatchdogRestartPlanner.For(status));
+    }
+
+    [TestMethod]
     public void AGatewayThatIsUpWhileTheUiIsDownIsUnhealthy() =>
         Assert.AreEqual(WatchdogObservationKind.Unhealthy, WatchdogObservation.FromStatus(Status("running", gateway: true)).Kind);
 }
