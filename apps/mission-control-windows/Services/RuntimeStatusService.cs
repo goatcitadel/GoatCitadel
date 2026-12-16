@@ -28,6 +28,7 @@ public sealed class RuntimeStatusService
 
     public async Task<DesktopRuntimeStatus> ReadStatusAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(StatusTimeout);
         try

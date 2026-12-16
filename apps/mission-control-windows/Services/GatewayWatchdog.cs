@@ -204,7 +204,7 @@ public static class WatchdogRestartPlanner
         // Launch rechecks ownership for each endpoint. A stale or absent UI
         // can be started independently without stopping a healthy Gateway
         // and its bundled database. A hung process still needs a stop first.
-        if (lastStatus?.Pids.Gateway.State != "running") return WatchdogRestartPlan.LaunchOnly;
+        if (lastStatus is null || lastStatus.Pids.Gateway.State != "running") return WatchdogRestartPlan.LaunchOnly;
         if (lastStatus.Readiness.Gateway && !lastStatus.Readiness.Ui
             && lastStatus.Pids.Ui.State is "missing" or "stale")
         {

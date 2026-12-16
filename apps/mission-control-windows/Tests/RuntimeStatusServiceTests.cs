@@ -22,13 +22,20 @@ public sealed class RuntimeStatusServiceTests
             StringAssert.Contains(error.Message, "timed out after 8 seconds");
             Assert.IsInstanceOfType<OperationCanceledException>(error.InnerException);
             using var stop = new CancellationTokenSource();
+            var pending = service.ReadStatusAsync(stop.Token);
             stop.Cancel();
             try
             {
-                await service.ReadStatusAsync(stop.Token);
+                await pending;
                 Assert.Fail("Operator cancellation was ignored.");
             }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (OperationCanceledException)
+            {
+                Assert.IsTrue(pending.IsCanceled, "Cancellation must not become a launcher timeout.");
+            }
+
+            var canceled = await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => service.ReadStatusAsync(stop.Token));
+            Assert.AreEqual(stop.Token, canceled.CancellationToken);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
