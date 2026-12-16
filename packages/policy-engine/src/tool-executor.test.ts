@@ -1376,6 +1376,18 @@ describe("executeTool", () => {
     });
   });
 
+  it("rejects ambiguous pnpm relaunch arguments only on Windows", () => {
+    for (const arg of ["single trailing \\", "nested\\\\path", "50% off"]) {
+      expect(() => resolveExecutableCommand("pnpm", ["run", arg], "win32")).not.toThrow();
+    }
+    expect(() => resolveExecutableCommand("pnpm", ["run", "\\".repeat(3)], "win32")).toThrow(/cannot preserve/);
+    for (const arg of ["%PATH%", "prefix%TEMP%suffix", "two trailing \\\\"]) {
+      expect(() => resolveExecutableCommand("pnpm", ["run", arg], "win32")).toThrow(/cannot preserve/);
+      expect(resolveExecutableCommand("pnpm", ["run", arg], "linux").args).toEqual(["run", arg]);
+      expect(resolveExecutableCommand("npm", ["run", arg], "win32").windowsVerbatimArguments).toBe(true);
+    }
+  });
+
   it.runIf(process.platform === "win32")("round-trips literal Windows package-manager arguments", async () => {
     const cwd = path.join(testWorkspaceRoot, "package-manager-argv");
     await fs.mkdir(cwd, { recursive: true });
@@ -1384,7 +1396,6 @@ describe("executeTool", () => {
     const values = [
       "a&b",
       "50% off",
-      "%PATH%",
       "!PATH!",
       "^mark",
       "a^&b",
