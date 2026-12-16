@@ -819,7 +819,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       <ConfirmModal
         open={reviewIsCurrent && !revertReview?.path}
         title="Revert all worktree changes?"
-        message={`This discards changes to ${plural(diff?.changedFiles.length ?? 0, "file")} in this conversation's worktree, including staged changes and untracked files. You can't undo this here.`}
+        message={`This review covers ${plural(diff?.changedFiles.length ?? 0, "file")} in this conversation's worktree. Reverting discards staged and unstaged changes. It removes untracked files unless restored ignore rules protect them. You can't undo this here.`}
         confirmLabel="Revert all changes"
         danger
         pending={busy}

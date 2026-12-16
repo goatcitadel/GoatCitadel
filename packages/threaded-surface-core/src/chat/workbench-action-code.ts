@@ -10,6 +10,7 @@ import type {
   ChatSessionWorkbenchFileOperationPreviewRequest,
   ChatSessionWorkbenchFileOperationRequest,
 } from "@goatcitadel/contracts";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   fetchChatSessionWorkbenchFile as canonicalFetchChatSessionWorkbenchFile,
   fetchChatSessionWorkbenchFileDiff as canonicalFetchChatSessionWorkbenchFileDiff,
@@ -111,6 +112,23 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
   const revertChatSessionWorkbenchFile = guarded(canonicalRevertChatSessionWorkbenchFile);
   const revertChatSessionWorkbenchChanges = guarded(canonicalRevertChatSessionWorkbenchChanges);
   const refresh = guarded(owner.refresh);
+  const reportWriteFailure = async (sessionId: string, cause: unknown, fallback: string) => {
+    if (!isCurrentSession(sessionId)) return;
+    const body =
+      isApiRequestError(cause) && cause.status === 500
+        ? (cause.body as { error?: unknown; details?: { reason?: unknown } } | undefined)
+        : undefined;
+    if (body?.details?.reason !== "WORKBENCH_WRITE_UNCONFIRMED") {
+      setError(describeWorkbenchActionError(cause, fallback));
+      return;
+    }
+    // Drop the stale review even if the refresh fails. Never retry the write here.
+    setDiff(null);
+    await refresh();
+    if (isCurrentSession(sessionId)) {
+      setError(typeof body.error === "string" ? body.error : "Inspect the worktree before retrying this change.");
+    }
+  };
   return {
     saveFile: async ({
       requestSessionId,
@@ -388,9 +406,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return response.applied;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to apply the workbench patch."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to apply the workbench patch.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {
@@ -443,9 +459,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return true;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to revert the selected workbench file."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to revert the selected workbench file.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {
@@ -471,9 +485,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return true;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to revert workbench changes."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to revert workbench changes.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {

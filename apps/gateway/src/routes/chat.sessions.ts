@@ -1127,11 +1127,15 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
       });
     }
     try {
-      return reply.send(
-        await fastify.services.chatSessions.applyChatSessionWorkbenchPatch(params.data.sessionId, body.data),
+      const result = await fastify.services.chatSessions.applyChatSessionWorkbenchPatch(
+        params.data.sessionId,
+        body.data,
       );
+      if (result.applied) await markMutationCommitted(request);
+      return reply.send(result);
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
     }
   });
 

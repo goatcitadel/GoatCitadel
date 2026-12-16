@@ -8,6 +8,7 @@ import {
   ConflictError,
   GIT_REPOSITORY_ENV_KEYS,
   NotFoundError,
+  ToolExecutionError,
   ValidationError,
   buildScrubbedSpawnEnv,
   type AgenticCommandRunRecord,
@@ -709,75 +710,84 @@ export async function applyChatSessionWorkbenchPatch(
   const checkOnly = Boolean(input.checkOnly);
   const startedAt = new Date().toISOString();
   const artifactId = `workbench-patch:${randomUUID()}`;
-  const applyResult = await refuseBeforeWrite(() =>
-    withWorkbenchWriteLock(context.projectRoot, async () => {
-      if (guarded) {
-        assertGuardedWorkbenchPatchApplies(context, patch, input);
-      }
-      writeStarted = true;
-      return applyPatchWithScope(context, patch, checkOnly, guarded);
-    }),
-  );
-  const changedFiles = await listChangedFiles(context);
-  const validation =
-    applyResult.exitCode === 0 && !checkOnly
+  let applied = false;
+  try {
+    const applyResult = await refuseBeforeWrite(() =>
+      withWorkbenchWriteLock(context.projectRoot, async () => {
+        // Refuse a status we cannot read before Git changes any files.
+        if (!checkOnly) await readWorkbenchStatus(workbenchGitScope(context));
+        if (guarded) {
+          assertGuardedWorkbenchPatchApplies(context, patch, input);
+        }
+        writeStarted = true;
+        const result = applyPatchWithScope(context, patch, checkOnly, guarded);
+        applied = result.exitCode === 0 && !checkOnly;
+        return result;
+      }),
+    );
+    const changedFiles = await listChangedFiles(context);
+    const validation = applied
       ? await runWorkbenchPostWriteValidation(deps, sessionId, context, changedFiles)
       : undefined;
-  const validationStatus =
-    applyResult.exitCode !== 0 ? "failed" : validation ? mapWorkbenchValidationState(validation) : "passed";
-  const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
-    projectId: context.project.projectId,
-    diffArtifactId: artifactId,
-    validationStatus,
-  });
-  const hydrated = hydrateWorkbenchRecord(deps, finalState, context.project.projectId);
-  const output = buildWorkbenchOperationOutput(
-    hydrated,
-    formatCommandOutput(
-      checkOnly ? "git apply --check" : "git apply",
-      [],
-      applyResult.exitCode === 0 ? "passed" : "failed",
-      applyResult.stdoutPreview,
-      applyResult.stderrPreview,
-    ),
-    startedAt,
-    validation,
-  );
-  const diagnostics = output.diagnostics ?? [];
-  await deps.publishRealtime(
-    "chat_workbench_updated",
-    "chat",
-    {
-      type: checkOnly ? "chat_workbench_patch_checked" : "chat_workbench_patch_applied",
-      sessionId,
+    const validationStatus =
+      applyResult.exitCode !== 0 ? "failed" : validation ? mapWorkbenchValidationState(validation) : "passed";
+    const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
       projectId: context.project.projectId,
-      patchArtifactId: artifactId,
-      applied: !checkOnly && applyResult.exitCode === 0,
+      diffArtifactId: artifactId,
+      validationStatus,
+    });
+    const hydrated = hydrateWorkbenchRecord(deps, finalState, context.project.projectId);
+    const output = buildWorkbenchOperationOutput(
+      hydrated,
+      formatCommandOutput(
+        checkOnly ? "git apply --check" : "git apply",
+        [],
+        applyResult.exitCode === 0 ? "passed" : "failed",
+        applyResult.stdoutPreview,
+        applyResult.stderrPreview,
+      ),
+      startedAt,
+      validation,
+    );
+    const diagnostics = output.diagnostics ?? [];
+    await deps.publishRealtime(
+      "chat_workbench_updated",
+      "chat",
+      {
+        type: checkOnly ? "chat_workbench_patch_checked" : "chat_workbench_patch_applied",
+        sessionId,
+        projectId: context.project.projectId,
+        patchArtifactId: artifactId,
+        applied,
+        checkOnly,
+        changedFiles,
+        validationStatus,
+        validation,
+        diagnostics,
+      },
+      {
+        eventClass: "operational_signal",
+        eventAuthority: "retained_stream",
+        links: { sessionId },
+      },
+    );
+    if (applyResult.exitCode !== 0) {
+      throw new ValidationError({
+        message: output.output || "Patch could not be applied to the workbench.",
+      });
+    }
+    return {
+      state: hydrated,
+      applied,
       checkOnly,
       changedFiles,
-      validationStatus,
-      validation,
-      diagnostics,
-    },
-    {
-      eventClass: "operational_signal",
-      eventAuthority: "retained_stream",
-      links: { sessionId },
-    },
-  );
-  if (applyResult.exitCode !== 0) {
-    throw new ValidationError({
-      message: output.output || "Patch could not be applied to the workbench.",
-    });
+      output,
+      diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
+    };
+  } catch (cause) {
+    if (!applied) throw cause;
+    throw unconfirmedWorkbenchWrite("patch", cause);
   }
-  return {
-    state: hydrated,
-    applied: !checkOnly,
-    checkOnly,
-    changedFiles,
-    output,
-    diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
-  };
 }
 
 export async function exportChatSessionWorkbenchPatch(
@@ -881,14 +891,42 @@ async function revertReviewedWorkbenchChanges(
         );
         if (restored.exitCode !== 0) throw new Error("Git could not restore the reviewed files.");
       }
-      for (const file of files) {
-        if (!file.untracked) continue;
-        const latest = await readWorkbenchFileSnapshot({ ...scope, relativePath: file.relativePath }, MAX_REVIEW_BYTES);
-        if (latest.revision !== file.fileRevision) throw workbenchRevertConflict();
-        writeStarted = true;
-        await fs.unlink(path.resolve(current.projectRoot, file.relativePath));
+      const reverted = tracked.map((file) => file.relativePath);
+      // Restoring tracked rules or removing an untracked override can hide or expose paths.
+      // Recheck Git after each depth of .gitignore files. A status read may only narrow the review.
+      let remaining = files
+        .filter((file) => file.untracked)
+        .map((file) => ({
+          ...file,
+          depth:
+            path.basename(file.relativePath).toLowerCase() === ".gitignore"
+              ? file.relativePath.split("/").length
+              : Number.POSITIVE_INFINITY,
+        }));
+      while (remaining.length) {
+        const stillUntracked = new Set(
+          (await readWorkbenchStatus(scope)).files.filter((file) => file.untracked).map((file) => file.repoPath),
+        );
+        remaining = remaining.filter((file) => stillUntracked.has(file.repoPath));
+        if (!remaining.length) {
+          if (selectedPath) throw workbenchRevertConflict();
+          break;
+        }
+        const depth = Math.min(...remaining.map((file) => file.depth));
+        for (const file of remaining) {
+          if (file.depth !== depth) continue;
+          const latest = await readWorkbenchFileSnapshot(
+            { ...scope, relativePath: file.relativePath },
+            MAX_REVIEW_BYTES,
+          );
+          if (latest.revision !== file.fileRevision) throw workbenchRevertConflict();
+          writeStarted = true;
+          await fs.unlink(path.resolve(current.projectRoot, file.relativePath));
+          reverted.push(file.relativePath);
+        }
+        remaining = remaining.filter((file) => file.depth !== depth);
       }
-      return files.map((file) => file.relativePath);
+      return reverted;
     });
     const changedFiles = await listChangedFiles(context);
     const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
@@ -906,15 +944,19 @@ async function revertReviewedWorkbenchChanges(
     return { state: hydrated, revertedFiles, changedFiles, output };
   } catch (cause) {
     if (!writeStarted) throw cause;
-    throw Object.assign(
-      new Error("The revert started but could not be confirmed. Refresh and inspect the files before retrying.", {
-        cause,
-      }),
-      {
-        mutationCommitted: true,
-      },
-    );
+    throw unconfirmedWorkbenchWrite("revert", cause);
   }
+}
+
+function unconfirmedWorkbenchWrite(operation: "patch" | "revert", cause: unknown) {
+  // The idempotency marker is internal. Only the fixed recovery guidance crosses HTTP.
+  return Object.assign(
+    new ToolExecutionError({
+      message: `The ${operation} started but could not be confirmed. Refresh and inspect the files before retrying.`,
+      details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+    }),
+    { cause, mutationCommitted: true },
+  );
 }
 
 export async function getChatSessionWorkbenchOutput(

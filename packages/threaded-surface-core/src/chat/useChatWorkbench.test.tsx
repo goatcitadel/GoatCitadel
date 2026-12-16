@@ -1,4 +1,5 @@
 import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { __resetWorkbenchSessionDraftsForTests } from "./workbench-session-drafts";
 import React from "react";
 import { act, create as createRenderer, type ReactTestRenderer } from "react-test-renderer";
@@ -415,6 +416,72 @@ describe("useChatWorkbench", () => {
     expect(apiMocks.fetchChatSessionWorkbenchFileDiff).toHaveBeenCalledExactlyOnceWith("session-1", newPath);
     expect(latest!.selectedWorkbenchFile?.path).toBe(newPath);
     expect(latest!.workbenchLoading).toBe(false);
+  });
+
+  it.each(["patch", "file", "all"] as const)(
+    "refreshes uncertain %s writes once and keeps the recovery message",
+    async (operation) => {
+      act(() => {
+        create(<Harness />);
+      });
+      await act(async () => {
+        await flushAsyncEffects();
+      });
+      expect(latest!.workbenchDiff?.revision).toBe(workbenchDiff.revision);
+      const message = "Refresh and inspect the files before retrying.";
+      const failure = new ApiRequestError("API error 500: internal details", {
+        kind: "http",
+        method: "POST",
+        path: "/workbench",
+        status: 500,
+        body: { error: message, code: "TOOL_EXEC_FAILED", details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" } },
+      });
+      const [write, submit] = (
+        {
+          patch: [apiMocks.applyChatSessionWorkbenchPatch, () => latest!.applyWorkbenchPatch("diff --git")],
+          file: [apiMocks.revertChatSessionWorkbenchFile, () => latest!.revertWorkbenchFile("src/index.ts")],
+          all: [apiMocks.revertChatSessionWorkbenchChanges, () => latest!.revertWorkbenchAll()],
+        } as const
+      )[operation];
+      write.mockRejectedValueOnce(failure);
+      apiMocks.fetchChatSessionWorkbenchDiff
+        .mockClear()
+        .mockResolvedValueOnce({ ...workbenchDiff, revision: "d".repeat(64) });
+      await act(async () => {
+        await expect(submit()).resolves.toBe(false);
+      });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(apiMocks.fetchChatSessionWorkbenchDiff).toHaveBeenCalledTimes(1);
+      expect(latest!.workbenchDiff?.revision).toBe("d".repeat(64));
+      expect(latest!.workbenchError).toBe(message);
+    },
+  );
+
+  it("drops the obsolete revision even if the recovery refresh fails", async () => {
+    act(() => {
+      create(<Harness />);
+    });
+    await act(async () => {
+      await flushAsyncEffects();
+    });
+    const message = "Inspect the worktree before retrying.";
+    apiMocks.revertChatSessionWorkbenchChanges.mockRejectedValueOnce(
+      new ApiRequestError("API error 500", {
+        kind: "http",
+        method: "POST",
+        path: "/workbench/revert-all",
+        status: 500,
+        body: { error: message, details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" } },
+      }),
+    );
+    apiMocks.fetchChatSessionWorkbenchDiff.mockRejectedValueOnce(new Error("read unavailable"));
+    await act(async () => {
+      await expect(latest!.revertWorkbenchAll()).resolves.toBe(false);
+    });
+    expect(latest!.workbenchDiff).toBeNull();
+    expect(latest!.workbenchError).toBe(message);
+    await expect(latest!.revertWorkbenchAll()).resolves.toBe(false);
+    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledTimes(1);
   });
 
   it("runs worktree, validation, patch, export, and revert operations through the session workbench", async () => {

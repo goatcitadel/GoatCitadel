@@ -7,6 +7,7 @@ import type {
   ChatSessionWorkbenchFileOperationPreviewRequest,
 } from "@goatcitadel/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as changeReview from "./workbench-change-review.js";
 import {
   applyChatSessionWorkbenchPatch,
   createChatSessionWorkbenchWorktree,
@@ -546,6 +547,103 @@ describe("chat workbench helpers", () => {
     expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
   }, 30_000);
 
+  it("narrows the reviewed deletion list when restoring ignore rules", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const ignore = path.join(projectRoot, ".gitignore");
+    await fs.writeFile(ignore, "private.tmp\n");
+    run("git", ["add", ".gitignore"], projectRoot);
+    run("git", ["commit", "-m", "Protect local files"], projectRoot);
+    await fs.writeFile(ignore, "previously-hidden.tmp\n");
+    await fs.writeFile(path.join(projectRoot, "private.tmp"), "keep protected");
+    await fs.writeFile(path.join(projectRoot, "previously-hidden.tmp"), "keep unreviewed");
+    await fs.writeFile(path.join(projectRoot, "ordinary.tmp"), "discard reviewed");
+
+    const review = await getChatSessionWorkbenchDiff(deps, "sess-1");
+    expect(review.changedFiles.sort()).toEqual([".gitignore", "ordinary.tmp", "private.tmp"]);
+    const result = await revertChatSessionWorkbenchChanges(deps, "sess-1", { expectedRevision: review.revision! });
+
+    expect(result.revertedFiles.sort()).toEqual([".gitignore", "ordinary.tmp"]);
+    expect(result.changedFiles).toEqual(["previously-hidden.tmp"]);
+    expect(await readNormalized(ignore)).toBe("private.tmp\n");
+    expect(await readNormalized(path.join(projectRoot, "private.tmp"))).toBe("keep protected");
+    expect(await readNormalized(path.join(projectRoot, "previously-hidden.tmp"))).toBe("keep unreviewed");
+    await expect(fs.stat(path.join(projectRoot, "ordinary.tmp"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(deps.publishRealtime).toHaveBeenLastCalledWith(
+      "chat_workbench_updated",
+      "chat",
+      expect.objectContaining({ revertedFiles: result.revertedFiles }),
+      expect.anything(),
+    );
+  }, 30_000);
+
+  it("honors inherited protection when removing untracked ignore overrides", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    await fs.writeFile(path.join(projectRoot, ".gitignore"), "private.tmp\nlocal/inner/.gitignore\n");
+    run("git", ["add", ".gitignore"], projectRoot);
+    run("git", ["commit", "-m", "Protect local files and nested rules"], projectRoot);
+    const local = path.join(projectRoot, "local");
+    const inner = path.join(local, "inner");
+    await fs.mkdir(inner, { recursive: true });
+    await fs.writeFile(path.join(local, ".gitignore"), "!private.tmp\n!inner/.gitignore\n");
+    await fs.writeFile(path.join(inner, ".gitignore"), "secret.txt\n");
+    await fs.writeFile(path.join(local, "private.tmp"), "keep protected");
+    await fs.writeFile(path.join(inner, "ordinary.tmp"), "discard reviewed");
+
+    const review = await getChatSessionWorkbenchDiff(deps, "sess-1");
+    expect(review.changedFiles.sort()).toEqual([
+      "local/.gitignore",
+      "local/inner/.gitignore",
+      "local/inner/ordinary.tmp",
+      "local/private.tmp",
+    ]);
+    const result = await revertChatSessionWorkbenchChanges(deps, "sess-1", { expectedRevision: review.revision! });
+
+    expect(result.revertedFiles.sort()).toEqual(["local/.gitignore", "local/inner/ordinary.tmp"]);
+    expect(result.changedFiles).toEqual([]);
+    expect(await readNormalized(path.join(local, "private.tmp"))).toBe("keep protected");
+    expect(await readNormalized(path.join(inner, ".gitignore"))).toBe("secret.txt\n");
+  }, 30_000);
+
+  it("refuses unreadable status before patching and preserves the write if the second read fails", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const { patch } = await preparePinnedWorkbenchPatch(deps, projectRoot, rootDir);
+    const target = path.join(projectRoot, "index.ts");
+    const status = vi.spyOn(changeReview, "readWorkbenchStatus");
+    try {
+      const failure = new Error("unreadable status");
+      status.mockRejectedValueOnce(failure);
+      await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toBe(failure);
+      expect(await readNormalized(target)).toBe("export const demo = true;\n");
+      expect(deps.publishRealtime).not.toHaveBeenCalled();
+
+      status.mockResolvedValueOnce({ files: [], records: [] }).mockRejectedValueOnce(failure);
+      await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toMatchObject({
+        mutationCommitted: true,
+        cause: failure,
+        details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+      });
+      expect(await readNormalized(target)).toBe("export const demo = false;\n");
+    } finally {
+      status.mockRestore();
+    }
+  }, 30_000);
+
+  it("retains patch commit truth on publication failure only when Git wrote files", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const { patch, pin } = await preparePinnedWorkbenchPatch(deps, projectRoot, rootDir);
+    const failure = new Error("internal publish failure");
+    vi.mocked(deps.publishRealtime).mockRejectedValue(failure);
+    await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch, checkOnly: true })).rejects.toBe(failure);
+    expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
+    await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch, ...pin })).rejects.toMatchObject({
+      mutationCommitted: true,
+      message: expect.stringMatching(/patch.*inspect/i),
+      cause: failure,
+    });
+    expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = false;\n");
+    await expect(applyChatSessionWorkbenchPatch(deps, "sess-1", { patch })).rejects.toBe(failure);
+  }, 30_000);
+
   it("checks the editor revision too and preserves committed truth after publication fails", async () => {
     const { deps, projectRoot } = await createGitWorkbenchFixture();
     const target = path.join(projectRoot, "index.ts");
@@ -563,6 +661,8 @@ describe("chat workbench helpers", () => {
     vi.mocked(deps.publishRealtime).mockRejectedValueOnce(new Error("disconnected"));
     await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", review)).rejects.toMatchObject({
       mutationCommitted: true,
+      details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+      message: expect.stringMatching(/revert.*inspect/i),
     });
     expect(await readNormalized(target)).toBe("export const demo = true;\n");
   }, 30_000);

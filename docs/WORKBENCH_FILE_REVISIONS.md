@@ -69,10 +69,21 @@ check `revertBlockedReason` and review in Git. Review is bounded to 500 paths
 and 32 MiB of working file contents.
 
 A confirmed revert restores reviewed tracked paths from HEAD in both the
-index and working tree and removes reviewed untracked files. Ignored files
-and paths outside the project stay outside the review. This operation has
-no Workbench undo. If a write starts but confirmation fails, inspect the
-worktree before trying again.
+index and working tree. It then removes only reviewed files that Git still
+lists as untracked and whose contents still match the review. The Gateway
+processes reviewed untracked `.gitignore` files from parent to child and
+rechecks Git before removing ordinary files. Restoring an ignore rule or
+removing an override can protect a file or expose another one. Both are
+preserved.
+`revertedFiles` lists only the paths actually reverted. This operation has
+no Workbench undo.
+
+Patch application checks that Git status is readable before writing. If a
+patch was applied or a revert started and confirmation fails, the Gateway
+retains the request key and returns HTTP 500 with
+`details.reason = WORKBENCH_WRITE_UNCONFIRMED`. Mission Control drops
+the previous review, requests fresh state and displays recovery guidance.
+Inspect the files before retrying. A check-only patch performs no write.
 
 ## Filesystem coordination and boundaries
 

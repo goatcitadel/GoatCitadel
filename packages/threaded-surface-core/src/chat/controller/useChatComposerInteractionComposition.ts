@@ -228,7 +228,10 @@ export function useChatComposerInteractionComposition({
     sendVoiceText,
   });
   const goalActions = useChatGoalActions({
+    workspaceId,
     selectedSessionId: selection.selectedSessionId,
+    selectedSessionRevisionRef: selection.selectedSessionRevisionRef,
+    selectedSessionIntentRef: selection.selectedSessionIntentRef,
     expectedTurnId: resolveChatSteerTurnId(
       selection.selectedSessionId,
       session.sessionData.thread,

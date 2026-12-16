@@ -7,11 +7,16 @@ import {
   setChatSessionGoal,
   steerChatSession,
 } from "@goatcitadel/mission-control-shared/api/client";
+import { getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
+import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import type { useChatSessionData } from "./useChatSessionData";
 
 type Input = {
+  workspaceId: string;
   selectedSessionId: string | null;
+  selectedSessionRevisionRef: { readonly current: number };
+  selectedSessionIntentRef: { readonly current: string | null };
   expectedTurnId?: string;
   selectedSession: ChatSessionRecord | null;
   historyView: "active" | "archived";
@@ -19,11 +24,14 @@ type Input = {
   setPinnedGoal: Dispatch<SetStateAction<string | undefined>>;
   refreshChatSessionAggregate: (sessionId: string) => Promise<void>;
   setUiError: (value: string | null) => void;
-  pushLocalNotice: (content: string, tone?: ChatThreadNotice["tone"]) => void;
+  pushLocalNotice: (content: string, tone?: ChatThreadNotice["tone"], current?: () => boolean) => void;
 };
 
 export function useChatGoalActions({
+  workspaceId,
   selectedSessionId,
+  selectedSessionRevisionRef,
+  selectedSessionIntentRef,
   expectedTurnId,
   selectedSession,
   historyView,
@@ -120,27 +128,49 @@ export function useChatGoalActions({
     }
   }, [pushLocalNotice, selectedSessionId, setPinnedGoal, setUiError]);
 
-  /** Resolves true only when the Gateway accepted the instruction, so a caller keeps the operator's text otherwise. */
+  const { current: accessCurrent } = useProjectAccess(JSON.stringify([workspaceId, selectedSessionId]));
+  /** Stale notices are discarded independently of the Gateway acceptance result. */
   const handleSteerMidTurn = useCallback(
     async (instruction: string): Promise<boolean> => {
+      const selectionRevision = selectedSessionRevisionRef.current;
+      const callerRevision = getGatewayCallerScopeRevision();
+      const current = () =>
+        accessCurrent() &&
+        callerRevision === getGatewayCallerScopeRevision() &&
+        selectionRevision === selectedSessionRevisionRef.current &&
+        selectedSessionId === selectedSessionIntentRef.current;
+      if (!current()) return false;
       if (!selectedSessionId || !expectedTurnId) {
-        pushLocalNotice("No active reply is ready for instructions. Check the conversation and try again.", "warning");
+        pushLocalNotice(
+          "No active reply is ready for instructions. Check the conversation and try again.",
+          "warning",
+          current,
+        );
         return false;
       }
       try {
         const response = await steerChatSession(selectedSessionId, { instruction, expectedTurnId });
-        if (!response.accepted || response.turnId !== expectedTurnId || response.sessionId !== selectedSessionId) {
-          pushLocalNotice(response.reason ?? "Steering instruction not accepted.", "warning");
-          return false;
+        const accepted =
+          response.accepted && response.turnId === expectedTurnId && response.sessionId === selectedSessionId;
+        if (current()) {
+          if (accepted) pushLocalNotice("Steering instruction queued.", "success", current);
+          else pushLocalNotice(response.reason ?? "Steering instruction not accepted.", "warning", current);
         }
-        pushLocalNotice("Steering instruction queued.", "success");
-        return true;
+        return accepted;
       } catch (cause) {
-        setUiError(cause instanceof Error ? cause.message : "Failed to send steering instruction.");
+        if (current()) setUiError(cause instanceof Error ? cause.message : "Failed to send steering instruction.");
         return false;
       }
     },
-    [expectedTurnId, pushLocalNotice, selectedSessionId, setUiError],
+    [
+      accessCurrent,
+      expectedTurnId,
+      pushLocalNotice,
+      selectedSessionId,
+      selectedSessionIntentRef,
+      selectedSessionRevisionRef,
+      setUiError,
+    ],
   );
 
   return { handleSetGoal, handleClearGoal, handleGoalStatus, handleSteerMidTurn };
