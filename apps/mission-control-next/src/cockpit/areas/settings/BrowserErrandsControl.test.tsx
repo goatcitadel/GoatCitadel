@@ -74,6 +74,9 @@ describe("cockpit Browser errands setting", () => {
         CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS.browserErrandsEnabled!.description,
       );
       expect(container.textContent).toContain("Web access turned on in Chat");
+      const link = container.querySelector<HTMLAnchorElement>('a[href*="/settings/models"]');
+      expect(link?.textContent).toBe("Connect ChatGPT in Models");
+      expect(link?.classList.contains("underline")).toBe(true);
     } finally {
       unmount();
     }
