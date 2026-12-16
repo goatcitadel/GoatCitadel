@@ -30,8 +30,16 @@ public sealed class RuntimeStatusService
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(StatusTimeout);
-        var output = await _launcherService.RunAsync(new[] { "status", "--json" }, deadline.Token);
-        return ParseStatus(output);
+        try
+        {
+            var output = await _launcherService.RunAsync(new[] { "status", "--json" }, deadline.Token);
+            return ParseStatus(output);
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // Keep operator cancellation separate from a slow launcher in the watchdog log.
+            throw new InvalidOperationException($"Runtime status check timed out after {StatusTimeout.TotalSeconds:0} seconds.", error);
+        }
     }
 
     public async Task<JsonDocument> StopAsync(CancellationToken cancellationToken = default)
