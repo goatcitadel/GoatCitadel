@@ -825,6 +825,15 @@ describe("credential scanning inside ordinary calls", () => {
     );
   });
 
+  it("recognizes qualified calls at the start of the assigned value", () => {
+    for (const callee of ["await store.client", "Service::build", "$helper.$setup"]) {
+      const prefix = "config = " + callee + " (";
+      expect(redactSecretText(prefix + 'password="sample")').value).toBe(prefix + 'password="[REDACTED]")');
+    }
+    const note = 'note = "use Client(password=reference)"';
+    expect(redactSecretText(note).value).toBe(note);
+  });
+
   it("scans deeply nested ordinary calls in one pass and still projects the innermost literal", () => {
     const wrappers = "arg=wrap(".repeat(8000);
     const suffix = ")".repeat(8000);

@@ -746,20 +746,40 @@ function looksLikeExplicitCredential(value: string): boolean {
   );
 }
 
+// Parse a qualified callee only at the value start. Never search forward
+// for a new candidate inside a failed identifier or materialize the suffix.
+function ordinaryCallBodyStart(input: string, start: number): number | undefined {
+  let cursor = start;
+  if (input.slice(cursor, cursor + 5).toLowerCase() === "await" && /\s/.test(input.charAt(cursor + 5))) {
+    cursor += 5;
+    while (/\s/.test(input.charAt(cursor))) cursor++;
+    if (input.charAt(cursor) === "(") return cursor + 1;
+  }
+  for (;;) {
+    if (!/[A-Za-z_$]/.test(input.charAt(cursor))) return undefined;
+    cursor++;
+    while (/[\w$]/.test(input.charAt(cursor))) cursor++;
+    if (input.charAt(cursor) === ".") cursor++;
+    else if (input.startsWith("::", cursor)) cursor += 2;
+    else break;
+  }
+  while (/\s/.test(input.charAt(cursor))) cursor++;
+  return input.charAt(cursor) === "(" ? cursor + 1 : undefined;
+}
+
 // Keep offsets in the original text. Read only the head of an ordinary
 // call before checking its named arguments. Consuming a complete value
 // then rewinding to each nested opener repeatedly scans the same suffix.
 function* credentialAssignments(input: string, pattern: RegExp) {
-  const call = /(?:await\s+)?[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*\s*\(/iy;
   const literal = createCredentialValuePattern();
   for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
     const quote = match[1] ?? "";
     const label = expandBoundedCredentialLabel(input, match.index + quote.length, match[2] ?? "");
     const sensitive = isSensitiveCredentialLabel(label);
     const start = pattern.lastIndex;
-    call.lastIndex = start;
-    if (!sensitive && call.test(input)) {
-      pattern.lastIndex = call.lastIndex;
+    const bodyStart = sensitive ? undefined : ordinaryCallBodyStart(input, start);
+    if (bodyStart !== undefined) {
+      pattern.lastIndex = bodyStart;
       continue;
     }
     // Stick to this assignment. Skip ordinary strings as a unit so their

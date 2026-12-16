@@ -1377,6 +1377,10 @@ describe("executeTool", () => {
   });
 
   it("rejects ambiguous pnpm relaunch arguments only on Windows", () => {
+    for (const arg of ["single trailing \\", "nested\\\\path", "50% off"]) {
+      expect(() => resolveExecutableCommand("pnpm", ["run", arg], "win32")).not.toThrow();
+    }
+    expect(() => resolveExecutableCommand("pnpm", ["run", "\\".repeat(3)], "win32")).toThrow(/cannot preserve/);
     for (const arg of ["%PATH%", "prefix%TEMP%suffix", "two trailing \\\\"]) {
       expect(() => resolveExecutableCommand("pnpm", ["run", arg], "win32")).toThrow(/cannot preserve/);
       expect(resolveExecutableCommand("pnpm", ["run", arg], "linux").args).toEqual(["run", arg]);
