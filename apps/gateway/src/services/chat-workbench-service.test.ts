@@ -663,6 +663,7 @@ describe("chat workbench helpers", () => {
     ]) as never;
     const output = await getChatSessionWorkbenchOutput(deps, "sess-1");
     expect(output.helperRuns[0]?.status).toBe("completed");
+    expect(output.state.worktreePath).toBe("./.worktrees/sess-1");
     expect(output.state.validationStatus).toBe("failed");
     expect(deps.storage.chatSessionWorkbench.ensure("sess-1").validationStatus).toBe("failed");
 
@@ -1417,6 +1418,7 @@ describe("chat workbench helpers", () => {
 
     expect(output.state.validationStatus).toBe("failed");
     expect(output.state.outputArtifactId).toBe("code-mode-run:run-latest");
+    expect(output.state.worktreePath).toBe("./.worktrees/sess-1");
     expect(output.helperRuns).toHaveLength(1);
     expect(output.output).toContain("typescript helper");
     expect(output.output).toContain("stdout tail");
@@ -1457,7 +1459,7 @@ describe("chat workbench helpers", () => {
       expect.objectContaining({
         helperRuns: [],
         output: "No validation output yet.",
-        state: expect.objectContaining({ validationStatus: "idle" }),
+        state: expect.objectContaining({ validationStatus: "idle", worktreePath: "./.worktrees/sess-1" }),
       }),
     );
 

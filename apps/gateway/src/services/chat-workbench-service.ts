@@ -1013,14 +1013,14 @@ export async function getChatSessionWorkbenchOutput(
             return body ? `${header}\n${body}` : header;
           })
           .join("\n\n");
-  const nextState =
+  const updatedRecord =
     latest && !failedPatch
       ? await deps.storage.chatSessionWorkbench.patch(sessionId, {
           projectId: state.projectId,
           outputArtifactId: `code-mode-run:${latest.runId}`,
           validationStatus,
         })
-      : state;
+      : undefined;
   const diagnostics = buildWorkbenchCommandDiagnostics({
     status: latest?.status,
     command: latest?.language ? `${latest.language} helper` : "code helper",
@@ -1029,7 +1029,8 @@ export async function getChatSessionWorkbenchOutput(
     timedOut: latest?.status === "expired",
   });
   return {
-    state: hydrateWorkbenchRecord(deps, nextState, state.projectId),
+    // syncWorkbenchState already serialized the path. Only a fresh storage record needs hydration.
+    state: updatedRecord ? hydrateWorkbenchRecord(deps, updatedRecord, state.projectId) : state,
     helperRuns,
     output,
     diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
