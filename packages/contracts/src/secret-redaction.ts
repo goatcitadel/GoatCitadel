@@ -746,21 +746,29 @@ function looksLikeExplicitCredential(value: string): boolean {
   );
 }
 
-// Keep offsets in the original text. A non-secret assignment to a call
-// must not consume the named arguments that need independent classification.
-// Advance past its opening paren, never recurse or restart at the same label.
+// Keep offsets in the original text. Read only the head of an ordinary
+// call before checking its named arguments. Consuming a complete value
+// then rewinding to each nested opener repeatedly scans the same suffix.
 function* credentialAssignments(input: string, pattern: RegExp) {
+  const call = /(?:await\s+)?[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*\s*\(/iy;
+  const literal = createCredentialValuePattern();
   for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
     const quote = match[1] ?? "";
     const label = expandBoundedCredentialLabel(input, match.index + quote.length, match[2] ?? "");
-    const value = match[6] ?? "";
-    const start = pattern.lastIndex - value.length;
-    if (!isSensitiveCredentialLabel(label)) {
-      const call = /^(?:await\s+)?[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*\s*\(/.exec(value);
-      if (call) pattern.lastIndex = start + call[0].length;
+    const sensitive = isSensitiveCredentialLabel(label);
+    const start = pattern.lastIndex;
+    call.lastIndex = start;
+    if (!sensitive && call.test(input)) {
+      pattern.lastIndex = call.lastIndex;
       continue;
     }
-    yield { match, label, value, start };
+    // Stick to this assignment. Skip ordinary strings as a unit so their
+    // contents are not reinterpreted as separate arguments.
+    literal.lastIndex = start;
+    const value = literal.exec(input)?.[0];
+    if (!value) continue;
+    pattern.lastIndex = literal.lastIndex;
+    if (sensitive) yield { match, label, value, start };
   }
 }
 
@@ -838,6 +846,10 @@ function createCredentialAssignmentPattern(): RegExp {
   // backtracks). Same bound applies to the other assignment-shaped patterns;
   // longer labels are re-expanded by expandBoundedCredentialLabel before
   // sensitivity checks so classification still sees the full identifier.
+  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)/gi;
+}
+
+function createCredentialValuePattern(): RegExp {
   // Call arguments: a quote opens a quoted argument when a closing quote
   // follows, and is a plain character only when none does, so each quote has
   // one reading. When it could be either, an unclosed call followed by a run
@@ -851,7 +863,7 @@ function createCredentialAssignmentPattern(): RegExp {
   // argument (for example `f("""",  ("")`); allowing both pairings is what
   // made the scan exponential. For a credential, redactUnparsedCredentialCalls
   // still redacts such a call through its closing parenthesis.
-  return /(["']?)([A-Za-z_$][A-Za-z0-9_$-]{0,127})\1(\s*)(:=|:|(?<![=!<>])=(?!=|>))(\s*)(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/gi;
+  return /(?!(?:Authorization|Proxy-Authorization)\s*:\s)([rubf]{0,2}"(?:\\.|[^"\\])+"|[rubf]{0,2}'(?:\\.|[^'\\])+'|`(?:\\.|[^`\\])+`|(?:(?:process|Bun)\.env|import\.meta\.env)(?:\.[A-Z_][A-Z0-9_]*|\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\])|Deno\.env\.get\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\)|os\.(?:environ\[(?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\]|getenv\((?:"[A-Z_][A-Z0-9_]*"|'[A-Z_][A-Z0-9_]*')\))|\$(?:env:)?[A-Z_][A-Z0-9_]*|\$\{(?:env:)?[A-Z_][A-Z0-9_]*\}|%[A-Z_][A-Z0-9_]*%|\$\([^()\r\n]+\)|(?:await\s+)?[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\.|::)[A-Za-z_$][A-Za-z0-9_$]*)*\s*\((?:(?:"""(?:[^"\\]|\\[\s\S]|"(?!""))*"""|'''(?:[^'\\]|\\[\s\S]|'(?!''))*'''|(?!"""(?:[^"\\]|\\[\s\S]|"(?!""))*""")"(?:\\.|[^"\\])*"|(?!'''(?:[^'\\]|\\[\s\S]|'(?!''))*''')'(?:\\.|[^'\\])*'|[^()"'\r\n]|"(?!(?:\\.|[^"\\])*")|'(?!(?:\\.|[^'\\])*'))*\)|[^()\r\n]*\))\??|[^\s,;)"'\]}[]+)(?=$|[\s,;)"'\]}])/iy;
 }
 
 function isNonSecretCredentialAssignment(label: string, assignedValue: string, separator = ""): boolean {

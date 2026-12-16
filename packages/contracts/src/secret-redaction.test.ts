@@ -825,6 +825,16 @@ describe("credential scanning inside ordinary calls", () => {
     );
   });
 
+  it("scans deeply nested ordinary calls in one pass and still projects the innermost literal", () => {
+    const wrappers = "arg=wrap(".repeat(8000);
+    const suffix = ")".repeat(8000);
+    const start = performance.now();
+    const result = redactSecretText(wrappers + 'password="example"' + suffix);
+    expect(result.redactionCount).toBe(1);
+    expect(result.value).toBe(wrappers + 'password="[REDACTED]"' + suffix);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("scans long configuration keys and escaped quote runs without repeated suffix scans", () => {
     for (const text of ["part-".repeat(8000), '\\"'.repeat(20000)]) {
       const start = performance.now();
