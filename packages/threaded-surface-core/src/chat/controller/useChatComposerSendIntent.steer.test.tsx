@@ -20,7 +20,7 @@ afterEach(() => {
   act(() => root.unmount());
 });
 
-function Harness({ draft }: { draft: string }) {
+function Harness({ draft, live = true }: { draft: string; live?: boolean }) {
   send = useChatComposerSendIntent({
     workspaceId: "one",
     profileDependentAdmissionBlockReason: undefined,
@@ -33,7 +33,7 @@ function Harness({ draft }: { draft: string }) {
     setDraft,
     setPendingAttachments: vi.fn(),
     // A live turn makes a plain draft a mid-turn steer.
-    coordination: { activeStreamRef: { current: { sessionId: "chat-a", turnId: "turn-live" } } },
+    coordination: { activeStreamRef: { current: live ? { sessionId: "chat-a", turnId: "turn-live" } : null } },
     goalActions: { handleSteerMidTurn },
     oneShotContext: {
       consumeModelCouncilArming: () => undefined,
@@ -69,6 +69,18 @@ it("keeps the operator's text when a mid-turn steer is rejected or fails", async
   expect(setDraft).not.toHaveBeenCalled();
   expect(handleSend).not.toHaveBeenCalled();
 });
+
+it.each(["/queue steer Keep the budget", "/steer Keep the budget"])(
+  "keeps a rejected explicit steer out of the next send when idle (%s)",
+  async (draft) => {
+    handleSteerMidTurn.mockResolvedValueOnce(false);
+    await act(async () => root.update(<Harness draft={draft} live={false} />));
+    await act(async () => send.handleSendWithKnowledge());
+    expect(handleSteerMidTurn).toHaveBeenCalledWith("Keep the budget");
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(handleSend).not.toHaveBeenCalled();
+  },
+);
 
 it("clears only the submitted draft once the steer is accepted", async () => {
   handleSteerMidTurn.mockResolvedValueOnce(true);

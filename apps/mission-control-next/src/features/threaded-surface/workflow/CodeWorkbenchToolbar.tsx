@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import { useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { PanelRightOpen } from "lucide-react";
 import { StatusChip } from "../../native-routes/primitives";
 import { WorkbenchValidationControls } from "./WorkbenchValidationControls";
@@ -28,8 +28,8 @@ export function CodeWorkbenchToolbar({
   moreMenuOpen,
   moreMenuId,
   setMoreMenuOpen,
-  setConfirmRevertFilePath,
-  setConfirmRevertAllOpen,
+  onRequestRevertFile,
+  onRequestRevertAll,
   filePanePercent,
   setFilePanePercent,
 }: {
@@ -49,8 +49,8 @@ export function CodeWorkbenchToolbar({
   moreMenuOpen: boolean;
   moreMenuId: string;
   setMoreMenuOpen: Dispatch<SetStateAction<boolean>>;
-  setConfirmRevertFilePath: Dispatch<SetStateAction<string | null>>;
-  setConfirmRevertAllOpen: Dispatch<SetStateAction<boolean>>;
+  onRequestRevertFile: (path: string) => void;
+  onRequestRevertAll: () => void;
   filePanePercent: number;
   setFilePanePercent: Dispatch<SetStateAction<number>>;
 }) {
@@ -58,6 +58,7 @@ export function CodeWorkbenchToolbar({
     needsProjectBinding,
     projectName,
     workbenchState,
+    diff,
     hasDirtyDraft,
     selectedFile,
     busy,
@@ -80,6 +81,14 @@ export function CodeWorkbenchToolbar({
     selectedRevertBlockedReason,
     allRevertBlockedReason,
   } = blockedActions;
+  const moreButton = useRef<HTMLButtonElement>(null);
+  function closeMenuForReview() {
+    // The menu item unmounts. Give the confirmation a persistent focus target for cancellation.
+    moreButton.current?.focus();
+    setMoreMenuOpen(false);
+  }
+  const exportWarningId = `${moreMenuId}-export-warning`;
+  const showExportWarning = Boolean(readyForRepoOps && diff?.changedFiles.length && exportBlockedReason);
   return (
     <>
       <header className="mc-next-workbench-head">
@@ -198,6 +207,7 @@ export function CodeWorkbenchToolbar({
                 setActivePane("output");
               }}
               disabled={busy || Boolean(exportBlockedReason) || !onExportPatch}
+              aria-describedby={showExportWarning ? exportWarningId : undefined}
               title={exportBlockedReason ?? (!onExportPatch ? "Patch export backend is unavailable." : undefined)}
             >
               Export
@@ -210,6 +220,11 @@ export function CodeWorkbenchToolbar({
               onCommandChange={handleValidationCommandChange}
               onRunCommandLine={stableRunValidationCommandLine}
             />
+            {showExportWarning ? (
+              <p className="mc-next-workbench-empty" role="status" id={exportWarningId}>
+                {exportBlockedReason}
+              </p>
+            ) : null}
           </div>
         </details>
         <span aria-hidden="true" className="mc-next-workbench-action-divider" />
@@ -225,6 +240,7 @@ export function CodeWorkbenchToolbar({
             aria-expanded={moreMenuOpen}
             aria-controls={moreMenuId}
             aria-haspopup="menu"
+            ref={moreButton}
             aria-label="More workbench actions"
             onClick={() => setMoreMenuOpen((open) => !open)}
           >
@@ -241,9 +257,9 @@ export function CodeWorkbenchToolbar({
                   selectedRevertBlockedReason ?? (!onRevertFile ? "File revert backend is unavailable." : undefined)
                 }
                 onClick={() => {
-                  setMoreMenuOpen(false);
+                  closeMenuForReview();
                   if (selectedFile?.path) {
-                    setConfirmRevertFilePath(selectedFile.path);
+                    onRequestRevertFile(selectedFile.path);
                   }
                 }}
               >
@@ -256,8 +272,8 @@ export function CodeWorkbenchToolbar({
                 disabled={busy || Boolean(allRevertBlockedReason) || !onRevertAll}
                 title={allRevertBlockedReason ?? (!onRevertAll ? "Revert backend is unavailable." : undefined)}
                 onClick={() => {
-                  setMoreMenuOpen(false);
-                  setConfirmRevertAllOpen(true);
+                  closeMenuForReview();
+                  onRequestRevertAll();
                 }}
               >
                 Revert all

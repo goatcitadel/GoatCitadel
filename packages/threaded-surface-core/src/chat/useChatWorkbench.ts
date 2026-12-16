@@ -711,7 +711,9 @@ export function useChatWorkbench(input: {
       if (!isCurrentAction(actionView)) return false;
 
       const pathToRevert = relativePath ?? selectedFileRef.current?.path;
-      if (!sessionId || !pathToRevert) {
+      const expectedRevision = diff?.revision;
+      const expectedFileRevision = selectedFile?.path === pathToRevert ? selectedFile?.revision : undefined;
+      if (!sessionId || !pathToRevert || !expectedRevision) {
         return false;
       }
       const requestSessionId = sessionId;
@@ -719,18 +721,19 @@ export function useChatWorkbench(input: {
       const attempt = claimAction(actionView, false);
       return runOptionalAction(
         attempt,
-        (actions) => actions.revertFile({ requestSessionId, pathToRevert }),
+        (actions) => actions.revertFile({ requestSessionId, pathToRevert, expectedRevision, expectedFileRevision }),
         false,
         "Unable to revert the selected workbench file.",
       );
     },
-    [sessionId, actionView, isCurrentAction, claimAction, runOptionalAction],
+    [sessionId, diff?.revision, selectedFile, actionView, isCurrentAction, claimAction, runOptionalAction],
   );
 
   const revertAll = useCallback(async () => {
     if (!isCurrentAction(actionView)) return false;
 
-    if (!sessionId) {
+    const expectedRevision = diff?.revision;
+    if (!sessionId || !expectedRevision) {
       return false;
     }
     const requestSessionId = sessionId;
@@ -738,11 +741,11 @@ export function useChatWorkbench(input: {
     const attempt = claimAction(actionView, false);
     return runOptionalAction(
       attempt,
-      (actions) => actions.revertAll({ requestSessionId }),
+      (actions) => actions.revertAll({ requestSessionId, expectedRevision }),
       false,
       "Unable to revert workbench changes.",
     );
-  }, [sessionId, actionView, isCurrentAction, claimAction, runOptionalAction]);
+  }, [sessionId, diff?.revision, actionView, isCurrentAction, claimAction, runOptionalAction]);
 
   useEffect(() => {
     selectedFileRef.current = null;

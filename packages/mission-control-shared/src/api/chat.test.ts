@@ -476,8 +476,8 @@ describe("chat API origin surface headers", () => {
       await chat.runChatSessionWorkbenchCommand(sessionId, { command: "pnpm test" } as never);
       await chat.applyChatSessionWorkbenchPatch(sessionId, { patch: "diff --git" } as never);
       await chat.exportChatSessionWorkbenchPatch(sessionId);
-      await chat.revertChatSessionWorkbenchFile(sessionId, { relativePath: "src/index.ts" } as never);
-      await chat.revertChatSessionWorkbenchChanges(sessionId);
+      await chat.revertChatSessionWorkbenchFile(sessionId, { path: "src/index.ts", expectedRevision: "a".repeat(64) });
+      await chat.revertChatSessionWorkbenchChanges(sessionId, { expectedRevision: "a".repeat(64) });
       await chat.fetchChatMessages(sessionId, 5000, "cursor-2");
       await chat.fetchChatGeneratedArtifacts({
         citadelId: "company",

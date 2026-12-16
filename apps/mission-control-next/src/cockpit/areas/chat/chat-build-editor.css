@@ -95,6 +95,12 @@ html[data-shell="cockpit"] .cockpit-build-editor {
   color: var(--cockpit-accent);
 }
 
+.cockpit-build-editor .chat-code-workbench-tree-node-label + .token-chip {
+  margin-inline-start: 0.4rem;
+  color: var(--cockpit-text-secondary);
+  font-size: var(--text-sm);
+}
+
 .cockpit-build-editor .mc-next-workbench-body {
   display: grid;
   grid-template-columns: minmax(14rem, var(--mc-code-file-pane, 28%)) minmax(0, 1fr);

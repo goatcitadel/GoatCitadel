@@ -329,11 +329,27 @@ describe("chat session routes", () => {
       app.inject({
         method: "POST",
         url: "/api/v1/chat/sessions/sess-1/workbench/revert-file",
-        payload: { path: "README.md" },
+        payload: { path: "README.md", expectedRevision: "a".repeat(64) },
       }),
     ).resolves.toMatchObject({ statusCode: 200 });
     await expect(
       app.inject({ method: "POST", url: "/api/v1/chat/sessions/sess-1/workbench/revert-all" }),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    await expect(
+      app.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/workbench/revert-file",
+        payload: { path: "README.md" },
+      }),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(chatSessions.revertChatSessionWorkbenchChanges).not.toHaveBeenCalled();
+    expect(chatSessions.revertChatSessionWorkbenchFile).toHaveBeenCalledTimes(1);
+    await expect(
+      app.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/workbench/revert-all",
+        payload: { expectedRevision: "c".repeat(64) },
+      }),
     ).resolves.toMatchObject({ statusCode: 200 });
 
     await expect(

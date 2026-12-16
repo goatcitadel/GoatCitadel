@@ -13,11 +13,11 @@ import {
   detectPackageManagerFromRoot,
   exportChatSessionWorkbenchPatch,
   getChatSessionWorkbench,
+  getChatSessionWorkbenchDiff,
   getChatSessionWorkbenchFile,
   getChatSessionWorkbenchFileDiff,
   getChatSessionWorkbenchOutput,
   getChatSessionWorkbenchTree,
-  parseChangedFilesFromStatus,
   revertChatSessionWorkbenchChanges,
   revertChatSessionWorkbenchFile,
   resolveWorkbenchPathStatus,
@@ -29,6 +29,12 @@ import {
   type ChatWorkbenchDependencies,
 } from "./chat-workbench-service.js";
 import { CODE_MODE_GIT_CAPTURE_TIMEOUT_MS, captureCodeModeGitWorktreeState } from "./code-mode-worktree-capture.js";
+
+async function reviewedChanges(deps: ChatWorkbenchDependencies) {
+  const diff = await getChatSessionWorkbenchDiff(deps, "sess-1");
+  if (!diff.revision) throw new Error(diff.revertBlockedReason ?? "Missing Workbench review");
+  return { expectedRevision: diff.revision };
+}
 
 async function runReviewedOperation(
   deps: ChatWorkbenchDependencies,
@@ -207,14 +213,27 @@ describe("chat workbench helpers", () => {
     expect(state.worktreePath).toContain(".worktrees");
   });
 
-  it("uses the destination path for renamed files in git status output", () => {
-    const changedFiles = parseChangedFilesFromStatus(
-      "R  workspace/demo/old-name.ts -> workspace/demo/new-name.ts\nM  workspace/demo/index.ts\n",
-      "workspace/demo",
-    );
-
-    expect(changedFiles).toEqual(["new-name.ts", "index.ts"]);
-  });
+  it("marks renamed and new files with literal paths in the tree, editor and review", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const renamed = "renamed [1].ts";
+    const scratch = "new folder/notes with spaces.md";
+    run("git", ["mv", "--", "index.ts", renamed], projectRoot);
+    await fs.mkdir(path.join(projectRoot, "new folder"));
+    await fs.writeFile(path.join(projectRoot, scratch), "local");
+    const tree = await getChatSessionWorkbenchTree(deps, "sess-1");
+    const diff = await getChatSessionWorkbenchDiff(deps, "sess-1");
+    expect(tree.changedFiles).toEqual(diff.changedFiles);
+    expect(tree.changedFiles).toEqual(expect.arrayContaining(["index.ts", renamed, scratch]));
+    for (const file of [renamed, scratch]) {
+      expect(tree.items.find((item) => item.path === file)?.changed).toBe(true);
+      expect((await getChatSessionWorkbenchFile(deps, "sess-1", file)).changed).toBe(true);
+    }
+    await expect(exportChatSessionWorkbenchPatch(deps, "sess-1")).rejects.toThrow(/staged/);
+    const restored = await revertChatSessionWorkbenchChanges(deps, "sess-1", { expectedRevision: diff.revision! });
+    expect(restored.changedFiles).toEqual([]);
+    expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
+    await expect(fs.stat(path.join(projectRoot, renamed))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
 
   it("marks stray existing worktree directories as blocked", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-workbench-"));
@@ -239,7 +258,7 @@ describe("chat workbench helpers", () => {
       timeoutMs: 30_000,
     });
 
-    expect(response.state.validationStatus).toBe("passed");
+    expect(response.state.validationStatus, response.run.stderrPreview).toBe("passed");
     expect(response.state.outputArtifactId).toBe(response.run.commandRunId);
     expect(response.run).toMatchObject({
       command: "npm",
@@ -348,7 +367,7 @@ describe("chat workbench helpers", () => {
       timeoutMs: 30_000,
     });
 
-    expect(response.run.status).toBe("passed");
+    expect(response.run.status, response.run.stderrPreview).toBe("passed");
     expect(response.run.stdoutBytes).toBe(70_000);
     expect(response.run.stdoutTruncated).toBe(true);
     expect(response.run.stdoutPreview).toContain("...[truncated]");
@@ -383,10 +402,14 @@ describe("chat workbench helpers", () => {
 
     const exported = await exportChatSessionWorkbenchPatch(deps, "sess-1");
     expect(exported.changedFiles).toEqual(["index.ts"]);
+    expect(exported.revision).toBe((await getChatSessionWorkbenchDiff(deps, "sess-1")).revision);
     expect(exported.patch).toContain("-export const demo = true;");
     expect(exported.patch).toContain("+export const demo = false;");
 
-    const revertedFile = await revertChatSessionWorkbenchFile(deps, "sess-1", { path: "index.ts" });
+    const revertedFile = await revertChatSessionWorkbenchFile(deps, "sess-1", {
+      path: "index.ts",
+      ...(await reviewedChanges(deps)),
+    });
     expect(revertedFile.revertedFiles).toEqual(["index.ts"]);
     expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
 
@@ -395,17 +418,160 @@ describe("chat workbench helpers", () => {
     expect(applied.changedFiles).toEqual(["index.ts"]);
     expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = false;\n");
 
-    const revertedAll = await revertChatSessionWorkbenchChanges(deps, "sess-1");
+    const revertedAll = await revertChatSessionWorkbenchChanges(deps, "sess-1", await reviewedChanges(deps));
     expect(revertedAll.revertedFiles).toEqual(["index.ts"]);
     expect(revertedAll.changedFiles).toEqual([]);
     expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
+  }, 30_000);
+
+  it("round-trips a tracked deletion and refuses to undo a replacement under an old review", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const target = path.join(projectRoot, "index.ts");
+    await fs.unlink(target);
+    const exported = await exportChatSessionWorkbenchPatch(deps, "sess-1");
+    expect(exported.patch).toContain("deleted file mode");
+    const review = { path: "index.ts", expectedRevision: exported.revision };
+    await fs.writeFile(target, "later work\n");
+    await expect(revertChatSessionWorkbenchFile(deps, "sess-1", review)).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    expect(await fs.readFile(target, "utf8")).toBe("later work\n");
+    await fs.unlink(target);
+    await revertChatSessionWorkbenchFile(deps, "sess-1", { path: "index.ts", ...(await reviewedChanges(deps)) });
+    expect(await readNormalized(target)).toBe("export const demo = true;\n");
+    expect((await applyChatSessionWorkbenchPatch(deps, "sess-1", { patch: exported.patch })).applied).toBe(true);
+    await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  it("refuses empty, staged, partially staged, untracked and binary exports without changing files", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const target = path.join(projectRoot, "index.ts");
+    const exportPatch = () => exportChatSessionWorkbenchPatch(deps, "sess-1");
+    await expect(exportPatch()).rejects.toThrow(/no changes/i);
+    await fs.writeFile(target, "staged\n");
+    run("git", ["add", "--", "index.ts"], projectRoot);
+    await expect(exportPatch()).rejects.toThrow(/staged/);
+    await fs.writeFile(target, "unstaged\n");
+    await expect(exportPatch()).rejects.toThrow(/staged/);
+    const privateFile = path.join(projectRoot, "local.txt");
+    await fs.writeFile(privateFile, "private local material");
+    run("git", ["restore", "--staged", "--", "index.ts"], projectRoot);
+    await expect(exportPatch()).rejects.toThrow(/untracked/);
+    const mixed = await getChatSessionWorkbenchDiff(deps, "sess-1");
+    expect(mixed.changedFiles).toEqual(["index.ts", "local.txt"]);
+    expect(mixed.diff).not.toContain("private local material");
+    expect(await fs.readFile(target, "utf8")).toBe("unstaged\n");
+    expect(await fs.readFile(privateFile, "utf8")).toBe("private local material");
+    await fs.unlink(privateFile);
+    await fs.writeFile(target, Buffer.from([0, 255, 1]));
+    await expect(exportPatch()).rejects.toThrow(/binary/);
+  }, 30_000);
+
+  it("rejects drift in tracked content, untracked bytes, new paths and the index before either revert", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const target = path.join(projectRoot, "index.ts");
+    const scratch = path.join(projectRoot, "draft.txt");
+    const review = () => reviewedChanges(deps);
+    await fs.writeFile(target, "first\n");
+    const first = await review();
+    await fs.writeFile(target, "later\n");
+    await expect(revertChatSessionWorkbenchFile(deps, "sess-1", { path: "index.ts", ...first })).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    const second = await review();
+    await fs.writeFile(scratch, "keep me");
+    await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", second)).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    const third = await review();
+    await fs.writeFile(scratch, "changed");
+    await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", third)).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    run("git", ["add", "--", "index.ts"], projectRoot);
+    await fs.writeFile(target, "working\n");
+    const fourth = await review();
+    await fs.writeFile(target, "other staged bytes\n");
+    run("git", ["add", "--", "index.ts"], projectRoot);
+    await fs.writeFile(target, "working\n");
+    await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", fourth)).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    expect(await fs.readFile(target, "utf8")).toBe("working\n");
+    expect(await fs.readFile(scratch, "utf8")).toBe("changed");
+    expect(deps.publishRealtime).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("invalidates a review when only HEAD changes and accepts a fresh review once across two writers", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const target = path.join(projectRoot, "index.ts");
+    await fs.writeFile(target, "reviewed change\n");
+    const before = await reviewedChanges(deps);
+    run("git", ["commit", "--allow-empty", "-m", "advance HEAD"], projectRoot);
+    await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", before)).rejects.toMatchObject({
+      code: "WRITE_CONFLICT",
+    });
+    expect(await fs.readFile(target, "utf8")).toBe("reviewed change\n");
+
+    const current = await reviewedChanges(deps);
+    const outcomes = await Promise.allSettled([
+      revertChatSessionWorkbenchChanges(deps, "sess-1", current),
+      revertChatSessionWorkbenchFile({ ...deps }, "sess-1", { path: "index.ts", ...current }),
+    ]);
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
+      reason: { code: "WRITE_CONFLICT" },
+    });
+    expect(await readNormalized(target)).toBe("export const demo = true;\n");
+  }, 30_000);
+
+  it("limits a confirmed revert to reviewed literal files and preserves ignored and out-of-scope files", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const nested = path.join(projectRoot, "new folder");
+    const sibling = path.resolve(projectRoot, "..", "outside.txt");
+    await fs.mkdir(nested);
+    await fs.writeFile(sibling, "other project");
+    await fs.writeFile(path.join(projectRoot, ".gitignore"), "private.tmp\n");
+    await fs.writeFile(path.join(nested, "private.tmp"), "keep");
+    await fs.writeFile(path.join(nested, "report [1].txt"), "remove");
+    await fs.writeFile(path.join(projectRoot, "index.ts"), "changed\n");
+    const review = await reviewedChanges(deps);
+    await expect(
+      revertChatSessionWorkbenchFile(deps, "sess-1", { ...review, path: "new folder" }),
+    ).rejects.toMatchObject({ code: "WRITE_CONFLICT" });
+    const result = await revertChatSessionWorkbenchChanges(deps, "sess-1", review);
+    expect(result.revertedFiles.sort()).toEqual([".gitignore", "index.ts", "new folder/report [1].txt"]);
+    expect(await fs.readFile(path.join(nested, "private.tmp"), "utf8")).toBe("keep");
+    expect(await fs.readFile(sibling, "utf8")).toBe("other project");
+    expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
+  }, 30_000);
+
+  it("checks the editor revision too and preserves committed truth after publication fails", async () => {
+    const { deps, projectRoot } = await createGitWorkbenchFixture();
+    const target = path.join(projectRoot, "index.ts");
+    const old = await getChatSessionWorkbenchFile(deps, "sess-1", "index.ts");
+    await fs.writeFile(target, "new bytes\n");
+    const review = await reviewedChanges(deps);
+    await expect(
+      revertChatSessionWorkbenchFile(deps, "sess-1", {
+        ...review,
+        path: "index.ts",
+        expectedFileRevision: old.revision,
+      }),
+    ).rejects.toMatchObject({ code: "WRITE_CONFLICT" });
+    expect(await fs.readFile(target, "utf8")).toBe("new bytes\n");
+    vi.mocked(deps.publishRealtime).mockRejectedValueOnce(new Error("disconnected"));
+    await expect(revertChatSessionWorkbenchChanges(deps, "sess-1", review)).rejects.toMatchObject({
+      mutationCommitted: true,
+    });
+    expect(await readNormalized(target)).toBe("export const demo = true;\n");
   }, 30_000);
 
   it("removes untracked files when reverting all workbench changes", async () => {
     const { deps, projectRoot } = await createGitWorkbenchFixture();
     await fs.writeFile(path.join(projectRoot, "scratch.txt"), "temporary\n", "utf8");
 
-    const reverted = await revertChatSessionWorkbenchChanges(deps, "sess-1");
+    const reverted = await revertChatSessionWorkbenchChanges(deps, "sess-1", await reviewedChanges(deps));
 
     expect(reverted.revertedFiles).toEqual(["scratch.txt"]);
     await expect(fs.stat(path.join(projectRoot, "scratch.txt"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -713,11 +879,12 @@ describe("chat workbench helpers", () => {
     const tree = await getChatSessionWorkbenchTree(deps, "sess-1");
 
     expect(tree.rootPath).toBe("demo");
-    expect(tree.changedFiles).toContain("src/");
+    expect(tree.changedFiles).toContain("src/feature.ts");
+    expect(tree.changedFiles).not.toContain("src/");
     expect(tree.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ path: "src", kind: "directory", changed: true }),
-        expect.objectContaining({ path: "src/feature.ts", kind: "file", depth: 1 }),
+        expect.objectContaining({ path: "src/feature.ts", kind: "file", depth: 1, changed: true }),
       ]),
     );
     expect(tree.items.some((entry) => entry.path.startsWith("node_modules"))).toBe(false);
@@ -1447,7 +1614,7 @@ async function preparePinnedWorkbenchPatch(
   const worktreePath = path.join(rootDir, ".worktrees", "sess-1");
   await fs.writeFile(path.join(projectRoot, "index.ts"), "export const demo = false;\n", "utf8");
   const exported = await exportChatSessionWorkbenchPatch(deps, "sess-1");
-  await revertChatSessionWorkbenchFile(deps, "sess-1", { path: "index.ts" });
+  await revertChatSessionWorkbenchFile(deps, "sess-1", { path: "index.ts", ...(await reviewedChanges(deps)) });
   vi.mocked(deps.publishRealtime).mockClear();
   const state = captureCodeModeGitWorktreeState(worktreePath, CODE_MODE_GIT_CAPTURE_TIMEOUT_MS);
   return {

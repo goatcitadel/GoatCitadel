@@ -665,6 +665,10 @@ export interface ChatSessionWorkbenchDiffSummary {
 }
 
 export interface ChatSessionWorkbenchDiffResponse {
+  /** Opaque review of the scoped HEAD, index and working files. Absent when a safe review is unavailable. */
+  revision?: string;
+  revertBlockedReason?: string;
+  exportBlockedReason?: string;
   state: ChatSessionWorkbenchRecord;
   scopePath: string;
   changedFiles: string[];
@@ -700,6 +704,8 @@ export interface ChatSessionWorkbenchPatchApplyResponse {
 }
 
 export interface ChatSessionWorkbenchPatchExportResponse {
+  /** Must match the review on display before a client starts the download. */
+  revision: string;
   state: ChatSessionWorkbenchRecord;
   patch: string;
   changedFiles: string[];
@@ -707,8 +713,15 @@ export interface ChatSessionWorkbenchPatchExportResponse {
   generatedAt: string;
 }
 
-export interface ChatSessionWorkbenchRevertFileRequest {
+export interface ChatSessionWorkbenchRevertRequest {
+  /** The exact diff reviewed before confirming the destructive action. */
+  expectedRevision: string;
+}
+
+export interface ChatSessionWorkbenchRevertFileRequest extends ChatSessionWorkbenchRevertRequest {
   path: string;
+  /** When reverting from the editor, also check the selected file's displayed version. */
+  expectedFileRevision?: string;
 }
 
 export interface ChatSessionWorkbenchRevertResponse {
@@ -2768,6 +2781,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type ChatStreamChunkDraft = DistributiveOmit<ChatStreamChunk, "eventId" | "sequence" | "runId">;
 
 export interface ChatSteerRequest {
+  /** Never redirect a delayed instruction to a different turn in the same session. */
+  expectedTurnId: string;
   instruction: string;
 }
 

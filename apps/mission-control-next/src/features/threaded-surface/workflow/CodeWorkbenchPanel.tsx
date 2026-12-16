@@ -116,7 +116,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
     : null;
   const compactWorkbench = useMediaQuery("(max-width: 639px)");
   const [fileBrowserOpen, setFileBrowserOpen] = useState(false);
-  const changedFiles = workbenchTree?.changedFiles ?? diff?.changedFiles ?? EMPTY_CHANGED_FILES;
+  const changedFiles = diff?.changedFiles ?? workbenchTree?.changedFiles ?? EMPTY_CHANGED_FILES;
   const validationPresets = useMemo(
     () => getValidationCommandPresets(workbenchState?.packageManager),
     [workbenchState?.packageManager],
@@ -194,8 +194,9 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
     onSave: panel.props.onSaveDraftForLeave,
     onDiscard: onDiscardDraft,
   });
-  const [confirmRevertFilePath, setConfirmRevertFilePath] = useState<string | null>(null);
-  const [confirmRevertAllOpen, setConfirmRevertAllOpen] = useState(false);
+  const [revertReview, setRevertReview] = useState<{ revision: string; path?: string; fileRevision?: string } | null>(
+    null,
+  );
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -229,17 +230,35 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       ? "Apply requires a separate pending patch. Select a diff or patch snippet before applying it."
       : null);
   const exportBlockedReason =
-    worktreeBlockedReason ?? draftConflictReason ?? (!hasPatchDiff ? "No worktree diff is ready to export." : null);
-  const validationBlockedReason = worktreeBlockedReason ?? draftConflictReason;
-  const selectedRevertBlockedReason =
     worktreeBlockedReason ??
     draftConflictReason ??
+    diff?.exportBlockedReason ??
+    (!hasPatchDiff ? "No worktree diff is ready to export." : null) ??
+    (!diff?.revision ? "Refresh the changes before exporting." : null);
+  const validationBlockedReason = worktreeBlockedReason ?? draftConflictReason;
+  const revertBlockedReason =
+    worktreeBlockedReason ??
+    draftConflictReason ??
+    diff?.revertBlockedReason ??
+    (!diff?.revision ? "Refresh the changes before reverting." : null);
+  const selectedRevertBlockedReason =
+    revertBlockedReason ??
     (!selectedFile ? "Select a changed file before reverting it." : null) ??
     (!selectedFile?.changed ? "The selected file has no worktree changes." : null);
   const allRevertBlockedReason =
-    worktreeBlockedReason ??
-    draftConflictReason ??
-    (changedFiles.length === 0 ? "No worktree changes to revert." : null);
+    revertBlockedReason ?? (!diff?.changedFiles.length ? "No worktree changes to revert." : null);
+  const reviewIsCurrent = Boolean(
+    revertReview &&
+    revertReview.revision === diff?.revision &&
+    (revertReview.path
+      ? !selectedRevertBlockedReason &&
+        selectedFile?.path === revertReview.path &&
+        selectedFile.revision === revertReview.fileRevision
+      : !allRevertBlockedReason),
+  );
+  useEffect(() => {
+    if (revertReview && !reviewIsCurrent) setRevertReview(null);
+  }, [revertReview, reviewIsCurrent]);
   const workbenchFileItems = useMemo(
     () => (workbenchTree?.items ?? []).filter((item) => item.kind === "file"),
     [workbenchTree?.items],
@@ -461,8 +480,13 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
         moreMenuOpen={moreMenuOpen}
         moreMenuId={moreMenuId}
         setMoreMenuOpen={setMoreMenuOpen}
-        setConfirmRevertFilePath={setConfirmRevertFilePath}
-        setConfirmRevertAllOpen={setConfirmRevertAllOpen}
+        onRequestRevertFile={(filePath) => {
+          if (diff?.revision)
+            setRevertReview({ revision: diff.revision, path: filePath, fileRevision: selectedFile?.revision });
+        }}
+        onRequestRevertAll={() => {
+          if (diff?.revision) setRevertReview({ revision: diff.revision });
+        }}
         filePanePercent={filePanePercent}
         setFilePanePercent={setFilePanePercent}
       />
@@ -793,23 +817,24 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       </div>
       {fileLeave.dialog}
       <ConfirmModal
-        open={confirmRevertAllOpen}
+        open={reviewIsCurrent && !revertReview?.path}
         title="Revert all worktree changes?"
-        message={`This discards the changes to ${plural(changedFiles.length, "file")} in this conversation's worktree. You can't undo this here.`}
+        message={`This discards changes to ${plural(diff?.changedFiles.length ?? 0, "file")} in this conversation's worktree, including staged changes and untracked files. You can't undo this here.`}
         confirmLabel="Revert all changes"
         danger
         pending={busy}
         cancelDisabled={busy}
         disableDismiss={busy}
-        onCancel={() => setConfirmRevertAllOpen(false)}
+        onCancel={() => setRevertReview(null)}
         onConfirm={() => {
+          if (!reviewIsCurrent || revertReview?.path) return;
           onRevertAll?.();
           setActivePane("output");
-          setConfirmRevertAllOpen(false);
+          setRevertReview(null);
         }}
       />
       <ConfirmModal
-        open={Boolean(confirmRevertFilePath)}
+        open={reviewIsCurrent && Boolean(revertReview?.path)}
         title="Revert this file?"
         message="This will discard the selected file changes in this session. Review the file diff before confirming."
         confirmLabel="Revert file"
@@ -817,14 +842,14 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
         pending={busy}
         cancelDisabled={busy}
         disableDismiss={busy}
-        onCancel={() => setConfirmRevertFilePath(null)}
+        onCancel={() => setRevertReview(null)}
         onConfirm={() => {
-          if (!confirmRevertFilePath) {
+          if (!reviewIsCurrent || !revertReview?.path) {
             return;
           }
-          onRevertFile?.(confirmRevertFilePath);
+          onRevertFile?.(revertReview.path);
           setActivePane("output");
-          setConfirmRevertFilePath(null);
+          setRevertReview(null);
         }}
       />
     </section>

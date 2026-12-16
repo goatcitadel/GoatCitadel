@@ -798,10 +798,28 @@ describe("NextCodeWorkbenchPanel first step", () => {
     expect(renderedText(banner)).not.toContain("Create worktree");
   });
 
+  it("explains an incomplete export alongside the disabled control, including on touch devices", async () => {
+    const reason = "A patch would leave out staged or untracked changes.";
+    const { renderer } = await render({
+      workbenchState: { worktreeStatus: "ready" },
+      diff: {
+        revision: "d".repeat(64),
+        diff: "diff --git a/a b/a",
+        changedFiles: ["a", "b"],
+        exportBlockedReason: reason,
+      },
+    });
+    const button = renderer.root.findAllByType("button").find((item) => renderedText(item) === "Export")!;
+    expect(button.props.disabled).toBe(true);
+    const description = renderer.root.findByProps({ id: button.props["aria-describedby"] });
+    expect(renderedText(description)).toBe(reason);
+  });
+
   it("says how many files Revert all discards and that it can't be undone (U-CH-012)", async () => {
     const { renderer } = await render({
       workbenchState: { worktreeStatus: "ready" },
-      workbenchTree: { items: [], changedFiles: ["a.ts", "b.ts", "c.ts", "d.ts"] },
+      workbenchTree: { items: [], changedFiles: ["a.ts", "folder/"] },
+      diff: { revision: "d".repeat(64), diff: "", changedFiles: ["a.ts", "folder/b.ts", "folder/c.ts", "folder/d.ts"] },
     });
     await act(async () => {
       findButtonByAriaLabel(renderer.root, "More workbench actions").props.onClick();
@@ -811,8 +829,9 @@ describe("NextCodeWorkbenchPanel first step", () => {
     const modal = renderer.root.findAll(
       (node) => node.props.title === "Revert all worktree changes?" && typeof node.props.message === "string",
     )[0]!;
+    expect(modal.props.open).toBe(true);
     expect(modal.props.message).toBe(
-      "This discards the changes to 4 files in this conversation's worktree. You can't undo this here.",
+      "This discards changes to 4 files in this conversation's worktree, including staged changes and untracked files. You can't undo this here.",
     );
   });
 });

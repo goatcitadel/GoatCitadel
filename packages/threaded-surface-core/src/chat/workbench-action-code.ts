@@ -1,5 +1,7 @@
 import type {
   ChatSessionWorkbenchRecord,
+  ChatSessionWorkbenchRevertRequest,
+  ChatSessionWorkbenchRevertFileRequest,
   ChatSessionWorkbenchTreeResponse,
   ChatSessionWorkbenchDiffResponse,
   ChatSessionWorkbenchOutputResponse,
@@ -268,8 +270,8 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         );
 
         const previousPath = selectedFileRef.current?.path;
-        const affectedSelection = previousPath &&
-          (previousPath === response.path || previousPath.startsWith(`${response.path}/`));
+        const affectedSelection =
+          previousPath && (previousPath === response.path || previousPath.startsWith(`${response.path}/`));
         const movesPath = input.operation === "rename" || input.operation === "move";
         if (affectedSelection && (movesPath || input.operation === "delete")) {
           selectedFileRef.current = null;
@@ -405,7 +407,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setState(response.state);
         setError(null);
         await refresh();
-        return response;
+        return isCurrentSession(requestSessionId) ? response : null;
       } catch (cause) {
         if (isCurrentSession(requestSessionId)) {
           setError(describeWorkbenchActionError(cause, "Unable to export the workbench patch."));
@@ -417,9 +419,18 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         }
       }
     },
-    revertFile: async ({ requestSessionId, pathToRevert }: { requestSessionId: string; pathToRevert: string }) => {
+    revertFile: async ({
+      requestSessionId,
+      pathToRevert,
+      expectedRevision,
+      expectedFileRevision,
+    }: { requestSessionId: string; pathToRevert: string } & Omit<ChatSessionWorkbenchRevertFileRequest, "path">) => {
       try {
-        const response = await revertChatSessionWorkbenchFile(requestSessionId, { path: pathToRevert });
+        const response = await revertChatSessionWorkbenchFile(requestSessionId, {
+          path: pathToRevert,
+          expectedRevision,
+          expectedFileRevision,
+        });
         if (!isCurrentSession(requestSessionId)) {
           return false;
         }
@@ -442,9 +453,12 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         }
       }
     },
-    revertAll: async ({ requestSessionId }: { requestSessionId: string }) => {
+    revertAll: async ({
+      requestSessionId,
+      expectedRevision,
+    }: { requestSessionId: string } & ChatSessionWorkbenchRevertRequest) => {
       try {
-        const response = await revertChatSessionWorkbenchChanges(requestSessionId);
+        const response = await revertChatSessionWorkbenchChanges(requestSessionId, { expectedRevision });
         if (!isCurrentSession(requestSessionId)) {
           return false;
         }

@@ -682,8 +682,13 @@ describe("composeChatRouteDependencies", () => {
       attachmentId: "attachment-1",
     });
     expect(await deps.chatSessions.restoreChatSession("session-1")).toMatchObject({ archived: false });
-    expect(await deps.chatSessions.revertChatSessionWorkbenchChanges("session-1")).toMatchObject({ reverted: true });
-    expect(await deps.chatSessions.revertChatSessionWorkbenchFile("session-1", { path: "README.md" })).toMatchObject({
+    const review = { expectedRevision: "a".repeat(64) };
+    expect(await deps.chatSessions.revertChatSessionWorkbenchChanges("session-1", review)).toMatchObject({
+      reverted: true,
+    });
+    expect(
+      await deps.chatSessions.revertChatSessionWorkbenchFile("session-1", { ...review, path: "README.md" }),
+    ).toMatchObject({
       reverted: true,
     });
     expect(await deps.chatSessions.runChatSessionWorkbenchCommand("session-1", { command: "pnpm test" })).toMatchObject(
@@ -883,7 +888,7 @@ describe("composeChatRouteDependencies", () => {
       items: [{ sessionId: "session-1", limit: 200 }],
     });
     await expect(
-      deps.chatSupport.steer.submitChatSteerInstruction("session-1", { instruction: "focus" }),
+      deps.chatSupport.steer.submitChatSteerInstruction("session-1", { expectedTurnId: "t-1", instruction: "focus" }),
     ).resolves.toMatchObject({
       sessionId: "session-1",
       turnId: "t-1",

@@ -221,23 +221,42 @@ export function createThreadedWorkflowPanel({
                 if (!response) {
                   return;
                 }
-                if (typeof window !== "undefined" && response.patch.trim()) {
-                  const blob = new Blob([response.patch], { type: "text/x-diff" });
-                  const url = window.URL.createObjectURL(blob);
-                  const link = document.createElement("a");
+                const fileCount = response.patch.match(/^diff --git /gm)?.length ?? 0;
+                if (!fileCount || fileCount !== response.changedFiles.length) {
+                  pushLocalNotice(
+                    "The patch doesn't cover every changed file. Refresh and review the changes.",
+                    "warning",
+                  );
+                  return;
+                }
+                if (
+                  !workbenchDiff?.revision ||
+                  response.revision !== workbenchDiff.revision ||
+                  workbenchDiff.exportBlockedReason
+                ) {
+                  pushLocalNotice("The patch doesn't match the reviewed changes. Refresh before exporting.", "warning");
+                  return;
+                }
+                if (typeof window === "undefined" || !window.URL?.createObjectURL) {
+                  pushLocalNotice("This window can't download the patch. Try again in a browser.", "warning");
+                  return;
+                }
+                const blob = new Blob([response.patch], { type: "text/x-diff" });
+                const url = window.URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                try {
                   link.href = url;
                   link.download = `${selectedSession.sessionId}-workbench-${response.generatedAt.replace(/[:.]/g, "-")}.patch`;
                   document.body.appendChild(link);
                   link.click();
+                  pushLocalNotice(
+                    `Started patch download for ${fileCount} changed file${fileCount === 1 ? "" : "s"}.`,
+                    "success",
+                  );
+                } finally {
                   link.remove();
                   window.URL.revokeObjectURL(url);
                 }
-                pushLocalNotice(
-                  `Exported workbench patch for ${response.changedFiles.length} changed file${
-                    response.changedFiles.length === 1 ? "" : "s"
-                  }.`,
-                  "success",
-                );
               },
               onRevertFile: (relativePath) => {
                 if (!blockHistoricalMutation()) void revertWorkbenchFile(relativePath);

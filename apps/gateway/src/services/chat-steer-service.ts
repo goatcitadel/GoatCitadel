@@ -1,4 +1,4 @@
-import type { ChatSteerResponse } from "@goatcitadel/contracts";
+import type { ChatSteerRequest, ChatSteerResponse } from "@goatcitadel/contracts";
 
 export interface ChatSteerQueuedInstruction {
   instruction: string;
@@ -29,7 +29,7 @@ export class ChatSteerService {
     }
   }
 
-  public enqueue(input: { sessionId: string; instruction: string }): ChatSteerResponse {
+  public enqueue(input: ChatSteerRequest & { sessionId: string }): ChatSteerResponse {
     const state = this.perSession.get(input.sessionId);
     if (!state) {
       return {
@@ -37,6 +37,14 @@ export class ChatSteerService {
         turnId: "",
         accepted: false,
         reason: "No active turn to steer.",
+      };
+    }
+    if (!input.expectedTurnId || state.turnId !== input.expectedTurnId) {
+      return {
+        sessionId: input.sessionId,
+        turnId: state.turnId,
+        accepted: false,
+        reason: "The active reply changed. Review your instruction before sending it again.",
       };
     }
     if (state.unavailableReason) {

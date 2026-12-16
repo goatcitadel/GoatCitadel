@@ -47,6 +47,33 @@ save. A later read can legitimately return a newer revision. If I/O has started
 and confirmation or follow-up fails, the route preserves non-retryable mutation
 truth; the editor retains its draft and the operator must reload before retrying.
 
+## Patch exports and destructive reverts
+
+`GET /api/v1/chat/sessions/:sessionId/workbench/diff` lists the changed paths
+in the project. Its text diff and line counts describe unstaged changes to
+tracked files. `exportBlockedReason` explains when that patch cannot preserve
+the whole set. `GET …/workbench/patch/export` refuses empty, partial, staged,
+untracked or binary changes and patches over 4 MiB. The editor checks the
+returned revision against the displayed diff before starting the download.
+The Gateway never includes private untracked contents in the patch. Save
+excluded work separately before discarding anything.
+
+Use the diff's opaque `revision` as `expectedRevision` when posting to
+`…/workbench/revert-all` or `…/workbench/revert-file`. For a file, include its
+project-relative `path`. The editor also sends its displayed file revision as
+`expectedFileRevision`. A missing or malformed worktree revision returns 400.
+The Gateway rechecks the session, project, HEAD, index and changed files
+under the project lock. An intervening change returns 409 / `WRITE_CONFLICT`.
+Refresh and review again before confirming. If the diff has no revision,
+check `revertBlockedReason` and review in Git. Review is bounded to 500 paths
+and 32 MiB of working file contents.
+
+A confirmed revert restores reviewed tracked paths from HEAD in both the
+index and working tree and removes reviewed untracked files. Ignored files
+and paths outside the project stay outside the review. This operation has
+no Workbench undo. If a write starts but confirmation fails, inspect the
+worktree before trying again.
+
 ## Filesystem coordination and boundaries
 
 Workbench saves acquire `.goatcitadel-workbench.lock` in the canonical project

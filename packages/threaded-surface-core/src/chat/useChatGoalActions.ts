@@ -12,6 +12,7 @@ import type { useChatSessionData } from "./useChatSessionData";
 
 type Input = {
   selectedSessionId: string | null;
+  expectedTurnId?: string;
   selectedSession: ChatSessionRecord | null;
   historyView: "active" | "archived";
   loadSidebar: ReturnType<typeof useChatSessionData>["loadSidebar"];
@@ -23,6 +24,7 @@ type Input = {
 
 export function useChatGoalActions({
   selectedSessionId,
+  expectedTurnId,
   selectedSession,
   historyView,
   loadSidebar,
@@ -121,12 +123,13 @@ export function useChatGoalActions({
   /** Resolves true only when the Gateway accepted the instruction, so a caller keeps the operator's text otherwise. */
   const handleSteerMidTurn = useCallback(
     async (instruction: string): Promise<boolean> => {
-      if (!selectedSessionId) {
+      if (!selectedSessionId || !expectedTurnId) {
+        pushLocalNotice("No active reply is ready for instructions. Check the conversation and try again.", "warning");
         return false;
       }
       try {
-        const response = await steerChatSession(selectedSessionId, { instruction });
-        if (!response.accepted) {
+        const response = await steerChatSession(selectedSessionId, { instruction, expectedTurnId });
+        if (!response.accepted || response.turnId !== expectedTurnId || response.sessionId !== selectedSessionId) {
           pushLocalNotice(response.reason ?? "Steering instruction not accepted.", "warning");
           return false;
         }
@@ -137,7 +140,7 @@ export function useChatGoalActions({
         return false;
       }
     },
-    [pushLocalNotice, selectedSessionId, setUiError],
+    [expectedTurnId, pushLocalNotice, selectedSessionId, setUiError],
   );
 
   return { handleSetGoal, handleClearGoal, handleGoalStatus, handleSteerMidTurn };

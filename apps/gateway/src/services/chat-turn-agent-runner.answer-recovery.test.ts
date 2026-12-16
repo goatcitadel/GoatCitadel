@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatCompletionResponse, ToolInvokeRequest, ToolInvokeResult } from "@goatcitadel/contracts";
+import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
+import { readOnboardingFirstTaskEvidence } from "./onboarding-first-task-service.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import {
   createMockStorage,
+  EffectAwareChatTurnAgentRunner,
   createToolCatalog,
   namedToolCallCompletion,
 } from "./chat-turn-agent-runner-test-fixtures.js";
@@ -191,6 +194,45 @@ describe("ChatTurnAgentRunner P0-B answer-recovery ladder", () => {
 
     // The whole point: the two outcomes are auditably different.
     expect(recovered.turnTrace.completion?.degraded?.reason).not.toBe(floored.turnTrace.completion?.degraded?.reason);
+  });
+
+  it.each(["failed", "blocked"] as const)("retains a %s patch in the answer and first-task check", async (outcome) => {
+    const args = { path: "example.txt", oldText: "alpha", newText: "beta", expectedSha256: "a".repeat(64) };
+    const catalog = createDefaultToolRegistry()
+      .toCatalog()
+      .filter((tool) => tool.toolName === "fs.patch");
+    const runner = new EffectAwareChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => catalog,
+      createChatCompletion: vi
+        .fn<() => Promise<ChatCompletionResponse>>()
+        .mockResolvedValueOnce(namedToolCallCompletion("fs.patch", args))
+        .mockResolvedValue(assistantTextCompletion("The change is complete.")),
+      invokeTool: async () => {
+        if (outcome === "failed") throw new Error("File changed on disk.");
+        return { outcome: "blocked", policyReason: "file unchanged", auditEventId: "audit-patch" };
+      },
+    });
+    const result = await runner.run(toolTurn("sess-patch", "Change alpha to beta in example.txt using fs.patch."));
+    expect(result.turnTrace.completion?.failedFileMutations).toEqual([
+      expect.objectContaining({ toolName: "fs.patch", path: "example.txt" }),
+    ]);
+    expect(result.assistantContent).toContain("One file change did not complete");
+    const trace = { ...result.turnTrace, assistantMessageId: "saved-reply" };
+    const verify = (candidate: typeof trace) =>
+      readOnboardingFirstTaskEvidence(
+        {
+          chatTurnTraces: { listCompletedSince: async () => [candidate] },
+          chatMessages: {
+            get: async () => ({ role: "assistant", sessionId: trace.sessionId, content: result.assistantContent }),
+          },
+        } as never,
+        { completedAt: trace.startedAt } as never,
+      );
+    expect((await verify(trace)).status).toBe("not_observed");
+    expect((await verify({ ...trace, completion: { ...trace.completion!, failedFileMutations: [] } })).status).toBe(
+      "verified",
+    );
   });
 
   it("leaves eval-integrity turns untouched (no nudge, no degraded sidecar)", async () => {

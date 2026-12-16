@@ -268,15 +268,24 @@ export function useChatComposerSendIntent({
     const trimmedDraft = draft.trimStart();
     const explicitSteerCommand = /^\/(?:steer|queue\s+steer)\b/i.test(trimmedDraft);
     const localSlashCommand = trimmedDraft.startsWith("/");
-    if (disposition === "steer" && (!localSlashCommand || explicitSteerCommand)) {
+    if ((disposition === "steer" && !localSlashCommand) || explicitSteerCommand) {
       const stripped =
         queueCommand?.kind === "steer" ? queueCommand.text : draft.trimStart().replace(/^\/steer\s*/i, "");
       if (stripped) {
         setFollowThreadOutput(true);
         // A rejected or failed steer keeps the operator's text; an accepted one clears only the submitted draft.
-        if (await handleSteerMidTurn(stripped)) setDraft((current) => (current === draft ? "" : current));
-        return;
+        if (await handleSteerMidTurn(stripped)) {
+          const isCurrent = () =>
+            scopeRef.current === scope &&
+            getGatewayAccessRevision() === access &&
+            getGatewayCallerScope() === caller &&
+            getGatewayApiBaseUrl() === gateway;
+          if (isCurrent()) setDraft((current) => (isCurrent() && current === draft ? "" : current));
+        }
+      } else {
+        pushLocalNotice("Enter an instruction for the active reply.", "warning");
       }
+      return;
     }
     if (profileDependentAdmissionBlockReason) {
       pushLocalNotice(profileDependentAdmissionBlockReason, "warning");

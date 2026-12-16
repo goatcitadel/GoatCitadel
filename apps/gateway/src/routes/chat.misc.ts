@@ -191,6 +191,7 @@ const specialistCandidateParamsSchema = z.object({
 });
 
 const steerRequestSchema = z.object({
+  expectedTurnId: z.string().trim().min(1).max(256),
   instruction: z.string().min(1),
 });
 

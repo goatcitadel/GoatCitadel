@@ -67,7 +67,10 @@ export async function withWorkbenchWriteLock<T>(projectRoot: string, action: () 
   }
 }
 
-export async function readWorkbenchFileSnapshot(scope: WorkbenchFileScope): Promise<WorkbenchFileSnapshot> {
+export async function readWorkbenchFileSnapshot(
+  scope: WorkbenchFileScope,
+  maxBytes = MAX_FILE_BYTES,
+): Promise<WorkbenchFileSnapshot> {
   const targetPath = path.resolve(scope.projectRoot, scope.relativePath);
   scope.assertAllowed(targetPath);
   let handle: FileHandle;
@@ -80,7 +83,7 @@ export async function readWorkbenchFileSnapshot(scope: WorkbenchFileScope): Prom
     throw error;
   }
   try {
-    return await snapshotFromHandle(scope, targetPath, handle);
+    return await snapshotFromHandle(scope, targetPath, handle, maxBytes);
   } finally {
     await handle.close();
   }
@@ -162,12 +165,13 @@ async function snapshotFromHandle(
   scope: WorkbenchFileScope,
   targetPath: string,
   handle: FileHandle,
+  maxBytes = MAX_FILE_BYTES,
 ): Promise<WorkbenchFileSnapshot> {
   const before = await handle.stat({ bigint: true });
   if (before.isDirectory()) throw new ValidationError({ message: `Path is a directory: ${scope.relativePath}` });
   if (!before.isFile()) throw new ValidationError({ message: "Workbench reads require a regular file." });
-  if (before.size > BigInt(MAX_FILE_BYTES)) {
-    throw new ValidationError({ message: `File exceeds ${MAX_FILE_BYTES} bytes and is too large for the workbench viewer.` });
+  if (before.size > BigInt(maxBytes)) {
+    throw new ValidationError({ message: `File exceeds ${maxBytes} bytes and is too large for the workbench viewer.` });
   }
   const buffer = Buffer.alloc(Number(before.size) + 1);
   let offset = 0;
@@ -179,12 +183,26 @@ async function snapshotFromHandle(
   const stat = await handle.stat({ bigint: true });
   scope.assertAllowed(targetPath);
   const atPath = await fs.lstat(targetPath, { bigint: true });
-  if (statFingerprint(before) !== statFingerprint(stat) || offset !== Number(stat.size)
-    || !sameFileIdentity(stat, atPath) || atPath.isSymbolicLink()) throw workbenchFileConflict();
+  if (
+    statFingerprint(before) !== statFingerprint(stat) ||
+    offset !== Number(stat.size) ||
+    !sameFileIdentity(stat, atPath) ||
+    atPath.isSymbolicLink()
+  )
+    throw workbenchFileConflict();
   const content = buffer.subarray(0, offset);
   const revision = createHash("sha256")
-    .update(JSON.stringify(["workbench-file-v1", scope.sessionId, scope.projectId,
-      await fs.realpath(scope.projectRoot), scope.relativePath, await fs.realpath(targetPath), statFingerprint(stat)]))
+    .update(
+      JSON.stringify([
+        "workbench-file-v1",
+        scope.sessionId,
+        scope.projectId,
+        await fs.realpath(scope.projectRoot),
+        scope.relativePath,
+        await fs.realpath(targetPath),
+        statFingerprint(stat),
+      ]),
+    )
     .update(content)
     .digest("hex");
   return { revision, stat, content };

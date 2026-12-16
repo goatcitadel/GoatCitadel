@@ -29,6 +29,7 @@ import {
   type ChatSessionWorkbenchRecord,
   type ChatSessionWorkbenchReadOptions,
   type ChatSessionWorkbenchRevertFileRequest,
+  type ChatSessionWorkbenchRevertRequest,
   type ChatSessionWorkbenchRevertResponse,
   type ChatSessionWorkbenchSaveFileRequest,
   type ChatSessionWorkbenchTreeEntry,
@@ -58,7 +59,12 @@ import {
   writeWorkbenchFileSnapshot,
   type WorkbenchFileSnapshot,
 } from "./workbench-file-revisions.js";
-
+import {
+  MAX_REVIEW_BYTES,
+  readWorkbenchChangeReview,
+  readWorkbenchStatus,
+  workbenchRevertConflict,
+} from "./workbench-change-review.js";
 import { readWorkbenchPathRevision, workbenchPathConflict } from "./workbench-path-revisions.js";
 
 const MAX_TREE_ITEMS = 250;
@@ -153,7 +159,7 @@ export async function getChatSessionWorkbenchTree(
   const state = await (options.preview ? readWorkbenchState(deps, sessionId) : syncWorkbenchState(deps, sessionId));
   const context = await resolveWorkbenchContext(deps, sessionId, state, true);
   if (options.preview) assertPreviewProject(state, context.project.projectId);
-  const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
+  const changedFiles = await listChangedFiles(context);
   const entries: ChatSessionWorkbenchTreeEntry[] = [];
   await walkWorkbenchTree(context.projectRoot, context.projectRoot, entries, changedFiles, MAX_TREE_ITEMS);
   return {
@@ -227,7 +233,7 @@ export async function saveChatSessionWorkbenchFile(
         },
       );
     });
-    const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
+    const changedFiles = await listChangedFiles(context);
     const validation = await runWorkbenchPostWriteValidation(deps, sessionId, context, changedFiles);
 
     const response = await buildWorkbenchFileResponse(deps, sessionId, context, normalized, snapshot);
@@ -327,7 +333,7 @@ export async function runChatSessionWorkbenchFileOperation(
       });
     });
 
-    const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
+    const changedFiles = await listChangedFiles(context);
     const validation = await runWorkbenchPostWriteValidation(deps, sessionId, context, changedFiles);
     const updated = await deps.storage.chatSessionWorkbench.patch(sessionId, {
       projectId: context.project.projectId,
@@ -473,6 +479,23 @@ export async function getChatSessionWorkbenchFileDiff(
   };
 }
 
+function workbenchGitScope(context: { worktreePath: string; repoScopePath: string }) {
+  return {
+    worktreePath: context.worktreePath,
+    repoScopePath: context.repoScopePath,
+    env: buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }),
+    relativePath: (repoPath: string) => fromRepoScopedFilePath(context.repoScopePath, repoPath),
+  };
+}
+
+function changeReviewScope(
+  deps: ChatWorkbenchDependencies,
+  sessionId: string,
+  context: Awaited<ReturnType<typeof resolveWorkbenchContext>>,
+) {
+  return { ...workbenchPathScope(deps, sessionId, context), ...workbenchGitScope(context) };
+}
+
 export async function getChatSessionWorkbenchDiff(
   deps: ChatWorkbenchDependencies,
   sessionId: string,
@@ -480,19 +503,7 @@ export async function getChatSessionWorkbenchDiff(
   await deps.requireChatSession(sessionId);
   const state = await syncWorkbenchState(deps, sessionId);
   const context = await resolveWorkbenchContext(deps, sessionId, state, true);
-  const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
-  const numstatRaw = runGit(context.worktreePath, ["diff", "--numstat", "--", context.repoScopePath]);
-  let additions = 0;
-  let deletions = 0;
-  for (const line of numstatRaw.split(/\r?\n/)) {
-    const [addedRaw, deletedRaw] = line.split("\t");
-    if (!addedRaw || !deletedRaw) {
-      continue;
-    }
-    additions += Number.parseInt(addedRaw, 10) || 0;
-    deletions += Number.parseInt(deletedRaw, 10) || 0;
-  }
-  const diff = runGit(context.worktreePath, ["diff", "--", context.repoScopePath]);
+  const { diff } = await readWorkbenchChangeReview(changeReviewScope(deps, sessionId, context));
   const nextState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
     projectId: context.project.projectId,
     diffArtifactId: `workbench-diff:${sessionId}`,
@@ -500,13 +511,7 @@ export async function getChatSessionWorkbenchDiff(
   return {
     state: hydrateWorkbenchRecord(deps, nextState, context.project.projectId),
     scopePath: context.project.workspacePath,
-    changedFiles,
-    summary: {
-      changedFiles: changedFiles.length,
-      additions,
-      deletions,
-    },
-    diff,
+    ...diff,
   };
 }
 
@@ -713,7 +718,7 @@ export async function applyChatSessionWorkbenchPatch(
       return applyPatchWithScope(context, patch, checkOnly, guarded);
     }),
   );
-  const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
+  const changedFiles = await listChangedFiles(context);
   const validation =
     applyResult.exitCode === 0 && !checkOnly
       ? await runWorkbenchPostWriteValidation(deps, sessionId, context, changedFiles)
@@ -784,8 +789,14 @@ export async function exportChatSessionWorkbenchPatch(
   const context = await resolveWorkbenchContext(deps, sessionId, state, true);
   assertWorkbenchMutationScope(deps, context);
   const diff = await getChatSessionWorkbenchDiff(deps, sessionId);
+  if (diff.exportBlockedReason) throw new ValidationError({ message: diff.exportBlockedReason });
+  const current = await readWorkbenchChangeReview(changeReviewScope(deps, sessionId, context));
+  if (!diff.revision || current.diff.revision !== diff.revision) {
+    throw new ConflictError({ code: "WRITE_CONFLICT", message: "The worktree changed. Refresh before exporting." });
+  }
   return {
     state: diff.state,
+    revision: diff.revision,
     patch: diff.diff,
     changedFiles: diff.changedFiles,
     summary: diff.summary,
@@ -798,93 +809,112 @@ export async function revertChatSessionWorkbenchFile(
   sessionId: string,
   input: ChatSessionWorkbenchRevertFileRequest,
 ): Promise<ChatSessionWorkbenchRevertResponse> {
-  await deps.requireChatSession(sessionId);
-  const state = await syncWorkbenchState(deps, sessionId);
-  const context = await resolveWorkbenchContext(deps, sessionId, state, true);
-  assertWorkbenchMutationScope(deps, context);
   const normalized = normalizeWorkbenchRelativePath(input.path);
   assertWorkbenchFileOperationPathAllowed(normalized);
-  const targetPath = path.resolve(context.projectRoot, normalized);
-  assertPathInsideRoot(targetPath, context.projectRoot, "workbench revert file");
-  assertWritePathInJail(targetPath, deps.config.toolPolicy.sandbox.writeJailRoots);
-  const repoScopedPath = toRepoScopedFilePath(context.repoScopePath, normalized);
-  const wasUntracked = await withWorkbenchWriteLock(context.projectRoot, async () => {
-    const untracked = isGitPathUntracked(context.worktreePath, repoScopedPath);
-    if (untracked) {
-      await fs.rm(targetPath, { recursive: true, force: true });
-    } else {
-      runGit(context.worktreePath, ["restore", "--source=HEAD", "--staged", "--worktree", "--", repoScopedPath]);
-    }
-    return untracked;
-  });
-  const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
-  const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
-    projectId: context.project.projectId,
-    validationStatus: "idle",
-  });
-  const hydrated = hydrateWorkbenchRecord(deps, finalState, context.project.projectId);
-  const output = buildWorkbenchOperationOutput(
-    hydrated,
-    `Reverted ${normalized}${wasUntracked ? " by removing the untracked file." : "."}`,
-    new Date().toISOString(),
+  return revertReviewedWorkbenchChanges(
+    deps,
+    sessionId,
+    input.expectedRevision,
+    normalized,
+    input.expectedFileRevision,
   );
-  await publishWorkbenchRevert(deps, sessionId, context.project.projectId, [normalized], changedFiles);
-  return {
-    state: hydrated,
-    revertedFiles: [normalized],
-    changedFiles,
-    output,
-  };
 }
 
 export async function revertChatSessionWorkbenchChanges(
   deps: ChatWorkbenchDependencies,
   sessionId: string,
+  input: ChatSessionWorkbenchRevertRequest,
+): Promise<ChatSessionWorkbenchRevertResponse> {
+  return revertReviewedWorkbenchChanges(deps, sessionId, input.expectedRevision);
+}
+
+async function revertReviewedWorkbenchChanges(
+  deps: ChatWorkbenchDependencies,
+  sessionId: string,
+  expectedRevision: string,
+  selectedPath?: string,
+  expectedFileRevision?: string,
 ): Promise<ChatSessionWorkbenchRevertResponse> {
   await deps.requireChatSession(sessionId);
+  if (!/^[a-f0-9]{64}$/.test(expectedRevision ?? "")) {
+    throw new ValidationError({ message: "Review the worktree changes before reverting." });
+  }
   const state = await syncWorkbenchState(deps, sessionId);
   const context = await resolveWorkbenchContext(deps, sessionId, state, true);
   assertWorkbenchMutationScope(deps, context);
-  const before = listChangedFiles(context.worktreePath, context.repoScopePath);
-  await withWorkbenchWriteLock(context.projectRoot, async () => {
-    runGit(context.worktreePath, [
-      "restore",
-      "--source=HEAD",
-      "--staged",
-      "--worktree",
-      "--",
-      context.repoScopePath,
-      `:(exclude)**/${WORKBENCH_WRITE_LOCK}`,
-      `:(exclude)${WORKBENCH_WRITE_LOCK}`,
-    ]);
-    const untrackedFiles = listUntrackedFiles(context.worktreePath, context.repoScopePath);
-    for (const repoScopedPath of untrackedFiles) {
-      const relativePath = fromRepoScopedFilePath(context.repoScopePath, repoScopedPath);
-      const targetPath = path.resolve(context.projectRoot, relativePath);
-      assertPathInsideRoot(targetPath, context.projectRoot, "workbench revert all file");
-      assertWritePathInJail(targetPath, deps.config.toolPolicy.sandbox.writeJailRoots);
-      await fs.rm(targetPath, { recursive: true, force: true });
-    }
-  });
-  const changedFiles = listChangedFiles(context.worktreePath, context.repoScopePath);
-  const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
-    projectId: context.project.projectId,
-    diffArtifactId: undefined,
-    validationStatus: "idle",
-  });
-  const hydrated = hydrateWorkbenchRecord(deps, finalState, context.project.projectId);
-  const output = buildWorkbenchOperationOutput(
-    hydrated,
-    before.length === 0 ? "No workbench changes needed to be reverted." : `Reverted ${before.length} file change(s).`,
-    new Date().toISOString(),
-  );
-  await publishWorkbenchRevert(deps, sessionId, context.project.projectId, before, changedFiles);
-  return {
-    state: hydrated,
-    revertedFiles: before,
-    changedFiles,
-    output,
-  };
+  let writeStarted = false;
+  try {
+    const revertedFiles = await withWorkbenchWriteLock(context.projectRoot, async () => {
+      const current = await resolveWorkbenchContext(deps, sessionId, await syncWorkbenchState(deps, sessionId), true);
+      assertSameWorkbenchOperationContext(context, current);
+      assertWorkbenchMutationScope(deps, current);
+      const scope = changeReviewScope(deps, sessionId, current);
+      const review = await readWorkbenchChangeReview(scope);
+      if (review.diff.revision !== expectedRevision) throw workbenchRevertConflict();
+      const files = selectedPath ? review.files.filter((file) => file.relativePath === selectedPath) : review.files;
+      if (!files.length || (expectedFileRevision !== undefined && files[0]?.fileRevision !== expectedFileRevision)) {
+        throw workbenchRevertConflict();
+      }
+
+      for (const file of files) {
+        assertWorkbenchFileOperationPathAllowed(file.relativePath);
+        const target = path.resolve(current.projectRoot, file.relativePath);
+        assertPathInsideRoot(target, current.projectRoot, "workbench revert");
+        assertWritePathInJail(target, deps.config.toolPolicy.sandbox.writeJailRoots);
+      }
+      // Limit both operations to reviewed literal paths. Never discover new deletion targets after restoring Git.
+      const tracked = files.filter((file) => !file.untracked);
+      if (tracked.length) {
+        writeStarted = true;
+        const restored = runGitWithInput(
+          current.worktreePath,
+          [
+            "--literal-pathspecs",
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+          ],
+          tracked.map((file) => file.repoPath).join("\0") + "\0",
+        );
+        if (restored.exitCode !== 0) throw new Error("Git could not restore the reviewed files.");
+      }
+      for (const file of files) {
+        if (!file.untracked) continue;
+        const latest = await readWorkbenchFileSnapshot({ ...scope, relativePath: file.relativePath }, MAX_REVIEW_BYTES);
+        if (latest.revision !== file.fileRevision) throw workbenchRevertConflict();
+        writeStarted = true;
+        await fs.unlink(path.resolve(current.projectRoot, file.relativePath));
+      }
+      return files.map((file) => file.relativePath);
+    });
+    const changedFiles = await listChangedFiles(context);
+    const finalState = await deps.storage.chatSessionWorkbench.patch(sessionId, {
+      projectId: context.project.projectId,
+      ...(!selectedPath ? { diffArtifactId: undefined } : {}),
+      validationStatus: "idle",
+    });
+    const hydrated = hydrateWorkbenchRecord(deps, finalState, context.project.projectId);
+    const output = buildWorkbenchOperationOutput(
+      hydrated,
+      selectedPath ? `Reverted ${selectedPath}.` : `Reverted ${revertedFiles.length} file change(s).`,
+      new Date().toISOString(),
+    );
+    await publishWorkbenchRevert(deps, sessionId, context.project.projectId, revertedFiles, changedFiles);
+    return { state: hydrated, revertedFiles, changedFiles, output };
+  } catch (cause) {
+    if (!writeStarted) throw cause;
+    throw Object.assign(
+      new Error("The revert started but could not be confirmed. Refresh and inspect the files before retrying.", {
+        cause,
+      }),
+      {
+        mutationCommitted: true,
+      },
+    );
+  }
 }
 
 export async function getChatSessionWorkbenchOutput(
@@ -1055,7 +1085,7 @@ async function buildWorkbenchFileResponse(
     revision,
   } = savedSnapshot ?? (await readWorkbenchFilePayload(deps, sessionId, context, relativePath));
   const content = contentBuffer.toString("utf8");
-  const changedFiles = new Set(listChangedFiles(context.worktreePath, context.repoScopePath));
+  const changedFiles = new Set(await listChangedFiles(context));
   const nextState =
     previewState ??
     (await deps.storage.chatSessionWorkbench.patch(sessionId, {
@@ -1698,24 +1728,9 @@ async function walkWorkbenchTree(
   }
 }
 
-function listChangedFiles(worktreePath: string, repoScopePath: string): string[] {
-  const status = runGit(worktreePath, ["status", "--short", "--", repoScopePath]);
-  return parseChangedFilesFromStatus(status, repoScopePath).filter((filePath) => !isWorkbenchLockPath(filePath));
-}
-
-function listUntrackedFiles(worktreePath: string, repoScopePath: string): string[] {
-  const output = runGit(worktreePath, ["ls-files", "--others", "--exclude-standard", "--", repoScopePath]);
-  return output
-    .split(/\r?\n/)
-    .map((line) => line.trim().replaceAll("\\", "/"))
-    .filter((filePath) => filePath && !isWorkbenchLockPath(filePath));
-}
-
-function isGitPathUntracked(worktreePath: string, repoScopedPath: string): boolean {
-  const status = runGit(worktreePath, ["status", "--short", "--", repoScopedPath]);
-  return status
-    .split(/\r?\n/)
-    .some((line) => line.startsWith("?? ") && extractChangedFilePath(line) === repoScopedPath.replaceAll("\\", "/"));
+async function listChangedFiles(context: { worktreePath: string; repoScopePath: string }): Promise<string[]> {
+  const { files } = await readWorkbenchStatus(workbenchGitScope(context));
+  return files.map((file) => file.relativePath).filter((filePath) => !isWorkbenchLockPath(filePath));
 }
 
 /**
@@ -2498,33 +2513,6 @@ export function resolveWorkbenchPathStatus(worktreePath?: string): ChatSessionWo
 function isWorkbenchPathUsable(worktreePath: string): boolean {
   const gitPointerPath = path.join(worktreePath, ".git");
   return fsSync.existsSync(gitPointerPath);
-}
-
-export function parseChangedFilesFromStatus(status: string, repoScopePath: string): string[] {
-  const normalizedScope = repoScopePath.replaceAll("\\", "/").replace(/\/$/, "");
-  return status
-    .split(/\r?\n/)
-    .map((line) => extractChangedFilePath(line))
-    .filter((value): value is string => Boolean(value))
-    .map((rawPath) =>
-      rawPath.startsWith(`${normalizedScope}/`) ? rawPath.slice(normalizedScope.length + 1) : rawPath,
-    );
-}
-
-function extractChangedFilePath(statusLine: string): string | null {
-  const line = statusLine.trimEnd();
-  if (line.length <= 3) {
-    return null;
-  }
-  const payload = line.slice(3).trim().replaceAll("\\", "/");
-  if (!payload) {
-    return null;
-  }
-  const renameArrow = " -> ";
-  if (payload.includes(renameArrow)) {
-    return payload.split(renameArrow).at(-1)?.trim() || null;
-  }
-  return payload;
 }
 
 function guessLanguage(filePath: string): string {

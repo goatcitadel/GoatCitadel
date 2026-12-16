@@ -41,6 +41,49 @@ describe("OpenCode output projection", () => {
     expect(result).not.toHaveProperty("success");
   });
 
+  it("reads OpenCode 2.5.1 compact file results and preserves the 1.18.31 result shape", () => {
+    const completed = tool();
+    const eventV2 = {
+      ...completed,
+      state: {
+        ...completed.state,
+        input: { path: "retry.ts" },
+        metadata: {
+          metadata: { files: [{ file: "retry.ts", patch, additions: 1, deletions: 1, status: "modified" }] },
+          content: [{ type: "text", text: "Display content is not file evidence" }],
+        },
+      },
+    };
+    expect(parseOpenCodeRunOutput(event("tool_use", eventV2))).toEqual(
+      parseOpenCodeRunOutput(event("tool_use", completed)),
+    );
+    expect(
+      parseOpenCodeRunOutput(event("tool_use", { ...eventV2, state: { ...eventV2.state, status: "error" } }))?.files,
+    ).toEqual([]);
+    expect(
+      parseOpenCodeRunOutput(
+        [event("step_start", {}), event("tool_use", eventV2, { sessionID: "ses_unrelated" })].join("\n"),
+      )?.files,
+    ).toEqual([]);
+  });
+
+  it("marks unrecognized edit results as incomplete and bounds nested reports", () => {
+    for (const metadata of [{}, { metadata: { files: [] } }, { metadata: { files: [{ suggestion: "only" }] } }]) {
+      expect(parseOpenCodeRunOutput(event("tool_use", tool("completed", metadata)))).toMatchObject({
+        files: [],
+        truncated: true,
+        steps: [{ status: "completed" }],
+      });
+    }
+    const files = Array.from({ length: 9 }, (_, index) => ({ file: index + ".ts", patch: "x".repeat(1300) }));
+    const bounded = parseOpenCodeRunOutput(event("tool_use", tool("completed", { metadata: { files } })));
+    expect(bounded?.files).toHaveLength(6);
+    expect(bounded?.files[0]?.patch).toHaveLength(1200);
+    expect(bounded?.truncated).toBe(true);
+    const legacy = parseOpenCodeRunOutput(event("tool_use", tool("completed", { diff: patch })));
+    expect(legacy?.files[0]).toMatchObject({ path: "retry.ts", patch });
+  });
+
   it("does not promote errors, proposed edits, or unrelated session events to file changes", () => {
     const result = parseOpenCodeRunOutput(
       [

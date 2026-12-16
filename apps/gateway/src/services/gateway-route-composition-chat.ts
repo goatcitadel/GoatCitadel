@@ -439,8 +439,8 @@ export function composeChatRouteDependencies(
     },
     restoreChatSession: (sessionId, expectedRevision) =>
       chatSessionService.restoreChatSession(ChatSessionDependencies, sessionId, expectedRevision),
-    revertChatSessionWorkbenchChanges: (sessionId) =>
-      chatWorkbenchService.revertChatSessionWorkbenchChanges(ChatWorkbenchDependencies, sessionId),
+    revertChatSessionWorkbenchChanges: (sessionId, input) =>
+      chatWorkbenchService.revertChatSessionWorkbenchChanges(ChatWorkbenchDependencies, sessionId, input),
     revertChatSessionWorkbenchFile: (sessionId, input) =>
       chatWorkbenchService.revertChatSessionWorkbenchFile(ChatWorkbenchDependencies, sessionId, input),
     runChatSessionWorkbenchCommand: (sessionId, input) =>

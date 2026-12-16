@@ -90,7 +90,7 @@ const workbenchTree = {
   ],
 };
 
-const workbenchDiff = { state: workbenchState, patch: "diff --git" };
+const workbenchDiff = { state: workbenchState, revision: "c".repeat(64), patch: "diff --git" };
 const workbenchOutput = { state: workbenchState, output: "ok" };
 const workbenchFile = {
   revision: "a".repeat(64),
@@ -443,6 +443,10 @@ describe("useChatWorkbench", () => {
           expectedRevision: "a".repeat(64),
         }),
       ).resolves.toBe(true);
+      await flushAsyncEffects();
+    });
+    // The operator confirms against the newly displayed file after the creation renders.
+    await act(async () => {
       await expect(latest!.revertWorkbenchFile()).resolves.toBe(true);
       await expect(latest!.revertWorkbenchFile("README.md")).resolves.toBe(true);
       await expect(latest!.revertWorkbenchAll()).resolves.toBe(true);
@@ -460,9 +464,18 @@ describe("useChatWorkbench", () => {
       operation: "create_file",
       path: "src/new.ts",
     });
-    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", { path: "src/new.ts" });
-    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", { path: "README.md" });
-    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("session-1");
+    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", {
+      path: "src/new.ts",
+      expectedRevision: workbenchDiff.revision,
+      expectedFileRevision: workbenchFile.revision,
+    });
+    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", {
+      path: "README.md",
+      expectedRevision: workbenchDiff.revision,
+    });
+    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("session-1", {
+      expectedRevision: workbenchDiff.revision,
+    });
   });
 
   it("resets when disabled and returns guard values without a session", async () => {

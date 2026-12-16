@@ -59,7 +59,11 @@ export async function handleChatSteerRequest(input: {
       reason: "instruction is required.",
     };
   }
-  return input.steerService.enqueue({ sessionId: input.sessionId, instruction });
+  return input.steerService.enqueue({
+    sessionId: input.sessionId,
+    expectedTurnId: input.body.expectedTurnId,
+    instruction,
+  });
 }
 
 export async function handleChatGoalSetRequest(input: {
