@@ -807,6 +807,48 @@ describe("redactSecretText", () => {
   });
 });
 
+describe("credential scanning inside ordinary calls", () => {
+  it("projects named credentials without removing the call or unrelated arguments", () => {
+    const source = 'config = dict(password="sample-one", region="west", token="sample-two")';
+    const result = redactSecretText(source);
+    expect(result.value).toBe('config = dict(password="[REDACTED]", region="west", token="[REDACTED]")');
+    expect(result.redactionCount).toBe(2);
+    expect(redactSecretText("client = Client(url, token=process.env.CLIENT_TOKEN)").value).toBe(
+      "client = Client(url, token=process.env.CLIENT_TOKEN)",
+    );
+  });
+
+  it("keeps the custom marker and handles nested wrappers and multiple calls", () => {
+    const source = 'app = setup(client = Client(url, token="dummy-value")); cfg = dict(password="sample")';
+    expect(redactSecretText(source, { marker: "<private>" }).value).toBe(
+      'app = setup(client = Client(url, token="<private>")); cfg = dict(password="<private>")',
+    );
+  });
+
+  it("scans long configuration keys and escaped quote runs without repeated suffix scans", () => {
+    for (const text of ["part-".repeat(8000), '\\"'.repeat(20000)]) {
+      const start = performance.now();
+      expect(redactSecretText(text, { redactEmailAddresses: true })).toEqual({ value: text, redactionCount: 0 });
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+  });
+
+  it("still projects a header following a harmless quoted string and a Unicode escaped key", () => {
+    const text = String.raw`"ordinary" "Cookie: synthetic" {\"pass\u0077ord\":\"fixture\"}`;
+    expect(redactSecretText(text).value).toBe(
+      String.raw`"ordinary" "Cookie: [REDACTED]" {\"pass\u0077ord\":\"[REDACTED]\"}`,
+    );
+  });
+
+  it("recognizes sensitive segments at both ends of long configuration labels", () => {
+    const label = "segment-".repeat(100);
+    for (const key of ["secret-" + label + "name", label + "password"]) {
+      expect(redactSecretText(key + ': string = "dummy-value"').value).not.toContain("dummy-value");
+      expect(redactSecretText(key + ": |\n  dummy-value").value).not.toContain("dummy-value");
+    }
+  });
+});
+
 describe("redactStructuredSecrets", () => {
   it("redacts sensitive keys and secret-bearing string leaves without mutating safe references or metrics", () => {
     const input = {

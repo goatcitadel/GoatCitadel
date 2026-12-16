@@ -1526,6 +1526,12 @@ export function resolveExecutableCommand(
   if (platform !== "win32" || (file !== "pnpm" && file !== "npm")) {
     return { file, args };
   }
+  // A version-pinned pnpm can relaunch via a second Windows command
+  // interpreter. Fail before spawn if it could expand a variable or join
+  // two arguments. Never silently change the approved arguments.
+  if (file === "pnpm" && args.some((arg) => /%[^%]+%|\\{2,}$/u.test(arg))) {
+    throw new Error("Windows pnpm cannot preserve variable expressions or multiple trailing backslashes");
+  }
   return {
     file: process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe",
     args: ["/d", "/s", "/v:off", "/c", `"${[file, ...args.map(quoteForCmd)].join(" ")}"`],
