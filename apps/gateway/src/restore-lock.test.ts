@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -60,7 +62,11 @@ async function writeMarker(
   return markerPath;
 }
 
-const onlyDeadPidIsGone = { isProcessAlive: (pid: number) => pid !== DEAD_PID };
+const onlyDeadPidIsGone = {
+  isProcessAlive: (pid: number) => pid !== DEAD_PID,
+  // Fake PIDs have no relationship to the processes on the test machine.
+  processStartTimeMs: async () => undefined,
+};
 
 describe("restore lock", () => {
   it("refuses a second restore while the first holds the lock, and allows one after release", async () => {
@@ -236,6 +242,73 @@ describe("restore lock", () => {
     await lock.release();
 
     await expect(fs.stat(reused)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["gateway", "restore"] as const)("clears a %s marker when Windows reassigned its PID", async (holder) => {
+    const rootDir = await makeRoot();
+    const original = new Date(Date.now() - 60_000).toISOString();
+    const stale = await writeMarker(rootDir, holder, 4242, os.hostname(), { startedAt: original });
+    const start = vi.fn(async () => Date.now() - 10_000);
+    const lock = await acquireRestoreLock(rootDir, { ...onlyDeadPidIsGone, processStartTimeMs: start });
+    try {
+      expect(start).toHaveBeenCalledWith(4242);
+      await expect(fs.stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+      // A different, live marker must still block publication on the final check.
+      await writeMarker(rootDir, "gateway", 4242, os.hostname(), { startedAt: new Date().toISOString() });
+      await expect(lock.confirm()).rejects.toThrow("GoatCitadel is running");
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it.runIf(process.platform === "win32")(
+    "distinguishes a previous Windows PID owner from the live child using its creation time",
+    async () => {
+      const rootDir = await makeRoot();
+      const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { windowsHide: true, timeout: 15_000 });
+      await once(child, "spawn");
+      const closed = once(child, "close");
+      try {
+        const pid = child.pid!;
+        const past = new Date(Date.now() - 60_000).toISOString();
+        const stale = await writeMarker(rootDir, "gateway", pid, os.hostname(), { startedAt: past });
+        const lock = await acquireRestoreLock(rootDir);
+        await lock.release();
+        await expect(fs.stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+        await writeMarker(rootDir, "gateway", pid, os.hostname(), { startedAt: new Date().toISOString() });
+        await expect(acquireRestoreLock(rootDir)).rejects.toThrow("GoatCitadel is running");
+        expect(child.exitCode).toBeNull();
+      } finally {
+        child.stdin.end();
+        await closed;
+      }
+    },
+    20_000,
+  );
+
+  it("keeps a live owner when process start time is uncertain or overlaps the marker", async () => {
+    const rootDir = await makeRoot();
+    const written = Date.now() - 15_000;
+    const marker = await writeMarker(rootDir, "restore", 4242, os.hostname(), {
+      startedAt: new Date(written).toISOString(),
+    });
+    for (const observed of [undefined, Number.NaN, written - 30_000, written + 500, Date.now() + 60_000]) {
+      await expect(
+        claimGatewayRun(rootDir, { ...onlyDeadPidIsGone, processStartTimeMs: async () => observed }),
+      ).rejects.toBeInstanceOf(RestoreInProgressError);
+    }
+    await expect(fs.stat(marker)).resolves.toBeTruthy();
+  });
+
+  it("does not use a local process time for a foreign or malformed marker", async () => {
+    const rootDir = await makeRoot();
+    const start = vi.fn(async () => Date.now());
+    const options = { ...onlyDeadPidIsGone, processStartTimeMs: start };
+    const foreign = await writeMarker(rootDir, "gateway", 4242, "remote");
+    const malformed = await writeMarker(rootDir, "gateway", 4243, os.hostname(), { startedAt: "2020" });
+    await expect(acquireRestoreLock(rootDir, options)).rejects.toThrow("GoatCitadel is running");
+    expect(start).not.toHaveBeenCalled();
+    expect(await listMarkers(rootDir)).toEqual([path.basename(foreign), path.basename(malformed)]);
   });
 
   it("refreshes a held lock so it does not go stale", async () => {

@@ -319,6 +319,41 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
   );
 });
 
+test("native uninstall checks the launcher result before deleting any payload", () => {
+  const iss = renderSample();
+  const strictStop = iss.match(/if DuringUninstall and \(ProfileEnvironment <> ''\) then\n  begin\n([\s\S]*?)\n  end;/u)?.[1];
+  assert.ok(strictStop, "the bundled launcher must confirm shutdown before uninstall");
+  assert.match(strictStop, /ProfileEnvironment \+ '\$raw = & ' \+ StopCommand \+ ' stop --json; /u);
+  assert.match(strictStop, /RunUninstallOrFail\([\s\S]*?\);\s*Exit;/u);
+  assert.doesNotMatch(strictStop, /RunUninstallBestEffort|DelTree/);
+  const check = strictStop.match(/stop --json; (.+)"';/u)?.[1]?.replaceAll("''", "'");
+  assert.ok(check?.includes("$LASTEXITCODE") && check.includes("ConvertFrom-Json -ErrorAction Stop"));
+  assert.match(check, /stop_incomplete.*identity_changed_before_stop/u);
+  if (process.platform !== "win32") return;
+
+  // Exercise just the generated result check with inert JSON, never a real stop or uninstall.
+  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  for (const [code, reason, expected] of [
+    [0, null, 0],
+    [0, "metadata_stale", 0],
+    [0, "stop_incomplete", 2],
+    [0, "identity_changed_before_stop", 2],
+    [1, null, 1],
+  ]) {
+    const script = "$raw = [Console]::In.ReadToEnd(); $LASTEXITCODE = " + code + "; " + check;
+    const result = spawnSync(
+      powershell,
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      {
+        input: JSON.stringify({ action: "stop", notStopped: reason ? [{ reason }] : [] }),
+        encoding: "utf8", windowsHide: true, timeout: 10_000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr || reason || "launcher exit " + code);
+  }
+});
+
 test("installer consumes only the exact adjacent release-evidence files", () => {
   const iss = renderSample();
 
