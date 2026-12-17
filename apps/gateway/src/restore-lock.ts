@@ -17,8 +17,8 @@ import { attachOperatorSummary } from "./startup-errors.js";
  * other; at worst both refuse. A marker whose process has exited, such as one left by a Gateway
  * that was killed, is stale and is ignored and removed. A marker from this computer (on Linux, also
  * from this process id namespace, which both sides must be able to read) counts as held while its
- * original process runs, even if long synchronous work stopped its refresh. A Windows PID alone
- * can be reassigned after the owner exits. Holders refresh their marker
+ * original process runs, even if long synchronous work stopped its refresh. Windows can reassign
+ * a PID, so local Windows holders also record their kernel creation time. Holders refresh their marker
  * while they run, because a marker from another computer or container can only be judged by that:
  * it is ignored once left unrefreshed for five minutes, but stays in place, so a holder that was
  * only held up counts again from its next refresh. A restore also checks again just before it
@@ -43,8 +43,8 @@ const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 export interface RestoreLockOptions {
   /** Defaults to {@link isProcessAlive}. */
   isProcessAlive?: (pid: number) => boolean;
-  /** Windows process creation time in UTC milliseconds. Unknown means the live PID still blocks. */
-  processStartTimeMs?: (pid: number) => Promise<number | undefined>;
+  /** Windows process creation FILETIME as a decimal string. Unknown means the live PID still blocks. */
+  windowsCreationTime?: (pid: number) => Promise<string | undefined>;
   /**
    * Told when refreshing the marker starts failing, once until a refresh succeeds again. Checked
    * from another computer or container, a marker goes stale five minutes after its last refresh.
@@ -173,17 +173,23 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 const execFileAsync = promisify(execFile);
+const WINDOWS_FILE_TIME = /^[1-9]\d{17}$/u;
+let ownCreationTime: Promise<string | undefined> | undefined;
+
+// Only this process's identity is stable for its lifetime. Never cache another PID's identity.
+function ownWindowsCreationTime(): Promise<string | undefined> {
+  return (ownCreationTime ??= queryWindowsCreationTime(process.pid));
+}
 
 /** Query metadata only. A denied, ambiguous or timed-out lookup never clears a lock. */
-async function windowsProcessStartTimeMs(pid: number): Promise<number | undefined> {
+async function queryWindowsCreationTime(pid: number): Promise<string | undefined> {
   if (process.platform !== "win32" || !Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) return undefined;
   const systemRoot = process.env.SystemRoot || "C:\\Windows";
   const shell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0");
   const query = [
     "$ErrorActionPreference = 'Stop'",
-    "$owner = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:GOAT_LOCK_PID) -Property CreationDate",
-    "if ($null -eq $owner.CreationDate) { exit 1 }",
-    "[DateTimeOffset]::new($owner.CreationDate).ToUnixTimeMilliseconds()",
+    "$owner = [System.Diagnostics.Process]::GetProcessById([int]$env:GOAT_LOCK_PID)",
+    "try { $owner.StartTime.ToUniversalTime().ToFileTimeUtc() } finally { $owner.Dispose() }",
   ].join("; ");
   try {
     const { stdout } = await execFileAsync(
@@ -201,7 +207,7 @@ async function windowsProcessStartTimeMs(pid: number): Promise<number | undefine
       },
     );
     const value = stdout.trim();
-    return /^\d{13}$/u.test(value) ? Number(value) : undefined;
+    return WINDOWS_FILE_TIME.test(value) ? value : undefined;
   } catch {
     return undefined;
   }
@@ -222,11 +228,13 @@ async function claim(
   const name = `${holder}-${process.pid}-${randomUUID().slice(0, 8)}.lock`;
   const markerPath = path.join(lockDir, name);
   const pidNamespace = await ownPidNamespace();
+  const windowsCreationTime = await ownWindowsCreationTime();
   try {
     await writeMarker(lockDir, markerPath, {
       holder,
       pid: process.pid,
       hostname: os.hostname(),
+      ...(windowsCreationTime ? { windowsCreationTime } : {}),
       ...(pidNamespace ? { pidNamespace } : {}),
     });
   } catch (error) {
@@ -270,7 +278,7 @@ async function dropMarker(held: HeldRestoreLock): Promise<string> {
 async function writeMarker(
   lockDir: string,
   markerPath: string,
-  record: { holder: MarkerHolder; pid: number; hostname: string; pidNamespace?: string },
+  record: { holder: MarkerHolder; pid: number; hostname: string; pidNamespace?: string; windowsCreationTime?: string },
 ): Promise<void> {
   await fs.mkdir(lockDir, { recursive: true });
   const tempPath = `${markerPath}.tmp`;
@@ -375,7 +383,9 @@ async function findConflict(
     const holder = match[1] as MarkerHolder;
     const marker = await inspectMarker(markerPath, holder, Number(match[2]), {
       processAlive: options.isProcessAlive ?? isProcessAlive,
-      processStartTimeMs: conflictsWith(holder) ? (options.processStartTimeMs ?? windowsProcessStartTimeMs) : undefined,
+      windowsCreationTime: conflictsWith(holder)
+        ? (options.windowsCreationTime ?? queryWindowsCreationTime)
+        : undefined,
       pidNamespace,
     });
     if (marker === "dead") {
@@ -396,7 +406,7 @@ async function inspectMarker(
   pid: number,
   here: {
     processAlive: (pid: number) => boolean;
-    processStartTimeMs: RestoreLockOptions["processStartTimeMs"];
+    windowsCreationTime: RestoreLockOptions["windowsCreationTime"];
     pidNamespace: string | undefined;
   },
 ): Promise<LiveMarker | "dead" | "expired" | "gone"> {
@@ -437,19 +447,30 @@ async function inspectMarker(
   // integrity check, misses its refreshes but still runs, so it keeps the data.
   if (pid !== process.pid && !here.processAlive(pid)) return "dead";
 
-  // Only a process that started strictly after this marker could not have written it.
-  // Accept the exact UTC format written by writeMarker. Never guess from an old heartbeat.
+  // Treat malformed records conservatively. A wall-clock correction can put the marker
+  // before a live Windows process's creation, so compare only two kernel identities.
   const writtenAt = record.startedAt ? Date.parse(record.startedAt) : Number.NaN;
   if (!Number.isFinite(writtenAt) || new Date(writtenAt).toISOString() !== record.startedAt) return marker;
-  const startedAt = pid === process.pid ? Date.now() - process.uptime() * 1000 : await here.processStartTimeMs?.(pid);
-  return startedAt !== undefined && startedAt <= Date.now() && writtenAt < startedAt - PROCESS_START_SLACK_MS
-    ? "dead"
-    : marker;
+  if (pid === process.pid && process.platform !== "win32") {
+    // Preserve the existing same-process PID reuse check on other platforms.
+    return writtenAt < Date.now() - process.uptime() * 1000 - PROCESS_START_SLACK_MS ? "dead" : marker;
+  }
+  // Older builds and failed lookups provide no proof that a live PID was reassigned.
+  if (!record.windowsCreationTime || !WINDOWS_FILE_TIME.test(record.windowsCreationTime)) return marker;
+  const current = pid === process.pid ? await ownWindowsCreationTime() : await here.windowsCreationTime?.(pid);
+  return current && WINDOWS_FILE_TIME.test(current) && current !== record.windowsCreationTime ? "dead" : marker;
 }
 
-function parseMarkerRecord(
-  raw: string,
-): { holder: unknown; pid: unknown; hostname: string; startedAt?: string; pidNamespace?: string } | undefined {
+function parseMarkerRecord(raw: string):
+  | {
+      holder: unknown;
+      pid: unknown;
+      hostname: string;
+      startedAt?: string;
+      pidNamespace?: string;
+      windowsCreationTime?: string;
+    }
+  | undefined {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || typeof parsed.hostname !== "string") return undefined;
@@ -458,6 +479,7 @@ function parseMarkerRecord(
       pid: parsed.pid,
       hostname: parsed.hostname,
       ...(typeof parsed.startedAt === "string" ? { startedAt: parsed.startedAt } : {}),
+      ...(typeof parsed.windowsCreationTime === "string" ? { windowsCreationTime: parsed.windowsCreationTime } : {}),
       ...(typeof parsed.pidNamespace === "string" ? { pidNamespace: parsed.pidNamespace } : {}),
     };
   } catch {

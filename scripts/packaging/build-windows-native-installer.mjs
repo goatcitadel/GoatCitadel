@@ -179,7 +179,9 @@ export function renderIss({
     "if ($LASTEXITCODE -ne 0) { exit 1 }",
     "$result = $raw | ConvertFrom-Json -ErrorAction Stop",
     "if ($result.action -cne 'stop') { exit 1 }",
-    "foreach ($item in $result.notStopped) { if ($item.reason -in 'stop_incomplete', 'identity_changed_before_stop') { exit 2 } }",
+    "foreach ($item in $result.notStopped) { " +
+      "if ($item.reason -in 'stop_incomplete', 'identity_changed_before_stop') { exit 2 }; " +
+      "if ($item.attachmentMode -eq 'managed' -and ($item.reason -in 'metadata_unverified', 'identity_unverified')) { exit 2 } }",
   ].join("; ").replaceAll("'", "''");
   return `
 #define MyAppName "GoatCitadel"

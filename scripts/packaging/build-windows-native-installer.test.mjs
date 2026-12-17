@@ -329,13 +329,19 @@ test("native uninstall checks the launcher result before deleting any payload", 
   const check = strictStop.match(/stop --json; (.+)"';/u)?.[1]?.replaceAll("''", "'");
   assert.ok(check?.includes("$LASTEXITCODE") && check.includes("ConvertFrom-Json -ErrorAction Stop"));
   assert.match(check, /stop_incomplete.*identity_changed_before_stop/u);
+  assert.match(check, /attachmentMode -eq 'managed'.*metadata_unverified.*identity_unverified/u);
   if (process.platform !== "win32") return;
 
   // Exercise just the generated result check with inert JSON, never a real stop or uninstall.
   const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  for (const [code, reason, expected] of [
+  for (const [code, reason, expected, attachmentMode = "managed"] of [
     [0, null, 0],
     [0, "metadata_stale", 0],
+    [0, "metadata_reused", 0],
+    [0, "metadata_unverified", 2],
+    [0, "identity_unverified", 2],
+    [0, "identity_unverified", 0, "external_override"],
+    [0, "external_override", 0, "external_override"],
     [0, "stop_incomplete", 2],
     [0, "identity_changed_before_stop", 2],
     [1, null, 1],
@@ -345,7 +351,7 @@ test("native uninstall checks the launcher result before deleting any payload", 
       powershell,
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       {
-        input: JSON.stringify({ action: "stop", notStopped: reason ? [{ reason }] : [] }),
+        input: JSON.stringify({ action: "stop", notStopped: reason ? [{ attachmentMode, reason }] : [] }),
         encoding: "utf8", windowsHide: true, timeout: 10_000,
       },
     );
