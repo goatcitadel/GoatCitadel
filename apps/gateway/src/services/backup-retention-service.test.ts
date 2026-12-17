@@ -98,6 +98,81 @@ describe("BackupRetentionService", () => {
     expect(storage.createSqliteSnapshot).toHaveBeenCalledOnce();
   });
 
+  describe("publishing a staged backup", () => {
+    async function fixture() {
+      const rootDir = await createRuntimeFixture();
+      const backupDir = await makeTempDir("gc-backup-publish-");
+      vi.stubEnv("GOATCITADEL_BACKUP_DIR", backupDir);
+      const storage = createStorageMock({ sqliteSourcePath: path.join(rootDir, "data", "index.db") });
+      const service = new BackupRetentionService({ storage, config: createConfig(rootDir) });
+      return { backupDir, storage, create: () => service.createBackup({ name: "guarded" }) };
+    }
+
+    it("retries only publication when Windows briefly holds the staged backup open", async () => {
+      const { create, storage } = await fixture();
+      vi.spyOn(os, "platform").mockReturnValue("win32");
+      const rename = vi
+        .spyOn(fs, "rename")
+        .mockRejectedValueOnce(Object.assign(new Error("reader"), { code: "EPERM" }))
+        .mockRejectedValueOnce(Object.assign(new Error("directory busy"), { code: "EBUSY" }))
+        .mockRejectedValueOnce(Object.assign(new Error("sharing violation"), { code: "EACCES" }));
+      const created = await create();
+      expect(storage.createSqliteSnapshot).toHaveBeenCalledOnce();
+      expect(rename).toHaveBeenCalledTimes(4);
+      expect(rename.mock.calls.every(([source]) => source === rename.mock.calls[0]?.[0])).toBe(true);
+      await expect(fs.readFile(path.join(created.outputPath, "manifest.json"), "utf8")).resolves.toContain("guarded");
+    });
+
+    it("does not replace a destination created during a sharing violation", async () => {
+      const { create, backupDir } = await fixture();
+      vi.spyOn(os, "platform").mockReturnValue("win32");
+      const target = path.join(backupDir, "guarded.backup");
+      const rename = vi.spyOn(fs, "rename").mockImplementationOnce(async () => {
+        await fs.mkdir(target);
+        await fs.writeFile(path.join(target, "keep"), "existing");
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      });
+      await expect(create()).rejects.toThrow("A backup already exists");
+      expect(rename).toHaveBeenCalledOnce();
+      await expect(fs.readFile(path.join(target, "keep"), "utf8")).resolves.toBe("existing");
+      await expect(fs.readdir(backupDir)).resolves.toEqual(["guarded.backup"]);
+    });
+
+    it("neither publishes nor cleans a replacement staging directory during a retry", async () => {
+      const { create, backupDir } = await fixture();
+      vi.spyOn(os, "platform").mockReturnValue("win32");
+      const rename = fs.rename.bind(fs);
+      const original = path.join(backupDir, "original");
+      const swapped = vi.spyOn(fs, "rename").mockImplementationOnce(async (staging) => {
+        await rename(staging, original);
+        await fs.mkdir(staging);
+        await fs.writeFile(path.join(String(staging), "keep"), "unrelated");
+        throw Object.assign(new Error("busy"), { code: "EPERM" });
+      });
+      await expect(create()).rejects.toThrow("Backup staging directory changed");
+      expect(swapped).toHaveBeenCalledOnce();
+      const replaced = String(swapped.mock.calls[0]?.[0]);
+      await expect(fs.readFile(path.join(replaced, "keep"), "utf8")).resolves.toBe("unrelated");
+      await expect(fs.stat(path.join(backupDir, "guarded.backup"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it.each([
+      ["win32", "EPERM", true],
+      ["win32", "ENOSPC", false],
+      ["linux", "EPERM", false],
+    ] as const)("bounds %s %s failures and leaves no published backup", async (platform, code, retry) => {
+      const { create, backupDir, storage } = await fixture();
+      vi.spyOn(os, "platform").mockReturnValue(platform);
+      const error = Object.assign(new Error("could not publish"), { code });
+      const rename = vi.spyOn(fs, "rename").mockRejectedValue(error);
+      await expect(create()).rejects.toBe(error);
+      expect(rename.mock.calls.length).toBeGreaterThan(retry ? 1 : 0);
+      expect(rename.mock.calls.length).toBeLessThanOrEqual(retry ? 7 : 1);
+      expect(storage.createSqliteSnapshot).toHaveBeenCalledOnce();
+      await expect(fs.readdir(backupDir)).resolves.toEqual([]);
+    });
+  });
+
   it("creates, lists, verifies, and restores a SQLite backup with contract coverage", async () => {
     const rootDir = await createRuntimeFixture();
     const backupDir = await makeTempDir("gc-backups-");

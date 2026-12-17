@@ -173,6 +173,16 @@ export function renderIss({
   outDir: currentOutDir,
   payloadValidatorPath: currentPayloadValidatorPath = payloadValidatorPath,
 }) {
+  // A failed managed stop can leave PostgreSQL holding the payload open. Fail before
+  // any deletes, without treating stale metadata or an external attachment as a failed stop.
+  const uninstallStopCheck = [
+    "if ($LASTEXITCODE -ne 0) { exit 1 }",
+    "$result = $raw | ConvertFrom-Json -ErrorAction Stop",
+    "if ($result.action -cne 'stop') { exit 1 }",
+    "foreach ($item in $result.notStopped) { " +
+      "if ($item.reason -in 'stop_incomplete', 'identity_changed_before_stop') { exit 2 }; " +
+      "if ($item.attachmentMode -eq 'managed' -and ($item.reason -in 'metadata_unverified', 'identity_unverified')) { exit 2 } }",
+  ].join("; ").replaceAll("'", "''");
   return `
 #define MyAppName "GoatCitadel"
 #define MyAppVersion "${bundleVersion}"
@@ -387,6 +397,7 @@ procedure RunUninstallOrFail(FileName: String; Parameters: String; WorkingDir: S
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -402,6 +413,7 @@ procedure RunUninstallBestEffort(FileName: String; Parameters: String; WorkingDi
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -504,6 +516,19 @@ begin
     end;
     StopCommand := PowerShellLiteral(LauncherPath);
   end;
+  if DuringUninstall and (ProfileEnvironment <> '') then
+  begin
+    Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' +
+      ProfileEnvironment + '$raw = & ' + StopCommand + ' stop --json; ${uninstallStopCheck}"';
+    RunUninstallOrFail(
+      'powershell.exe',
+      Parameters,
+      ExpandConstant('{app}'),
+      'Stopping the existing GoatCitadel runtime...'
+    );
+    Exit;
+  end;
+  // Upgrades and the legacy cmd launcher retain their original best-effort stop.
   Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' +
     ProfileEnvironment + '& ' + StopCommand + ' stop --json"';
   if DuringUninstall then
@@ -1196,10 +1221,13 @@ begin
     // this directory carries our install marker.
     StopExistingGoatCitadelRuntime(True);
     StopExistingGoatCitadelPayloadProcesses(True);
+    Log('GoatCitadel uninstall: removing payload');
     RemoveGoatCitadelPayload();
+    Log('GoatCitadel uninstall: payload removed');
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    Log('GoatCitadel uninstall: post uninstall');
     // Remove the marker after uninstall completes.
     DeleteFile(GoatCitadelInstallMarkerPath());
     // Uninstall keeps the operator's data on purpose; say where it is.

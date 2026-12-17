@@ -314,6 +314,20 @@ test("installer and bundled launcher preserve scratch paths containing spaces", 
   );
 });
 
+test("an uninstall failure reports its stage before cleanup and still fails the lifecycle gate", () => {
+  const uninstall = smokeScript.slice(smokeScript.indexOf("$uninstaller = Join-Path"));
+  assert.match(uninstall, /\$uninstallLog = Join-Path \$smokeRoot "uninstall\.log"/);
+  assert.match(uninstall, /\$uninstall = Start-Process[\s\S]*?\/LOG=[\s\S]*?\$uninstallLog[\s\S]*?-Wait -PassThru/);
+  assert.match(
+    uninstall,
+    /if \(\$uninstall\.ExitCode -ne 0\) \{\s*try \{ Show-UninstallDiagnostics \$uninstallLog \}[\s\S]*?throw "Uninstaller exited with \$\(\$uninstall\.ExitCode\)"[\s\S]*?\$uninstalled = \$true/,
+  );
+  const diagnostics = smokeScript.match(/function Show-UninstallDiagnostics[\s\S]*?\r?\n\}/)?.[0] ?? "";
+  assert.match(diagnostics, /Get-Content -LiteralPath \$LogPath -Tail/);
+  assert.match(diagnostics, /GoatCitadel uninstall/);
+  assert.doesNotMatch(diagnostics, /CommandLine|Write-RedactedContent|Write-Host \$_/);
+});
+
 test("failure cleanup verifies owned registrations before deleting recovery payload", () => {
   assert.match(
     smokeScript,
