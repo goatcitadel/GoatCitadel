@@ -387,6 +387,7 @@ procedure RunUninstallOrFail(FileName: String; Parameters: String; WorkingDir: S
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -402,6 +403,7 @@ procedure RunUninstallBestEffort(FileName: String; Parameters: String; WorkingDi
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -1196,10 +1198,13 @@ begin
     // this directory carries our install marker.
     StopExistingGoatCitadelRuntime(True);
     StopExistingGoatCitadelPayloadProcesses(True);
+    Log('GoatCitadel uninstall: removing payload');
     RemoveGoatCitadelPayload();
+    Log('GoatCitadel uninstall: payload removed');
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    Log('GoatCitadel uninstall: post uninstall');
     // Remove the marker after uninstall completes.
     DeleteFile(GoatCitadelInstallMarkerPath());
     // Uninstall keeps the operator's data on purpose; say where it is.

@@ -181,6 +181,40 @@ function Write-RedactedContent([string]$Path, [int]$Tail = 0) {
   Get-Content @contentArgs | ForEach-Object { Write-Host (Redact-DiagnosticLine $_) }
 }
 
+function Show-UninstallDiagnostics([string]$LogPath) {
+  # Inno also records command arguments. Only emit bounded stage and failure diagnostics.
+  if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
+    Get-Content -LiteralPath $LogPath -Tail 150 | Where-Object {
+      $_ -match 'GoatCitadel uninstall:|GoatCitadel: (failed to start|powershell.exe exited)|Exception|Runtime error|still in use|Access is denied|System error' -and
+      $_ -notmatch 'Parameters:|Command line:'
+    } | Select-Object -Last 16 | ForEach-Object {
+      $detail = Redact-DiagnosticLine $_
+      Write-Host ("Uninstall log: " + $detail.Substring(0, [Math]::Min(360, $detail.Length)))
+    }
+  } else {
+    Write-Host "Uninstall log unavailable."
+  }
+  foreach ($entry in @("app", "bin")) {
+    $directory = Join-Path $installDir $entry
+    if (Test-Path -LiteralPath $directory -PathType Container) {
+      $files = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Force -ErrorAction SilentlyContinue |
+          Select-Object -First 5)
+      foreach ($file in $files) {
+        $relative = $file.FullName.Substring($installPrefix.Length).Replace("\", "/")
+        if ($relative -cin $releaseManifest.payload.files.path) {
+          Write-Host "Remaining payload: $relative"
+        } else {
+          Write-Host "Remaining payload: unlisted file"
+        }
+      }
+    }
+  }
+  if ($postgresBin) {
+    $hasPidFile = Test-Path -LiteralPath (Join-Path $upgradeRuntimeRoot "data/postgres/postmaster.pid")
+    Write-Host "PostgreSQL PID file present after uninstall attempt: $hasPidFile"
+  }
+}
+
 function Show-RuntimeLogs {
   Write-Host "::group::GoatCitadel runtime logs"
   foreach ($capture in @($launchStdout, $launchStderr, $statusStdout, $statusStderr)) {
@@ -872,12 +906,16 @@ try {
   if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
     throw "Installed candidate did not provide an uninstaller at $uninstaller"
   }
+  $uninstallLog = Join-Path $smokeRoot "uninstall.log"
   $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @(
+    ('/LOG="' + $uninstallLog + '"'),
     "/VERYSILENT",
     "/SUPPRESSMSGBOXES",
     "/NORESTART"
   ) -Wait -PassThru
   if ($uninstall.ExitCode -ne 0) {
+    try { Show-UninstallDiagnostics $uninstallLog }
+    catch { Write-Warning "Could not read uninstall diagnostics." }
     throw "Uninstaller exited with $($uninstall.ExitCode)"
   }
   if ($postgresBin -and (Test-Path -LiteralPath (Join-Path $upgradeRuntimeRoot "data/postgres/postmaster.pid"))) {

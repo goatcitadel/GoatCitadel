@@ -306,6 +306,8 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
       /procedure RunUninstallOrFail[\s\S]*?procedure RunUninstallBestEffort[\s\S]*?function GoatCitadelInstallMarkerPath/,
     )?.[0] ?? "";
   assert.match(uninstallHelpers, /UninstallProgressForm\.StatusLabel\.Caption := StatusText/);
+  assert.match(uninstallHelpers, /Log\('GoatCitadel uninstall: ' \+ StatusText\)/);
+  assert.match(iss, /Log\('GoatCitadel uninstall: removing payload'\);\s*RemoveGoatCitadelPayload\(\);/);
   assert.doesNotMatch(uninstallHelpers, /WizardForm/);
   const removePayload =
     iss.match(/procedure RemoveGoatCitadelPayload\(\);[\s\S]*?procedure WriteTransactionMarker/)?.[0] ?? "";
