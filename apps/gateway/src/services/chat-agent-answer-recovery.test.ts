@@ -105,6 +105,30 @@ describe("collectFailedFileMutations", () => {
     expect(failures).toEqual([{ toolName: "fs.write", path: "/a.txt", error: "disk full" }]);
   });
 
+  it.each(["failed", "blocked"] as const)("only supersedes a %s patch on an exact retry", (status) => {
+    const args = { path: "/a.txt", expectedSha256: "a".repeat(64), oldText: "old", newText: "new" };
+    const failed = toolRun({ toolName: "fs.patch", status, args, error: "not applied" });
+    const succeeded = toolRun({ toolName: "fs.patch", args, status: "executed" });
+    const reported = [{ toolName: "fs.patch", path: args.path, error: "not applied" }];
+    for (const change of [
+      { oldText: "different" },
+      { newText: "different" },
+      { expectedSha256: "b".repeat(64) },
+      { path: "/b.txt" },
+    ]) {
+      expect(collectFailedFileMutations([failed, { ...succeeded, args: { ...args, ...change } }])).toEqual(reported);
+    }
+    const missing = { path: args.path };
+    expect(
+      collectFailedFileMutations([
+        { ...failed, args: missing },
+        { ...succeeded, args: missing },
+      ]),
+    ).toEqual(reported);
+    expect(collectFailedFileMutations([failed, succeeded])).toEqual([]);
+    expect(collectFailedFileMutations([succeeded, failed])).toEqual(reported);
+  });
+
   it("ignores read-only file tools and non-file tools", () => {
     const failures = collectFailedFileMutations([
       toolRun({ toolName: "fs.read", status: "failed", args: { path: "/a.txt" }, error: "nope" }),

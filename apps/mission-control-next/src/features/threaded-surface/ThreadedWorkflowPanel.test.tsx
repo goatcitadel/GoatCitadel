@@ -219,6 +219,7 @@ function buildCodePanel(
       draftContent: "",
       expandedPaths: [],
       diff: {
+        revision: "a".repeat(64),
         state: workbenchState,
         scopePath: "F:\\code\\personal-ai",
         changedFiles: ["src/app.ts"],
@@ -906,6 +907,19 @@ describe("ThreadedWorkflowPanel", () => {
       reopenedConfirm?.props.onConfirm();
     });
     expect(onRevertAll).toHaveBeenCalledTimes(1);
+
+    openMoreMenu();
+    act(() => {
+      findRevertAllButton()?.props.onClick();
+    });
+    expect(renderer!.root.findAllByType(ConfirmModal).some((modal) => modal.props.open)).toBe(true);
+    const refreshed = buildCodePanel({ onRevertAll });
+    refreshed.props.diff = { ...refreshed.props.diff!, revision: "b".repeat(64) };
+    await act(async () => {
+      renderer!.update(<ThreadedWorkflowPanel panel={refreshed} />);
+    });
+    expect(renderer!.root.findAllByType(ConfirmModal).some((modal) => modal.props.open)).toBe(false);
+    expect(onRevertAll).toHaveBeenCalledTimes(1);
   });
 
   it("requires confirmation before reverting the selected worktree file", async () => {
@@ -950,6 +964,9 @@ describe("ThreadedWorkflowPanel", () => {
     const openConfirm = renderer!.root.findAllByType(ConfirmModal).find((modal) => modal.props.open);
     expect(openConfirm).toBeTruthy();
     expect(openConfirm?.props.title).toBe("Revert this file?");
+    expect(openConfirm?.props.message).toContain(
+      "A file saved by another app during the revert can be overwritten or deleted. You can't undo this here.",
+    );
     expect(openConfirm?.props.danger).toBe(true);
     act(() => {
       openConfirm?.props.onCancel();

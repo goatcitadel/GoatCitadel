@@ -110,7 +110,7 @@ export interface FailedFileMutation {
 
 /**
  * The file-mutating tool families. Sourced from the shared local-path tool set
- * (fs.write / fs.move / fs.delete / fs.copy) plus the artifact/document
+ * (fs.write / fs.patch / fs.move / fs.delete / fs.copy) plus the artifact/document
  * generators that also commit bytes to disk, so the "what did not get written"
  * disclosure stays in sync with the rest of the orchestrator's tool taxonomy.
  */
@@ -124,9 +124,9 @@ function isFileMutationToolName(toolName: string): boolean {
   if (toolName === "artifacts.create" || toolName === "documents.create" || toolName === "presentations.create") {
     return true;
   }
-  // fs.write / fs.move / fs.delete / fs.copy mutate the filesystem; fs.read /
+  // fs.write / fs.patch / fs.move / fs.delete / fs.copy mutate the filesystem; fs.read /
   // fs.list / fs.stat / code.search and the read-only file tools do not.
-  return /^fs\.(write|move|delete|copy)$/.test(toolName);
+  return /^fs\.(write|patch|move|delete|copy)$/.test(toolName);
 }
 
 /** Best-effort extraction of the mutated path from a tool run's args. */
@@ -144,10 +144,34 @@ function readMutationPath(run: ChatToolRunRecord): string | undefined {
   return undefined;
 }
 
+function mutationRetryKey(run: ChatToolRunRecord, path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  if (run.toolName === "fs.patch") {
+    const { expectedSha256, oldText, newText } = run.args ?? {};
+    // A different replacement in the same file says nothing about the failed one.
+    if (
+      typeof expectedSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(expectedSha256) ||
+      typeof oldText !== "string" ||
+      !oldText ||
+      typeof newText !== "string" ||
+      oldText === newText
+    ) {
+      return undefined;
+    }
+    return JSON.stringify([run.toolName, path, expectedSha256.toLowerCase(), oldText, newText]);
+  }
+  const hasSource = run.toolName === "fs.copy" || run.toolName === "fs.move";
+  const source = run.args?.from;
+  if (hasSource && (typeof source !== "string" || !source.trim())) return undefined;
+  return JSON.stringify([run.toolName, path, hasSource ? source : undefined]);
+}
+
 /**
  * Given the turn's tool runs (in execution order), return the file-mutating
  * runs that failed and were not superseded by a later success of the same
- * tool on the same path. Copy and move also require the same source.
+ * tool on the same path. Copy and move require the same source, and patches
+ * require the same preimage and replacement.
  *
  * Failures with no resolvable path are always reported (they cannot be proven
  * superseded). Immutable: never mutates the input array.
@@ -160,12 +184,7 @@ export function collectFailedFileMutations(toolRuns: readonly ChatToolRunRecord[
       continue;
     }
     const path = readMutationPath(run);
-    const hasSource = run.toolName === "fs.copy" || run.toolName === "fs.move";
-    const source = run.args?.from;
-    const mutationKey =
-      path && (!hasSource || (typeof source === "string" && source.trim()))
-        ? JSON.stringify([run.toolName, path, hasSource ? source : undefined])
-        : undefined;
+    const mutationKey = mutationRetryKey(run, path);
     if (run.status === "executed" && mutationKey) {
       laterSucceededMutations.add(mutationKey);
     }

@@ -667,17 +667,22 @@ describe("chat routes additional coverage", () => {
     const revertFileResponse = await app.inject({
       method: "POST",
       url: "/api/v1/chat/sessions/sess-1/workbench/revert-file",
-      payload: { path: "index.ts" },
+      payload: { path: "index.ts", expectedRevision: "a".repeat(64), expectedFileRevision: "b".repeat(64) },
     });
     expect(revertFileResponse.statusCode).toBe(200);
-    expect(revertChatSessionWorkbenchFile).toHaveBeenCalledWith("sess-1", { path: "index.ts" });
+    expect(revertChatSessionWorkbenchFile).toHaveBeenCalledWith("sess-1", {
+      path: "index.ts",
+      expectedRevision: "a".repeat(64),
+      expectedFileRevision: "b".repeat(64),
+    });
 
     const revertAllResponse = await app.inject({
       method: "POST",
       url: "/api/v1/chat/sessions/sess-1/workbench/revert-all",
+      payload: { expectedRevision: "a".repeat(64) },
     });
     expect(revertAllResponse.statusCode).toBe(200);
-    expect(revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("sess-1");
+    expect(revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("sess-1", { expectedRevision: "a".repeat(64) });
   });
 
   it("deletes chat sessions through the gateway", async () => {

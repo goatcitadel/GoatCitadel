@@ -16,6 +16,7 @@ import type {
   ChatSessionWorkbenchPatchExportResponse,
   ChatSessionWorkbenchRecord,
   ChatSessionWorkbenchRevertFileRequest,
+  ChatSessionWorkbenchRevertRequest,
   ChatSessionWorkbenchRevertResponse,
   ChatSessionWorkbenchSaveFileRequest,
 } from "@goatcitadel/contracts";
@@ -119,12 +120,13 @@ export async function revertChatSessionWorkbenchFile(
 
 export async function revertChatSessionWorkbenchChanges(
   sessionId: string,
+  input: ChatSessionWorkbenchRevertRequest,
 ): Promise<ChatSessionWorkbenchRevertResponse> {
   return request<ChatSessionWorkbenchRevertResponse>(
     `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/workbench/revert-all`,
     {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(input),
     },
   );
 }

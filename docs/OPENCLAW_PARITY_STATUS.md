@@ -48,7 +48,7 @@ The 2026-05-17 OpenClaw / Hermes review rechecked earlier MISSING/PARTIAL claims
 
 | Capability | Status | Implementation anchor |
 |---|---|---|
-| `/steer` mid-run injection | shipped | `apps/gateway/src/services/chat-steer-service.ts`, `apps/gateway/src/services/chat-steer-route.ts` |
+| `/steer` mid-run injection with required `expectedTurnId` | shipped | `apps/gateway/src/services/chat-steer-service.ts`, `apps/gateway/src/services/chat-steer-route.ts` |
 | `/goal` Ralph loop | shipped | `apps/gateway/src/services/chat-goal-command.ts` |
 | Multi-agent Kanban operator surface | shipped | `apps/mission-control-next/src/features/native-routes/ops/KanbanRoutePage.tsx` |
 | Hallucination distress gate | shipped | `packages/contracts/src/task-distress.ts` |

@@ -1,5 +1,7 @@
 import type {
   ChatSessionWorkbenchRecord,
+  ChatSessionWorkbenchRevertRequest,
+  ChatSessionWorkbenchRevertFileRequest,
   ChatSessionWorkbenchTreeResponse,
   ChatSessionWorkbenchDiffResponse,
   ChatSessionWorkbenchOutputResponse,
@@ -8,6 +10,8 @@ import type {
   ChatSessionWorkbenchFileOperationPreviewRequest,
   ChatSessionWorkbenchFileOperationRequest,
 } from "@goatcitadel/contracts";
+import { withFreshReads } from "@goatcitadel/mission-control-shared/api/fresh-reads";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   fetchChatSessionWorkbenchFile as canonicalFetchChatSessionWorkbenchFile,
   fetchChatSessionWorkbenchFileDiff as canonicalFetchChatSessionWorkbenchFileDiff,
@@ -48,6 +52,7 @@ export interface WorkbenchActionOwner {
   setSelectedFileDiff: Setter<ChatSessionWorkbenchFileDiffResponse | null>;
   setDraftContent: Setter<string>;
   setError: Setter<string | null>;
+  setRecoveryNotice: Setter<string>;
   setPersistedExpandedPaths: (paths: string[]) => void;
   deriveDefaultExpandedPaths: (
     tree: ChatSessionWorkbenchTreeResponse,
@@ -109,6 +114,24 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
   const revertChatSessionWorkbenchFile = guarded(canonicalRevertChatSessionWorkbenchFile);
   const revertChatSessionWorkbenchChanges = guarded(canonicalRevertChatSessionWorkbenchChanges);
   const refresh = guarded(owner.refresh);
+  const reportWriteFailure = async (sessionId: string, cause: unknown, fallback: string) => {
+    if (!isCurrentSession(sessionId)) return;
+    const requestError = isApiRequestError(cause) ? cause : undefined;
+    const body = requestError?.body as { error?: unknown; details?: { reason?: unknown } } | undefined;
+    const reason = body?.details?.reason;
+    const unconfirmed = requestError?.status === 500 && reason === "WORKBENCH_WRITE_UNCONFIRMED";
+    const staleReview = requestError?.status === 409 && reason === "WORKBENCH_REVERT_REVISION_CONFLICT";
+    if (!unconfirmed && !staleReview) {
+      setError(describeWorkbenchActionError(cause, fallback));
+      return;
+    }
+    // A failed refresh must leave the old revision unusable. Never retry the write here.
+    setDiff(null);
+    await withFreshReads(refresh);
+    if (!isCurrentSession(sessionId)) return;
+    const guidance = typeof body?.error === "string" ? body.error : "Inspect the worktree before retrying this change.";
+    owner.setRecoveryNotice(unconfirmed ? guidance : describeWorkbenchActionError(cause, fallback));
+  };
   return {
     saveFile: async ({
       requestSessionId,
@@ -268,8 +291,8 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         );
 
         const previousPath = selectedFileRef.current?.path;
-        const affectedSelection = previousPath &&
-          (previousPath === response.path || previousPath.startsWith(`${response.path}/`));
+        const affectedSelection =
+          previousPath && (previousPath === response.path || previousPath.startsWith(`${response.path}/`));
         const movesPath = input.operation === "rename" || input.operation === "move";
         if (affectedSelection && (movesPath || input.operation === "delete")) {
           selectedFileRef.current = null;
@@ -386,9 +409,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return response.applied;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to apply the workbench patch."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to apply the workbench patch.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {
@@ -405,7 +426,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setState(response.state);
         setError(null);
         await refresh();
-        return response;
+        return isCurrentSession(requestSessionId) ? response : null;
       } catch (cause) {
         if (isCurrentSession(requestSessionId)) {
           setError(describeWorkbenchActionError(cause, "Unable to export the workbench patch."));
@@ -417,9 +438,18 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         }
       }
     },
-    revertFile: async ({ requestSessionId, pathToRevert }: { requestSessionId: string; pathToRevert: string }) => {
+    revertFile: async ({
+      requestSessionId,
+      pathToRevert,
+      expectedRevision,
+      expectedFileRevision,
+    }: { requestSessionId: string; pathToRevert: string } & Omit<ChatSessionWorkbenchRevertFileRequest, "path">) => {
       try {
-        const response = await revertChatSessionWorkbenchFile(requestSessionId, { path: pathToRevert });
+        const response = await revertChatSessionWorkbenchFile(requestSessionId, {
+          path: pathToRevert,
+          expectedRevision,
+          expectedFileRevision,
+        });
         if (!isCurrentSession(requestSessionId)) {
           return false;
         }
@@ -432,9 +462,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return true;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to revert the selected workbench file."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to revert the selected workbench file.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {
@@ -442,9 +470,12 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         }
       }
     },
-    revertAll: async ({ requestSessionId }: { requestSessionId: string }) => {
+    revertAll: async ({
+      requestSessionId,
+      expectedRevision,
+    }: { requestSessionId: string } & ChatSessionWorkbenchRevertRequest) => {
       try {
-        const response = await revertChatSessionWorkbenchChanges(requestSessionId);
+        const response = await revertChatSessionWorkbenchChanges(requestSessionId, { expectedRevision });
         if (!isCurrentSession(requestSessionId)) {
           return false;
         }
@@ -457,9 +488,7 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         setOutput(response.output);
         return true;
       } catch (cause) {
-        if (isCurrentSession(requestSessionId)) {
-          setError(describeWorkbenchActionError(cause, "Unable to revert workbench changes."));
-        }
+        await reportWriteFailure(requestSessionId, cause, "Unable to revert workbench changes.");
         return false;
       } finally {
         if (isCurrentSession(requestSessionId)) {

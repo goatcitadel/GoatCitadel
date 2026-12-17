@@ -12,7 +12,7 @@ describe("handleChatSteerRequest", () => {
     const service = new ChatSteerService();
     const result = await handleChatSteerRequest({
       sessionId: "s-1",
-      body: { instruction: "go" },
+      body: { expectedTurnId: "t-1", instruction: "go" },
       steerService: service,
     });
     expect(result.accepted).toBe(false);
@@ -23,11 +23,26 @@ describe("handleChatSteerRequest", () => {
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
     const result = await handleChatSteerRequest({
       sessionId: "s-1",
-      body: { instruction: "   " },
+      body: { expectedTurnId: "t-1", instruction: "   " },
       steerService: service,
     });
     expect(result.accepted).toBe(false);
     expect(result.reason).toMatch(/required/i);
+  });
+
+  it("refuses an instruction delayed until the next turn and leaves its queue intact", async () => {
+    const service = new ChatSteerService();
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
+    const delayed = { expectedTurnId: "t-1", instruction: "change the previous answer" };
+    service.unregisterActiveTurn({ sessionId: "s-1", turnId: "t-1" });
+    service.registerActiveTurn({ sessionId: "s-1", turnId: "t-2" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-2", instruction: "keep this" });
+    await expect(
+      handleChatSteerRequest({ sessionId: "s-1", body: delayed, steerService: service }),
+    ).resolves.toMatchObject({ accepted: false, reason: expect.stringMatching(/changed/) });
+    expect(service.drainPending({ sessionId: "s-1", turnId: "t-2" }).map((item) => item.instruction)).toEqual([
+      "keep this",
+    ]);
   });
 
   it("accepts and enqueues when an active turn exists", async () => {
@@ -35,7 +50,7 @@ describe("handleChatSteerRequest", () => {
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
     const result = await handleChatSteerRequest({
       sessionId: "s-1",
-      body: { instruction: "go" },
+      body: { expectedTurnId: "t-1", instruction: "go" },
       steerService: service,
     });
     expect(result.accepted).toBe(true);

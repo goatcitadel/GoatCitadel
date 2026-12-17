@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { ToolInvokeRequest, ToolPolicyConfig } from "@goatcitadel/contracts";
@@ -17,7 +18,7 @@ afterEach(async () => {
 
 async function fixture(
   message = "one acknowledged message",
-  extra: { payload?: Record<string, unknown>; disabledGroups?: string[] } = {},
+  extra: { payload?: Record<string, unknown>; disabledGroups?: string[]; parseMode?: string } = {},
 ) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-channel-handoff-"));
   const options = {
@@ -35,7 +36,7 @@ async function fixture(
     kind: "channel",
     key: "telegram",
     label: "Test Telegram",
-    config: { botToken: "synthetic-local-transport", defaultChatId: "-123456" },
+    config: { botToken: "synthetic-local-transport", defaultChatId: "-123456", parseMode: extra.parseMode },
   });
   const policy: ToolPolicyConfig = {
     profiles: { minimal: ["channel.send"] },
@@ -255,6 +256,132 @@ describe("canonical channel approval handoff", () => {
       expect(await f.drain()).toEqual([]);
     },
     25_000,
+  );
+
+  it.each([false, true])(
+    "checks the recipient's text, reply targets and single document across restart (lost final acknowledgement: %s)",
+    async (loseAck) => {
+      // Capture a real HTTP request on loopback, after the normal policy, approval, multipart and chunk paths.
+      const sendLocal = globalThis.fetch;
+      const message = "<b>Review</b>\n<code>foo &amp; bar</code>\n" + "x".repeat(4900) + "Final answer \u{1f40f}";
+      const document = "one synthetic attachment\n";
+      const f = await fixture(message, {
+        parseMode: "HTML",
+        payload: {
+          replyToMessageId: "42",
+          attachments: [
+            { title: "notes.txt", mimeType: "text/plain", dataBase64: Buffer.from(document).toString("base64") },
+          ],
+        },
+      });
+      const received: Record<string, unknown>[] = [];
+      const receiverErrors: unknown[] = [];
+      const receiver = createServer(async (request, response) => {
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk);
+          const body = new Response(Buffer.concat(chunks), {
+            headers: { "content-type": request.headers["content-type"]! },
+          });
+          if (request.url === "/sendDocument") {
+            const form = await body.formData();
+            const file = form.get("document") as File;
+            received.push({
+              method: request.url,
+              chat_id: form.get("chat_id"),
+              name: file.name,
+              bytes: await file.text(),
+              reply_parameters: JSON.parse(String(form.get("reply_parameters"))),
+              caption: form.get("caption"),
+            });
+          } else {
+            received.push({ method: request.url, ...((await body.json()) as Record<string, unknown>) });
+          }
+          if (loseAck && received.length === 3) {
+            // The receiver got the last message. The sender cannot know that after the connection closes.
+            response.destroy();
+            return;
+          }
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ ok: true, result: { message_id: 100 + received.length } }));
+        } catch (error) {
+          receiverErrors.push(error);
+          response.writeHead(400).end();
+        }
+      });
+      await new Promise<void>((resolve, reject) => {
+        receiver.once("error", reject);
+        receiver.listen(0, "127.0.0.1", resolve);
+      });
+      try {
+        const address = receiver.address();
+        if (!address || typeof address === "string") throw new Error("Local receiver unavailable");
+        vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+          const method =
+            /^https:\/\/api\.telegram\.org\/botsynthetic-local-transport\/(sendDocument|sendMessage)$/.exec(url)?.[1];
+          if (!method || init.method !== "POST") throw new Error("Unexpected transport request");
+          // The production dispatcher belongs to the Telegram origin. Serialize just the request onto this test socket.
+          return sendLocal("http://127.0.0.1:" + address.port + "/" + method, {
+            method: init.method,
+            body: init.body,
+            headers: init.headers,
+            signal: init.signal,
+            redirect: "error",
+          });
+        });
+        expect((await f.drain())[0]?.status).toBe("waiting_approval");
+        expect(received).toHaveLength(0);
+        const dispatched = await f.executeApproved(0);
+        expect(receiverErrors).toEqual([]);
+        expect(dispatched.result?.error).toBeUndefined();
+        expect(dispatched).toMatchObject({ outcome: "executed", result: { status: "sent", providerMessageId: "102" } });
+        expect(received).toHaveLength(2);
+        await f.restart();
+        const [resumed] = await f.drain();
+        expect(resumed).toMatchObject({ status: "waiting_approval" });
+        expect(received).toHaveLength(2);
+        await f.executeApproved(1);
+        await f.restart();
+        const [final] = await f.drain();
+        expect(receiverErrors).toEqual([]);
+        expect([received[0]?.text, received[2]?.text].join("")).toBe(message);
+        expect(received).toEqual([
+          {
+            method: "/sendMessage",
+            chat_id: "-123456",
+            reply_parameters: { message_id: 42 },
+            text: expect.stringMatching(/^<b>Review<\/b>/),
+            parse_mode: "HTML",
+          },
+          {
+            method: "/sendDocument",
+            chat_id: "-123456",
+            reply_parameters: { message_id: 42 },
+            name: "notes.txt",
+            bytes: document,
+            caption: null,
+          },
+          {
+            method: "/sendMessage",
+            chat_id: "-123456",
+            reply_parameters: { message_id: 102 },
+            text: expect.stringMatching(/Final answer \u{1f40f}$/u),
+            parse_mode: "HTML",
+          },
+        ]);
+        if (loseAck) {
+          expect(final?.status).toBe("manual_reconciliation_required");
+        } else {
+          expect(final).toMatchObject({ status: "sent", providerMessageId: "103", attempts: 1 });
+        }
+        await f.restart();
+        expect(await f.drain()).toEqual([]);
+        expect(received).toHaveLength(3);
+      } finally {
+        await new Promise<void>((resolve) => receiver.close(() => resolve()));
+      }
+    },
+    30_000,
   );
 
   it("retains partial-send evidence when a later part is rejected", async () => {

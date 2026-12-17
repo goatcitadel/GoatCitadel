@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readPassedTestCount } from "./lib/scenarios/external-sources-lane.mjs";
 import { parseCliArgs } from "./lib/shared.mjs";
+import { buildVerificationBuildEnv } from "./lib/runtime.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 const execFileAsync = promisify(execFile);
@@ -232,6 +233,8 @@ const CHECK_GROUPS = Object.freeze({
             "chat workbench helpers",
             "runs commands in an existing workbench worktree and updates validation state",
             "exports, applies, and reverts workbench patches inside the project scope",
+            "refuses empty, staged, partially staged, untracked and binary exports without changing files",
+            "rejects drift in tracked content, untracked bytes, new paths and the index before either revert",
             "removes untracked files when reverting all workbench changes",
             "serves session-scoped workbench routes",
           ],
@@ -276,6 +279,7 @@ const CHECK_GROUPS = Object.freeze({
           "--reporter",
           "verbose",
           "src/services/channel-delivery-runtime-service.test.ts",
+          "src/services/channel-delivery-part-service.test.ts",
           "src/services/chat-command-service.runtime.test.ts",
           "src/routes/comms.test.ts",
         ],
@@ -284,6 +288,7 @@ const CHECK_GROUPS = Object.freeze({
           expectedStdout: [
             "deduplicates queued deliveries by idempotency key",
             "backs off retryable delivery failures and later marks sent",
+            "checks the recipient's text, reply targets and single document across restart",
             "marks overdue queued deliveries stale without sending",
             "lists channel delivery runtime records with retry and stale state visible",
             "filters channel delivery runtime records by connection id and caps the limit",
@@ -683,11 +688,11 @@ async function runCheck(check) {
         timeout: check.timeoutMs,
         maxBuffer: 1024 * 1024 * 8,
         windowsHide: true,
-        env: {
-          ...process.env,
+        // Nested pnpm -> Vitest -> npm runs need the build owner's Windows PATH deduplication too.
+        env: await buildVerificationBuildEnv(process.env, {
           CI: process.env.CI ?? "1",
           ...(check.sqliteSchemaTemplate ? { GOATCITADEL_SQLITE_SCHEMA_TEMPLATE: "1" } : {}),
-        },
+        }),
       });
       const output = `${stdout}\n${stderr}`;
       const missingOutput = check.expectedStdout.filter((needle) => !output.includes(needle));

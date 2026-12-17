@@ -267,8 +267,16 @@ const workbenchPatchApplyBodySchema = z.object({
   checkOnly: z.boolean().optional(),
 });
 
-const workbenchRevertFileBodySchema = z.object({
+const workbenchRevertBodySchema = z.strictObject({
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
+const workbenchRevertFileBodySchema = workbenchRevertBodySchema.extend({
   path: z.string().min(1),
+  expectedFileRevision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 
 const generatedArtifactsQuerySchema = z.object({
@@ -1119,11 +1127,15 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
       });
     }
     try {
-      return reply.send(
-        await fastify.services.chatSessions.applyChatSessionWorkbenchPatch(params.data.sessionId, body.data),
+      const result = await fastify.services.chatSessions.applyChatSessionWorkbenchPatch(
+        params.data.sessionId,
+        body.data,
       );
+      if (result.applied) await markMutationCommitted(request);
+      return reply.send(result);
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
     }
   });
 
@@ -1135,7 +1147,7 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
     try {
       return reply.send(await fastify.services.chatSessions.exportChatSessionWorkbenchPatch(params.data.sessionId));
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      return sendRouteError(reply, error, request.log);
     }
   });
 
@@ -1151,23 +1163,39 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
       });
     }
     try {
-      return reply.send(
-        await fastify.services.chatSessions.revertChatSessionWorkbenchFile(params.data.sessionId, body.data),
+      const result = await fastify.services.chatSessions.revertChatSessionWorkbenchFile(
+        params.data.sessionId,
+        body.data,
       );
+      await markMutationCommitted(request);
+      return reply.send(result);
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
     }
   });
 
   fastify.post("/api/v1/chat/sessions/:sessionId/workbench/revert-all", async (request, reply) => {
     const params = sessionParamsSchema.safeParse(request.params);
-    if (!params.success) {
-      return reply.code(400).send({ error: params.error.flatten() });
+    const body = workbenchRevertBodySchema.safeParse(request.body);
+    if (!params.success || !body.success) {
+      return reply.code(400).send({
+        error: {
+          params: params.success ? undefined : params.error.flatten(),
+          body: body.success ? undefined : body.error.flatten(),
+        },
+      });
     }
     try {
-      return reply.send(await fastify.services.chatSessions.revertChatSessionWorkbenchChanges(params.data.sessionId));
+      const result = await fastify.services.chatSessions.revertChatSessionWorkbenchChanges(
+        params.data.sessionId,
+        body.data,
+      );
+      await markMutationCommitted(request);
+      return reply.send(result);
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
     }
   });
 

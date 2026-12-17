@@ -1,4 +1,6 @@
 import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
+import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { __resetWorkbenchSessionDraftsForTests } from "./workbench-session-drafts";
 import React from "react";
 import { act, create as createRenderer, type ReactTestRenderer } from "react-test-renderer";
@@ -90,7 +92,7 @@ const workbenchTree = {
   ],
 };
 
-const workbenchDiff = { state: workbenchState, patch: "diff --git" };
+const workbenchDiff = { state: workbenchState, revision: "c".repeat(64), patch: "diff --git" };
 const workbenchOutput = { state: workbenchState, output: "ok" };
 const workbenchFile = {
   revision: "a".repeat(64),
@@ -365,11 +367,16 @@ describe("useChatWorkbench", () => {
   });
 
   it("discards a refresh's stale tree and blocks old-path reads during a rename", async () => {
-    await act(async () => {
+    act(() => {
       create(<Harness />);
+    });
+    // Let the initial lazy read finish before holding a second refresh open.
+    await act(async () => {
       await flushAsyncEffects();
     });
     const oldPath = "src/index.ts";
+    expect(apiMocks.fetchChatSessionWorkbenchTree).toHaveBeenCalledOnce();
+    expect(latest!.selectedWorkbenchFile?.path).toBe(oldPath);
     const newPath = "src/renamed.ts";
     const oldTree = deferred<typeof workbenchTree>();
     const renamed = deferred<Awaited<ReturnType<typeof apiMocks.runChatSessionWorkbenchFileOperation>>>();
@@ -417,6 +424,179 @@ describe("useChatWorkbench", () => {
     expect(latest!.workbenchLoading).toBe(false);
   });
 
+  it.each(["patch", "file", "all"] as const)(
+    "refreshes uncertain %s writes once and keeps the recovery message",
+    async (operation) => {
+      act(() => {
+        create(<Harness />);
+      });
+      await act(async () => {
+        await flushAsyncEffects();
+      });
+      expect(latest!.workbenchDiff?.revision).toBe(workbenchDiff.revision);
+      const message = "Refresh and inspect the files before retrying.";
+      const failure = new ApiRequestError("API error 500: internal details", {
+        kind: "http",
+        method: "POST",
+        path: "/workbench",
+        status: 500,
+        body: { error: message, code: "TOOL_EXEC_FAILED", details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" } },
+      });
+      const [write, submit] = (
+        {
+          patch: [apiMocks.applyChatSessionWorkbenchPatch, () => latest!.applyWorkbenchPatch("diff --git")],
+          file: [apiMocks.revertChatSessionWorkbenchFile, () => latest!.revertWorkbenchFile("src/index.ts")],
+          all: [apiMocks.revertChatSessionWorkbenchChanges, () => latest!.revertWorkbenchAll()],
+        } as const
+      )[operation];
+      write.mockRejectedValueOnce(failure);
+      apiMocks.fetchChatSessionWorkbenchDiff
+        .mockClear()
+        .mockResolvedValueOnce({ ...workbenchDiff, revision: "d".repeat(64) });
+      await act(async () => {
+        await expect(submit()).resolves.toBe(false);
+      });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(apiMocks.fetchChatSessionWorkbenchDiff).toHaveBeenCalledTimes(1);
+      expect(latest!.workbenchDiff?.revision).toBe("d".repeat(64));
+      expect(latest!.workbenchError).toBe(message);
+
+      const backgroundRefresh = hookMocks.useRefreshSubscription.mock.calls.at(-1)![1] as () => Promise<void>;
+      apiMocks.fetchChatSessionWorkbench.mockRejectedValueOnce(new Error("background unavailable"));
+      await act(async () => {
+        await backgroundRefresh();
+      });
+      expect(latest!.workbenchError).toBe(message);
+      await act(async () => {
+        await backgroundRefresh();
+      });
+      expect(latest!.workbenchDiff?.revision).toBe(workbenchDiff.revision);
+      expect(latest!.workbenchError).toBe(message);
+      await act(async () => {
+        await latest!.refreshWorkbench();
+      });
+      expect(latest!.workbenchError).toBeNull();
+      expect(write).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["recovered", "refresh failed", "revision conflict"])(
+    "ignores a refresh that predates the rejected review (%s)",
+    async (outcome) => {
+      act(() => {
+        create(<Harness />);
+      });
+      await act(async () => {
+        await flushAsyncEffects();
+      });
+      const lateOutput = deferred<typeof workbenchOutput>();
+      apiMocks.fetchChatSessionWorkbenchOutput.mockReturnValueOnce(lateOutput.promise);
+      apiMocks.fetchChatSessionWorkbenchDiff.mockClear().mockResolvedValueOnce(workbenchDiff);
+      let earlier!: Promise<void>;
+      await act(async () => {
+        earlier = latest!.refreshWorkbench();
+        await flushAsyncEffects();
+      });
+      expect(apiMocks.fetchChatSessionWorkbenchDiff).toHaveBeenCalledTimes(1);
+
+      const conflict = outcome === "revision conflict";
+      const reason = conflict ? "WORKBENCH_REVERT_REVISION_CONFLICT" : "WORKBENCH_WRITE_UNCONFIRMED";
+      const message = conflict
+        ? "The worktree changed. Review the changes again."
+        : "Inspect the files before retrying.";
+      apiMocks.revertChatSessionWorkbenchChanges.mockRejectedValueOnce(
+        new ApiRequestError(conflict ? message : "API error", {
+          kind: "http",
+          method: "POST",
+          path: "/workbench/revert-all",
+          status: conflict ? 409 : 500,
+          body: { error: message, details: { reason } },
+        }),
+      );
+      const recovered = outcome === "refresh failed" ? null : { ...workbenchDiff, revision: "e".repeat(64) };
+      apiMocks.fetchChatSessionWorkbenchDiff.mockImplementationOnce(async () => {
+        // The shared HTTP client otherwise joins an in-flight GET for the same path.
+        if (!freshReadsActive()) return workbenchDiff;
+        if (!recovered) throw new Error("read failed");
+        return recovered;
+      });
+      await act(async () => {
+        await expect(latest!.revertWorkbenchAll()).resolves.toBe(false);
+      });
+      await act(async () => {
+        lateOutput.resolve(workbenchOutput);
+        await earlier;
+      });
+      expect(freshReadsActive()).toBe(false);
+      expect(latest!.workbenchDiff).toEqual(recovered);
+      expect(latest!.workbenchError).toBe(message);
+      expect(latest!.workbenchLoading).toBe(false);
+      expect(apiMocks.fetchChatSessionWorkbenchDiff).toHaveBeenCalledTimes(2);
+      expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("refreshes a rejected file revision without retrying and keeps lock contention separate", async () => {
+    act(() => {
+      create(<Harness />);
+    });
+    await act(async () => {
+      await flushAsyncEffects();
+    });
+    const conflict = (reason: string) =>
+      new ApiRequestError("API error 409", {
+        kind: "http",
+        method: "POST",
+        path: "/workbench/revert-file",
+        status: 409,
+        body: { error: "Review the current files.", details: { reason } },
+      });
+    apiMocks.fetchChatSessionWorkbenchDiff
+      .mockClear()
+      .mockResolvedValueOnce({ ...workbenchDiff, revision: "f".repeat(64) });
+    apiMocks.revertChatSessionWorkbenchFile
+      .mockRejectedValueOnce(conflict("WORKBENCH_WRITE_LOCK_BUSY"))
+      .mockRejectedValueOnce(conflict("WORKBENCH_REVERT_REVISION_CONFLICT"));
+    await act(async () => {
+      await expect(latest!.revertWorkbenchFile("src/index.ts")).resolves.toBe(false);
+    });
+    expect(latest!.workbenchDiff).toEqual(workbenchDiff);
+    expect(apiMocks.fetchChatSessionWorkbenchDiff).not.toHaveBeenCalled();
+    await act(async () => {
+      await expect(latest!.revertWorkbenchFile("src/index.ts")).resolves.toBe(false);
+    });
+    expect(latest!.workbenchDiff?.revision).toBe("f".repeat(64));
+    expect(apiMocks.fetchChatSessionWorkbenchDiff).toHaveBeenCalledTimes(1);
+    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the obsolete revision even if the recovery refresh fails", async () => {
+    act(() => {
+      create(<Harness />);
+    });
+    await act(async () => {
+      await flushAsyncEffects();
+    });
+    const message = "Inspect the worktree before retrying.";
+    apiMocks.revertChatSessionWorkbenchChanges.mockRejectedValueOnce(
+      new ApiRequestError("API error 500", {
+        kind: "http",
+        method: "POST",
+        path: "/workbench/revert-all",
+        status: 500,
+        body: { error: message, details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" } },
+      }),
+    );
+    apiMocks.fetchChatSessionWorkbenchDiff.mockRejectedValueOnce(new Error("read unavailable"));
+    await act(async () => {
+      await expect(latest!.revertWorkbenchAll()).resolves.toBe(false);
+    });
+    expect(latest!.workbenchDiff).toBeNull();
+    expect(latest!.workbenchError).toBe(message);
+    await expect(latest!.revertWorkbenchAll()).resolves.toBe(false);
+    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledTimes(1);
+  });
+
   it("runs worktree, validation, patch, export, and revert operations through the session workbench", async () => {
     await act(async () => {
       create(<Harness />);
@@ -443,6 +623,10 @@ describe("useChatWorkbench", () => {
           expectedRevision: "a".repeat(64),
         }),
       ).resolves.toBe(true);
+      await flushAsyncEffects();
+    });
+    // The operator confirms against the newly displayed file after the creation renders.
+    await act(async () => {
       await expect(latest!.revertWorkbenchFile()).resolves.toBe(true);
       await expect(latest!.revertWorkbenchFile("README.md")).resolves.toBe(true);
       await expect(latest!.revertWorkbenchAll()).resolves.toBe(true);
@@ -460,9 +644,18 @@ describe("useChatWorkbench", () => {
       operation: "create_file",
       path: "src/new.ts",
     });
-    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", { path: "src/new.ts" });
-    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", { path: "README.md" });
-    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("session-1");
+    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", {
+      path: "src/new.ts",
+      expectedRevision: workbenchDiff.revision,
+      expectedFileRevision: workbenchFile.revision,
+    });
+    expect(apiMocks.revertChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", {
+      path: "README.md",
+      expectedRevision: workbenchDiff.revision,
+    });
+    expect(apiMocks.revertChatSessionWorkbenchChanges).toHaveBeenCalledWith("session-1", {
+      expectedRevision: workbenchDiff.revision,
+    });
   });
 
   it("resets when disabled and returns guard values without a session", async () => {

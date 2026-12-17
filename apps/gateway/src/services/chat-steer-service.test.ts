@@ -4,7 +4,7 @@ import { ChatSteerService } from "./chat-steer-service";
 describe("ChatSteerService", () => {
   it("returns rejected when no active turn is registered for the session", () => {
     const service = new ChatSteerService();
-    const result = service.enqueue({ sessionId: "s-1", instruction: "go faster" });
+    const result = service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "go faster" });
     expect(result.accepted).toBe(false);
     expect(result.reason).toMatch(/no active turn/i);
   });
@@ -12,8 +12,8 @@ describe("ChatSteerService", () => {
   it("accepts when an active turn is registered and drains in order", () => {
     const service = new ChatSteerService();
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
-    expect(service.enqueue({ sessionId: "s-1", instruction: "first" }).accepted).toBe(true);
-    expect(service.enqueue({ sessionId: "s-1", instruction: "second" }).accepted).toBe(true);
+    expect(service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "first" }).accepted).toBe(true);
+    expect(service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "second" }).accepted).toBe(true);
     const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
     expect(drained.map((item) => item.instruction)).toEqual(["first", "second"]);
     expect(service.drainPending({ sessionId: "s-1", turnId: "t-1" })).toEqual([]);
@@ -23,7 +23,7 @@ describe("ChatSteerService", () => {
     const service = new ChatSteerService();
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
     service.unregisterActiveTurn({ sessionId: "s-1", turnId: "t-1" });
-    expect(service.enqueue({ sessionId: "s-1", instruction: "x" }).accepted).toBe(false);
+    expect(service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "x" }).accepted).toBe(false);
   });
 
   it("rejects steer for stale turnId", () => {
@@ -37,10 +37,10 @@ describe("ChatSteerService", () => {
   it("puts requeued steers back ahead of steers sent since the drain", () => {
     const service = new ChatSteerService();
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
-    service.enqueue({ sessionId: "s-1", instruction: "first" });
-    service.enqueue({ sessionId: "s-1", instruction: "second" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "first" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "second" });
     const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
-    service.enqueue({ sessionId: "s-1", instruction: "third" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "third" });
 
     service.requeuePending({ sessionId: "s-1", turnId: "t-1", items: drained.slice(1) });
 
@@ -53,7 +53,7 @@ describe("ChatSteerService", () => {
   it("ignores a requeue for a turn that is no longer the active one", () => {
     const service = new ChatSteerService();
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
-    service.enqueue({ sessionId: "s-1", instruction: "first" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "first" });
     const drained = service.drainPending({ sessionId: "s-1", turnId: "t-1" });
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-2" });
 
@@ -67,11 +67,11 @@ describe("ChatSteerService", () => {
   it("refuses new steers once the turn closes but still drains the ones queued before", () => {
     const service = new ChatSteerService();
     service.registerActiveTurn({ sessionId: "s-1", turnId: "t-1" });
-    service.enqueue({ sessionId: "s-1", instruction: "before close" });
+    service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "before close" });
 
     service.closeActiveTurn({ sessionId: "s-1", turnId: "t-1", reason: "This reply is finishing." });
 
-    expect(service.enqueue({ sessionId: "s-1", instruction: "after close" })).toEqual({
+    expect(service.enqueue({ sessionId: "s-1", expectedTurnId: "t-1", instruction: "after close" })).toEqual({
       sessionId: "s-1",
       turnId: "t-1",
       accepted: false,
@@ -88,6 +88,6 @@ describe("ChatSteerService", () => {
 
     service.closeActiveTurn({ sessionId: "s-1", turnId: "t-1", reason: "This reply is finishing." });
 
-    expect(service.enqueue({ sessionId: "s-1", instruction: "x" }).accepted).toBe(true);
+    expect(service.enqueue({ sessionId: "s-1", expectedTurnId: "t-2", instruction: "x" }).accepted).toBe(true);
   });
 });

@@ -168,7 +168,11 @@ describe("streamPreparedAgentChatTurn", () => {
           async *stream({ canonicalWriteFence: fence }) {
             await fence(() => undefined);
             expect(
-              host.steerService.enqueue({ sessionId: "session-1", instruction: "Changed instructions" }),
+              host.steerService.enqueue({
+                sessionId: "session-1",
+                expectedTurnId: "turn-1",
+                instruction: "Changed instructions",
+              }),
             ).toMatchObject({
               accepted: false,
               turnId: "turn-1",
@@ -2493,7 +2497,13 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     const drained: unknown[] = [];
     host.turnRuntime.runStream = vi.fn(async function* (input: ChatTurnAgentRunnerInput) {
       expect(await input.drainSteers?.()).toEqual([]);
-      expect(host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" })).toMatchObject({
+      expect(
+        host.steerService.enqueue({
+          sessionId: "session-1",
+          expectedTurnId: "turn-1",
+          instruction: "use metric units",
+        }),
+      ).toMatchObject({
         accepted: true,
         turnId: "turn-1",
       });
@@ -2538,7 +2548,7 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     }) as never;
     let drainError: unknown;
     host.turnRuntime.runStream = vi.fn(async function* (input: ChatTurnAgentRunnerInput) {
-      host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" });
+      host.steerService.enqueue({ sessionId: "session-1", expectedTurnId: "turn-1", instruction: "use metric units" });
       drainError = await input.drainSteers?.().catch((error: unknown) => error);
       yield answer("Answer.");
     }) as never;
@@ -2594,7 +2604,11 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     host.createChatCompletion = vi.fn(async (request: { messages: unknown[] }) => {
       sentMessages.push([...request.messages]);
       if (sentMessages.length === 1) {
-        host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" });
+        host.steerService.enqueue({
+          sessionId: "session-1",
+          expectedTurnId: "turn-1",
+          instruction: "use metric units",
+        });
         return {
           model: "gpt-5.4",
           choices: [{ index: 0, message: { content: "Planner output" }, finish_reason: "stop" }],
@@ -2642,7 +2656,13 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
       const message = payload.message as { role?: string; steered?: boolean } | undefined;
       if (message?.steered && failSteerIngest) throw new Error("transcript write failed for: use metric units");
       if (message?.role === "assistant") {
-        expect(host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" })).toMatchObject({
+        expect(
+          host.steerService.enqueue({
+            sessionId: "session-1",
+            expectedTurnId: "turn-1",
+            instruction: "use metric units",
+          }),
+        ).toMatchObject({
           accepted: true,
         });
       }
@@ -2710,7 +2730,13 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     )) {
       chunks.push(chunk);
       if (chunk.type === "approval_required") {
-        expect(host.steerService.enqueue({ sessionId: "session-1", instruction: "use metric units" })).toMatchObject({
+        expect(
+          host.steerService.enqueue({
+            sessionId: "session-1",
+            expectedTurnId: "turn-1",
+            instruction: "use metric units",
+          }),
+        ).toMatchObject({
           accepted: true,
         });
       }
@@ -2739,7 +2765,7 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     let drainError: unknown;
     host.turnRuntime.runStream = vi.fn(async function* (input: ChatTurnAgentRunnerInput) {
       for (const instruction of ["first", "second", "third"]) {
-        host.steerService.enqueue({ sessionId: "session-1", instruction });
+        host.steerService.enqueue({ sessionId: "session-1", expectedTurnId: "turn-1", instruction });
       }
       drainError = await input.drainSteers?.().catch((error: unknown) => error);
       yield answer("Answer.");
@@ -2773,9 +2799,16 @@ describe("streamPreparedAgentChatTurn mid-turn steers", () => {
     const close = steerService.closeActiveTurn.bind(steerService);
     let sentAfterClose: unknown;
     vi.spyOn(steerService, "closeActiveTurn").mockImplementation((input) => {
-      expect(steerService.enqueue({ sessionId: "session-1", instruction: "sent before close" }).accepted).toBe(true);
+      expect(
+        steerService.enqueue({ sessionId: "session-1", expectedTurnId: "turn-1", instruction: "sent before close" })
+          .accepted,
+      ).toBe(true);
       close(input);
-      sentAfterClose = steerService.enqueue({ sessionId: "session-1", instruction: "sent after close" });
+      sentAfterClose = steerService.enqueue({
+        sessionId: "session-1",
+        expectedTurnId: "turn-1",
+        instruction: "sent after close",
+      });
     });
 
     await runDirectTurn(host);

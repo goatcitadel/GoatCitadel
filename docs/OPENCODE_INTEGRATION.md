@@ -46,6 +46,13 @@ verification result. Independently inspect the actual diff and run checks before
 claiming implementation success. A timeout or cancellation can leave partial
 changes, so inspect before retrying. No automatic replay is added.
 
+The JSONL reader accepts completed edit reports in both the
+[1.18.31 format](https://github.com/anomalyco/opencode/blob/014614d35b397775e5d397a490fc72368c894ec2/packages/opencode/src/tool/edit.ts#L181-L211)
+and the [2.5.1 CLI envelope](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/cli/test/run/noninteractive.test.ts#L395-L419).
+If it cannot recognize a file report, it retains the step and marks the
+projection incomplete. An empty list in that case says nothing about which
+files actually changed.
+
 ## Source comparison
 
 Reviewed OpenCode at `ebb7b76eca82342642c78645109e865614533827`, particularly

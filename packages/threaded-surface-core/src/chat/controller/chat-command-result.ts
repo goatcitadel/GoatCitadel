@@ -22,11 +22,13 @@ export async function runChatQueueCommand(
   {
     current,
     sessionId,
+    expectedTurnId,
     pushLocalNotice,
     setUiError,
     setQueuedOutbound,
-  }: Pick<ResultOwner, "current" | "sessionId" | "pushLocalNotice"> &
-    ChatCommandExecutionInput["scopedErrors"] &
+  }: Pick<ResultOwner, "current" | "sessionId" | "pushLocalNotice"> & {
+    expectedTurnId?: string;
+  } & ChatCommandExecutionInput["scopedErrors"] &
     ChatCommandExecutionInput["orchestration"],
 ): Promise<void> {
   if (!current()) return;
@@ -36,14 +38,17 @@ export async function runChatQueueCommand(
     return;
   }
   if (command.kind === "steer") {
+    if (!expectedTurnId) {
+      pushLocalNotice("No active reply is ready for instructions. Check the conversation and try again.", "warning");
+      return;
+    }
     try {
-      const response = await steerChatSession(sessionId, { instruction: command.text });
+      const response = await steerChatSession(sessionId, { instruction: command.text, expectedTurnId });
+      const accepted = response.accepted && response.turnId === expectedTurnId && response.sessionId === sessionId;
       if (current())
         pushLocalNotice(
-          response.accepted
-            ? "Steering instruction queued."
-            : (response.reason ?? "Steering instruction not accepted."),
-          response.accepted ? "success" : "warning",
+          accepted ? "Steering instruction queued." : (response.reason ?? "Steering instruction not accepted."),
+          accepted ? "success" : "warning",
         );
     } catch (cause) {
       if (current()) setUiError(cause instanceof Error ? cause.message : "Failed to send steering instruction.");

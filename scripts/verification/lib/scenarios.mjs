@@ -517,13 +517,10 @@ export async function runChannelConnectionReviewLane(context) {
   await runChannelConnectionReviewLaneImpl(context, verificationLaneDeps());
 }
 
-// Scope caveat (Phase 6 doc-truth): this lane proves the channel-AGNOSTIC durable
-// delivery runtime — idempotency dedup, retry backoff, overdue→stale, delivery-attempt
-// persistence, the comms HTTP route, and workspace-scoped channel memory lookup — via
-// channel-delivery-runtime-service.test.ts, chat-command-service.runtime.test.ts,
-// routes/comms.test.ts, and comms-delivery-repo.test.ts. It intentionally does NOT
-// exercise concrete channel adapters (Telegram/Discord/Slack) end-to-end; per-adapter
-// send/inbound/voice behavior is covered by each adapter's own service tests, not here.
+// Covers durable retries, deduplication, stale deliveries, attempt persistence,
+// the comms HTTP route and workspace-scoped memory lookup. A loopback receiver
+// also checks Telegram text, reply targets and multipart uploads across restart
+// in channel-delivery-part-service.test.ts. Live provider behavior remains unverified.
 export async function runAgenticChannelsRuntimeLane(context) {
   await runAgenticProofScenario(context, {
     profile: "channels",

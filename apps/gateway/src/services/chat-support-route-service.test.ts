@@ -115,9 +115,9 @@ describe("ChatSupportRouteService", () => {
       method: "updateChatSessionSpecialistCandidate",
       args: ["session-1", "candidate-1", { status: "accepted" }],
     });
-    expect(service.submitChatSteerInstruction("session-1", { instruction: "focus" })).toEqual({
+    expect(service.submitChatSteerInstruction("session-1", { expectedTurnId: "t-1", instruction: "focus" })).toEqual({
       method: "submitChatSteerInstruction",
-      args: ["session-1", { instruction: "focus" }],
+      args: ["session-1", { expectedTurnId: "t-1", instruction: "focus" }],
     });
     expect(service.getChatSessionGoal("session-1")).toEqual({
       method: "getChatSessionGoal",

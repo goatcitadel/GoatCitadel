@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { ConflictError, NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError, ToolExecutionError, ValidationError } from "@goatcitadel/contracts";
+import { idempotencyHeaderPlugin } from "../plugins/idempotency.js";
 import { registerChatSessionRoutes } from "./chat.sessions.js";
 
 describe("chat session routes", () => {
@@ -34,6 +35,72 @@ describe("chat session routes", () => {
       ).toBe(400);
     }
     expect((await app.inject({ method: "GET", url: `${url}&cursor=x` })).statusCode).toBe(400);
+  });
+
+  it("blocks replay after a Workbench write and returns safe recovery instructions", async () => {
+    const service = createChatSessionsService();
+    const completed = new Set<string>();
+    app = Fastify();
+    await app.register(idempotencyHeaderPlugin, {
+      mutationStore: {
+        claim: async (input) => {
+          const now = new Date().toISOString();
+          const record = {
+            ...input,
+            actorScope: input.actorScope ?? "",
+            claimToken: input.idempotencyKey,
+            createdAt: now,
+            updatedAt: now,
+          };
+          return completed.has(input.idempotencyKey)
+            ? { outcome: "duplicate", record: { ...record, status: "completed" } }
+            : { outcome: "claimed", claimKind: "new", record: { ...record, status: "pending" } };
+        },
+        markCompleted: async ({ idempotencyKey }) => {
+          completed.add(idempotencyKey);
+          return true;
+        },
+        markFailed: async ({ idempotencyKey }) => completed.delete(idempotencyKey),
+      },
+    });
+    app.decorate("services", { chatSessions: service } as never);
+    registerChatSessionRoutes(app);
+    const patch = { patch: "diff --git a/a b/a" };
+    const review = { expectedRevision: "a".repeat(64) };
+    const post = (path: string, payload: object) =>
+      app!.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/workbench/" + path,
+        headers: { "idempotency-key": "test-" + path },
+        payload,
+      });
+    service.applyChatSessionWorkbenchPatch.mockRejectedValueOnce(new ValidationError({ message: "Invalid patch." }));
+    expect((await post("patch/apply", patch)).statusCode).toBe(400);
+    expect(completed.size).toBe(0);
+    for (const [path, run, payload] of [
+      ["patch/apply", service.applyChatSessionWorkbenchPatch, patch],
+      ["revert-file", service.revertChatSessionWorkbenchFile, { ...review, path: "a" }],
+      ["revert-all", service.revertChatSessionWorkbenchChanges, review],
+    ] as const) {
+      run.mockRejectedValueOnce(
+        Object.assign(
+          new ToolExecutionError({
+            message: "Refresh and inspect the files before retrying.",
+            details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+          }),
+          { mutationCommitted: true, cause: new Error("internal failure") },
+        ),
+      );
+      const response = await post(path, payload);
+      expect(response.statusCode).toBe(500);
+      expect(response.json()).toMatchObject({
+        error: "Refresh and inspect the files before retrying.",
+        details: { reason: "WORKBENCH_WRITE_UNCONFIRMED" },
+      });
+      expect(response.body).not.toContain("internal failure");
+      expect((await post(path, payload)).statusCode).toBe(409);
+    }
+    expect(service.applyChatSessionWorkbenchPatch).toHaveBeenCalledTimes(2);
   });
 
   it("wires session, workbench, artifact, and knowledge routes to chat session services", async () => {
@@ -329,11 +396,27 @@ describe("chat session routes", () => {
       app.inject({
         method: "POST",
         url: "/api/v1/chat/sessions/sess-1/workbench/revert-file",
-        payload: { path: "README.md" },
+        payload: { path: "README.md", expectedRevision: "a".repeat(64) },
       }),
     ).resolves.toMatchObject({ statusCode: 200 });
     await expect(
       app.inject({ method: "POST", url: "/api/v1/chat/sessions/sess-1/workbench/revert-all" }),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    await expect(
+      app.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/workbench/revert-file",
+        payload: { path: "README.md" },
+      }),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(chatSessions.revertChatSessionWorkbenchChanges).not.toHaveBeenCalled();
+    expect(chatSessions.revertChatSessionWorkbenchFile).toHaveBeenCalledTimes(1);
+    await expect(
+      app.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/workbench/revert-all",
+        payload: { expectedRevision: "c".repeat(64) },
+      }),
     ).resolves.toMatchObject({ statusCode: 200 });
 
     await expect(

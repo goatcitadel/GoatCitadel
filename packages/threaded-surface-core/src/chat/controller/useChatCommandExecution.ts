@@ -3,7 +3,7 @@ import { parseChatCommand } from "@goatcitadel/mission-control-shared/api/client
 import { getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
 import { useCallback } from "react";
-import { parseBtwCommand, parseQueueCommand } from "../chat-page-pure-helpers";
+import { parseBtwCommand, parseQueueCommand, resolveChatSteerTurnId } from "../chat-page-pure-helpers";
 import { useBtwSideChatController } from "../useBtwSideChatController";
 import { useChatChangePlanState } from "../useChatChangePlanState";
 import { useChatSessionData } from "../useChatSessionData";
@@ -75,8 +75,10 @@ export function useChatCommandExecution({
 
       const queueCommand = parseQueueCommand(commandText);
       if (queueCommand) {
+        const expectedTurnId = resolveChatSteerTurnId(sessionId, thread);
         const { runChatQueueCommand } = await import("./chat-command-result.js");
         return await runChatQueueCommand(queueCommand, {
+          expectedTurnId,
           current,
           sessionId,
           pushLocalNotice,
@@ -109,9 +111,7 @@ export function useChatCommandExecution({
       });
     },
     [
-      thread?.turns,
-      thread?.selectedTurnId,
-      thread?.activeLeafTurnId,
+      thread,
       setPrefs,
       pushLocalNotice,
       openBtwSideChat,

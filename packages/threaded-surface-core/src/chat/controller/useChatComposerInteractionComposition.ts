@@ -2,6 +2,7 @@ import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
 import { useCallback, useMemo } from "react";
 import type { ComposerPaletteItem } from "../composer-palette";
 import { useChatComposerInteractions } from "../useChatComposerInteractions";
+import { resolveChatSteerTurnId } from "../chat-page-pure-helpers";
 import { useChatGoalActions } from "../useChatGoalActions";
 import { useDeferredChatMultimodalControls } from "../useDeferredChatMultimodalControls";
 import { useChatComposerSendIntent } from "./useChatComposerSendIntent";
@@ -227,7 +228,15 @@ export function useChatComposerInteractionComposition({
     sendVoiceText,
   });
   const goalActions = useChatGoalActions({
+    workspaceId,
     selectedSessionId: selection.selectedSessionId,
+    selectedSessionRevisionRef: selection.selectedSessionRevisionRef,
+    selectedSessionIntentRef: selection.selectedSessionIntentRef,
+    expectedTurnId: resolveChatSteerTurnId(
+      selection.selectedSessionId,
+      session.sessionData.thread,
+      coordination.activeStreamRef.current,
+    ),
     selectedSession: session.threadController.selectedSession,
     historyView: selection.historyView,
     loadSidebar: session.loadSidebar,

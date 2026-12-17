@@ -136,15 +136,27 @@ export function parseOpenCodeRunOutput(stdout: string): OpenCodeRunSummary | und
       if (state.status === "error") result.error ??= text(state.error, 500) ?? `${tool} failed.`;
       // Proposed changes and failed tools never become a reported changed file.
       if (state.status !== "completed" || !["edit", "write", "apply_patch"].includes(tool)) continue;
-      const metadata = record(state.metadata);
+      const envelope = record(state.metadata);
+      // OpenCode 2.x wraps compact result metadata alongside the tool's display content.
+      const metadata = record(envelope?.metadata) ?? envelope;
       const input = record(state.input);
+      const legacyFile = record(metadata?.filediff);
       const candidates = Array.isArray(metadata?.files)
-        ? metadata.files.slice(0, MAX_FILES + 1)
-        : [record(metadata?.filediff) ?? { filePath: input?.filePath, patch: metadata?.diff }];
-      for (const candidate of candidates) {
+        ? metadata.files
+        : legacyFile
+          ? [legacyFile]
+          : typeof metadata?.diff === "string" && metadata.diff.trim()
+            ? [{ filePath: input?.filePath ?? input?.path, patch: metadata.diff }]
+            : [];
+      if (!candidates.length || candidates.length > MAX_FILES) result.truncated = true;
+      for (const candidate of candidates.slice(0, MAX_FILES)) {
         const file = record(candidate);
-        const filePath = text(file?.relativePath ?? file?.file ?? file?.filePath, 300);
-        if (!filePath) continue;
+        const reportedPath = file?.relativePath ?? file?.file ?? file?.filePath;
+        const filePath = text(reportedPath, 300);
+        if (!filePath || (typeof reportedPath === "string" && reportedPath.length > 300)) {
+          result.truncated = true;
+          continue;
+        }
         if (files.size >= MAX_FILES && !files.has(filePath)) {
           result.truncated = true;
           continue;

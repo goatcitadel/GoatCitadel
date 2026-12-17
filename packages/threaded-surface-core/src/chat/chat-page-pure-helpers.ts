@@ -9,6 +9,8 @@ import type { Dispatch, SetStateAction } from "react";
 import {
   applyChatModePresetToPatch,
   CHAT_MODE_PRESETS,
+  isChatTurnActiveStatus,
+  type ChatThreadResponse,
   type ChatCapabilityUpgradeSuggestion,
   type ChatGeneratedArtifactRecord,
   type ChatMode,
@@ -495,6 +497,19 @@ export function parseBtwCommand(draft: string): BtwCommand | null {
  * deferred follow-up requested with `/queue followup` or `/queue collect`.
  */
 export type MidTurnDisposition = "idle" | "steer" | "queue";
+
+/** Keep the turn the operator saw. A stream awaiting its first event must never inherit a prior turn ID. */
+export function resolveChatSteerTurnId(
+  sessionId: string | null,
+  thread: ChatThreadResponse | null | undefined,
+  stream?: { sessionId: string; turnId?: string } | null,
+): string | undefined {
+  if (!sessionId) return undefined;
+  if (stream) return stream.sessionId === sessionId ? stream.turnId : undefined;
+  if (thread?.sessionId !== sessionId) return undefined;
+  const latest = thread.turns.at(-1);
+  return latest?.trace && isChatTurnActiveStatus(latest.trace.status) ? latest.turnId : undefined;
+}
 
 /**
  * Resolves whether a draft is a normal send, an in-flight steering message, or

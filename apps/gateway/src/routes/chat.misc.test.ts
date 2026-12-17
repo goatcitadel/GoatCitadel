@@ -25,6 +25,24 @@ describe("chat misc routes", () => {
     return app;
   }
 
+  it("requires the reviewed turn when steering an active session", async () => {
+    const submitChatSteerInstruction = vi.fn(async () => ({ accepted: true }));
+    const server = createApp({ submitChatSteerInstruction });
+    const url = "/api/v1/chat/sessions/session-1/steer";
+    for (const expectedTurnId of [undefined, "  ", "x".repeat(257)]) {
+      const response = await server.inject({
+        method: "POST",
+        url,
+        payload: { instruction: "continue", expectedTurnId },
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(submitChatSteerInstruction).not.toHaveBeenCalled();
+    const payload = { instruction: "continue", expectedTurnId: "turn-1" };
+    expect((await server.inject({ method: "POST", url, payload })).statusCode).toBe(200);
+    expect(submitChatSteerInstruction).toHaveBeenCalledWith("session-1", payload);
+  });
+
   it("answers 404 when the goal of a missing conversation is read", async () => {
     const getChatSessionGoal = vi.fn(async () => {
       throw new NotFoundError({ entity: "Chat session", id: "sess_doesnotexist" });
