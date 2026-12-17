@@ -844,10 +844,15 @@ function assertValidProfile(input: ChatTurnCapabilityProfileRecord): void {
     toolBindings.set(tool.modelName, tool.canonicalName);
     canonicalNames.add(tool.canonicalName);
   }
+  const seenAllowModelNames = new Set<string>();
   for (const binding of input.selection.modelNameAllowMap) {
     if (toolBindings.get(binding.modelName) !== binding.canonicalName) {
       throw new Error("Capability profile model-name allow-map contains a non-selected tool.");
     }
+    if (seenAllowModelNames.has(binding.modelName)) {
+      throw new Error("Capability profile model-name allow-map contains a duplicate tool.");
+    }
+    seenAllowModelNames.add(binding.modelName);
   }
   if (input.selection.allowedFallbacks.length > 8) {
     throw new Error("Capability profile contains too many fallback targets.");
@@ -1209,9 +1214,9 @@ function assertSecretFree(value: unknown): void {
       if (RAW_SECRET_PATTERNS.some((pattern) => pattern.test(current))) {
         throw new Error(`Capability profile contains secret-like material at ${path}.`);
       }
-      // The user part ends at its first ":" after the first character, so the
+      // The username can be empty and ends at its first ":", so the
       // match cannot try every ":" as the split point (quadratic before).
-      if (/^(?:https?|git\+https):\/\/[^/@\s][^/@\s:]*:[^/@\s]+@/i.test(current)) {
+      if (/^(?:https?|git\+https):\/\/[^/@\s:]*:[^/@\s]+@/i.test(current)) {
         throw new Error(`Capability profile contains credential-bearing source material at ${path}.`);
       }
       if (rejectScalar && current.trim().length > 0) {

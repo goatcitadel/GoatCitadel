@@ -11,6 +11,24 @@ describe("sanitizeChannelOutboundMessage", () => {
     expect(result.removedBlockCount).toBe(2);
   });
 
+  it.each(["<THINK>outer<think>inner</think>hidden</THINK>", "[THINK]outer[think]inner[/think]hidden[/THINK]"])(
+    "removes nested internal markup without shifting Unicode offsets",
+    (block) => {
+      const prefix = "İ".repeat(10);
+      expect(sanitizeChannelOutboundMessage(prefix + block + "visible")).toMatchObject({
+        message: prefix + "visible",
+        removedBlockCount: 1,
+      });
+    },
+  );
+
+  it("keeps the message within a limit smaller than the truncation marker", () => {
+    expect(sanitizeChannelOutboundMessage("abcdefghijklmnopqrstuvwxyz", { maxLength: 10 })).toMatchObject({
+      message: "abcdefghij",
+      truncated: true,
+    });
+  });
+
   it("removes internal html comments without stripping ordinary comments", () => {
     const result = sanitizeChannelOutboundMessage("Visible <!--thinking secret -->done <!-- public note -->");
 

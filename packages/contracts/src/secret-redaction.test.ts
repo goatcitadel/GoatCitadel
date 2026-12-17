@@ -2,6 +2,50 @@ import { describe, expect, it } from "vitest";
 import { redactSecretText, redactStructuredSecrets } from "./secret-redaction.js";
 
 describe("redactSecretText", () => {
+  it("replaces configured secrets once and treats custom replacement text literally", () => {
+    const secret = "LONG_VARIABLE_NAME";
+    expect(redactSecretText(secret, { env: { LONG_VARIABLE_NAME: secret } })).toEqual({
+      value: "[REDACTED]",
+      redactionCount: 1,
+    });
+    const replacement = secret + "-$&";
+    expect(
+      redactSecretText(secret + " " + secret, {
+        env: { LONG_VARIABLE_NAME: secret },
+        envValueReplacement: () => replacement,
+      }),
+    ).toEqual({ value: replacement + " " + replacement, redactionCount: 2 });
+  });
+
+  it("preserves a long assignment's prefix unless whole-assignment redaction is requested", () => {
+    const input = "SETTING=abcdefghijklmnop";
+    expect(redactSecretText(input).value).toBe("SETTING=[REDACTED]");
+    expect(redactSecretText(input, { redactEnvAssignmentsAsWhole: true }).value).toBe("[REDACTED]");
+  });
+
+  it("checks safe-shaped identifiers for configured environment secrets", () => {
+    const input = { runId: "abcdefghijklmnop", tokenId: "normal-id" };
+    expect(redactStructuredSecrets(input, { env: { API_KEY: input.runId } })).toMatchObject({
+      value: { runId: "[REDACTED]", tokenId: "normal-id" },
+      redactions: [{ path: "$.runId", reason: "secret_text" }],
+    });
+  });
+
+  it.each([
+    ["github_pat_", 20],
+    ["glpat-", 20],
+    ["npm_", 36],
+    ["hf_", 30],
+    ["sk_live_", 16],
+    ["rk_live_", 16],
+  ])("redacts the %s token format under safe identifier keys", (prefix, length) => {
+    const credential = prefix + "x".repeat(length);
+    expect(redactStructuredSecrets({ runId: credential, tokenId: credential }).value).toEqual({
+      runId: "[REDACTED]",
+      tokenId: "[REDACTED]",
+    });
+  });
+
   it("redacts an explicitly stated personal password without rejecting security vocabulary", () => {
     const result = redactSecretText("my password is synthetic-OnlyForTests-49819!");
     expect(result.value).toBe("my password is [REDACTED]");
