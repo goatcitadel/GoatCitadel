@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import fsSync from "node:fs";
+import fsSync, { type BigIntStats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -35,7 +35,9 @@ import { digestBackupFile } from "./backup-file-digest.js";
 import {
   assertBackupDestination,
   assertUnpublishedBackupDestination,
+  ownsBackupStage,
   publishRestoredFile,
+  publishStagedBackup,
 } from "./backup-restore-destination.js";
 import { ensurePathWithinRoot, materializeBackupArchive } from "./backup-published-identity.js";
 import { LatestBackupTrustReader, type LatestBackupTrustInspection } from "./backup-trust-inspection.js";
@@ -416,12 +418,12 @@ export class BackupRetentionService {
     const tempDir = `${outputPath}.tmp-${randomUUID().slice(0, 8)}`;
     ensurePathWithinRoot(tempDir, backupDir);
     const payloadDir = path.join(tempDir, "payload");
-    let stagingOwned = false;
+    let staging: BigIntStats | undefined;
     let published = false;
     try {
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
       await fs.mkdir(tempDir, { mode: 0o700 });
-      stagingOwned = true;
+      staging = await fs.lstat(tempDir, { bigint: true });
       await fs.mkdir(payloadDir, { mode: 0o700 });
 
       const { driver, postgres } = this.config.assistant.database;
@@ -464,8 +466,7 @@ export class BackupRetentionService {
       const manifestRaw = `${JSON.stringify(manifest, null, 2)}\n`;
       await fs.writeFile(manifestPath, manifestRaw, "utf8");
 
-      await assertUnpublishedBackupDestination(backupDir, outputPath);
-      await fs.rename(tempDir, outputPath);
+      await publishStagedBackup(backupDir, tempDir, outputPath, staging);
       published = true;
 
       return {
@@ -475,7 +476,7 @@ export class BackupRetentionService {
         manifest,
       };
     } finally {
-      if (stagingOwned && !published) {
+      if (!published && staging && (await ownsBackupStage(tempDir, staging).catch(() => false))) {
         await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
       }
     }

@@ -16,6 +16,7 @@ import {
   inspectProcessBindingWithRetry,
   queryProcessCreationIdentity,
   readManagedStateFile,
+  stopVerifiedManagedProcesses,
   withManagedLifecycleLock,
 } from "./managed-runtime-lifecycle.mjs";
 
@@ -305,6 +306,74 @@ test("Windows binds a direct service PID from its creation time with CIM fallbac
   } finally {
     spawnSync.mock.restore();
     syncBuiltinESMExports();
+  }
+});
+
+test("a direct Windows service may still be exiting after taskkill returns", async () => {
+  const service = { pid: 41, processIdentity: "windows:1", servingPid: 41, servingProcessIdentity: "windows:1" };
+  const owner = { status: "running", identity: service.processIdentity };
+  const readings = [owner, owner, { status: "unavailable" }, { status: "missing" }];
+  const stopped = [];
+  const complete = await stopVerifiedManagedProcesses(service, {
+    probe: () => readings.shift(),
+    stop: (pid, identity) => stopped.push([pid, identity]),
+    retryDelaysMs: [1, 1],
+  });
+  assert.equal(complete, true);
+  assert.deepEqual(stopped, [[41, "windows:1"]]);
+  assert.equal(readings.length, 0);
+});
+
+test("an unknown, replaced or conflicting process identity never authorizes a stop", async () => {
+  const service = { pid: 41, processIdentity: "windows:1", servingPid: 41, servingProcessIdentity: "windows:1" };
+  const stop = () => assert.fail("the original identity was not confirmed");
+  const probe = () => ({ status: "running", identity: "windows:2" });
+  assert.equal(await stopVerifiedManagedProcesses(service, { stop, probe }), true);
+  assert.equal(await stopVerifiedManagedProcesses(service, { stop, probe: () => ({ status: "unavailable" }) }), false);
+  const conflicting = { ...service, servingProcessIdentity: "windows:2" };
+  assert.equal(await stopVerifiedManagedProcesses(conflicting, { stop, probe }), false);
+});
+
+test("waits for the verified wrapper and never stops a reused serving PID", async () => {
+  const service = { pid: 41, processIdentity: "windows:1", servingPid: 42, servingProcessIdentity: "windows:2" };
+  for (const replaced of [true, false]) {
+    const owner = { status: "running", identity: service.processIdentity };
+    const child = { status: "running", identity: replaced ? "windows:3" : service.servingProcessIdentity };
+    const readings = [owner, owner, { status: "missing" }, child, { status: "missing" }];
+    const calls = [];
+    const complete = await stopVerifiedManagedProcesses(service, {
+      probe: (pid) => {
+        calls.push(`check ${pid}`);
+        return readings.shift();
+      },
+      stop: (pid) => calls.push(`stop ${pid}`),
+      retryDelaysMs: [1],
+    });
+    assert.equal(complete, true);
+    assert.deepEqual(calls, [
+      "check 41", "stop 41", "check 41", "check 41", "check 42",
+      ...(replaced ? [] : ["stop 42", "check 42"]),
+    ]);
+  }
+});
+
+test("a persistent or unverified owner blocks shutdown without targeting the child", async () => {
+  const service = { pid: 41, processIdentity: "windows:1", servingPid: 42, servingProcessIdentity: "windows:2" };
+  const owner = { status: "running", identity: service.processIdentity };
+  for (const observation of [owner, { status: "unavailable" }]) {
+    const stops = [];
+    let checks = 0;
+    const complete = await stopVerifiedManagedProcesses(service, {
+      probe: (pid) => {
+        assert.equal(pid, 41);
+        return checks++ === 0 ? owner : observation;
+      },
+      stop: (pid) => stops.push(pid),
+      retryDelaysMs: [1, 1],
+    });
+    assert.equal(complete, false);
+    assert.equal(checks, 4);
+    assert.deepEqual(stops, [41]);
   }
 });
 

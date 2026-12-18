@@ -165,6 +165,38 @@ export function queryProcessCreationIdentity(pid) {
   return { status: "running", identity: binding.rootIdentity };
 }
 
+// The caller holds the lifecycle lock and has verified the endpoint and its metadata.
+// Windows can return from taskkill before the process handle is signaled. Recheck
+// creation identities, never repeat a stop merely because an exit is pending.
+export async function stopVerifiedManagedProcesses(
+  { pid, processIdentity, servingPid, servingProcessIdentity },
+  { stop, probe = queryProcessCreationIdentity, retryDelaysMs = process.platform === "win32" ? [25, 50, 100, 200, 400, 500] : [] },
+) {
+  const targets = [[pid, processIdentity]];
+  if (servingPid !== pid) targets.push([servingPid, servingProcessIdentity]);
+  else if (servingProcessIdentity !== processIdentity) return false;
+
+  for (const [target, identity] of targets) {
+    const exited = (current) =>
+      current.status === "missing" ||
+      (current.status === "running" && Boolean(current.identity) && current.identity !== identity);
+    const before = probe(target);
+    if (exited(before)) continue;
+    if (before.status !== "running" || before.identity !== identity) return false;
+
+    stop(target, identity);
+    let current = probe(target);
+    for (const pause of retryDelaysMs) {
+      if (exited(current)) break;
+      await delay(pause);
+      current = probe(target);
+    }
+    // Do not touch a serving child or remove metadata until its parent has exited.
+    if (!exited(current)) return false;
+  }
+  return true;
+}
+
 export function inspectProcessBinding({ rootPid, servingPid, maxDepth = 64 }) {
   if (![rootPid, servingPid].every((value) => Number.isSafeInteger(value) && value > 0)) {
     return { status: "missing" };

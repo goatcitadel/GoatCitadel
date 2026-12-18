@@ -1,6 +1,8 @@
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { ensurePathWithinRoot } from "./backup-published-identity.js";
 
 export async function assertUnpublishedBackupDestination(root: string, target: string): Promise<void> {
@@ -38,6 +40,44 @@ export async function assertBackupDestination(
     canonicalRoot ??= canonical;
     if (path.relative(path.join(canonicalRoot, ...relative.slice(0, depth)), canonical)) {
       throw new Error(`Backup destination resolves outside its expected path: ${current}`);
+    }
+  }
+}
+
+export async function ownsBackupStage(directory: string, expected: BigIntStats): Promise<boolean> {
+  const current = await fs.lstat(directory, { bigint: true });
+  return (
+    current.isDirectory() &&
+    !current.isSymbolicLink() &&
+    current.dev === expected.dev &&
+    current.ino === expected.ino &&
+    current.birthtimeNs === expected.birthtimeNs
+  );
+}
+
+// A Windows reader may briefly hold a staged file open. Retry only the final rename,
+// never the snapshot, and do not publish over a destination created while waiting.
+export async function publishStagedBackup(
+  root: string,
+  staged: string,
+  target: string,
+  identity: BigIntStats,
+): Promise<void> {
+  const backoffMs = [25, 50, 100, 200, 400, 500];
+  for (let attempt = 0; ; attempt++) {
+    if (!(await ownsBackupStage(staged, identity)))
+      throw new Error("Backup staging directory changed before publication.");
+    await assertUnpublishedBackupDestination(root, target);
+    try {
+      await fs.rename(staged, target);
+      return;
+    } catch (error) {
+      const pause = backoffMs[attempt];
+      const code = (error as NodeJS.ErrnoException).code;
+      if (os.platform() !== "win32" || pause === undefined || !["EPERM", "EBUSY", "EACCES"].includes(code ?? "")) {
+        throw error;
+      }
+      await delay(pause);
     }
   }
 }

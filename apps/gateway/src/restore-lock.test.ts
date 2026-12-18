@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -40,7 +42,7 @@ async function writeMarker(
   holder: "restore" | "gateway",
   pid: number,
   hostname = os.hostname(),
-  fields: { startedAt?: string; pidNamespace?: string | null } = {},
+  fields: { startedAt?: string; pidNamespace?: string | null; windowsCreationTime?: string | undefined } = {},
 ): Promise<string> {
   const lockDir = path.join(rootDir, RESTORE_LOCK_DIRECTORY);
   await fs.mkdir(lockDir, { recursive: true });
@@ -54,13 +56,18 @@ async function writeMarker(
       pid,
       hostname,
       startedAt: fields.startedAt ?? "2026-11-30T12:00:00.000Z",
+      windowsCreationTime: fields.windowsCreationTime,
       ...(pidNamespace ? { pidNamespace } : {}),
     })}\n`,
   );
   return markerPath;
 }
 
-const onlyDeadPidIsGone = { isProcessAlive: (pid: number) => pid !== DEAD_PID };
+const onlyDeadPidIsGone = {
+  isProcessAlive: (pid: number) => pid !== DEAD_PID,
+  // Fake PIDs have no relationship to the processes on the test machine.
+  windowsCreationTime: async () => undefined,
+};
 
 describe("restore lock", () => {
   it("refuses a second restore while the first holds the lock, and allows one after release", async () => {
@@ -91,6 +98,7 @@ describe("restore lock", () => {
         hostname: os.hostname(),
         startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u),
         ...(ownPidNamespace ? { pidNamespace: ownPidNamespace } : {}),
+        ...(process.platform === "win32" ? { windowsCreationTime: expect.stringMatching(/^\d{18}$/u) } : {}),
       });
     } finally {
       await lock.release();
@@ -230,12 +238,109 @@ describe("restore lock", () => {
     const beforeThisProcess = new Date(Date.now() - process.uptime() * 1000 - 60_000).toISOString();
     const reused = await writeMarker(rootDir, "gateway", process.pid, os.hostname(), {
       startedAt: beforeThisProcess,
+      ...(process.platform === "win32" ? { windowsCreationTime: "130000000000000000" } : {}),
     });
 
     const lock = await acquireRestoreLock(rootDir);
     await lock.release();
 
     await expect(fs.stat(reused)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["gateway", "restore"] as const)("clears a %s marker when Windows reassigned its PID", async (holder) => {
+    const rootDir = await makeRoot();
+    const original = "134250420000000000";
+    const current = "134250420000000001";
+    const stale = await writeMarker(rootDir, holder, 4242, os.hostname(), { windowsCreationTime: original });
+    const query = vi.fn(async () => current);
+    const lock = await acquireRestoreLock(rootDir, { ...onlyDeadPidIsGone, windowsCreationTime: query });
+    try {
+      expect(query).toHaveBeenCalledWith(4242);
+      await expect(fs.stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+      // A different, live marker must still block publication on the final check.
+      await writeMarker(rootDir, "gateway", 4242, os.hostname(), { windowsCreationTime: current });
+      await expect(lock.confirm()).rejects.toThrow("GoatCitadel is running");
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it.runIf(process.platform === "win32")(
+    "distinguishes a previous Windows PID owner from the live child using its creation time",
+    async () => {
+      const rootDir = await makeRoot();
+      const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { windowsHide: true, timeout: 15_000 });
+      await once(child, "spawn");
+      const closed = once(child, "close");
+      try {
+        const pid = child.pid!;
+        const past = new Date(Date.now() - 60_000).toISOString();
+        const stale = await writeMarker(rootDir, "gateway", pid, os.hostname(), {
+          startedAt: past,
+          windowsCreationTime: "130000000000000000",
+        });
+        const lock = await acquireRestoreLock(rootDir);
+        await lock.release();
+        await expect(fs.stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+        // A legacy marker has no independent process identity, even if its clock was behind.
+        await writeMarker(rootDir, "gateway", pid, os.hostname(), { startedAt: past });
+        await expect(acquireRestoreLock(rootDir)).rejects.toThrow("GoatCitadel is running");
+        expect(child.exitCode).toBeNull();
+      } finally {
+        child.stdin.end();
+        await closed;
+      }
+    },
+    20_000,
+  );
+
+  it.each(["restore", "gateway"] as const)("keeps a live %s across a backward clock step", async (holder) => {
+    const rootDir = await makeRoot();
+    const creation = "134250420000000000";
+    const marker = await writeMarker(rootDir, holder, 4242, os.hostname(), {
+      startedAt: "2020-01-01T00:00:00.000Z",
+      windowsCreationTime: creation,
+    });
+    const options = { ...onlyDeadPidIsGone, windowsCreationTime: async () => creation };
+    if (holder === "restore") {
+      await expect(claimGatewayRun(rootDir, options)).rejects.toBeInstanceOf(RestoreInProgressError);
+    }
+    await expect(acquireRestoreLock(rootDir, options)).rejects.toThrow(/restore|GoatCitadel is running/u);
+    await expect(fs.stat(marker)).resolves.toBeTruthy();
+  });
+
+  it("requires a valid creation identity on both sides before clearing a live PID", async () => {
+    const rootDir = await makeRoot();
+    const marker = await writeMarker(rootDir, "restore", 4242, os.hostname(), {
+      windowsCreationTime: "134250420000000000",
+    });
+    for (const observed of [undefined, "", "malformed", "0"]) {
+      await expect(
+        claimGatewayRun(rootDir, { ...onlyDeadPidIsGone, windowsCreationTime: async () => observed }),
+      ).rejects.toBeInstanceOf(RestoreInProgressError);
+    }
+    for (const recorded of [undefined, "malformed", "0"]) {
+      await writeMarker(rootDir, "restore", 4242, os.hostname(), {
+        startedAt: "2020-01-01T00:00:00.000Z",
+        windowsCreationTime: recorded,
+      });
+      await expect(
+        claimGatewayRun(rootDir, { ...onlyDeadPidIsGone, windowsCreationTime: async () => "134250420000000001" }),
+      ).rejects.toBeInstanceOf(RestoreInProgressError);
+    }
+    await expect(fs.stat(marker)).resolves.toBeTruthy();
+  });
+
+  it("does not use a local process time for a foreign or malformed marker", async () => {
+    const rootDir = await makeRoot();
+    const start = vi.fn(async () => "134250420000000001");
+    const options = { ...onlyDeadPidIsGone, windowsCreationTime: start };
+    const identity = { windowsCreationTime: "134250420000000000" };
+    const foreign = await writeMarker(rootDir, "gateway", 4242, "remote", identity);
+    const malformed = await writeMarker(rootDir, "gateway", 4243, os.hostname(), { ...identity, startedAt: "2020" });
+    await expect(acquireRestoreLock(rootDir, options)).rejects.toThrow("GoatCitadel is running");
+    expect(start).not.toHaveBeenCalled();
+    expect(await listMarkers(rootDir)).toEqual([path.basename(foreign), path.basename(malformed)]);
   });
 
   it("refreshes a held lock so it does not go stale", async () => {

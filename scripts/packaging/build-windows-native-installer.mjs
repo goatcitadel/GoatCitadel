@@ -173,6 +173,16 @@ export function renderIss({
   outDir: currentOutDir,
   payloadValidatorPath: currentPayloadValidatorPath = payloadValidatorPath,
 }) {
+  // A failed managed stop can leave PostgreSQL holding the payload open. Fail before
+  // any deletes, without treating stale metadata or an external attachment as a failed stop.
+  const uninstallStopCheck = [
+    "if ($LASTEXITCODE -ne 0) { exit 1 }",
+    "$result = $raw | ConvertFrom-Json -ErrorAction Stop",
+    "if ($result.action -cne 'stop') { exit 1 }",
+    "foreach ($item in $result.notStopped) { " +
+      "if ($item.reason -in 'stop_incomplete', 'identity_changed_before_stop') { exit 2 }; " +
+      "if ($item.attachmentMode -eq 'managed' -and ($item.reason -in 'metadata_unverified', 'identity_unverified')) { exit 2 } }",
+  ].join("; ").replaceAll("'", "''");
   return `
 #define MyAppName "GoatCitadel"
 #define MyAppVersion "${bundleVersion}"
@@ -387,6 +397,7 @@ procedure RunUninstallOrFail(FileName: String; Parameters: String; WorkingDir: S
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -402,6 +413,7 @@ procedure RunUninstallBestEffort(FileName: String; Parameters: String; WorkingDi
 var
   ResultCode: Integer;
 begin
+  Log('GoatCitadel uninstall: ' + StatusText);
   UninstallProgressForm.StatusLabel.Caption := StatusText;
   if not Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
@@ -504,6 +516,19 @@ begin
     end;
     StopCommand := PowerShellLiteral(LauncherPath);
   end;
+  if DuringUninstall and (ProfileEnvironment <> '') then
+  begin
+    Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' +
+      ProfileEnvironment + '$raw = & ' + StopCommand + ' stop --json; ${uninstallStopCheck}"';
+    RunUninstallOrFail(
+      'powershell.exe',
+      Parameters,
+      ExpandConstant('{app}'),
+      'Stopping the existing GoatCitadel runtime...'
+    );
+    Exit;
+  end;
+  // Upgrades and the legacy cmd launcher retain their original best-effort stop.
   Parameters := '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' +
     ProfileEnvironment + '& ' + StopCommand + ' stop --json"';
   if DuringUninstall then
@@ -991,22 +1016,45 @@ begin
   end;
 end;
 
+// MoveFileW never replaces an existing destination. Capture its error before any other DLL call.
+function MovePayloadDirectory(SourcePath, DestinationPath: String): Integer;
+  external 'MoveFileW@kernel32.dll stdcall';
+
+const
+  MaxPromotionAttempts = 31; // At most 15 seconds of waiting for a handle on the validated tree.
+
 function PromoteValidatedDirectory(SourcePath, DestinationPath: String): Boolean;
 var
-  Attempt: Integer;
+  Attempt, ErrorCode: Integer;
+  Detail: String;
 begin
   Result := False;
-  for Attempt := 1 to 6 do
+  for Attempt := 1 to MaxPromotionAttempts do
   begin
+    Detail := 'GoatCitadel: promoting ' + ExtractFileName(DestinationPath) + ', attempt ' + IntToStr(Attempt);
     if DirExists(DestinationPath) or FileExists(DestinationPath) then
+    begin
+      Log(Detail + ': destination already exists.');
       Exit;
-    if RenameFile(SourcePath, DestinationPath) then
+    end;
+    if MovePayloadDirectory(SourcePath, DestinationPath) <> 0 then
     begin
       Result := True;
       Exit;
     end;
-    if Attempt < 6 then
-      Sleep(500);
+    ErrorCode := DLLGetLastError();
+    Detail := Detail + ': Windows error ' + IntToStr(ErrorCode);
+    if DirExists(DestinationPath) or FileExists(DestinationPath) then
+    begin
+      Log(Detail + ', destination appeared during move.');
+      Exit;
+    end;
+    Log(Detail + ', destination absent.');
+    // A held child file can return access denied, a sharing/lock violation or a mapped-file error.
+    if (Attempt = MaxPromotionAttempts) or
+       ((ErrorCode <> 5) and (ErrorCode <> 32) and (ErrorCode <> 33) and (ErrorCode <> 1224)) then
+      Exit;
+    Sleep(500);
   end;
 end;
 
@@ -1196,10 +1244,13 @@ begin
     // this directory carries our install marker.
     StopExistingGoatCitadelRuntime(True);
     StopExistingGoatCitadelPayloadProcesses(True);
+    Log('GoatCitadel uninstall: removing payload');
     RemoveGoatCitadelPayload();
+    Log('GoatCitadel uninstall: payload removed');
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    Log('GoatCitadel uninstall: post uninstall');
     // Remove the marker after uninstall completes.
     DeleteFile(GoatCitadelInstallMarkerPath());
     // Uninstall keeps the operator's data on purpose; say where it is.

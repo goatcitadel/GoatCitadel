@@ -213,6 +213,29 @@ test("installer stages and validates the complete bundle before stopping the wor
   assert.ok(ownershipGuardIndex < cleanupIndex);
 });
 
+test("staged directory promotion waits only for transient Windows locks and never replaces a destination", () => {
+  const iss = renderSample();
+  const move = iss.slice(
+    iss.indexOf("function MovePayloadDirectory"),
+    iss.indexOf("procedure PromoteStagedGoatCitadelPayload"),
+  );
+  assert.match(move, /external 'MoveFileW@kernel32.dll stdcall'/u);
+  assert.match(move, /MaxPromotionAttempts = 31;[\s\S]*for Attempt := 1 to MaxPromotionAttempts do/u);
+  assert.match(
+    move,
+    /if DirExists\(DestinationPath\) or FileExists\(DestinationPath\) then[\s\S]*?Exit;[\s\S]*?if MovePayloadDirectory\(SourcePath, DestinationPath\) <> 0/u,
+  );
+  assert.match(
+    move,
+    /ErrorCode := DLLGetLastError\(\);[\s\S]*Windows error [\s\S]*destination appeared during move[\s\S]*Exit;/u,
+  );
+  assert.match(
+    move,
+    /Attempt = MaxPromotionAttempts[\s\S]*ErrorCode <> 5.*ErrorCode <> 32.*ErrorCode <> 33.*ErrorCode <> 1224[\s\S]*Exit;\s*Sleep\(500\)/u,
+  );
+  assert.doesNotMatch(move, /DeleteFile|RemoveDirectory|FileCopy|CopyFile|MoveFileEx/u);
+});
+
 test("installer promotion keeps a same-volume backup until final validation and rolls back failures", () => {
   const iss = renderSample();
 
@@ -306,6 +329,8 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
       /procedure RunUninstallOrFail[\s\S]*?procedure RunUninstallBestEffort[\s\S]*?function GoatCitadelInstallMarkerPath/,
     )?.[0] ?? "";
   assert.match(uninstallHelpers, /UninstallProgressForm\.StatusLabel\.Caption := StatusText/);
+  assert.match(uninstallHelpers, /Log\('GoatCitadel uninstall: ' \+ StatusText\)/);
+  assert.match(iss, /Log\('GoatCitadel uninstall: removing payload'\);\s*RemoveGoatCitadelPayload\(\);/);
   assert.doesNotMatch(uninstallHelpers, /WizardForm/);
   const removePayload =
     iss.match(/procedure RemoveGoatCitadelPayload\(\);[\s\S]*?procedure WriteTransactionMarker/)?.[0] ?? "";
@@ -315,6 +340,47 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
     removePayload,
     /try \{ \[System\.IO\.Directory\]::Delete\(\$a, \$true\) \} catch \{\}; try \{ \[System\.IO\.Directory\]::Delete\(\$b, \$true\) \} catch \{\};/,
   );
+});
+
+test("native uninstall checks the launcher result before deleting any payload", () => {
+  const iss = renderSample();
+  const strictStop = iss.match(/if DuringUninstall and \(ProfileEnvironment <> ''\) then\n  begin\n([\s\S]*?)\n  end;/u)?.[1];
+  assert.ok(strictStop, "the bundled launcher must confirm shutdown before uninstall");
+  assert.match(strictStop, /ProfileEnvironment \+ '\$raw = & ' \+ StopCommand \+ ' stop --json; /u);
+  assert.match(strictStop, /RunUninstallOrFail\([\s\S]*?\);\s*Exit;/u);
+  assert.doesNotMatch(strictStop, /RunUninstallBestEffort|DelTree/);
+  const check = strictStop.match(/stop --json; (.+)"';/u)?.[1]?.replaceAll("''", "'");
+  assert.ok(check?.includes("$LASTEXITCODE") && check.includes("ConvertFrom-Json -ErrorAction Stop"));
+  assert.match(check, /stop_incomplete.*identity_changed_before_stop/u);
+  assert.match(check, /attachmentMode -eq 'managed'.*metadata_unverified.*identity_unverified/u);
+  if (process.platform !== "win32") return;
+
+  // Exercise just the generated result check with inert JSON, never a real stop or uninstall.
+  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  for (const [code, reason, expected, attachmentMode = "managed"] of [
+    [0, null, 0],
+    [0, "metadata_stale", 0],
+    [0, "metadata_reused", 0],
+    [0, "metadata_unverified", 2],
+    [0, "identity_unverified", 2],
+    [0, "identity_unverified", 0, "external_override"],
+    [0, "external_override", 0, "external_override"],
+    [0, "stop_incomplete", 2],
+    [0, "identity_changed_before_stop", 2],
+    [1, null, 1],
+  ]) {
+    const script = "$raw = [Console]::In.ReadToEnd(); $LASTEXITCODE = " + code + "; " + check;
+    const result = spawnSync(
+      powershell,
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      {
+        input: JSON.stringify({ action: "stop", notStopped: reason ? [{ attachmentMode, reason }] : [] }),
+        encoding: "utf8", windowsHide: true, timeout: 10_000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr || reason || "launcher exit " + code);
+  }
 });
 
 test("installer consumes only the exact adjacent release-evidence files", () => {

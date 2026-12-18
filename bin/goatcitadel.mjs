@@ -13,6 +13,7 @@ import {
   inspectProcessBindingWithRetry,
   queryProcessCreationIdentity,
   readManagedStateFile,
+  stopVerifiedManagedProcesses,
   withManagedLifecycleLock,
 } from "../scripts/lib/managed-runtime-lifecycle.mjs";
 import {
@@ -1227,22 +1228,7 @@ async function stopManagedLauncherEndpoint(item) {
     };
   }
 
-  stopManagedProcess(verified.pidInfo.pid);
-  let rootCurrent = queryProcessCreationIdentity(verified.pidInfo.pid);
-  let servingCurrent = queryProcessCreationIdentity(verified.pidInfo.servingPid);
-  if (
-    servingCurrent.status === "running" &&
-    servingCurrent.identity === verified.pidInfo.servingProcessIdentity &&
-    (rootCurrent.status !== "running" || rootCurrent.identity !== verified.pidInfo.processIdentity)
-  ) {
-    stopManagedProcess(verified.pidInfo.servingPid);
-    servingCurrent = queryProcessCreationIdentity(verified.pidInfo.servingPid);
-  }
-  rootCurrent = queryProcessCreationIdentity(verified.pidInfo.pid);
-  const rootStopped = rootCurrent.status !== "running" || rootCurrent.identity !== verified.pidInfo.processIdentity;
-  const servingStopped =
-    servingCurrent.status !== "running" || servingCurrent.identity !== verified.pidInfo.servingProcessIdentity;
-  if (!rootStopped || !servingStopped) {
+  if (!(await stopVerifiedManagedProcesses(verified.pidInfo, { stop: stopManagedProcess }))) {
     return {
       notStopped: buildManagedStopDiagnostic(item, verified, "stop_incomplete"),
     };
@@ -1778,10 +1764,15 @@ function isProcessAlive(pid) {
   }
 }
 
-function stopManagedProcess(pid) {
+function stopManagedProcess(pid, expectedIdentity) {
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/PID", String(pid), "/T"], { stdio: "ignore" });
     if (isProcessAlive(pid)) {
+      // A PID can be reused between the normal close and the forced tree stop.
+      if (expectedIdentity) {
+        const current = queryProcessCreationIdentity(pid);
+        if (current.status !== "running" || current.identity !== expectedIdentity) return false;
+      }
       spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
     }
     return !isProcessAlive(pid);
@@ -2516,7 +2507,7 @@ function stopNewManagedProcess(pid, expectedIdentity) {
       return false;
     }
   }
-  return stopManagedProcess(pid);
+  return stopManagedProcess(pid, expectedIdentity);
 }
 
 const MAX_RUNTIME_LOG_BYTES = 64 * 1024 * 1024;
