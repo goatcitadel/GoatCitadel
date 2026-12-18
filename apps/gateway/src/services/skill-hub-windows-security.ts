@@ -120,7 +120,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   private nextRequestId = 0;
   private readonly pending = new Map<string, PendingRequest>();
   // Requests the caller cancelled while the worker may still answer them; their late responses are ignored.
-  private readonly abandoned = new Set<string>();
+  private readonly abandoned = new Map<string, PendingRequest["timeout"]>();
   private stdoutBuffer = "";
   private stderrBytes = 0;
   // True once the current worker has answered a request; reset on every spawn.
@@ -185,8 +185,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
         const pendingRequest = this.pending.get(requestId);
         if (!pendingRequest) return;
         this.pending.delete(requestId);
-        this.abandoned.add(requestId);
-        clearTimeout(pendingRequest.timeout);
+        this.abandoned.set(requestId, pendingRequest.timeout);
         pendingRequest.signal.removeEventListener("abort", pendingRequest.abortHandler);
         pendingRequest.reject(new SkillHubWindowsSecurityError("cancelled"));
       };
@@ -225,12 +224,14 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
       this.stderrBytes += chunk.byteLength;
       if (this.stderrBytes > 64 * 1024) this.failWorker(workerFailure());
     });
-    child.once("error", () => {
+    const handleWorkerError = () => {
       if (this.child === child) this.failWorker(workerFailure());
-    });
+    };
+    child.stdin.on("error", handleWorkerError);
+    child.once("error", handleWorkerError);
     child.once("exit", () => {
       if (this.child !== child) return;
-      this.child = undefined;
+      this.stopChild();
       if (this.pending.size > 0) this.rejectPending(workerFailure());
     });
     return child;
@@ -263,7 +264,10 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     this.ready = true;
     const pending = this.pending.get(match[1]);
     if (!pending) {
-      if (this.abandoned.delete(match[1])) {
+      const abandonedTimeout = this.abandoned.get(match[1]);
+      if (abandonedTimeout) {
+        clearTimeout(abandonedTimeout);
+        this.abandoned.delete(match[1]);
         this.scheduleIdleShutdown();
         return;
       }
@@ -279,7 +283,14 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   }
 
   private scheduleIdleShutdown(): void {
-    if (this.pending.size > 0 || !this.child || !Number.isFinite(this.idleShutdownMs)) return;
+    if (
+      this.pending.size > 0 ||
+      this.abandoned.size > 0 ||
+      this.idleTimer ||
+      !this.child ||
+      !Number.isFinite(this.idleShutdownMs)
+    )
+      return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.pending.size === 0) this.stopChild();
@@ -306,6 +317,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     this.idleTimer = undefined;
     const child = this.child;
     this.child = undefined;
+    for (const timeout of this.abandoned.values()) clearTimeout(timeout);
     this.abandoned.clear();
     if (!child) return;
     child.stdin.destroy();

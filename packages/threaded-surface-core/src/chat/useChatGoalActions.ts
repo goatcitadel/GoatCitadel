@@ -41,33 +41,45 @@ export function useChatGoalActions({
   setUiError,
   pushLocalNotice,
 }: Input) {
+  const { current: accessCurrent } = useProjectAccess(JSON.stringify([workspaceId, selectedSessionId]));
+  const captureCurrent = useCallback(() => {
+    const selectionRevision = selectedSessionRevisionRef.current;
+    const callerRevision = getGatewayCallerScopeRevision();
+    return () =>
+      accessCurrent() &&
+      callerRevision === getGatewayCallerScopeRevision() &&
+      selectionRevision === selectedSessionRevisionRef.current &&
+      selectedSessionId === selectedSessionIntentRef.current;
+  }, [accessCurrent, selectedSessionId, selectedSessionIntentRef, selectedSessionRevisionRef]);
+
   const handleSetGoal = useCallback(
     async (goal: string, turnBudget?: number) => {
-      if (!selectedSessionId) {
+      const current = captureCurrent();
+      if (!selectedSessionId || !selectedSession || !current()) {
         return;
       }
       try {
-        if (!selectedSession) {
-          return;
-        }
         const response = await setChatSessionGoal(selectedSessionId, {
           goal,
           turnBudget,
           expectedRevision: selectedSession.revision,
         });
-        setPinnedGoal(response.goal ?? undefined);
-        await loadSidebar(historyView, { bypassCache: true, preferredSessionId: selectedSessionId });
-        pushLocalNotice(`Goal set: ${response.goal ?? goal}`, "success");
+        if (!current()) return;
+        setPinnedGoal((previous) => (current() ? (response.goal ?? undefined) : previous));
+        await loadSidebar(historyView, { bypassCache: true, preserveSelection: true });
+        if (current()) pushLocalNotice(`Goal set: ${response.goal ?? goal}`, "success", current);
       } catch (cause) {
+        if (!current()) return;
         if (cause instanceof ApiRequestError && cause.status === 409) {
           await refreshChatSessionAggregate(selectedSessionId);
-          setUiError("This chat changed elsewhere. Your goal draft is preserved; review it and retry.");
+          if (current()) setUiError("This chat changed elsewhere. Your goal draft is preserved; review it and retry.");
         } else {
           setUiError(cause instanceof Error ? cause.message : "Failed to set goal.");
         }
       }
     },
     [
+      captureCurrent,
       historyView,
       loadSidebar,
       pushLocalNotice,
@@ -80,23 +92,27 @@ export function useChatGoalActions({
   );
 
   const handleClearGoal = useCallback(async () => {
-    if (!selectedSessionId || !selectedSession) {
+    const current = captureCurrent();
+    if (!selectedSessionId || !selectedSession || !current()) {
       return;
     }
     try {
       await clearChatSessionGoal(selectedSessionId, selectedSession.revision);
-      setPinnedGoal(undefined);
-      await loadSidebar(historyView, { bypassCache: true, preferredSessionId: selectedSessionId });
-      pushLocalNotice("Goal cleared.", "success");
+      if (!current()) return;
+      setPinnedGoal((previous) => (current() ? undefined : previous));
+      await loadSidebar(historyView, { bypassCache: true, preserveSelection: true });
+      if (current()) pushLocalNotice("Goal cleared.", "success", current);
     } catch (cause) {
+      if (!current()) return;
       if (cause instanceof ApiRequestError && cause.status === 409) {
         await refreshChatSessionAggregate(selectedSessionId);
-        setUiError("This chat changed elsewhere. Review the latest goal, then clear it again.");
+        if (current()) setUiError("This chat changed elsewhere. Review the latest goal, then clear it again.");
       } else {
         setUiError(cause instanceof Error ? cause.message : "Failed to clear goal.");
       }
     }
   }, [
+    captureCurrent,
     historyView,
     loadSidebar,
     pushLocalNotice,
@@ -108,37 +124,32 @@ export function useChatGoalActions({
   ]);
 
   const handleGoalStatus = useCallback(async () => {
-    if (!selectedSessionId) {
+    const current = captureCurrent();
+    if (!selectedSessionId || !current()) {
       return;
     }
     try {
       const response = await fetchChatSessionGoal(selectedSessionId);
-      setPinnedGoal(response.goal ?? undefined);
+      if (!current()) return;
+      setPinnedGoal((previous) => (current() ? (response.goal ?? undefined) : previous));
       if (response.goal) {
         const budgetSuffix =
           response.turnBudget !== null && response.turnBudget !== undefined
             ? ` (${response.turnsUsed}/${response.turnBudget} turns)`
             : "";
-        pushLocalNotice(`Goal: ${response.goal}${budgetSuffix}`, "neutral");
+        pushLocalNotice(`Goal: ${response.goal}${budgetSuffix}`, "neutral", current);
       } else {
-        pushLocalNotice("No pinned goal.", "neutral");
+        pushLocalNotice("No pinned goal.", "neutral", current);
       }
     } catch (cause) {
-      setUiError(cause instanceof Error ? cause.message : "Failed to fetch goal status.");
+      if (current()) setUiError(cause instanceof Error ? cause.message : "Failed to fetch goal status.");
     }
-  }, [pushLocalNotice, selectedSessionId, setPinnedGoal, setUiError]);
+  }, [captureCurrent, pushLocalNotice, selectedSessionId, setPinnedGoal, setUiError]);
 
-  const { current: accessCurrent } = useProjectAccess(JSON.stringify([workspaceId, selectedSessionId]));
   /** Stale notices are discarded independently of the Gateway acceptance result. */
   const handleSteerMidTurn = useCallback(
     async (instruction: string): Promise<boolean> => {
-      const selectionRevision = selectedSessionRevisionRef.current;
-      const callerRevision = getGatewayCallerScopeRevision();
-      const current = () =>
-        accessCurrent() &&
-        callerRevision === getGatewayCallerScopeRevision() &&
-        selectionRevision === selectedSessionRevisionRef.current &&
-        selectedSessionId === selectedSessionIntentRef.current;
+      const current = captureCurrent();
       if (!current()) return false;
       if (!selectedSessionId || !expectedTurnId) {
         pushLocalNotice(
@@ -162,15 +173,7 @@ export function useChatGoalActions({
         return false;
       }
     },
-    [
-      accessCurrent,
-      expectedTurnId,
-      pushLocalNotice,
-      selectedSessionId,
-      selectedSessionIntentRef,
-      selectedSessionRevisionRef,
-      setUiError,
-    ],
+    [captureCurrent, expectedTurnId, pushLocalNotice, selectedSessionId, setUiError],
   );
 
   return { handleSetGoal, handleClearGoal, handleGoalStatus, handleSteerMidTurn };

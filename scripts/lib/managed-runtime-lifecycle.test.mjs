@@ -48,6 +48,19 @@ test("metadata publication and removal are atomic and compare-aware", () => {
     });
     assert.deepEqual(JSON.parse(readManagedStateFile(metadataPath).raw), { generation: 1 });
 
+    const oversizedPublish = atomicCompareAndPublishJson({
+      filePath: metadataPath,
+      expectedFingerprint: first.fingerprint,
+      value: { generation: "é".repeat(20) },
+      maxBytes: 32,
+    });
+    assert.deepEqual(oversizedPublish, {
+      published: false,
+      reason: "value_too_large",
+      currentFingerprint: first.fingerprint,
+    });
+    assert.deepEqual(JSON.parse(readManagedStateFile(metadataPath).raw), { generation: 1 });
+
     const staleRemove = atomicCompareAndRemove({ filePath: metadataPath, expectedFingerprint: missing.fingerprint });
     assert.equal(staleRemove.removed, false);
     assert.equal(fs.existsSync(metadataPath), true);

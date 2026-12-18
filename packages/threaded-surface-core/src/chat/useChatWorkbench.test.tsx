@@ -238,7 +238,9 @@ describe("useChatWorkbench", () => {
     });
 
     // Mount effects start the first optional read import after the initial act callback.
-    await act(async () => { await vi.dynamicImportSettled(); });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
 
     expect(apiMocks.fetchChatSessionWorkbench).toHaveBeenCalledWith("session-1");
     expect(apiMocks.fetchChatSessionWorkbenchFile).toHaveBeenCalledWith("session-1", "src/index.ts");
@@ -386,13 +388,18 @@ describe("useChatWorkbench", () => {
     apiMocks.fetchChatSessionWorkbenchFileDiff.mockClear();
 
     let refresh!: Promise<void>;
-    await act(async () => { refresh = latest!.refreshWorkbench(); });
+    await act(async () => {
+      refresh = latest!.refreshWorkbench();
+    });
     await vi.waitFor(() => expect(apiMocks.fetchChatSessionWorkbenchTree).toHaveBeenCalledTimes(2));
 
     let operation!: Promise<boolean>;
     await act(async () => {
       operation = latest!.runWorkbenchFileOperation({
-        operation: "rename", path: oldPath, targetPath: newPath, expectedRevision: "a".repeat(64),
+        operation: "rename",
+        path: oldPath,
+        targetPath: newPath,
+        expectedRevision: "a".repeat(64),
       });
     });
     await vi.waitFor(() => expect(apiMocks.runChatSessionWorkbenchFileOperation).toHaveBeenCalledOnce());
@@ -412,7 +419,7 @@ describe("useChatWorkbench", () => {
         tree: {
           ...workbenchTree,
           changedFiles: [newPath],
-          items: workbenchTree.items.map((item) => item.path === oldPath ? { ...item, path: newPath } : item),
+          items: workbenchTree.items.map((item) => (item.path === oldPath ? { ...item, path: newPath } : item)),
         },
         output: workbenchOutput,
       });
@@ -1262,6 +1269,42 @@ describe("useChatWorkbench", () => {
     expect(latest!.workbenchHasRemoteChanges).toBe(false);
     expect(latest!.workbenchDraftContent).toBe("my draft");
   });
+  it("keeps a new session's save guard when the previous session's save finishes", async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness />);
+      await flushAsyncEffects();
+    });
+    const previous = deferred<typeof workbenchFile>();
+    const current = deferred<typeof workbenchFile>();
+    apiMocks.saveChatSessionWorkbenchFile.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
+    let previousSave!: Promise<boolean>;
+    await act(async () => {
+      latest!.setWorkbenchDraftContent("previous draft");
+      previousSave = latest!.saveWorkbenchFile();
+      await flushAsyncEffects();
+    });
+    await act(async () => {
+      renderer.update(<Harness sessionId="session-2" />);
+      await flushAsyncEffects();
+    });
+    let currentSave!: Promise<boolean>;
+    await act(async () => {
+      latest!.setWorkbenchDraftContent("current draft");
+      currentSave = latest!.saveWorkbenchFile();
+      await flushAsyncEffects();
+    });
+    expect(apiMocks.saveChatSessionWorkbenchFile).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      previous.resolve({ ...workbenchFile, content: "previous draft" });
+      await expect(previousSave).resolves.toBe(true);
+      await expect(latest!.saveWorkbenchFile()).resolves.toBe(false);
+      expect(apiMocks.saveChatSessionWorkbenchFile).toHaveBeenCalledTimes(2);
+      current.resolve({ ...workbenchFile, content: "current draft" });
+      await currentSave;
+    });
+  });
+
   it("preserves newer input and does not call a confirmed file save a failure when evidence refresh fails", async () => {
     const pending = deferred<typeof workbenchFile>();
     let saving: Promise<boolean>;

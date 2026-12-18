@@ -10,7 +10,10 @@ const DEFAULT_STALE_HEARTBEAT_MS = 5_000;
 const LOCK_HEARTBEAT_MS = 1_000;
 const LOCK_OWNER_READ_RETRIES = 4;
 const LOCK_OWNER_READ_RETRY_DELAY_MS = 25;
-const WINDOWS_POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const WINDOWS_POWERSHELL = path.win32.join(
+  process.env.SystemRoot || "C:\\Windows",
+  "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
+);
 const bundledWindowsProcessIdentity = resolveBundledWindowsProcessIdentity();
 
 let cachedCurrentProcessIdentity;
@@ -62,6 +65,9 @@ export function atomicCompareAndPublishJson({
   }
 
   const serialized = `${JSON.stringify(value)}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > maxBytes) {
+    return { published: false, reason: "value_too_large", currentFingerprint: current.fingerprint };
+  }
   const nextFingerprint = fingerprintText(serialized);
   const tempPath = `${filePath}.publish-${process.pid}-${randomUUID()}.tmp`;
   let tempHandle;
