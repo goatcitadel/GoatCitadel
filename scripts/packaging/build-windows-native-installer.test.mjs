@@ -213,6 +213,29 @@ test("installer stages and validates the complete bundle before stopping the wor
   assert.ok(ownershipGuardIndex < cleanupIndex);
 });
 
+test("staged directory promotion waits only for transient Windows locks and never replaces a destination", () => {
+  const iss = renderSample();
+  const move = iss.slice(
+    iss.indexOf("function MovePayloadDirectory"),
+    iss.indexOf("procedure PromoteStagedGoatCitadelPayload"),
+  );
+  assert.match(move, /external 'MoveFileW@kernel32.dll stdcall'/u);
+  assert.match(move, /MaxPromotionAttempts = 31;[\s\S]*for Attempt := 1 to MaxPromotionAttempts do/u);
+  assert.match(
+    move,
+    /if DirExists\(DestinationPath\) or FileExists\(DestinationPath\) then[\s\S]*?Exit;[\s\S]*?if MovePayloadDirectory\(SourcePath, DestinationPath\) <> 0/u,
+  );
+  assert.match(
+    move,
+    /ErrorCode := DLLGetLastError\(\);[\s\S]*Windows error [\s\S]*destination appeared during move[\s\S]*Exit;/u,
+  );
+  assert.match(
+    move,
+    /Attempt = MaxPromotionAttempts[\s\S]*ErrorCode <> 5.*ErrorCode <> 32.*ErrorCode <> 33.*ErrorCode <> 1224[\s\S]*Exit;\s*Sleep\(500\)/u,
+  );
+  assert.doesNotMatch(move, /DeleteFile|RemoveDirectory|FileCopy|CopyFile|MoveFileEx/u);
+});
+
 test("installer promotion keeps a same-volume backup until final validation and rolls back failures", () => {
   const iss = renderSample();
 

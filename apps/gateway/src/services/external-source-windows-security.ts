@@ -416,7 +416,10 @@ while (($Line = [Console]::In.ReadLine()) -ne $null) {
       [Security.AccessControl.AccessControlType]::Allow
     )
     [void]$Acl.AddAccessRule($Rule)
-    $Acl.SetOwner($Owner)
+    # Reassigning even the current owner needs WRITE_OWNER, separate from permission to change the ACL.
+    if ($Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $Owner.Value) {
+      $Acl.SetOwner($Owner)
+    }
     $Item.SetAccessControl($Acl)
 
     $VerifiedItem = if ($Kind -eq 'directory') { [IO.DirectoryInfo]::new($Path) } else { [IO.FileInfo]::new($Path) }

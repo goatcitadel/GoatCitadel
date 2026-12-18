@@ -32,6 +32,14 @@ async function renderFilter(props: Partial<Parameters<typeof CategoryFilter>[0]>
   return onChange;
 }
 
+async function openOverflow() {
+  await act(async () => {
+    overflow()?.click();
+    // The first open loads the popover runtime. Wait for it even when running a single test.
+    await vi.dynamicImportSettled();
+  });
+}
+
 /** Lets the closing panel's own return-focus step run (it happens on a timer after the panel unmounts). */
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))));
 
@@ -92,8 +100,8 @@ describe("CategoryFilter", () => {
     expect(pressed()).toEqual(["Research"]);
     expect(overflow()?.textContent).toBe("+1");
     // It left the overflow list, so only the one category that is still hidden is offered there.
-    await act(async () => overflow()?.click());
-    await vi.waitFor(() => expect(popover()?.textContent).toBe("Creative"));
+    await openOverflow();
+    expect(popover()?.textContent).toBe("Creative");
   });
 
   it("treats every category selected as All", async () => {
@@ -139,7 +147,7 @@ describe("CategoryFilter", () => {
   it("offers the hidden categories in the overflow and selects from there", async () => {
     const onChange = await renderFilter();
     expect(popover()).toBeNull();
-    await act(async () => overflow()?.click());
+    await openOverflow();
     expect(popover()?.getAttribute("aria-label")).toBe("More categories");
     expect(popoverButton("Creative")).toBeDefined();
     expect(popoverButton("Research")).toBeDefined();
@@ -152,7 +160,7 @@ describe("CategoryFilter", () => {
 describe("CategoryFilter focus", () => {
   it("moves focus to a category picked from the overflow, which now shows in the row", async () => {
     await act(async () => root.render(<Stateful />));
-    await act(async () => overflow()?.click());
+    await openOverflow();
     await act(async () => popoverButton("Research")?.click());
     expect(popover()).toBeNull();
     expect(row("Research")?.getAttribute("aria-pressed")).toBe("true");
@@ -172,9 +180,9 @@ describe("CategoryFilter focus", () => {
 
   it("moves focus to the chosen category when the overflow button goes away", async () => {
     await act(async () => root.render(<Stateful initial={[]} />));
-    await act(async () => overflow()?.click());
+    await openOverflow();
     await act(async () => popoverButton("Creative")?.click());
-    await act(async () => overflow()?.click());
+    await openOverflow();
     await act(async () => popoverButton("Research")?.click());
     expect(overflow()).toBeUndefined();
     await settle();
