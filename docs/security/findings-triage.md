@@ -1,6 +1,6 @@
 # GitHub Security Findings — Triage Reference
 
-Last updated: 2026-11-28
+Last updated: 2026-12-18
 
 This document explains how to triage the recurring categories of GitHub Security findings against this repo and how to fix them **once** without rediscovering the same root cause every time. New AI agents (Claude, Codex, Copilot review bots) and human contributors should read this before opening a PR that touches rate-limit configuration, stream pipeline error handling, Dependabot alerts, the secret-scanning allowlist, or the synthetic-token fixtures used by the secret-redaction tests.
 
@@ -21,6 +21,7 @@ Before opening a PR that touches any of these areas, stop and read the matching 
 | Dependabot version/security alerts | [§5](#5-dependabot-triage) |
 | CodeQL rule `js/unhandled-error-in-stream-pipeline` | [§6](#6-codeql-jsunhandled-error-in-stream-pipeline) |
 | Anything under **Security → Code quality** (Standard or AI findings) | [§7](#7-code-quality--standard-findings) / [§8](#8-code-quality--ai-findings) |
+| CodeQL `js/weak-cryptographic-algorithm` in WeCom callback verification | [§9](#9-wecom-callback-signature-exception) |
 
 Do not:
 
@@ -445,6 +446,16 @@ disappear.
 The AI findings page does not need to be empty for a quality closeout. Remaining entries are
 acceptable only when every one is an evidence-backed false positive recorded here, every confirmed
 finding has been fixed, and the post-fix rescan has been reviewed.
+
+---
+
+## 9. WeCom callback signature exception
+
+**Decision for 1.0, reviewed 2026-12-18.** Accept the compatibility risk in [CodeQL alert 610](https://github.com/goatcitadel/GoatCitadel/security/code-scanning/610) only for [`computeWecomSignature`](../../apps/gateway/src/services/wecom-webhook.ts). WeCom's [reference implementation](https://github.com/sbzhu/weworkapi_python/blob/master/callback/WXBizMsgCrypt.py#L35-L50) uses SHA-1 for URL verification and incoming encrypted messages. Changing the digest locally would reject valid callbacks. [SHA-1 has known collision weaknesses](https://www.nist.gov/news-events/news/2022/12/nist-transitioning-away-sha-1-all-applications). This exception permits no other use and leaves CodeQL reporting enabled.
+
+Keep [inbound callbacks](../COMMUNICATION_CHANNEL_SETUP_GUIDE.md#wecom) off unless needed. When enabled, use HTTPS and keep the [route checks](../../apps/gateway/src/routes/integration-webhooks-wecom-routes.ts) in place. Verify the signature with a timing-safe comparison before decryption, check the receiving CorpID, require an explicit sender allowlist for dispatch and deduplicate deliveries by connection and message ID. These controls limit exposure but do not repair SHA-1.
+
+Reassess this exception when the callback protocol or these controls change. Retire it when WeCom supports a stronger compatible signature or the adapter is removed. Check the [signature and decryption tests](../../apps/gateway/src/services/wecom-webhook.test.ts) and [callback route tests](../../apps/gateway/src/routes/integrations.wecom-webhook.test.ts) on any change.
 
 ---
 
