@@ -1016,22 +1016,45 @@ begin
   end;
 end;
 
+// MoveFileW never replaces an existing destination. Capture its error before any other DLL call.
+function MovePayloadDirectory(SourcePath, DestinationPath: String): Integer;
+  external 'MoveFileW@kernel32.dll stdcall';
+
+const
+  MaxPromotionAttempts = 31; // At most 15 seconds of waiting for a handle on the validated tree.
+
 function PromoteValidatedDirectory(SourcePath, DestinationPath: String): Boolean;
 var
-  Attempt: Integer;
+  Attempt, ErrorCode: Integer;
+  Detail: String;
 begin
   Result := False;
-  for Attempt := 1 to 6 do
+  for Attempt := 1 to MaxPromotionAttempts do
   begin
+    Detail := 'GoatCitadel: promoting ' + ExtractFileName(DestinationPath) + ', attempt ' + IntToStr(Attempt);
     if DirExists(DestinationPath) or FileExists(DestinationPath) then
+    begin
+      Log(Detail + ': destination already exists.');
       Exit;
-    if RenameFile(SourcePath, DestinationPath) then
+    end;
+    if MovePayloadDirectory(SourcePath, DestinationPath) <> 0 then
     begin
       Result := True;
       Exit;
     end;
-    if Attempt < 6 then
-      Sleep(500);
+    ErrorCode := DLLGetLastError();
+    Detail := Detail + ': Windows error ' + IntToStr(ErrorCode);
+    if DirExists(DestinationPath) or FileExists(DestinationPath) then
+    begin
+      Log(Detail + ', destination appeared during move.');
+      Exit;
+    end;
+    Log(Detail + ', destination absent.');
+    // A held child file can return access denied, a sharing/lock violation or a mapped-file error.
+    if (Attempt = MaxPromotionAttempts) or
+       ((ErrorCode <> 5) and (ErrorCode <> 32) and (ErrorCode <> 33) and (ErrorCode <> 1224)) then
+      Exit;
+    Sleep(500);
   end;
 end;
 

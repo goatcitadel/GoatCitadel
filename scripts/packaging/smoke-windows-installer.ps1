@@ -404,12 +404,23 @@ try {
       $upgradeEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
       [Environment]::SetEnvironmentVariable($name, $upgradeSettings[$name], "Process")
     }
-    $betaInstallLog = Join-Path $smokeRoot "predecessor-setup.log"
-    $betaInstallerArgs = $installerArgs + "/LOG=`"$betaInstallLog`""
-    $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $betaInstallerArgs -Wait -PassThru
-    if ($betaInstall.ExitCode -ne 0) {
+    for ($betaAttempt = 1; $betaAttempt -le 2; $betaAttempt++) {
+      $betaInstallLog = Join-Path $smokeRoot "predecessor-setup-$betaAttempt.log"
+      $betaInstallerArgs = $installerArgs + "/LOG=`"$betaInstallLog`""
+      $betaInstall = Start-Process -FilePath $betaInstaller -ArgumentList $betaInstallerArgs -Wait -PassThru
+      if ($betaInstall.ExitCode -eq 0) { break }
       Write-RedactedContent -Path $betaInstallLog -Tail 60
-      throw "Beta installer exited with $($betaInstall.ExitCode)"
+      if ($betaAttempt -ne 1 -or -not $matrixUpgrade -or
+          -not (Test-RetryableArm64BetaSetup $Target $observedBetaHash $betaInstall.ExitCode $betaInstallLog $installDir $upgradeRuntimeRoot) -or
+          (Test-Path -LiteralPath $protocolRegistryPath) -or
+          (Get-AppxPackage GoatCitadel.MissionControl.Windows -ErrorAction Stop)) {
+        throw "Beta installer exited with $($betaInstall.ExitCode)"
+      }
+      Write-Warning "The pinned ARM64 beta rolled back a fresh app directory move. Retrying its setup once before the upgrade."
+      Start-Sleep -Seconds 3
+      if ((Get-FileHash -LiteralPath $betaInstaller -Algorithm SHA256).Hash -ne $observedBetaHash) {
+        throw "The beta installer changed before retry."
+      }
     }
     $betaManifest = Get-Content -LiteralPath (Join-Path $appHome "release-manifest.json") -Raw | ConvertFrom-Json
     if ($betaManifest.target -cne $Target -or $betaManifest.sourceCommit -cne $expectedBetaCommit -or
@@ -956,6 +967,7 @@ try {
       fromVersion = $betaManifest.version
       fromCommit = $betaManifest.sourceCommit
       fromInstallerSha256 = $observedBetaHash.ToLowerInvariant()
+      predecessorSetupAttempts = $betaAttempt
       candidateVersion = $releaseManifest.version
       candidateCommit = $releaseManifest.sourceCommit
       candidateInstallerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()

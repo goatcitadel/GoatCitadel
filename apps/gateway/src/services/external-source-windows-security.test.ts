@@ -10,6 +10,7 @@ import {
   NodeExternalSourceWindowsSecurity,
   type ExternalSourceWindowsSecurityProtocol,
 } from "./external-source-windows-security.js";
+import { NodeSkillHubWindowsSecurity } from "./skill-hub-windows-security.js";
 
 const execFileAsync = promisify(execFile);
 const temporaryRoots: string[] = [];
@@ -18,6 +19,29 @@ const temporaryWorkspaceMarkers: string[] = [];
 afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
   await Promise.all(temporaryWorkspaceMarkers.splice(0).map((marker) => fs.rm(marker, { force: true })));
+});
+
+describe.runIf(process.platform === "win32")("owner-only Windows permissions", () => {
+  it.each([
+    ["External Source", NodeExternalSourceWindowsSecurity],
+    ["Skill Hub", NodeSkillHubWindowsSecurity],
+  ] as const)("%s protects already-owned files and directories without WRITE_OWNER", async (_name, Security) => {
+    const security = new Security();
+    const root = await temporaryRoot();
+    for (const kind of ["directory", "file"] as const) {
+      const target = path.join(root, kind);
+      if (kind === "directory") await fs.mkdir(target);
+      else await fs.writeFile(target, "fixture");
+      const owner = await security.applyOwnerOnlyAcl(target, kind, freshSignal());
+      // The owner may replace the ACL but may not reassign ownership, even to itself.
+      await runIcacls([target, "/deny", "*S-1-1-0:(WO)", "/q", "/l"]);
+      await expect(security.applyOwnerOnlyAcl(target, kind, freshSignal())).resolves.toEqual(owner);
+      expect(await readSavedDacl(target)).toEqual({
+        ...owner,
+        inheritanceFlags: kind === "directory" ? ["CI", "OI"] : [],
+      });
+    }
+  });
 });
 
 describe("NodeExternalSourceWindowsSecurity", () => {

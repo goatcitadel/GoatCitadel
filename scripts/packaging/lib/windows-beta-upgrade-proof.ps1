@@ -1,3 +1,30 @@
+function Test-RetryableArm64BetaSetup {
+  param(
+    [string]$Target, [string]$InstallerHash, [int]$ExitCode,
+    [string]$LogPath, [string]$InstallDir, [string]$RuntimeRoot
+  )
+
+  # These two published installers predate the longer directory move retry window.
+  if ($Target -cne "windows-arm64" -or $ExitCode -ne 3) { return $false }
+  $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../windows-upgrade-baselines.json") -Raw | ConvertFrom-Json -AsHashtable
+  $known = @($pins["preview-0.9.17"].Installers[$Target], $pins["preview-0.9.18"].Installers[$Target])
+  if ($InstallerHash -notin $known -or -not (Test-Path -LiteralPath $LogPath -PathType Leaf)) { return $false }
+  $log = (Get-Content -LiteralPath $LogPath -Tail 120) -join "`n"
+  if (-not $log.Contains('{"status":"fresh_install"}') -or
+      -not $log.Contains("Failed to promote the validated GoatCitadel app payload. The previous GoatCitadel payload was restored.")) {
+    return $false
+  }
+
+  # Never clean up a partial installation to make it eligible for another attempt.
+  if (Test-Path -LiteralPath $RuntimeRoot) { return $false }
+  if (Test-Path -LiteralPath $InstallDir) {
+    $item = Get-Item -LiteralPath $InstallDir -Force -ErrorAction Stop
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        @(Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction Stop).Count -ne 0) { return $false }
+  }
+  return $true
+}
+
 function Invoke-UpgradeProofRequest {
   param(
     [string]$GatewayUrl,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -216,6 +217,64 @@ test("desktop launch and cleanup are pinned to an isolated runtime before host s
   assert.match(smokeScript, /\$env:GOATCITADEL_GATEWAY_URL = \$previousGatewayUrl/);
   assert.match(smokeScript, /\$env:GOATCITADEL_MISSION_CONTROL_URL = \$previousMissionControlUrl/);
 });
+
+test(
+  "only a cleanly rolled back pinned ARM64 predecessor can retry once",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "gc-beta-setup-"));
+    t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+    const check = `
+    $ErrorActionPreference = 'Stop'
+    Set-StrictMode -Version Latest
+    . ./scripts/packaging/lib/windows-beta-upgrade-proof.ps1
+    $pins = Get-Content ./scripts/packaging/windows-upgrade-baselines.json -Raw | ConvertFrom-Json -AsHashtable
+    $case = @{
+      Target = 'windows-arm64'
+      InstallerHash = $pins['preview-0.9.17'].Installers['windows-arm64']
+      ExitCode = 3
+      LogPath = Join-Path $env:TEST_ROOT 'setup.log'
+      InstallDir = Join-Path $env:TEST_ROOT 'install'
+      RuntimeRoot = Join-Path $env:TEST_ROOT 'runtime'
+    }
+    $failure = 'Failed to promote the validated GoatCitadel app payload. The previous GoatCitadel payload was restored.'
+    Set-Content -LiteralPath $case.LogPath -Value $failure
+    if (Test-RetryableArm64BetaSetup @case) { throw 'Missing fresh install proof' }
+    Set-Content -LiteralPath $case.LogPath -Value '{"status":"fresh_install"}'
+    if (Test-RetryableArm64BetaSetup @case) { throw 'Unrelated failure' }
+    Add-Content -LiteralPath $case.LogPath -Value $failure
+    if (-not (Test-RetryableArm64BetaSetup @case)) { throw 'Known failure rejected' }
+    foreach ($change in @(@{Target='windows-x64'}, @{ExitCode=1}, @{InstallerHash=('f' * 64)})) {
+      $invalid = $case.Clone()
+      foreach ($key in $change.Keys) { $invalid[$key] = $change[$key] }
+      if (Test-RetryableArm64BetaSetup @invalid) { throw 'Unrelated setup accepted' }
+    }
+    $case.InstallerHash = $pins['preview-0.9.18'].Installers['windows-arm64']
+    $null = New-Item -ItemType Directory -Path $case.InstallDir
+    if (-not (Test-RetryableArm64BetaSetup @case)) { throw 'Empty install rejected' }
+    $null = New-Item -ItemType Directory -Path $case.RuntimeRoot
+    if (Test-RetryableArm64BetaSetup @case) { throw 'Runtime exists' }
+    $case.RuntimeRoot = Join-Path $env:TEST_ROOT 'absent'
+    Set-Content -LiteralPath (Join-Path $case.InstallDir '.goatcitadel-install') -Value 'preserve'
+    if (Test-RetryableArm64BetaSetup @case) { throw 'Partial installation' }
+  `;
+    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", check], {
+      cwd: repoRoot,
+      env: { ...process.env, TEST_ROOT: scratch },
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 20_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(smokeScript, /\$betaAttempt -ne 1 -or -not \$matrixUpgrade[\s\S]*?Test-RetryableArm64BetaSetup/u);
+    assert.match(
+      smokeScript,
+      /Get-FileHash -LiteralPath \$betaInstaller -Algorithm SHA256\).Hash -ne \$observedBetaHash/u,
+    );
+    assert.match(smokeScript, /predecessorSetupAttempts = \$betaAttempt/u);
+  },
+);
 
 test(
   "native navigation proof rejects stale, failed, malformed, and foreign-process snapshots",
