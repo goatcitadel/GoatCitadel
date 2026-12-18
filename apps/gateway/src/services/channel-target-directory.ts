@@ -125,12 +125,18 @@ export function resolveChannelTarget(
 }
 
 export function canonicalizeTargetName(value: string): string {
-  return value
+  const name = value
     .trim()
     .toLowerCase()
     .replace(/^[@#]+/, "")
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/[^a-z0-9._-]+/g, "-");
+
+  // Walk in from the edges so an internal run of hyphens is never rescanned as a possible suffix.
+  let start = 0;
+  let end = name.length;
+  while (start < end && name[start] === "-") start += 1;
+  while (end > start && name[end - 1] === "-") end -= 1;
+  return name.slice(start, end);
 }
 
 function ambiguous(query: string, matches: ChannelTargetDirectoryEntry[]): ChannelTargetResolution {

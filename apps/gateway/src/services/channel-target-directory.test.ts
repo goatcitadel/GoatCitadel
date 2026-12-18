@@ -60,4 +60,28 @@ describe("channel target directory", () => {
     expect(resolveChannelTarget(directory, "Ops")).toEqual(expect.objectContaining({ status: "ambiguous" }));
     expect(resolveChannelTarget(directory, "missing")).toEqual(expect.objectContaining({ status: "not_found" }));
   });
+
+  it("trims only edge separators and distinguishes targets after a long run of hyphens", () => {
+    const run = "-".repeat(32_768);
+    const directory = buildTelegramTargetDirectory({
+      connectionId: "conn-1",
+      connectionConfig: {
+        targets: [
+          { label: `@---Ops${run}Room_1.0---`, chatId: "-100123" },
+          { label: `Ops${run}Review`, chatId: "-100456" },
+        ],
+      },
+    });
+
+    expect(resolveChannelTarget(directory, `Telegram:#Ops${run}Room_1.0`)).toMatchObject({
+      status: "resolved",
+      entry: { targetId: "-100123", canonicalName: `ops${run}room_1.0` },
+    });
+    expect(resolveChannelTarget(directory, `Ops${run}Re`)).toMatchObject({
+      status: "resolved",
+      entry: { targetId: "-100456" },
+    });
+    expect(resolveChannelTarget(directory, `Ops${run}R`).status).toBe("ambiguous");
+    expect(resolveChannelTarget(directory, run).status).toBe("not_found");
+  });
 });
