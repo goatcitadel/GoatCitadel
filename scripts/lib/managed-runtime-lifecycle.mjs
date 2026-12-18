@@ -268,7 +268,7 @@ async function acquireManagedLifecycleLock({ lockPath, service, timeoutMs, stale
     heartbeatAt: new Date().toISOString(),
   };
 
-  while (true) {
+  const tryAcquire = () => {
     try {
       fs.mkdirSync(lockPath);
       try {
@@ -309,17 +309,42 @@ async function acquireManagedLifecycleLock({ lockPath, service, timeoutMs, stale
         throw error;
       }
     }
-
-    if (Date.now() >= deadline) {
-      const lockOwner = readLockOwner(lockPath);
-      const ownerLabel = lockOwner?.pid ? ` PID ${lockOwner.pid}` : " an unknown owner";
-      throw new Error(`Timed out waiting for the ${service} lifecycle lock held by${ownerLabel}.`);
-    }
-    if (canRecoverLifecycleLock(lockPath, staleHeartbeatMs)) {
+    if (Date.now() < deadline && canRecoverLifecycleLock(lockPath, staleHeartbeatMs)) {
       reclaimLockDirectory(lockPath, `stale-${randomUUID()}`);
-      continue;
     }
-    await delay(Math.min(100, Math.max(20, deadline - Date.now())));
+  };
+
+  // Serialize directory creation with stale inspection and reclaim. SQLite releases its
+  // writer lock on process exit. Keep the guard file so all launchers lock the same file.
+  const { DatabaseSync } = await import("node:sqlite");
+  const guard = new DatabaseSync(`${lockPath}.guard.sqlite`);
+  try {
+    while (true) {
+      const acquired = withLifecycleDirectoryGuard(guard, tryAcquire);
+      if (acquired) return acquired;
+      if (Date.now() >= deadline) {
+        const lockOwner = readLockOwner(lockPath);
+        const ownerLabel = lockOwner?.pid ? ` PID ${lockOwner.pid}` : " an unknown owner";
+        throw new Error(`Timed out waiting for the ${service} lifecycle lock held by${ownerLabel}.`);
+      }
+      await delay(Math.min(100, Math.max(20, deadline - Date.now())));
+    }
+  } finally {
+    guard.close();
+  }
+}
+
+function withLifecycleDirectoryGuard(guard, operation) {
+  try {
+    guard.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (error?.code === "ERR_SQLITE_ERROR" && error.errcode === 5) return;
+    throw error;
+  }
+  try {
+    return operation();
+  } finally {
+    guard.exec("ROLLBACK");
   }
 }
 
