@@ -38,7 +38,7 @@ describe("ChatTalkStrip", () => {
   it.each([
     ["listening", "Listening", "Microphone on. Sends after 3 seconds of quiet."],
     ["transcribing", "Writing down what you said", "Microphone on. Done on the computer running GoatCitadel."],
-    ["thinking", "Working on it", "Microphone on. Your words were sent as a message."],
+    ["thinking", "Working on it", "Microphone on. Waiting for Chat to reply."],
     ["speaking", "Speaking", "Microphone on. Talk to interrupt."],
     ["waiting", "Waiting on you", "Microphone off. Talking continues after you decide above."],
   ] as const)("shows %s with the microphone state and a Stop button", (state, title, detail) => {

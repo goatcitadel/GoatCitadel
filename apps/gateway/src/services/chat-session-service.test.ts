@@ -64,6 +64,41 @@ function createDeps(storage: Storage): ChatSessionDependencies {
 }
 
 describe("chat session service", () => {
+  it.each(["off", "extended"] as const)("keeps the configured %s effort when creating Chats", async (thinkingLevel) => {
+    const { storage, cleanup } = createStorage();
+    try {
+      const deps = createDeps(storage);
+      const defaults = { providerId: "ollama", model: "local-model", thinkingLevel };
+      deps.getChatSessionModelDefaults = () => defaults;
+      const implicit = await createChatSession(deps);
+      const explicit = await createChatSession(deps, { mode: "chat" });
+      const side = await createChatSideChat(deps, explicit.sessionId, {});
+      for (const session of [implicit, explicit, side.childSession]) {
+        expect(await getChatSessionPrefs(deps, session.sessionId)).toMatchObject(defaults);
+      }
+      // The rest of the Chat preset still applies, and a deliberate subsequent choice wins.
+      expect(await getChatSessionPrefs(deps, explicit.sessionId)).toMatchObject({ orchestrationIntensity: "minimal" });
+      const changed = await updateChatSessionPrefs(deps, explicit.sessionId, { mode: "chat", thinkingLevel: "deep" });
+      expect(changed.thinkingLevel).toBe("deep");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("does not reset an existing stable Chat's chosen effort on re-entry", async () => {
+    const { storage, cleanup } = createStorage();
+    try {
+      const deps = createDeps(storage);
+      const first = await ensureChatSessionWithStableKey(deps, "same-child", { mode: "chat" });
+      await updateChatSessionPrefs(deps, first.sessionId, { thinkingLevel: "off" });
+      const reopened = await ensureChatSessionWithStableKey(deps, "same-child", { mode: "chat" });
+      expect(reopened.sessionId).toBe(first.sessionId);
+      expect((await getChatSessionPrefs(deps, reopened.sessionId)).thinkingLevel).toBe("off");
+    } finally {
+      cleanup();
+    }
+  });
+
   it("records operator provenance for a new Chat when origin is omitted, without relabeling system chats", async () => {
     const { storage, cleanup } = createStorage();
     try {

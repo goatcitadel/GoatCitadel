@@ -9,22 +9,32 @@ interface Api {
   sendVoiceText: (text: string) => Promise<void>;
   draft: string;
   sent: string[];
+  retained?: string[];
 }
 
-function Harness(props: { initialDraft: string; fail?: boolean; api: { current?: Api } }) {
+function Harness(props: { initialDraft: string; fail?: boolean | "retained"; api: { current?: Api } }) {
   const [draft, setDraft] = useState(props.initialDraft);
   const sent = useRef<string[]>([]);
+  const retained = useRef<string[]>([]);
   const sendHandlerRef = useRef<() => Promise<void>>(async () => undefined);
   // Mirrors the Host: the composer send reads the draft of the latest committed render.
   useLayoutEffect(() => {
     sendHandlerRef.current = async () => {
+      if (props.fail === "retained") return;
       if (props.fail) throw new Error("Send refused.");
       sent.current.push(draft);
       setDraft((current) => (current === draft ? "" : current));
     };
   });
-  const sendVoiceText = useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef });
-  props.api.current = { sendVoiceText, draft, sent: sent.current };
+  const sendVoiceText = useVoiceTalkComposerSend({
+    draft,
+    setDraft,
+    sendHandlerRef,
+    onUnconfirmed: (text, current) => {
+      if (current()) retained.current.push(text);
+    },
+  });
+  props.api.current = { sendVoiceText, draft, sent: sent.current, retained: retained.current };
   return null;
 }
 
@@ -41,7 +51,7 @@ async function speak(api: { current?: Api }, text: string): Promise<unknown> {
   return outcome;
 }
 
-async function render(initialDraft: string, fail = false) {
+async function render(initialDraft: string, fail: boolean | "retained" = false) {
   const api: { current?: Api } = {};
   await act(async () => {
     create(<Harness initialDraft={initialDraft} fail={fail} api={api} />);
@@ -50,12 +60,31 @@ async function render(initialDraft: string, fail = false) {
 }
 
 describe("useVoiceTalkComposerSend", () => {
+  it.each([true, "retained"] as const)("keeps an unconsumed transcript available for review (%s)", async (fail) => {
+    const api = await render("", fail);
+    await speak(api, "what is two plus three");
+    expect(api.current!.sent).toEqual([]);
+    expect(api.current!.draft).toBe("what is two plus three");
+  });
+
   it("sends the spoken words through the composer and gives back what was typed", async () => {
     const api = await render("half-typed note");
     expect(await speak(api, "what is on my calendar")).toBeUndefined();
     expect(api.current!.sent).toEqual(["what is on my calendar"]);
     expect(api.current!.draft).toBe("half-typed note");
+    expect(api.current!.retained).toEqual([]);
   });
+
+  it.each([true, "retained"] as const)(
+    "recovers the speech separately when a typed draft exists (%s)",
+    async (fail) => {
+      const api = await render("private draft", fail);
+      await speak(api, "spoken question");
+      expect(api.current!.draft).toBe("private draft");
+      expect(api.current!.retained).toEqual(["spoken question"]);
+      expect(api.current!.sent).toEqual([]);
+    },
+  );
 
   it("sends when the message box already holds the same words", async () => {
     const api = await render("hello");
@@ -99,6 +128,22 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     };
     return null;
   }
+
+  it("does not send a pending transcript from A after a switch to B with the same text", async () => {
+    const api: { current?: Api & { switchTo: (draft: string) => void } } = {};
+    const release: { current?: () => void } = {};
+    await act(async () => {
+      create(<Switching api={api} release={release} />);
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = api.current!.sendVoiceText("spoken in A").catch((error: unknown) => error);
+      api.current!.switchTo("spoken in A");
+    });
+    expect(release.current).toBeUndefined();
+    expect(await pending).toBeInstanceOf(Error);
+    expect(api.current!.draft).toBe("spoken in A");
+  });
 
   it("does not put conversation A's typed note into conversation B", async () => {
     const api: { current?: Api & { switchTo: (draft: string) => void } } = {};

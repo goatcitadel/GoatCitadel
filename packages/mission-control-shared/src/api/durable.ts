@@ -11,6 +11,7 @@ import type {
   DurableDeadLetterRecord,
   ExternalSideEffectReplayWorkflowPayload,
   DurableRunCreateRequest,
+  DurableRunDetail,
   DurableRunRecord,
   DurableRunHistoryPage,
   DurableRunHistoryQuery,
@@ -192,8 +193,8 @@ export async function createExternalSideEffectReplayAuditRun(
   });
 }
 
-export async function fetchDurableRun(runId: string): Promise<DurableRunRecord> {
-  return request<DurableRunRecord>(`/api/v1/durable/runs/${encodeURIComponent(runId)}`);
+export async function fetchDurableRun(runId: string): Promise<DurableRunDetail> {
+  return request<DurableRunDetail>(`/api/v1/durable/runs/${encodeURIComponent(runId)}`);
 }
 
 export async function fetchDurableRuns(limit = 100): Promise<{ items: DurableRunRecord[] }> {

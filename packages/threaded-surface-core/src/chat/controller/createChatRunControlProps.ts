@@ -1,9 +1,8 @@
 import type { ChatGeneratedArtifactRecord } from "@goatcitadel/contracts";
-import { resolveCoworkComposerStopControl, resolveMidTurnDisposition } from "../chat-page-pure-helpers";
+import { resolveCoworkComposerStopControl, type MidTurnDisposition } from "../chat-page-pure-helpers";
 import type { MissionControlActiveSessionSurfaceProps } from "../MissionControlActiveSessionSurface";
 import { useChatGeneratedArtifactActions } from "../useChatGeneratedArtifactActions";
 import type { useChatGoalActions } from "../useChatGoalActions";
-import { type ActiveChatStreamState } from "../useChatOutboundExecution";
 import type { useChatRunPresentation } from "../useChatRunPresentation";
 import type { useChatSurfaceOrchestration } from "../useChatSurfaceOrchestration";
 import { useMissionControlSurfaceState } from "../useMissionControlSurfaceState";
@@ -20,8 +19,7 @@ type Input = {
   ) => Promise<void>;
   agenticControlPending: string | null;
   pinnedGoal: string | undefined;
-  activeStreamRef: React.RefObject<ActiveChatStreamState | null>;
-  draft: string;
+  midTurnDisposition: MidTurnDisposition;
   orchestration: Pick<ReturnType<typeof useChatSurfaceOrchestration>, "handleStopActiveTurn" | "isStopPending">;
   runPresentation: Pick<ReturnType<typeof useChatRunPresentation>, "visibleDelegationRun" | "coworkViewModel">;
   goalActions: Pick<
@@ -41,8 +39,7 @@ export function createChatRunControlProps({
   handleAgenticControl,
   agenticControlPending,
   pinnedGoal,
-  activeStreamRef,
-  draft,
+  midTurnDisposition,
   orchestration,
   runPresentation,
   goalActions,
@@ -88,10 +85,7 @@ export function createChatRunControlProps({
     },
     coworkStopRunPending: agenticControlPending === "cancel",
     pinnedGoal,
-    midTurnDisposition: resolveMidTurnDisposition({
-      hasActiveStream: Boolean(activeStreamRef.current),
-      draft,
-    }),
+    midTurnDisposition,
     onSteerMidTurn: async (instruction) => {
       if (!blockHistoricalMutation()) await handleSteerMidTurn(instruction);
     },

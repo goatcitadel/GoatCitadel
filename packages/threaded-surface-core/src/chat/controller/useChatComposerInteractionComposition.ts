@@ -201,6 +201,8 @@ export function useChatComposerInteractionComposition({
     setDraft,
     sendHandlerRef: submission.composerSendHandlerRef,
     ownerRef: selection.selectedSessionRevisionRef,
+    onUnconfirmed: (text, current) =>
+      pushLocalNotice(`Check Chat and the queue before resending “${text}”`, "warning", current),
   });
   const { multimodal, multimodalRuntime } = useDeferredChatMultimodalControls({
     workspaceId,
