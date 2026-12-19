@@ -19,7 +19,6 @@ import { useChatSubmissionComposition } from "./useChatSubmissionComposition";
 import { useChatSurfaceComposition } from "./useChatSurfaceComposition";
 import { useChatSurfaceNavigation } from "./useChatSurfaceNavigation";
 import { useChatTurnNavigation } from "./useChatTurnNavigation";
-import { useVoiceTalkComposerSend } from "./useVoiceTalkComposerSend";
 
 type Input = {
   deferVoiceReadiness?: boolean;
@@ -196,13 +195,6 @@ export function useChatComposerInteractionComposition({
         }
       : null;
   }, [session.sessionData.thread?.turns]);
-  const sendVoiceText = useVoiceTalkComposerSend({
-    draft,
-    setDraft,
-    sendHandlerRef: submission.composerSendHandlerRef,
-    ownerRef: selection.selectedSessionRevisionRef,
-    onUnconfirmed: notices.retainUnconfirmed,
-  });
   const { multimodal, multimodalRuntime } = useDeferredChatMultimodalControls({
     workspaceId,
     selectionRevisionRef: selection.selectedSessionRevisionRef,
@@ -226,7 +218,8 @@ export function useChatComposerInteractionComposition({
     uploadAttachments: composerInteractions.uploadAttachments,
     voiceTalkLoopEnabled: session.sessionData.settings?.features?.voiceTalkLoopV1Enabled === true,
     latestTurn,
-    sendVoiceText,
+    sendHandlerRef: submission.composerSendHandlerRef,
+    onUnconfirmed: notices.retainUnconfirmed,
   });
   const goalActions = useChatGoalActions({
     workspaceId,

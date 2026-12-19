@@ -29,6 +29,7 @@ it("keeps image routing synchronous and never dispatches a first image intent in
   let renderer: ReactTestRenderer | undefined;
   const input: ChatMultimodalInput = {
     deferVoiceReadiness: true,
+    voiceTalkLoopEnabled: true,
     workspaceId: "workspace",
     selectedSessionId: "original",
     providerOptions: [{ providerId: "openai", models: ["gpt-image-1"] }] as ChatMultimodalInput["providerOptions"],
@@ -40,8 +41,9 @@ it("keeps image routing synchronous and never dispatches a first image intent in
     pushLocalNotice: vi.fn(),
     uploadAttachments: vi.fn(async () => true),
   };
+  const sendHandlerRef = { current: vi.fn<() => Promise<void>>() };
   function Harness({ sessionId }: { sessionId: string }) {
-    current = useDeferredChatMultimodalControls({ ...input, selectedSessionId: sessionId });
+    current = useDeferredChatMultimodalControls({ ...input, selectedSessionId: sessionId, sendHandlerRef });
     return current.multimodalRuntime;
   }
   try {
@@ -49,6 +51,8 @@ it("keeps image routing synchronous and never dispatches a first image intent in
       renderer = create(<Harness sessionId="original" />);
     });
     expect(current!.multimodal.imageGenerationAvailable).toBe(true);
+    expect(current!.multimodal.voiceTalkLoopEnabled).toBe(true);
+    expect(sendHandlerRef.current).not.toHaveBeenCalled();
     expect(runtime.load).not.toHaveBeenCalled();
     let oldAttempt: Promise<boolean> | undefined;
     await act(async () => {

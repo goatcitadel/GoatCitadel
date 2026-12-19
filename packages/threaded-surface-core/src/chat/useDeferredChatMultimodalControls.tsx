@@ -6,8 +6,8 @@ import {
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { useChatImageRouting } from "./chat-image-routing";
 import { readSpeakRepliesPreference } from "./chat-speak-preference";
-import type { ChatMultimodalInput, useChatMultimodalControls } from "./useChatMultimodalControls";
-import type { ChatMultimodalRuntime } from "./ChatMultimodalRuntime";
+import type { useChatMultimodalControls } from "./useChatMultimodalControls";
+import type { ChatMultimodalRuntime, DeferredChatMultimodalInput } from "./ChatMultimodalRuntime";
 
 type Controls = ReturnType<typeof useChatMultimodalControls>;
 type View = Pick<
@@ -59,7 +59,7 @@ function loadRuntime() {
 }
 
 /** The composer can select an image route synchronously. Voice and image work starts on intent. */
-export function useDeferredChatMultimodalControls(input: ChatMultimodalInput) {
+export function useDeferredChatMultimodalControls(input: DeferredChatMultimodalInput) {
   const route = useChatImageRouting(input);
   const [initialSpeak] = useState(readSpeakRepliesPreference);
   const [voiceRequested, setVoiceRequested] = useState(false);
@@ -189,7 +189,7 @@ export function useDeferredChatMultimodalControls(input: ChatMultimodalInput) {
   ) : null;
   const multimodal: Controls = {
     ...view,
-    voiceTalkLoopEnabled: input.voiceTalkLoopEnabled === true && Boolean(input.sendVoiceText),
+    voiceTalkLoopEnabled: input.voiceTalkLoopEnabled === true,
     imageGenerationAvailable: route.imageGenerationAvailable,
     imageEditAvailable: route.imageEditAvailable,
     imageProviderOptions: route.imageProviderOptions,
