@@ -77,6 +77,18 @@ describe("describeApiError", () => {
     expect(describeApiError(undefined, "Couldn't load skills.").summary).toBe("Couldn't load skills.");
   });
 
+  it("recognizes stack frames after long blank runs without hiding plain multiline messages", () => {
+    const blankLines = "\n".repeat(32_768);
+    const message = `Choose a model before your next${blankLines}  attempt.`;
+    expect(describeApiError(new Error(message))).toEqual({ summary: message });
+    expect(describeApiError(httpError(422, { detail: message })).summary).toBe(message);
+
+    const stack = `${message}\r\n\tat render (app.ts:42)`;
+    expect(describeApiError(new Error(stack), "Try again.")).toEqual({ summary: "Try again.", technical: stack });
+    const body = { error: `Request failed.${blankLines}at submit (form.ts:10)` };
+    expect(describeApiError(httpError(422, body)).summary).toBe("The gateway couldn't complete that request.");
+  });
+
   it("names a switched-off feature instead of reporting an edit conflict", () => {
     const disabled = {
       error: "Feature flag memoryLifecycleAdminV1Enabled is disabled.",

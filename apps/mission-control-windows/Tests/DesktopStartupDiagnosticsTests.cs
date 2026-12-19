@@ -17,6 +17,62 @@ public sealed class DesktopStartupDiagnosticsTests
     }
 
     [TestMethod]
+    public async Task PublishesCompletedNavigationAfterAReaderReleasesTheSnapshot()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("Requires Windows file sharing semantics.");
+        var diagnostics = new DesktopStartupDiagnostics(_root);
+        diagnostics.RecordPhase("navigating");
+
+        // The installer polls this file without sharing delete access. No later browser event
+        // should be needed to publish the navigation after this read finishes.
+        using (File.OpenRead(SnapshotPath))
+        {
+            diagnostics.RecordNavigation("http://127.0.0.1:5173/?token=private", "GoatCitadel", true);
+            using var previous = JsonDocument.Parse(File.ReadAllText(SnapshotPath));
+            Assert.AreEqual("navigating", previous.RootElement.GetProperty("phase").GetString());
+        }
+
+        using var snapshot = await WaitForNextSnapshotAsync();
+        var record = snapshot.RootElement;
+        Assert.AreEqual("navigation-completed", record.GetProperty("phase").GetString());
+        Assert.IsTrue(record.GetProperty("navigationSucceeded").GetBoolean());
+        Assert.AreEqual("http://127.0.0.1:5173/", record.GetProperty("url").GetString());
+        Assert.AreEqual("GoatCitadel", record.GetProperty("title").GetString());
+    }
+
+    [TestMethod]
+    public async Task NewerStartupFailureSupersedesBlockedNavigation()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("Requires Windows file sharing semantics.");
+        var diagnostics = new DesktopStartupDiagnostics(_root);
+        diagnostics.RecordPhase("navigating");
+        using (File.OpenRead(SnapshotPath))
+        {
+            diagnostics.RecordNavigation("http://localhost:5173/", "GoatCitadel", true);
+            diagnostics.RecordPhase("webview-failed", new IOException("private detail"));
+        }
+
+        using var snapshot = await WaitForNextSnapshotAsync();
+        var record = snapshot.RootElement;
+        Assert.AreEqual("webview-failed", record.GetProperty("phase").GetString());
+        Assert.IsFalse(record.GetProperty("navigationSucceeded").GetBoolean());
+        Assert.IsFalse(record.GetRawText().Contains("private detail", StringComparison.Ordinal));
+    }
+
+    private async Task<JsonDocument> WaitForNextSnapshotAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!timeout.IsCancellationRequested)
+        {
+            await Task.Delay(40);
+            var snapshot = JsonDocument.Parse(File.ReadAllText(SnapshotPath));
+            if (snapshot.RootElement.GetProperty("phase").GetString() != "navigating") return snapshot;
+            snapshot.Dispose();
+        }
+        throw new AssertFailedException("The desktop snapshot still reported navigating after the reader closed.");
+    }
+
+    [TestMethod]
     public void RecordsActualProcessNavigationAndResetsStaleSuccessOnNewStartup()
     {
         var diagnostics = new DesktopStartupDiagnostics(_root);

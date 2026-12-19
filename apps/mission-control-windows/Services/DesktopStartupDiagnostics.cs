@@ -6,7 +6,8 @@ namespace GoatCitadel.MissionControl.Windows.Services;
 /// <summary>One bounded snapshot from the native host, independent of the DevTools debug port.</summary>
 public sealed class DesktopStartupDiagnostics
 {
-    private readonly string _path;
+    private readonly SnapshotFile _startup;
+    private readonly SnapshotFile _draft;
     private readonly string _startedAt = DateTimeOffset.UtcNow.ToString("O");
     private readonly long _startedTimestamp = Stopwatch.GetTimestamp();
     private readonly Dictionary<string, double> _draftPhases = new();
@@ -15,7 +16,9 @@ public sealed class DesktopStartupDiagnostics
 
     public DesktopStartupDiagnostics(string runtimeHome)
     {
-        _path = Path.Join(runtimeHome, "runtime", "logs", "desktop-startup.json");
+        var logs = Path.Join(runtimeHome, "runtime", "logs");
+        _startup = new SnapshotFile(Path.Join(logs, "desktop-startup.json"));
+        _draft = new SnapshotFile(Path.Join(logs, "desktop-startup-draft.json"));
         RecordPhase("starting");
     }
 
@@ -35,7 +38,6 @@ public sealed class DesktopStartupDiagnostics
     public void RecordStartupDraft(string phase)
     {
         if (!_draftPhases.TryAdd(phase, Stopwatch.GetElapsedTime(_startedTimestamp).TotalMilliseconds)) return;
-        var path = Path.Join(Path.GetDirectoryName(_path)!, "desktop-startup-draft.json");
         var snapshot = new
         {
             schemaVersion = 1, processId = Environment.ProcessId, startedAt = _startedAt,
@@ -43,7 +45,7 @@ public sealed class DesktopStartupDiagnostics
         };
         // Publish snapshots in order without blocking the UI or rewriting a later phase with older data.
         _draftSnapshotWrite = _draftSnapshotWrite.ContinueWith(
-            _ => WriteSnapshot(path, snapshot), TaskScheduler.Default);
+            _ => _draft.WriteAsync(snapshot), TaskScheduler.Default).Unwrap();
     }
 
     public void RecordNavigation(string source, string title, bool succeeded)
@@ -60,7 +62,7 @@ public sealed class DesktopStartupDiagnostics
     }
 
     private void Write(string phase, string? url, string? title, bool navigationSucceeded, Exception? error)
-        => WriteSnapshot(_path, new
+        => _ = _startup.WriteAsync(new
         {
             schemaVersion = 1, processId = Environment.ProcessId, startedAt = _startedAt,
             recordedAt = DateTimeOffset.UtcNow.ToString("O"), phase, url, title, navigationSucceeded,
@@ -68,17 +70,53 @@ public sealed class DesktopStartupDiagnostics
             errorCode = error is null ? null : $"0x{error.HResult:X8}",
         });
 
-    private static void WriteSnapshot(string path, object snapshot)
+    private sealed class SnapshotFile(string path)
     {
-        try
+        private readonly Lock _gate = new();
+        private readonly string _pending = path + ".tmp";
+        private long _version;
+
+        public async Task WriteAsync(object snapshot)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(snapshot));
-            File.Move(path + ".tmp", path, overwrite: true);
+            try
+            {
+                long version;
+                lock (_gate)
+                {
+                    // Invalidate pending retries even if staging the new record fails.
+                    version = ++_version;
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllText(_pending, JsonSerializer.Serialize(snapshot));
+                    if (TryPublish()) return;
+                }
+
+                // A Windows reader can briefly block replacement. Retry only the atomic move,
+                // without blocking the UI thread or replaying an older navigation over a failure.
+                for (var delay = 10; delay <= 320; delay *= 2)
+                {
+                    await Task.Delay(delay).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (version != _version || TryPublish()) return;
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Diagnostic storage must not prevent startup or recovery.
+            }
         }
-        catch (Exception errorWriting) when (errorWriting is IOException or UnauthorizedAccessException)
+
+        private bool TryPublish()
         {
-            // Diagnostic storage must not prevent the application or its recovery UI from starting.
+            try
+            {
+                File.Move(_pending, path, overwrite: true);
+                return true;
+            }
+            // Windows reports an open destination as access denied, sharing or lock violation.
+            catch (UnauthorizedAccessException) { return false; }
+            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
         }
     }
 }

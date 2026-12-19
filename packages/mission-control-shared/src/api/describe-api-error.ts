@@ -191,6 +191,16 @@ function looksTechnical(message: string): boolean {
     /\/api\/v\d+\//.test(message) ||
     /^(api|http) error \d{3}/i.test(message) ||
     /\b[A-Za-z]*Error:/.test(message) ||
-    /\n\s+at\s/.test(message)
+    hasStackFrame(message)
   );
+}
+
+function hasStackFrame(message: string): boolean {
+  // Consume each whitespace run once, even when it spans many blank lines without a frame.
+  const indentation = /\n\s+/g;
+  while (indentation.test(message)) {
+    const start = indentation.lastIndex;
+    if (message.startsWith("at", start) && /\s/.test(message.charAt(start + 2))) return true;
+  }
+  return false;
 }
