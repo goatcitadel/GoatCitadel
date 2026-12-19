@@ -10,6 +10,7 @@ interface Api {
   draft: string;
   sent: string[];
   retained?: string[];
+  edit?: (text: string) => void;
 }
 
 function Harness(props: { initialDraft: string; fail?: boolean | "retained"; api: { current?: Api } }) {
@@ -130,6 +131,7 @@ describe("useVoiceTalkComposerSend across conversations", () => {
       draft,
       sent: [],
       retained: retained.current,
+      edit: setDraft,
       switchTo: (next: string) => {
         ownerRef.current += 1;
         setDraft(next);
@@ -167,7 +169,7 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     expect(api.current!.retained).toEqual(["1:spoken in A"]);
   });
 
-  it("does not put conversation A's typed note into conversation B", async () => {
+  it("does not resurrect a restored note the operator cleared while waiting for the response", async () => {
     const api: { current?: Api & { switchTo: (draft: string) => void } } = {};
     const release: { current?: () => void } = {};
     await act(async () => {
@@ -177,6 +179,26 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     await act(async () => {
       pending = api.current!.sendVoiceText("spoken in A");
     });
+    expect(api.current!.draft).toBe("note for A");
+    await act(async () => api.current!.edit!(""));
+    await act(async () => {
+      release.current!();
+      await pending;
+    });
+    expect(api.current!.draft).toBe("");
+  });
+
+  it("restores A's typed note before a switch during preflight without copying it into B", async () => {
+    const api: { current?: Api & { switchTo: (draft: string) => void } } = {};
+    const release: { current?: () => void } = {};
+    await act(async () => {
+      create(<Switching api={api} release={release} />);
+    });
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = api.current!.sendVoiceText("spoken in A");
+    });
+    expect(api.current!.draft).toBe("note for A");
     await act(async () => api.current!.switchTo(""));
     await act(async () => {
       release.current!();

@@ -24,43 +24,47 @@ interface Input {
 /** Sends spoken text exactly as if it had been typed and sent, so every Chat governance path applies. */
 export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, ownerRef, onUnconfirmed }: Input) {
   const pendingRef = useRef<PendingSend | null>(null);
-  const [restore, setRestore] = useState<PendingSend | null>(null);
+  const [restore, setRestore] = useState<{ pending: PendingSend; settled: boolean } | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const recoveryRef = useRef(onUnconfirmed);
   recoveryRef.current = onUnconfirmed;
 
-  // A resolved handler can still have refused the send. Read the committed draft
-  // after its updates, and never mix speech into a note or replace newer typing.
+  // Chat clears the composer before route preflight. Give the note back then, so
+  // a conversation switch can save it while the send is still in progress.
   useLayoutEffect(() => {
     if (!restore) return;
+    const { pending, settled } = restore;
+    const current = () => ownerRef?.current === pending.owner;
+    // Only a settled handler can tell us it left the speech in the composer.
+    if (current() && draft === pending.text && !settled) return;
     setRestore(null);
-    const current = () => ownerRef?.current === restore.owner;
     if (!current()) return;
-    if (draft === restore.text) restore.retain();
-    if (draft === "" || draft === restore.text) {
-      setDraft((value) => (current() && value === draft ? restore.saved : value));
+    if (draft === pending.text) pending.retain();
+    if (draft === "" || draft === pending.text) {
+      setDraft((value) => (current() && value === draft ? pending.saved : value));
     }
   }, [draft, ownerRef, restore, setDraft]);
 
   const run = useCallback(
     (pending: PendingSend) => {
       pendingRef.current = null;
-      const restoreIfStillOwner = () => {
-        if (pending.saved && ownerRef?.current === pending.owner) setRestore(pending);
+      if (pending.saved) setRestore({ pending, settled: false });
+      const settle = () => {
+        if (pending.saved) setRestore((state) => (state?.pending === pending ? { pending, settled: true } : state));
       };
       sendHandlerRef.current().then(
         () => {
-          restoreIfStillOwner();
+          settle();
           pending.resolve();
         },
         (error: unknown) => {
-          restoreIfStillOwner();
+          settle();
           pending.reject(error);
         },
       );
     },
-    [ownerRef, sendHandlerRef],
+    [sendHandlerRef],
   );
 
   // Check every commit. A conversation switch can leave the draft string unchanged.
