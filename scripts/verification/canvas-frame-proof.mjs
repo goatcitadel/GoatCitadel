@@ -39,6 +39,7 @@ assert.equal(stored, undefined);
 const { widgetId } = await show(`
 <button id="suggest">Suggest a follow-up</button>
 <a href="/navigation-check">Open local fixture</a>
+<template id="card"><script>document.body.dataset.cardReady = "true";</script></template>
 <script>
   addEventListener("securitypolicyviolation", (event) => {
     if (event.blockedURI === "inline" && event.effectiveDirective.startsWith("script-src")) {
@@ -46,6 +47,7 @@ const { widgetId } = await show(`
     }
   });
   try { parent.document.title; } catch { document.body.dataset.isolated = "true"; }
+  document.body.append(document.querySelector("#card").content.cloneNode(true));
   fetch("/fetch-check").catch(() => {});
   prompt("Without a click");
   document.querySelector("#suggest").onclick = () => prompt("Compare with last month");
@@ -86,6 +88,7 @@ try {
   const widget = page.frameLocator("iframe").frameLocator("iframe");
   await widget.getByRole("button", { name: "Suggest a follow-up" }).waitFor();
   await widget.locator('body[data-script-blocked="true"]').waitFor();
+  assert.equal(await widget.locator("body").getAttribute("data-card-ready"), "true", "template script allowed");
   assert.equal(await widget.locator("body").getAttribute("data-unlisted"), null, "unlisted script blocked");
   assert.equal(await widget.locator("body").getAttribute("data-isolated"), "true", "parent document unreadable");
   assert.ok(!visits.includes("/fetch-check"), "fetch blocked");

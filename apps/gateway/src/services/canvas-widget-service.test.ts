@@ -76,11 +76,21 @@ describe("CanvasWidgetService", () => {
     "<script>const ready = true;",
     "<script type='module'>const ready = true;</script>",
     "<script>const a = 1;</script><script>const b = 2;</script extra>",
+    "<template><script>const ready = true;</script extra></template>",
   ])("refuses malformed or unsupported script tags before storage: %s", async (html) => {
     const { service, create } = fixture();
     await expect(
       service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } }),
     ).rejects.toMatchObject({ statusCode: 400 });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("checks script syntax inside nested templates before storage", async () => {
+    const { service, create } = fixture();
+    const html = "<template><template><script>const =</script></template></template>";
+    await expect(service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } })).rejects.toThrow(
+      /invalid JavaScript/i,
+    );
     expect(create).not.toHaveBeenCalled();
   });
 

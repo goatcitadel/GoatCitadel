@@ -188,7 +188,9 @@ function validateScripts(html: string): string[] {
     const node = pending.pop();
     if (!node || !("tagName" in node)) continue;
     if (node.tagName !== "script") {
-      pending.push(...node.childNodes.slice().reverse());
+      // Template scripts can run when a widget clones the fragment into the document.
+      const children = "content" in node ? node.content.childNodes : node.childNodes;
+      pending.push(...children.slice().reverse());
       continue;
     }
     const { startTag, endTag } = node.sourceCodeLocation ?? {};
