@@ -55,6 +55,17 @@ describe("resolveSkillActivation", () => {
     expect(result.reasons).toEqual({ planner: ["explicit"], operations: ["keyword"] });
   });
 
+  it("keeps skill intent around long runs of quoted path markers and an unmatched quote", () => {
+    const markers = '"/'.repeat(65_536);
+    const text = `Use planner ${markers} "/runtime/notes.txt\nSummarize 'notes/a runtime report.txt'`;
+    const result = resolveSkillActivation({ text }, [
+      skill("planner"),
+      skill("runtime", [], ["runtime"]),
+      skill("summary", [], ["summarize"]),
+    ]);
+    expect(result.reasons).toEqual({ planner: ["explicit"], summary: ["keyword"] });
+  });
+
   it("activates explicit skills, keyword matches, and dependencies with reasons", () => {
     const base = skill("research", ["sources"], ["market scan"]);
     const dependency = skill("sources");

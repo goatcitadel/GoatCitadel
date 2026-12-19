@@ -40,6 +40,7 @@
     "fastify": "5.12.6",
     "fastify-plugin": "5.1.0",
     "ora": "9.3.0",
+    "parse5": "8.1.1",
     "pg": "8.20.0",
     "shell-quote": "1.11.0",
     "typescript-7": "npm:typescript@7.1.0-beta",

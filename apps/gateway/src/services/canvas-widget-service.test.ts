@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatGeneratedArtifactRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
@@ -67,6 +68,64 @@ describe("CanvasWidgetService", () => {
       }),
     ).rejects.toThrow(/invalid JavaScript/i);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "<script>const =</script\t\n bar>",
+    "<script>const ready = true;</ScRiPt/>",
+    "<script>const ready = true;",
+    "<script type='module'>const ready = true;</script>",
+    "<script>const a = 1;</script><script>const b = 2;</script extra>",
+    "<template><script>const ready = true;</script extra></template>",
+  ])("refuses malformed or unsupported script tags before storage: %s", async (html) => {
+    const { service, create } = fixture();
+    await expect(
+      service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("checks script syntax inside nested templates before storage", async () => {
+    const { service, create } = fixture();
+    const html = "<template><template><script>const =</script></template></template>";
+    await expect(service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } })).rejects.toThrow(
+      /invalid JavaScript/i,
+    );
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("checks script tags again before serving an intact widget saved by an older version", async () => {
+    const { service, read } = fixture();
+    const args = { kind: "html_sandboxed", title: "Widget", html: "<p>Ready</p>" };
+    const widget = await service.show({ ...request, args });
+    const source = JSON.stringify({ ...args, html: "<script>const ready = true;</script\t\n bar>" });
+    read.mockResolvedValueOnce({
+      ...(await read()),
+      content: JSON.stringify({ source, pinned: false }),
+      contentHash: createHash("sha256").update(source).digest("hex"),
+    });
+    await expect(
+      service.document(widget.widgetId, { workspaceId: "workspace", sessionId: "session" }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("does not authorize script examples in comments or text areas", async () => {
+    const { service } = fixture();
+    const html = "<!-- <script>const example = 1;</script> --><textarea><script>const =</script></textarea>";
+    const widget = await service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } });
+    const document = await service.document(widget.widgetId, { workspaceId: "workspace", sessionId: "session" });
+    expect(document).toContain("script-src 'none';");
+  });
+
+  it("hashes the exact normalized bodies of plain scripts with mixed case and HTML whitespace", async () => {
+    const { service } = fixture();
+    const bodies = ['const label = "</scripture>";\n', "const ready = true;"];
+    const html = '<ScRiPt >const label = "</scripture>";\r\n</sCrIpT\t\n><script>const ready = true;</script>';
+    const widget = await service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } });
+    const document = await service.document(widget.widgetId, { workspaceId: "workspace", sessionId: "session" });
+    const hashes = bodies.map((body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`);
+    expect(document).toContain(`script-src ${hashes.join(" ")};`);
+    expect(document).not.toContain("script-src 'unsafe-inline'");
   });
 
   it("verifies the stored widget digest before serving a document", async () => {
