@@ -10,7 +10,10 @@ const DEFAULT_STALE_HEARTBEAT_MS = 5_000;
 const LOCK_HEARTBEAT_MS = 1_000;
 const LOCK_OWNER_READ_RETRIES = 4;
 const LOCK_OWNER_READ_RETRY_DELAY_MS = 25;
-const WINDOWS_POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const WINDOWS_POWERSHELL = path.win32.join(
+  process.env.SystemRoot || "C:\\Windows",
+  "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
+);
 const bundledWindowsProcessIdentity = resolveBundledWindowsProcessIdentity();
 
 let cachedCurrentProcessIdentity;
@@ -62,6 +65,9 @@ export function atomicCompareAndPublishJson({
   }
 
   const serialized = `${JSON.stringify(value)}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > maxBytes) {
+    return { published: false, reason: "value_too_large", currentFingerprint: current.fingerprint };
+  }
   const nextFingerprint = fingerprintText(serialized);
   const tempPath = `${filePath}.publish-${process.pid}-${randomUUID()}.tmp`;
   let tempHandle;
@@ -262,7 +268,7 @@ async function acquireManagedLifecycleLock({ lockPath, service, timeoutMs, stale
     heartbeatAt: new Date().toISOString(),
   };
 
-  while (true) {
+  const tryAcquire = () => {
     try {
       fs.mkdirSync(lockPath);
       try {
@@ -303,17 +309,42 @@ async function acquireManagedLifecycleLock({ lockPath, service, timeoutMs, stale
         throw error;
       }
     }
-
-    if (Date.now() >= deadline) {
-      const lockOwner = readLockOwner(lockPath);
-      const ownerLabel = lockOwner?.pid ? ` PID ${lockOwner.pid}` : " an unknown owner";
-      throw new Error(`Timed out waiting for the ${service} lifecycle lock held by${ownerLabel}.`);
-    }
-    if (canRecoverLifecycleLock(lockPath, staleHeartbeatMs)) {
+    if (Date.now() < deadline && canRecoverLifecycleLock(lockPath, staleHeartbeatMs)) {
       reclaimLockDirectory(lockPath, `stale-${randomUUID()}`);
-      continue;
     }
-    await delay(Math.min(100, Math.max(20, deadline - Date.now())));
+  };
+
+  // Serialize directory creation with stale inspection and reclaim. SQLite releases its
+  // writer lock on process exit. Keep the guard file so all launchers lock the same file.
+  const { DatabaseSync } = await import("node:sqlite");
+  const guard = new DatabaseSync(`${lockPath}.guard.sqlite`);
+  try {
+    while (true) {
+      const acquired = withLifecycleDirectoryGuard(guard, tryAcquire);
+      if (acquired) return acquired;
+      if (Date.now() >= deadline) {
+        const lockOwner = readLockOwner(lockPath);
+        const ownerLabel = lockOwner?.pid ? ` PID ${lockOwner.pid}` : " an unknown owner";
+        throw new Error(`Timed out waiting for the ${service} lifecycle lock held by${ownerLabel}.`);
+      }
+      await delay(Math.min(100, Math.max(20, deadline - Date.now())));
+    }
+  } finally {
+    guard.close();
+  }
+}
+
+function withLifecycleDirectoryGuard(guard, operation) {
+  try {
+    guard.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (error?.code === "ERR_SQLITE_ERROR" && error.errcode === 5) return;
+    throw error;
+  }
+  try {
+    return operation();
+  } finally {
+    guard.exec("ROLLBACK");
   }
 }
 

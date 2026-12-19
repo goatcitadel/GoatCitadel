@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS } from "@goatcitadel/contracts";
+import { CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS, type ChangePlanRecord } from "@goatcitadel/contracts";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { BrowserErrandsControl } from "./BrowserErrandsControl";
@@ -82,40 +82,81 @@ describe("cockpit Browser errands setting", () => {
     }
   });
 
-  it("toggles browserErrandsEnabled through a change plan", async () => {
-    api.fetchSettings.mockResolvedValue(settingsAt(2, false));
-    const base = awaitingLlamaApproval(llamaPlanFixture());
-    const canonical = {
-      ...base,
-      revision: 1,
-      summary: "Approval required",
-      origin: { workspaceId: "default", surface: "settings" as const },
-      request: {
-        kind: "runtime_configuration" as const,
-        change: { operation: "feature_flag" as const, flag: "browserErrandsEnabled" as const, enabled: true },
-      },
-      target: { ownerId: "runtime_settings", resourceId: "feature:browserErrandsEnabled", expectedRevision: 2 },
-    };
-    api.patchSettings.mockResolvedValue({ ...settingsAt(2, false), changePlanReceipt: canonical });
-    api.fetchChangePlan.mockResolvedValue(canonical);
-    const { container, unmount } = await mount();
-    try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      await act(async () => checkbox(container).click());
-      await act(async () => {
-        [...container.querySelectorAll("button")].find((item) => item.textContent === "Save setting")!.click();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      expect(api.patchSettings).toHaveBeenLastCalledWith({
-        expectedRevision: 2,
-        features: { browserErrandsEnabled: true },
-      });
-      expect(container.textContent).toContain("Approval required");
-      expect(container.textContent).not.toContain("Setting saved.");
-    } finally {
-      unmount();
-    }
-  });
+  it.each(["awaiting approval", "matching", "wrong flag", "wrong value", "wrong owner"])(
+    "reconciles the draft with %s change evidence",
+    async (scenario) => {
+      api.fetchSettings.mockResolvedValue(settingsAt(2, false));
+      const base = awaitingLlamaApproval(llamaPlanFixture());
+      const canonical = {
+        ...base,
+        revision: 1,
+        summary: "Approval required",
+        origin: { workspaceId: "default", surface: "settings" as const },
+        request: {
+          kind: "runtime_configuration" as const,
+          change: { operation: "feature_flag" as const, flag: "browserErrandsEnabled" as const, enabled: true },
+        },
+        target: { ownerId: "runtime_settings", resourceId: "feature:browserErrandsEnabled", expectedRevision: 2 },
+      };
+      api.patchSettings.mockResolvedValue({ ...settingsAt(2, false), changePlanReceipt: canonical });
+      api.fetchChangePlan.mockResolvedValue(canonical);
+      const { container, unmount } = await mount();
+      try {
+        await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+        await act(async () => checkbox(container).click());
+        await act(async () => {
+          [...container.querySelectorAll("button")].find((item) => item.textContent === "Save setting")!.click();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(api.patchSettings).toHaveBeenLastCalledWith({
+          expectedRevision: 2,
+          features: { browserErrandsEnabled: true },
+        });
+        expect(container.textContent).toContain("Approval required");
+        expect(container.textContent).not.toContain("Setting saved.");
+        if (scenario === "awaiting approval") return;
+
+        const applied: ChangePlanRecord = {
+          ...canonical,
+          revision: 2,
+          status: "applied",
+          phase: "terminal",
+          target: {
+            ...canonical.target,
+            ownerId: scenario === "wrong owner" ? "other_owner" : canonical.target.ownerId,
+          },
+          request: {
+            kind: "runtime_configuration",
+            change: {
+              operation: "feature_flag",
+              flag: scenario === "wrong flag" ? "documentEditingV1Enabled" : "browserErrandsEnabled",
+              enabled: scenario !== "wrong value",
+            },
+          },
+        };
+        api.fetchChangePlan.mockResolvedValue(applied);
+        if (scenario === "matching") {
+          api.fetchSettings.mockResolvedValue(settingsAt(3, true));
+        }
+        await act(async () => {
+          [...container.querySelectorAll("button")]
+            .find((item) => item.textContent === "Refresh change status")!
+            .click();
+        });
+        if (scenario === "matching") {
+          await vi.waitFor(() => expect(container.textContent).toContain("Change saved and confirmed."));
+          expect(container.textContent).not.toContain("Unsaved draft:");
+          expect(checkbox(container).checked).toBe(true);
+        } else {
+          await vi.waitFor(() => expect(container.textContent).toContain("Change evidence does not match"));
+          expect(container.textContent).toContain("Unsaved draft: On");
+          expect(container.textContent).toContain("Current: Off");
+        }
+      } finally {
+        unmount();
+      }
+    },
+  );
 
   it("shows a missing flag as unreported instead of off", async () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2));

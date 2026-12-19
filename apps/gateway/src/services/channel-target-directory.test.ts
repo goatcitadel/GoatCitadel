@@ -18,6 +18,20 @@ describe("channel target directory", () => {
           kind: "supergroup",
           setupCodeMatched: true,
         },
+        {
+          id: "telegram:-100123",
+          chatId: "-100123",
+          label: "Ops Room",
+          kind: "supergroup",
+          setupCodeMatched: true,
+        },
+        {
+          id: "telegram:777",
+          chatId: "777",
+          label: "Private chat",
+          kind: "private",
+          setupCodeMatched: false,
+        },
       ],
     });
 
@@ -31,13 +45,15 @@ describe("channel target directory", () => {
         }),
         expect.objectContaining({
           targetId: "777",
-          displayLabel: "Telegram default",
-          source: "connection_config",
+          displayLabel: "Private chat",
+          source: "recent_update",
+          metadata: expect.objectContaining({ default: true, legacy: true, setupCodeMatched: false }),
         }),
         expect.objectContaining({
           targetId: "-100123",
           displayLabel: "Ops Room",
           canonicalName: "ops-room",
+          metadata: expect.objectContaining({ default: true, setupCodeMatched: true }),
         }),
       ]),
     );
@@ -57,6 +73,10 @@ describe("channel target directory", () => {
     expect(resolveChannelTarget(directory, "telegram:Ops Room")).toEqual(
       expect.objectContaining({ status: "resolved", entry: expect.objectContaining({ targetId: "-100123" }) }),
     );
+    expect(resolveChannelTarget(directory, "Telegram:-100123")).toMatchObject({
+      status: "resolved",
+      entry: { targetId: "-100123", displayLabel: "Ops Room" },
+    });
     expect(resolveChannelTarget(directory, "Ops")).toEqual(expect.objectContaining({ status: "ambiguous" }));
     expect(resolveChannelTarget(directory, "missing")).toEqual(expect.objectContaining({ status: "not_found" }));
   });

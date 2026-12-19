@@ -124,14 +124,13 @@ function deriveDefaultExpandedPaths(
   return normalizeWorkbenchPaths([...nextPaths]);
 }
 
-
 type WorkbenchReadModule = typeof import("./workbench-read-code.js");
 let workbenchReadCode: Promise<WorkbenchReadModule> | undefined;
 function loadWorkbenchReadCode(): Promise<WorkbenchReadModule> {
-  return workbenchReadCode ??= import("./workbench-read-code.js").catch((cause: unknown) => {
+  return (workbenchReadCode ??= import("./workbench-read-code.js").catch((cause: unknown) => {
     workbenchReadCode = undefined;
     throw cause;
-  });
+  }));
 }
 
 type WorkbenchActionModule = typeof import("./workbench-action-code.js");
@@ -244,7 +243,6 @@ export function useChatWorkbench(input: {
     if (saving) saveAttemptRef.current = attempt;
     return attempt;
   }, []);
-  const savingRef = useRef(false);
   const fileReadRef = useRef(0);
   const pathWriteRef = useRef<{ view: typeof actionView; lifetime: number; pending: boolean } | null>(null);
   const isPathWritePending = useCallback(() => {
@@ -354,7 +352,6 @@ export function useChatWorkbench(input: {
     [sessionId, updateSelectedFilePath],
   );
 
-
   const reviewGenerationRef = useRef(0);
   const readLoadingAttemptRef = useRef<{ view: typeof actionView; lifetime: number } | null>(null);
   useEffect(() => {
@@ -364,38 +361,63 @@ export function useChatWorkbench(input: {
       setLoading(false);
     }
   }, [actionView, isCurrentAction]);
-  const makeReadOwner = useCallback((view: typeof actionView, lifetime: number, loadingToken?: object): WorkbenchReadOwner => {
-    const pathWrite = pathWriteRef.current;
-    const reviewGeneration = reviewGenerationRef.current;
-    const current = () =>
-      isCurrentAction(view) &&
-      actionLifetimeRef.current === lifetime &&
-      (loadingToken === undefined || reviewGenerationRef.current === reviewGeneration) &&
-      pathWriteRef.current === pathWrite &&
-      !isPathWritePending();
-    return {
-      requireCurrent: () => { if (!current()) throw new Error("The workbench read owner changed."); },
-      isCurrentSession: candidate => current() && isCurrentSession(candidate),
-      selectedFileRef, draftContentRef, fileReadRef, dirtyDraftRef,
-      setState, setTree, setDiff, setOutput, setSelectedFile, setSelectedFileDiff, setDraftContent, setError,
-      setLoading: value => { if (current() && readLoadingAttemptRef.current === loadingToken) setLoading(value); },
-      setPersistedExpandedPaths, deriveDefaultExpandedPaths, readWorkbenchUiState,
-      describeWorkbenchActionError, applySelectedFileState,
-    };
-  }, [applySelectedFileState, isCurrentAction, isCurrentSession, isPathWritePending, setPersistedExpandedPaths]);
-  const loadWorkbenchFileSelection = useCallback(async (
-    requestSessionId: string, relativePath: string, options: { preserveDraft?: boolean } = {},
-  ): Promise<ChatSessionWorkbenchFileResponse | null> => {
-    const view = actionViewRef.current;
-    const lifetime = actionLifetimeRef.current;
-    if (!isCurrentSession(requestSessionId) || !isCurrentAction(view) || isPathWritePending()) return null;
-    const readId = ++fileReadRef.current;
-    const readOwner = makeReadOwner(view, lifetime);
-    readOwner.fileReadGeneration = readId;
-    const code = await loadWorkbenchReadCode();
-    if (!readOwner.isCurrentSession(requestSessionId) || readId !== fileReadRef.current) return null;
-    return code.createWorkbenchReadCode(readOwner).loadFileSelection(requestSessionId, relativePath, options);
-  }, [isCurrentAction, isCurrentSession, isPathWritePending, makeReadOwner]);
+  const makeReadOwner = useCallback(
+    (view: typeof actionView, lifetime: number, loadingToken?: object): WorkbenchReadOwner => {
+      const pathWrite = pathWriteRef.current;
+      const reviewGeneration = reviewGenerationRef.current;
+      const current = () =>
+        isCurrentAction(view) &&
+        actionLifetimeRef.current === lifetime &&
+        (loadingToken === undefined || reviewGenerationRef.current === reviewGeneration) &&
+        pathWriteRef.current === pathWrite &&
+        !isPathWritePending();
+      return {
+        requireCurrent: () => {
+          if (!current()) throw new Error("The workbench read owner changed.");
+        },
+        isCurrentSession: (candidate) => current() && isCurrentSession(candidate),
+        selectedFileRef,
+        draftContentRef,
+        fileReadRef,
+        dirtyDraftRef,
+        setState,
+        setTree,
+        setDiff,
+        setOutput,
+        setSelectedFile,
+        setSelectedFileDiff,
+        setDraftContent,
+        setError,
+        setLoading: (value) => {
+          if (current() && readLoadingAttemptRef.current === loadingToken) setLoading(value);
+        },
+        setPersistedExpandedPaths,
+        deriveDefaultExpandedPaths,
+        readWorkbenchUiState,
+        describeWorkbenchActionError,
+        applySelectedFileState,
+      };
+    },
+    [applySelectedFileState, isCurrentAction, isCurrentSession, isPathWritePending, setPersistedExpandedPaths],
+  );
+  const loadWorkbenchFileSelection = useCallback(
+    async (
+      requestSessionId: string,
+      relativePath: string,
+      options: { preserveDraft?: boolean } = {},
+    ): Promise<ChatSessionWorkbenchFileResponse | null> => {
+      const view = actionViewRef.current;
+      const lifetime = actionLifetimeRef.current;
+      if (!isCurrentSession(requestSessionId) || !isCurrentAction(view) || isPathWritePending()) return null;
+      const readId = ++fileReadRef.current;
+      const readOwner = makeReadOwner(view, lifetime);
+      readOwner.fileReadGeneration = readId;
+      const code = await loadWorkbenchReadCode();
+      if (!readOwner.isCurrentSession(requestSessionId) || readId !== fileReadRef.current) return null;
+      return code.createWorkbenchReadCode(readOwner).loadFileSelection(requestSessionId, relativePath, options);
+    },
+    [isCurrentAction, isCurrentSession, isPathWritePending, makeReadOwner],
+  );
   const refresh = useCallback(
     async (source?: "subscription") => {
       // Read attempts capture the live action view without changing the enabled subscription cadence.
@@ -438,8 +460,11 @@ export function useChatWorkbench(input: {
       const requestSessionId = sessionId;
       const lifetime = actionLifetimeRef.current;
       const pathWrite = pathWriteRef.current;
-      const current = () => isCurrentSession(requestSessionId) && isCurrentAction(view) &&
-        actionLifetimeRef.current === lifetime && pathWriteRef.current === pathWrite;
+      const current = () =>
+        isCurrentSession(requestSessionId) &&
+        isCurrentAction(view) &&
+        actionLifetimeRef.current === lifetime &&
+        pathWriteRef.current === pathWrite;
       const attempt = claimAction(view, false);
       setBusy(true);
       try {
@@ -502,15 +527,11 @@ export function useChatWorkbench(input: {
             if (!current()) throw new Error("The workbench owner changed before the action could continue.");
           },
           isCurrentSession: (candidate) => current() && isCurrentSession(candidate),
-          savingRef,
           selectedFileRef,
           draftContentRef,
           fileReadRef,
           setBusy: (value) => {
             if (stillMounted() && ownsBusy()) setBusy(value);
-          },
-          setSaving: (value) => {
-            if (stillMounted() && ownsSave()) setSaving(value);
           },
           setState,
           setTree,
@@ -543,7 +564,6 @@ export function useChatWorkbench(input: {
         }
         if (attempt.saving && ownsSave()) {
           saveAttemptRef.current = null;
-          savingRef.current = false;
           if (stillMounted()) setSaving(false);
         }
       }
@@ -553,14 +573,15 @@ export function useChatWorkbench(input: {
   const saveFile = useCallback(async () => {
     if (!isCurrentAction(actionView)) return false;
 
-    if (!sessionId || !selectedFileRef.current || savingRef.current) return false;
+    if (!sessionId || !selectedFileRef.current) return false;
+    const pendingSave = saveAttemptRef.current;
+    if (pendingSave?.view === actionView && pendingSave.lifetime === actionLifetimeRef.current) return false;
     const requestSessionId = sessionId,
       activeFile = selectedFileRef.current;
     const draftHelpersAtAdmission = draftHelpersRef.current;
     const draft = draftHelpersRef.current.getWorkbenchDraft(sessionId, activeFile.path);
     if (!draft) return true;
     const submitted = draft.content;
-    savingRef.current = true;
     setBusy(true);
     setSaving(true);
     const attempt = claimAction(actionView, true);

@@ -36,8 +36,10 @@ export function sanitizeChannelOutboundMessage(
   const { removedBlockCount, redactedSecretCount, neutralizedMentionCount } = result;
 
   if (typeof options.maxLength === "number" && options.maxLength > 0 && sanitized.length > options.maxLength) {
-    sanitized = sanitized.slice(0, Math.max(0, options.maxLength - 24)).trimEnd();
-    sanitized = `${sanitized}\n[message truncated]`;
+    const limit = Math.floor(options.maxLength);
+    const marker = "\n[message truncated]";
+    sanitized =
+      limit < marker.length ? sanitized.slice(0, limit) : sanitized.slice(0, limit - marker.length).trimEnd() + marker;
     truncated = true;
   }
 
@@ -106,49 +108,36 @@ function stripDelimitedTagBlocks(
   syntax: "angle" | "bracket",
 ): { message: string; count: number } {
   let count = 0;
+  let depth = 0;
+  let start = 0;
   let cursor = 0;
   let next = "";
-  const lower = message.toLowerCase();
-  const openNeedle = syntax === "angle" ? `<${tag}` : `[${tag}`;
-  const closeNeedle = syntax === "angle" ? `</${tag}>` : `[/${tag}]`;
-  const openEndChar = syntax === "angle" ? ">" : "]";
+  const open = syntax === "angle" ? "<" : "\\[";
+  const end = syntax === "angle" ? ">" : "]";
+  const close = syntax === "angle" ? ">" : "\\]";
+  const token = new RegExp(open + "(?:/" + tag + close + "|" + tag + "(?=[ \\t\\n\\r" + close + "]))", "gi");
 
-  while (cursor < message.length) {
-    const start = lower.indexOf(openNeedle, cursor);
-    if (start === -1) {
-      next += message.slice(cursor);
-      break;
-    }
-
-    const afterName = start + openNeedle.length;
-    if (!isTagNameBoundary(lower[afterName], openEndChar)) {
-      next += message.slice(cursor, afterName);
-      cursor = afterName;
+  for (let match = token.exec(message); match; match = token.exec(message)) {
+    if (match[0][1] === "/") {
+      if (depth > 0 && --depth === 0) {
+        next += message.slice(cursor, start);
+        cursor = token.lastIndex;
+        count += 1;
+      }
       continue;
     }
 
-    const openEnd = lower.indexOf(openEndChar, afterName);
+    const openEnd = message.indexOf(end, token.lastIndex);
     if (openEnd === -1) {
-      next += message.slice(cursor);
       break;
     }
-
-    const closeStart = lower.indexOf(closeNeedle, openEnd + 1);
-    if (closeStart === -1) {
-      next += message.slice(cursor);
-      break;
+    if (depth++ === 0) {
+      start = match.index;
     }
-
-    next += message.slice(cursor, start);
-    cursor = closeStart + closeNeedle.length;
-    count += 1;
+    token.lastIndex = openEnd + 1;
   }
 
-  return { message: next, count };
-}
-
-function isTagNameBoundary(value: string | undefined, closingDelimiter: string): boolean {
-  return value === closingDelimiter || value === " " || value === "\t" || value === "\n" || value === "\r";
+  return { message: next + message.slice(cursor), count };
 }
 
 function stripInternalHtmlComments(message: string): { message: string; count: number } {

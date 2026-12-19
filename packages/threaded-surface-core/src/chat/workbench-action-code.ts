@@ -38,12 +38,10 @@ type Setter<Value> = (value: Value) => void;
 export interface WorkbenchActionOwner {
   requireCurrent: () => void;
   isCurrentSession: (sessionId: string | null) => boolean;
-  savingRef: Ref<boolean>;
   selectedFileRef: Ref<ChatSessionWorkbenchFileResponse | null>;
   draftContentRef: Ref<string>;
   fileReadRef: Ref<number>;
   setBusy: Setter<boolean>;
-  setSaving: Setter<boolean>;
   setState: Setter<ChatSessionWorkbenchRecord | null>;
   setTree: Setter<ChatSessionWorkbenchTreeResponse | null>;
   setDiff: Setter<ChatSessionWorkbenchDiffResponse | null>;
@@ -73,12 +71,10 @@ export interface WorkbenchActionOwner {
 export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
   const {
     isCurrentSession,
-    savingRef,
     selectedFileRef,
     draftContentRef,
     fileReadRef,
     setBusy,
-    setSaving,
     setState,
     setTree,
     setDiff,
@@ -127,7 +123,12 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
     }
     // A failed refresh must leave the old revision unusable. Never retry the write here.
     setDiff(null);
-    await withFreshReads(refresh);
+    try {
+      await withFreshReads(refresh);
+    } catch {
+      if (!isCurrentSession(sessionId)) return;
+      setDiff(null);
+    }
     if (!isCurrentSession(sessionId)) return;
     const guidance = typeof body?.error === "string" ? body.error : "Inspect the worktree before retrying this change.";
     owner.setRecoveryNotice(unconfirmed ? guidance : describeWorkbenchActionError(cause, fallback));
@@ -238,12 +239,6 @@ export function createWorkbenchActionCode(owner: WorkbenchActionOwner) {
         } else if (isCurrentSession(requestSessionId))
           setError(describeWorkbenchActionError(cause, "Unable to save the active workbench file."));
         return false;
-      } finally {
-        savingRef.current = false;
-        if (isCurrentSession(requestSessionId)) {
-          setBusy(false);
-          setSaving(false);
-        }
       }
     },
     previewFileOperation: async ({

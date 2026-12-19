@@ -41,6 +41,20 @@ type SecretPattern =
     }
   | { transform: (value: string) => SecretTextRedactionResult };
 
+const PROVIDER_TOKEN_PATTERNS = [
+  /\bsk-[A-Za-z0-9_-]{16,}\b/,
+  /\bkey-[A-Za-z0-9]{20,}\b/,
+  /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/,
+  /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/,
+  /\bnpm_[A-Za-z0-9]{36,}\b/,
+  /\bhf_[A-Za-z0-9]{30,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+];
+
 export function redactSecretText(value: string, options: SecretTextRedactionOptions = {}): SecretTextRedactionResult {
   if (!value) {
     return { value, redactionCount: 0 };
@@ -68,22 +82,35 @@ export function redactSecretText(value: string, options: SecretTextRedactionOpti
     });
   }
 
-  if (options.env) {
-    const envReplacement =
-      options.envValueReplacement ?? ((name: string) => `${marker.replace(/\]$/, "_ENV")}:${name}]`);
-    for (const [name, raw] of Object.entries(options.env)) {
-      const secret = raw?.trim();
-      if (!secret || secret.length < 12 || /\s/.test(secret)) {
-        continue;
+  const envSecrets = collectEnvSecrets(options.env);
+  if (envSecrets.size > 0) {
+    const literals = [...envSecrets.keys()]
+      .sort((left, right) => right.length - left.length)
+      .map((secret) => secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    redacted = redacted.replace(new RegExp(literals.join("|"), "g"), (secret) => {
+      redactionCount += 1;
+      const name = envSecrets.get(secret)!;
+      if (options.envValueReplacement) {
+        return options.envValueReplacement(name);
       }
-      while (redacted.includes(secret)) {
-        redacted = redacted.replace(secret, envReplacement(name));
-        redactionCount += 1;
-      }
-    }
+      return [...envSecrets.keys()].some((value) => name.includes(value))
+        ? marker
+        : marker.replace(/\]$/, "_ENV") + ":" + name + "]";
+    });
   }
 
   return { value: redacted, redactionCount };
+}
+
+function collectEnvSecrets(env: SecretTextRedactionOptions["env"]): Map<string, string> {
+  const secrets = new Map<string, string>();
+  for (const [name, raw] of Object.entries(env ?? {})) {
+    const secret = raw?.trim();
+    if (secret && secret.length >= 12 && !/\s/.test(secret) && !secrets.has(secret)) {
+      secrets.set(secret, name);
+    }
+  }
+  return secrets;
 }
 
 export function redactStructuredSecrets<T>(
@@ -95,14 +122,18 @@ export function redactStructuredSecrets<T>(
   const ancestors = new WeakSet<object>();
   const redactions: StructuredSecretRedaction[] = [];
   const redactedPaths: string[] = [];
-  const reportedPaths = new Set<string>();
+  const reportedPaths = new Map<string, Set<StructuredSecretRedactionReason>>();
+  const envSecrets = [...collectEnvSecrets(options.env).keys()];
 
   const report = (path: string, reason: StructuredSecretRedactionReason): void => {
-    if (!reportedPaths.has(path)) {
-      reportedPaths.add(path);
+    let reasons = reportedPaths.get(path);
+    if (!reasons) {
+      reasons = new Set();
+      reportedPaths.set(path, reasons);
       redactedPaths.push(path);
     }
-    if (!redactions.some((redaction) => redaction.path === path && redaction.reason === reason)) {
+    if (!reasons.has(reason)) {
+      reasons.add(reason);
       redactions.push({ path, reason });
     }
   };
@@ -110,7 +141,14 @@ export function redactStructuredSecrets<T>(
   const project = (entry: unknown, path: string, safeKey?: string): unknown => {
     if (typeof entry === "string") {
       if (safeKey && isSafeStructuredStringValue(safeKey, entry)) {
-        return entry;
+        const containsEnvSecret = isStructuredBinaryPayloadKey(safeKey)
+          ? envSecrets.includes(entry)
+          : envSecrets.some((secret) => entry.includes(secret));
+        if (!containsEnvSecret) {
+          return entry;
+        }
+        report(path, "secret_text");
+        return marker;
       }
       if (safeKey) {
         report(path, "sensitive_key");
@@ -736,13 +774,10 @@ function looksLikeExplicitCredential(value: string): boolean {
     containsCredentialChannelUrl(value) ||
     /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#\s]+@/.test(value) ||
     /grat_[A-Za-z0-9_-]{43}/.test(value) ||
-    /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/.test(value) ||
     /(?:[?&](?:api[-_]?key|apikey|key|token|sse[-_]?token|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|signature)=)[^&#\s]+/i.test(
       value,
     ) ||
-    /\b(?:sk-[A-Za-z0-9_-]{16,}|key-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16})\b/.test(
-      value,
-    )
+    PROVIDER_TOKEN_PATTERNS.some((pattern) => pattern.test(value))
   );
 }
 
@@ -1495,10 +1530,9 @@ function findLogicalLineEnd(value: string, start: number): number {
 }
 
 function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions): SecretPattern[] {
-  const envAssignmentReplacement = options.redactEnvAssignmentsAsWhole ? marker : `$1${marker}`;
   const envAssignmentPattern: SecretPattern = {
     pattern: /\b([A-Z][A-Z0-9_]{2,}=)\S{16,}\b/g,
-    replace: () => envAssignmentReplacement,
+    replace: (_match, prefix) => (options.redactEnvAssignmentsAsWhole ? marker : prefix + marker),
   };
   // When a quoted span has no header, consume its body once. Otherwise
   // each escaped quote can rescan the entire suffix. Leave the closer
@@ -1717,50 +1751,7 @@ function buildSecretPatterns(marker: string, options: SecretTextRedactionOptions
       pattern: /((?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#\s]+@/g,
       replace: (_match, prefix) => `${prefix}${marker}@`,
     },
-    {
-      pattern: /\bsk-[A-Za-z0-9_-]{16,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bkey-[A-Za-z0-9]{20,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bnpm_[A-Za-z0-9]{36,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bhf_[A-Za-z0-9]{30,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/g,
-      replace: () => marker,
-    },
-    {
-      pattern: /\bAKIA[0-9A-Z]{16}\b/g,
-      replace: () => marker,
-    },
+    ...PROVIDER_TOKEN_PATTERNS.map((pattern) => ({ pattern: new RegExp(pattern, "g"), replace: () => marker })),
     {
       pattern: /\b[A-Za-z0-9_.-]{16,}\b/g,
       shouldRedact: (match) =>
