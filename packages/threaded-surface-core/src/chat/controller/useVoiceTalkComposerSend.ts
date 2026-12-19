@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Mutable
 interface PendingSend {
   text: string;
   owner: unknown;
+  retain: () => void;
   /** What the operator had typed; it comes back once the spoken message is sent. */
   saved: string;
   resolve: () => void;
@@ -17,7 +18,7 @@ interface Input {
   /** Changes when the operator switches conversations; the saved draft belongs to the one that sent. */
   ownerRef?: MutableRefObject<unknown>;
   /** Keep an unconsumed transcript separate from a pre-existing typed draft. */
-  onUnconfirmed?: (text: string, current: () => boolean) => void;
+  onUnconfirmed?: (text: string) => void;
 }
 
 /** Sends spoken text exactly as if it had been typed and sent, so every Chat governance path applies. */
@@ -34,11 +35,11 @@ export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, owne
     setRestore(null);
     const current = () => ownerRef?.current === restore.owner;
     if (!current()) return;
-    if (draft === restore.text) onUnconfirmed?.(restore.text, current);
+    if (draft === restore.text) restore.retain();
     if (draft === "" || draft === restore.text) {
       setDraft((value) => (current() && value === draft ? restore.saved : value));
     }
-  }, [draft, onUnconfirmed, ownerRef, restore, setDraft]);
+  }, [draft, ownerRef, restore, setDraft]);
 
   const run = useCallback(
     (pending: PendingSend) => {
@@ -60,28 +61,38 @@ export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, owne
     [ownerRef, sendHandlerRef],
   );
 
-  // The send handler reads the draft from its latest render, so it runs once the spoken text is committed.
+  // Check every commit. A conversation switch can leave the draft string unchanged.
   useEffect(() => {
     const pending = pendingRef.current;
     if (!pending) return;
     if (ownerRef?.current !== pending.owner || draft !== pending.text) {
       pendingRef.current = null;
+      pending.retain();
       pending.reject(new Error("The conversation or draft changed before Chat could send the spoken message."));
       return;
     }
     run(pending);
-  }, [draft, ownerRef, run]);
+  });
 
   return useCallback(
     (text: string) =>
       new Promise<void>((resolve, reject) => {
+        pendingRef.current?.retain();
         pendingRef.current?.reject(new Error("A newer spoken message replaced this one."));
         const current = draftRef.current;
-        const pending = { text, owner: ownerRef?.current, saved: current === text ? "" : current, resolve, reject };
+        // Capture the original conversation's recovery callback before the draft commits.
+        const pending = {
+          text,
+          owner: ownerRef?.current,
+          retain: () => onUnconfirmed?.(text),
+          saved: current === text ? "" : current,
+          resolve,
+          reject,
+        };
         pendingRef.current = pending;
         if (current === text) run(pending);
         else setDraft(text);
       }),
-    [ownerRef, run, setDraft],
+    [onUnconfirmed, ownerRef, run, setDraft],
   );
 }

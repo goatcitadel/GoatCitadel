@@ -30,9 +30,7 @@ function Harness(props: { initialDraft: string; fail?: boolean | "retained"; api
     draft,
     setDraft,
     sendHandlerRef,
-    onUnconfirmed: (text, current) => {
-      if (current()) retained.current.push(text);
-    },
+    onUnconfirmed: (text) => retained.current.push(text),
   });
   props.api.current = { sendVoiceText, draft, sent: sent.current, retained: retained.current };
   return null;
@@ -108,6 +106,8 @@ describe("useVoiceTalkComposerSend across conversations", () => {
   }) {
     const [draft, setDraft] = useState("note for A");
     const ownerRef = useRef(1);
+    const retained = useRef<string[]>([]);
+    const originalOwner = ownerRef.current;
     const sendHandlerRef = useRef<() => Promise<void>>(async () => undefined);
     useLayoutEffect(() => {
       sendHandlerRef.current = () =>
@@ -116,11 +116,18 @@ describe("useVoiceTalkComposerSend across conversations", () => {
           props.release.current = resolve;
         });
     });
-    const sendVoiceText = useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, ownerRef });
+    const sendVoiceText = useVoiceTalkComposerSend({
+      draft,
+      setDraft,
+      sendHandlerRef,
+      ownerRef,
+      onUnconfirmed: (text) => retained.current.push(`${originalOwner}:${text}`),
+    });
     props.api.current = {
       sendVoiceText,
       draft,
       sent: [],
+      retained: retained.current,
       switchTo: (next: string) => {
         ownerRef.current += 1;
         setDraft(next);
@@ -143,6 +150,7 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     expect(release.current).toBeUndefined();
     expect(await pending).toBeInstanceOf(Error);
     expect(api.current!.draft).toBe("spoken in A");
+    expect(api.current!.retained).toEqual(["1:spoken in A"]);
   });
 
   it("does not put conversation A's typed note into conversation B", async () => {
@@ -161,5 +169,6 @@ describe("useVoiceTalkComposerSend across conversations", () => {
       await pending;
     });
     expect(api.current!.draft).toBe("");
+    expect(api.current!.retained).toEqual([]);
   });
 });

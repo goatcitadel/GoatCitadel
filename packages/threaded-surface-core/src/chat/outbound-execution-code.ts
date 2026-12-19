@@ -72,7 +72,7 @@ export interface OutboundExecutionCodeOwner {
   promoteStreamingPreviewToThread: PreviewOwner["promoteStreamingPreviewToThread"];
   commitThreadUpdate: UseChatOutboundExecutionInput["stateSetters"]["setThread"];
   setError: UseChatOutboundExecutionInput["stateSetters"]["setError"];
-  setDraft: UseChatOutboundExecutionInput["stateSetters"]["setDraft"];
+  restoreDraft: () => void;
   setPendingAttachments: UseChatOutboundExecutionInput["stateSetters"]["setPendingAttachments"];
   setEditingTurnId: UseChatOutboundExecutionInput["stateSetters"]["setEditingTurnId"];
   setCapabilitySuggestions: UseChatOutboundExecutionInput["stateSetters"]["setCapabilitySuggestions"];
@@ -122,7 +122,7 @@ export function createOutboundExecutionHandler(owner: OutboundExecutionCodeOwner
     promoteStreamingPreviewToThread,
     commitThreadUpdate,
     setError,
-    setDraft,
+    restoreDraft,
     setPendingAttachments,
     setEditingTurnId,
     setCapabilitySuggestions,
@@ -866,7 +866,7 @@ export function createOutboundExecutionHandler(owner: OutboundExecutionCodeOwner
       // Once the Gateway accepted the turn the message is already in the thread (reloaded above), so refilling the
       // composer would invite a duplicate send; only a request that never became a turn gives the text back.
       if (item.action !== "retry" && !canonicalTurnAccepted) {
-        setDraft((current) => (current.trim().length > 0 ? current : item.content));
+        restoreDraft();
         setPendingAttachments((current) => (current.length > 0 ? current : attachmentsSnapshot));
         if (item.action === "send" && item.workspaceSnapshot) {
           onWorkspaceSnapshotFailedRef.current?.(item);

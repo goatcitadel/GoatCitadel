@@ -113,11 +113,14 @@ function loadOutboundExecutionCode() {
 export function useChatOutboundExecution(
   input: UseChatOutboundExecutionInput & {
     externalContext?: UseChatOutboundExternalContext;
+    draftRecovery?: { draft: string; retain: (text: string) => void };
     workspaceId?: string;
     operatorPromptCustody?: OperatorPromptCustody;
   },
 ) {
   const { sessionConfig, streamConfig, stateConfig, stateSetters, operations, refs, routing } = input;
+  const recoveryRef = useRef(input.draftRecovery);
+  recoveryRef.current = input.draftRecovery;
   // Synced ref: the callback stays render-current without widening the
   // executeOutboundItem dependency list (the standard pattern in this hook).
   const onExternalContextSentRef = useRef(input.externalContext?.onExternalContextSent);
@@ -581,6 +584,20 @@ export function useChatOutboundExecution(
         acceptResolvedSession(session);
         return session;
       };
+      const restoreDraft = () => {
+        // A queued send can fail after the operator has started a different note.
+        // Only show the operator's own words, never the expanded request context.
+        const recovery = recoveryRef.current;
+        if (
+          item.action === "send" &&
+          item.displayContent &&
+          recovery?.draft.trim() &&
+          recovery.draft !== item.displayContent
+        ) {
+          recovery.retain(item.displayContent);
+        }
+        setDraft((current) => (current.trim().length > 0 ? current : item.content));
+      };
       let executionStarted = false;
       try {
         if (requestPrefs.expectedChatApprovalModeRevision === null) {
@@ -602,7 +619,7 @@ export function useChatOutboundExecution(
           promoteStreamingPreviewToThread,
           commitThreadUpdate,
           setError,
-          setDraft,
+          restoreDraft,
           setPendingAttachments,
           setEditingTurnId,
           setCapabilitySuggestions,
@@ -657,7 +674,7 @@ export function useChatOutboundExecution(
           return;
         }
         if (item.action !== "retry") {
-          setDraft((current) => (current.trim().length > 0 ? current : item.content));
+          restoreDraft();
           setPendingAttachments((current) => (current.length > 0 ? current : attachmentsSnapshot));
           if (item.action === "send" && item.workspaceSnapshot) onWorkspaceSnapshotFailedRef.current?.(item);
           if (item.action === "edit" && item.targetTurnId) setEditingTurnId(item.targetTurnId);
