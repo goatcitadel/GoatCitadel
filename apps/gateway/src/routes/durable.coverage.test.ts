@@ -1,6 +1,11 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { DURABLE_CHILD_WATCHER_LIMITS } from "@goatcitadel/contracts";
+import {
+  canonicalJsonString,
+  computeEffectiveChatTurnRequestMaterialSha256,
+  DURABLE_CHILD_WATCHER_LIMITS,
+} from "@goatcitadel/contracts";
 import { durableRoutes } from "./durable.js";
 
 describe("durable routes additional coverage", () => {
@@ -40,6 +45,69 @@ describe("durable routes additional coverage", () => {
         },
       }),
     ).resolves.toMatchObject({ statusCode: 400 });
+  });
+
+  it("verifies Chat turn links before redaction and never accepts a stored claim of verification", async () => {
+    const request = { content: "safe fixture" };
+    const admissionMaterialSha256 = createHash("sha256")
+      .update(canonicalJsonString({ version: 2, request }))
+      .digest("hex");
+    const chatApprovalAuthority = {
+      version: 1,
+      mode: "standard",
+      projectId: null,
+      modeRevision: "a".repeat(64),
+    } as const;
+    const actorId = "token:operator-test-fixture";
+    const identity = { workspaceId: "one", sessionId: "s", turnId: "t" };
+    const payload = {
+      ...identity,
+      version: "chat.turn.execute.v2",
+      admissionId: "admission",
+      sessionIncarnationId: "incarnation",
+      admissionMaterialSha256,
+      policyRunIdDerivation: { version: 1, kind: "durable_run_id", runId: "original" },
+      admissionAggregateRevision: 1,
+      admissionControllerGeneration: 1,
+      effectiveRequestMaterialSha256: computeEffectiveChatTurnRequestMaterialSha256(
+        admissionMaterialSha256,
+        request,
+        chatApprovalAuthority,
+      ),
+      requestActor: {
+        actorKind: "operator",
+        actorId,
+        operatorId: actorId,
+        authActorId: actorId,
+        authActorSource: "token",
+      },
+      chatApprovalAuthority,
+      userMessageId: "u",
+      assistantMessageId: "b",
+      branchKind: "chat",
+      threadEventType: "message",
+      request,
+    };
+    const run = { runId: "original", workflowKey: "chat.turn.execute", payload };
+    const getRun = vi.fn().mockResolvedValueOnce(run);
+    app = buildApp({ getRun });
+    const read = () => app!.inject({ method: "GET", url: "/api/v1/durable/runs/original" });
+    const response = await read();
+    expect(response.statusCode).toBe(200);
+    expect(response.json().verifiedChatTurn).toEqual(identity);
+    expect(response.body).not.toContain(actorId);
+    expect(payload.requestActor.authActorId).toBe(actorId);
+
+    for (const invalid of [
+      { payload: { ...payload, request: { content: "changed" } } },
+      { payload: { ...payload, requestActor: { ...payload.requestActor, authActorId: "wrong" } } },
+      { workflowKey: "approval.wait" },
+    ]) {
+      getRun.mockResolvedValueOnce({ ...run, verifiedChatTurn: identity, ...invalid });
+      const rejected = await read();
+      expect(rejected.statusCode).toBe(200);
+      expect(rejected.json()).not.toHaveProperty("verifiedChatTurn");
+    }
   });
 
   it("serves run details and timelines while preserving conflict mappings", async () => {

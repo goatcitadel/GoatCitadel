@@ -128,7 +128,7 @@ describe("voice talk turn watcher", () => {
     const watcher = createVoiceTalkTurnWatcher();
     watcher.observe(earlier);
     const outcome = watcher.sendTurn(async () => undefined, "hello", new AbortController().signal);
-    const settled = expect(outcome).rejects.toThrow("Chat didn't send what you said");
+    const settled = expect(outcome).rejects.toThrow("Check the queue and conversation before trying again");
     await vi.advanceTimersByTimeAsync(VOICE_TALK_SEND_TIMEOUT_MS);
     await settled;
   });
@@ -151,7 +151,7 @@ describe("voice talk turn watcher", () => {
       const send = () => new Promise<void>((_resolve, reject) => (fail = reject));
       const outcome = watcher.sendTurn(send, "hello", controller.signal, arrived);
       if (reason === "timeout") {
-        const settled = expect(outcome).rejects.toThrow("Chat didn't send what you said");
+        const settled = expect(outcome).rejects.toThrow("Chat hasn't confirmed your message");
         await vi.advanceTimersByTimeAsync(VOICE_TALK_SEND_TIMEOUT_MS);
         await settled;
       } else if (reason === "stop") {

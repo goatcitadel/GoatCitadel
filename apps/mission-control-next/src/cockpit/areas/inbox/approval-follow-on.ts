@@ -1,9 +1,4 @@
-import {
-  isInstallWideApproval,
-  readDurableChatTurnExecutionPayloadAuthority,
-  type ApprovalRequest,
-  type DurableRunRecord,
-} from "@goatcitadel/contracts";
+import { isInstallWideApproval, type ApprovalRequest, type DurableRunRecord } from "@goatcitadel/contracts";
 import {
   fetchApprovalReplay,
   fetchRuntimeLifecycle,
@@ -70,16 +65,16 @@ export async function readApprovalFollowOn(approval: ApprovalRequest, workspaceI
     } else {
       if (!record.workflowKey) throw new Error("Original workflow identity is unavailable.");
       if (record.workflowKey === "chat.turn.execute") {
-        const payload = readDurableChatTurnExecutionPayloadAuthority({
-          workflowKey: record.workflowKey,
-          durableRunId: record.runId,
-          payload: record.payload,
-        });
+        const verified = record.verifiedChatTurn;
+        if (!verified || !linkage?.sessionId || !linkage.turnId)
+          throw new Error("The original Chat work could not be verified. Refresh the approval to try again.");
         if (
-          !payload ||
-          payload.workspaceId !== workspaceId ||
-          payload.sessionId !== linkage?.sessionId ||
-          payload.turnId !== linkage?.turnId
+          verified.workspaceId !== workspaceId ||
+          verified.sessionId !== linkage.sessionId ||
+          verified.turnId !== linkage.turnId ||
+          record.payload.workspaceId !== verified.workspaceId ||
+          record.payload.sessionId !== verified.sessionId ||
+          record.payload.turnId !== verified.turnId
         )
           throw new Error("Original Chat work does not match the conversation turn this approval was for.");
       } else if (record.payload.workspaceId !== workspaceId) {

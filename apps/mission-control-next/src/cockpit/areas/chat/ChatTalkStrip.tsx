@@ -27,7 +27,7 @@ const COPY: Record<VoiceTalkStripState, StripCopy> = {
     icon: Loader2,
     tone: "text-accent motion-safe:animate-spin",
     title: "Working on it",
-    detail: "Microphone on. Your words were sent as a message.",
+    detail: "Microphone on. Waiting for Chat to reply.",
   },
   speaking: { icon: Volume2, tone: "text-accent", title: "Speaking", detail: "Microphone on. Talk to interrupt." },
   waiting: {

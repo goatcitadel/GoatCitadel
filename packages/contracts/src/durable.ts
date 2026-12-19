@@ -155,6 +155,11 @@ export interface DurableRunRecord {
   updatedAt: string;
 }
 
+/** Run detail only. The Gateway checks the original Chat payload before redacting it for display. */
+export interface DurableRunDetail extends DurableRunRecord {
+  verifiedChatTurn?: { workspaceId: string; sessionId: string; turnId: string };
+}
+
 /** Read-only history filtered by the workspace recorded on the durable run. */
 export interface DurableRunHistoryQuery {
   workspaceId: string;

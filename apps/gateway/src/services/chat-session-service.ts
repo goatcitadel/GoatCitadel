@@ -14,12 +14,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { logger, resolveSessionRoute } from "@goatcitadel/gateway-core";
 import {
   applyChatModePresetToPatch,
-  buildChatModePrefsPatch,
+  getChatModePreset,
   ConflictError,
   CHAT_SESSION_FORK_MANIFEST_VERSION,
   isChatTurnTerminalStatus,
   NotFoundError,
   type ChatChannelConversation,
+  type ChatMode,
   type ChatSessionBindingRecord,
   type ChatSessionBulkArchiveInput,
   type ChatSessionBulkArchiveResult,
@@ -679,6 +680,14 @@ export async function ensureChatSessionWithStableKey(
   return await upsertChatSessionForPeer(deps, peer, input);
 }
 
+function initialSessionPrefs(mode: ChatMode): ChatSessionPrefsPatch {
+  if (mode !== "chat") return { mode };
+  // ensure() already seeded Chat and the operator's effort. Passing mode again would
+  // expand the whole preset in persistChatSessionPrefs and reset that choice.
+  const { thinkingLevel: _presetEffort, ...defaults } = getChatModePreset(mode).defaultPrefs;
+  return defaults;
+}
+
 async function upsertChatSessionForPeer(
   deps: ChatSessionDependencies,
   peer: string,
@@ -688,7 +697,7 @@ async function upsertChatSessionForPeer(
   await deps.ensureChatSessionRuntimeGrants(sessionId);
   deps.operatorSummaryCache.invalidate();
   if (input.mode) {
-    await updateChatSessionPrefs(deps, sessionId, buildChatModePrefsPatch(input.mode));
+    await updateChatSessionPrefs(deps, sessionId, initialSessionPrefs(input.mode));
   }
   return publishChatSessionCreated(deps, sessionId, input.origin);
 }
@@ -835,7 +844,7 @@ export async function createChatSideChat(
       origin: "operator",
       includeInHistory: false,
     });
-    const prefs = await persistChatSessionPrefs(deps, childSessionId, buildChatModePrefsPatch("chat"));
+    const prefs = await persistChatSessionPrefs(deps, childSessionId, initialSessionPrefs("chat"));
     const item = await storage.chatSideChats.upsert({
       sideChatId: `btw_${randomUUID().replaceAll("-", "").slice(0, 18)}`,
       parentSessionId: parent.sessionId,

@@ -29,6 +29,8 @@ describe("the intended Chat turn", () => {
     expect(resolveChatSteerTurnId("one", thread, { sessionId: "one", turnId: "b" })).toBe("b");
     thread.turns[0]!.trace.status = "completed";
     expect(resolveChatSteerTurnId("one", thread)).toBeUndefined();
+    expect(resolveChatSteerTurnId("one", thread, { sessionId: "one", turnId: "a" })).toBeUndefined();
+    expect(resolveChatSteerTurnId("one", thread, { sessionId: "one", turnId: "b" })).toBe("b");
   });
 
   it.each(["accepted", "rejected", "error", "caller changed", "selection changed"])(

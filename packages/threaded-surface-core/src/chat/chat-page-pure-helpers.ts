@@ -10,6 +10,7 @@ import {
   applyChatModePresetToPatch,
   CHAT_MODE_PRESETS,
   isChatTurnActiveStatus,
+  isChatTurnTerminalStatus,
   type ChatThreadResponse,
   type ChatCapabilityUpgradeSuggestion,
   type ChatGeneratedArtifactRecord,
@@ -498,17 +499,44 @@ export function parseBtwCommand(draft: string): BtwCommand | null {
  */
 export type MidTurnDisposition = "idle" | "steer" | "queue";
 
+type StreamIdentity = { sessionId: string; turnId?: string };
+
+// The transport can still be draining when Chat has committed a final reply.
+// Only the turn named by this stream in the selected conversation can settle it.
+function streamTurnFinished(
+  sessionId: string | null,
+  thread: ChatThreadResponse | null | undefined,
+  stream: StreamIdentity,
+): boolean {
+  if (!stream.turnId || stream.sessionId !== sessionId || thread?.sessionId !== sessionId) return false;
+  const turn = thread.turns.find((item) => item.turnId === stream.turnId);
+  return Boolean(turn?.trace && isChatTurnTerminalStatus(turn.trace.status));
+}
+
 /** Keep the turn the operator saw. A stream awaiting its first event must never inherit a prior turn ID. */
 export function resolveChatSteerTurnId(
   sessionId: string | null,
   thread: ChatThreadResponse | null | undefined,
-  stream?: { sessionId: string; turnId?: string } | null,
+  stream?: StreamIdentity | null,
 ): string | undefined {
   if (!sessionId) return undefined;
-  if (stream) return stream.sessionId === sessionId ? stream.turnId : undefined;
+  if (stream) {
+    return stream.sessionId === sessionId && !streamTurnFinished(sessionId, thread, stream) ? stream.turnId : undefined;
+  }
   if (thread?.sessionId !== sessionId) return undefined;
   const latest = thread.turns.at(-1);
   return latest?.trace && isChatTurnActiveStatus(latest.trace.status) ? latest.turnId : undefined;
+}
+
+/** The submit label and the send handler must agree while a completed turn releases its stream. */
+export function resolveChatComposerDisposition(
+  sessionId: string | null,
+  thread: ChatThreadResponse | null | undefined,
+  stream: StreamIdentity | null,
+  draft: string,
+): MidTurnDisposition {
+  if (stream && !draft.trimStart().startsWith("/") && streamTurnFinished(sessionId, thread, stream)) return "queue";
+  return resolveMidTurnDisposition({ hasActiveStream: Boolean(stream), draft });
 }
 
 /**

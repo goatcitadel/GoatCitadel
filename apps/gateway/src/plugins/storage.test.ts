@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
 import {
   RESTORE_LOCK_DIRECTORY,
   RestoreInProgressError,
@@ -221,6 +222,11 @@ describe("Gateway storage startup and offline restore", () => {
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     app.register(gatewayPlugin);
     await expect(app.ready()).rejects.toThrow("backup failed");
+    expect(getStartupPhaseRecorder().snapshot().phases.at(-1)).toMatchObject({
+      id: "pre_upgrade_backup",
+      status: "failed",
+      notes: "The pre-upgrade backup failed.",
+    });
     await app.close().catch(() => undefined);
     expect(await listLockMarkers()).toEqual([]);
   });
@@ -247,6 +253,11 @@ describe("Gateway storage startup and offline restore", () => {
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     app.register(gatewayPlugin);
     await expect(app.ready()).rejects.toThrow("Bundled Postgres did not become reachable");
+    expect(getStartupPhaseRecorder().snapshot().phases.at(-1)).toMatchObject({
+      id: "bundled_postgres",
+      status: "failed",
+      notes: "Bundled PostgreSQL did not start.",
+    });
     await app.close().catch(() => undefined);
     expect(await listLockMarkers()).toEqual([]);
     expect(startup.backup).not.toHaveBeenCalled();
@@ -263,6 +274,11 @@ describe("Gateway storage startup and offline restore", () => {
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     app.register(gatewayPlugin);
     await expect(app.ready()).rejects.toBe(failure);
+    expect(getStartupPhaseRecorder().snapshot().phases.at(-1)).toMatchObject({
+      id: "bundled_postgres",
+      status: "failed",
+      notes: "Bundled PostgreSQL failed to start and may still be running.",
+    });
     // Closing the app afterwards must not let a restore in either: PostgreSQL may still be running.
     await app.close().catch(() => undefined);
     expect(await listLockMarkers()).toHaveLength(1);
@@ -328,6 +344,31 @@ describe("Gateway storage startup upgrade backup", () => {
       expect(startup.create).not.toHaveBeenCalled();
       expect(startup.record).not.toHaveBeenCalled();
       expect(startup.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close().catch(() => undefined);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps runtime creation details out of phase notes while preserving the original failure", async () => {
+    const app = Fastify();
+    const failure = new Error("Internal storage details\n    at openStore (private-location:12:3)");
+    startup.stop.mockReset().mockResolvedValue(undefined);
+    startup.backup.mockReset().mockResolvedValue({ status: "not_packaged" });
+    startup.create.mockReset().mockImplementation(() => {
+      throw failure;
+    });
+    vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
+    try {
+      app.register(gatewayPlugin);
+      await expect(app.ready()).rejects.toBe(failure);
+      expect(getStartupPhaseRecorder().snapshot().phases.at(-1)).toMatchObject({
+        id: "create_runtime",
+        status: "failed",
+        notes: "The Gateway runtime could not be created.",
+      });
+      expect(startup.stop).toHaveBeenCalledTimes(1);
+      expect(await listLockMarkers()).toEqual([]);
     } finally {
       await app.close().catch(() => undefined);
       vi.unstubAllEnvs();

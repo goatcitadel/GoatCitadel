@@ -7,7 +7,7 @@ import {
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { detectImageGenerationIntent } from "../chat-image-intent";
-import { parseBtwCommand, parseQueueCommand, resolveMidTurnDisposition } from "../chat-page-pure-helpers";
+import { parseBtwCommand, parseQueueCommand, resolveChatComposerDisposition } from "../chat-page-pure-helpers";
 import { useBtwSideChatController } from "../useBtwSideChatController";
 import { useChatDocuments } from "../useChatDocuments";
 import { useChatGoalActions } from "../useChatGoalActions";
@@ -62,7 +62,7 @@ type Input = {
   };
   pendingAttachments: ChatAttachmentRecord[];
   setPendingAttachments: React.Dispatch<React.SetStateAction<ChatAttachmentRecord[]>>;
-  sessionData: Pick<ReturnType<typeof useChatSessionData>, "prefs">;
+  sessionData: Pick<ReturnType<typeof useChatSessionData>, "prefs" | "thread">;
   conversationContext: Pick<ReturnType<typeof useChatConversationContext>, "activeOutboundContext">;
   externalSourceAttachments: Pick<ReturnType<typeof useExternalSourceAttachments>, "selectedAttachmentIds">;
   pendingDocumentContextRefs: Pick<ReturnType<typeof useChatDocuments>["pendingDocumentContextRefs"], "length">;
@@ -261,10 +261,12 @@ export function useChatComposerSendIntent({
       await openBtwSideChat(btwCommand.text);
       return;
     }
-    const disposition = resolveMidTurnDisposition({
-      hasActiveStream: Boolean(coordination.activeStreamRef.current),
+    const disposition = resolveChatComposerDisposition(
+      selection.selectedSessionId,
+      sessionData.thread,
+      coordination.activeStreamRef.current,
       draft,
-    });
+    );
     const trimmedDraft = draft.trimStart();
     const explicitSteerCommand = /^\/(?:steer|queue\s+steer)\b/i.test(trimmedDraft);
     const localSlashCommand = trimmedDraft.startsWith("/");
@@ -306,6 +308,7 @@ export function useChatComposerSendIntent({
           action: "send",
           sessionId: selection.selectedSessionId ?? undefined,
           content: queueCommand.text,
+          displayContent: queueCommand.text,
           attachments: pendingAttachments,
           createdAt: new Date().toISOString(),
           paused: queueCommand.kind === "collect",
@@ -458,6 +461,7 @@ export function useChatComposerSendIntent({
     profileDependentAdmissionBlockReason,
     sessionData.prefs?.orchestrationReviewDepth,
     sessionData.prefs?.webMode,
+    sessionData.thread,
     pushLocalNotice,
     selection.selectedSessionId,
     sendDraftAsChat,

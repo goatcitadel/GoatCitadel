@@ -52,6 +52,7 @@ type Input = {
   setUiError: ReturnType<typeof useChatScopedErrors>["setUiError"];
   setSending: React.Dispatch<React.SetStateAction<boolean>>;
   pushLocalNotice: ReturnType<typeof useChatNoticesAndPresetRefresh>["pushLocalNotice"];
+  retainUnconfirmed: ReturnType<typeof useChatNoticesAndPresetRefresh>["retainUnconfirmed"];
   coordination: Pick<
     ReturnType<typeof useChatControllerCoordination>,
     | "lastLocalPrefMutationAtRef"
@@ -85,6 +86,7 @@ export function useChatOutboundComposition({
   setUiError,
   setSending,
   pushLocalNotice,
+  retainUnconfirmed,
   coordination,
   errorState,
   setDraft,
@@ -145,6 +147,7 @@ export function useChatOutboundComposition({
   const { setSpecialistSuggestions } = contextActions;
 
   const outbound = useChatOutboundExecution({
+    draftRecovery: { draft, retain: retainUnconfirmed },
     workspaceId,
     operatorPromptCustody: {
       historicalRevisionRef: session.sessionData.historicalWindowGenerationRef,
