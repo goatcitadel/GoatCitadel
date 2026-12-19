@@ -222,6 +222,11 @@ describe("Gateway storage startup and offline restore", () => {
     vi.stubEnv("GOATCITADEL_GATEWAY_SUPERVISED", "0");
     app.register(gatewayPlugin);
     await expect(app.ready()).rejects.toThrow("backup failed");
+    expect(getStartupPhaseRecorder().snapshot().phases.at(-1)).toMatchObject({
+      id: "pre_upgrade_backup",
+      status: "failed",
+      notes: "The pre-upgrade backup failed.",
+    });
     await app.close().catch(() => undefined);
     expect(await listLockMarkers()).toEqual([]);
   });

@@ -308,6 +308,7 @@ export function useChatComposerSendIntent({
           action: "send",
           sessionId: selection.selectedSessionId ?? undefined,
           content: queueCommand.text,
+          displayContent: queueCommand.text,
           attachments: pendingAttachments,
           createdAt: new Date().toISOString(),
           paused: queueCommand.kind === "collect",

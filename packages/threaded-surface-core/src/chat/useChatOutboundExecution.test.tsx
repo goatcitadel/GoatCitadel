@@ -1240,6 +1240,50 @@ describe("useChatOutboundExecution", () => {
     expect(loadSessionCoreState).toHaveBeenCalledWith("session-1", { background: true, includeThread: true });
   });
 
+  it.each(["preflight", "dispatch"])(
+    "on a switch during %s only retains text that never reached the Gateway, in its original Chat",
+    async (stage) => {
+      const original = vi.fn();
+      const other = vi.fn();
+      const waiting = createDeferred<null>();
+      const preflight = vi.fn(async () => (stage === "preflight" ? waiting.promise : null));
+      if (stage === "dispatch") {
+        sendAgentChatMessageMock.mockImplementationOnce(async () => {
+          await waiting.promise;
+          return { userMessage: { messageId: "accepted" } };
+        });
+      }
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(<Harness ensureFreshRoutePreflight={preflight} retainUnconfirmed={original} />);
+      });
+      let execution!: Promise<void>;
+      await act(async () => {
+        execution = latest!.execute({
+          id: "switch-while-sending",
+          sessionId: "session-1",
+          action: "send",
+          content: "internal context and question",
+          displayContent: "question",
+          attachments: [],
+          createdAt: "2026-05-03T12:45:00.000Z",
+        });
+        await vi.waitFor(() => expect(stage === "preflight" ? preflight : sendAgentChatMessageMock).toHaveBeenCalled());
+      });
+      await act(async () => {
+        renderer.update(<Harness selectedSessionId="session-2" retainUnconfirmed={other} />);
+      });
+      await act(async () => {
+        waiting.resolve(null);
+        await execution;
+      });
+      expect(sendAgentChatMessageMock).toHaveBeenCalledTimes(stage === "preflight" ? 0 : 1);
+      expect(original.mock.calls).toEqual(stage === "preflight" ? [["question"]] : []);
+      expect(other).not.toHaveBeenCalled();
+      expect(latest?.getSnapshot().draft).toBe("");
+    },
+  );
+
   it.each(["admission", "dispatch"])(
     "keeps a queued follow-up separate from a newer draft on %s failure",
     async (phase) => {

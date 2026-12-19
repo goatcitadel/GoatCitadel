@@ -103,6 +103,7 @@ describe("useVoiceTalkComposerSend across conversations", () => {
   function Switching(props: {
     api: { current?: Api & { switchTo: (draft: string) => void } };
     release: { current?: () => void };
+    refuse?: boolean;
   }) {
     const [draft, setDraft] = useState("note for A");
     const ownerRef = useRef(1);
@@ -110,6 +111,7 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     const originalOwner = ownerRef.current;
     const sendHandlerRef = useRef<() => Promise<void>>(async () => undefined);
     useLayoutEffect(() => {
+      if (props.refuse) return;
       sendHandlerRef.current = () =>
         new Promise<void>((resolve) => {
           setDraft("");
@@ -135,6 +137,18 @@ describe("useVoiceTalkComposerSend across conversations", () => {
     };
     return null;
   }
+
+  it("uses the adopted conversation for a later refusal through the original Talk callback", async () => {
+    const api: { current?: Api & { switchTo: (draft: string) => void } } = {};
+    await act(async () => {
+      create(<Switching api={api} release={{}} refuse />);
+    });
+    const sendVoiceText = api.current!.sendVoiceText;
+    await act(async () => api.current!.switchTo("note in the new conversation"));
+    await speak({ current: { ...api.current!, sendVoiceText } }, "second question");
+    expect(api.current!.draft).toBe("note in the new conversation");
+    expect(api.current!.retained).toEqual(["2:second question"]);
+  });
 
   it("does not send a pending transcript from A after a switch to B with the same text", async () => {
     const api: { current?: Api & { switchTo: (draft: string) => void } } = {};

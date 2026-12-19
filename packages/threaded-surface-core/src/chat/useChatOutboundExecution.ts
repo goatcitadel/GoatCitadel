@@ -536,6 +536,7 @@ export function useChatOutboundExecution(
       };
       pendingOutboundCodeRef.current = pendingCode;
       let ownedSelection = admissionScope;
+      let retainUndispatched = recoveryRef.current?.retain;
       let resolvedSession: ChatSessionRecord | null = null;
       let creationSelectionBound = false;
       const isCurrentCustody = () => {
@@ -550,6 +551,7 @@ export function useChatOutboundExecution(
           selection.workspaceId === admissionScope.workspaceId
         ) {
           ownedSelection = selection;
+          if (retainUndispatched) retainUndispatched = recoveryRef.current?.retain;
           pendingCode.selection = selection;
           creationSelectionBound = true;
         }
@@ -651,6 +653,9 @@ export function useChatOutboundExecution(
           shouldExecuteLocalChatCommand,
           assertCurrentCustody,
           isCurrentCustody,
+          onDispatch: () => {
+            retainUndispatched = undefined;
+          },
         });
         executionStarted = true;
         await execute(item, {
@@ -692,6 +697,14 @@ export function useChatOutboundExecution(
         });
       } finally {
         const canSettle = isCurrentCustody();
+        // A switch cancels preflight. Never suggest a resend once the request could have reached the Gateway.
+        if (
+          ownedSelection !== outboundSelectionRef.current &&
+          shouldProjectOptimisticUserMessage &&
+          item.displayContent
+        ) {
+          retainUndispatched?.(item.displayContent);
+        }
         if (pendingOutboundCodeRef.current === pendingCode) {
           codeController.abort();
           // A hidden/unmounted owner keeps the stale ticket for a later mounted admission to release without setters.

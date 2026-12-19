@@ -104,6 +104,7 @@ export interface OutboundExecutionCodeOwner {
   shouldExecuteLocalChatCommand: typeof shouldExecuteLocalChatCommand;
   assertCurrentCustody: () => void;
   isCurrentCustody: () => boolean;
+  onDispatch: () => void;
 }
 
 const MAX_STREAM_RESUME_ATTEMPTS = 2;
@@ -659,6 +660,7 @@ export function createOutboundExecutionHandler(owner: OutboundExecutionCodeOwner
               );
             } else {
               assertCurrentCustody();
+              owner.onDispatch();
               await streamAgentChatMessage(
                 session.sessionId,
                 {
@@ -719,6 +721,7 @@ export function createOutboundExecutionHandler(owner: OutboundExecutionCodeOwner
       } else {
         setPendingApproval(null);
         assertCurrentCustody();
+        owner.onDispatch();
         const sent =
           item.action === "retry" && item.targetTurnId
             ? await retryChatTurn(

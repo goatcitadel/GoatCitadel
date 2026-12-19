@@ -58,7 +58,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       },
     });
   } catch (error) {
-    restoreLockPhase.fail(formatStartupPhaseError(error));
+    restoreLockPhase.fail("The Gateway could not acquire the restore lock.");
     throw error;
   }
   const releaseRunClaim = () =>
@@ -142,7 +142,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     await runStep(() => assertNoUnfinishedRestore(rootDir));
     restoreLockPhase.close();
   } catch (error) {
-    restoreLockPhase.fail(formatStartupPhaseError(error));
+    restoreLockPhase.fail("The Gateway could not verify restore completion.");
     await releaseRunClaim();
     throw error;
   }
@@ -154,7 +154,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     config = await runStep(() => loadGatewayConfig(rootDir));
     loadConfigPhase.close();
   } catch (error) {
-    loadConfigPhase.fail(formatStartupPhaseError(error));
+    loadConfigPhase.fail("The Gateway could not load its settings.");
     await releaseRunClaim();
     throw error;
   }
@@ -197,7 +197,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       fastify.log.info({ build: preUpgrade.build, backupPath: preUpgrade.backupPath }, "backed up data before upgrade");
     }
   } catch (error) {
-    preUpgradePhase.fail(formatStartupPhaseError(error));
+    preUpgradePhase.fail("The pre-upgrade backup failed.");
     fastify.log.error(
       error,
       "upgrade backup failed. If startup ran out of time, raise GOATCITADEL_FASTIFY_PLUGIN_TIMEOUT_MS and retry",
@@ -229,7 +229,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     await runStep(() => runtime.initCritical());
     criticalPhase.close();
   } catch (error) {
-    criticalPhase.fail(formatStartupPhaseError(error));
+    criticalPhase.fail("Critical Gateway initialization failed.");
     return cleanupFailedStartup(error);
   }
   // Recording the build after Fastify gave up could land after a restore, so that build's next start
@@ -276,7 +276,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
         void runDeferredInit()
           .then(() => deferredPhase.close("background"))
           .catch((error: unknown) => {
-            deferredPhase.fail(formatStartupPhaseError(error));
+            deferredPhase.fail("Deferred Gateway initialization failed.");
             fastify.log.error(error, "gateway deferred startup failed");
           });
       });
@@ -288,7 +288,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
       await runDeferredInit();
       deferredPhase.close("blocking");
     } catch (error) {
-      deferredPhase.fail(formatStartupPhaseError(error));
+      deferredPhase.fail("Deferred Gateway initialization failed.");
       throw error;
     }
   });
@@ -309,11 +309,4 @@ function detectRootDir(): string {
   }
 
   return path.resolve(process.cwd(), "../..");
-}
-
-function formatStartupPhaseError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }

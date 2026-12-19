@@ -27,6 +27,8 @@ export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, owne
   const [restore, setRestore] = useState<PendingSend | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const recoveryRef = useRef(onUnconfirmed);
+  recoveryRef.current = onUnconfirmed;
 
   // A resolved handler can still have refused the send. Read the committed draft
   // after its updates, and never mix speech into a note or replace newer typing.
@@ -80,11 +82,13 @@ export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, owne
         pendingRef.current?.retain();
         pendingRef.current?.reject(new Error("A newer spoken message replaced this one."));
         const current = draftRef.current;
-        // Capture the original conversation's recovery callback before the draft commits.
+        // Talk may still hold the callback from before the first session was created.
+        // Capture the conversation at invocation, before the draft commits.
+        const retain = recoveryRef.current;
         const pending = {
           text,
           owner: ownerRef?.current,
-          retain: () => onUnconfirmed?.(text),
+          retain: () => retain?.(text),
           saved: current === text ? "" : current,
           resolve,
           reject,
@@ -93,6 +97,6 @@ export function useVoiceTalkComposerSend({ draft, setDraft, sendHandlerRef, owne
         if (current === text) run(pending);
         else setDraft(text);
       }),
-    [onUnconfirmed, ownerRef, run, setDraft],
+    [ownerRef, run, setDraft],
   );
 }
