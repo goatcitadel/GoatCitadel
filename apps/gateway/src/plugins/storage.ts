@@ -175,7 +175,12 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     });
     bundledPostgresPhase.close(bundledPostgres ? "ready" : "not configured");
   } catch (error) {
-    bundledPostgresPhase.fail(formatStartupPhaseError(error));
+    // The diagnostics API publishes phase notes. Keep native and migration errors on the startup failure path.
+    bundledPostgresPhase.fail(
+      postgresLeftRunning
+        ? "Bundled PostgreSQL failed to start and may still be running."
+        : "Bundled PostgreSQL did not start.",
+    );
     if (!postgresLeftRunning) await releaseRunClaim();
     throw error;
   }
@@ -210,7 +215,7 @@ export const gatewayPlugin = fp<GatewayPluginOptions>(async (fastify, options) =
     });
     createRuntimePhase.close();
   } catch (error) {
-    createRuntimePhase.fail(formatStartupPhaseError(error));
+    createRuntimePhase.fail("The Gateway runtime could not be created.");
     return cleanupFailedStartup(error);
   }
   const runtime = gateway;
