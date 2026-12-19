@@ -30,6 +30,8 @@ public sealed class DesktopStartupDiagnosticsTests
             diagnostics.RecordNavigation("http://127.0.0.1:5173/?token=private", "GoatCitadel", true);
             using var previous = JsonDocument.Parse(File.ReadAllText(SnapshotPath));
             Assert.AreEqual("navigating", previous.RootElement.GetProperty("phase").GetString());
+            // Hold the reader past the original 630 ms retry window.
+            await Task.Delay(1200);
         }
 
         using var snapshot = await WaitForNextSnapshotAsync();

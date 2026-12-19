@@ -11,7 +11,7 @@ public sealed class DesktopStartupDiagnostics
     private readonly string _startedAt = DateTimeOffset.UtcNow.ToString("O");
     private readonly long _startedTimestamp = Stopwatch.GetTimestamp();
     private readonly Dictionary<string, double> _draftPhases = new();
-    private Task _draftSnapshotWrite = Task.CompletedTask;
+    private Task _draftSnapshotStaging = Task.CompletedTask;
     private string? _browserVersion;
 
     public DesktopStartupDiagnostics(string runtimeHome)
@@ -43,9 +43,9 @@ public sealed class DesktopStartupDiagnostics
             schemaVersion = 1, processId = Environment.ProcessId, startedAt = _startedAt,
             phases = new Dictionary<string, double>(_draftPhases),
         };
-        // Publish snapshots in order without blocking the UI or rewriting a later phase with older data.
-        _draftSnapshotWrite = _draftSnapshotWrite.ContinueWith(
-            _ => _draft.WriteAsync(snapshot), TaskScheduler.Default).Unwrap();
+        // Stage snapshots in order off the UI thread. A newer snapshot can supersede a blocked move.
+        _draftSnapshotStaging = _draftSnapshotStaging.ContinueWith(
+            previous => { _ = _draft.WriteAsync(snapshot); }, TaskScheduler.Default);
     }
 
     public void RecordNavigation(string source, string title, bool succeeded)
@@ -90,9 +90,9 @@ public sealed class DesktopStartupDiagnostics
                     if (TryPublish()) return;
                 }
 
-                // A Windows reader can briefly block replacement. Retry only the atomic move,
-                // without blocking the UI thread or replaying an older navigation over a failure.
-                for (var delay = 10; delay <= 320; delay *= 2)
+                // Windows readers can block replacement. Retry only the atomic move
+                // until the current snapshot is published or superseded.
+                for (var delay = 10; ; delay = Math.Min(delay * 2, 1000))
                 {
                     await Task.Delay(delay).ConfigureAwait(false);
                     lock (_gate)
