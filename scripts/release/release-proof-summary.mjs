@@ -41,6 +41,8 @@ export function renderReleaseProofSummaryMarkdown(summary) {
     `- Workflow/action URL: ${summary.publicRelease.actionUrl ?? "not captured"}`,
     `- Generated: ${summary.generatedAt}`,
     "",
+    "Signing status reflects the certificate inventory. Verify the signatures before relying on these files.",
+    "",
     "| Artifact | Platform/arch | Status | SHA-256 | Checksum ref | Size | Source workflow | Action run | Exact SHA | Certificate | Caveats |",
     "|---|---|---|---|---|---:|---|---|---|---|---|",
   ];
@@ -70,8 +72,13 @@ export function renderReleaseProofSummaryMarkdown(summary) {
   return `${lines.join("\n")}\n`;
 }
 
+function inventoryPath(asset) {
+  // The two sparse MSIX packages have the same basename in separate target directories.
+  return String(asset?.relativePath ?? asset?.name ?? asset?.fileName ?? asset?.path ?? "");
+}
+
 function buildArtifactProofRow(asset, certificate, requiredLanes, acceptedFailures, allAssets) {
-  const name = String(asset?.name ?? asset?.fileName ?? asset?.relativePath ?? asset?.path ?? "unknown");
+  const name = inventoryPath(asset) || "unknown";
   const workflowUrl = extractWorkflowUrl(certificate?.releaseWorkflow);
   return {
     name,
@@ -144,13 +151,13 @@ function extractChecksumRef(asset, name, allAssets) {
   if (direct) {
     return direct;
   }
-  const assetName = name ?? String(asset?.name ?? asset?.fileName ?? asset?.relativePath ?? asset?.path ?? "");
+  const assetName = name ?? inventoryPath(asset);
   const sibling = (Array.isArray(allAssets) ? allAssets : []).find((item) => {
-    const siblingName = String(item?.name ?? item?.fileName ?? item?.relativePath ?? item?.path ?? "");
+    const siblingName = inventoryPath(item);
     return siblingName === `${assetName}.sha256` || siblingName === `${assetName}.sha256sum`;
   });
   if (sibling) {
-    return String(sibling?.name ?? sibling?.fileName ?? sibling?.relativePath ?? sibling?.path);
+    return inventoryPath(sibling);
   }
   return "missing";
 }
@@ -195,20 +202,15 @@ function inferSignatureStatus(asset, allAssets) {
   if (asset?.signature || asset?.signaturePath || asset?.certificatePath) {
     return "signed";
   }
-  const name = String(asset?.name ?? "");
-  const fileName = String(asset?.fileName ?? asset?.relativePath ?? name);
+  const fileName = inventoryPath(asset);
   if (fileName.endsWith(".sig") || fileName.endsWith(".pem")) {
     return "signed";
   }
-  const siblingNames = new Set(
-    (Array.isArray(allAssets) ? allAssets : []).map((item) =>
-      String(item?.name ?? item?.fileName ?? item?.relativePath ?? item?.path ?? ""),
-    ),
-  );
-  if (siblingNames.has(`${fileName}.sig`) || siblingNames.has(`${fileName}.pem`) || siblingNames.has(`${fileName}.cert.pem`)) {
+  const siblings = new Set(allAssets.map(inventoryPath));
+  if ([".sigstore.json", ".sig", ".pem", ".cert.pem"].some((suffix) => siblings.has(fileName + suffix))) {
     return "signed";
   }
-  if (/experimental|preview/i.test(name)) {
+  if (/experimental|preview/i.test(fileName)) {
     return "experimental";
   }
   return "unsigned";
