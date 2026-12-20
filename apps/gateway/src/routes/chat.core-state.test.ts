@@ -33,10 +33,24 @@ afterEach(async () => {
   await app.close();
 });
 it("opts into the initial window only on request", async () => {
-  const result = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/s1/core-state?initialWindow=true" });
+  const result = await app.inject({
+    method: "GET",
+    url: "/api/v1/chat/sessions/s1/core-state",
+    headers: { prefer: "goatcitadel-recent-turns" },
+  });
   expect(result.statusCode).toBe(200);
   expect(thread).toHaveBeenCalledExactlyOnceWith("s1", { includeDecisionTrace: false, initialWindow: true });
 });
+it("ignores unrelated preferences and keeps the full thread", async () => {
+  const result = await app.inject({
+    method: "GET",
+    url: "/api/v1/chat/sessions/s1/core-state",
+    headers: { prefer: "return=representation" },
+  });
+  expect(result.statusCode).toBe(200);
+  expect(thread).toHaveBeenCalledExactlyOnceWith("s1", { includeDecisionTrace: false });
+});
+
 it("combines existing canonical owners in one private operator read", async () => {
   const result = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/s1/core-state" });
   expect(result.statusCode).toBe(200);

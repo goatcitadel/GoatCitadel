@@ -644,10 +644,15 @@ export async function fetchChatSessionCoreState(
   sessionId: string,
   options: { includeThread?: boolean; initialWindow?: boolean; signal?: AbortSignal } = {},
 ): Promise<ChatSessionCoreStateResponse> {
-  const query =
-    options.includeThread === false ? "?includeThread=false" : options.initialWindow ? "?initialWindow=true" : "";
+  const query = options.includeThread === false ? "?includeThread=false" : "";
   const path = `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/core-state${query}`;
-  return options.signal ? request(path, { signal: options.signal }) : request(path);
+  const { signal } = options;
+  // An older Gateway ignores this preference and returns the full thread. Its
+  // strict query parser would reject a new parameter before reading session state.
+  if (options.initialWindow && options.includeThread !== false) {
+    return request(path, { signal, headers: { Prefer: "goatcitadel-recent-turns" } });
+  }
+  return signal ? request(path, { signal }) : request(path);
 }
 
 export async function fetchChatThread(

@@ -23,7 +23,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useChatThreadState } from "./use-chat-thread-state";
 import {
   fetchChatSessionCoreState,
-  fetchChatThread,
   fetchSettings,
   type ChatProjectsResponse,
   type ChatGeneratedArtifactsResponse,
@@ -598,16 +597,19 @@ export function useChatSessionData(input: ChatSessionDataInput) {
   useEffect(() => {
     if (!thread?.historyPending || thread.sessionId !== selectedSessionId) return;
     const sessionId = selectedSessionId;
-    const version = messageMutationVersionRef.current;
     const gatewayCurrent = gatewayScopeCurrent();
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && gatewayCurrent() && selectedSessionIdRef.current === sessionId;
-    void fetchChatThread(sessionId, { signal: controller.signal })
-      .then((full) => {
-        if (!current()) return;
-        if (full.sessionId !== sessionId || full.historyPending) throw new Error("Incomplete conversation history.");
-        applyFetchedThreadRef.current(full, version);
-      })
+    void loadChatHistoryCode()
+      .then(({ reconcilePendingHistory }) =>
+        reconcilePendingHistory(
+          sessionId,
+          controller.signal,
+          current,
+          messageMutationVersionRef,
+          applyFetchedThreadRef,
+        ),
+      )
       .catch(() => {
         if (current()) setError("Older messages could not be loaded. Reopen the conversation to retry.");
       });

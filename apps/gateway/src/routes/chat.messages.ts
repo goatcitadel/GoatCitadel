@@ -525,10 +525,7 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
       reply.header("pragma", "no-cache");
       const params = sessionParamsSchema.safeParse(request.params);
       const query = z
-        .object({
-          includeThread: z.enum(["true", "false"]).default("true"),
-          initialWindow: z.enum(["true", "false"]).optional(),
-        })
+        .object({ includeThread: z.enum(["true", "false"]).default("true") })
         .strict()
         .safeParse(request.query ?? {});
       if (!params.success || !query.success)
@@ -539,7 +536,7 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
           query.data.includeThread === "true"
             ? fastify.services.chatMessages.getChatThread(sessionId, {
                 includeDecisionTrace: false,
-                ...(query.data.initialWindow === "true" ? { initialWindow: true } : {}),
+                ...(request.headers.prefer === "goatcitadel-recent-turns" ? { initialWindow: true } : {}),
               })
             : undefined,
           fastify.services.chatSessions.getChatSessionBinding(sessionId),

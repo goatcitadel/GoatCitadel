@@ -4,18 +4,39 @@ import {
   fetchChatHistoryWindow,
   fetchChatSessions,
   fetchChatSessionSearch,
+  fetchChatThread,
   type ChatSessionsResponse,
 } from "@goatcitadel/mission-control-shared/api/client";
 import {
   projectChatSessionSearch,
   reconcileSidebarSessions,
   sidebarMembershipIncomplete,
+  type ChatSessionDataInput,
   type ChatHistoryView,
 } from "./chat-session-data-bootstrap";
 import { historicalWindowIdentityMismatch, isHistoricalContinuationValid } from "./chat-session-history-projection.js";
 
 export { mergeHistoricalContinuation } from "./chat-session-history-projection.js";
 export { appendSidebarSessions } from "./chat-session-data-bootstrap";
+
+export async function reconcilePendingHistory(
+  sessionId: string,
+  signal: AbortSignal,
+  current: () => boolean,
+  version: ChatSessionDataInput["messageMutationVersionRef"],
+  apply: ChatSessionDataInput["applyFetchedThreadRef"],
+) {
+  // A live chunk can invalidate a successful read. Retry once with a fresh
+  // version, then show the existing recovery action instead of polling a stream.
+  for (let attempt = 0; attempt < 2 && current(); attempt++) {
+    const atStart = version.current;
+    const full = await fetchChatThread(sessionId, { signal });
+    if (!current()) return;
+    if (full.sessionId !== sessionId || full.historyPending) throw new Error("Incomplete conversation history.");
+    if (apply.current(full, atStart)) return;
+  }
+  if (current()) throw new Error("Conversation changed while loading older messages.");
+}
 
 export async function readHistoricalWindow({
   workspaceId,

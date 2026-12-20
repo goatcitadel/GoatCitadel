@@ -5802,25 +5802,21 @@ export class DurableRunService {
 
   private async claimNextQueuedRun(preferredChildren = new Set<string>()): Promise<DurableRunRecord | undefined> {
     const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
-    const queuedRunIds = preferredChildren.size
-      ? [...queued.filter((id) => preferredChildren.has(id)), ...queued.filter((id) => !preferredChildren.has(id))]
-      : queued;
-    if (queuedRunIds.length === 0) {
-      return undefined;
-    }
+    // The oldest 500 queued rows can exclude every newly committed child.
+    // Try each hint once, through the same readiness, authority and lease checks.
+    const queuedRunIds = preferredChildren.size ? new Set([...preferredChildren, ...queued]) : queued;
     let run: DurableRunRecord | undefined;
     for (const runId of queuedRunIds) {
-      // Once we reach ordinary work, discard hints absent from this queue snapshot.
-      if (!preferredChildren.delete(runId)) preferredChildren.clear();
+      preferredChildren.delete(runId);
       // A run whose claim check keeps failing waits out its backoff instead of being re-reported every poll.
       if (this.isRecoveryBackedOff(runId)) {
         continue;
       }
-      if (await this.terminalizeQueuedLegacyUnadmittedChatTurn(runId)) {
-        continue;
-      }
       try {
-        const candidate = await this.ctx.storage.durableRuns.getRun(runId);
+        const candidate = await findDurableRun(this.ctx.storage, runId);
+        if (candidate?.status !== "queued" || (await this.terminalizeQueuedLegacyUnadmittedChatTurn(candidate))) {
+          continue;
+        }
         this.assertExactAdmittedChatRetryAuthority(candidate);
         if (
           this.deps?.workflowRegistry.isWorkflowReadyToClaim &&
@@ -5880,11 +5876,11 @@ export class DurableRunService {
    * quarantined before lease acquisition, so they cannot execute and do not
    * consume a retry attempt merely to discover that authority is absent.
    */
-  private async terminalizeQueuedLegacyUnadmittedChatTurn(runId: string): Promise<boolean> {
-    const observed = await this.ctx.storage.durableRuns.getRun(runId);
-    if (observed.status !== "queued" || !isLegacyUnadmittedDurableChatTurn(observed)) {
+  private async terminalizeQueuedLegacyUnadmittedChatTurn(observed: DurableRunRecord): Promise<boolean> {
+    if (!isLegacyUnadmittedDurableChatTurn(observed)) {
       return false;
     }
+    const { runId } = observed;
     const reason =
       "Legacy durable Chat run lacks immutable session-incarnation admission and requires manual reconciliation.";
     let failed: DurableRunRecord | undefined;

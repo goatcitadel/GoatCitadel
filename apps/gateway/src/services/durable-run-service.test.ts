@@ -435,13 +435,16 @@ describe("DurableRunService", () => {
     expect(timeline.map((item) => item.eventType)).toContain("run_started");
   });
 
-  it("prioritizes a handoff once without skipping readiness or granting priority on retry", async () => {
-    const runs = new Map<string, DurableRunRecord>([
-      ["older", createRun("older", "queued", "connector.delivery")],
-      ["blocked", createRun("blocked", "queued", "chat.post_commit.effect")],
-      ["ready", createRun("ready", "queued", "chat.post_commit.effect")],
-    ]);
+  it.each([1, 500])("prioritizes a handoff once behind %i queued runs without skipping readiness", async (backlog) => {
+    const runs = new Map<string, DurableRunRecord>([["older", createRun("older", "queued", "connector.delivery")]]);
+    for (let i = 1; i < backlog; i++) {
+      const id = "older-" + i;
+      runs.set(id, createRun(id, "queued", "connector.delivery"));
+    }
+    runs.set("blocked", createRun("blocked", "queued", "chat.post_commit.effect"));
+    runs.set("ready", createRun("ready", "queued", "chat.post_commit.effect"));
     const service = new DurableRunService(createContext(runs, [], []) as unknown as ServiceContext, {
+      backgroundTasks: new Set<Promise<void>>(),
       workflowRegistry: {
         executeWorkflow: vi.fn(),
         isWorkflowRecoverable: () => ({ recoverable: true }),
@@ -5656,8 +5659,11 @@ function createContext(
             resolutionNote: row.resolution_note,
           })),
         listRuns: () => [...runs.values()],
-        listRunIdsByStatus: (status: DurableRunRecord["status"]) =>
-          [...runs.values()].filter((run) => run.status === status).map((run) => run.runId),
+        listRunIdsByStatus: (status: DurableRunRecord["status"], limit = 500) =>
+          [...runs.values()]
+            .filter((run) => run.status === status)
+            .slice(0, limit)
+            .map((run) => run.runId),
         listPendingLinkedFinalizationRunIds: (limit = 500, afterRunId?: string) =>
           [...runs.values()]
             .filter(

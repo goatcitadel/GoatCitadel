@@ -396,13 +396,47 @@ describe("useChatSessionData", () => {
       await flushEffects();
     });
     expect(latestHarness?.result.thread?.historyPending).toBe(true);
-    expect(fetchChatThreadMock).toHaveBeenCalledTimes(2);
+    // The completion read begins after the on-demand history module resolves.
+    await vi.waitFor(() => expect(fetchChatThreadMock).toHaveBeenCalledTimes(2));
     await act(async () => {
       finish(makeThread("session-1"));
       await flushEffects();
     });
     expect(latestHarness?.result.thread).toEqual(makeThread("session-1"));
   });
+
+  it.each([true, false])(
+    "retries stale full history once, reporting a second refusal (accepted: %s)",
+    async (accepted) => {
+      const partial = { ...makeThread("session-1"), historyPending: true };
+      const fresh = { ...makeThread("session-1"), activeLeafTurnId: "fresh" };
+      let finish!: (thread: ChatThreadResponse) => void;
+      fetchChatThreadMock
+        .mockResolvedValueOnce(partial)
+        .mockReturnValueOnce(
+          new Promise<ChatThreadResponse>((resolve) => {
+            finish = resolve;
+          }),
+        )
+        .mockResolvedValueOnce(fresh);
+      await act(async () => {
+        create(<Harness workspaceId="workspace-reconcile" initialSelectedSessionId="session-1" />);
+        await flushEffects();
+      });
+      await vi.waitFor(() => expect(fetchChatThreadMock).toHaveBeenCalledTimes(2));
+      latestHarness!.applyFetchedThread.mockReturnValueOnce(false);
+      if (!accepted) latestHarness!.applyFetchedThread.mockReturnValueOnce(false);
+      await act(async () => {
+        finish(makeThread("session-1"));
+        await flushEffects();
+      });
+      expect(fetchChatThreadMock).toHaveBeenCalledTimes(3);
+      expect(latestHarness?.result.thread).toEqual(accepted ? fresh : partial);
+      expect(latestHarness?.errors).toEqual(
+        accepted ? [] : ["Older messages could not be loaded. Reopen the conversation to retry."],
+      );
+    },
+  );
 
   it("isolates both reads when leaving and reopening a long conversation", async () => {
     const partial = { ...makeThread("session-1"), historyPending: true };
