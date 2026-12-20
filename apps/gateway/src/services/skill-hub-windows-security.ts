@@ -180,17 +180,17 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     const line = `${requestId}|${operation}|${kind}|${encodedPath}\n`;
 
     return new Promise<string>((resolve, reject) => {
-      // Cancelling one request must not kill the shared worker or reject the others' requests.
       const abortHandler = () => {
-        const pendingRequest = this.pending.get(requestId);
-        if (!pendingRequest) return;
-        this.pending.delete(requestId);
+        if (!this.pending.delete(requestId)) return;
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abortHandler);
         this.abandoned.add(requestId);
-        clearTimeout(pendingRequest.timeout);
-        pendingRequest.signal.removeEventListener("abort", pendingRequest.abortHandler);
-        pendingRequest.reject(new SkillHubWindowsSecurityError("cancelled"));
+        reject(new SkillHubWindowsSecurityError("cancelled"));
+        this.scheduleIdleShutdown();
       };
-      const timeout = setTimeout(() => this.failWorker(workerFailure()), timeoutMs);
+      const timeout = setTimeout(() => {
+        if (this.child === child && this.pending.has(requestId)) this.failWorker(workerFailure());
+      }, timeoutMs);
       timeout.unref();
       this.pending.set(requestId, { resolve, reject, signal, abortHandler, timeout });
       signal.addEventListener("abort", abortHandler, { once: true });
@@ -225,14 +225,12 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
       this.stderrBytes += chunk.byteLength;
       if (this.stderrBytes > 64 * 1024) this.failWorker(workerFailure());
     });
-    child.once("error", () => {
+    const handleWorkerError = () => {
       if (this.child === child) this.failWorker(workerFailure());
-    });
-    child.once("exit", () => {
-      if (this.child !== child) return;
-      this.child = undefined;
-      if (this.pending.size > 0) this.rejectPending(workerFailure());
-    });
+    };
+    child.stdin.on("error", handleWorkerError);
+    child.once("error", handleWorkerError);
+    child.once("exit", handleWorkerError);
     return child;
   }
 
@@ -263,10 +261,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     this.ready = true;
     const pending = this.pending.get(match[1]);
     if (!pending) {
-      if (this.abandoned.delete(match[1])) {
-        this.scheduleIdleShutdown();
-        return;
-      }
+      if (this.abandoned.delete(match[1])) return;
       this.failWorker(new SkillHubWindowsSecurityError("invalid_response"));
       return;
     }
@@ -279,7 +274,10 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   }
 
   private scheduleIdleShutdown(): void {
-    if (this.pending.size > 0 || !this.child || !Number.isFinite(this.idleShutdownMs)) return;
+    if (this.pending.size > 0 || !this.child) return;
+    // Only live requests own deadlines. Retire a worker still processing cancelled work once they drain.
+    if (this.abandoned.size > 0) return this.stopChild();
+    if (!Number.isFinite(this.idleShutdownMs)) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.pending.size === 0) this.stopChild();

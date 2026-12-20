@@ -62,7 +62,7 @@ export function matchesDevDiagnosticsRouteFilter(
   return true;
 }
 
-export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
+export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify, _opts) => {
   const activeSseConnectionsByIp = new Map<string, number>();
   const maxSseConnectionsPerIp = resolveMaxDevDiagnosticsSseConnectionsPerIp();
 

@@ -11,12 +11,14 @@ import {
   type ChatProviderFallbackPreference,
 } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
+import { IMPECCABLE_SKILL_ID } from "@goatcitadel/skills";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
 import type { ChatTurnPrepHost } from "./chat-turn-prep-service.js";
 import { buildTrustedSkillSnapshot } from "./chat-turn-capability-profile-service.js";
 import {
   buildGovernedActivatedSkillReceipts,
+  estimateGovernedSkillTokensFromBytes,
   renderGovernedSkillInstructions,
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
@@ -224,7 +226,14 @@ export async function resolveChatFeatureAdmission(
         route?.effectiveProviderId && route.effectiveModel
           ? host.getModelContextWindow(route.effectiveProviderId, route.effectiveModel)
           : undefined;
-      const instructionBudgetTokens = Math.max(1, Math.min(4_096, Math.floor((contextWindow ?? 8_192) / 8)));
+      // The bundled design modules alone exceed 4,096 tokens. Allow only their verified bytes
+      // above the ordinary allowance, within the model share and the feature reference ceiling.
+      const design = activatedSkills.find((skill) => skill.skillId === IMPECCABLE_SKILL_ID);
+      const allowance = 4_096 + estimateGovernedSkillTokensFromBytes(design?.instructionBytes ?? 0);
+      const instructionBudgetTokens = Math.max(
+        1,
+        Math.min(allowance, 32_768, Math.floor((contextWindow ?? 8_192) / 8)),
+      );
       const selectedSkills = readChatTurnFeatureReferences({
         version: references.version,
         selectedSkills: {

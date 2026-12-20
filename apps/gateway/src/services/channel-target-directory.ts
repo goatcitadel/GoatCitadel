@@ -57,6 +57,7 @@ export function buildTelegramTargetDirectory(input: BuildTelegramTargetDirectory
   }
 
   for (const target of input.discoveredTargets ?? []) {
+    const existing = entries.get(target.chatId);
     entries.set(target.chatId, {
       targetId: target.chatId,
       platform: "telegram",
@@ -66,6 +67,7 @@ export function buildTelegramTargetDirectory(input: BuildTelegramTargetDirectory
       source: "recent_update",
       lastSeenAt: refreshedAt,
       metadata: {
+        ...existing?.metadata,
         setupCodeMatched: target.setupCodeMatched,
         lastMessageId: target.lastMessageId,
       },
@@ -85,7 +87,8 @@ export function resolveChannelTarget(
   query: string,
 ): ChannelTargetResolution {
   const trimmed = query.trim();
-  const normalized = canonicalizeTargetName(trimmed.replace(new RegExp(`^${directory.platform}:`, "i"), ""));
+  const targetQuery = trimmed.replace(new RegExp(`^${directory.platform}:`, "i"), "").trim();
+  const normalized = canonicalizeTargetName(targetQuery);
   if (!trimmed || !normalized) {
     return {
       status: "not_found",
@@ -97,6 +100,7 @@ export function resolveChannelTarget(
   const exact = directory.entries.filter(
     (entry) =>
       entry.targetId === trimmed ||
+      entry.targetId === targetQuery ||
       entry.canonicalName === normalized ||
       canonicalizeTargetName(entry.displayLabel) === normalized,
   );

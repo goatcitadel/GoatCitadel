@@ -242,7 +242,11 @@ export function renderGovernedSkillInstructions(input: GovernedSkillInstructionI
 
 /** Conservative UTF-8 estimate, including rendered wrappers; not provider tokenizer usage. */
 export function estimateGovernedSkillInstructionTokens(instruction: string): number {
-  return Math.ceil(Buffer.byteLength(instruction, "utf8") / 3);
+  return estimateGovernedSkillTokensFromBytes(Buffer.byteLength(instruction, "utf8"));
+}
+
+export function estimateGovernedSkillTokensFromBytes(bytes: number): number {
+  return Math.ceil(bytes / 3);
 }
 
 /** Gateway supplies fresh callable/lifecycle state; this reads content, never activates or executes it. */

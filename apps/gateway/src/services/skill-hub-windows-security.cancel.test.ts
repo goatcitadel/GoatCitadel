@@ -36,12 +36,13 @@ vi.mock("node:child_process", () => ({
   }),
 }));
 
-const { PowerShellSkillHubWindowsSecurityProtocol, SkillHubWindowsSecurityError } =
+const { NodeExternalSourceWindowsSecurity } = await import("./external-source-windows-security.js");
+const { NodeSkillHubWindowsSecurity, PowerShellSkillHubWindowsSecurityProtocol, SkillHubWindowsSecurityError } =
   await import("./skill-hub-windows-security.js");
 
 const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 
-describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
+describe("Windows security worker cancellation", () => {
   beforeEach(() => {
     workers.length = 0;
     // The worker only runs on Windows; the spawned process is a fake, so pin the platform and the
@@ -53,6 +54,61 @@ describe("PowerShellSkillHubWindowsSecurityProtocol cancellation", () => {
   afterEach(() => {
     Object.defineProperty(process, "platform", realPlatform);
     vi.unstubAllEnvs();
+  });
+
+  describe.each([
+    { name: "external source", create: () => new NodeExternalSourceWindowsSecurity(), deadline: 10_000 },
+    { name: "Skill Hub", create: () => new NodeSkillHubWindowsSecurity(), deadline: 30_000 },
+  ])("$name deadlines", ({ create, deadline }) => {
+    const target = path.resolve("cancelled-attributes");
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each(["before", "after"])("protects a request started %s another request was cancelled", async (order) => {
+      const security = create();
+      const controller = new AbortController();
+      const first = security.inspectReparsePoint(target, controller.signal);
+      const original = workers[0]!;
+      await vi.advanceTimersByTimeAsync(deadline - 1_000);
+      if (order === "after") controller.abort();
+      const live = security.inspectReparsePoint(target, new AbortController().signal).catch((error: unknown) => error);
+      if (order === "before") controller.abort();
+      await expect(first).rejects.toMatchObject({ code: "cancelled" });
+      const worker = workers.at(-1)!;
+      if (order === "before") {
+        expect(worker).toBe(original);
+      } else {
+        expect(original.killed).toBe(true);
+        expect(worker).not.toBe(original);
+        original.emit("exit", 1, null);
+        original.stdin.emit("error", new Error("late write error"));
+      }
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(worker.killed).toBe(false);
+      original.stdout.write(`${original.requestId(0)}|ERR|\n`);
+      worker.stdout.write(`${worker.requestId(worker.requestLines.length - 1)}|OK|1024\n`);
+      await expect(live).resolves.toBe(true);
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(worker.killed).toBe(true);
+    });
+
+    it("retires a worker with a missing cancelled reply once the live request finishes", async () => {
+      const security = create();
+      const controller = new AbortController();
+      const first = security.inspectReparsePoint(target, new AbortController().signal);
+      const second = security.inspectReparsePoint(target, controller.signal);
+      const worker = workers[0]!;
+      controller.abort();
+      await expect(second).rejects.toMatchObject({ code: "cancelled" });
+      worker.stdout.write(`${worker.requestId(0)}|OK|0\n`);
+      await expect(first).resolves.toBe(false);
+      expect(worker.killed).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it("cancels only the aborted request and keeps the shared worker serving the others", async () => {

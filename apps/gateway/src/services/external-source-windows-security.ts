@@ -111,10 +111,12 @@ export class NodeExternalSourceWindowsSecurity implements ExternalSourceWindowsS
 }
 
 export function createWindowsScratchSecurity(): NodeExternalSourceWindowsSecurity {
-  return new NodeExternalSourceWindowsSecurity(new PowerShellWindowsSecurityProtocol({
-    SystemRoot: process.env.SystemRoot,
-    windir: process.env.windir,
-  }));
+  return new NodeExternalSourceWindowsSecurity(
+    new PowerShellWindowsSecurityProtocol({
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+    }),
+  );
 }
 
 interface PendingRequest {
@@ -131,6 +133,7 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
   private child: ChildProcessWithoutNullStreams | undefined;
   private nextRequestId = 0;
   private readonly pending = new Map<string, PendingRequest>();
+  private readonly abandoned = new Set<string>();
   private stdoutBuffer = "";
   private stderrBytes = 0;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -156,10 +159,17 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
 
     return new Promise<string>((resolve, reject) => {
       const abortHandler = () => {
-        this.failWorker(new ExternalSourceWindowsSecurityError("cancelled"));
+        if (!this.pending.delete(requestId)) return;
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abortHandler);
+        this.abandoned.add(requestId);
+        reject(new ExternalSourceWindowsSecurityError("cancelled"));
+        this.scheduleIdleShutdown();
       };
       const timeout = setTimeout(() => {
-        this.failWorker(new ExternalSourceWindowsSecurityError("command_failed"));
+        if (this.child === child && this.pending.has(requestId)) {
+          this.failWorker(new ExternalSourceWindowsSecurityError("command_failed"));
+        }
       }, REQUEST_TIMEOUT_MS);
       timeout.unref();
       this.pending.set(requestId, { resolve, reject, signal, abortHandler, timeout });
@@ -198,18 +208,14 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
         this.failWorker(new ExternalSourceWindowsSecurityError("command_failed"));
       }
     });
-    child.once("error", () => {
+    const handleWorkerError = () => {
       if (this.child === child) {
         this.failWorker(new ExternalSourceWindowsSecurityError("command_failed"));
       }
-    });
-    child.once("exit", () => {
-      if (this.child !== child) return;
-      this.child = undefined;
-      if (this.pending.size > 0) {
-        this.rejectPending(new ExternalSourceWindowsSecurityError("command_failed"));
-      }
-    });
+    };
+    child.stdin.on("error", handleWorkerError);
+    child.once("error", handleWorkerError);
+    child.once("exit", handleWorkerError);
     return child;
   }
 
@@ -239,6 +245,7 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
     }
     const pending = this.pending.get(match[1]);
     if (!pending) {
+      if (this.abandoned.delete(match[1])) return;
       this.failWorker(new ExternalSourceWindowsSecurityError("invalid_response"));
       return;
     }
@@ -255,6 +262,8 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
 
   private scheduleIdleShutdown(): void {
     if (this.pending.size > 0 || !this.child) return;
+    // Only live requests own deadlines. Retire a worker still processing cancelled work once they drain.
+    if (this.abandoned.size > 0) return this.stopChild();
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.pending.size === 0) this.stopChild();
@@ -283,6 +292,7 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
     }
     const child = this.child;
     this.child = undefined;
+    this.abandoned.clear();
     if (!child) return;
     child.stdin.destroy();
     child.kill();

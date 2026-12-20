@@ -1237,6 +1237,29 @@ describe("ChatTurnCapabilityProfileRepository", () => {
     assert.ok(performance.now() - startedAt < 250, "credential URL scan took too long");
   });
 
+  it("rejects duplicated model names in the allow-map even when its length matches", () => {
+    const definition = (name: string) => ({
+      type: "function",
+      function: { name, description: "fixture", parameters: { type: "object", properties: {} } },
+    });
+    const draft = buildDraftWithProviderDefinition(definition("first"), "allow-map", {
+      canonicalName: "first",
+      modelName: "first",
+    });
+    const other = buildDraftWithProviderDefinition(definition("second"), "other", {
+      canonicalName: "second",
+      modelName: "second",
+    });
+    draft.catalog.inspectableCount = 2;
+    draft.catalog.callableCount = 2;
+    draft.selection.tools.push(other.selection.tools[0]!);
+    draft.selection.modelNameAllowMap.push(draft.selection.modelNameAllowMap[0]!);
+    assert.throws(
+      () => verifyChatTurnCapabilityProfile(sealChatTurnCapabilityProfile(draft)),
+      /allow-map contains a duplicate tool/,
+    );
+  });
+
   it("fails closed on deep, oversized, secret-bearing, and hash-corrupt profiles", () => {
     const { db, repo } = createStore();
 
@@ -1259,7 +1282,11 @@ describe("ChatTurnCapabilityProfileRepository", () => {
     secretBearing.source.account = "api_key=0123456789abcdef0123456789abcdef";
     assert.throws(() => repo.create(sealChatTurnCapabilityProfile(secretBearing)), /secret-like material/);
 
-    for (const credentialUrl of ["https://user:pass@host.example/repo", "git+https://:a:b@host.example/repo"]) {
+    for (const credentialUrl of [
+      "https://user:pass@host.example/repo",
+      "git+https://:a:b@host.example/repo",
+      "https://:fixture@host.example/repo",
+    ]) {
       const credentialBearing = buildDraft();
       credentialBearing.source.account = credentialUrl;
       assert.throws(

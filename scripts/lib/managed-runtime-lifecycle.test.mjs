@@ -48,6 +48,19 @@ test("metadata publication and removal are atomic and compare-aware", () => {
     });
     assert.deepEqual(JSON.parse(readManagedStateFile(metadataPath).raw), { generation: 1 });
 
+    const oversizedPublish = atomicCompareAndPublishJson({
+      filePath: metadataPath,
+      expectedFingerprint: first.fingerprint,
+      value: { generation: "é".repeat(20) },
+      maxBytes: 32,
+    });
+    assert.deepEqual(oversizedPublish, {
+      published: false,
+      reason: "value_too_large",
+      currentFingerprint: first.fingerprint,
+    });
+    assert.deepEqual(JSON.parse(readManagedStateFile(metadataPath).raw), { generation: 1 });
+
     const staleRemove = atomicCompareAndRemove({ filePath: metadataPath, expectedFingerprint: missing.fingerprint });
     assert.equal(staleRemove.removed, false);
     assert.equal(fs.existsSync(metadataPath), true);
@@ -118,7 +131,7 @@ test("a concurrent launch-versus-stop race is ordered by one lifecycle lock", as
   }
 });
 
-test("a dead lock owner is recovered after the bounded stale heartbeat window", async () => {
+test("concurrent waiters recover a dead lock owner without overlapping", async () => {
   const fixtureRoot = createFixtureRoot();
   let holder;
   try {
@@ -127,10 +140,14 @@ test("a dead lock owner is recovered after the bounded stale heartbeat window", 
     holder.child.kill("SIGKILL");
     await holder.completion;
 
-    const replacement = runWorker("launch", fixtureRoot, 0);
-    const result = await replacement.completion;
-    assert.equal(result.code, 0, result.stderr || result.stdout);
-    assert.equal(readEvents(fixtureRoot).filter((event) => event.phase === "spawn").length, 1);
+    fs.writeFileSync(path.join(fixtureRoot, "events.ndjson"), "");
+    const replacements = Array.from({ length: 4 }, () => runWorker("launch", fixtureRoot, 150));
+    const results = await Promise.all(replacements.map(({ completion }) => completion));
+    for (const result of results) assert.equal(result.code, 0, result.stderr || result.stdout);
+    const events = readEvents(fixtureRoot);
+    assertSerialized(events, replacements.length);
+    assert.equal(events.filter((event) => event.phase === "spawn").length, 1);
+    assert.equal(events.filter((event) => event.phase === "attach").length, 3);
   } finally {
     if (holder?.child.exitCode === null && holder.child.signalCode === null) {
       holder.child.kill("SIGKILL");
@@ -581,7 +598,7 @@ function readEvents(fixtureRoot) {
     .map((line) => JSON.parse(line));
 }
 
-function assertSerialized(events) {
+function assertSerialized(events, count = 2) {
   const intervals = new Map();
   for (const event of events) {
     const interval = intervals.get(event.pid) ?? { pid: event.pid };
@@ -594,9 +611,11 @@ function assertSerialized(events) {
     intervals.set(event.pid, interval);
   }
   const ordered = [...intervals.values()].sort((left, right) => left.enter - right.enter);
-  assert.equal(ordered.length, 2);
+  assert.equal(ordered.length, count);
   assert.ok(ordered.every((interval) => Number.isFinite(interval.enter) && Number.isFinite(interval.exit)));
-  assert.ok(ordered[1].enter >= ordered[0].exit, JSON.stringify(events));
+  for (let index = 1; index < ordered.length; index += 1) {
+    assert.ok(ordered[index].enter >= ordered[index - 1].exit, JSON.stringify(events));
+  }
 }
 
 function listen(server) {

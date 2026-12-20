@@ -6,7 +6,14 @@ import { resolveChatSteerTurnId } from "./chat-page-pure-helpers";
 import { useChatGoalActions } from "./useChatGoalActions";
 
 const steer = vi.hoisted(() => vi.fn());
-vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({ steerChatSession: steer }));
+const goalRequest = vi.hoisted(() => vi.fn());
+vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
+  steerChatSession: steer,
+  setChatSessionGoal: goalRequest,
+  clearChatSessionGoal: goalRequest,
+  fetchChatSessionGoal: goalRequest,
+  ApiRequestError: class extends Error {},
+}));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,6 +23,54 @@ describe("the intended Chat turn", () => {
     if (root) act(() => root.unmount());
     vi.clearAllMocks();
   });
+
+  it.each(["set", "clear", "status", "failed status"])(
+    "drops a late goal result after reselection (%s)",
+    async (operation) => {
+      const setPinnedGoal = vi.fn();
+      const loadSidebar = vi.fn();
+      const pushLocalNotice = vi.fn();
+      const setUiError = vi.fn();
+      const selectedSessionRevisionRef = { current: 0 };
+      const selectedSessionIntentRef = { current: "one" };
+      let actions!: ReturnType<typeof useChatGoalActions>;
+      function Harness() {
+        actions = useChatGoalActions({
+          workspaceId: "workspace",
+          selectedSessionId: "one",
+          selectedSession: { sessionId: "one", revision: 2 },
+          selectedSessionRevisionRef,
+          selectedSessionIntentRef,
+          historyView: "active",
+          setPinnedGoal,
+          loadSidebar,
+          pushLocalNotice,
+          setUiError,
+        } as unknown as Parameters<typeof useChatGoalActions>[0]);
+        return null;
+      }
+      act(() => {
+        root = create(<Harness />);
+      });
+      const gate = Promise.withResolvers<{ goal: string }>();
+      goalRequest.mockReturnValueOnce(gate.promise);
+      const pending =
+        operation === "set"
+          ? actions.handleSetGoal("original goal")
+          : operation === "clear"
+            ? actions.handleClearGoal()
+            : actions.handleGoalStatus();
+      expect(goalRequest).toHaveBeenCalledOnce();
+      selectedSessionRevisionRef.current++;
+      if (operation === "failed status") gate.reject(new Error("late error"));
+      else gate.resolve({ goal: "original goal" });
+      await pending;
+      expect(setPinnedGoal).not.toHaveBeenCalled();
+      expect(loadSidebar).not.toHaveBeenCalled();
+      expect(pushLocalNotice).not.toHaveBeenCalled();
+      expect(setUiError).not.toHaveBeenCalled();
+    },
+  );
 
   it("uses a matching live stream or the displayed active reply, never a prior or foreign turn", () => {
     const thread = {

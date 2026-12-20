@@ -11,11 +11,124 @@ describe("sanitizeChannelOutboundMessage", () => {
     expect(result.removedBlockCount).toBe(2);
   });
 
+  it.each(["<THINK>outer<think>inner</think>hidden</THINK>", "[THINK]outer[think]inner[/think]hidden[/THINK]"])(
+    "removes nested internal markup without shifting Unicode offsets",
+    (block) => {
+      const prefix = "İ".repeat(10);
+      expect(sanitizeChannelOutboundMessage(prefix + block + "visible")).toMatchObject({
+        message: prefix + "visible",
+        removedBlockCount: 1,
+      });
+    },
+  );
+
+  it("keeps the message within a limit smaller than the truncation marker", () => {
+    expect(sanitizeChannelOutboundMessage("abcdefghijklmnopqrstuvwxyz", { maxLength: 10 })).toMatchObject({
+      message: "abcdefghij",
+      truncated: true,
+    });
+  });
+
+  it.each([
+    "<THINK>outer<think>inner</think>hidden</THINK>",
+    "[THINK]outer[think]inner[/think]hidden[/THINK]",
+    "<think>[analysis]private[/analysis]tail</think>",
+    "<think><!--internal </think> -->private</think>",
+    "<think><!-- example </think> -->private</think>",
+    "[analysis]<!--thinking [/analysis] -->private[/analysis]",
+  ])("preserves Unicode text on both sides of a nested private block", (block) => {
+    expect(sanitizeChannelOutboundMessage("İstanbul " + block + "visible")).toMatchObject({
+      message: "İstanbul visible",
+      removedBlockCount: 1,
+    });
+  });
+
+  it.each([
+    "<think>outer<THINK>private</THINK>tail",
+    "[analysis]outer[analysis id=1]private[/analysis]tail",
+    "<tool_result>private",
+    "[internal_trace]private",
+    "<thinking>[tool_call]private[/tool_call]tail",
+    "<think>[analysis]private</think>tail",
+    "<think><analysis>private</think>tail",
+    "[think][analysis]private[/think]tail",
+    "[analysis id=1](private)",
+    "<think><!--internal private</think>tail",
+    "<think><!--internal </think> -->tail",
+    "<!--internal <think>private -->hidden</think>tail",
+    "<think <think>private</think>tail",
+    "<!--internal private",
+  ])("withholds the rest of an unclosed private block %s", (block) => {
+    expect(sanitizeChannelOutboundMessage("Public. " + block)).toMatchObject({
+      message: "Public.",
+      removedBlockCount: 1,
+    });
+  });
+
+  it("keeps ordinary text and counts a trailing unfinished block after a complete one", () => {
+    const text = "İ <thinkable> [analysis_notes] <!-- public note";
+    expect(sanitizeChannelOutboundMessage(text)).toMatchObject({ message: text, removedBlockCount: 0 });
+    expect(sanitizeChannelOutboundMessage("<think>first</think>ok <think>second")).toMatchObject({
+      message: "ok",
+      removedBlockCount: 2,
+    });
+  });
+
+  it.each(["analysis notes", "analysis", "THINK", "tool_result", "internal_reasoning"])(
+    "preserves Markdown links with the label %s",
+    (label) => {
+      const text = `See [${label}](https://example.test/report) for details.`;
+      expect(sanitizeChannelOutboundMessage(text)).toMatchObject({ message: text, removedBlockCount: 0 });
+    },
+  );
+
+  it.each([
+    "<anal<think>x</think>ysis>private</analysis>",
+    "[anal[think]x[/think]ysis]private[/analysis]",
+    "<TH[tool_call]x[/tool_call]INK data-id=1>private</think>",
+    "[tool_<think>x</think>result id=1]private[/tool_result]",
+    "<a<think>x</think>nal[think]x[/think]ysis>private</analysis>",
+    "<th<think>x</think>ink>private</think>",
+    "<!--in<think>x</think>ternal private -->",
+    "<!--" + " ".repeat(64) + "in<think>x</think>ternal private -->",
+    "<<think>x</think>!--" + " ".repeat(64) + "thinking private -->",
+    "<an<th<think>x</think>ink>private</think>alysis>private</analysis>",
+  ])("strips a private opener assembled across removed spans in %s", (block) => {
+    expect(sanitizeChannelOutboundMessage("Public. " + block + "Done.").message).toBe("Public. Done.");
+  });
+
+  it("keeps public joins and text that only resembles a private tag", () => {
+    const text =
+      "to<think>x</think>gether <anal<think>x</think>yst> [think[analysis]x[/analysis]ing notes](https://example.test)";
+    expect(sanitizeChannelOutboundMessage(text).message).toBe(
+      "together <analyst> [thinking notes](https://example.test)",
+    );
+  });
+
   it("removes internal html comments without stripping ordinary comments", () => {
     const result = sanitizeChannelOutboundMessage("Visible <!--thinking secret -->done <!-- public note -->");
 
     expect(result.message).toBe("Visible done <!-- public note -->");
     expect(result.removedBlockCount).toBe(1);
+  });
+
+  it("recognizes the alternate HTML comment ending while keeping enclosing private tags intact", () => {
+    const message = "A <!--internal private --!>B <think><!-- example </think> --!>secret</think>C <!-- ordinary --!>";
+    expect(sanitizeChannelOutboundMessage(message)).toMatchObject({
+      message: "A B C <!-- ordinary --!>",
+      removedBlockCount: 2,
+    });
+  });
+
+  it("treats an explicit matching close as private even when the block begins with a URL in parentheses", () => {
+    const message =
+      "See [analysis](https://example.test/report) [analysis](https://example.test)private[/analysis]done.";
+    expect(sanitizeChannelOutboundMessage(message).message).toBe("See [analysis](https://example.test/report) done.");
+  });
+
+  it("handles many joined markers without rescanning the public prefix", () => {
+    const piece = "abc<an<think>x</think>alysis>private</analysis>";
+    expect(sanitizeChannelOutboundMessage(piece.repeat(4_000)).message).toBe("abc".repeat(4_000));
   });
 
   it("scans repeated internal comment openings without regex backtracking", () => {
