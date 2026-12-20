@@ -29,6 +29,56 @@ describe("sanitizeChannelOutboundMessage", () => {
     });
   });
 
+  it.each([
+    "<THINK>outer<think>inner</think>hidden</THINK>",
+    "[THINK]outer[think]inner[/think]hidden[/THINK]",
+    "<think>[analysis]private[/analysis]tail</think>",
+    "<think><!--internal </think> -->private</think>",
+    "<think><!-- example </think> -->private</think>",
+    "[analysis]<!--thinking [/analysis] -->private[/analysis]",
+  ])("preserves Unicode text on both sides of a nested private block", (block) => {
+    expect(sanitizeChannelOutboundMessage("İstanbul " + block + "visible")).toMatchObject({
+      message: "İstanbul visible",
+      removedBlockCount: 1,
+    });
+  });
+
+  it.each([
+    "<think>outer<THINK>private</THINK>tail",
+    "[analysis]outer[analysis id=1]private[/analysis]tail",
+    "<tool_result>private",
+    "[internal_trace]private",
+    "<thinking>[tool_call]private[/tool_call]tail",
+    "<think>[analysis]private</think>tail",
+    "<think><analysis>private</think>tail",
+    "[think][analysis]private[/think]tail",
+    "[analysis id=1](private)",
+    "<think><!--internal private</think>tail",
+    "<think><!--internal </think> -->tail",
+    "<!--internal <think>private -->hidden</think>tail",
+    "<think <think>private</think>tail",
+    "<!--internal private",
+  ])("withholds the rest of an unclosed private block %s", (block) => {
+    expect(sanitizeChannelOutboundMessage("Public. " + block)).toMatchObject({
+      message: "Public.",
+      removedBlockCount: 1,
+    });
+  });
+
+  it("keeps ordinary text and counts a trailing unfinished block after a complete one", () => {
+    const text = "İ <thinkable> [analysis_notes] <!-- public note";
+    expect(sanitizeChannelOutboundMessage(text)).toMatchObject({ message: text, removedBlockCount: 0 });
+    expect(sanitizeChannelOutboundMessage("<think>first</think>ok <think>second")).toMatchObject({
+      message: "ok",
+      removedBlockCount: 2,
+    });
+  });
+
+  it("preserves ordinary Markdown link labels that start with an internal tag name", () => {
+    const text = "See [analysis notes](https://example.test/report) for details.";
+    expect(sanitizeChannelOutboundMessage(text)).toMatchObject({ message: text, removedBlockCount: 0 });
+  });
+
   it("removes internal html comments without stripping ordinary comments", () => {
     const result = sanitizeChannelOutboundMessage("Visible <!--thinking secret -->done <!-- public note -->");
 

@@ -7,8 +7,13 @@ export const REASONING_BLOCK_TAGS: readonly string[] = [
   "internal_reasoning",
   "analysis",
 ];
-const INTERNAL_BLOCK_TAGS = ["tool_call", "tool_result", "tool_use", "internal_trace"];
-const INTERNAL_HTML_COMMENT_PREFIXES = ["reasoning", "thinking", "internal"];
+const INTERNAL_BLOCK_TAGS = new Set([
+  ...REASONING_BLOCK_TAGS,
+  "tool_call",
+  "tool_result",
+  "tool_use",
+  "internal_trace",
+]);
 export interface ChannelOutboundSanitizeOptions {
   neutralizeMentions?: boolean;
   maxLength?: number;
@@ -60,18 +65,9 @@ function sanitizeMessageSegment(
   segment: string,
   options: ChannelOutboundSanitizeOptions,
 ): Omit<ChannelOutboundSanitizeResult, "truncated"> {
-  let next = segment;
-  let removedBlockCount = 0;
-  const markupSanitized = stripInternalMarkupBlocks(next);
-  next = markupSanitized.message;
-  removedBlockCount += markupSanitized.count;
-
-  const commentSanitized = stripInternalHtmlComments(next);
-  next = commentSanitized.message;
-  removedBlockCount += commentSanitized.count;
-
-  const secretSanitized = redactOutboundSecrets(next);
-  next = secretSanitized.message;
+  const markupSanitized = stripInternalMarkupBlocks(segment);
+  const secretSanitized = redactOutboundSecrets(markupSanitized.message);
+  let next = secretSanitized.message;
   let neutralizedMentionCount = 0;
   if (options.neutralizeMentions) {
     const mentionSanitized = neutralizeOutboundMentions(next);
@@ -81,99 +77,67 @@ function sanitizeMessageSegment(
 
   return {
     message: next,
-    removedBlockCount,
+    removedBlockCount: markupSanitized.count,
     redactedSecretCount: secretSanitized.count,
     neutralizedMentionCount,
   };
 }
 
 function stripInternalMarkupBlocks(message: string): { message: string; count: number } {
-  let next = message;
-  let count = 0;
-  for (const tag of [...REASONING_BLOCK_TAGS, ...INTERNAL_BLOCK_TAGS]) {
-    const angleSanitized = stripDelimitedTagBlocks(next, tag, "angle");
-    next = angleSanitized.message;
-    count += angleSanitized.count;
-
-    const bracketSanitized = stripDelimitedTagBlocks(next, tag, "bracket");
-    next = bracketSanitized.message;
-    count += bracketSanitized.count;
-  }
-  return { message: next, count };
-}
-
-function stripDelimitedTagBlocks(
-  message: string,
-  tag: string,
-  syntax: "angle" | "bracket",
-): { message: string; count: number } {
-  let count = 0;
-  let depth = 0;
-  let start = 0;
+  // Inspect every delimiter in source order. Separate passes can erase an inner opener
+  // before its matching pass sees it and release a private suffix after a mismatched close.
+  const tokens =
+    /<!--\s*(reasoning|thinking|internal)?|-->|<\/[a-z_]+\s*>|\[\/[a-z_]+\s*\]|<[a-z_]+(?=[\s>])|\[[a-z_]+(?=[\s\]])/gi;
+  const stack: string[] = [];
   let cursor = 0;
-  let next = "";
-  const open = syntax === "angle" ? "<" : "\\[";
-  const end = syntax === "angle" ? ">" : "]";
-  const close = syntax === "angle" ? ">" : "\\]";
-  const token = new RegExp(open + "(?:/" + tag + close + "|" + tag + "(?=[ \\t\\n\\r" + close + "]))", "gi");
-
-  for (let match = token.exec(message); match; match = token.exec(message)) {
-    if (match[0][1] === "/") {
-      if (depth > 0 && --depth === 0) {
-        next += message.slice(cursor, start);
-        cursor = token.lastIndex;
-        count += 1;
-      }
-      continue;
-    }
-
-    const openEnd = message.indexOf(end, token.lastIndex);
-    if (openEnd === -1) {
-      break;
-    }
-    if (depth++ === 0) {
-      start = match.index;
-    }
-    token.lastIndex = openEnd + 1;
-  }
-
-  return { message: next + message.slice(cursor), count };
-}
-
-function stripInternalHtmlComments(message: string): { message: string; count: number } {
   let count = 0;
-  let cursor = 0;
   let next = "";
 
-  while (cursor < message.length) {
-    const start = message.indexOf("<!--", cursor);
-    if (start === -1) {
-      next += message.slice(cursor);
-      break;
-    }
-
-    const end = message.indexOf("-->", start + 4);
-    if (end === -1) {
-      next += message.slice(cursor);
-      break;
-    }
-
-    const body = message.slice(start + 4, end);
-    if (isInternalHtmlCommentBody(body)) {
-      next += message.slice(cursor, start);
-      count += 1;
+  for (let match = tokens.exec(message); match; match = tokens.exec(message)) {
+    const token = match[0];
+    const wasPublic = stack.length === 0;
+    if (token.startsWith("<!--")) {
+      if (wasPublic && !match[1]) continue;
+      // A closing tag quoted in a comment cannot end an outer block. HTML comments don't nest.
+      if (stack.at(-1) !== "<!--") stack.push("<!--");
+    } else if (token === "-->") {
+      if (stack.at(-1) !== "<!--") continue;
+      stack.pop();
     } else {
-      next += message.slice(cursor, end + 3);
+      const closing = token[1] === "/";
+      const name = (closing ? token.slice(2, -1).trimEnd() : token.slice(1)).toLowerCase();
+      if (!INTERNAL_BLOCK_TAGS.has(name)) continue;
+      const key = token[0] + name;
+      if (closing) {
+        if (stack.at(-1) !== key) continue;
+        stack.pop();
+      } else {
+        const bracket = token[0] === "[";
+        const end = message.indexOf(bracket ? "]" : ">", tokens.lastIndex);
+        const attributes = message.slice(tokens.lastIndex, end === -1 ? undefined : end);
+        // A missing delimiter, or another opener inside this one, leaves no safe boundary to resume at.
+        tokens.lastIndex =
+          end === -1 || attributes.includes("<") || attributes.includes("[") ? message.length : end + 1;
+        // Preserve ordinary Markdown labels such as [analysis notes](url).
+        if (
+          bracket &&
+          end !== -1 &&
+          message[end + 1] === "(" &&
+          /^[ \t]+[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(attributes)
+        )
+          continue;
+        stack.push(key);
+      }
     }
-    cursor = end + 3;
+    if (wasPublic) {
+      next += message.slice(cursor, match.index);
+      count += 1;
+    }
+    if (stack.length === 0) cursor = tokens.lastIndex;
   }
 
-  return { message: next, count };
-}
-
-function isInternalHtmlCommentBody(body: string): boolean {
-  const normalized = body.trimStart().toLowerCase();
-  return INTERNAL_HTML_COMMENT_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  // Only resume public output when every opener has a matching close.
+  return { message: stack.length ? next : next + message.slice(cursor), count };
 }
 
 function redactOutboundSecrets(message: string): { message: string; count: number } {
