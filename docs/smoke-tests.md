@@ -34,7 +34,7 @@ shasum -a 256 -c GoatCitadel-1.0.0-macos-arm64.dmg.sha256
 hdiutil verify GoatCitadel-1.0.0-macos-arm64.dmg
 ```
 
-Public release DMG publication also requires Developer ID signing, notarization, stapling, and staple validation in CI.
+The manual `experimental-packaging.yml` workflow uses an ad-hoc signature for this smoke. Windows 1.0 stable excludes the DMG.
 
 ## Linux source/shared-host smoke
 
@@ -55,5 +55,5 @@ tar -tzf GoatCitadel-1.0.0-linux-x64.tar.gz
 
 - Windows x64 and Windows arm64 installer packages are built in CI for the currently supported installer targets.
 - Public signed Windows releases include signed artifacts, checksums, a CycloneDX SBOM, and provenance metadata. Unsigned workflow-dispatch artifacts are development packaging smoke only.
-- macOS and Linux package smoke entries are experimental artifact checks. They do not promote macOS/Linux out of experimental status until the release workflow emits exact-SHA signed/notarized proof where applicable, checksums, and smoke evidence, and the support matrix is deliberately updated.
+- macOS and Linux checks run separately in `experimental-packaging.yml`. Both results are experimental Actions artifacts outside [Windows stable release proof](windows-stable-release.md).
 - Cross-platform regression and operator-proof lanes remain governed by the release gates in `docs/1_0_CONTRACT.md`.

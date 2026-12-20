@@ -6,10 +6,10 @@ GoatCitadel now has a packaged runtime contract for installer work.
 
 - `windows-x64`
 - `windows-arm64`
-- `macos-arm64` (experimental DMG; public release path requires Developer ID signing, notarization, stapling, checksum, and DMG smoke)
-- `linux-x64` (experimental release tarball with POSIX browser launcher)
+- `macos-arm64` (experimental, ad-hoc DMG smoke)
+- `linux-x64` (experimental tarball with POSIX browser launcher)
 
-The tagged release workflow publishes Windows proof, an experimental Linux x64 tarball, and a macOS arm64 DMG only when the macOS notarization credentials are present. The macOS arm64 workflow-dispatch path can still create an ad-hoc-signed DMG for friend smoke. macOS and Linux remain experimental until their exact release artifacts have signed/notarized evidence where applicable, checksums, and smoke output from `.github/workflows/release-installers.yml`.
+The [Windows stable release](windows-stable-release.md) includes x64 and ARM64. `experimental-packaging.yml` builds macOS and Linux workflow artifacts on request.
 
 Deferred targets:
 
@@ -95,7 +95,7 @@ macOS arm64 packaging is experimental:
 
 The DMG embeds the immutable packaged runtime inside the Tauri app at `Contents/Resources/goatcitadel`. The desktop host sets `GOATCITADEL_APP_DIR` to that immutable payload and keeps mutable runtime state under `~/Library/Application Support/GoatCitadel`, including `runtime-root`, logs, pid files, config, data, and artifacts.
 
-The manual unsigned Mac lane uses ad-hoc signing (`signingIdentity: "-"`) for Apple Silicon friend testing. It is not notarized, may require Gatekeeper override, and must not be described as public-trust distribution. The public release lane is fail-closed on Developer ID signing and Apple notarization credentials, runs `notarytool submit --wait`, staples the DMG, validates the staple, writes a checksum, and mounts the DMG for structural smoke before upload.
+The experimental Mac lane uses ad-hoc signing (`signingIdentity: "-"`) for Apple Silicon testing. Gatekeeper may require manual approval because the DMG lacks notarization.
 
 Do not cite macOS packages as public-trust proof until the workflow has actually emitted a signed/notarized, stapled, checksummed, and smoke-tested DMG for the exact release SHA.
 
@@ -115,7 +115,7 @@ Linux package scripts are experimental:
 
 - `pnpm package:bundle --target linux-x64 --skip-desktop`
 
-The Linux x64 bundle emits a POSIX `bin/goatcitadel` launcher that opens the packaged web runtime rather than a native desktop host. The release workflow archives it as `GoatCitadel-<version>-linux-x64.tar.gz`, writes a `.sha256`, extracts it, verifies the launcher and experimental manifest, and publishes it as an experimental release asset. Do not cite Linux packages as non-experimental public-trust proof until a release run has signed, checksummed, and smoke-tested the exact artifact and the support matrix is deliberately promoted.
+The Linux x64 bundle includes a POSIX `bin/goatcitadel` launcher that opens the packaged web runtime. The manual workflow archives the bundle, checks its SHA-256 digest, extracts it and validates the launcher and experimental manifest.
 
 ## Build commands
 
@@ -159,11 +159,11 @@ pnpm verify:fast
 
 ## Release workflow
 
-The GitHub Actions installer workflow builds Windows x64/arm64 installers, an experimental Linux x64 tarball, and a macOS arm64 DMG when the notarization credentials are configured. The Windows desktop executable is built before the bundle with `pnpm package:windows-host`, checked with `pnpm windows:test` plus `pnpm verify:desktop`, signed, and copied into `app/desktop/`. While the Tauri host remains rollback code, `verify:desktop` still carries Tauri `cargo check` / `cargo test` alongside Windows App SDK proof. Public release publication requires signing before the final Windows installer is uploaded.
+The GitHub Actions installer workflow builds Windows x64 and arm64 installers. The Windows desktop executable is built before the bundle with `pnpm package:windows-host`, checked with `pnpm windows:test` plus `pnpm verify:desktop`, signed, and copied into `app/desktop/`. While the Tauri host remains rollback code, `verify:desktop` still carries Tauri `cargo check` / `cargo test` alongside Windows App SDK proof. Public release publication requires signing before the final Windows installer is uploaded.
 
-Public-trust signed Windows releases are fail-closed: Authenticode signing secrets must be present, and `signtool verify /pa` must pass for both the desktop executable and the generated installer. The `v1.0.0` GitHub release may attach unsigned Windows x64/arm64 installers as clearly labeled convenience assets from an explicit manual workflow run with `allow_unsigned=true`; those assets are not Authenticode-signed, do not carry `release-certificate.json` public-trust status, and must not be described as signed installer proof. macOS/Linux remain development targets until the workflow matrix explicitly produces those assets.
+The protected signer uses Microsoft Artifact Signing to timestamp the desktop executable, sparse identity MSIX and final installer. Each must pass `signtool verify /pa /all /tw`, publisher and profile checks. Manual unsigned installers are restricted to test artifacts in this workflow. See the [stable release controls](windows-stable-release.md).
 
-Before public release upload, the workflow verifies that both Windows matrix targets produced installers/checksums and runs [the shared Windows installer lifecycle smoke](../scripts/packaging/smoke-windows-installer.ps1) in `signed` mode for each generated installer. Signed mode requires coherent installer, installed desktop, and installed-identity signatures; exact protocol/package identity binding; byte equality with the detached release manifest; clean target/architecture/commit truth; and an independent installed-payload hash validation. The manual unsigned path runs the same isolated desktop launch, runtime readiness, protocol registration, install/uninstall, immutable-payload cleanup, and diagnostic checks in `unsigned` mode, which permits an omitted or unsigned package identity without weakening the signed lane. The smoke refuses pre-existing GoatCitadel registrations and clears ambient launcher/endpoint overrides before startup so it cannot attach to or stop an operator runtime. It also runs Linux archive smoke and macOS ad-hoc DMG smoke; those artifacts are named as unsigned or experimental package smoke assets and may be copied onto `v1.0.0` only with explicit unsigned/experimental labeling.
+Before public release upload, the workflow verifies that both Windows matrix targets produced installers/checksums and runs [the shared Windows installer lifecycle smoke](../scripts/packaging/smoke-windows-installer.ps1) in `signed` mode for each generated installer. Signed mode requires coherent installer, installed desktop, and installed-identity signatures; exact protocol/package identity binding; byte equality with the detached release manifest; clean target/architecture/commit truth; and an independent installed-payload hash validation. The manual unsigned path runs the same isolated desktop launch, runtime readiness, protocol registration, install/uninstall, immutable-payload cleanup, and diagnostic checks in `unsigned` mode, which permits an omitted or unsigned package identity without weakening the signed lane. The smoke refuses pre-existing GoatCitadel registrations and clears ambient launcher/endpoint overrides before startup so it cannot attach to or stop an operator runtime.
 
 Tagged releases assemble a proof bundle alongside the raw installers. The proof bundle includes:
 

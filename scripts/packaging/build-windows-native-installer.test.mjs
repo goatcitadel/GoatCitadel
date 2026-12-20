@@ -4,16 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { renderIss } from "./build-windows-native-installer.mjs";
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-
-function renderSample() {
+function renderSample(version = "1.0.0") {
   return renderIss({
     target: "windows-x64",
     architecture: "x64compatible",
-    version: "1.0.0",
+    version,
     bundleZipPath: "C:\\out\\GoatCitadel-windows-x64.zip",
     outDir: "C:\\out",
   });
@@ -24,6 +21,27 @@ function uninstallRunSection(iss) {
   assert.ok(section, "Expected the generated uninstall run section");
   return section;
 }
+
+test("Windows installer version metadata keeps release labels out of the numeric version", () => {
+  for (const [version, numeric] of [
+    ["1.0.0", "1.0.0.0"],
+    ["1.0.0-0", "1.0.0.0"],
+    ["0.1.0-preview.12345678901234.0", "0.1.0.0"],
+    ["12.34.65535-rc.2+build.7", "12.34.65535.0"],
+  ]) {
+    const iss = renderSample(version);
+    assert.ok(iss.includes(`#define MyAppVersion "${version}"`));
+    assert.ok(iss.includes(`VersionInfoVersion=${numeric}\n`));
+    assert.match(iss, /^AppVersion=\{#MyAppVersion\}$/mu);
+    assert.match(iss, /^VersionInfoProductTextVersion=\{#MyAppVersion\}$/mu);
+  }
+});
+
+test("Windows installer rejects malformed or overflowing version components", () => {
+  for (const version of ["1.2", "1.2.3.4.5", "1.2.3x", "1.65536.0", "1.0.0-rc\n[Setup]"]) {
+    assert.throws(() => renderSample(version), /invalid Windows installer version/i, version);
+  }
+});
 
 test("Start-menu shortcut carries the unpackaged notification sender and activator", () => {
   const iss = renderSample();
@@ -405,7 +423,7 @@ test("installer consumes only the exact adjacent release-evidence files", () => 
 });
 
 test(
-  "generated transactional installer script passes syntax-only Inno Setup compilation when available",
+  "compiled Windows installers have matching file and product version metadata",
   { skip: process.platform === "win32" ? false : "Inno Setup compilation requires Windows." },
   (t) => {
     const iscc = resolveIsccForTest();
@@ -418,27 +436,54 @@ test(
       const bundlePath = path.join(tempRoot, "bundle.zip");
       const issPath = path.join(tempRoot, "installer.iss");
       fs.writeFileSync(bundlePath, "compile-only bundle fixture\n", "utf8");
-      fs.writeFileSync(
-        issPath,
-        renderIss({
-          target: "windows-x64",
-          architecture: "x64compatible",
-          version: "1.0.0",
-          bundleZipPath: bundlePath,
-          outDir: tempRoot,
-          payloadValidatorPath: path.join(scriptDir, "validate-windows-bundle.ps1"),
-        }),
-        "utf8",
-      );
-
-      const compiled = spawnSync(iscc, [issPath], { cwd: tempRoot, encoding: "utf8", windowsHide: true });
-      assert.equal(compiled.status, 0, `${compiled.stdout}\n${compiled.stderr}`);
-      assert.ok(fs.existsSync(path.join(tempRoot, "GoatCitadel-Setup-windows-x64.exe")));
+      for (const [target, architecture, version, numeric] of [
+        ["windows-x64", "x64compatible", "1.0.0", "1.0.0.0"],
+        ["windows-arm64", "arm64", "0.1.0-preview.12345678901234.0", "0.1.0.0"],
+      ]) {
+        fs.writeFileSync(
+          issPath,
+          renderIss({ target, architecture, version, bundleZipPath: bundlePath, outDir: tempRoot }),
+          "utf8",
+        );
+        const compiled = spawnSync(iscc, [issPath], { cwd: tempRoot, encoding: "utf8", windowsHide: true });
+        assert.ifError(compiled.error);
+        assert.equal(compiled.status, 0, `${compiled.stdout}\n${compiled.stderr}`);
+        const installer = path.join(tempRoot, `GoatCitadel-Setup-${target}.exe`);
+        assert.deepEqual(
+          readInstallerVersion(installer),
+          { file: numeric, product: version, binaryFile: numeric, binaryProduct: numeric },
+          target,
+        );
+      }
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   },
 );
+
+function readInstallerVersion(installer) {
+  // Read the PE resource without running Setup. Inno pads both version strings with spaces.
+  const script = `
+$ErrorActionPreference = 'Stop'
+$v = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:TEST_INSTALLER_PATH)
+[pscustomobject]@{
+  file = $v.FileVersion.TrimEnd()
+  product = $v.ProductVersion.TrimEnd()
+  binaryFile = $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart -join '.'
+  binaryProduct = $v.ProductMajorPart, $v.ProductMinorPart, $v.ProductBuildPart, $v.ProductPrivatePart -join '.'
+} | ConvertTo-Json -Compress
+`;
+  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    env: { ...process.env, TEST_INSTALLER_PATH: installer },
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
 
 function resolveIsccForTest() {
   const candidates = [

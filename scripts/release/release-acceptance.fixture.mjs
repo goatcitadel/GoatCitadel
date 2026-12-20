@@ -132,3 +132,34 @@ export function writeEvidenceTree(root, fixture, { bom = false } = {}) {
   }
   return root;
 }
+
+const pins = JSON.parse(fs.readFileSync(new URL("../packaging/windows-upgrade-baselines.json", import.meta.url)));
+
+export function fixtureUpgradeProof(record, key, target) {
+  const { commit } = record;
+  const { sha256 } = record.installers[target];
+  const preview = Object.keys(pins).find((p) => key.includes(p)) ?? "f11-retained";
+  const pg = key.includes("bundled-postgres");
+  const fromInstallerSha256 = pins[preview]?.Installers[target] ?? "e".repeat(64);
+  const refusal = { exitCode: 1, preservedOutgoingPayload: true };
+  return {
+    target,
+    preview,
+    runnerArchitecture: target.slice(8),
+    storageBackend: pg ? "bundled-postgres" : "sqlite",
+    candidateCommit: commit,
+    candidateVersion: record.version,
+    candidateInstallerSha256: sha256,
+    outgoingBuildReadback: true,
+    fromInstallerSha256,
+    fromCommit: pins[preview]?.SourceCommit ?? commit,
+    postgresClusterPreserved: pg,
+    retained: ["workspace", "chat transcript", "guidance file", "workspace setting", "uninstalled profile data"],
+    backupBeforeFirstLaunch: { verified: true, contractVerified: true, hadRetryData: true, manifestSha256: sha256 },
+    backupCreateRefusal: refusal,
+    backupVerifyRefusal: refusal,
+    rollback: pg
+      ? { status: "postgres-restore-refused", installerChanged: false }
+      : { status: "restored", installerSha256: fromInstallerSha256 },
+  };
+}

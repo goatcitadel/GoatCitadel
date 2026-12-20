@@ -3,7 +3,7 @@ name: Release Installers and Bundles
 on:
   push:
     tags:
-      - "v*"
+      - "v1.0.0"
   workflow_dispatch:
     inputs:
       allow_unsigned:
@@ -110,7 +110,7 @@ jobs:
 
   windows-build-inputs:
     runs-on: ${{ matrix.runner }}
-    if: ${{ (github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true') }}
+    if: ${{ (github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0') || (github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true') }}
     env:
       GOATCITADEL_WINDOWS_MSIX_PUBLISHER: ${{ vars.WINDOWS_MSIX_PUBLISHER || (github.event_name == 'workflow_dispatch' && 'CN=GoatCitadel') || '' }}
     strategy:
@@ -130,6 +130,9 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
@@ -169,7 +172,7 @@ jobs:
         run: pnpm package:windows-msix --allow-unsigned
 
       - name: Stage exact Windows component signing inputs
-        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
         shell: pwsh
         run: |
           $stage = "artifacts/windows-component-input/${{ matrix.target }}"
@@ -191,14 +194,17 @@ jobs:
           $actual = @(Get-ChildItem -LiteralPath $stage -Force | Select-Object -ExpandProperty Name | Sort-Object)
           $expected = @("GoatCitadel-Mission-Control-Windows-Identity.msix", "GoatCitadel-Mission-Control-Windows.exe", "identity-manifest.json") | Sort-Object
           if (Compare-Object $actual $expected) { throw "Windows component signing input contains unexpected files." }
+          $desktop = Join-Path $stage "GoatCitadel-Mission-Control-Windows.exe"
+          (Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash | Set-Content -LiteralPath "$desktop.sha256" -Encoding ascii
 
       - name: Upload exact Windows component signing inputs
-        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-component-input-${{ matrix.target }}
           path: |
             artifacts/windows-component-input/${{ matrix.target }}/GoatCitadel-Mission-Control-Windows.exe
+            artifacts/windows-component-input/${{ matrix.target }}/GoatCitadel-Mission-Control-Windows.exe.sha256
             artifacts/windows-component-input/${{ matrix.target }}/GoatCitadel-Mission-Control-Windows-Identity.msix
             artifacts/windows-component-input/${{ matrix.target }}/identity-manifest.json
           if-no-files-found: error
@@ -297,125 +303,22 @@ jobs:
           if-no-files-found: error
 
   windows-component-sign:
-    runs-on: ${{ matrix.runner }}
     needs:
       - release-acceptance
       - windows-build-inputs
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-    environment: release
-    env:
-      RELEASE_TAG: ${{ github.ref_name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: windows-x64
-            runner: windows-latest
-          - target: windows-arm64
-            runner: windows-11-arm
-    steps:
-      - name: Require externally protected release environment
-        shell: bash
-        env:
-          RELEASE_TRUST_READY: ${{ vars.GOATCITADEL_RELEASE_TRUST_READY }}
-        run: test "$RELEASE_TRUST_READY" = "true"
-
-      - name: Download exact Windows component signing inputs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: windows-component-input-${{ matrix.target }}
-          path: component-input
-
-      - name: Verify live release tag still resolves to this commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == "push" ]]
-          [[ "$GITHUB_REPOSITORY" == "goatcitadel/GoatCitadel" ]]
-          [[ "$GITHUB_REF" == "refs/tags/${RELEASE_TAG}" ]]
-          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
-          [[ "$RELEASE_TAG" != *".."* ]]
-          REMOTE_REFS=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")
-          DIRECT_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          PEELED_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}^{}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          LIVE_SHA="${PEELED_SHA:-$DIRECT_SHA}"
-          [[ -n "$DIRECT_SHA" && "$LIVE_SHA" == "$GITHUB_SHA" ]]
-
-      # This fresh job has no checkout, package manager, dependency install, or
-      # repository execution. Reusable PFX material exists only while fixed SDK
-      # signtool commands sign the two admitted component paths.
-      - name: Sign and verify exact Windows components
-        shell: pwsh
-        env:
-          WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
-          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
-        run: |
-          $expected = @("GoatCitadel-Mission-Control-Windows-Identity.msix", "GoatCitadel-Mission-Control-Windows.exe", "identity-manifest.json") | Sort-Object
-          $actual = @(Get-ChildItem -LiteralPath component-input -Force | Select-Object -ExpandProperty Name | Sort-Object)
-          if (Compare-Object $actual $expected) { throw "Component signer received an unexpected file inventory." }
-          $inputLimits = @{
-            "GoatCitadel-Mission-Control-Windows.exe" = 2147483648
-            "GoatCitadel-Mission-Control-Windows-Identity.msix" = 2147483648
-            "identity-manifest.json" = 4194304
-          }
-          foreach ($entry in $inputLimits.GetEnumerator()) {
-            $item = Get-Item -LiteralPath (Join-Path "component-input" $entry.Key) -Force
-            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -le 0 -or $item.Length -gt $entry.Value) {
-              throw "Component signer input is not a bounded regular non-reparse file: $($entry.Key)"
-            }
-          }
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_PASSWORD)) {
-            throw "WINDOWS_SIGN_CERT_BASE64 and WINDOWS_SIGN_CERT_PASSWORD are required."
-          }
-          $certPath = Join-Path $env:RUNNER_TEMP "goatcitadel-component-$([Guid]::NewGuid()).pfx"
-          try {
-            [System.IO.File]::WriteAllBytes($certPath, [System.Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_BASE64))
-            $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-            $signtool = Get-ChildItem -LiteralPath $sdkRoot -Recurse -Filter 'signtool.exe' -ErrorAction Stop |
-              Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
-              Sort-Object -Property @{Expression={[Version]($_.Directory.Parent.Name)}; Descending=$true} |
-              Select-Object -ExpandProperty FullName -First 1
-            if (-not $signtool) { throw "signtool.exe not found in Windows SDK at $sdkRoot" }
-            $desktop = Resolve-Path "component-input/GoatCitadel-Mission-Control-Windows.exe"
-            $identity = Resolve-Path "component-input/GoatCitadel-Mission-Control-Windows-Identity.msix"
-            & $signtool sign /fd SHA256 /f $certPath /p $env:WINDOWS_SIGN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $desktop
-            if ($LASTEXITCODE -ne 0) { throw "Desktop Authenticode signing failed." }
-            & $signtool verify /pa $desktop
-            if ($LASTEXITCODE -ne 0) { throw "Desktop Authenticode verification failed." }
-            & $signtool sign /fd SHA256 /f $certPath /p $env:WINDOWS_SIGN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $identity
-            if ($LASTEXITCODE -ne 0) { throw "MSIX signing failed." }
-            & $signtool verify /pa $identity
-            if ($LASTEXITCODE -ne 0) { throw "MSIX verification failed." }
-            $hash = (Get-FileHash $identity -Algorithm SHA256).Hash.ToLowerInvariant()
-            Set-Content -LiteralPath "$identity.sha256" -Value "$hash *$(Split-Path $identity -Leaf)"
-            $manifestPath = "component-input/identity-manifest.json"
-            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-            if ($manifest.signed -ne $false -or $manifest.fileName -ne "GoatCitadel-Mission-Control-Windows-Identity.msix") {
-              throw "Unsigned identity manifest is invalid."
-            }
-            $manifest.signed = $true
-            $manifest.sha256 = $hash
-            $manifest.createdAt = (Get-Date).ToUniversalTime().ToString("o")
-            $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
-          } finally {
-            Remove-Item -LiteralPath $certPath -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: Upload exact signed Windows components
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-signed-components-${{ matrix.target }}
-          path: |
-            component-input/GoatCitadel-Mission-Control-Windows.exe
-            component-input/GoatCitadel-Mission-Control-Windows-Identity.msix
-            component-input/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
-            component-input/identity-manifest.json
-          if-no-files-found: error
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/windows-release-sign.yml
+    with:
+      stage: component
 
   windows-assemble:
     runs-on: ${{ matrix.runner }}
     needs: windows-component-sign
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     env:
       GOATCITADEL_WINDOWS_MSIX_PUBLISHER: ${{ vars.WINDOWS_MSIX_PUBLISHER }}
     strategy:
@@ -473,7 +376,7 @@ jobs:
           $identity = Resolve-Path "artifacts/signed-components/GoatCitadel-Mission-Control-Windows-Identity.msix"
           foreach ($signedFile in @($desktop, $identity)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $signedFile
-            if ($signature.Status -ne "Valid") { throw "Invalid Authenticode signature for $signedFile: $($signature.Status)" }
+            if ($signature.Status -ne "Valid") { throw "Invalid Authenticode signature for ${signedFile}: $($signature.Status)" }
           }
           $identityHash = (Get-FileHash $identity -Algorithm SHA256).Hash.ToLowerInvariant()
           $checksum = (Get-Content -LiteralPath "$identity.sha256" -Raw).Trim().Split(' ')[0].ToLowerInvariant()
@@ -525,6 +428,8 @@ jobs:
           Copy-Item -LiteralPath "artifacts/installers/windows-msix/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256" -Destination $stage
           Copy-Item -LiteralPath "artifacts/installers/windows-msix/identity-manifest.json" -Destination $stage
           Copy-Item -LiteralPath $bundleManifest -Destination "$stage/app/release-manifest.json"
+          $installer = Join-Path $stage "GoatCitadel-Setup-${{ matrix.target }}.exe"
+          (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
 
       - name: Upload exact Windows installer signing input
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -532,6 +437,7 @@ jobs:
           name: windows-installer-input-${{ matrix.target }}
           path: |
             artifacts/windows-assembly/${{ matrix.target }}/GoatCitadel-Setup-${{ matrix.target }}.exe
+            artifacts/windows-assembly/${{ matrix.target }}/GoatCitadel-Setup-${{ matrix.target }}.exe.sha256
             artifacts/windows-assembly/${{ matrix.target }}/GoatCitadel-Mission-Control-Windows-Identity.msix
             artifacts/windows-assembly/${{ matrix.target }}/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
             artifacts/windows-assembly/${{ matrix.target }}/identity-manifest.json
@@ -539,116 +445,22 @@ jobs:
           if-no-files-found: error
 
   windows-installer-sign:
-    runs-on: ${{ matrix.runner }}
     needs:
       - release-acceptance
       - windows-assemble
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-    environment: release
-    env:
-      RELEASE_TAG: ${{ github.ref_name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: windows-x64
-            runner: windows-latest
-          - target: windows-arm64
-            runner: windows-11-arm
-    steps:
-      - name: Require externally protected release environment
-        shell: bash
-        env:
-          RELEASE_TRUST_READY: ${{ vars.GOATCITADEL_RELEASE_TRUST_READY }}
-        run: test "$RELEASE_TRUST_READY" = "true"
-
-      - name: Download exact Windows installer signing input
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: windows-installer-input-${{ matrix.target }}
-          path: installer-input
-
-      - name: Verify live release tag still resolves to this commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == "push" ]]
-          [[ "$GITHUB_REPOSITORY" == "goatcitadel/GoatCitadel" ]]
-          [[ "$GITHUB_REF" == "refs/tags/${RELEASE_TAG}" ]]
-          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
-          [[ "$RELEASE_TAG" != *".."* ]]
-          REMOTE_REFS=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")
-          DIRECT_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          PEELED_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}^{}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          LIVE_SHA="${PEELED_SHA:-$DIRECT_SHA}"
-          [[ -n "$DIRECT_SHA" && "$LIVE_SHA" == "$GITHUB_SHA" ]]
-
-      # This second fresh signer is required because the final installer can
-      # only be assembled after its signed EXE/MSIX components exist.
-      - name: Sign and verify exact Windows installer
-        shell: pwsh
-        env:
-          WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
-          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
-        run: |
-          $expected = @("GoatCitadel-Setup-${{ matrix.target }}.exe", "GoatCitadel-Mission-Control-Windows-Identity.msix", "GoatCitadel-Mission-Control-Windows-Identity.msix.sha256", "identity-manifest.json", "app") | Sort-Object
-          $actual = @(Get-ChildItem -LiteralPath installer-input -Force | Select-Object -ExpandProperty Name | Sort-Object)
-          if (Compare-Object $actual $expected) { throw "Installer signer received an unexpected file inventory." }
-          $appFiles = @(Get-ChildItem -LiteralPath installer-input/app -Force | Select-Object -ExpandProperty Name)
-          if ($appFiles.Count -ne 1 -or $appFiles[0] -ne "release-manifest.json") { throw "Installer signer received unexpected app metadata." }
-          $inputLimits = @{
-            "GoatCitadel-Setup-${{ matrix.target }}.exe" = 4294967296
-            "GoatCitadel-Mission-Control-Windows-Identity.msix" = 2147483648
-            "GoatCitadel-Mission-Control-Windows-Identity.msix.sha256" = 512
-            "identity-manifest.json" = 4194304
-            "app/release-manifest.json" = 16777216
-          }
-          foreach ($entry in $inputLimits.GetEnumerator()) {
-            $item = Get-Item -LiteralPath (Join-Path "installer-input" $entry.Key) -Force
-            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -le 0 -or $item.Length -gt $entry.Value) {
-              throw "Installer signer input is not a bounded regular non-reparse file: $($entry.Key)"
-            }
-          }
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_PASSWORD)) {
-            throw "WINDOWS_SIGN_CERT_BASE64 and WINDOWS_SIGN_CERT_PASSWORD are required."
-          }
-          $certPath = Join-Path $env:RUNNER_TEMP "goatcitadel-installer-$([Guid]::NewGuid()).pfx"
-          try {
-            [System.IO.File]::WriteAllBytes($certPath, [System.Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_BASE64))
-            $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-            $signtool = Get-ChildItem -LiteralPath $sdkRoot -Recurse -Filter 'signtool.exe' -ErrorAction Stop |
-              Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
-              Sort-Object -Property @{Expression={[Version]($_.Directory.Parent.Name)}; Descending=$true} |
-              Select-Object -ExpandProperty FullName -First 1
-            if (-not $signtool) { throw "signtool.exe not found in Windows SDK at $sdkRoot" }
-            $installer = Resolve-Path "installer-input/GoatCitadel-Setup-${{ matrix.target }}.exe"
-            & $signtool sign /fd SHA256 /f $certPath /p $env:WINDOWS_SIGN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $installer
-            if ($LASTEXITCODE -ne 0) { throw "Installer Authenticode signing failed." }
-            & $signtool verify /pa $installer
-            if ($LASTEXITCODE -ne 0) { throw "Installer Authenticode verification failed." }
-            $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-            Set-Content -LiteralPath "$installer.sha256" -Value "$hash *$(Split-Path $installer -Leaf)"
-          } finally {
-            Remove-Item -LiteralPath $certPath -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: Upload exact signed Windows release input
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-signed-release-${{ matrix.target }}
-          path: |
-            installer-input/GoatCitadel-Setup-${{ matrix.target }}.exe
-            installer-input/GoatCitadel-Setup-${{ matrix.target }}.exe.sha256
-            installer-input/GoatCitadel-Mission-Control-Windows-Identity.msix
-            installer-input/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
-            installer-input/identity-manifest.json
-            installer-input/app/release-manifest.json
-          if-no-files-found: error
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/windows-release-sign.yml
+    with:
+      stage: installer
 
   windows:
     runs-on: ${{ matrix.runner }}
     needs: windows-installer-sign
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -660,6 +472,9 @@ jobs:
     steps:
       - name: Checkout installer smoke owner
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Download exact signed Windows release input
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -680,7 +495,7 @@ jobs:
           $identity = Resolve-Path "$root/GoatCitadel-Mission-Control-Windows-Identity.msix"
           foreach ($signedFile in @($installer, $identity)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $signedFile
-            if ($signature.Status -ne "Valid") { throw "Invalid transferred Authenticode signature for $signedFile: $($signature.Status)" }
+            if ($signature.Status -ne "Valid") { throw "Invalid transferred Authenticode signature for ${signedFile}: $($signature.Status)" }
           }
           $installerHash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           $installerChecksum = (Get-Content -LiteralPath "$installer.sha256" -Raw).Trim()
@@ -760,317 +575,11 @@ jobs:
           path: artifacts/release-assets/${{ matrix.target }}/
           if-no-files-found: error
 
-  linux:
-    runs-on: ubuntu-latest
-    if: ${{ (github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true' && !inputs.recall_x64_only) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Resolve package version
-        run: |
-          PACKAGE_VERSION=$(node -e "process.stdout.write(require('./package.json').version)")
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-
-      - name: Build experimental Linux bundle
-        run: pnpm package:bundle --target linux-x64 --skip-desktop
-
-      - name: Archive Linux bundle
-        run: |
-          mkdir -p artifacts/installers/linux
-          BUNDLE="artifacts/installers/bundles/GoatCitadel-${PACKAGE_VERSION}-linux-x64"
-          TAR="artifacts/installers/linux/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz"
-          test -d "$BUNDLE"
-          tar -czf "$TAR" -C "$(dirname "$BUNDLE")" "$(basename "$BUNDLE")"
-          (cd "$(dirname "$TAR")" && sha256sum "$(basename "$TAR")" > "$(basename "$TAR").sha256")
-
-      - name: Smoke Linux bundle archive
-        run: |
-          TAR="artifacts/installers/linux/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz"
-          SMOKE_DIR="$RUNNER_TEMP/goatcitadel-linux-smoke"
-          mkdir -p "$SMOKE_DIR"
-          tar -xzf "$TAR" -C "$SMOKE_DIR"
-          ROOT="$SMOKE_DIR/GoatCitadel-${PACKAGE_VERSION}-linux-x64"
-          test -x "$ROOT/bin/goatcitadel"
-          test -f "$ROOT/app/release-manifest.json"
-          node -e "const m=require(process.argv[1]); if (m.platform !== 'linux' || m.arch !== 'x64' || m.experimental !== true) process.exit(1)" "$ROOT/app/release-manifest.json"
-          (cd "$(dirname "$TAR")" && sha256sum -c "$(basename "$TAR").sha256")
-
-      - name: Upload experimental Linux package smoke assets
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: linux-x64-experimental-package-smoke-assets
-          path: |
-            artifacts/installers/linux/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz
-            artifacts/installers/linux/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz.sha256
-
-      - name: Upload experimental Linux release assets
-        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: linux-x64-experimental-release-assets
-          path: |
-            artifacts/installers/linux/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz
-            artifacts/installers/linux/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz.sha256
-
-  macos-build-inputs:
-    runs-on: macos-15
-    if: ${{ (github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true' && !inputs.recall_x64_only) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup Rust
-        run: |
-          rustup toolchain install "${{ env.RUST_TOOLCHAIN }}" --profile minimal
-          rustup default "${{ env.RUST_TOOLCHAIN }}"
-
-      - name: Resolve package version
-        run: |
-          PACKAGE_VERSION=$(node -e "process.stdout.write(require('./package.json').version)")
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-
-      - name: Build unsigned experimental macOS DMG
-        run: pnpm package:macos --target macos-arm64
-
-      - name: Smoke unsigned macOS build input
-        run: |
-          DMG="artifacts/installers/macos/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          test -f "$DMG"
-          (cd "$(dirname "$DMG")" && shasum -a 256 -c "$(basename "$DMG").sha256")
-          hdiutil verify "$DMG"
-          MOUNT="$RUNNER_TEMP/goatcitadel-dmg"
-          mkdir -p "$MOUNT"
-          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT"
-          trap 'hdiutil detach "$MOUNT" || true' EXIT
-          test -d "$MOUNT/GoatCitadel Mission Control.app"
-          hdiutil detach "$MOUNT"
-          trap - EXIT
-
-      - name: Upload unsigned macOS package smoke assets
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-arm64-unsigned-package-smoke-assets
-          path: |
-            artifacts/installers/macos/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
-            artifacts/installers/macos/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
-
-      - name: Upload exact macOS signing input
-        if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-arm64-signing-input
-          path: |
-            artifacts/installers/macos/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
-            artifacts/installers/macos/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
-          if-no-files-found: error
-
-  macos-sign-notarize:
-    runs-on: macos-15
-    needs:
-      - release-acceptance
-      - macos-build-inputs
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-    environment: release
-    env:
-      RELEASE_TAG: ${{ github.ref_name }}
-    steps:
-      - name: Require externally protected release environment
-        env:
-          RELEASE_TRUST_READY: ${{ vars.GOATCITADEL_RELEASE_TRUST_READY }}
-        run: test "$RELEASE_TRUST_READY" = "true"
-
-      - name: Download exact macOS signing input
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: macos-arm64-signing-input
-          path: signing-input
-
-      - name: Verify live release tag still resolves to this commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == "push" ]]
-          [[ "$GITHUB_REPOSITORY" == "goatcitadel/GoatCitadel" ]]
-          [[ "$GITHUB_REF" == "refs/tags/${RELEASE_TAG}" ]]
-          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
-          [[ "$RELEASE_TAG" != *".."* ]]
-          REMOTE_REFS=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")
-          DIRECT_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          PEELED_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}^{}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
-          LIVE_SHA="${PEELED_SHA:-$DIRECT_SHA}"
-          [[ -n "$DIRECT_SHA" && "$LIVE_SHA" == "$GITHUB_SHA" ]]
-
-      # This fresh job has no checkout, package manager, dependency install,
-      # Rust, or repository execution. The fixed shell signs one admitted app
-      # bundle, creates one DMG, notarizes it, and cleans its private keychain.
-      - name: Sign and notarize exact macOS DMG
-        env:
-          MACOS_DEVELOPER_ID_CERT_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_CERT_BASE64 }}
-          MACOS_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_CERT_PASSWORD }}
-          MACOS_DEVELOPER_ID_SIGNING_IDENTITY: ${{ secrets.MACOS_DEVELOPER_ID_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        run: |
-          set -euo pipefail
-          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-          [[ "$GITHUB_EVENT_NAME" == "push" ]]
-          [[ "$GITHUB_REF" == "refs/tags/$GITHUB_REF_NAME" ]]
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
-          [[ "$GITHUB_REF_NAME" != *".."* ]]
-          INPUT_DMG="signing-input/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          INPUT_SUM="${INPUT_DMG}.sha256"
-          test -f "$INPUT_DMG" -a ! -L "$INPUT_DMG"
-          test -f "$INPUT_SUM" -a ! -L "$INPUT_SUM"
-          test "$(stat -f %z "$INPUT_DMG")" -gt 0
-          test "$(stat -f %z "$INPUT_DMG")" -le 4294967296
-          test "$(stat -f %z "$INPUT_SUM")" -gt 0
-          test "$(stat -f %z "$INPUT_SUM")" -le 512
-          shopt -s nullglob dotglob
-          INPUTS=(signing-input/*)
-          [[ ${#INPUTS[@]} -eq 2 ]]
-          (cd signing-input && shasum -a 256 -c "$(basename "$INPUT_SUM")")
-          for required in MACOS_DEVELOPER_ID_CERT_BASE64 MACOS_DEVELOPER_ID_CERT_PASSWORD MACOS_DEVELOPER_ID_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
-            [[ -n "${!required:-}" ]] || { echo "Missing required macOS signing secret: $required"; exit 1; }
-          done
-
-          CERT_PATH="$RUNNER_TEMP/goatcitadel-macos-cert.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/goatcitadel-macos-signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(uuidgen)"
-          MOUNT="$RUNNER_TEMP/goatcitadel-unsigned-mount"
-          WORK="$RUNNER_TEMP/goatcitadel-signed-work"
-          OUTPUT="$GITHUB_WORKSPACE/signed-output"
-          rm -rf "$CERT_PATH" "$KEYCHAIN_PATH" "$MOUNT" "$WORK" "$OUTPUT"
-          mkdir -p "$MOUNT" "$WORK/dmg-root" "$OUTPUT"
-          printf '%s' "$MACOS_DEVELOPER_ID_CERT_BASE64" | base64 --decode > "$CERT_PATH"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-
-          hdiutil attach "$INPUT_DMG" -nobrowse -readonly -mountpoint "$MOUNT"
-          test -d "$MOUNT/GoatCitadel Mission Control.app"
-          ditto "$MOUNT/GoatCitadel Mission Control.app" "$WORK/dmg-root/GoatCitadel Mission Control.app"
-          hdiutil detach "$MOUNT"
-          codesign --force --deep --options runtime --timestamp --sign "$MACOS_DEVELOPER_ID_SIGNING_IDENTITY" "$WORK/dmg-root/GoatCitadel Mission Control.app"
-          codesign --verify --deep --strict --verbose=2 "$WORK/dmg-root/GoatCitadel Mission Control.app"
-          ln -s /Applications "$WORK/dmg-root/Applications"
-          OUTPUT_DMG="$OUTPUT/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          hdiutil create -volname "GoatCitadel Mission Control" -srcfolder "$WORK/dmg-root" -ov -format UDZO "$OUTPUT_DMG"
-          xcrun notarytool submit "$OUTPUT_DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$WORK/notarization.json"
-          if ! NOTARIZATION_ID=$(jq -er 'select(.status == "Accepted") | .id | select(type == "string" and test("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))' "$WORK/notarization.json"); then
-            echo "::error::Apple did not provide a verified Accepted notarization receipt."
-            exit 1
-          fi
-          echo "Apple notarization accepted submission $NOTARIZATION_ID."
-          xcrun stapler staple "$OUTPUT_DMG"
-          xcrun stapler validate "$OUTPUT_DMG"
-          hdiutil verify "$OUTPUT_DMG"
-          (cd "$OUTPUT" && shasum -a 256 "$(basename "$OUTPUT_DMG")" > "$(basename "$OUTPUT_DMG").sha256")
-
-      - name: Always remove macOS signing keychain and staging material
-        if: ${{ always() }}
-        run: |
-          hdiutil detach "$RUNNER_TEMP/goatcitadel-unsigned-mount" -force 2>/dev/null || true
-          security delete-keychain "$RUNNER_TEMP/goatcitadel-macos-signing.keychain-db" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/goatcitadel-macos-cert.p12" "$RUNNER_TEMP/goatcitadel-macos-signing.keychain-db" "$RUNNER_TEMP/goatcitadel-unsigned-mount" "$RUNNER_TEMP/goatcitadel-signed-work"
-
-      - name: Upload exact notarized macOS output
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-arm64-notarized-output
-          path: |
-            signed-output/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
-            signed-output/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
-          if-no-files-found: error
-
-  macos:
-    runs-on: macos-15
-    needs: macos-sign-notarize
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
-    steps:
-      - name: Download exact notarized macOS output
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: macos-arm64-notarized-output
-          path: release-input
-
-      - name: Smoke notarized macOS DMG
-        run: |
-          set -euo pipefail
-          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-          DMG="release-input/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          SUM="${DMG}.sha256"
-          test -f "$DMG" -a ! -L "$DMG"
-          test -f "$SUM" -a ! -L "$SUM"
-          shopt -s nullglob dotglob
-          INPUTS=(release-input/*)
-          [[ ${#INPUTS[@]} -eq 2 ]]
-          (cd release-input && shasum -a 256 -c "$(basename "$SUM")")
-          hdiutil verify "$DMG"
-          MOUNT="$RUNNER_TEMP/goatcitadel-dmg"
-          mkdir -p "$MOUNT"
-          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT"
-          trap 'hdiutil detach "$MOUNT" || true' EXIT
-          APP="$MOUNT/GoatCitadel Mission Control.app"
-          test -d "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          xcrun stapler validate "$DMG"
-          hdiutil detach "$MOUNT"
-          trap - EXIT
-
-      - name: Upload experimental macOS release assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-arm64-experimental-release-assets
-          path: |
-            release-input/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
-            release-input/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
-          if-no-files-found: error
-
-  # A 1.0-or-later tag is signed and published only with a release-candidate acceptance
-  # record for its exact commit. The gate re-derives the record from its candidate, live
-  # and release-proof runs and fails closed on any difference. Every job in the release
-  # environment waits on it, so no signing credential is used first. Earlier tags skip
-  # the check.
+  # Verify the dedicated App's protected tag and re-derive acceptance from the
+  # underlying runs before any Windows signer or release credential is used.
   release-acceptance:
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     permissions:
       actions: read
       contents: read
@@ -1079,9 +588,19 @@ jobs:
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - name: Require exact public release tag ref
+        env:
+          CONTROLLER_BOT_ID: ${{ vars.GOATCITADEL_RELEASE_BOT_ID }}
+          NEW_TAG: ${{ github.event.created }}
+          PUSH_COMMIT: ${{ github.event.after }}
         run: |
+          set -euo pipefail
           test "$GITHUB_EVENT_NAME" = "push"
           test "$GITHUB_REF" = "refs/tags/${RELEASE_TAG}"
+          test "$GITHUB_REF_PROTECTED" = "true"
+          test "$NEW_TAG" = "true"
+          test "$PUSH_COMMIT" = "$GITHUB_SHA"
+          [[ "$CONTROLLER_BOT_ID" =~ ^[1-9][0-9]+$ && "$GITHUB_ACTOR_ID" == "$CONTROLLER_BOT_ID" ]]
+          [[ "$RELEASE_TAG" == "v1.0.0" ]]
 
       - name: Checkout exact release commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -1091,7 +610,9 @@ jobs:
 
       - name: Decide whether this tag needs release-candidate acceptance
         id: scope
-        run: node scripts/release/release-acceptance-cli.mjs scope --tag "$RELEASE_TAG"
+        run: |
+          test "$RELEASE_TAG" = "v$(node -p "require('./package.json').version")"
+          node scripts/release/release-acceptance-cli.mjs scope --tag "$RELEASE_TAG"
 
       - name: Select the acceptance record for this commit
         id: record-run
@@ -1159,9 +680,7 @@ jobs:
     needs:
       - release-acceptance
       - windows
-      - linux
-      - macos
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     env:
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
@@ -1179,6 +698,9 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
@@ -1206,22 +728,9 @@ jobs:
           name: windows-arm64-release-assets
           path: release-artifacts/windows-arm64-release-assets
 
-      - name: Download Linux x64 release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: linux-x64-experimental-release-assets
-          path: release-artifacts/linux-x64-experimental-release-assets
-
-      - name: Download macOS arm64 release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: macos-arm64-experimental-release-assets
-          path: release-artifacts/macos-arm64-experimental-release-assets
-
       - name: Verify release artifact matrix
         run: |
           set -euo pipefail
-          PACKAGE_VERSION="${RELEASE_TAG#v}"
           test -f release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe
           test -f release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sha256
           test -f release-artifacts/windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix
@@ -1234,15 +743,7 @@ jobs:
           test -f release-artifacts/windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
           test -f release-artifacts/windows-arm64-release-assets/identity-manifest.json
           test -f release-artifacts/windows-arm64-release-assets/app/release-manifest.json
-          test -f "release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz"
-          test -f "release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.sha256"
-          test -f "release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          test -f "release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.sha256"
           cat > "$RUNNER_TEMP/expected-release-inputs.txt" <<EOF
-          linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz
-          linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.sha256
-          macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg
-          macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.sha256
           windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix
           windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
           windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe
@@ -1329,7 +830,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - release-inputs
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     environment: release
     permissions:
       actions: read
@@ -1364,18 +865,6 @@ jobs:
           name: windows-arm64-release-assets
           path: release-artifacts/windows-arm64-release-assets
 
-      - name: Download Linux x64 release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: linux-x64-experimental-release-assets
-          path: release-artifacts/linux-x64-experimental-release-assets
-
-      - name: Download macOS arm64 release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: macos-arm64-experimental-release-assets
-          path: release-artifacts/macos-arm64-experimental-release-assets
-
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
 
@@ -1398,7 +887,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PACKAGE_VERSION="${RELEASE_TAG#v}"
           IDENTITY="https://github.com/goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@refs/tags/${RELEASE_TAG}"
           GITHUB_CERTIFICATE_CLAIMS=(
             --certificate-github-workflow-name "Release Installers and Bundles"
@@ -1408,10 +896,6 @@ jobs:
             --certificate-github-workflow-trigger "push"
           )
           cat > "$RUNNER_TEMP/expected-release-assets-before.txt" <<EOF
-          linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz
-          linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.sha256
-          macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg
-          macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.sha256
           windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix
           windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
           windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe
@@ -1443,42 +927,30 @@ jobs:
 
           WIN_X64="release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe"
           test -f "$WIN_X64"
-          cosign sign-blob --yes --output-signature "${WIN_X64}.sig" --output-certificate "${WIN_X64}.pem" "$WIN_X64"
-          cosign verify-blob --signature "${WIN_X64}.sig" --certificate "${WIN_X64}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_X64"
+          cosign sign-blob --yes --bundle "${WIN_X64}.sigstore.json" "$WIN_X64"
+          cosign verify-blob --bundle "${WIN_X64}.sigstore.json" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_X64"
 
           WIN_X64_MSIX="release-artifacts/windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix"
           test -f "$WIN_X64_MSIX"
-          cosign sign-blob --yes --output-signature "${WIN_X64_MSIX}.sig" --output-certificate "${WIN_X64_MSIX}.pem" "$WIN_X64_MSIX"
-          cosign verify-blob --signature "${WIN_X64_MSIX}.sig" --certificate "${WIN_X64_MSIX}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_X64_MSIX"
+          cosign sign-blob --yes --bundle "${WIN_X64_MSIX}.sigstore.json" "$WIN_X64_MSIX"
+          cosign verify-blob --bundle "${WIN_X64_MSIX}.sigstore.json" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_X64_MSIX"
 
           WIN_ARM64="release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe"
           test -f "$WIN_ARM64"
-          cosign sign-blob --yes --output-signature "${WIN_ARM64}.sig" --output-certificate "${WIN_ARM64}.pem" "$WIN_ARM64"
-          cosign verify-blob --signature "${WIN_ARM64}.sig" --certificate "${WIN_ARM64}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_ARM64"
+          cosign sign-blob --yes --bundle "${WIN_ARM64}.sigstore.json" "$WIN_ARM64"
+          cosign verify-blob --bundle "${WIN_ARM64}.sigstore.json" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_ARM64"
 
           WIN_ARM64_MSIX="release-artifacts/windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix"
           test -f "$WIN_ARM64_MSIX"
-          cosign sign-blob --yes --output-signature "${WIN_ARM64_MSIX}.sig" --output-certificate "${WIN_ARM64_MSIX}.pem" "$WIN_ARM64_MSIX"
-          cosign verify-blob --signature "${WIN_ARM64_MSIX}.sig" --certificate "${WIN_ARM64_MSIX}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_ARM64_MSIX"
-
-          LINUX_X64="release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz"
-          test -f "$LINUX_X64"
-          cosign sign-blob --yes --output-signature "${LINUX_X64}.sig" --output-certificate "${LINUX_X64}.pem" "$LINUX_X64"
-          cosign verify-blob --signature "${LINUX_X64}.sig" --certificate "${LINUX_X64}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$LINUX_X64"
-
-          MACOS_ARM64="release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-          test -f "$MACOS_ARM64"
-          cosign sign-blob --yes --output-signature "${MACOS_ARM64}.sig" --output-certificate "${MACOS_ARM64}.pem" "$MACOS_ARM64"
-          cosign verify-blob --signature "${MACOS_ARM64}.sig" --certificate "${MACOS_ARM64}.pem" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$MACOS_ARM64"
+          cosign sign-blob --yes --bundle "${WIN_ARM64_MSIX}.sigstore.json" "$WIN_ARM64_MSIX"
+          cosign verify-blob --bundle "${WIN_ARM64_MSIX}.sigstore.json" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "$IDENTITY" "${GITHUB_CERTIFICATE_CLAIMS[@]}" "$WIN_ARM64_MSIX"
 
           cp "$RUNNER_TEMP/expected-release-assets-before.txt" "$RUNNER_TEMP/expected-release-assets-after.txt"
           printf '%s\n' \
-            "${WIN_X64#release-artifacts/}.sig" "${WIN_X64#release-artifacts/}.pem" \
-            "${WIN_X64_MSIX#release-artifacts/}.sig" "${WIN_X64_MSIX#release-artifacts/}.pem" \
-            "${WIN_ARM64#release-artifacts/}.sig" "${WIN_ARM64#release-artifacts/}.pem" \
-            "${WIN_ARM64_MSIX#release-artifacts/}.sig" "${WIN_ARM64_MSIX#release-artifacts/}.pem" \
-            "${LINUX_X64#release-artifacts/}.sig" "${LINUX_X64#release-artifacts/}.pem" \
-            "${MACOS_ARM64#release-artifacts/}.sig" "${MACOS_ARM64#release-artifacts/}.pem" \
+            "${WIN_X64#release-artifacts/}.sigstore.json" \
+            "${WIN_X64_MSIX#release-artifacts/}.sigstore.json" \
+            "${WIN_ARM64#release-artifacts/}.sigstore.json" \
+            "${WIN_ARM64_MSIX#release-artifacts/}.sigstore.json" \
             >> "$RUNNER_TEMP/expected-release-assets-after.txt"
           LC_ALL=C sort -o "$RUNNER_TEMP/expected-release-assets-after.txt" "$RUNNER_TEMP/expected-release-assets-after.txt"
           find release-artifacts -type f -printf '%P\n' | LC_ALL=C sort > "$RUNNER_TEMP/actual-release-assets.txt"
@@ -1495,7 +967,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - release-artifact-sign
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     permissions:
       actions: read
       contents: read
@@ -1618,7 +1090,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - release-assemble
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     environment: release
     permissions:
       actions: read
@@ -1702,10 +1174,12 @@ jobs:
           if-no-files-found: error
 
   release-finalize:
+    outputs:
+      signed_digest: ${{ steps.stage.outputs.signed_digest }}
     runs-on: ubuntu-latest
     needs:
       - release-certificate-sign
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     permissions:
       actions: read
       contents: read
@@ -1754,6 +1228,7 @@ jobs:
             --installer "windows-arm64=release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe"
 
       - name: Stage closed-world signed release output
+        id: stage
         shell: bash
         run: |
           set -euo pipefail
@@ -1761,37 +1236,24 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
           [[ "$RELEASE_TAG" != *".."* ]]
           echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-          rm -rf signed-release-output
-          mkdir -p signed-release-output
+          mkdir signed-release-output
           RELEASE_ASSETS=(
             "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe"
             "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sha256"
-            "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sig"
-            "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.pem"
+            "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sigstore.json"
             "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix"
             "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256"
-            "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sig"
-            "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.pem"
+            "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sigstore.json"
             "windows-x64-release-assets/identity-manifest.json"
             "windows-x64-release-assets/app/release-manifest.json"
             "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe"
             "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sha256"
-            "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sig"
-            "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.pem"
+            "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sigstore.json"
             "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix"
             "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256"
-            "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sig"
-            "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.pem"
+            "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sigstore.json"
             "windows-arm64-release-assets/identity-manifest.json"
             "windows-arm64-release-assets/app/release-manifest.json"
-            "linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz"
-            "linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.sha256"
-            "linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.sig"
-            "linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz.pem"
-            "macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg"
-            "macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.sha256"
-            "macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.sig"
-            "macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg.pem"
           )
           for relative_path in "${RELEASE_ASSETS[@]}"; do
             test -f "release-artifacts/$relative_path" -a ! -L "release-artifacts/$relative_path"
@@ -1811,7 +1273,13 @@ jobs:
             cp --parents "$output_path" signed-release-output
           done
           FILE_COUNT=$(find signed-release-output -type f | wc -l | tr -d ' ')
-          [[ "$FILE_COUNT" == "35" ]]
+          [[ "$FILE_COUNT" == "23" ]]
+          # Bind approval to the exact set of 23 outputs, independent of ZIP metadata.
+          (cd signed-release-output && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --binary) \
+            | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/signed-digest"
+          digest=$(cat "$RUNNER_TEMP/signed-digest")
+          echo "signed_digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Review signed output before authorizing publication of \`$RELEASE_TAG@$GITHUB_SHA:$digest\`." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed release output
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1824,7 +1292,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - release-finalize
-    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     environment: release
     permissions:
       actions: read
@@ -1838,6 +1306,16 @@ jobs:
           RELEASE_TRUST_READY: ${{ vars.GOATCITADEL_RELEASE_TRUST_READY }}
         run: test "$RELEASE_TRUST_READY" = "true"
 
+      - name: Require explicit publication authorization for these signed bytes
+        shell: bash
+        env:
+          APPROVED_PUBLICATION: ${{ vars.GOATCITADEL_RELEASE_PUBLISH_APPROVAL }}
+          SIGNED_DIGEST: ${{ needs.release-finalize.outputs.signed_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$SIGNED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$APPROVED_PUBLICATION" == "$RELEASE_TAG@$GITHUB_SHA:$SIGNED_DIGEST" ]]
+
       - name: Download signed release output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -1846,18 +1324,20 @@ jobs:
 
       - name: Validate closed-world publish input
         shell: bash
+        env:
+          SIGNED_DIGEST: ${{ needs.release-finalize.outputs.signed_digest }}
         run: |
           set -euo pipefail
           PACKAGE_VERSION="${RELEASE_TAG#v}"
           [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
           [[ "$RELEASE_TAG" != *".."* ]]
           echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
-          test "$(find release-artifacts -type f | wc -l | tr -d ' ')" = "28"
+          test "$(find release-artifacts -type f | wc -l | tr -d ' ')" = "16"
           test "$(find artifacts/release/package -type f | wc -l | tr -d ' ')" = "4"
           test -f "artifacts/release/goatcitadel-${RELEASE_TAG}.cyclonedx.json"
           test -f artifacts/release/release-certificate.json
           test -f artifacts/release/release-certificate.sigstore.json
-          jq -er '.schemaVersion == 2 and (.releaseAssets | length == 28)' artifacts/release/release-certificate.json > /dev/null
+          jq -er '.schemaVersion == 2 and (.releaseAssets | length == 16)' artifacts/release/release-certificate.json > /dev/null
           jq -r '.releaseAssets[].relativePath | "release-artifacts/" + .' artifacts/release/release-certificate.json \
             > "$RUNNER_TEMP/expected-publish-files.txt"
           cat >> "$RUNNER_TEMP/expected-publish-files.txt" <<EOF
@@ -1872,6 +1352,19 @@ jobs:
           LC_ALL=C sort -o "$RUNNER_TEMP/expected-publish-files.txt" "$RUNNER_TEMP/expected-publish-files.txt"
           find . -type f -printf '%P\n' | LC_ALL=C sort > "$RUNNER_TEMP/actual-publish-files.txt"
           diff -u "$RUNNER_TEMP/expected-publish-files.txt" "$RUNNER_TEMP/actual-publish-files.txt"
+          [[ "$(find . ! -type f ! -type d -print -quit)" == "" ]]
+          actual_digest=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum --binary | sha256sum | cut -d' ' -f1)
+          [[ "$actual_digest" == "$SIGNED_DIGEST" ]]
+
+      - name: Refuse an existing release or draft for this version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$RELEASE_TAG" 'all(.[][]; .tag_name != $tag and .tag_name != ($tag | ltrimstr("v")))' >/dev/null
+
 
       - name: Verify live release tag still resolves to this commit
         shell: bash
@@ -1899,20 +1392,10 @@ jobs:
           files: |
             release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe
             release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sha256
-            release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sig
-            release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.pem
+            release-artifacts/windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sigstore.json
             release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe
             release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sha256
-            release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sig
-            release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.pem
-            release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz
-            release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz.sha256
-            release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz.sig
-            release-artifacts/linux-x64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-linux-x64.tar.gz.pem
-            release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
-            release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
-            release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sig
-            release-artifacts/macos-arm64-experimental-release-assets/GoatCitadel-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.pem
+            release-artifacts/windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sigstore.json
             artifacts/release/goatcitadel-${{ env.RELEASE_TAG }}.cyclonedx.json
             artifacts/release/package/GoatCitadel-${{ env.RELEASE_TAG }}-release-package.zip
             artifacts/release/package/GoatCitadel-${{ env.RELEASE_TAG }}-release-evidence.zip
@@ -1920,30 +1403,3 @@ jobs:
             artifacts/release/package/GoatCitadel-${{ env.RELEASE_TAG }}-windows-arm64-verified.zip
             artifacts/release/release-certificate.json
             artifacts/release/release-certificate.sigstore.json
-
-      - name: Keep the two newest stable GitHub releases
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          releases_endpoint="repos/${GITHUB_REPOSITORY}/releases"
-          stale_release_ids=$(
-            gh api --paginate --slurp "$releases_endpoint?per_page=100" |
-              jq -r --arg published_tag "$RELEASE_TAG" '
-                [ .[][] | select(.draft == false and .prerelease == false and .published_at != null) ]
-                | unique_by(.id)
-                | if any(.[]; .tag_name == $published_tag) then
-                    sort_by(.published_at, .id) | reverse | .[2:] | .[].id
-                  else
-                    error("The published stable release is missing from the release list")
-                  end
-              '
-          )
-
-          # Delete GitHub release records and their assets by ID, preserving the Git tags.
-          while IFS= read -r release_id; do
-            [[ -n "$release_id" ]] || continue
-            echo "Deleting older stable release ID $release_id"
-            gh api --method DELETE "$releases_endpoint/$release_id"
-          done <<< "$stale_release_ids"

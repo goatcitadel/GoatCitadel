@@ -23,7 +23,7 @@ function jobBody(name, nextName) {
 
 test("manual unsigned and tagged signed Windows jobs call one shared lifecycle smoke", () => {
   const unsignedJob = jobBody("windows-build-inputs", "windows-component-sign");
-  const signedJob = jobBody("windows", "linux");
+  const signedJob = jobBody("windows", "release-acceptance");
 
   assert.match(
     unsignedJob,

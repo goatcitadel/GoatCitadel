@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { SIGNED_ARTIFACTS } from "./windows-release-inventory.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
@@ -17,8 +18,9 @@ if (!fs.existsSync(artifactsDir)) {
 }
 
 const artifactFiles = listArtifactFiles(artifactsDir);
-if (artifactFiles.length === 0) {
-  throw new Error(`No release artifacts were found in ${artifactsDir}`);
+const paths = artifactFiles.map((file) => path.relative(artifactsDir, file).split(path.sep).join("/")).sort();
+if (paths.length !== SIGNED_ARTIFACTS.length || paths.some((file, index) => file !== SIGNED_ARTIFACTS[index])) {
+  throw new Error("Signing requires exactly the Windows x64 and ARM64 installer and identity packages.");
 }
 
 for (const artifactPath of artifactFiles) {
@@ -35,20 +37,15 @@ if (!cosignPath) {
 }
 
 for (const artifactPath of artifactFiles) {
-  const signaturePath = `${artifactPath}.sig`;
-  const certificatePath = `${artifactPath}.pem`;
-  const result = spawnSync(
-    cosignPath,
-    ["sign-blob", "--yes", "--output-signature", signaturePath, "--output-certificate", certificatePath, artifactPath],
-    {
-      cwd: repoRoot,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        COSIGN_YES: "true",
-      },
+  const bundlePath = `${artifactPath}.sigstore.json`;
+  const result = spawnSync(cosignPath, ["sign-blob", "--yes", "--bundle", bundlePath, artifactPath], {
+    cwd: repoRoot,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      COSIGN_YES: "true",
     },
-  );
+  });
   if (result.error) {
     throw result.error;
   }
@@ -89,9 +86,6 @@ function listArtifactFiles(rootDir) {
         continue;
       }
       if (!entry.isFile()) {
-        continue;
-      }
-      if (entry.name.endsWith(".sha256") || entry.name.endsWith(".sig") || entry.name.endsWith(".pem")) {
         continue;
       }
       if (
