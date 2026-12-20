@@ -1167,10 +1167,9 @@ describe("MissionThreadedControllerHost", () => {
 
     await act(async () => {
       void latestSurfaceInput?.activeSessionSurfaceProps?.onClearGoal?.();
-      await flushEffects(6);
+      await vi.waitFor(() => expect(fetchChatSessionGoalMock).toHaveBeenCalledTimes(2));
     });
     expect(clearChatSessionGoalMock).toHaveBeenCalledTimes(1);
-    expect(fetchChatSessionGoalMock).toHaveBeenCalledTimes(2);
 
     if (action !== "stay") {
       fetchChatSessionGoalMock.mockResolvedValue({ goal: "Fresh selection" });

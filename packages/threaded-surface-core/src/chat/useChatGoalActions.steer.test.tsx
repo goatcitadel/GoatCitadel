@@ -1,5 +1,6 @@
 import type { ChatThreadResponse } from "@goatcitadel/contracts";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/client";
+import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +62,7 @@ describe("the intended Chat turn", () => {
           : operation === "clear"
             ? actions.handleClearGoal()
             : actions.handleGoalStatus();
-      expect(goalRequest).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(goalRequest).toHaveBeenCalledOnce());
       selectedSessionRevisionRef.current++;
       if (operation === "failed status") gate.reject(new Error("late error"));
       else gate.resolve({ goal: "original goal" });
@@ -111,6 +112,16 @@ describe("the intended Chat turn", () => {
     };
   }
 
+  it.each(["set", "clear"])("skips the %s write if selection changes while the action loads", async (operation) => {
+    const { actions, selectedSessionRevisionRef, setPinnedGoal, setUiError } = renderGoalActions();
+    const pending = operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal();
+    selectedSessionRevisionRef.current++;
+    await pending;
+    expect(goalRequest).not.toHaveBeenCalled();
+    expect(setPinnedGoal).not.toHaveBeenCalled();
+    expect(setUiError).not.toHaveBeenCalled();
+  });
+
   it.each(["set", "clear"])("keeps the revision, pinned goal and notice consistent on %s", async (operation) => {
     const { actions, setPinnedGoal, loadSidebar, pushLocalNotice, setUiError } = renderGoalActions();
     goalRequest.mockResolvedValueOnce({ goal: "saved goal" });
@@ -136,12 +147,18 @@ describe("the intended Chat turn", () => {
     ["clear", "Review the latest goal"],
   ])("explains what to do after a successful conflict refresh (%s)", async (operation, guidance) => {
     const { actions, refreshChatSessionAggregate, setUiError, pushLocalNotice } = renderGoalActions();
+    const fresh = vi.fn(freshReadsActive);
+    refreshChatSessionAggregate.mockImplementationOnce(async () => {
+      fresh();
+    });
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
     expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one", {
       preserveSelection: true,
       current: expect.any(Function),
     });
+    expect(fresh).toHaveReturnedWith(true);
+    expect(freshReadsActive()).toBe(false);
     expect(setUiError).toHaveBeenCalledWith(expect.stringContaining(guidance));
     expect(pushLocalNotice).not.toHaveBeenCalled();
   });
@@ -152,6 +169,7 @@ describe("the intended Chat turn", () => {
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
     expect(refreshChatSessionAggregate).toHaveBeenCalledOnce();
+    expect(freshReadsActive()).toBe(false);
     expect(setUiError).toHaveBeenCalledWith(expect.stringContaining("Reload the chat"));
   });
 

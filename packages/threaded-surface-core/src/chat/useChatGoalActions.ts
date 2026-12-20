@@ -1,18 +1,12 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import type { ChatGoalRequest, ChatSessionRecord } from "@goatcitadel/contracts";
-import {
-  ApiRequestError,
-  clearChatSessionGoal,
-  fetchChatSessionGoal,
-  setChatSessionGoal,
-  steerChatSession,
-} from "@goatcitadel/mission-control-shared/api/client";
+import { fetchChatSessionGoal, steerChatSession } from "@goatcitadel/mission-control-shared/api/client";
 import { getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import type { useChatSessionData } from "./useChatSessionData";
 
-type Input = {
+export type ChatGoalActionsInput = {
   workspaceId: string;
   selectedSessionId: string | null;
   selectedSessionRevisionRef: { readonly current: number };
@@ -43,7 +37,7 @@ export function useChatGoalActions({
   refreshChatSessionAggregate,
   setUiError,
   pushLocalNotice,
-}: Input) {
+}: ChatGoalActionsInput) {
   const { current: accessCurrent } = useProjectAccess(JSON.stringify([workspaceId, selectedSessionId]));
   const captureCurrent = useCallback(() => {
     const selectionRevision = selectedSessionRevisionRef.current;
@@ -60,32 +54,20 @@ export function useChatGoalActions({
       const current = captureCurrent();
       if (!selectedSessionId || !selectedSession || !current()) return;
       try {
-        const response = change
-          ? await setChatSessionGoal(selectedSessionId, { ...change, expectedRevision: selectedSession.revision })
-          : await clearChatSessionGoal(selectedSessionId, selectedSession.revision);
-        if (!current()) return;
-        const pinned = change ? response.goal ?? undefined : undefined;
-        setPinnedGoal((previous) => (current() ? pinned : previous));
-        await loadSidebar(historyView, { bypassCache: true, preserveSelection: true });
-        if (current()) {
-          pushLocalNotice(change ? `Goal set: ${pinned ?? change.goal}` : "Goal cleared.", "success", current);
-        }
+        const { applyChatGoalChange } = await import("./chat-goal-change.js");
+        await applyChatGoalChange(selectedSessionId, selectedSession.revision, change, {
+          current,
+          historyView,
+          loadSidebar,
+          setPinnedGoal,
+          refreshChatSessionAggregate,
+          setUiError,
+          pushLocalNotice,
+        });
       } catch (cause) {
         if (!current()) return;
-        if (!(cause instanceof ApiRequestError) || cause.status !== 409) {
-          const fallback = change ? "Failed to set goal." : "Failed to clear goal.";
-          setUiError(cause instanceof Error ? cause.message : fallback);
-          return;
-        }
-        let guidance = change
-          ? "This chat changed elsewhere. Your goal draft is preserved; review it and retry."
-          : "This chat changed elsewhere. Review the latest goal, then clear it again.";
-        try {
-          await refreshChatSessionAggregate(selectedSessionId, { preserveSelection: true, current });
-        } catch {
-          guidance = "This chat changed elsewhere. Reload the chat to see the latest goal before trying again.";
-        }
-        if (current()) setUiError(guidance);
+        const fallback = change ? "Failed to set goal." : "Failed to clear goal.";
+        setUiError(cause instanceof Error ? cause.message : fallback);
       }
     },
     [
