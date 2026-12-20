@@ -52,6 +52,8 @@ export function readManagedStateFile(filePath, maxBytes = DEFAULT_MAX_FILE_BYTES
   }
 }
 
+// Creating a missing file is exclusive. For replacement, the caller must hold
+// the same lifecycle lock as every other writer and remover of the state file.
 export function atomicCompareAndPublishJson({
   filePath,
   value,
@@ -82,7 +84,20 @@ export function atomicCompareAndPublishJson({
     if (beforeRename.fingerprint !== expectedFingerprint) {
       return { published: false, reason: "compare_conflict", currentFingerprint: beforeRename.fingerprint };
     }
-    fs.renameSync(tempPath, filePath);
+    if (expectedFingerprint === null) {
+      try {
+        fs.linkSync(tempPath, filePath);
+      } catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+        return {
+          published: false,
+          reason: "compare_conflict",
+          currentFingerprint: readManagedStateFile(filePath, maxBytes).fingerprint,
+        };
+      }
+    } else {
+      fs.renameSync(tempPath, filePath);
+    }
     const published = readManagedStateFile(filePath, maxBytes);
     if (published.fingerprint !== nextFingerprint) {
       return { published: false, reason: "post_publish_conflict", currentFingerprint: published.fingerprint };
@@ -96,6 +111,7 @@ export function atomicCompareAndPublishJson({
   }
 }
 
+// The caller must hold the shared lifecycle lock through removal.
 export function atomicCompareAndRemove({ filePath, expectedFingerprint }) {
   const current = readManagedStateFile(filePath);
   if (!current.exists) {
@@ -172,11 +188,11 @@ export function queryProcessCreationIdentity(pid) {
 }
 
 // The caller holds the lifecycle lock and has verified the endpoint and its metadata.
-// Windows can return from taskkill before the process handle is signaled. Recheck
-// creation identities, never repeat a stop merely because an exit is pending.
+// A stop can return before the process exits. Recheck creation identities without
+// sending a second signal merely because an exit is pending.
 export async function stopVerifiedManagedProcesses(
   { pid, processIdentity, servingPid, servingProcessIdentity },
-  { stop, probe = queryProcessCreationIdentity, retryDelaysMs = process.platform === "win32" ? [25, 50, 100, 200, 400, 500] : [] },
+  { stop, probe = queryProcessCreationIdentity, retryDelaysMs = [25, 50, 100, 200, 400, 500] },
 ) {
   const targets = [[pid, processIdentity]];
   if (servingPid !== pid) targets.push([servingPid, servingProcessIdentity]);

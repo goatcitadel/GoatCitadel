@@ -77,6 +77,8 @@ describe("CanvasWidgetService", () => {
     "<script type='module'>const ready = true;</script>",
     "<script>const a = 1;</script><script>const b = 2;</script extra>",
     "<template><script>const ready = true;</script extra></template>",
+    "<svg><script><script>window.inner = 1;</script>window.outer = 1;</script></svg>",
+    "<svg><script><g><script>const =</script></g>window.ready = true;</script></svg>",
   ])("refuses malformed or unsupported script tags before storage: %s", async (html) => {
     const { service, create } = fixture();
     await expect(
@@ -126,6 +128,17 @@ describe("CanvasWidgetService", () => {
     const hashes = bodies.map((body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`);
     expect(document).toContain(`script-src ${hashes.join(" ")};`);
     expect(document).not.toContain("script-src 'unsafe-inline'");
+  });
+
+  it.each([
+    ["<script>const label = '\0';</script>", "const label = '\uFFFD';"],
+    ["<svg><script>if (1 &lt; 2) { window.ready = true; }</script></svg>", "if (1 < 2) { window.ready = true; }"],
+  ])("validates and hashes the browser-parsed script body (%s)", async (html, parsedBody) => {
+    const { service } = fixture();
+    const widget = await service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } });
+    const document = await service.document(widget.widgetId, { workspaceId: "workspace", sessionId: "session" });
+    const hash = createHash("sha256").update(parsedBody).digest("base64");
+    expect(document).toContain("script-src 'sha256-" + hash + "';");
   });
 
   it("verifies the stored widget digest before serving a document", async () => {

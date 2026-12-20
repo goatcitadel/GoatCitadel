@@ -30,6 +30,7 @@ const streamQuerySchema = z.object({
 type DevDiagnosticsRouteFilter = Omit<z.infer<typeof streamQuerySchema>, "replay">;
 
 const DEFAULT_MAX_DEV_DIAGNOSTICS_SSE_CONNECTIONS_PER_IP = 25;
+const MAX_PENDING_LIVE_EVENTS = 128;
 
 export function matchesDevDiagnosticsRouteFilter(
   event: DevDiagnosticsEvent,
@@ -124,6 +125,7 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify, _opts) =
     const corsVary = reply.getHeader("Vary");
     let closed = false;
     let writeChain = Promise.resolve();
+    let pendingWrites = 0;
     let unsubscribe = () => undefined;
     let keepAlive: ReturnType<typeof setInterval> | undefined = undefined;
     function cleanup() {
@@ -164,9 +166,6 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify, _opts) =
         ...(typeof corsVary === "string" ? { Vary: corsVary } : {}),
       });
       raw.flushHeaders?.();
-      const wroteConnected = await writeSseChunk(raw, ": connected\n\n", controller.signal);
-      if (!wroteConnected || closed) return cleanup();
-
       const replay = fastify.services.devDiagnostics
         .listDevDiagnostics({
           level: parsed.data.level,
@@ -180,32 +179,48 @@ export const devDiagnosticsRoutes: FastifyPluginAsync = async (fastify, _opts) =
           limit: parsed.data.replay,
         })
         .items.reverse();
-      for (const item of replay) {
-        const wroteReplayItem = await send(item);
-        if (!wroteReplayItem || closed) return cleanup();
-      }
-
-      keepAlive = setInterval(() => {
-        void writeSseChunk(raw, ": keep-alive\n\n", controller.signal)
-          .then((wrote) => {
-            if (!wrote) cleanup();
-          })
-          .catch(cleanup);
-      }, 25000);
-
-      unsubscribe = fastify.services.devDiagnostics.subscribeDevDiagnostics((event: DevDiagnosticsEvent) => {
-        if (!matchesDevDiagnosticsRouteFilter(event, parsed.data)) {
+      const writeReplay = writeChain
+        .then(async () => {
+          if (!(await writeSseChunk(raw, ": connected\n\n", controller.signal))) return cleanup();
+          for (const item of replay) {
+            if (!(await send(item))) return cleanup();
+          }
+        })
+        .catch(() => {
+          if (!closed) request.log.warn("Dev diagnostics stream ended during setup");
+          cleanup();
+        });
+      writeChain = writeReplay;
+      const enqueue = (write: () => Promise<boolean>) => {
+        if (closed) return;
+        if (pendingWrites >= MAX_PENDING_LIVE_EVENTS) {
+          cleanup();
+          raw.destroy();
           return;
         }
+        pendingWrites += 1;
         writeChain = writeChain
           .then(async () => {
-            const wrote = await send(event);
-            if (!wrote) {
-              cleanup();
-            }
+            if (!closed && !(await write())) cleanup();
           })
-          .catch(() => cleanup());
+          .catch(cleanup)
+          .finally(() => {
+            pendingWrites -= 1;
+          });
+      };
+
+      // The snapshot and subscription are synchronous, before replay can yield.
+      unsubscribe = fastify.services.devDiagnostics.subscribeDevDiagnostics((event: DevDiagnosticsEvent) => {
+        if (matchesDevDiagnosticsRouteFilter(event, parsed.data)) enqueue(() => send(event));
       });
+      await writeReplay;
+      if (closed) return;
+
+      keepAlive = setInterval(() => {
+        if (pendingWrites === 0) {
+          enqueue(() => writeSseChunk(raw, ": keep-alive\n\n", controller.signal));
+        }
+      }, 25000);
     } catch {
       // After hijack only the raw stream can be ended, even if replay failed.
       if (!closed) request.log.warn("Dev diagnostics stream ended during setup");

@@ -51,6 +51,30 @@ test("verification review classifies accessibility failures and recommends the f
   }
 });
 
+test("verification review keeps a failed startup measurement with only diagnostic artifacts", async () => {
+  const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-startup-review-"));
+  try {
+    const manifest = buildFailedReviewManifest(artifactRoot, {
+      id: "cockpit-performance.cold-1",
+      lane: "ux-budgets",
+      title: "Matched Cockpit cold run 1",
+      subsystem: "mission-control-performance",
+    });
+    const failure = "initialJavaScriptGzipBytes: 352006 exceeds 352000";
+    const diagnostics = ["diagnostics/cockpit-performance-1.json", "diagnostics/cockpit-performance-1-startup-reads.json"];
+    manifest.scenarios[0].notes = [failure];
+    manifest.scenarios[0].artifacts = { diagnostics };
+
+    const { review } = await generateVerificationReview({ artifactRoot }, { manifest });
+
+    assert.equal(review.status, "issues_found");
+    assert.equal(review.items[0].summary, failure);
+    assert.deepEqual(review.items[0].artifacts, diagnostics);
+  } finally {
+    await fs.rm(artifactRoot, { recursive: true, force: true });
+  }
+});
+
 test("verification review classifies backup runtime failures without mistaking assertOk for SSE", async () => {
   const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-backup-review-"));
   try {

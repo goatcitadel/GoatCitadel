@@ -42,10 +42,9 @@ describe("dev diagnostics routes", () => {
       if (stage === "keep-alive") {
         raw.destroyed = true;
         await vi.advanceTimersByTimeAsync(25000);
-        expect(unsubscribe).toHaveBeenCalledTimes(1);
-      } else {
-        expect(subscribe).not.toHaveBeenCalled();
       }
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
       expect(raw.end).toHaveBeenCalledTimes(1);
       raw.emit("close");
       expect(raw.end).toHaveBeenCalledTimes(1);

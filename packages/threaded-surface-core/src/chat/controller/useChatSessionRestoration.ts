@@ -188,10 +188,9 @@ export function useChatSessionRestoration({
   useEffect(() => {
     if (!restorePinnedGoal) return;
     const selectedSessionId = selection.selectedSessionId;
-    if (!selectedSessionId) {
-      setPinnedGoal(undefined);
-      return;
-    }
+    // A slow or failed read must never leave the previous chat's goal visible.
+    setPinnedGoal(undefined);
+    if (!selectedSessionId) return;
     let cancelled = false;
     (async () => {
       try {

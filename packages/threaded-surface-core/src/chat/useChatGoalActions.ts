@@ -1,18 +1,12 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
-import type { ChatSessionRecord } from "@goatcitadel/contracts";
-import {
-  ApiRequestError,
-  clearChatSessionGoal,
-  fetchChatSessionGoal,
-  setChatSessionGoal,
-  steerChatSession,
-} from "@goatcitadel/mission-control-shared/api/client";
+import type { ChatGoalRequest, ChatSessionRecord } from "@goatcitadel/contracts";
+import { fetchChatSessionGoal, steerChatSession } from "@goatcitadel/mission-control-shared/api/client";
 import { getGatewayCallerScopeRevision } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import type { useChatSessionData } from "./useChatSessionData";
 
-type Input = {
+export type ChatGoalActionsInput = {
   workspaceId: string;
   selectedSessionId: string | null;
   selectedSessionRevisionRef: { readonly current: number };
@@ -22,7 +16,10 @@ type Input = {
   historyView: "active" | "archived";
   loadSidebar: ReturnType<typeof useChatSessionData>["loadSidebar"];
   setPinnedGoal: Dispatch<SetStateAction<string | undefined>>;
-  refreshChatSessionAggregate: (sessionId: string) => Promise<void>;
+  refreshChatSessionAggregate: (
+    sessionId: string,
+    options: { preserveSelection: true; current: () => boolean },
+  ) => Promise<void>;
   setUiError: (value: string | null) => void;
   pushLocalNotice: (content: string, tone?: ChatThreadNotice["tone"], current?: () => boolean) => void;
 };
@@ -40,7 +37,7 @@ export function useChatGoalActions({
   refreshChatSessionAggregate,
   setUiError,
   pushLocalNotice,
-}: Input) {
+}: ChatGoalActionsInput) {
   const { current: accessCurrent } = useProjectAccess(JSON.stringify([workspaceId, selectedSessionId]));
   const captureCurrent = useCallback(() => {
     const selectionRevision = selectedSessionRevisionRef.current;
@@ -52,30 +49,25 @@ export function useChatGoalActions({
       selectedSessionId === selectedSessionIntentRef.current;
   }, [accessCurrent, selectedSessionId, selectedSessionIntentRef, selectedSessionRevisionRef]);
 
-  const handleSetGoal = useCallback(
-    async (goal: string, turnBudget?: number) => {
+  const updateGoal = useCallback(
+    async (change: ChatGoalRequest | null) => {
       const current = captureCurrent();
-      if (!selectedSessionId || !selectedSession || !current()) {
-        return;
-      }
+      if (!selectedSessionId || !selectedSession || !current()) return;
       try {
-        const response = await setChatSessionGoal(selectedSessionId, {
-          goal,
-          turnBudget,
-          expectedRevision: selectedSession.revision,
+        const { applyChatGoalChange } = await import("./chat-goal-change.js");
+        await applyChatGoalChange(selectedSessionId, selectedSession.revision, change, {
+          current,
+          historyView,
+          loadSidebar,
+          setPinnedGoal,
+          refreshChatSessionAggregate,
+          setUiError,
+          pushLocalNotice,
         });
-        if (!current()) return;
-        setPinnedGoal((previous) => (current() ? (response.goal ?? undefined) : previous));
-        await loadSidebar(historyView, { bypassCache: true, preserveSelection: true });
-        if (current()) pushLocalNotice(`Goal set: ${response.goal ?? goal}`, "success", current);
       } catch (cause) {
         if (!current()) return;
-        if (cause instanceof ApiRequestError && cause.status === 409) {
-          await refreshChatSessionAggregate(selectedSessionId);
-          if (current()) setUiError("This chat changed elsewhere. Your goal draft is preserved; review it and retry.");
-        } else {
-          setUiError(cause instanceof Error ? cause.message : "Failed to set goal.");
-        }
+        const fallback = change ? "Failed to set goal." : "Failed to clear goal.";
+        setUiError(cause instanceof Error ? cause.message : fallback);
       }
     },
     [
@@ -91,37 +83,11 @@ export function useChatGoalActions({
     ],
   );
 
-  const handleClearGoal = useCallback(async () => {
-    const current = captureCurrent();
-    if (!selectedSessionId || !selectedSession || !current()) {
-      return;
-    }
-    try {
-      await clearChatSessionGoal(selectedSessionId, selectedSession.revision);
-      if (!current()) return;
-      setPinnedGoal((previous) => (current() ? undefined : previous));
-      await loadSidebar(historyView, { bypassCache: true, preserveSelection: true });
-      if (current()) pushLocalNotice("Goal cleared.", "success", current);
-    } catch (cause) {
-      if (!current()) return;
-      if (cause instanceof ApiRequestError && cause.status === 409) {
-        await refreshChatSessionAggregate(selectedSessionId);
-        if (current()) setUiError("This chat changed elsewhere. Review the latest goal, then clear it again.");
-      } else {
-        setUiError(cause instanceof Error ? cause.message : "Failed to clear goal.");
-      }
-    }
-  }, [
-    captureCurrent,
-    historyView,
-    loadSidebar,
-    pushLocalNotice,
-    refreshChatSessionAggregate,
-    selectedSession,
-    selectedSessionId,
-    setPinnedGoal,
-    setUiError,
-  ]);
+  const handleSetGoal = useCallback(
+    (goal: string, turnBudget?: number) => updateGoal({ goal, turnBudget }),
+    [updateGoal],
+  );
+  const handleClearGoal = useCallback(() => updateGoal(null), [updateGoal]);
 
   const handleGoalStatus = useCallback(async () => {
     const current = captureCurrent();

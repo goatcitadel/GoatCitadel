@@ -18,6 +18,10 @@ class FakeRaw extends EventEmitter {
   public end = vi.fn(() => {
     this.writableEnded = true;
   });
+  public destroy = vi.fn(() => {
+    this.destroyed = true;
+    this.emit("close");
+  });
 
   public write(chunk: string): boolean {
     this.chunks.push(chunk);
@@ -168,6 +172,43 @@ describe("dev diagnostics stream route", () => {
       expect(throwingRaw.end).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])("bounds live events while replay is backpressured (overflow: %s)", async (overflow) => {
+    let listener: ((event: DevDiagnosticsEvent) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const handler = await getStreamHandler({
+      devDiagnostics: {
+        isDevDiagnosticsEnabled: () => true,
+        listDevDiagnostics: () => ({ items: [event({ id: "replay" })] }),
+        subscribeDevDiagnostics: (next: typeof listener) => {
+          listener = next;
+          return unsubscribe;
+        },
+      },
+    });
+    const raw = new FakeRaw();
+    const write = raw.write.bind(raw);
+    vi.spyOn(raw, "write").mockImplementation((chunk) => write(chunk) && !chunk.includes('"id":"replay"'));
+    const setup = handler({ query: { replay: "1" }, raw: new EventEmitter(), ip: "127.0.0.1" }, createReply(raw));
+    try {
+      await vi.waitFor(() => expect(raw.listenerCount("drain")).toBe(1));
+      expect(listener).toBeDefined();
+      for (let index = 0; index < (overflow ? 129 : 2); index += 1) listener?.(event({ id: String(index) }));
+      raw.emit("drain");
+      await setup;
+      const ids = () => raw.chunks.filter((chunk) => chunk.startsWith("data: ")).map((chunk) => parseSseData(chunk).id);
+      if (overflow) {
+        expect(raw.destroy).toHaveBeenCalledOnce();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(ids()).toEqual(["replay"]);
+      } else {
+        await vi.waitFor(() => expect(ids()).toEqual(["replay", "0", "1"]));
+      }
+    } finally {
+      raw.emit("close");
+      await setup;
     }
   });
 

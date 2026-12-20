@@ -275,14 +275,18 @@ export function useChatSessionComposition({
   }, [loadSessionCoreState, coordination.loadSessionCoreStateRef]);
 
   const refreshChatSessionAggregate = useCallback(
-    async (sessionId: string, options?: { preserveSelection?: boolean }) => {
+    async (
+      sessionId: string,
+      { preserveSelection, current }: { preserveSelection?: boolean; current?: () => boolean } = {},
+    ) => {
       const [, , , goal] = await Promise.all([
-        loadSidebar(selection.historyView, { bypassCache: true, preferredSessionId: sessionId, ...options }),
+        loadSidebar(selection.historyView, { bypassCache: true, preferredSessionId: sessionId, preserveSelection }),
         loadSessionCoreState(sessionId, { background: true, includeThread: false }),
         loadSessionSecondaryState(sessionId, { background: true }),
         fetchChatSessionGoal(sessionId),
       ]);
-      setPinnedGoal(goal.goal ?? undefined);
+      // A goal conflict may finish after the operator has left and reopened this chat.
+      setPinnedGoal((previous) => (current && !current() ? previous : (goal.goal ?? undefined)));
     },
     [selection.historyView, loadSessionCoreState, loadSessionSecondaryState, loadSidebar, setPinnedGoal],
   );

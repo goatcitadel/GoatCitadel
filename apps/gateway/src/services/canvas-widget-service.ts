@@ -198,11 +198,13 @@ function validateScripts(html: string): string[] {
       !startTag ||
       !endTag ||
       normalizedScriptTag(html, startTag) !== "<script>" ||
-      normalizedScriptTag(html, endTag) !== "</script>"
+      normalizedScriptTag(html, endTag) !== "</script>" ||
+      // SVG script elements can contain markup. Never silently drop a nested script from validation.
+      node.childNodes.some((child) => "tagName" in child)
     ) {
       throw new CanvasWidgetError(400, "Canvas supports plain inline classic scripts.");
     }
-    const body = html.slice(startTag.endOffset, endTag.startOffset).replace(/\r\n?/gu, "\n");
+    const body = node.childNodes.map((child) => ("value" in child ? child.value : "")).join("");
     try {
       new Script(body);
     } catch {
