@@ -138,7 +138,10 @@ describe("the intended Chat turn", () => {
     const { actions, refreshChatSessionAggregate, setUiError, pushLocalNotice } = renderGoalActions();
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
-    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one", {
+      preserveSelection: true,
+      current: expect.any(Function),
+    });
     expect(setUiError).toHaveBeenCalledWith(expect.stringContaining(guidance));
     expect(pushLocalNotice).not.toHaveBeenCalled();
   });
@@ -148,7 +151,7 @@ describe("the intended Chat turn", () => {
     refreshChatSessionAggregate.mockRejectedValueOnce(new Error("offline"));
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
-    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(refreshChatSessionAggregate).toHaveBeenCalledOnce();
     expect(setUiError).toHaveBeenCalledWith(expect.stringContaining("Reload the chat"));
   });
 
@@ -160,7 +163,7 @@ describe("the intended Chat turn", () => {
     });
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
-    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(refreshChatSessionAggregate.mock.calls[0]![1].current()).toBe(false);
     expect(setUiError).not.toHaveBeenCalled();
   });
 

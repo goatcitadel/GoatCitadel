@@ -22,7 +22,10 @@ type Input = {
   historyView: "active" | "archived";
   loadSidebar: ReturnType<typeof useChatSessionData>["loadSidebar"];
   setPinnedGoal: Dispatch<SetStateAction<string | undefined>>;
-  refreshChatSessionAggregate: (sessionId: string) => Promise<void>;
+  refreshChatSessionAggregate: (
+    sessionId: string,
+    options: { preserveSelection: true; current: () => boolean },
+  ) => Promise<void>;
   setUiError: (value: string | null) => void;
   pushLocalNotice: (content: string, tone?: ChatThreadNotice["tone"], current?: () => boolean) => void;
 };
@@ -78,7 +81,7 @@ export function useChatGoalActions({
           ? "This chat changed elsewhere. Your goal draft is preserved; review it and retry."
           : "This chat changed elsewhere. Review the latest goal, then clear it again.";
         try {
-          await refreshChatSessionAggregate(selectedSessionId);
+          await refreshChatSessionAggregate(selectedSessionId, { preserveSelection: true, current });
         } catch {
           guidance = "This chat changed elsewhere. Reload the chat to see the latest goal before trying again.";
         }

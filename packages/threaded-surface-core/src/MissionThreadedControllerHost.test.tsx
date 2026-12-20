@@ -1158,6 +1158,59 @@ describe("MissionThreadedControllerHost", () => {
     expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBe("Existing goal");
   });
 
+  it.each(["stay", "switch", "reselect"])("guards a delayed goal conflict refresh (%s)", async (action) => {
+    await renderHost();
+    await selectDefaultSession();
+    const refresh = Promise.withResolvers<{ goal: string }>();
+    fetchChatSessionGoalMock.mockReturnValueOnce(refresh.promise);
+    clearChatSessionGoalMock.mockRejectedValueOnce(new ApiRequestErrorMock("concurrent edit", { status: 409 }));
+
+    await act(async () => {
+      void latestSurfaceInput?.activeSessionSurfaceProps?.onClearGoal?.();
+      await flushEffects(6);
+    });
+    expect(clearChatSessionGoalMock).toHaveBeenCalledTimes(1);
+    expect(fetchChatSessionGoalMock).toHaveBeenCalledTimes(2);
+
+    if (action !== "stay") {
+      fetchChatSessionGoalMock.mockResolvedValue({ goal: "Fresh selection" });
+      await act(async () => {
+        latestSurfaceInput?.sessionRail.onSelectSession("session-2");
+        await flushEffects(6);
+      });
+      if (action === "reselect") await selectDefaultSession();
+      expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBe("Fresh selection");
+    }
+
+    await act(async () => {
+      refresh.resolve({ goal: "Conflict snapshot" });
+      await flushEffects(6);
+    });
+    expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBe(
+      action === "stay" ? "Conflict snapshot" : "Fresh selection",
+    );
+    expect(latestSurfaceInput?.sessionRail.selectedSessionId).toBe(action === "switch" ? "session-2" : "session-1");
+    expect(useChatSessionDataMock().loadSidebar).toHaveBeenCalledWith(
+      "active",
+      expect.objectContaining({ bypassCache: true, preserveSelection: true }),
+    );
+  });
+
+  it("does not keep the previous chat's goal when the next goal read fails", async () => {
+    fetchChatSessionGoalMock.mockResolvedValue({ goal: "First chat" });
+    await renderHost();
+    await selectDefaultSession();
+    expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBe("First chat");
+
+    fetchChatSessionGoalMock.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      latestSurfaceInput?.sessionRail.onSelectSession("session-2");
+      await flushEffects(6);
+    });
+    expect(fetchChatSessionGoalMock).toHaveBeenLastCalledWith("session-2");
+    expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBeUndefined();
+  });
+
   it.each([true, false])("forwards organization write result %s through the production dock", async (saved) => {
     const handleSaveOrganization = vi.fn(async () => saved);
     useChatSessionControlsMock.mockReturnValue({ ...useChatSessionControlsMock(), handleSaveOrganization });
