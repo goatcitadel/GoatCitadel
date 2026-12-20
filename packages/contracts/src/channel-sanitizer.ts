@@ -87,11 +87,12 @@ function stripInternalMarkupBlocks(message: string): { message: string; count: n
   // Inspect every delimiter in source order. Separate passes can erase an inner opener
   // before its matching pass sees it and release a private suffix after a mismatched close.
   const tokens =
-    /<!--\s*(reasoning|thinking|internal)?|-->|<\/[a-z_]+\s*>|\[\/[a-z_]+\s*\]|<[a-z_]+(?=[\s>])|\[[a-z_]+(?=[\s\]])/gi;
+    /<!--\s*(reasoning|thinking|internal)?|--!?>|<\/[a-z_]+\s*>|\[\/[a-z_]+\s*\]|<[a-z_]+(?=[\s>])|\[[a-z_]+(?=[\s\]])/gi;
   const stack: string[] = [];
+  const readEnd = createTagEndReader(message);
   let cursor = 0;
   let count = 0;
-  let next = "";
+  const visible: string[] = [];
 
   for (let match = tokens.exec(message); match; match = tokens.exec(message)) {
     const token = match[0];
@@ -100,7 +101,7 @@ function stripInternalMarkupBlocks(message: string): { message: string; count: n
       if (wasPublic && !match[1]) continue;
       // A closing tag quoted in a comment cannot end an outer block. HTML comments don't nest.
       if (stack.at(-1) !== "<!--") stack.push("<!--");
-    } else if (token === "-->") {
+    } else if (token === "-->" || token === "--!>") {
       if (stack.at(-1) !== "<!--") continue;
       stack.pop();
     } else {
@@ -112,32 +113,117 @@ function stripInternalMarkupBlocks(message: string): { message: string; count: n
         if (stack.at(-1) !== key) continue;
         stack.pop();
       } else {
-        const bracket = token[0] === "[";
-        const end = message.indexOf(bracket ? "]" : ">", tokens.lastIndex);
-        const attributes = message.slice(tokens.lastIndex, end === -1 ? undefined : end);
-        // A missing delimiter, or another opener inside this one, leaves no safe boundary to resume at.
-        tokens.lastIndex =
-          end === -1 || attributes.includes("<") || attributes.includes("[") ? message.length : end + 1;
-        // Preserve ordinary Markdown labels such as [analysis notes](url).
-        if (
-          bracket &&
-          end !== -1 &&
-          message[end + 1] === "(" &&
-          /^[ \t]+[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(attributes)
-        )
-          continue;
+        const after = readEnd(key, tokens.lastIndex);
+        if (after === undefined) continue;
+        tokens.lastIndex = after;
         stack.push(key);
       }
     }
     if (wasPublic) {
-      next += message.slice(cursor, match.index);
+      if (match.index > cursor) appendVisible(visible, message.slice(cursor, match.index));
       count += 1;
     }
-    if (stack.length === 0) cursor = tokens.lastIndex;
+    if (stack.length === 0) {
+      cursor = tokens.lastIndex;
+      const joined = readJoinedOpener(visible, message, cursor, readEnd);
+      if (joined) {
+        stack.push(joined.key);
+        tokens.lastIndex = joined.after;
+        count += 1;
+      }
+    }
   }
 
   // Only resume public output when every opener has a matching close.
-  return { message: stack.length ? next : next + message.slice(cursor), count };
+  if (stack.length === 0) visible.push(message.slice(cursor));
+  return { message: visible.join(""), count };
+}
+
+function createTagEndReader(message: string) {
+  // Look ahead only to the next bracket of the same name. Cache that boundary so a
+  // series of links, including ones formed at joins, never rescans the remaining text.
+  const boundaries = new Map<string, { index: number; closing: boolean }>();
+  function hasExplicitClose(key: string, from: number): boolean {
+    const known = boundaries.get(key);
+    if (known && known.index >= from) return known.closing;
+    const tags = /\[(\/?)([a-z_]+)(?=[\s\]])/gi;
+    tags.lastIndex = from;
+    for (let tag = tags.exec(message); tag; tag = tags.exec(message)) {
+      if ("[" + tag[2]!.toLowerCase() !== key) continue;
+      const closing = tag[1] === "/";
+      boundaries.set(key, { index: tag.index, closing });
+      return closing;
+    }
+    boundaries.set(key, { index: message.length, closing: false });
+    return false;
+  }
+
+  return (key: string, from: number): number | undefined => {
+    const bracket = key.startsWith("[");
+    const end = message.indexOf(bracket ? "]" : ">", from);
+    if (end === -1) return message.length;
+    const attributes = message.slice(from, end);
+    // A missing delimiter or an embedded opener leaves no safe boundary to resume at.
+    if (attributes.includes("<") || attributes.includes("[")) return message.length;
+    if (
+      bracket &&
+      message[end + 1] === "(" &&
+      (!attributes || /^[ \t]+[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(attributes))
+    ) {
+      // A link label may be just the tag name. A bare parenthesis or a structured attribute is still private.
+      const destination = /\((?:https?:\/\/|mailto:|#|\.{0,2}\/)[^\s<>()]+\)/iy;
+      destination.lastIndex = end + 1;
+      if (destination.test(message) && !hasExplicitClose(key, destination.lastIndex)) return undefined;
+    }
+    return end + 1;
+  };
+}
+
+const MAX_OPENER_LENGTH = 1 + Math.max(...Array.from(INTERNAL_BLOCK_TAGS, (name) => name.length));
+
+/** Removing a block can join two fragments into a new opener. Inspect only the join, even across several removals. */
+function readJoinedOpener(
+  visible: string[],
+  message: string,
+  cursor: number,
+  readEnd: ReturnType<typeof createTagEndReader>,
+) {
+  let prefix = "";
+  for (let i = visible.length - 1; i >= 0 && prefix.length < MAX_OPENER_LENGTH; i--) {
+    const part = visible[i]!;
+    const tail = /^\s/u.test(part) ? " " : part.slice(prefix.length - MAX_OPENER_LENGTH);
+    const offset = Math.max(tail.lastIndexOf("<"), tail.lastIndexOf("["));
+    if (offset === -1) {
+      prefix = tail + prefix;
+      continue;
+    }
+    prefix = tail.slice(offset) + prefix;
+    // Allow arbitrary padding immediately after an HTML comment delimiter.
+    const padding = /[!-]{0,3}\s*/y;
+    padding.lastIndex = cursor;
+    padding.exec(message);
+    const probe = prefix + message.slice(cursor, padding.lastIndex + MAX_OPENER_LENGTH + 1);
+    const token = /^(?:<!--\s*(?:reasoning|thinking|internal)|<[a-z_]+(?=[\s>])|\[[a-z_]+(?=[\s\]]))/i.exec(probe)?.[0];
+    if (!token || token.length < prefix.length) return;
+    const from = cursor + token.length - prefix.length;
+    const comment = token.startsWith("<!--");
+    if (!comment && !INTERNAL_BLOCK_TAGS.has(token.slice(1).toLowerCase())) return;
+    const after = comment ? from : readEnd(token.toLowerCase(), from);
+    if (after === undefined) return;
+    const before = part.length - tail.length + offset;
+    visible.length = i;
+    if (before) visible.push(part.slice(0, before));
+    return { key: comment ? "<!--" : token.toLowerCase(), after };
+  }
+}
+
+/** Keep whitespace runs intact for output but count each as one character when probing comment prefixes. */
+function appendVisible(parts: string[], text: string): void {
+  for (const part of text.split(/(\s+)/u)) {
+    if (!part) continue;
+    if (/^\s/u.test(part) && /^\s/u.test(parts.at(-1) ?? "")) parts[parts.length - 1] += part;
+    else parts.push(part);
+  }
 }
 
 function redactOutboundSecrets(message: string): { message: string; count: number } {

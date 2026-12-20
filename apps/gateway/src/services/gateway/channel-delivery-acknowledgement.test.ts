@@ -19,20 +19,23 @@ const input = {
 } as const;
 
 describe("channel provider acknowledgement", () => {
-  it.each(["<think><think>private</think>", "[think][think]private[/think]", "<think>[analysis]private</think>"])(
-    "withholds unfinished nested reasoning before splitting or queueing a message",
-    async (reasoning) => {
-      const message = "Public. " + reasoning + "hidden".repeat(1_000);
-      const payload = buildChannelDeliveryPayload({ ...input.payload, message }, input.channelKey);
-      expect(payload.message).toBe("Public.");
-      expect(payload.messageParts).toBeUndefined();
-      expect(JSON.stringify(payload)).not.toMatch(/private|hidden/);
+  it.each([
+    "<think><think>private</think>",
+    "[think][think]private[/think]",
+    "<think>[analysis]private</think>",
+    "<anal<think>x</think>ysis>private",
+    "[anal[think]x[/think]ysis]private",
+  ])("withholds unfinished nested reasoning before splitting or queueing a message", async (reasoning) => {
+    const message = "Public. " + reasoning + "hidden".repeat(1_000);
+    const payload = buildChannelDeliveryPayload({ ...input.payload, message }, input.channelKey);
+    expect(payload.message).toBe("Public.");
+    expect(payload.messageParts).toBeUndefined();
+    expect(JSON.stringify(payload)).not.toMatch(/private|hidden/);
 
-      const send = vi.fn().mockResolvedValue({ status: "sent" });
-      await sendQueuedChannelDelivery(send, { ...input, payload });
-      expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "Public." }));
-    },
-  );
+    const send = vi.fn().mockResolvedValue({ status: "sent" });
+    await sendQueuedChannelDelivery(send, { ...input, payload });
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "Public." }));
+  });
 
   it.each([{}, { status: "queued" }, { status: "sent", deliveryStatus: "blocked" }])(
     "refuses an unacknowledged or inconsistent provider result %j",
