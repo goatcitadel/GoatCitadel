@@ -165,6 +165,16 @@ function createBundleArchive(sourceDir, destinationZip) {
   }
 }
 
+function windowsFileVersion(version) {
+  // Windows stores four 16-bit integers. Keep prerelease and build labels in the product text.
+  const match = /^v?(\d+\.\d+\.\d+)(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(version);
+  const parts = match?.[1].split(".").map(Number);
+  if (!parts || parts.some((part) => part > 65535)) {
+    throw new Error("Invalid Windows installer version. Expected major.minor.patch with components up to 65535.");
+  }
+  return [...parts, 0].join(".");
+}
+
 export function renderIss({
   target: bundleTarget,
   architecture,
@@ -207,6 +217,8 @@ export function renderIss({
 AppId=com.goatcitadel.installer.${bundleTarget}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion=${windowsFileVersion(bundleVersion)}
+VersionInfoProductTextVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
