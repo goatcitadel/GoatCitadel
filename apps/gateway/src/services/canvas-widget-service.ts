@@ -202,7 +202,7 @@ function validateScripts(html: string): string[] {
     ) {
       throw new CanvasWidgetError(400, "Canvas supports plain inline classic scripts.");
     }
-    const body = html.slice(startTag.endOffset, endTag.startOffset).replace(/\r\n?/gu, "\n");
+    const body = node.childNodes.map((child) => ("value" in child ? child.value : "")).join("");
     try {
       new Script(body);
     } catch {

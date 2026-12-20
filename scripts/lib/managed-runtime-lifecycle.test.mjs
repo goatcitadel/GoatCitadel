@@ -72,6 +72,23 @@ test("metadata publication and removal are atomic and compare-aware", () => {
   }
 });
 
+test("publishing a missing file preserves a concurrent winner at the final write", (context) => {
+  const root = createFixtureRoot();
+  try {
+    const filePath = path.join(root, "gateway.pid");
+    const link = fs.linkSync;
+    context.mock.method(fs, "linkSync", (source, target) => {
+      fs.writeFileSync(target, '{"generation":1}\n', { flag: "wx" });
+      return link(source, target);
+    });
+    const result = atomicCompareAndPublishJson({ filePath, expectedFingerprint: null, value: { generation: 2 } });
+    assert.equal(result.reason, "compare_conflict");
+    assert.equal(readManagedStateFile(filePath).raw, '{"generation":1}\n');
+  } finally {
+    removeFixtureRoot(root);
+  }
+});
+
 test("config publication supports a bounded larger document without widening metadata reads", () => {
   const root = createFixtureRoot();
   try {
@@ -457,17 +474,18 @@ test("OS creation identity binds a serving descendant to its live wrapper only",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const descendantPid = Number(await readFirstLine(wrapper));
-  assert.ok(wrapper.pid && Number.isSafeInteger(descendantPid));
-
+  const wrapperClosed = new Promise((resolve) => wrapper.once("close", resolve));
+  let descendantPid;
   try {
+    const reportedPid = Number(await readFirstLine(wrapper));
+    assert.ok(wrapper.pid && Number.isSafeInteger(reportedPid) && reportedPid > 0);
+    descendantPid = reportedPid;
     const binding = inspectProcessBinding({ rootPid: wrapper.pid, servingPid: descendantPid });
     assert.equal(binding.status, "verified");
     assert.equal(binding.depth, 1);
     assert.equal(queryProcessCreationIdentity(wrapper.pid).identity, binding.rootIdentity);
     assert.equal(queryProcessCreationIdentity(descendantPid).identity, binding.servingIdentity);
 
-    const wrapperClosed = new Promise((resolve) => wrapper.once("close", resolve));
     wrapper.kill("SIGKILL");
     await wrapperClosed;
     const orphaned = inspectProcessBinding({ rootPid: wrapper.pid, servingPid: descendantPid });
@@ -477,10 +495,13 @@ test("OS creation identity binds a serving descendant to its live wrapper only",
     if (wrapper.exitCode === null && wrapper.signalCode === null) {
       wrapper.kill("SIGKILL");
     }
-    try {
-      process.kill(descendantPid, "SIGKILL");
-    } catch {
-      // The owned descendant already exited.
+    await wrapperClosed;
+    if (descendantPid !== undefined) {
+      try {
+        process.kill(descendantPid, "SIGKILL");
+      } catch (error) {
+        if (error?.code !== "ESRCH") throw error;
+      }
     }
   }
 });

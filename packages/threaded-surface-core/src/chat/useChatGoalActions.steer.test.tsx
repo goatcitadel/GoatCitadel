@@ -1,4 +1,5 @@
 import type { ChatThreadResponse } from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/client";
 import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -71,6 +72,31 @@ describe("the intended Chat turn", () => {
       expect(setUiError).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["set", "clear"])("shows recovery guidance if the conflict refresh fails (%s)", async (operation) => {
+    const setUiError = vi.fn();
+    const refreshChatSessionAggregate = vi.fn().mockRejectedValue(new Error("offline"));
+    let actions!: ReturnType<typeof useChatGoalActions>;
+    function Harness() {
+      actions = useChatGoalActions({
+        workspaceId: "workspace",
+        selectedSessionId: "one",
+        selectedSession: { sessionId: "one", revision: 2 },
+        selectedSessionRevisionRef: { current: 0 },
+        selectedSessionIntentRef: { current: "one" },
+        refreshChatSessionAggregate,
+        setUiError,
+      } as unknown as Parameters<typeof useChatGoalActions>[0]);
+      return null;
+    }
+    act(() => {
+      root = create(<Harness />);
+    });
+    goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
+    await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
+    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(setUiError).toHaveBeenCalledWith(expect.stringContaining("Reload the chat"));
+  });
 
   it("uses a matching live stream or the displayed active reply, never a prior or foreign turn", () => {
     const thread = {

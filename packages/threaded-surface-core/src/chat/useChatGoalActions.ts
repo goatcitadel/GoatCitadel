@@ -52,6 +52,21 @@ export function useChatGoalActions({
       selectedSessionId === selectedSessionIntentRef.current;
   }, [accessCurrent, selectedSessionId, selectedSessionIntentRef, selectedSessionRevisionRef]);
 
+  const reportGoalConflict = useCallback(
+    async (sessionId: string, current: () => boolean, guidance: string) => {
+      try {
+        await refreshChatSessionAggregate(sessionId);
+      } catch {
+        if (current()) {
+          setUiError("This chat changed elsewhere. Reload the chat to see the latest goal before trying again.");
+        }
+        return;
+      }
+      if (current()) setUiError(guidance);
+    },
+    [refreshChatSessionAggregate, setUiError],
+  );
+
   const handleSetGoal = useCallback(
     async (goal: string, turnBudget?: number) => {
       const current = captureCurrent();
@@ -71,8 +86,11 @@ export function useChatGoalActions({
       } catch (cause) {
         if (!current()) return;
         if (cause instanceof ApiRequestError && cause.status === 409) {
-          await refreshChatSessionAggregate(selectedSessionId);
-          if (current()) setUiError("This chat changed elsewhere. Your goal draft is preserved; review it and retry.");
+          await reportGoalConflict(
+            selectedSessionId,
+            current,
+            "This chat changed elsewhere. Your goal draft is preserved; review it and retry.",
+          );
         } else {
           setUiError(cause instanceof Error ? cause.message : "Failed to set goal.");
         }
@@ -83,7 +101,7 @@ export function useChatGoalActions({
       historyView,
       loadSidebar,
       pushLocalNotice,
-      refreshChatSessionAggregate,
+      reportGoalConflict,
       selectedSession,
       selectedSessionId,
       setPinnedGoal,
@@ -105,8 +123,11 @@ export function useChatGoalActions({
     } catch (cause) {
       if (!current()) return;
       if (cause instanceof ApiRequestError && cause.status === 409) {
-        await refreshChatSessionAggregate(selectedSessionId);
-        if (current()) setUiError("This chat changed elsewhere. Review the latest goal, then clear it again.");
+        await reportGoalConflict(
+          selectedSessionId,
+          current,
+          "This chat changed elsewhere. Review the latest goal, then clear it again.",
+        );
       } else {
         setUiError(cause instanceof Error ? cause.message : "Failed to clear goal.");
       }
@@ -116,7 +137,7 @@ export function useChatGoalActions({
     historyView,
     loadSidebar,
     pushLocalNotice,
-    refreshChatSessionAggregate,
+    reportGoalConflict,
     selectedSession,
     selectedSessionId,
     setPinnedGoal,

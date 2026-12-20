@@ -128,6 +128,17 @@ describe("CanvasWidgetService", () => {
     expect(document).not.toContain("script-src 'unsafe-inline'");
   });
 
+  it.each([
+    ["<script>const label = '\0';</script>", "const label = '\uFFFD';"],
+    ["<svg><script>if (1 &lt; 2) { window.ready = true; }</script></svg>", "if (1 < 2) { window.ready = true; }"],
+  ])("validates and hashes the browser-parsed script body (%s)", async (html, parsedBody) => {
+    const { service } = fixture();
+    const widget = await service.show({ ...request, args: { kind: "html_sandboxed", title: "Widget", html } });
+    const document = await service.document(widget.widgetId, { workspaceId: "workspace", sessionId: "session" });
+    const hash = createHash("sha256").update(parsedBody).digest("base64");
+    expect(document).toContain("script-src 'sha256-" + hash + "';");
+  });
+
   it("verifies the stored widget digest before serving a document", async () => {
     const { service, tamper } = fixture();
     const widget = await service.show({
