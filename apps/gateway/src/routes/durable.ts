@@ -10,7 +10,7 @@ import {
 } from "@goatcitadel/contracts";
 import { resolveApprovalActorId } from "./approvals.js";
 import { withRouteAccess } from "./route-access.js";
-import { projectDurableRouteResponse } from "../services/durable-public-projection.js";
+import { projectDurableRouteResponse, projectDurableRunDetail } from "../services/durable-public-projection.js";
 import { projectPublicErrorValue } from "../services/public-secret-projection.js";
 import { projectWorkspaceExplorerText } from "../services/workspace-explorer-path-projection.js";
 import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
@@ -297,7 +297,7 @@ export const durableRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send(projectDurableRouteResponse({ error: params.error.flatten() }));
     }
     try {
-      return reply.send(projectDurableRouteResponse(await durable.getRun(params.data.runId)));
+      return reply.send(projectDurableRunDetail(await durable.getRun(params.data.runId)));
     } catch (error) {
       const message = (error as Error).message;
       const notFound = message.toLowerCase().includes("not found");

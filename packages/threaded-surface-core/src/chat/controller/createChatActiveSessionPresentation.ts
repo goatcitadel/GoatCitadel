@@ -6,6 +6,7 @@ import type {
 import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/hooks/useEventStreamStatus";
 import { useProviderModelCatalog } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
 import type { MissionThreadedControllerHostProps } from "../../MissionThreadedControllerHost.types";
+import { resolveChatComposerDisposition } from "../chat-page-pure-helpers";
 import { type PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
 import type { MissionControlActiveSessionSurfaceProps } from "../MissionControlActiveSessionSurface";
 import { createChatComposerActionProps } from "./createChatComposerActionProps";
@@ -374,8 +375,12 @@ export function createChatActiveSessionPresentation({
           handleAgenticControl: surfaceRuntime.handleAgenticControl,
           agenticControlPending,
           pinnedGoal,
-          activeStreamRef: coordination.activeStreamRef,
-          draft,
+          midTurnDisposition: resolveChatComposerDisposition(
+            selection.selectedSessionId,
+            session.sessionData.thread,
+            coordination.activeStreamRef.current,
+            draft,
+          ),
           orchestration: submission.orchestration,
           runPresentation: surfaceRuntime.runPresentation,
           goalActions: composer.goalActions,

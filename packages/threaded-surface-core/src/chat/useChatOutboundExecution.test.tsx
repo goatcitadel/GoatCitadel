@@ -156,6 +156,7 @@ function Harness(props: {
   initialError?: string | null;
   initialErrorSource?: "send" | "edit" | "other" | null;
   initialDraft?: string;
+  retainUnconfirmed?: (text: string) => void;
   initialPendingAttachments?: any[];
   initialActiveStream?: ActiveChatStreamState | null;
   initialSending?: boolean;
@@ -240,6 +241,7 @@ function Harness(props: {
   );
 
   const outbound = useChatOutboundExecution({
+    draftRecovery: props.retainUnconfirmed ? { draft, retain: props.retainUnconfirmed } : undefined,
     sessionConfig: {
       surfaceMode: props.surfaceMode,
       selectedSessionId: props.selectedSessionId === undefined ? "session-1" : props.selectedSessionId,
@@ -1237,6 +1239,76 @@ describe("useChatOutboundExecution", () => {
     expect(latest?.getSnapshot()).toMatchObject({ sending: false });
     expect(loadSessionCoreState).toHaveBeenCalledWith("session-1", { background: true, includeThread: true });
   });
+
+  it.each(["preflight", "dispatch"])(
+    "on a switch during %s only retains text that never reached the Gateway, in its original Chat",
+    async (stage) => {
+      const original = vi.fn();
+      const other = vi.fn();
+      const waiting = createDeferred<null>();
+      const preflight = vi.fn(async () => (stage === "preflight" ? waiting.promise : null));
+      if (stage === "dispatch") {
+        sendAgentChatMessageMock.mockImplementationOnce(async () => {
+          await waiting.promise;
+          return { userMessage: { messageId: "accepted" } };
+        });
+      }
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(<Harness ensureFreshRoutePreflight={preflight} retainUnconfirmed={original} />);
+      });
+      let execution!: Promise<void>;
+      await act(async () => {
+        execution = latest!.execute({
+          id: "switch-while-sending",
+          sessionId: "session-1",
+          action: "send",
+          content: "internal context and question",
+          displayContent: "question",
+          attachments: [],
+          createdAt: "2026-05-03T12:45:00.000Z",
+        });
+        await vi.waitFor(() => expect(stage === "preflight" ? preflight : sendAgentChatMessageMock).toHaveBeenCalled());
+      });
+      await act(async () => {
+        renderer.update(<Harness selectedSessionId="session-2" retainUnconfirmed={other} />);
+      });
+      await act(async () => {
+        waiting.resolve(null);
+        await execution;
+      });
+      expect(sendAgentChatMessageMock).toHaveBeenCalledTimes(stage === "preflight" ? 0 : 1);
+      expect(original.mock.calls).toEqual(stage === "preflight" ? [["question"]] : []);
+      expect(other).not.toHaveBeenCalled();
+      expect(latest?.getSnapshot().draft).toBe("");
+    },
+  );
+
+  it.each(["admission", "dispatch"])(
+    "keeps a queued follow-up separate from a newer draft on %s failure",
+    async (phase) => {
+      const retain = vi.fn();
+      if (phase === "dispatch") sendAgentChatMessageMock.mockRejectedValueOnce(new Error("gateway unavailable"));
+      await act(async () => {
+        create(<Harness initialDraft="newer note" retainUnconfirmed={retain} />);
+      });
+      await act(async () => {
+        await latest?.execute({
+          id: "queue-before-admission",
+          sessionId: "session-1",
+          action: "send",
+          content: "private context and earlier question",
+          displayContent: "earlier question",
+          attachments: [],
+          ...(phase === "admission" ? { requestPrefs: { expectedChatApprovalModeRevision: null } } : {}),
+          createdAt: "2026-05-03T12:45:00.000Z",
+        });
+      });
+      expect(latest?.getSnapshot().draft).toBe("newer note");
+      expect(retain.mock.calls).toEqual([["earlier question"]]);
+      expect(sendAgentChatMessageMock).toHaveBeenCalledTimes(phase === "admission" ? 0 : 1);
+    },
+  );
 
   it("gives the draft back only when a failed send never became a canonical turn", async () => {
     resumeChatTurnStreamMock.mockRejectedValue(new Error("resume unavailable"));

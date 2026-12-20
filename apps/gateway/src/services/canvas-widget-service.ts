@@ -1,6 +1,7 @@
 // Adapted from OpenClaw src/canvas/widget-script-validation.ts at 0b53e1442b4 (MIT, Copyright (c) 2026 OpenClaw Foundation). See THIRD_PARTY_NOTICES.md.
 import { createHash } from "node:crypto";
 import { Script } from "node:vm";
+import { parse as parseHtml, type Token } from "parse5";
 import {
   CanvasShowInputSchema,
   type CanvasShowInput,
@@ -171,12 +172,37 @@ function projectWidget(artifact: ChatGeneratedArtifactRecord, { widget, pinned }
   };
 }
 
+function normalizedScriptTag(html: string, tag: Token.Location): string {
+  return html
+    .slice(tag.startOffset, tag.endOffset)
+    .replace(/[ \t\n\f\r]/gu, "")
+    .toLowerCase();
+}
+
 function validateScripts(html: string): string[] {
   const scripts: string[] = [];
-  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu)) {
-    const attributes = match[1]?.trim() ?? "";
-    const body = (match[2] ?? "").replace(/\r\n?/gu, "\n");
-    if (attributes) throw new CanvasWidgetError(400, "Canvas supports plain inline classic scripts.");
+  // Use HTML parsing for script boundaries, then check the original delimiters.
+  // Browsers recover malformed end tags and discard their attributes.
+  const pending = parseHtml(html, { sourceCodeLocationInfo: true }).childNodes.slice().reverse();
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || !("tagName" in node)) continue;
+    if (node.tagName !== "script") {
+      // Template scripts can run when a widget clones the fragment into the document.
+      const children = "content" in node ? node.content.childNodes : node.childNodes;
+      pending.push(...children.slice().reverse());
+      continue;
+    }
+    const { startTag, endTag } = node.sourceCodeLocation ?? {};
+    if (
+      !startTag ||
+      !endTag ||
+      normalizedScriptTag(html, startTag) !== "<script>" ||
+      normalizedScriptTag(html, endTag) !== "</script>"
+    ) {
+      throw new CanvasWidgetError(400, "Canvas supports plain inline classic scripts.");
+    }
+    const body = html.slice(startTag.endOffset, endTag.startOffset).replace(/\r\n?/gu, "\n");
     try {
       new Script(body);
     } catch {

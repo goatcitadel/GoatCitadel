@@ -54,7 +54,7 @@ async function runGateway(): Promise<void> {
     app = await buildApp();
     buildAppPhase.close();
   } catch (error) {
-    buildAppPhase.fail(formatStartupPhaseError(error));
+    buildAppPhase.fail("Gateway setup failed.");
     console.error(error);
     process.exitCode = resolveGatewayStartupExitCode(error);
     await writeStartupFailureRecord(
@@ -153,7 +153,7 @@ async function runGateway(): Promise<void> {
           : remoteWorkerSnapshot.state,
       );
     } catch (error) {
-      remoteWorkerPhase.fail(formatStartupPhaseError(error));
+      remoteWorkerPhase.fail("The remote worker could not start.");
       throw error;
     }
     setBootCheckpoint("main.ts:listen-starting");
@@ -169,7 +169,7 @@ async function runGateway(): Promise<void> {
       }
       listenPhase.close(`http://${host}:${port}`);
     } catch (error) {
-      listenPhase.fail(formatStartupPhaseError(error));
+      listenPhase.fail("The Gateway could not start listening.");
       throw error;
     } finally {
       listenerAdmission.reservation.release();
@@ -185,7 +185,7 @@ async function runGateway(): Promise<void> {
       });
       a2aGrpcPhase.close(a2aGrpcServer.enabled ? "enabled" : "disabled");
     } catch (error) {
-      a2aGrpcPhase.fail(formatStartupPhaseError(error));
+      a2aGrpcPhase.fail("The A2A gRPC server could not start.");
       throw error;
     }
     startupPhases.markReady();
@@ -232,11 +232,4 @@ async function stopNetworkListeners(): Promise<void> {
     );
   }
   await Promise.all(stops);
-}
-
-function formatStartupPhaseError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }

@@ -8,7 +8,7 @@ export const VOICE_TALK_SEND_TIMEOUT_MS = 20_000;
 export const VOICE_TALK_REPLY_GRACE_MS = 5_000;
 export const VOICE_TALK_ANSWER_NOTICE = "This needs your answer in Chat.";
 const FAILED_NOTICE = "That message failed. The details are in Chat.";
-const NOT_SENT = "Chat didn't send what you said. Check Chat for the reason.";
+const UNCONFIRMED = "Chat hasn't confirmed your message. Check the queue and conversation before trying again.";
 
 /** The newest turn of the open conversation, as the thread shows it. */
 export interface VoiceTalkObservedTurn {
@@ -155,7 +155,7 @@ export function createVoiceTalkTurnWatcher() {
       onAbort = () => reject(abortError());
       waiters.add(waiter);
       signal.addEventListener("abort", onAbort, { once: true });
-      timer = setTimeout(() => reject(new Error(NOT_SENT)), VOICE_TALK_SEND_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error(UNCONFIRMED)), VOICE_TALK_SEND_TIMEOUT_MS);
     });
 
     let turnId: string;

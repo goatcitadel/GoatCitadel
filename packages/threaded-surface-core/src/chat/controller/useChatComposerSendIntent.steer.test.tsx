@@ -20,7 +20,7 @@ afterEach(() => {
   act(() => root.unmount());
 });
 
-function Harness({ draft, live = true }: { draft: string; live?: boolean }) {
+function Harness({ draft, live = true, thread }: { draft: string; live?: boolean; thread?: unknown }) {
   send = useChatComposerSendIntent({
     workspaceId: "one",
     profileDependentAdmissionBlockReason: undefined,
@@ -43,7 +43,7 @@ function Harness({ draft, live = true }: { draft: string; live?: boolean }) {
     },
     selection: { selectedSessionId: "chat-a" },
     pendingAttachments: [],
-    sessionData: {},
+    sessionData: { thread },
     conversationContext: {},
     externalSourceAttachments: { selectedAttachmentIds: [] },
     pendingDocumentContextRefs: [],
@@ -60,6 +60,41 @@ function clearedDraft(previous: string): string {
   const update = setDraft.mock.calls.at(-1)?.[0] as ((current: string) => string) | undefined;
   return update ? update(previous) : previous;
 }
+
+it.each(["completed", "partial", "failed", "cancelled"])(
+  "hands a follow-up to the ordinary send queue while the %s turn's stream closes",
+  async (status) => {
+    const thread = { sessionId: "chat-a", turns: [{ turnId: "turn-live", trace: { status } }] };
+    await act(async () => root.update(<Harness draft="What is two plus three?" thread={thread} />));
+    await act(async () => send.handleSendWithKnowledge());
+    expect(handleSteerMidTurn).not.toHaveBeenCalled();
+    expect(handleSend).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  ["chat-b", "turn-live", "completed"],
+  ["chat-a", "previous", "completed"],
+  ["chat-a", "turn-live", "running"],
+  ["chat-a", "turn-live", "waiting_for_approval"],
+])("does not infer completion from %s / %s / %s", async (sessionId, turnId, status) => {
+  const thread = { sessionId, turns: [{ turnId, trace: { status } }] };
+  handleSteerMidTurn.mockResolvedValueOnce(false);
+  await act(async () => root.update(<Harness draft="Keep this instruction" thread={thread} />));
+  await act(async () => send.handleSendWithKnowledge());
+  expect(handleSteerMidTurn).toHaveBeenCalledTimes(1);
+  expect(handleSend).not.toHaveBeenCalled();
+  expect(setDraft).not.toHaveBeenCalled();
+});
+
+it("never resubmits an explicit steer as a new message while a completed stream closes", async () => {
+  const thread = { sessionId: "chat-a", turns: [{ turnId: "turn-live", trace: { status: "completed" } }] };
+  handleSteerMidTurn.mockResolvedValueOnce(false);
+  await act(async () => root.update(<Harness draft="/steer Wait" thread={thread} />));
+  await act(async () => send.handleSendWithKnowledge());
+  expect(handleSend).not.toHaveBeenCalled();
+  expect(setDraft).not.toHaveBeenCalled();
+});
 
 it("keeps the operator's text when a mid-turn steer is rejected or fails", async () => {
   handleSteerMidTurn.mockResolvedValueOnce(false);

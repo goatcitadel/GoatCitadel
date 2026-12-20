@@ -39,8 +39,6 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useS
 
 import { type AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
 
-import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
-
 import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/hooks/useEventStreamStatus";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useProviderModelCatalog } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
@@ -199,7 +197,6 @@ export function MissionThreadedControllerHost({
   const [renameTitle, setRenameTitle] = useState("");
   const [isDragActive, setIsDragActive] = useState(false);
   const [followThreadOutput, setFollowThreadOutput] = useState(true);
-  const [localNotices, setLocalNotices] = useState<ChatThreadNotice[]>([]);
   const [activeGeneratedArtifact, setActiveGeneratedArtifact] = useState<ChatGeneratedArtifactRecord | null>(null);
   const [sessionRailOpen, setSessionRailOpen] = useState(false);
   const [pendingAttachmentModes, setPendingAttachmentModes] = useState<Record<string, PendingAttachmentDocumentMode>>(
@@ -234,8 +231,13 @@ export function MissionThreadedControllerHost({
   const compactSurfaceLayout = useMediaQuery("(width < 1180px)");
   const providerCatalog = useProviderModelCatalog("chat");
   const eventStreamStatus = useEventStreamStatus();
-  const notices = useChatNoticesAndPresetRefresh({ setLocalNotices, coordination, presetCatalog });
-  const { pushLocalNotice } = notices;
+  const notices = useChatNoticesAndPresetRefresh({
+    workspaceId,
+    sessionId: selection.selectedSessionId,
+    coordination,
+    presetCatalog,
+  });
+  const { pushLocalNotice, localNotices, setLocalNotices, retainUnconfirmed } = notices;
   const session = useChatSessionComposition({
     sendingRevisionRef,
     catalogEvidenceEnabled:
@@ -307,6 +309,7 @@ export function MissionThreadedControllerHost({
     changePlanState,
   });
   const execution = useChatOutboundComposition({
+    retainUnconfirmed,
     selectedTurnRevisionRef,
     sendingRevisionRef,
     workspaceId,

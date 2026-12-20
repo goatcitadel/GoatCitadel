@@ -63,5 +63,10 @@ it.each(["followup", "collect"])("freezes an armed workspace snapshot with a /qu
   expect(handleSend).not.toHaveBeenCalled();
   const update = queue.mock.calls[0]![0] as (current: unknown[]) => Array<Record<string, unknown>>;
   const [item] = update([]);
-  expect(item).toMatchObject({ action: "send", content: "Check the build", workspaceSnapshot: snapshotRequest });
+  expect(item).toMatchObject({
+    action: "send",
+    content: "Check the build",
+    displayContent: "Check the build",
+    workspaceSnapshot: snapshotRequest,
+  });
 });
