@@ -116,6 +116,8 @@ export function useChatSessionData(input: ChatSessionDataInput) {
   const [projects, setProjects] = useState<ChatProjectsResponse | null>(null);
   const [sessions, setSessions] = useState<ChatSessionsResponse | null>(null);
   const [thread, setThread] = useChatThreadState();
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const pendingHistoryId = thread?.historyPending && thread.sessionId === selectedSessionId ? selectedSessionId : null;
   const [prefs, setPrefs] = useState<ChatSessionPrefsRecord | null>(null);
   const [binding, setBinding] = useState<ChatSessionBindingRecord | null>(null);
   const [generatedArtifacts, setGeneratedArtifacts] = useState<ChatGeneratedArtifactsResponse | null>(null);
@@ -202,8 +204,6 @@ export function useChatSessionData(input: ChatSessionDataInput) {
   const sidebarLoadRef = useRef<RetainedLoad | null>(null);
   const catalogLoadRef = useRef<RetainedLoad | null>(null);
   const sessionLoadRef = useRef<RetainedLoad | null>(null);
-  // Counts conversation switches; a load begun before the latest switch never marks itself loaded.
-  const sessionSwitchRef = useRef(0);
   const refreshSubscriptionStartedAtRef = useRef<number>(0);
   const updateSidebarNextCursor = useCallback((nextCursor: string | null) => {
     sidebarNextCursorRef.current = nextCursor;
@@ -448,20 +448,10 @@ export function useChatSessionData(input: ChatSessionDataInput) {
       }
       setHistoricalWindowLoading(true);
       try {
-        const request = {
-          workspaceId: hit.workspaceId,
-          sessionId: hit.sessionId,
-          messageId: hit.messageId,
-          sequence: hit.sequence,
-        };
-        const { fetchChatHistoryWindow, historicalWindowIdentityMismatch } = await loadChatHistoryCode();
+        const { readHistoricalWindow } = await loadChatHistoryCode();
         if (!current()) return false;
-        const nextWindow = await fetchChatHistoryWindow(request);
+        const nextWindow = await readHistoricalWindow(hit);
         if (!current()) return false;
-        if (historicalWindowIdentityMismatch(nextWindow, workspaceId, sessionId, request)) {
-          setHistoricalWindowError("Historical response identity did not match the selected search result");
-          return false;
-        }
         setHistoricalWindow(nextWindow);
         return true;
       } catch (error) {
@@ -502,25 +492,10 @@ export function useChatSessionData(input: ChatSessionDataInput) {
       setHistoricalContinuationLoading(direction);
       setHistoricalContinuationError(null);
       try {
-        const { fetchChatHistoryContinuation, isHistoricalContinuationValid, mergeHistoricalContinuation } =
-          await loadChatHistoryCode();
+        const { readHistoricalContinuation, mergeHistoricalContinuation } = await loadChatHistoryCode();
         if (!current()) return false;
-        const page = await fetchChatHistoryContinuation({
-          workspaceId: target.workspaceId,
-          sessionId: target.sessionId,
-          direction,
-          cursor,
-        });
+        const page = await readHistoricalContinuation(target, direction, cursor);
         if (!current()) return false;
-        if (page.cursorState === "stale") {
-          setHistoricalContinuationError("Historical continuation is stale because its boundary message changed");
-          return false;
-        }
-        const pageIsValid = isHistoricalContinuationValid(page, direction, cursor, target);
-        if (!pageIsValid) {
-          setHistoricalContinuationError("Historical continuation identity did not match the requested cursor");
-          return false;
-        }
         setHistoricalWindow((active) => mergeHistoricalContinuation(active, currentWindow, page, direction, target));
         return true;
       } catch (error) {
@@ -619,6 +594,33 @@ export function useChatSessionData(input: ChatSessionDataInput) {
     setSettings((current) => (current ? { ...current, llm: runtimeLlmConfig } : current));
   }, [runtimeLlmConfig]);
 
+  // Start the full read only after the recent conversation has committed. Reuse
+  // normal stream reconciliation so a late response cannot undo local edits.
+  useEffect(() => {
+    if (!pendingHistoryId) return;
+    const sessionId = pendingHistoryId;
+    const gatewayCurrent = gatewayScopeCurrent();
+    const controller = new AbortController();
+    const current = () => !controller.signal.aborted && gatewayCurrent() && selectedSessionIdRef.current === sessionId;
+    void loadChatHistoryCode()
+      .then(({ reconcilePendingHistory }) =>
+        reconcilePendingHistory(
+          sessionId,
+          controller.signal,
+          current,
+          messageMutationVersionRef,
+          applyFetchedThreadRef,
+        ),
+      )
+      .catch(() => {
+        if (current()) setHistoryError("Older messages could not be loaded. Reopen the conversation to retry.");
+      });
+    return () => {
+      controller.abort();
+      setHistoryError(null);
+    };
+  }, [pendingHistoryId, applyFetchedThreadRef, messageMutationVersionRef]);
+
   const loadSessionCoreStateInternal = useCallback(
     async (sessionId: string, options: ChatCoreLoadOptions = {}) => {
       const background = options.background ?? false;
@@ -633,14 +635,23 @@ export function useChatSessionData(input: ChatSessionDataInput) {
         setMessagesLoading(true);
       }
       try {
-        const core = await fetchChatSessionCoreState(sessionId, { includeThread });
+        const core = await fetchChatSessionCoreState(sessionId, {
+          includeThread,
+          initialWindow: !background && options.initialWindow,
+          signal: options.signal,
+        });
         if (core.sessionId !== sessionId || (includeThread && (!core.thread || core.thread.sessionId !== sessionId))) {
           throw new Error("Conversation core state did not match the requested session.");
         }
         const nextThread = core.thread;
         const nextBinding = { item: core.binding };
         const nextPrefs = core.prefs;
-        if (generation !== loadCoreGenerationRef.current || sessionId !== selectedSessionIdRef.current) return false;
+        if (
+          options.signal?.aborted ||
+          generation !== loadCoreGenerationRef.current ||
+          sessionId !== selectedSessionIdRef.current
+        )
+          return false;
         if (nextThread) {
           applyFetchedThreadRef.current(nextThread, messageVersionAtStart);
         }
@@ -714,10 +725,8 @@ export function useChatSessionData(input: ChatSessionDataInput) {
 
   const loadSessionState = useCallback(
     async (sessionId: string, options: ChatSessionLoadOptions = {}) => {
-      const background = options.background ?? false;
-      const includeThread = options.includeThread ?? true;
-      const deferSecondary = options.deferSecondary ?? false;
-      const coreLoaded = await loadSessionCoreStateInternal(sessionId, { background, includeThread });
+      const { background = false, deferSecondary = false } = options;
+      const coreLoaded = await loadSessionCoreStateInternal(sessionId, options);
       if (!coreLoaded) {
         return;
       }
@@ -907,7 +916,6 @@ export function useChatSessionData(input: ChatSessionDataInput) {
       // loaded, so a quick switch back (X → Y → X) loads again instead of skipping onto a cleared view.
       loadCoreGenerationRef.current += 1;
       loadSecondaryGenerationRef.current += 1;
-      sessionSwitchRef.current += 1;
       clearSessionScopedState();
       lastLoadedSessionIdRef.current = selectedSessionId;
       sessionLoadRef.current = null;
@@ -917,12 +925,21 @@ export function useChatSessionData(input: ChatSessionDataInput) {
     if (mode === "skip") return;
     // An older load of the same session refreshes in the background and keeps what is shown.
     const background = mode === "background";
-    const switchGeneration = sessionSwitchRef.current;
-    void loadSessionState(selectedSessionId, { background, includeThread: true, deferSecondary: !background })
+    // A signal also keeps a quick return to the same chat from joining the previous view's GET.
+    const controller = new AbortController();
+    void loadSessionState(selectedSessionId, {
+      background,
+      signal: controller.signal,
+      initialWindow: !background,
+      deferSecondary: !background,
+    })
       .then(() => {
-        if (sessionSwitchRef.current === switchGeneration) sessionLoadRef.current = { key, at: Date.now() };
+        if (!controller.signal.aborted) sessionLoadRef.current = { key, at: Date.now() };
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+    return () => controller.abort();
   }, [clearSessionScopedState, loadSessionState, selectedSessionId, setError]);
 
   useEffect(() => {
@@ -937,6 +954,7 @@ export function useChatSessionData(input: ChatSessionDataInput) {
     setSessions,
     thread,
     setThread,
+    historyError: pendingHistoryId ? historyError : null,
     prefs,
     setPrefs,
     binding,

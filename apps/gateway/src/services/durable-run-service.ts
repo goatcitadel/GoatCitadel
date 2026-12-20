@@ -198,6 +198,7 @@ const LEGACY_GENERAL_CHAT_POST_COMMIT_SETTLEMENT_METADATA_KEY = "legacyGeneralCh
 const LEGACY_GENERAL_CHAT_POST_COMMIT_SETTLEMENT_VERSION = "chat.post_commit.legacy-settlement.v1" as const;
 const DURABLE_CHECKPOINT_DISK_BUDGET_BYTES_DEFAULT = 64 * 1024 * 1024;
 const TERMINAL_CHAT_ADMISSION_RELEASE_POLL_MS = 25;
+const TERMINAL_CHAT_ADMISSION_MAX_POLL_MS = 500;
 const TERMINAL_CHAT_ADMISSION_RECOVERY_TIMEOUT_MS = 5_000;
 const DURABLE_LOCAL_PROCESS_LEASE_VERSION = "local-process-v1";
 const DURABLE_LOCAL_HOST_FINGERPRINT = createHash("sha256")
@@ -716,6 +717,7 @@ export class DurableRunService {
   private readonly workerId = buildDurableLocalProcessLeaseOwnerId();
   private readonly activeRunAbortControllers = new Map<string, { controller: AbortController; leaseOwnerId: string }>();
   private readonly generalChatPostCommitInFlight = new Map<string, GeneralChatPostCommitInFlight>();
+  private readonly admissionWaiters = new Map<string, Set<() => void>>();
   private readonly recoveryFailureBackoff = new Map<string, RecoveryFailureBackoff>();
   private readonly deliveredBackgroundAttentionEvents = new Set<string>();
   private lastEventLoopLagMs = 0;
@@ -2293,6 +2295,7 @@ export class DurableRunService {
     const timeoutMs = Math.max(0, Math.min(input.timeoutMs, 30_000));
     const deadline = startedAt + timeoutMs;
     let observedActive = false;
+    let pollMs = TERMINAL_CHAT_ADMISSION_RELEASE_POLL_MS;
     try {
       while (true) {
         const run = await this.ctx.storage.durableRuns.getRun(input.runId);
@@ -2309,7 +2312,8 @@ export class DurableRunService {
               durableRunStatus: run.status,
             });
           }
-          await waitForTerminalChatAdmissionPoll(deadline);
+          await this.waitForAdmissionProgress(run.runId, deadline, pollMs);
+          pollMs = Math.min(pollMs * 2, TERMINAL_CHAT_ADMISSION_MAX_POLL_MS);
           continue;
         }
 
@@ -2395,7 +2399,8 @@ export class DurableRunService {
             admissionStatus: settledAdmission.status,
           });
         }
-        await waitForTerminalChatAdmissionPoll(deadline);
+        await this.waitForAdmissionProgress(run.runId, deadline, pollMs);
+        pollMs = Math.min(pollMs * 2, TERMINAL_CHAT_ADMISSION_MAX_POLL_MS);
       }
     } catch (error) {
       return terminalChatAdmissionOutcome("recovery_failed", startedAt, deadline, {
@@ -2403,6 +2408,29 @@ export class DurableRunService {
         error: safeRecoveryError(error),
       });
     }
+  }
+
+  // Local progress only wakes the canonical check. Other workers and missed
+  // notifications are covered by a bounded fallback within the original deadline.
+  private async waitForAdmissionProgress(runId: string, deadline: number, pollMs: number): Promise<void> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    await new Promise<void>((resolve) => {
+      const listeners = this.admissionWaiters.get(runId) ?? new Set<() => void>();
+      const wake = () => {
+        clearTimeout(timer);
+        listeners.delete(wake);
+        if (!listeners.size) this.admissionWaiters.delete(runId);
+        resolve();
+      };
+      const timer = setTimeout(wake, Math.min(pollMs, remaining));
+      listeners.add(wake);
+      this.admissionWaiters.set(runId, listeners);
+    });
+  }
+
+  private signalAdmissionProgress(runId: string): void {
+    this.admissionWaiters.get(runId)?.forEach((wake) => wake());
   }
 
   private async reconcileGeneralChatPostCommitInternal(runId: string, ownershipGeneration: string): Promise<boolean> {
@@ -3202,6 +3230,7 @@ export class DurableRunService {
   }
 
   private async notifyChatTurnFinalizersSettled(run: DurableRunRecord): Promise<void> {
+    this.signalAdmissionProgress(run.runId);
     try {
       await this.deps?.onChatTurnFinalizersSettled?.(run);
     } catch (error) {
@@ -5166,11 +5195,12 @@ export class DurableRunService {
       return;
     }
     const deps = this.deps;
+    const preferredChildren = new Set<string>();
     while (true) {
       if (this.workerStopped || this.isLeaseAcquisitionPaused()) {
         return;
       }
-      const run = await this.claimNextQueuedRun();
+      const run = await this.claimNextQueuedRun(preferredChildren);
       if (!run) {
         return;
       }
@@ -5244,6 +5274,13 @@ export class DurableRunService {
         }
         const finalized = await this.ctx.storage.durableRuns.getRun(run.runId);
         if (
+          finalized.workflowKey === "chat.post_commit.effect" &&
+          typeof finalized.payload?.parentRunId === "string" &&
+          isDurableRunTerminal(finalized.status)
+        ) {
+          this.signalAdmissionProgress(finalized.payload.parentRunId);
+        }
+        if (
           !preserveForLeaseRecovery &&
           isRepresentableTerminalChatRun(finalized) &&
           isExactChatRunProjection(finalized, {
@@ -5260,6 +5297,18 @@ export class DurableRunService {
               this.reconcileGeneralChatPostCommit(finalized.runId),
               Date.now() + TERMINAL_CHAT_ADMISSION_RECOVERY_TIMEOUT_MS,
             );
+            // Give this parent's finite handoff one pass ahead of unrelated
+            // queued work. Never dispatch directly or carry priority into retries.
+            const parent = await this.ctx.storage.durableRuns.getRun(finalized.runId);
+            const marker = readGeneralChatPostCommitPendingMarker(parent);
+            if (marker) {
+              for (const effect of GENERAL_CHAT_POST_COMMIT_DURABLE_EFFECTS) {
+                const id = marker.durableEffectRunIds[effect];
+                if (id && id === buildGeneralChatPostCommitEffectRunId(parent.runId, marker.generationId, effect)) {
+                  preferredChildren.add(id);
+                }
+              }
+            }
           } catch (error) {
             // Terminal reconciliation is owned by this run and remains
             // recoverable on a later sweep. One corrupt/incomplete run must not
@@ -5751,22 +5800,23 @@ export class DurableRunService {
     return this.leaseAcquisitionPausedUntilMs > Date.now();
   }
 
-  private async claimNextQueuedRun(): Promise<DurableRunRecord | undefined> {
-    const queuedRunIds = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
-    if (queuedRunIds.length === 0) {
-      return undefined;
-    }
+  private async claimNextQueuedRun(preferredChildren = new Set<string>()): Promise<DurableRunRecord | undefined> {
+    const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
+    // The oldest 500 queued rows can exclude every newly committed child.
+    // Try each hint once, through the same readiness, authority and lease checks.
+    const queuedRunIds = preferredChildren.size ? new Set([...preferredChildren, ...queued]) : queued;
     let run: DurableRunRecord | undefined;
     for (const runId of queuedRunIds) {
+      preferredChildren.delete(runId);
       // A run whose claim check keeps failing waits out its backoff instead of being re-reported every poll.
       if (this.isRecoveryBackedOff(runId)) {
         continue;
       }
-      if (await this.terminalizeQueuedLegacyUnadmittedChatTurn(runId)) {
-        continue;
-      }
       try {
-        const candidate = await this.ctx.storage.durableRuns.getRun(runId);
+        const candidate = await findDurableRun(this.ctx.storage, runId);
+        if (candidate?.status !== "queued" || (await this.terminalizeQueuedLegacyUnadmittedChatTurn(candidate))) {
+          continue;
+        }
         this.assertExactAdmittedChatRetryAuthority(candidate);
         if (
           this.deps?.workflowRegistry.isWorkflowReadyToClaim &&
@@ -5826,11 +5876,11 @@ export class DurableRunService {
    * quarantined before lease acquisition, so they cannot execute and do not
    * consume a retry attempt merely to discover that authority is absent.
    */
-  private async terminalizeQueuedLegacyUnadmittedChatTurn(runId: string): Promise<boolean> {
-    const observed = await this.ctx.storage.durableRuns.getRun(runId);
-    if (observed.status !== "queued" || !isLegacyUnadmittedDurableChatTurn(observed)) {
+  private async terminalizeQueuedLegacyUnadmittedChatTurn(observed: DurableRunRecord): Promise<boolean> {
+    if (!isLegacyUnadmittedDurableChatTurn(observed)) {
       return false;
     }
+    const { runId } = observed;
     const reason =
       "Legacy durable Chat run lacks immutable session-incarnation admission and requires manual reconciliation.";
     let failed: DurableRunRecord | undefined;
@@ -6390,14 +6440,6 @@ function sameTurnAdmissionIdentity(
     left.sessionId === right.sessionId &&
     left.sessionIncarnationId === right.sessionIncarnationId &&
     left.turnId === right.turnId
-  );
-}
-
-async function waitForTerminalChatAdmissionPoll(deadline: number): Promise<void> {
-  const remainingMs = Math.max(0, deadline - Date.now());
-  if (remainingMs === 0) return;
-  await new Promise<void>((resolve) =>
-    setTimeout(resolve, Math.min(TERMINAL_CHAT_ADMISSION_RELEASE_POLL_MS, remainingMs)),
   );
 }
 

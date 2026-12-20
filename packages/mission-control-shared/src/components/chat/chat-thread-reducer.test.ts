@@ -129,6 +129,24 @@ describe("chat-thread-reducer", () => {
     expect(isThreadMutatingStreamChunk({ type: "heartbeat" } as never)).toBe(false);
   });
 
+  it("keeps incomplete history marked when starting a new turn", () => {
+    const next = updateThreadFromStreamChunk(
+      { ...baseThread(), historyPending: true } as never,
+      {
+        type: "message_start",
+        sessionId,
+        turnId: "turn-new",
+        messageId: "assistant-new",
+        parentTurnId: "turn-2",
+      } as never,
+      seed(),
+      sessionId,
+      null,
+    );
+    expect(next?.activeLeafTurnId).toBe("turn-new");
+    expect(next?.historyPending).toBe(true);
+  });
+
   it("ignores chunks for other sessions and starts optimistic turns from the seed", () => {
     const current = baseThread() as never;
     expect(

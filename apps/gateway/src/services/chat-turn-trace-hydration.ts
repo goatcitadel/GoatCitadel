@@ -24,6 +24,7 @@ export interface ChatTurnTraceHydrationOptions {
 }
 
 export interface LoadChatTurnSessionStateOptions extends ChatTurnTraceHydrationOptions {
+  initialWindow?: boolean;
   /**
    * Internal projection boundary for callers that retain non-conversation
    * traces alongside Chat. Excluded traces remain available in `traces`, but
@@ -223,6 +224,8 @@ export interface LoadChatTurnSessionStateDeps extends ChatTurnTraceHydrationDepe
   ensureChatMessageProjection(sessionId: string): Promise<void>;
 }
 
+const INITIAL_THREAD_TURNS = 40;
+
 /**
  * Load a session's turn state for the thread surface: full lineage, the
  * hydrated visible window (active-leaf path plus its siblings — hydration is
@@ -241,10 +244,27 @@ export async function loadChatTurnSessionState(
   messagesById: Map<string, ChatMessageRecord>;
   childrenByTurnId: Map<string, string[]>;
   activeLeafTurnId?: string;
+  historyPending?: boolean;
 }> {
   await deps.ensureChatMessageProjection(sessionId);
   const { chatTurnTraces } = deps.storage;
-  const listedTraces = await chatTurnTraces.listBySession(sessionId, 2_000);
+  const initial = options.initialWindow && !options.includeDecisionTrace && !options.isConversationTrace;
+  let listedTraces = await chatTurnTraces.listBySession(sessionId, initial ? INITIAL_THREAD_TURNS + 1 : 2_000);
+  let historyPending = false;
+  if (initial && listedTraces.length > INITIAL_THREAD_TURNS) {
+    // The extra row proves continuity across the cut. Never choose a branch from a partial tree.
+    const recent = listedTraces.slice(0, INITIAL_THREAD_TURNS);
+    const selected = await deps.storage.chatSessionBranchState.get(sessionId);
+    historyPending =
+      (!selected || selected.activeLeafTurnId === recent[0]?.turnId) &&
+      recent.every((trace, index) => {
+        const parent = listedTraces[index + 1];
+        return (
+          parent && trace.parentTurnId === parent.turnId && Date.parse(trace.startedAt) > Date.parse(parent.startedAt)
+        );
+      });
+    listedTraces = historyPending ? recent : await chatTurnTraces.listBySession(sessionId, 2_000);
+  }
   const listedConversationTraces = options.isConversationTrace
     ? listedTraces.filter(options.isConversationTrace)
     : listedTraces;
@@ -255,6 +275,9 @@ export async function loadChatTurnSessionState(
     options.isConversationTrace,
   );
   const activeLeafTurnId = activeLeaf?.turnId;
+  if (historyPending && activeLeafTurnId !== listedTraces[0]?.turnId) {
+    return loadChatTurnSessionState(deps, sessionId);
+  }
   let rawTraces =
     activeLeaf && !listedConversationTraces.includes(activeLeaf)
       ? [...listedTraces.filter((trace) => trace.turnId !== activeLeaf.turnId), activeLeaf].sort((left, right) =>
@@ -279,7 +302,9 @@ export async function loadChatTurnSessionState(
   const rawTraceById = new Map(rawTraces.map((trace) => [trace.turnId, trace]));
   let selectedPathTurnIds = activeLeafTurnId ? buildSelectedPathTurnIds(turnLineageById, activeLeafTurnId) : [];
   const missingAncestorId = selectedPathTurnIds[0];
-  if (activeLeafTurnId && missingAncestorId && !rawTraceById.has(missingAncestorId)) {
+  if (historyPending) {
+    selectedPathTurnIds = selectedPathTurnIds.slice(-INITIAL_THREAD_TURNS);
+  } else if (activeLeafTurnId && missingAncestorId && !rawTraceById.has(missingAncestorId)) {
     const olderTraces = await chatTurnTraces.listLineageFrom(sessionId, missingAncestorId);
     const added: ChatTurnTraceRecord[] = [];
     for (const trace of olderTraces) {
@@ -299,6 +324,7 @@ export async function loadChatTurnSessionState(
   const visibleTurnIds = new Set(selectedPathTurnIds);
   for (const siblings of siblingTracesByParent.values()) {
     for (const sibling of siblings) {
+      if (historyPending && !rawTraceById.has(sibling.turnId)) return loadChatTurnSessionState(deps, sessionId);
       if (options.isConversationTrace && !options.isConversationTrace(sibling)) {
         continue;
       }
@@ -333,6 +359,7 @@ export async function loadChatTurnSessionState(
     return left.messageId.localeCompare(right.messageId);
   });
   return {
+    ...(historyPending ? { historyPending } : {}),
     traces,
     tracesById: new Map(traces.map((trace) => [trace.turnId, trace])),
     turnLineageById,

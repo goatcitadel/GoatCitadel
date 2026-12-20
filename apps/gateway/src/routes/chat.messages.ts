@@ -534,7 +534,10 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
         const sessionId = params.data.sessionId;
         const [thread, binding, prefs] = await Promise.all([
           query.data.includeThread === "true"
-            ? fastify.services.chatMessages.getChatThread(sessionId, { includeDecisionTrace: false })
+            ? fastify.services.chatMessages.getChatThread(sessionId, {
+                includeDecisionTrace: false,
+                ...(request.headers.prefer === "goatcitadel-recent-turns" ? { initialWindow: true } : {}),
+              })
             : undefined,
           fastify.services.chatSessions.getChatSessionBinding(sessionId),
           fastify.services.chatSupport.getChatSessionPrefs(sessionId),

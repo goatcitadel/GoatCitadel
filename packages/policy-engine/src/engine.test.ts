@@ -265,6 +265,87 @@ describe("stored tool artifact reads", () => {
 });
 
 describe("ToolPolicyEngine permission profile upper bound", () => {
+  it("shares only advisory scope reads and rechecks live grants outside each prompt", async () => {
+    const storage = createStorageStub();
+    const engine = new ToolPolicyEngine(policyConfig, storage);
+    const request = {
+      toolName: "time.now",
+      agentId: "assistant",
+      sessionId: "s",
+      workspaceId: "w",
+      citadelId: "c",
+      args: {},
+    };
+    const allow: ToolGrantRecord = {
+      grantId: "allow",
+      toolPattern: "time.now",
+      decision: "allow",
+      scope: "session",
+      scopeRef: "s",
+      grantType: "persistent",
+      createdBy: "operator",
+      createdAt: "2026-07-15T00:00:00.000Z",
+    };
+    const deny = { ...allow, grantId: "deny", scope: "workspace", scopeRef: "w", decision: "deny" } as const;
+    vi.mocked(storage.toolGrants.list).mockResolvedValue([allow, deny]);
+    const inspect = engine.createPromptCatalogInspector();
+    const other = { ...request, toolName: "fs.list" };
+    const [blocked, unrelated] = await Promise.all([inspect(request), inspect(other)]);
+    expect(blocked).toMatchObject({ allowed: false, reasonCodes: ["grant_deny"] });
+    expect(unrelated.reasonCodes).not.toContain("grant_deny");
+    expect(await inspect(request)).toEqual(blocked);
+    expect(storage.toolGrants.listActive).toHaveBeenCalledTimes(5);
+    expect((await inspect({ ...request, workspaceId: "other" })).allowed).toBe(true);
+    expect(storage.toolGrants.listActive).toHaveBeenCalledTimes(6);
+    expect(storage.toolAccessDecisions.record).not.toHaveBeenCalled();
+
+    vi.mocked(storage.toolGrants.list).mockResolvedValue([allow, { ...deny, revokedAt: new Date().toISOString() }]);
+    expect((await engine.createPromptCatalogInspector()(request)).allowed).toBe(true);
+    vi.mocked(storage.toolGrants.list).mockResolvedValue([deny]);
+    expect((await engine.inspectAccess(request)).allowed).toBe(false);
+    expect((await engine.evaluateAccess(request)).allowed).toBe(false);
+    expect(storage.toolAccessDecisions.record).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ revokedAt: "2026-01-01T00:00:00.000Z" }, { expiresAt: "2000-01-01T00:00:00.000Z" }, { usesRemaining: 0 }])(
+    "never authorizes from a prompt's earlier allow after %o",
+    async (inactive) => {
+      const storage = createStorageStub();
+      const engine = new ToolPolicyEngine({ ...policyConfig, tools: { ...policyConfig.tools, allow: [] } }, storage);
+      const request = { toolName: "time.now", agentId: "assistant", sessionId: "s", args: {} };
+      const grant: ToolGrantRecord = {
+        grantId: "temporary",
+        toolPattern: request.toolName,
+        decision: "allow",
+        scope: "session",
+        scopeRef: request.sessionId,
+        grantType: "persistent",
+        createdBy: "operator",
+        createdAt: "1999-01-01T00:00:00.000Z",
+      };
+      vi.mocked(storage.toolGrants.list).mockResolvedValue([grant]);
+      expect(await engine.createPromptCatalogInspector()(request)).toMatchObject({
+        allowed: true,
+        matchedGrantId: grant.grantId,
+      });
+      vi.mocked(storage.toolGrants.list).mockResolvedValue([{ ...grant, ...inactive }]);
+      expect((await engine.inspectAccess(request)).allowed).toBe(false);
+      expect((await engine.evaluateAccess(request)).allowed).toBe(false);
+      expect((await engine.createPromptCatalogInspector()(request)).allowed).toBe(false);
+    },
+  );
+
+  it("keeps a failed grant read closed for the prompt and retries on the next build", async () => {
+    const storage = createStorageStub();
+    const engine = new ToolPolicyEngine(policyConfig, storage);
+    const request = { toolName: "time.now", agentId: "assistant", sessionId: "s", args: {} };
+    vi.mocked(storage.toolGrants.listActive).mockRejectedValueOnce(new Error("grant read failed"));
+    const inspect = engine.createPromptCatalogInspector();
+    await expect(inspect(request)).rejects.toThrow("grant read failed");
+    await expect(inspect(request)).rejects.toThrow("grant read failed");
+    await expect(engine.createPromptCatalogInspector()(request)).resolves.toEqual(await engine.inspectAccess(request));
+  });
+
   it("inspects policy without materializing a redundant access decision", async () => {
     const storage = createStorageStub();
     const engine = new ToolPolicyEngine(policyConfig, storage);

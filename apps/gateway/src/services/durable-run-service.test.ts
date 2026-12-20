@@ -435,6 +435,34 @@ describe("DurableRunService", () => {
     expect(timeline.map((item) => item.eventType)).toContain("run_started");
   });
 
+  it.each([1, 500])("prioritizes a handoff once behind %i queued runs without skipping readiness", async (backlog) => {
+    const runs = new Map<string, DurableRunRecord>([["older", createRun("older", "queued", "connector.delivery")]]);
+    for (let i = 1; i < backlog; i++) {
+      const id = "older-" + i;
+      runs.set(id, createRun(id, "queued", "connector.delivery"));
+    }
+    runs.set("blocked", createRun("blocked", "queued", "chat.post_commit.effect"));
+    runs.set("ready", createRun("ready", "queued", "chat.post_commit.effect"));
+    const service = new DurableRunService(createContext(runs, [], []) as unknown as ServiceContext, {
+      backgroundTasks: new Set<Promise<void>>(),
+      workflowRegistry: {
+        executeWorkflow: vi.fn(),
+        isWorkflowRecoverable: () => ({ recoverable: true }),
+        markWorkflowUnrecoverable: vi.fn(),
+        isWorkflowReadyToClaim: async (run) => run.runId !== "blocked",
+      },
+    });
+    const worker = service as unknown as {
+      claimNextQueuedRun(ids: Set<string>): Promise<DurableRunRecord | undefined>;
+    };
+    const hints = new Set(["blocked", "ready", "missing"]);
+    expect((await worker.claimNextQueuedRun(hints))?.runId).toBe("ready");
+    expect(runs.get("blocked")?.status).toBe("queued");
+    runs.set("ready", createRun("ready", "queued", "chat.post_commit.effect"));
+    expect((await worker.claimNextQueuedRun(hints))?.runId).toBe("older");
+    expect(hints.size).toBe(0);
+  });
+
   it("backs off a queued run whose claim check keeps failing instead of re-reporting it every poll", async () => {
     const runs = new Map<string, DurableRunRecord>([
       ["run-poison", createRun("run-poison", "queued", "connector.delivery")],
@@ -1691,6 +1719,41 @@ describe("DurableRunService", () => {
     runs.set(fixture.run.runId, fixture.run);
     await expect(pending).resolves.toMatchObject({ recoveryOutcome: "released", durableRunId: fixture.run.runId });
     expect(fixture.admission.status).toBe("completed");
+  });
+
+  it("backs off unchanged admission reads and treats local wakes only as hints", async () => {
+    const fixture = createAdmittedChatRuntimeFixture({ runId: "still-active", status: "running" });
+    const context = createContext(new Map([[fixture.run.runId, fixture.run]]), [], []);
+    await installAdmittedChatRuntimeFixture(context, fixture);
+    const service = new DurableRunService(context as unknown as ServiceContext);
+    const reads = vi.spyOn(context.storage.durableRuns, "getRun");
+    const worker = service as unknown as {
+      signalAdmissionProgress(id: string): void;
+      admissionWaiters: Map<string, Set<() => void>>;
+    };
+    vi.useFakeTimers();
+    try {
+      const pending = service.awaitTerminalChatAdmissionRelease({
+        runId: fixture.run.runId,
+        sessionId: fixture.admission.sessionId,
+        turnId: fixture.admission.turnId,
+        timeoutMs: 1000,
+      });
+      await vi.advanceTimersByTimeAsync(800);
+      expect(reads).toHaveBeenCalledTimes(6);
+      worker.signalAdmissionProgress("another-run");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveBeenCalledTimes(6);
+      worker.signalAdmissionProgress(fixture.run.runId);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveBeenCalledTimes(7);
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(pending).resolves.toMatchObject({ recoveryOutcome: "not_terminal" });
+      expect(fixture.admission.status).toBe("active");
+      expect(worker.admissionWaiters.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns a bounded non-release outcome while canonical durable admission remains active", async () => {
@@ -5596,8 +5659,11 @@ function createContext(
             resolutionNote: row.resolution_note,
           })),
         listRuns: () => [...runs.values()],
-        listRunIdsByStatus: (status: DurableRunRecord["status"]) =>
-          [...runs.values()].filter((run) => run.status === status).map((run) => run.runId),
+        listRunIdsByStatus: (status: DurableRunRecord["status"], limit = 500) =>
+          [...runs.values()]
+            .filter((run) => run.status === status)
+            .slice(0, limit)
+            .map((run) => run.runId),
         listPendingLinkedFinalizationRunIds: (limit = 500, afterRunId?: string) =>
           [...runs.values()]
             .filter(

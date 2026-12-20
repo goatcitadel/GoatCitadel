@@ -2497,6 +2497,8 @@ export interface ChatSessionCoreStateResponse {
 }
 
 export interface ChatThreadResponse {
+  /** Only the recent suffix is present. Reconcile with the canonical thread before treating it as complete. */
+  historyPending?: boolean;
   sessionId: string;
   activeLeafTurnId?: string;
   selectedTurnId?: string;

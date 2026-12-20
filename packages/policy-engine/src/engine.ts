@@ -786,6 +786,19 @@ export class ToolPolicyEngine {
     return toToolAccessEvaluateResponse(input.toolName, evaluation);
   }
 
+  /**
+   * One advisory prompt build only. Share repository reads, never verdicts.
+   * A rejected read stays rejected for the pass. Dispatch, approval replay and
+   * ordinary inspection have no access to this snapshot.
+   */
+  public createPromptCatalogInspector(): ToolPolicyEngine["inspectAccess"] {
+    const reads = new Map<string, Promise<ToolGrantRecord[]>>();
+    return async (input, options) => {
+      const evaluation = await this.evaluateAccessInternal(input, options, undefined, false, false, reads);
+      return toToolAccessEvaluateResponse(input.toolName, evaluation);
+    };
+  }
+
   /** Advisory probe called after Gateway confirms a bound Auto session. */
   public async inspectManagedProjectFileAccess(input: ToolAccessEvaluateRequest): Promise<ToolAccessEvaluateResponse> {
     const allowsRoutineAuto = ["project.files.list", "project.files.read", "project.files.save"].includes(
@@ -1733,6 +1746,7 @@ export class ToolPolicyEngine {
     reservation?: ExecutionGrantReservation,
     nativeInstallation = false,
     managedFile = false,
+    promptGrantReads?: Map<string, Promise<ToolGrantRecord[]>>,
   ): Promise<AccessEvaluation> {
     const {
       mappedTarget,
@@ -1848,7 +1862,13 @@ export class ToolPolicyEngine {
     }
     const wardRequiresApproval = rawWardEffect === "require_approval";
 
-    const selectedGrant = await this.resolveGrantDecision(request, toolDef, mappedTarget?.policyToolName, reservation);
+    const selectedGrant = await this.resolveGrantDecision(
+      request,
+      toolDef,
+      mappedTarget?.policyToolName,
+      reservation,
+      promptGrantReads,
+    );
     // Installation is infrastructure provisioning: ordinary allow grants cannot
     // widen its effective policy. Scoped deny grants remain authoritative.
     const grantDecision = nativeInstallation && selectedGrant?.decision === "allow" ? undefined : selectedGrant;
@@ -2300,6 +2320,7 @@ export class ToolPolicyEngine {
     toolDef?: ToolDefinition,
     policyToolName?: string,
     reservation?: ExecutionGrantReservation,
+    promptGrantReads?: Map<string, Promise<ToolGrantRecord[]>>,
   ): Promise<GrantDecision | undefined> {
     const scoped = buildScopeCandidates(request);
     // Scope reads are independent. Resolve them concurrently, then flatten in the
@@ -2307,15 +2328,21 @@ export class ToolPolicyEngine {
     // Deny-wins remains order-independent and is applied only after every scope has
     // contributed its active grants.
     const grantsByScope = await Promise.all(
-      scoped.map(async (candidate) =>
-        (await this.storage.toolGrants.listActive(candidate.scope, candidate.scopeRef)).filter(
+      scoped.map(async (candidate) => {
+        const key = candidate.scope + ":" + candidate.scopeRef;
+        let read = promptGrantReads?.get(key);
+        if (!read) {
+          read = this.storage.toolGrants.listActive(candidate.scope, candidate.scopeRef);
+          promptGrantReads?.set(key, read);
+        }
+        return (await read).filter(
           (grant) =>
             grant.scope === candidate.scope &&
             grant.scopeRef === candidate.scopeRef &&
             (matchesToolPattern(grant.toolPattern, request.toolName) ||
               (policyToolName !== undefined && matchesToolPattern(grant.toolPattern, policyToolName))),
-        ),
-      ),
+        );
+      }),
     );
     const reservedGrant = reservation?.grant;
     if (reservedGrant) {

@@ -146,6 +146,7 @@ export function updateThreadFromStreamChunk(
       return current.turns.slice(0, parentIndex + 1);
     })();
     return {
+      ...current,
       sessionId,
       activeLeafTurnId: chunk.turnId,
       selectedTurnId: chunk.turnId,

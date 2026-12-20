@@ -253,7 +253,11 @@ export async function searchIngestedContext(input: {
   const docs = await input.storage.knowledge.listDocuments(namespace, 500, { excludeMemory: true });
   const docById = new Map(docs.filter((doc) => doc.sourceType !== "memory").map((doc) => [doc.docId, doc] as const));
   const items: RetrievedContextChunk[] = [];
-  for (const chunk of await input.storage.knowledge.listChunksByNamespace(namespace, 2000, { excludeMemory: true })) {
+  const chunks = await input.storage.knowledge.listChunksByNamespace(namespace, 2000, {
+    excludeMemory: true,
+    omitEmbeddings: true,
+  });
+  for (const chunk of chunks) {
     const doc = docById.get(chunk.docId);
     if (!doc) {
       continue;

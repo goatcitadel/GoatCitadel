@@ -10,7 +10,7 @@ it("excludes private memory documents and chunks before ordinary knowledge limit
   const repo = new KnowledgeRepository(databases.open({ dbPath: databases.path("private-knowledge") }));
   const publicDoc = repo.createDocumentWithChunks(
     { namespace: "shared", sourceType: "text", sourceRef: "public", title: "Public reference" },
-    [{ content: "PUBLIC_CANARY" }],
+    [{ content: "PUBLIC_CANARY", embedding: [0.25, 0.75], embeddingMetadata: { model: "fixture" } }],
     "2026-01-01T00:00:00.000Z",
   );
   const privateDocs = Array.from({ length: 5 }, (_, index) =>
@@ -33,10 +33,13 @@ it("excludes private memory documents and chunks before ordinary knowledge limit
       repo.listDocuments(namespace, 1, options).map((item) => item.docId),
       [publicDoc.document.docId],
     );
-    assert.deepEqual(
-      repo.listChunksByNamespace(namespace, 1, options).map((item) => item.docId),
-      [publicDoc.document.docId],
-    );
+    const [full] = repo.listChunksByNamespace(namespace, 1, options);
+    assert.equal(full?.docId, publicDoc.document.docId);
+    assert.deepEqual(full?.embedding, [0.25, 0.75]);
+    assert.deepEqual(full?.embeddingMetadata, { model: "fixture" });
+    assert.deepEqual(repo.listChunksByNamespace(namespace, 1, { ...options, omitEmbeddings: true }), [
+      { ...full, embedding: undefined, embeddingMetadata: undefined },
+    ]);
   }
   for (const item of privateDocs) assert.deepEqual(repo.listChunksByDocument(item.document.docId, 5, options), []);
   assert.equal(repo.listChunksByDocument(publicDoc.document.docId, 5, options).length, 1);

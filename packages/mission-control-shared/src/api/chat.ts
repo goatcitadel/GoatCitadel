@@ -642,16 +642,24 @@ export async function removeThreadKnowledgeAttachment(
 
 export async function fetchChatSessionCoreState(
   sessionId: string,
-  options: { includeThread?: boolean } = {},
+  options: { includeThread?: boolean; initialWindow?: boolean; signal?: AbortSignal } = {},
 ): Promise<ChatSessionCoreStateResponse> {
   const query = options.includeThread === false ? "?includeThread=false" : "";
-  return request<ChatSessionCoreStateResponse>(
-    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/core-state${query}`,
-  );
+  const path = `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/core-state${query}`;
+  const { signal } = options;
+  // An older Gateway ignores this preference and returns the full thread. Its
+  // strict query parser would reject a new parameter before reading session state.
+  if (options.initialWindow && options.includeThread !== false) {
+    return request(path, { signal, headers: { Prefer: "goatcitadel-recent-turns" } });
+  }
+  return signal ? request(path, { signal }) : request(path);
 }
 
-export async function fetchChatThread(sessionId: string): Promise<ChatThreadResponse> {
-  return request<ChatThreadResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/thread`);
+export async function fetchChatThread(
+  sessionId: string,
+  options?: { signal?: AbortSignal },
+): Promise<ChatThreadResponse> {
+  return request<ChatThreadResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/thread`, options);
 }
 
 export async function fetchChatPendingApprovals(sessionId: string): Promise<{

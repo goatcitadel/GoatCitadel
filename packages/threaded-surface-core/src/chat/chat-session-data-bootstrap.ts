@@ -185,15 +185,15 @@ export type ChatSessionDataInput = {
   catalogEnabled?: boolean;
 };
 export type ChatCoreLoadOptions = {
+  initialWindow?: boolean;
+  signal?: AbortSignal;
   background?: boolean;
   includeThread?: boolean;
 };
 export type ChatSecondaryLoadOptions = {
   background?: boolean;
 };
-export type ChatSessionLoadOptions = {
-  background?: boolean;
-  includeThread?: boolean;
+export type ChatSessionLoadOptions = ChatCoreLoadOptions & {
   deferSecondary?: boolean;
 };
 export type ChatViewRefreshOptions = {
