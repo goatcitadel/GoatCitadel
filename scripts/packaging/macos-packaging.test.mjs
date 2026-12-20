@@ -399,17 +399,16 @@ test("release bundle wires managed-runtime identity through launcher and both he
   assert.match(launcher, /"--strictPort"/);
 });
 
-test("release workflow carries experimental macOS and Linux packaging promotion lanes", () => {
-  const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release-installers.yml"), "utf8");
-  assert.match(workflow, /name:\s*Release Installers and Bundles/);
-  assert.match(workflow, /pnpm package:macos --target macos-arm64/);
-  assert.match(workflow, /macos-sign-notarize:[\s\S]*xcrun notarytool submit/);
-  assert.doesNotMatch(
-    workflow.match(/\n  macos-build-inputs:\n([\s\S]*?)(?=\n  macos-sign-notarize:\n)/)?.[1] ?? "",
-    /\$\{\{ secrets\./,
-  );
-  assert.match(workflow, /macos-arm64-experimental-release-assets/);
-  assert.match(workflow, /pnpm package:bundle --target linux-x64 --skip-desktop/);
-  assert.match(workflow, /linux-x64-experimental-release-assets/);
-  assert.match(workflow, /GoatCitadel-\$\{PACKAGE_VERSION\}-linux-x64\.tar\.gz/);
+test("experimental macOS and Linux packaging stays manual and separate from Windows promotion", () => {
+  const readWorkflow = (name) => fs.readFileSync(path.join(repoRoot, ".github", "workflows", name), "utf8");
+  const stable = readWorkflow("release-installers.yml");
+  const smoke = readWorkflow("experimental-packaging.yml");
+  assert.match(stable, /name:\s*Release Installers and Bundles/);
+  assert.doesNotMatch(stable, /macos-|linux-x64|notarytool|\.dmg|\.tar\.gz/);
+  assert.match(smoke, /^on:\s*workflow_dispatch:\s*permissions:/mu);
+  assert.match(smoke, /pnpm package:macos --target macos-arm64/);
+  assert.match(smoke, /pnpm package:bundle --target linux-x64 --skip-desktop/);
+  assert.match(smoke, /hdiutil verify/);
+  assert.match(smoke, /sha256sum -c/);
+  assert.doesNotMatch(smoke, /secrets\.|environment:|: write|notarytool|gh release|action-gh-release/u);
 });

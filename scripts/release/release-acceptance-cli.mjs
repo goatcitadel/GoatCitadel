@@ -162,7 +162,7 @@ async function selectRunForCommit(repository, commit, workflowFile, token) {
   return fetchReleaseCommitRun(url, { commit, token });
 }
 
-function readRecord(filePath) {
+export function readRecord(filePath) {
   const resolved = path.resolve(filePath);
   const named = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true });
   if (!named?.isFile()) throw new Error(`The acceptance record is missing: ${resolved}`);

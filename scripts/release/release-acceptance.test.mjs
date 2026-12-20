@@ -389,13 +389,13 @@ test("the evidence names match what the installer and live workflows upload", ()
   assert.match(live, /path\.join\(evidence, `\$\{name\}\.json`\)/u);
 });
 
-test("a v tag cannot reach signing or publication without the acceptance gate", () => {
+test("the controller-created v1.0.0 tag cannot reach signing or publication without acceptance", () => {
   const workflow = workflowText("release-installers.yml");
   const gate = workflowJobBlock(workflow, "release-acceptance");
   assert.ok(gate, "release-acceptance job should exist");
   assert.match(
     gate,
-    /if: \$\{\{ github\.event_name == 'push' && github\.repository == 'goatcitadel\/GoatCitadel' && startsWith\(github\.ref, 'refs\/tags\/v'\) \}\}/u,
+    /if: \$\{\{ github\.event_name == 'push' && github\.repository == 'goatcitadel\/GoatCitadel' && github\.ref == 'refs\/tags\/v1\.0\.0' \}\}/u,
   );
   assert.match(gate, /permissions:\s*\n\s*actions: read\s*\n\s*contents: read\s*\n\s*id-token: none/u);
   assert.doesNotMatch(gate, /environment:|secrets\.(?!GITHUB_TOKEN)|continue-on-error/u);
@@ -416,7 +416,7 @@ test("a v tag cannot reach signing or publication without the acceptance gate", 
   assert.ok(requiredSteps.every((step) => step.includes("if: ${{ steps.scope.outputs.required == 'true' }}")));
 
   const inputs = workflowJobBlock(workflow, "release-inputs");
-  assert.match(inputs, /needs:\s*\n\s*- release-acceptance\s*\n\s*- windows\s*\n\s*- linux\s*\n\s*- macos/u);
+  assert.match(inputs, /needs:\s*\n\s*- release-acceptance\s*\n\s*- windows\s*\n\s*if:/u);
   const assemble = workflowJobBlock(workflow, "release-assemble");
   assertInOrder(assemble, [
     "release-acceptance-cli.mjs scope",
@@ -435,8 +435,8 @@ test("no job in the release environment can use signing credentials before the a
   const releaseJobs = [...jobs]
     .filter(([, { block }]) => /^ {4}environment: release$/mu.test(block))
     .map(([name]) => name);
-  for (const signer of ["windows-component-sign", "windows-installer-sign", "macos-sign-notarize"]) {
-    assert.ok(releaseJobs.includes(signer), `${signer} should run in the release environment`);
+  for (const signer of ["windows-component-sign", "windows-installer-sign"]) {
+    assert.match(jobs.get(signer).block, /uses: \.\/\.github\/workflows\/windows-release-sign\.yml/u);
     assert.ok(
       jobs.get(signer).needs.includes("release-acceptance"),
       `${signer} should need release-acceptance directly`,

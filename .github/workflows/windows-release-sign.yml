@@ -1,0 +1,255 @@
+name: Sign Windows release files
+
+# This reusable workflow is the only Azure workload identity. Restrict federation
+# to its job_workflow_ref as well as the repository and release environment.
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+jobs:
+  sign:
+    if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
+    environment: release
+    # The signing action runs on x64 even for native Windows ARM64 binaries.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-x64, windows-arm64]
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      TARGET: ${{ matrix.target }}
+      STAGE: ${{ inputs.stage }}
+      PUBLISHER: ${{ vars.WINDOWS_MSIX_PUBLISHER }}
+      PROFILE_EKU: ${{ vars.WINDOWS_SIGNING_PROFILE_EKU }}
+    steps:
+      - name: Require externally protected release environment
+        shell: bash
+        env:
+          RELEASE_TRUST_READY: ${{ vars.GOATCITADEL_RELEASE_TRUST_READY }}
+          CONTROLLER_BOT_ID: ${{ vars.GOATCITADEL_RELEASE_BOT_ID }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TRUST_READY" = "true"
+          test "$GITHUB_REF_PROTECTED" = "true"
+          test "$GITHUB_WORKFLOW_REF" = "goatcitadel/GoatCitadel/.github/workflows/release-installers.yml@$GITHUB_REF"
+          [[ "$CONTROLLER_BOT_ID" =~ ^[1-9][0-9]+$ && "$GITHUB_ACTOR_ID" == "$CONTROLLER_BOT_ID" ]]
+          [[ "$STAGE" == "component" || "$STAGE" == "installer" ]]
+          [[ -n "$PUBLISHER" && "$PROFILE_EKU" =~ ^1\.3\.6\.1\.4\.1\.311\.97(\.[0-9]+){4,}$ ]]
+          [[ "$ENDPOINT" =~ ^https://[a-z0-9-]+\.codesigning\.azure\.net/?$ ]]
+          [[ -n "$ACCOUNT" && -n "$PROFILE" ]]
+
+      - name: Download the exact signing input from this workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-${{ inputs.stage }}-input-${{ matrix.target }}
+          path: signing-input
+
+      - name: Check the inventory and digests before requesting an identity
+        id: admit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:GITHUB_WORKSPACE 'signing-input'
+          if ($env:STAGE -cnotin 'component', 'installer' -or $env:TARGET -cnotin 'windows-x64', 'windows-arm64') {
+            throw 'Invalid Windows signing request.'
+          }
+          $components = $env:STAGE -ceq 'component'
+          $exe = if ($components) { 'GoatCitadel-Mission-Control-Windows.exe' } else { "GoatCitadel-Setup-$env:TARGET.exe" }
+          $msix = 'GoatCitadel-Mission-Control-Windows-Identity.msix'
+          $limits = @{
+            $exe = if ($components) { 2147483648 } else { 4294967296 }
+            "$exe.sha256" = 512
+            $msix = 2147483648
+            'identity-manifest.json' = 4194304
+          }
+          if (!$components) {
+            $limits["$msix.sha256"] = 512
+            $limits['app/release-manifest.json'] = 16777216
+          }
+          $items = @(Get-ChildItem -LiteralPath $root -Force)
+          if (!$components) {
+            $app = Get-Item -LiteralPath (Join-Path $root 'app') -Force
+            if (!$app.PSIsContainer -or ($app.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'Invalid manifest directory.'
+            }
+            $items += @(Get-ChildItem -LiteralPath $app.FullName -Force)
+          }
+          $expected = @($limits.Keys)
+          if (!$components) { $expected += 'app' }
+          $actual = @($items | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') })
+          if (!$actual.Count -or (Compare-Object $expected $actual -CaseSensitive)) { throw 'Unexpected signing inventory.' }
+          foreach ($key in $limits.Keys) {
+            $file = Get-Item -LiteralPath (Join-Path $root $key) -Force
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $file.Length -le 0 -or $file.Length -gt $limits[$key]) { throw "Invalid signing input $key" }
+          }
+          $executable = Join-Path $root $exe
+          $identity = Join-Path $root $msix
+          $expectedHash = (Get-Content -LiteralPath "$executable.sha256" -Raw).Trim()
+          if ($expectedHash -cne (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash) { throw 'EXE digest mismatch.' }
+          if ($components) {
+            # The host is target-native. The Inno installer stub has its own architecture.
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($executable))
+            try {
+              if ($reader.ReadUInt16() -ne 0x5a4d) { throw 'Invalid Windows host.' }
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadUInt32()
+              $machine = if ($env:TARGET -ceq 'windows-arm64') { 0xaa64 } else { 0x8664 }
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+                throw 'Wrong Windows host architecture.'
+              }
+            } finally { $reader.Dispose() }
+          }
+          $manifest = Get-Content -LiteralPath (Join-Path $root 'identity-manifest.json') -Raw | ConvertFrom-Json -Depth 16
+          foreach ($key in 'fileName', 'publisher', 'packageName', 'version', 'sha256') {
+            if ($manifest.$key -isnot [string]) { throw "Invalid identity field $key." }
+          }
+          $hash = (Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.signed -isnot [bool] -or $manifest.signed -eq $components -or
+              $manifest.fileName -cne $msix -or $manifest.publisher -cne $env:PUBLISHER -or
+              $manifest.packageName -cne 'GoatCitadel.MissionControl.Windows' -or
+              $manifest.version -cne "$($env:RELEASE_TAG.Substring(1)).0" -or $manifest.sha256 -cne $hash) {
+            throw 'Identity input does not match the signing stage, publisher, version or digest.'
+          }
+          $files = @($executable)
+          if ($components) {
+            $files += $identity
+          } else {
+            $runtime = Get-Content -LiteralPath (Join-Path $root 'app/release-manifest.json') -Raw | ConvertFrom-Json -Depth 64
+            foreach ($key in 'target', 'sourceCommit', 'version') {
+              if ($runtime.$key -isnot [string]) { throw "Invalid runtime field $key." }
+            }
+            if ($runtime.target -cne $env:TARGET -or $runtime.sourceCommit -cne $env:GITHUB_SHA -or
+                $runtime.version -cne $env:RELEASE_TAG.Substring(1) -or $runtime.sourceModified -isnot [bool] -or
+                $runtime.sourceModified -or
+                (Get-Content -LiteralPath "$identity.sha256" -Raw).Trim() -cne "$hash *$msix") {
+              throw 'Installer input does not match the runtime target, source, version or MSIX checksum.'
+            }
+          }
+          # These absolute names come only from this workflow, never the downloaded JSON.
+          "files=$($files -join ',')" >> $env:GITHUB_OUTPUT
+
+      - name: Verify live release tag still resolves to this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == "push" ]]
+          [[ "$GITHUB_REPOSITORY" == "goatcitadel/GoatCitadel" ]]
+          [[ "$GITHUB_REF" == "refs/tags/${RELEASE_TAG}" ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]{0,79}$ ]]
+          [[ "$RELEASE_TAG" != *".."* ]]
+          REMOTE_REFS=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")
+          DIRECT_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
+          PEELED_SHA=$(awk -v ref="refs/tags/${RELEASE_TAG}^{}" '$2 == ref { print $1 }' <<< "$REMOTE_REFS")
+          LIVE_SHA="${PEELED_SHA:-$DIRECT_SHA}"
+          [[ -n "$DIRECT_SHA" && "$LIVE_SHA" == "$GITHUB_SHA" ]]
+
+      - name: Exchange the isolated Windows signer identity
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign and timestamp only the admitted files
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          cache-dependencies: false
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: ${{ steps.admit.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Verify the timestamp, publisher and profile on both files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signtool = Get-ChildItem -LiteralPath $sdkRoot -Recurse -Filter 'signtool.exe' -ErrorAction Stop |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object -Property @{Expression={[Version]($_.Directory.Parent.Name)}; Descending=$true} |
+            Select-Object -ExpandProperty FullName -First 1
+          if (!$signtool) { throw 'Windows SDK signtool.exe missing.' }
+          $components = $env:STAGE -ceq 'component'
+          $exe = if ($components) { 'GoatCitadel-Mission-Control-Windows.exe' } else { "GoatCitadel-Setup-$env:TARGET.exe" }
+          $executable = Join-Path 'signing-input' $exe
+          $identity = Join-Path 'signing-input' 'GoatCitadel-Mission-Control-Windows-Identity.msix'
+          $leaf = $null
+          foreach ($file in @($executable, $identity)) {
+            & $signtool verify /pa /all /tw $file
+            if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for $file" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            $certificate = $signature.SignerCertificate
+            $ekus = @($certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } |
+              ForEach-Object { $_.EnhancedKeyUsages } | ForEach-Object { $_.Value })
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                '1.3.6.1.4.1.311.97.1.0' -cnotin $ekus -or '1.3.6.1.5.5.7.3.3' -cnotin $ekus -or
+                $certificate.Subject -cne $env:PUBLISHER -or $env:PROFILE_EKU -cnotin $ekus -or
+                !$certificate.Thumbprint -or ($leaf -and $leaf -cne $certificate.Thumbprint)) {
+              throw "Untrusted signature, timestamp, profile or certificate rotation for $file"
+            }
+            $leaf = $certificate.Thumbprint
+          }
+          $signed = if ($components) { $identity } else { $executable }
+          $hash = (Get-FileHash -LiteralPath $signed -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$signed.sha256" -Value "$hash *$(Split-Path $signed -Leaf)" -Encoding ascii
+          if ($components) {
+            $path = 'signing-input/identity-manifest.json'
+            $manifest = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $manifest.signed = $true
+            $manifest.sha256 = $hash
+            $manifest.createdAt = [DateTime]::UtcNow.ToString('o')
+            $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+          }
+
+      - name: Upload signed Windows components
+        if: inputs.stage == 'component'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-signed-components-${{ matrix.target }}
+          path: |
+            signing-input/GoatCitadel-Mission-Control-Windows.exe
+            signing-input/GoatCitadel-Mission-Control-Windows-Identity.msix
+            signing-input/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
+            signing-input/identity-manifest.json
+          if-no-files-found: error
+
+      - name: Upload signed Windows release input
+        if: inputs.stage == 'installer'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-signed-release-${{ matrix.target }}
+          path: |
+            signing-input/GoatCitadel-Setup-${{ matrix.target }}.exe
+            signing-input/GoatCitadel-Setup-${{ matrix.target }}.exe.sha256
+            signing-input/GoatCitadel-Mission-Control-Windows-Identity.msix
+            signing-input/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256
+            signing-input/identity-manifest.json
+            signing-input/app/release-manifest.json
+          if-no-files-found: error

@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { RELEASE_ASSETS, WINDOWS_TARGETS as REQUIRED_RUNTIME_PAYLOAD_TARGETS } from "./windows-release-inventory.mjs";
+import { RELEASE_PROOF_WORKFLOW_FILE, RELEASE_PROOF_COVERED_LANES, REQUIRED_LANE_SPECS } from "./release-proof-policy.mjs";
 import { PACKAGING_TARGETS } from "../packaging/lib/packaging-targets.mjs";
 import {
   RELEASE_DETACHED_METADATA_FILES,
@@ -33,74 +35,12 @@ const repoRoot = path.resolve(scriptDir, "../..");
 const EXPECTED_REPOSITORY = "goatcitadel/GoatCitadel";
 const EXPECTED_RELEASE_WORKFLOW_NAME = "Release Installers and Bundles";
 const EXPECTED_RELEASE_WORKFLOW_FILE = ".github/workflows/release-installers.yml";
-const REQUIRED_RUNTIME_PAYLOAD_TARGETS = Object.freeze(["windows-x64", "windows-arm64"]);
 const MAX_RELEASE_ASSETS = 256;
 const MAX_RELEASE_ARTIFACT_DIRECTORIES = 1_024;
 const MAX_RELEASE_ASSET_PATH_BYTES = 240;
 const MAX_CERTIFICATE_BYTES = 2 * 1024 * 1024;
 const MAX_HOSTILE_SANDBOX_PROOF_BYTES = 2 * 1024 * 1024;
 const WINDOWS_RESERVED_BASENAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-
-const RELEASE_PROOF_WORKFLOW_FILE = "verification-1-0-release-proof.yml";
-const RELEASE_PROOF_COVERED_LANES = [
-  "verify:runtime:truth",
-  "verify:chat-evolution",
-  "verify:mesh:readiness",
-  "verify:auth:matrix",
-  "verify:desktop",
-  "verify:code-mode:sandbox",
-  "verify:code-mode:hostile-sandbox",
-  "verify:agentic:governance",
-  "verify:agentic:proof",
-  "verify:orchestration:perf",
-  "verify:channels:runtime",
-  "verify:extensions:package",
-  "verify:a2a:full",
-  "verify:ui:parity",
-  "verify:memory:truth",
-  "verify:realtime:truth",
-  "verify:architecture:metrics",
-  "verify:operator:proof",
-  "verify:durable:recovery",
-  "verify:surface:regression",
-  "verify:visual:regression",
-  "verify:backup:roundtrip",
-  "verify:catalog:parity",
-  "verify:api:compat",
-];
-const RELEASE_PROOF_COVERED_LANE_NAMES = new Set(RELEASE_PROOF_COVERED_LANES);
-const REQUIRED_LANE_SPECS = [
-  { name: "verify:fast", workflowFile: "verification-fast.yml", required: true },
-  { name: "verify:runtime:truth", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:chat-evolution", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:mesh:readiness", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:auth:matrix", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:desktop", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:code-mode:sandbox", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:code-mode:hostile-sandbox", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:agentic:governance", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:agentic:proof", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:orchestration:perf", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:channels:runtime", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:extensions:package", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:ui:parity", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:memory:truth", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:realtime:truth", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:architecture:metrics", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:operator:proof", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:durable:recovery", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:surface:regression", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:visual:regression", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:backup:roundtrip", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:catalog:parity", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:api:compat", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "verify:a2a:full", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true },
-  { name: "docs:check", workflowFile: "verification-fast.yml", required: true },
-  { name: "security:trivy", workflowFile: "security-trivy.yml", required: true },
-].map((spec) => ({
-  ...spec,
-  releaseProofCovered: RELEASE_PROOF_COVERED_LANE_NAMES.has(spec.name),
-}));
 
 const PARITY_CLOSURE_CHECKS = [
   {
@@ -240,7 +180,7 @@ const releaseWorkflow = validateReleaseWorkflowTruth({
   commit,
 });
 const releaseFiles = listFiles(artifactsDir);
-validateFixedReleaseAssetInventory(releaseFiles.map((filePath) => releaseRelativePath(artifactsDir, filePath)), version);
+validateFixedReleaseAssetInventory(releaseFiles.map((filePath) => releaseRelativePath(artifactsDir, filePath)));
 const requiredLanes = await resolveRequiredLanes({ commit, repository });
 const releaseAssets = await Promise.all(releaseFiles.map((filePath) => fileRecord(filePath, artifactsDir)));
 const runtimePayloads = await resolveRuntimePayloads({
@@ -446,9 +386,9 @@ function validateRepository(value) {
   return value;
 }
 
-function validateFixedReleaseAssetInventory(relativePaths, version) {
+function validateFixedReleaseAssetInventory(relativePaths) {
   const actual = [...relativePaths].sort(compareStrings);
-  const expected = fixedReleaseAssetPaths(version);
+  const expected = RELEASE_ASSETS;
   if (
     actual.length !== expected.length ||
     new Set(actual.map((item) => item.toLowerCase())).size !== actual.length ||
@@ -458,31 +398,6 @@ function validateFixedReleaseAssetInventory(relativePaths, version) {
       `Release assets must match the fixed closed-world inventory. Expected: ${expected.join(", ")}; received: ${actual.join(", ")}.`,
     );
   }
-}
-
-function fixedReleaseAssetPaths(version) {
-  const signedArtifacts = [
-    "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe",
-    "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
-    "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz`,
-    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg`,
-  ];
-  return [
-    ...signedArtifacts,
-    ...signedArtifacts.flatMap((artifactPath) => [`${artifactPath}.sig`, `${artifactPath}.pem`]),
-    "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sha256",
-    "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256",
-    "windows-x64-release-assets/identity-manifest.json",
-    "windows-x64-release-assets/app/release-manifest.json",
-    "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe.sha256",
-    "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256",
-    "windows-arm64-release-assets/identity-manifest.json",
-    "windows-arm64-release-assets/app/release-manifest.json",
-    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz.sha256`,
-    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg.sha256`,
-  ].sort(compareStrings);
 }
 
 function validateReleaseWorkflowTruth({ repository, tag, commit }) {

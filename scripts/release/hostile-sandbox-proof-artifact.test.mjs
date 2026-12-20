@@ -12,6 +12,7 @@ import {
   locateHostileSandboxProof,
   selectHostileSandboxProofRun,
 } from "./hostile-sandbox-proof-artifact.mjs";
+import { REQUIRED_LANE_SPECS } from "./release-proof-policy.mjs";
 
 const commit = "a".repeat(40);
 
@@ -128,17 +129,11 @@ test("the workflow downloads the selected run's lane artifact and passes its pro
   );
 
   // The helper selects the same lane, from the same workflow, as the writer.
-  assert.match(
-    writer,
-    new RegExp(`const RELEASE_PROOF_WORKFLOW_FILE = "${RELEASE_PROOF_WORKFLOW_FILE.replace(/\./gu, "\\.")}"`, "u"),
-  );
-  assert.match(
-    writer,
-    new RegExp(
-      `\\{ name: "${HOSTILE_SANDBOX_LANE_SPEC.name}", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true \\}`,
-      "u",
-    ),
-  );
+  assert.match(writer, /specs: REQUIRED_LANE_SPECS/u);
+  const lane = REQUIRED_LANE_SPECS.find((spec) => spec.name === HOSTILE_SANDBOX_LANE_SPEC.name);
+  assert.equal(lane?.workflowFile, RELEASE_PROOF_WORKFLOW_FILE);
+  assert.equal(lane.required, true);
+  assert.equal(lane.releaseProofCovered, true);
 
   // The lane writes the proof under its verification run and uploads artifacts/verification.
   assert.match(

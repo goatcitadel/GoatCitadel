@@ -17,6 +17,16 @@ import {
   summarizeRequiredLaneExactSha,
 } from "./release-certificate-proof.mjs";
 import { fixtureRecord } from "./release-acceptance.fixture.mjs";
+import { REQUIRED_LANE_SPECS, RELEASE_PROOF_COVERED_LANES, RELEASE_PROOF_WORKFLOW_FILE } from "./release-proof-policy.mjs";
+
+function assertRequiredReleaseLane(name) {
+  assert.deepEqual(REQUIRED_LANE_SPECS.find((lane) => lane.name === name), {
+    name,
+    workflowFile: RELEASE_PROOF_WORKFLOW_FILE,
+    required: true,
+    releaseProofCovered: true,
+  });
+}
 
 test("release workflow lookup follows pagination while preserving the endpoint and exact SHA", async () => {
   const endpoint = "https://api.github.com/repos/example/project/actions/workflows/verify.yml/runs?head_sha=abc&per_page=100";
@@ -92,16 +102,13 @@ const releaseProofRun = {
 };
 
 const MATERIAL_RELEASE_COMMAND_MARKERS = [
-  "signtool sign /fd SHA256 /f <pfx>",
-  "signtool verify /pa component-input/GoatCitadel-Mission-Control-Windows.exe",
-  "pnpm package:bundle --target linux-x64 --skip-desktop",
-  'tar -czf "<linux-tar>"',
-  'sha256sum -c "<linux-tar>.sha256"',
-  "codesign --verify --deep --strict --verbose=2",
-  'xcrun stapler staple "$OUTPUT_DMG"',
-  'xcrun stapler validate "$OUTPUT_DMG"',
-  'hdiutil verify "$OUTPUT_DMG"',
-  'shasum -a 256 "$OUTPUT_DMG" > "$OUTPUT_DMG.sha256"',
+  "Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 (OIDC, SHA256, RFC3161 http://timestamp.acs.microsoft.com) GoatCitadel-Mission-Control-Windows.exe GoatCitadel-Mission-Control-Windows-Identity.msix",
+  "signtool verify /pa /all /tw GoatCitadel-Mission-Control-Windows.exe",
+  "signtool verify /pa /all /tw GoatCitadel-Mission-Control-Windows-Identity.msix",
+  "pnpm package:bundle --target <windows-target>",
+  "pnpm package:windows --target <windows-target>",
+  "Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 (OIDC, SHA256, RFC3161 http://timestamp.acs.microsoft.com) GoatCitadel-Setup-<windows-target>.exe",
+  "signtool verify /pa /all /tw GoatCitadel-Setup-<windows-target>.exe",
   "FETCH_LICENSE=false CDXGEN_FETCH_PKG_METADATA=false env -u NODE_PATH node node_modules/@cyclonedx/cdxgen/bin/cdxgen.js",
   "node scripts/release/assemble-release-package.mjs --version <version> --tag <tag>",
   "--workflow verification-fast.yml --timeout-ms 7200000",
@@ -205,11 +212,12 @@ test("keeps direct-only lanes on their direct workflow even when umbrella proof 
 });
 
 test("release certificate treats verify:fast as direct-only proof", () => {
-  const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
-  const coveredBlock = writer.match(/const RELEASE_PROOF_COVERED_LANES = \[([\s\S]*?)\];/);
-  assert.ok(coveredBlock, "release proof covered lane list should be present");
-  assert.doesNotMatch(coveredBlock[1], /"verify:fast"/);
-  assert.match(writer, /\{ name: "verify:fast", workflowFile: "verification-fast\.yml", required: true \}/);
+  assert.deepEqual(REQUIRED_LANE_SPECS.find((lane) => lane.name === "verify:fast"), {
+    name: "verify:fast",
+    workflowFile: "verification-fast.yml",
+    required: true,
+    releaseProofCovered: false,
+  });
 });
 
 test("all lanes from the same workflow use a single observation", async () => {
@@ -253,35 +261,26 @@ test("release proof fails when either the required matrix or security job is ski
 });
 
 test("release proof requires measured orchestration performance", () => {
-  const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/verification-1-0-release-proof.yml", import.meta.url), "utf8");
-  assert.match(writer, /"verify:orchestration:perf"/);
-  assert.match(
-    writer,
-    /\{ name: "verify:orchestration:perf", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true \}/,
-  );
+  assertRequiredReleaseLane("verify:orchestration:perf");
   assert.match(workflow, /laneScript:\s*verify:orchestration:perf/);
 });
 
 test("every named 1.0 contract gate is required by the certificate and covered by its workflow", () => {
   const contract = fs.readFileSync(new URL("../../docs/1_0_CONTRACT.md", import.meta.url), "utf8")
     .split("## Release Gates")[1].split("## Source of Truth Order")[0];
-  const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
   const workflow = fs.readFileSync(
     new URL("../../.github/workflows/verification-1-0-release-proof.yml", import.meta.url),
     "utf8",
   );
-  const required = writer.match(/const REQUIRED_LANE_SPECS = \[([\s\S]*?)\]\.map/)[1];
-  const covered = writer.match(/const RELEASE_PROOF_COVERED_LANES = \[([\s\S]*?)\];/)[1];
   const matrix = new Set([...workflow.matchAll(/laneScript:\s*([^\s#]+)/gu)].map((match) => match[1]));
   const gates = [...contract.matchAll(/^- `(verify:[^`]+)` is green/gmu)].map((match) => match[1]);
   assert.ok(gates.length > 0);
   for (const gate of gates) {
-    assert.ok(required.includes(`{ name: "${gate}", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true }`), `${gate} must block certificate issuance`);
-    assert.ok(covered.includes(`"${gate}"`), `${gate} must be recorded as umbrella-covered`);
+    assertRequiredReleaseLane(gate);
     assert.ok(matrix.has(gate), `${gate} must run in the release-proof matrix`);
   }
-  assert.deepEqual(new Set([...covered.matchAll(/"(verify:[^"]+)"/gu)].map((match) => match[1])), matrix);
+  assert.deepEqual(new Set(RELEASE_PROOF_COVERED_LANES), matrix);
 });
 
 test("strict issuance rejects successful lanes with stale or missing selected proof SHAs", () => {
@@ -356,8 +355,6 @@ test("release commit evidence excludes pull-request and merge-queue runs even wh
 
 test("release certificate records parity closure gates for top 1.0 parity gaps", () => {
   const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
-  const coveredBlock = writer.match(/const RELEASE_PROOF_COVERED_LANES = \[([\s\S]*?)\];/);
-  assert.ok(coveredBlock, "release proof covered lane list should be present");
   for (const lane of [
     "verify:desktop",
     "verify:channels:runtime",
@@ -370,9 +367,9 @@ test("release certificate records parity closure gates for top 1.0 parity gaps",
   ]) {
     assert.match(writer, new RegExp(`lane: "${lane}"`));
   }
-  assert.match(coveredBlock[1], /"verify:desktop"/);
-  assert.match(coveredBlock[1], /"verify:channels:runtime"/);
-  assert.match(coveredBlock[1], /"verify:extensions:package"/);
+  for (const lane of ["verify:desktop", "verify:channels:runtime", "verify:extensions:package"]) {
+    assertRequiredReleaseLane(lane);
+  }
   assert.match(writer, /parityClosure:\s*buildParityClosureVerdict/);
   assert.match(writer, /coveredCommand:\s*"verify:install"/);
   assert.match(writer, /verdict:\s*blockers\.length === 0 \? "parity-ready" : "not parity-ready"/);
@@ -441,13 +438,7 @@ test("release certificate records operator truth proof and provider metadata gap
 
 test("release certificate requires hostile sandbox proof from the exact-SHA release lane", () => {
   const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
-  const coveredBlock = writer.match(/const RELEASE_PROOF_COVERED_LANES = \[([\s\S]*?)\];/);
-  assert.ok(coveredBlock, "release proof covered lane list should be present");
-  assert.match(coveredBlock[1], /"verify:code-mode:hostile-sandbox"/);
-  assert.match(
-    writer,
-    /\{ name: "verify:code-mode:hostile-sandbox", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true \}/,
-  );
+  assertRequiredReleaseLane("verify:code-mode:hostile-sandbox");
   assert.match(writer, /--hostile-sandbox-proof/);
   assert.match(writer, /hostileSandboxWindowsClaim/);
   assert.match(writer, /platformClaims\?\.win32/);
@@ -455,11 +446,7 @@ test("release certificate requires hostile sandbox proof from the exact-SHA rele
 });
 
 test("release certificate covers A2A full through the umbrella release proof", () => {
-  const writer = fs.readFileSync(new URL("./write-release-certificate.mjs", import.meta.url), "utf8");
-  const coveredBlock = writer.match(/const RELEASE_PROOF_COVERED_LANES = \[([\s\S]*?)\];/);
-  assert.ok(coveredBlock, "release proof covered lane list should be present");
-  assert.match(coveredBlock[1], /"verify:a2a:full"/);
-  assert.match(writer, /\{ name: "verify:a2a:full", workflowFile: RELEASE_PROOF_WORKFLOW_FILE, required: true \}/);
+  assertRequiredReleaseLane("verify:a2a:full");
 
   const workflow = fs.readFileSync(
     new URL("../../.github/workflows/verification-1-0-release-proof.yml", import.meta.url),
@@ -497,23 +484,23 @@ test("release package metadata locks release and packaging scripts with fail-clo
   assert.match(releaseDocs, certificateCommandPattern);
   assert.match(
     assembler,
-    /cosign sign-blob --yes --output-signature \$\{artifactPath\}\.sig --output-certificate \$\{artifactPath\}\.pem \$\{artifactPath\}/,
+    /cosign sign-blob --yes --bundle \$\{artifactPath\}\.sigstore\.json \$\{artifactPath\}/,
   );
   assert.match(
     assembler,
-    /cosign verify-blob --signature \$\{artifactPath\}\.sig --certificate \$\{artifactPath\}\.pem --certificate-oidc-issuer https:\/\/token\.actions\.githubusercontent\.com --certificate-identity <workflow-ref>[\s\S]*?--certificate-github-workflow-trigger push \$\{artifactPath\}/,
+    /cosign verify-blob --bundle \$\{artifactPath\}\.sigstore\.json --certificate-oidc-issuer https:\/\/token\.actions\.githubusercontent\.com --certificate-identity <workflow-ref>[\s\S]*?--certificate-github-workflow-trigger push \$\{artifactPath\}/,
   );
-  assert.match(assembler, /fixedSignedArtifactPaths\(input\.version\)\.flatMap/);
+  assert.match(assembler, /SIGNED_ARTIFACTS\.flatMap/);
   assert.doesNotMatch(assembler, /node scripts\/release\/sign-release-artifacts\.mjs --artifacts-dir <dir>/);
   assert.doesNotMatch(releaseDocs, /node scripts\/release\/sign-release-artifacts\.mjs/);
-  assert.match(releaseDocs, /cosign sign-blob --yes --output-signature <fixed-release-asset>\.sig/);
+  assert.match(releaseDocs, /cosign sign-blob --yes --bundle <fixed-release-asset>\.sigstore\.json/);
   for (const marker of MATERIAL_RELEASE_COMMAND_MARKERS) {
     assert.ok(assembler.includes(marker), `release metadata is missing material command marker: ${marker}`);
     assert.ok(releaseDocs.includes(marker), `release docs are missing material command marker: ${marker}`);
   }
   assert.match(
     releaseDocs,
-    /cosign verify-blob --signature <fixed-release-asset>\.sig[^\n]*--certificate-github-workflow-name "Release Installers and Bundles"[^\n]*--certificate-github-workflow-ref <tag-ref>[^\n]*--certificate-github-workflow-repository goatcitadel\/GoatCitadel[^\n]*--certificate-github-workflow-sha <commit-sha>[^\n]*--certificate-github-workflow-trigger push <fixed-release-asset>/,
+    /cosign verify-blob --bundle <fixed-release-asset>\.sigstore\.json[^\n]*--certificate-github-workflow-name "Release Installers and Bundles"[^\n]*--certificate-github-workflow-ref <tag-ref>[^\n]*--certificate-github-workflow-repository goatcitadel\/GoatCitadel[^\n]*--certificate-github-workflow-sha <commit-sha>[^\n]*--certificate-github-workflow-trigger push <fixed-release-asset>/,
   );
   assert.match(
     releaseDocs,
@@ -537,7 +524,7 @@ test("release package metadata locks release and packaging scripts with fail-clo
   );
 });
 
-test("release package preserves six exact signed artifact identities without basename collisions", (t) => {
+test("release package preserves four exact signed artifact identities without basename collisions", (t) => {
   const fixture = makeReleasePackageFixture(t);
   const changedInput = fixedSignedArtifactFixturePaths()[0];
   const preload = path.join(fixture.root, "change-source-after-copy.cjs");
@@ -559,7 +546,7 @@ fs.copyFileSync = (source, target, ...args) => {
   for (const relativePath of fixedSignedArtifactFixturePaths()) {
     const packagedPath = path.join(releaseRoot, "artifact", ...relativePath.split("/"));
     assert.equal(fs.readFileSync(packagedPath, "utf8"), `artifact:${relativePath}\n`);
-    for (const suffix of [".sha256", ".sig", ".pem"]) {
+    for (const suffix of [".sha256", ".sigstore.json"]) {
       assert.ok(fs.existsSync(`${packagedPath}${suffix}`));
     }
   }
@@ -585,8 +572,11 @@ fs.copyFileSync = (source, target, ...args) => {
       digest: { sha256 },
     })),
   );
-  assert.equal(metadata.artifacts.length, 6);
-  assert.equal(new Set(metadata.artifacts.map((record) => record.relativePath)).size, 6);
+  assert.equal(metadata.artifacts.length, 4);
+  assert.equal(new Set(metadata.artifacts.map((record) => record.relativePath)).size, 4);
+  for (const workflow of ["release-controller.yml", "windows-release-sign.yml", "release-candidate-acceptance.yml"]) {
+    assert.ok(metadata.lockedInputDigests.some((item) => item.path === ".github/workflows/" + workflow));
+  }
   assert.match(
     fs.readFileSync(path.join(fixture.artifactsDir, changedInput), "utf8"),
     /source changed after the copy$/u,
@@ -602,8 +592,7 @@ fs.copyFileSync = (source, target, ...args) => {
   for (const relativePath of [
     primary,
     `${primary}.sha256`,
-    `${primary}.sig`,
-    `${primary}.pem`,
+    `${primary}.sigstore.json`,
     "../provenance/slsa-attestation.json",
     "../provenance/build-metadata.json",
     `../${metadata.sbom}`,
@@ -619,8 +608,8 @@ fs.copyFileSync = (source, target, ...args) => {
   }
   assert.doesNotMatch(handoff, /\bdocs\//u);
   assert.equal(
-    metadata.buildCommands.filter((command) => command.startsWith("cosign sign-blob --yes --output-signature")).length,
-    6,
+    metadata.buildCommands.filter((command) => command.startsWith("cosign sign-blob --yes --bundle ") && !command.includes("release-certificate.json")).length,
+    4,
   );
   const certificateCommand = metadata.buildCommands.find((command) =>
     command.startsWith("node scripts/release/write-release-certificate.mjs "),
@@ -731,7 +720,7 @@ require("node:module").syncBuiltinESMExports();`,
 test("release package refuses a POSIX backslash alias for a signed artifact", { skip: process.platform === "win32" }, (t) => {
   const fixture = makeReleasePackageFixture(t);
   const relativePath = fixedSignedArtifactFixturePaths()[0];
-  for (const suffix of ["", ".sha256", ".sig", ".pem"]) {
+  for (const suffix of ["", ".sha256", ".sigstore.json"]) {
     fs.renameSync(
       path.join(fixture.artifactsDir, `${relativePath}${suffix}`),
       path.join(fixture.artifactsDir, `${relativePath.replaceAll("/", "\\")}${suffix}`),
@@ -742,19 +731,27 @@ test("release package refuses a POSIX backslash alias for a signed artifact", { 
   assert.match(result.stderr, /Unsafe release artifact path/u);
 });
 
-test("release artifact signing includes package identity, macOS DMGs, and Linux tarballs", () => {
-  const signer = fs.readFileSync(new URL("./sign-release-artifacts.mjs", import.meta.url), "utf8");
+test("Windows-only signing and packaging refuse unexpected experimental artifacts", (t) => {
+  const fixture = makeReleasePackageFixture(t);
   const assembler = fs.readFileSync(new URL("./assemble-release-package.mjs", import.meta.url), "utf8");
-  assert.match(signer, /entry\.name\.endsWith\("\.msix"\)/);
-  assert.match(signer, /entry\.name\.endsWith\("\.dmg"\)/);
-  assert.match(signer, /entry\.name\.endsWith\("\.tar\.gz"\)/);
-  assert.match(assembler, /entry\.name\.endsWith\("\.msix"\)/);
   assert.match(assembler, /package:windows-msix --allow-unsigned/);
-  assert.match(assembler, /signtool sign \/fd SHA256[\s\S]*component-input\/GoatCitadel-Mission-Control-Windows\.exe/);
-  assert.match(assembler, /signtool sign \/fd SHA256[\s\S]*installer-input\/GoatCitadel-Setup-<windows-target>\.exe/);
-  assert.match(assembler, /codesign --force --deep --options runtime/);
-  assert.match(assembler, /xcrun notarytool submit/);
-  assert.match(signer, /!result\.error && result\.status === 0/);
+  assert.match(assembler, /Azure\/artifact-signing-action@[a-f0-9]{40}/);
+  assert.doesNotMatch(assembler, /notarytool|codesign --force|signtool sign|<pfx>/);
+  for (const extra of ["unexpected.dmg", "unexpected.tar.gz"]) {
+    const file = path.join(fixture.artifactsDir, extra);
+    fs.writeFileSync(file, "unapproved\n");
+    const packaged = runReleasePackageAssembler(fixture);
+    assert.equal(packaged.status, 1);
+    assert.match(packaged.stderr, /fixed signed artifact set/);
+    const signed = spawnSync(process.execPath, [
+      fileURLToPath(new URL("./sign-release-artifacts.mjs", import.meta.url)),
+      "--artifacts-dir", fixture.artifactsDir,
+    ], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+    assert.equal(signed.status, 1);
+    assert.match(signed.stderr, /exactly the Windows/);
+    assert.equal(fs.existsSync(file + ".sha256"), false);
+    fs.unlinkSync(file);
+  }
 });
 
 test("release artifact hashes stream large files instead of buffering them", () => {
@@ -818,13 +815,13 @@ test("runtime release identity validates the same required lane set as the certi
     new URL("../../apps/gateway/src/services/review-readiness-service.ts", import.meta.url),
     "utf8",
   );
-  const writerBlock = writer.match(/const REQUIRED_LANE_SPECS = \[([\s\S]*?)\]\.map/)?.[1];
+  assert.match(writer, /specs: REQUIRED_LANE_SPECS/);
   const runtimeBlock = runtimeIdentity.match(
     /export const REQUIRED_RELEASE_PROOF_LANE_NAMES = \[([\s\S]*?)\] as const/,
   )?.[1];
-  assert.ok(writerBlock, "certificate writer required-lane contract should be readable");
+  assert.match(writer, /from "\.\/release-proof-policy\.mjs"/);
   assert.ok(runtimeBlock, "runtime identity required-lane contract should be readable");
-  const writerNames = [...writerBlock.matchAll(/name:\s*"([^"]+)"/g)].map((match) => match[1]).sort();
+  const writerNames = REQUIRED_LANE_SPECS.map((lane) => lane.name).sort();
   const runtimeNames = [...runtimeBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]).sort();
   assert.deepEqual(runtimeNames, writerNames);
 });
@@ -917,6 +914,8 @@ test("release certificate schema v2 binds clean target manifests from the exact 
 
   const certificate = JSON.parse(fs.readFileSync(fixture.outFile, "utf8"));
   assert.equal(certificate.schemaVersion, 2);
+  assert.equal(certificate.releaseAssets.length, 16);
+  assert.deepEqual(certificate.releaseAssets.map((file) => file.relativePath).sort(), fixedReleaseAssetFixturePaths().sort());
   assert.equal(certificate.releaseWorkflow.trustEligible, true);
   assert.equal(certificate.releaseWorkflow.workflowFile, ".github/workflows/release-installers.yml");
   assert.deepEqual(Object.keys(certificate.releaseWorkflow).sort(), [
@@ -1244,7 +1243,7 @@ test("release certificate refuses a POSIX backslash alias for a nested asset", {
   assert.match(result.stderr, /Release artifact path is unsafe/u);
 });
 
-test("OIDC write is isolated to fixed-input artifact and certificate signers", () => {
+test("Sigstore OIDC is isolated to fixed-input artifact and certificate signers", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/release-installers.yml", import.meta.url), "utf8");
   assert.match(workflow, /permissions:\s*\n\s*actions: read\s*\n\s*contents: read\s*\n\s*id-token: none/);
   const artifactSignerBlock = workflowJob(workflow, "release-artifact-sign");
@@ -1272,13 +1271,12 @@ test("OIDC write is isolated to fixed-input artifact and certificate signers", (
     "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
     "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
     "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "linux-x64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-linux-x64.tar.gz",
-    "macos-arm64-experimental-release-assets/GoatCitadel-${PACKAGE_VERSION}-macos-arm64.dmg",
   ]) {
     assert.match(artifactSignerBlock, new RegExp(explicitArtifact.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  assert.equal((artifactSignerBlock.match(/cosign sign-blob/g) ?? []).length, 6);
-  assert.equal((artifactSignerBlock.match(/cosign verify-blob/g) ?? []).length, 6);
+  assert.equal((artifactSignerBlock.match(/cosign sign-blob --yes --bundle /g) ?? []).length, 4);
+  assert.equal((artifactSignerBlock.match(/cosign verify-blob --bundle /g) ?? []).length, 4);
+  assert.doesNotMatch(artifactSignerBlock, /--output-signature|--output-certificate|--use-signing-config=false/u);
   assert.doesNotMatch(artifactSignerBlock, /\*\.(?:exe|msix|dmg)|find[^\n]*(?:-exec|xargs)[^\n]*cosign/);
   assert.match(artifactSignerBlock, /expected-release-assets-before\.txt[\s\S]*diff -u/);
   assert.match(artifactSignerBlock, /expected-release-assets-after\.txt[\s\S]*diff -u/);
@@ -1295,60 +1293,36 @@ test("OIDC write is isolated to fixed-input artifact and certificate signers", (
   assert.match(certificateSignerBlock, /cosign sign-blob[\s\S]*release-certificate\.json/);
   assert.match(certificateSignerBlock, /release-certificate-signing-input-/);
   assert.doesNotMatch(certificateSignerBlock, /release-package-inputs-|cyclonedx|release-package\.zip/);
-  assert.equal((workflow.match(/id-token: write/g) ?? []).length, 2);
+  assert.equal((workflow.match(/id-token: write/g) ?? []).length, 4);
   assert.match(workflow, /release-assemble:[\s\S]*?id-token: none[\s\S]*?write-release-certificate\.mjs/);
   assert.match(workflow, /release-finalize:[\s\S]*?id-token: none[\s\S]*?assemble-runtime-release-evidence\.mjs/);
   assert.match(workflow, /publish-release:[\s\S]*?contents: write[\s\S]*?id-token: none/);
 });
 
-test("reusable platform signing secrets are isolated from repository and dependency execution", () => {
+test("Windows OIDC stays in the protected fixed-input signer", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/release-installers.yml", import.meta.url), "utf8");
-  const windowsComponentSigner = workflowJob(workflow, "windows-component-sign");
-  const windowsInstallerSigner = workflowJob(workflow, "windows-installer-sign");
-  const macSigner = workflowJob(workflow, "macos-sign-notarize");
-  const forbiddenSecretJobExecution =
-    /\b(?:node|pnpm|npm|npx|choco|rustup|cargo)\b|scripts\/|actions\/checkout|action-setup|setup-node|setup-dotnet/;
-
-  for (const signerBlock of [windowsComponentSigner, windowsInstallerSigner]) {
-    assert.match(signerBlock, /\$\{\{ secrets\.WINDOWS_SIGN_CERT_BASE64 \}\}/);
-    assert.match(signerBlock, /\$\{\{ secrets\.WINDOWS_SIGN_CERT_PASSWORD \}\}/);
-    assert.doesNotMatch(signerBlock, forbiddenSecretJobExecution);
-    assert.deepEqual(usedActions(signerBlock).sort(), [
-      "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
-      "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-    ]);
-    assert.match(signerBlock, /Remove-Item -LiteralPath \$certPath -Force -ErrorAction SilentlyContinue/);
-    assert.match(signerBlock, /bounded regular non-reparse file/);
-    assert.doesNotMatch(
-      signerBlock,
-      /\*\.(?:exe|msix)|Get-ChildItem -LiteralPath (?:component-input|installer-input) -Recurse/,
-    );
+  const signer = fs.readFileSync(new URL("../../.github/workflows/windows-release-sign.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(workflow + signer, /secrets\.(?:WINDOWS_|APPLE_|MACOS_)|\.pfx\b|notarytool/u);
+  for (const stage of ["component", "installer"]) {
+    const caller = workflowJob(workflow, "windows-" + stage + "-sign");
+    assert.match(caller, /uses: \.\/\.github\/workflows\/windows-release-sign\.yml/);
+    assert.ok(caller.includes("stage: " + stage));
+    assert.match(caller, /id-token: write/);
+    assert.doesNotMatch(caller, /secrets:|steps:|contents: write/);
   }
-
-  assert.match(macSigner, /\$\{\{ secrets\.MACOS_DEVELOPER_ID_CERT_BASE64 \}\}/);
-  assert.match(macSigner, /\$\{\{ secrets\.APPLE_APP_SPECIFIC_PASSWORD \}\}/);
-  assert.doesNotMatch(macSigner, forbiddenSecretJobExecution);
-  assert.deepEqual(usedActions(macSigner).sort(), [
+  assert.match(signer, /environment: release/);
+  assert.match(signer, /runs-on: windows-2025/);
+  assert.match(signer, /target: \[windows-x64, windows-arm64\]/);
+  assert.doesNotMatch(signer, /\b(?:node|pnpm|npm|npx|choco|rustup|cargo)\b|scripts\/|actions\/checkout|contents: write/);
+  assert.deepEqual([...new Set(usedActions(signer))].sort(), [
     "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+    "azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82",
+    "azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906",
   ]);
-  assert.match(macSigner, /if: \$\{\{ always\(\) \}\}[\s\S]*security delete-keychain/);
-  assert.match(macSigner, /rm -rf[^\n]*goatcitadel-macos-cert\.p12/);
-  assert.match(macSigner, /xcrun notarytool submit "\$OUTPUT_DMG"/);
-  assert.match(macSigner, /notarytool submit[^\n]*--output-format json[\s\S]*\.status == "Accepted"[\s\S]*xcrun stapler staple/);
-  assert.match(macSigner, /stat -f %z "\$INPUT_DMG"/);
-
-  for (const noReusableSecretJob of [
-    "windows-build-inputs",
-    "windows-assemble",
-    "windows",
-    "macos-build-inputs",
-    "macos",
-  ]) {
-    assert.doesNotMatch(workflowJob(workflow, noReusableSecretJob), /secrets\.(?:WINDOWS_|MACOS_|APPLE_)/);
-  }
-  assert.equal((workflow.match(/secrets\.WINDOWS_SIGN_CERT_BASE64/g) ?? []).length, 2);
-  assert.equal((workflow.match(/secrets\.MACOS_DEVELOPER_ID_CERT_BASE64/g) ?? []).length, 1);
+  assert.match(signer, /ReparsePoint/);
+  assert.match(signer, /Verify live release tag[\s\S]+azure\/login@[\s\S]+azure\/artifact-signing-action@/);
+  assert.doesNotMatch(signer, /\*\.(?:exe|msix)|files-folder:/);
 
   const windowsSmoke = workflowJob(workflow, "windows");
   assert.match(windowsSmoke, /Get-AuthenticodeSignature -LiteralPath \$signedFile/);
@@ -1361,12 +1335,13 @@ test("release workflow pins every action and keeps transfer and publish inventor
   const allActions = usedActions(workflow);
   assert.ok(allActions.length > 0);
   for (const action of allActions) {
+    if (action === "./.github/workflows/windows-release-sign.yml") continue;
     assert.match(action, /^[^@\s]+@[a-f0-9]{40}$/u, action);
   }
 
   const publishBlock = workflowJob(workflow, "publish-release");
   assert.match(publishBlock, /Validate closed-world publish input/);
-  assert.match(publishBlock, /\.releaseAssets \| length == 28/);
+  assert.match(publishBlock, /\.releaseAssets \| length == 16/);
   assert.match(publishBlock, /expected-publish-files\.txt[\s\S]*diff -u/);
   assert.match(publishBlock, /fail_on_unmatched_files: true/);
   assert.doesNotMatch(publishBlock, /\*\.zip|\*\*|release-artifacts\/\*/);
@@ -1376,7 +1351,13 @@ test("release workflow pins every action and keeps transfer and publish inventor
   const finalizerBlock = workflowJob(workflow, "release-finalize");
   assert.match(finalizerBlock, /RELEASE_ASSETS=\(/);
   assert.match(finalizerBlock, /RELEASE_OUTPUTS=\(/);
-  assert.match(finalizerBlock, /\[\[ "\$FILE_COUNT" == "35" \]\]/);
+  assert.match(finalizerBlock, /\[\[ "\$FILE_COUNT" == "23" \]\]/);
+  assert.match(publishBlock, /GOATCITADEL_RELEASE_PUBLISH_APPROVAL/);
+  assert.match(publishBlock, /"\$actual_digest" == "\$SIGNED_DIGEST"/);
+  assert.deepEqual(
+    [...finalizerBlock.matchAll(/^ {12}"(windows-(?:x64|arm64)-release-assets\/[^"]+)"$/gmu)].map((m) => m[1]).sort(),
+    fixedReleaseAssetFixturePaths().sort(),
+  );
   assert.doesNotMatch(finalizerBlock, /path:\s*artifacts\/release\/package\/\*/);
 
   const certificateSigner = workflowJob(workflow, "release-certificate-sign");
@@ -1413,8 +1394,7 @@ function makeReleasePackageFixture(t) {
     fs.writeFileSync(artifactPath, bytes);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     fs.writeFileSync(`${artifactPath}.sha256`, `${sha256}  ${path.basename(artifactPath)}\n`);
-    fs.writeFileSync(`${artifactPath}.sig`, `signature:${relativePath}\n`);
-    fs.writeFileSync(`${artifactPath}.pem`, `certificate:${relativePath}\n`);
+    fs.writeFileSync(`${artifactPath}.sigstore.json`, `bundle:${relativePath}\n`);
   }
   fs.writeFileSync(sbomFile, "{}\n");
   return { root, artifactsDir, outDir, sbomFile };
@@ -1462,8 +1442,6 @@ function fixedSignedArtifactFixturePaths() {
     "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
     "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
     "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "linux-x64-experimental-release-assets/GoatCitadel-1.0.0-linux-x64.tar.gz",
-    "macos-arm64-experimental-release-assets/GoatCitadel-1.0.0-macos-arm64.dmg",
   ];
 }
 
@@ -1479,7 +1457,7 @@ function makeCertificateWriterFixture(t, suffix = "default", options = {}) {
     fs.writeFileSync(acceptanceRecord, `${JSON.stringify(fixtureRecord({ version }), null, 2)}\n`);
   }
   const manifests = {};
-  for (const relativePath of fixedReleaseAssetFixturePaths(version)) {
+  for (const relativePath of fixedReleaseAssetFixturePaths()) {
     const filePath = path.join(artifactsDir, ...relativePath.split("/"));
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, `fixture:${relativePath}\n`);
@@ -1518,18 +1496,11 @@ function makeCertificateWriterFixture(t, suffix = "default", options = {}) {
   return { root, artifactsDir, proofZip, outFile, manifests, version, acceptanceRecord };
 }
 
-function fixedReleaseAssetFixturePaths(version = "1.0.0") {
-  const signedArtifacts = [
-    "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe",
-    "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
-    "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz`,
-    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg`,
-  ];
+function fixedReleaseAssetFixturePaths() {
+  const signedArtifacts = fixedSignedArtifactFixturePaths();
   return [
     ...signedArtifacts,
-    ...signedArtifacts.flatMap((artifactPath) => [`${artifactPath}.sig`, `${artifactPath}.pem`]),
+    ...signedArtifacts.map((artifactPath) => `${artifactPath}.sigstore.json`),
     "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe.sha256",
     "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256",
     "windows-x64-release-assets/identity-manifest.json",
@@ -1538,8 +1509,6 @@ function fixedReleaseAssetFixturePaths(version = "1.0.0") {
     "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix.sha256",
     "windows-arm64-release-assets/identity-manifest.json",
     "windows-arm64-release-assets/app/release-manifest.json",
-    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz.sha256`,
-    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg.sha256`,
   ];
 }
 

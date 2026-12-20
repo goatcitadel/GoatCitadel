@@ -32,9 +32,7 @@ This document defines the minimum dependency hygiene expected for GoatCitadel `1
 ## Supported Runtime Surfaces
 
 - Windows x64 and arm64 installers are the current CI-built release installer surfaces. They become public-trust installer proof only when Authenticode signing and installer smoke pass.
-- macOS arm64 has an experimental DMG lane: manual smoke remains ad-hoc signed and non-notarized, while public release builds require Developer ID signing, notarization, stapling, checksum, and DMG smoke before upload.
-- Linux x64 has an experimental release tarball lane with checksum and archive smoke. It remains a browser-launcher bundle without a native desktop host.
-- macOS and Linux stay experimental until a release workflow run emits the exact signed/notarized artifact where applicable plus checksum and smoke proof, and the support matrix is deliberately promoted.
+- `experimental-packaging.yml` keeps ad-hoc macOS arm64 DMG and Linux x64 browser-launcher archive smoke separate from the Windows-only stable inventory. Manual artifacts stay in Actions.
 
 ## Release Constraints
 
@@ -45,4 +43,4 @@ This document defines the minimum dependency hygiene expected for GoatCitadel `1
 ## Review Expectations
 
 - Any dependency or packaging change that affects the release surface should include the validation lane it relied on.
-- Changes to `package.json`, `pnpm-lock.yaml`, `.github/workflows/release-installers.yml`, `scripts/packaging/*`, or `scripts/release/*` should be treated as release-affecting.
+- Changes to `package.json`, `pnpm-lock.yaml`, `.github/workflows/release-installers.yml`, `.github/workflows/windows-release-sign.yml`, `.github/workflows/release-controller.yml`, `.github/workflows/release-candidate-acceptance.yml`, `scripts/packaging/*`, or `scripts/release/*` should be treated as release-affecting.
