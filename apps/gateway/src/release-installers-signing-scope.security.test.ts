@@ -1,125 +1,105 @@
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// Regression coverage for CODEX_FINDING #7 + #10. Reusable signing secrets
-// belong only to fresh, closed-purpose signer jobs and their one signing step.
-// Build/test jobs must never inherit those secrets or perform signing.
+// CODEX_FINDING #7 and #10. Only a protected job with fixed inputs can obtain
+// the Windows OIDC identity. Both calls use the workflow at the caller's SHA.
+const read = (name: string) =>
+  readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const workflow = read("release-installers");
+const signer = read("windows-release-sign");
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const workflowPath = path.resolve(__dirname, "..", "..", "..", ".github", "workflows", "release-installers.yml");
+function job(name: string) {
+  const block = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[a-z][a-z-]+:\n/u)[0];
+  if (!block) throw new Error("Missing job " + name);
+  return block;
+}
 
-describe("release-installers workflow signing-secret scope (codex #7, #10)", () => {
-  const workflow = readFileSync(workflowPath, "utf8").replace(/\r\n/g, "\n");
-  const windowsComponentSigner = extractJobBlock(workflow, "windows-component-sign");
-  const windowsInstallerSigner = extractJobBlock(workflow, "windows-installer-sign");
-  const macSigner = extractJobBlock(workflow, "macos-sign-notarize");
-  const publicReleaseCondition =
-    "if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}";
-
-  it("does NOT expose WINDOWS_SIGN_CERT_BASE64 at job level", () => {
-    expect(workflow).not.toMatch(/^ {6}WINDOWS_SIGN_CERT_BASE64:\s*\$\{\{\s*secrets\./m);
-    expect(workflow).not.toMatch(/^ {6}WINDOWS_SIGN_CERT_PASSWORD:\s*\$\{\{\s*secrets\./m);
-  });
-
-  it("scopes Windows PFX secrets to one step in each of the two isolated signer jobs", () => {
-    const baseRefs = workflow.match(/secrets\.WINDOWS_SIGN_CERT_BASE64\b/g) ?? [];
-    const passRefs = workflow.match(/secrets\.WINDOWS_SIGN_CERT_PASSWORD\b/g) ?? [];
-    expect(baseRefs).toHaveLength(2);
-    expect(passRefs).toHaveLength(2);
-
-    for (const signer of [windowsComponentSigner, windowsInstallerSigner]) {
-      expect(signer.match(/^ {10}WINDOWS_SIGN_CERT_BASE64:\s*\$\{\{\s*secrets\./gm) ?? []).toHaveLength(1);
-      expect(signer.match(/^ {10}WINDOWS_SIGN_CERT_PASSWORD:\s*\$\{\{\s*secrets\./gm) ?? []).toHaveLength(1);
-    }
-
-    const nonWindowsSignerWorkflow = workflow.replace(windowsComponentSigner, "").replace(windowsInstallerSigner, "");
-    expect(nonWindowsSignerWorkflow).not.toMatch(/secrets\.WINDOWS_SIGN_CERT_(?:BASE64|PASSWORD)\b/);
-  });
-
-  it("keeps the two Windows signer jobs isolated from checkout and repository execution", () => {
-    expect(workflow.match(/^ {2}windows-(?:component|installer)-sign:/gm) ?? []).toHaveLength(2);
-    for (const signer of [windowsComponentSigner, windowsInstallerSigner]) {
-      expect(signer).toContain(publicReleaseCondition);
-      expect(signer).toContain("environment: release");
-      expect(signer).toContain("GOATCITADEL_RELEASE_TRUST_READY");
-      expect(signer).toContain("actions/download-artifact@");
-      expect(signer).not.toMatch(/actions\/checkout@|\b(?:pnpm|npm|cargo|rustup|node)\b/);
+describe("Windows release signing authority", () => {
+  it("binds both signers to the verified tag and their upstream producer", () => {
+    const gate = job("release-acceptance");
+    expect(gate).toContain("GITHUB_REF_PROTECTED");
+    expect(gate).toContain("GOATCITADEL_RELEASE_BOT_ID");
+    expect(gate).toContain('"$GITHUB_ACTOR_ID" == "$CONTROLLER_BOT_ID"');
+    expect(gate).toContain('test "$NEW_TAG" = "true"');
+    expect(gate).toContain('test "$PUSH_COMMIT" = "$GITHUB_SHA"');
+    expect(gate).toContain('[[ "$RELEASE_TAG" == "v1.0.0" ]]');
+    for (const [stage, producer] of [
+      ["component", "windows-build-inputs"],
+      ["installer", "windows-assemble"],
+    ] as const) {
+      const call = job("windows-" + stage + "-sign");
+      expect(call).toContain("needs:\n      - release-acceptance\n      - " + producer);
+      expect(call).toContain("github.event_name == 'push'");
+      expect(call).toContain("id-token: write");
+      expect(call).toContain("uses: ./.github/workflows/windows-release-sign.yml");
+      expect(call).toContain("stage: " + stage);
+      expect(call).not.toMatch(/steps:|secrets:|contents: write|workflow_dispatch/u);
+      expect(job(producer)).toContain(".exe.sha256");
     }
   });
 
-  it("does NOT rely on PATH for signtool resolution", () => {
-    expect(workflow).not.toMatch(/Get-Command\s+signtool\.exe/);
-  });
-
-  it("resolves signtool from the Windows 10/11 SDK install path", () => {
-    expect(workflow).toContain("Windows Kits\\10\\bin");
-  });
-
-  it("does not expose secrets or signing commands to allow_unsigned build jobs", () => {
-    const windowsBuild = extractJobBlock(workflow, "windows-build-inputs");
-    const macBuild = extractJobBlock(workflow, "macos-build-inputs");
-    expect(windowsBuild).toContain("github.event.inputs.allow_unsigned == 'true'");
-    expect(windowsBuild).not.toMatch(/WINDOWS_SIGN_CERT|\$signtool\s+sign/);
-    expect(macBuild).toContain("github.event.inputs.allow_unsigned == 'true'");
-    expect(macBuild).not.toMatch(
-      /MACOS_DEVELOPER_ID_CERT|APPLE_APP_SPECIFIC_PASSWORD|\bcodesign\b|\bnotarytool\b|security create-keychain/,
+  it("keeps cloud credentials and code execution away from one another", () => {
+    expect(workflow + signer).not.toMatch(/WINDOWS_SIGN_CERT|MACOS_DEVELOPER_ID|APPLE_APP_SPECIFIC|\.pfx\b/u);
+    expect(signer).toContain("on:\n  workflow_call:");
+    expect(signer).toContain("github.event_name == 'push'");
+    expect(signer).toContain("github.ref == 'refs/tags/v1.0.0'");
+    expect(signer).toContain("GITHUB_WORKFLOW_REF");
+    expect(signer).toContain("environment: release\n");
+    expect(signer).toContain("id-token: write");
+    expect(signer).not.toMatch(
+      /workflow_dispatch|secrets\.|actions\/checkout|scripts\/|contents: write|pnpm|choco|rustup/u,
     );
-  });
-
-  it("uses distinct unique per-run certificate files for component and installer signing", () => {
-    expect(windowsComponentSigner).toMatch(/goatcitadel-component-\$\(\[Guid\]::NewGuid\(\)\)\.pfx/);
-    expect(windowsInstallerSigner).toMatch(/goatcitadel-installer-\$\(\[Guid\]::NewGuid\(\)\)\.pfx/);
-    expect(workflow).not.toContain("goatcitadel-signing-cert-");
-  });
-
-  it("removes both temporary Windows certificate files", () => {
-    const cleanupCalls =
-      workflow.match(/Remove-Item\s+-LiteralPath\s+\$certPath\s+-Force\s+-ErrorAction\s+SilentlyContinue/g) ?? [];
-    expect(cleanupCalls).toHaveLength(2);
-    for (const signer of [windowsComponentSigner, windowsInstallerSigner]) {
-      expect(
-        signer.match(/Remove-Item\s+-LiteralPath\s+\$certPath\s+-Force\s+-ErrorAction\s+SilentlyContinue/g) ?? [],
-      ).toHaveLength(1);
+    for (const name of ["windows-build-inputs", "windows-assemble", "windows", "windows-installed-live"]) {
+      expect(job(name)).not.toMatch(/azure\/|secrets\.|id-token: write|contents: write|environment:/u);
+    }
+    expect(signer).toContain("runs-on: windows-2025");
+    expect(signer).toContain("target: [windows-x64, windows-arm64]");
+    for (const name of ["windows-build-inputs", "windows-assemble", "windows"]) {
+      expect(job(name)).toContain("windows-11-arm");
     }
   });
 
-  it("isolates macOS signing and always removes its ephemeral keychain", () => {
-    expect(macSigner).toContain(publicReleaseCondition);
-    expect(macSigner).toContain("environment: release");
-    expect(macSigner).toContain("GOATCITADEL_RELEASE_TRUST_READY");
-    expect(macSigner).toContain("actions/download-artifact@");
-    expect(macSigner).not.toMatch(/actions\/checkout@|\b(?:pnpm|npm|cargo|rustup|node)\b/);
-    expect(macSigner).toContain("security create-keychain");
-    expect(macSigner).toContain("if: ${{ always() }}");
-    expect(macSigner).toContain('security delete-keychain "$RUNNER_TEMP/goatcitadel-macos-signing.keychain-db"');
-
-    const macSecretNames = [
-      "MACOS_DEVELOPER_ID_CERT_BASE64",
-      "MACOS_DEVELOPER_ID_CERT_PASSWORD",
-      "MACOS_DEVELOPER_ID_SIGNING_IDENTITY",
-      "APPLE_ID",
-      "APPLE_TEAM_ID",
-      "APPLE_APP_SPECIFIC_PASSWORD",
+  it("checks the exact inventory and live commit before using the cloud signer", () => {
+    const steps = [
+      "vars.GOATCITADEL_RELEASE_TRUST_READY",
+      'test "$RELEASE_TRUST_READY" = "true"',
+      "Invalid manifest directory.",
+      "Compare-Object $expected $actual -CaseSensitive",
+      "$file.Attributes -band [IO.FileAttributes]::ReparsePoint",
+      "EXE digest mismatch.",
+      "Wrong Windows host architecture.",
+      "$manifest.sha256 -cne $hash",
+      "$runtime.target -cne $env:TARGET",
+      "git ls-remote --exit-code",
+      "PEELED_SHA=",
+      '"$LIVE_SHA" == "$GITHUB_SHA"',
+      "uses: azure/login@",
+      "uses: azure/artifact-signing-action@",
+      "signtool verify /pa /all /tw",
+      "actions/upload-artifact@",
     ];
-    const nonMacSignerWorkflow = workflow.replace(macSigner, "");
-    for (const secretName of macSecretNames) {
-      expect(workflow).not.toMatch(new RegExp(`^ {6}${secretName}:\\s*\\$\\{\\{\\s*secrets\\.`, "m"));
-      expect(macSigner.match(new RegExp(`^ {10}${secretName}:\\s*\\$\\{\\{\\s*secrets\\.`, "gm")) ?? []).toHaveLength(
-        1,
-      );
-      expect(nonMacSignerWorkflow).not.toMatch(new RegExp(`secrets\\.${secretName}\\b`));
+    let previous = -1;
+    for (const marker of steps) {
+      const index = signer.indexOf(marker);
+      expect(index, marker).toBeGreaterThan(previous);
+      previous = index;
     }
+    expect(signer).toContain("files: ${{ steps.admit.outputs.files }}");
+    expect(signer).not.toMatch(/files-folder:|files-catalog:|\*\.(?:exe|msix)/u);
+  });
+
+  it("checks the timestamp, expected publisher, profile and same signing leaf", () => {
+    expect(signer).toContain("timestamp-rfc3161: http://timestamp.acs.microsoft.com");
+    expect(signer).toContain("timestamp-digest: SHA256");
+    expect(signer).toContain("file-digest: SHA256");
+    expect(signer).toContain("Windows Kits\\10\\bin");
+    expect(signer).not.toMatch(/Get-Command signtool|& signtool\b/u);
+    expect(signer).toContain("!$signature.TimeStamperCertificate");
+    expect(signer).toContain("$certificate.Subject -cne $env:PUBLISHER");
+    expect(signer).toContain("cache-dependencies: false");
+    expect(signer).toContain("'1.3.6.1.4.1.311.97.1.0' -cnotin $ekus");
+    expect(signer).toContain("'1.3.6.1.5.5.7.3.3' -cnotin $ekus");
+    expect(signer).toContain("$env:PROFILE_EKU -cnotin $ekus");
+    expect(signer).toContain("$leaf -cne $certificate.Thumbprint");
   });
 });
-
-function extractJobBlock(source: string, jobName: string): string {
-  const header = `  ${jobName}:\n`;
-  const start = source.indexOf(header);
-  if (start < 0) throw new Error(`Missing release workflow job: ${jobName}`);
-  const remainder = source.slice(start + header.length);
-  const nextJob = remainder.search(/\n {2}[a-z0-9][a-z0-9-]*:\n/u);
-  return source.slice(start, nextJob < 0 ? source.length : start + header.length + nextJob);
-}

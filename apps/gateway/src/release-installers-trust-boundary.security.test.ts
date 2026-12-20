@@ -12,7 +12,7 @@ const lockfilePath = path.join(repositoryRoot, "pnpm-lock.yaml");
 const sbomValidatorPath = path.join(repositoryRoot, "scripts", "release", "validate-pnpm-sbom.mjs");
 
 const signedReleaseCondition =
-  "if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && startsWith(github.ref, 'refs/tags/v') }}";
+  "if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}";
 const unsignedSmokeCondition =
   "github.event_name == 'workflow_dispatch' && github.event.inputs.allow_unsigned == 'true'";
 
@@ -30,7 +30,7 @@ describe("release-installers workflow trust boundary", () => {
     const manualJobNames = extractJobNames(workflow).filter((jobName) =>
       extractJobMetadata(workflow, jobName).includes("workflow_dispatch"),
     );
-    const buildJobs = ["windows-build-inputs", "linux", "macos-build-inputs"];
+    const buildJobs = ["windows-build-inputs"];
     expect(manualJobNames).toEqual(["windows-installed-live", ...buildJobs]);
     for (const jobName of buildJobs) {
       const metadata = extractJobMetadata(workflow, jobName);
@@ -55,13 +55,13 @@ describe("release-installers workflow trust boundary", () => {
   });
 
   it("requires exact tag-push repository identity on every signed-release job", () => {
+    expect(workflow).toContain('  push:\n    tags:\n      - "v1.0.0"\n  workflow_dispatch:');
     const signedJobs = [
+      "release-acceptance",
       "windows-component-sign",
       "windows-assemble",
       "windows-installer-sign",
       "windows",
-      "macos-sign-notarize",
-      "macos",
       "release-inputs",
       "release-artifact-sign",
       "release-assemble",
@@ -93,9 +93,6 @@ describe("release-installers workflow trust boundary", () => {
 
   it("hooks every credential, OIDC, and publish job to the protected release environment", () => {
     const protectedJobs = new Map([
-      ["windows-component-sign", "secrets.WINDOWS_SIGN_CERT_BASE64"],
-      ["windows-installer-sign", "secrets.WINDOWS_SIGN_CERT_BASE64"],
-      ["macos-sign-notarize", "secrets.MACOS_DEVELOPER_ID_CERT_BASE64"],
       ["release-artifact-sign", "cosign sign-blob"],
       ["release-certificate-sign", "cosign sign-blob"],
       ["publish-release", "softprops/action-gh-release@"],
@@ -114,9 +111,6 @@ describe("release-installers workflow trust boundary", () => {
 
   it("rechecks the live peeled tag immediately before each privileged boundary", () => {
     const privilegedMarkers = new Map([
-      ["windows-component-sign", "secrets.WINDOWS_SIGN_CERT_BASE64"],
-      ["windows-installer-sign", "secrets.WINDOWS_SIGN_CERT_BASE64"],
-      ["macos-sign-notarize", "secrets.MACOS_DEVELOPER_ID_CERT_BASE64"],
       ["release-artifact-sign", "cosign sign-blob"],
       ["release-certificate-sign", "cosign sign-blob"],
       ["publish-release", "softprops/action-gh-release@"],
@@ -130,13 +124,17 @@ describe("release-installers workflow trust boundary", () => {
       expect(block, jobName).toContain("PEELED_SHA=");
       expect(block, jobName).toContain('"$LIVE_SHA" == "$GITHUB_SHA"');
     }
-    expect(workflow.match(/- name: Verify live release tag still resolves to this commit/g) ?? []).toHaveLength(6);
+    expect(workflow.match(/- name: Verify live release tag still resolves to this commit/g) ?? []).toHaveLength(3);
   });
 
   it("serializes each ref and never overwrites existing release assets", () => {
     expect(workflow).toContain("group: release-installers-${{ github.ref }}");
     expect(workflow).toContain("cancel-in-progress: false");
-    expect(extractJobBlock(workflow, "publish-release")).toContain("overwrite_files: false");
+    const publisher = extractJobBlock(workflow, "publish-release");
+    expect(publisher).toContain("overwrite_files: false");
+    expect(publisher).toContain("Refuse an existing release or draft");
+    expect(publisher).toContain("gh api --paginate --slurp");
+    expect(publisher).not.toMatch(/--method DELETE|gh release delete|stale_release_ids/u);
   });
 
   it("pins release toolchains and verifies the immutable Inno Setup asset", () => {
@@ -149,7 +147,8 @@ describe("release-installers workflow trust boundary", () => {
     );
     expect(workflow).toContain("INNO_SETUP_SHA256: 9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732");
     expect(workflow.match(/Invoke-WebRequest -Uri \$env:INNO_SETUP_URL/g) ?? []).toHaveLength(2);
-    expect(workflow.match(/Get-FileHash -LiteralPath \$installer -Algorithm SHA256/g) ?? []).toHaveLength(2);
+    expect(workflow.match(/-ne \$env:INNO_SETUP_SHA256/gu) ?? []).toHaveLength(2);
+    expect(workflow.match(/Invoke-WebRequest -Uri \$env:INNO_SETUP_URL[\s\S]*?Get-FileHash -LiteralPath \$installer -Algorithm SHA256/gu) ?? []).toHaveLength(2);
     expect(workflow).not.toMatch(/choco install innosetup|rustup default stable|dotnet-version: 10\.0\.x/u);
   });
 
@@ -274,6 +273,7 @@ function extractJobNames(source: string): string[] {
 function extractJobMetadata(source: string, jobName: string): string {
   const block = extractJobBlock(source, jobName);
   const stepsIndex = block.indexOf("\n    steps:\n");
+  if (stepsIndex < 0 && block.includes("uses: ./.github/workflows/windows-release-sign.yml")) return block;
   if (stepsIndex < 0) throw new Error(`Missing steps for release workflow job: ${jobName}`);
   return block.slice(0, stepsIndex);
 }

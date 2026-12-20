@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { removeDirectorySafely } from "../packaging/safe-cleanup.mjs";
+import { SIGNED_ARTIFACTS } from "./windows-release-inventory.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
@@ -35,7 +36,7 @@ if (!fs.existsSync(sbomFile)) {
 }
 
 const artifactFiles = listInstallerArtifacts(artifactsDir);
-validateFixedSignedArtifactInventory(artifactFiles, artifactsDir, version);
+validateFixedSignedArtifactInventory(artifactFiles, artifactsDir);
 
 const artifactOutDir = path.join(releaseRoot, "artifact");
 const sbomOutDir = path.join(releaseRoot, "SBOM");
@@ -185,10 +186,9 @@ async function copyArtifactWithProofs(artifactPath, destinationDir, artifactsRoo
   const basename = path.basename(artifactPath);
   const artifactRelativePath = relativeArtifactPath(artifactsRoot, artifactPath);
   const checksumPath = `${artifactPath}.sha256`;
-  const signaturePath = `${artifactPath}.sig`;
-  const certificatePath = `${artifactPath}.pem`;
+  const bundlePath = `${artifactPath}.sigstore.json`;
 
-  for (const requiredPath of [artifactPath, checksumPath, signaturePath, certificatePath]) {
+  for (const requiredPath of [artifactPath, checksumPath, bundlePath]) {
     if (!isRegularSingleLinkFile(requiredPath)) {
       throw new Error(`Missing release proof file for ${basename}: ${requiredPath}`);
     }
@@ -199,8 +199,7 @@ async function copyArtifactWithProofs(artifactPath, destinationDir, artifactsRoo
   fs.copyFileSync(artifactPath, targetArtifactPath);
   const targetChecksumPath = `${targetArtifactPath}.sha256`;
   fs.copyFileSync(checksumPath, targetChecksumPath);
-  fs.copyFileSync(signaturePath, `${targetArtifactPath}.sig`);
-  fs.copyFileSync(certificatePath, `${targetArtifactPath}.pem`);
+  fs.copyFileSync(bundlePath, `${targetArtifactPath}.sigstore.json`);
 
   const { sha256, sizeBytes } = await hashFile(targetArtifactPath);
   verifyPackagedChecksum(targetChecksumPath, basename, sha256);
@@ -233,9 +232,9 @@ function verifyPackagedChecksum(checksumPath, basename, sha256) {
   }
 }
 
-function validateFixedSignedArtifactInventory(artifactFiles, rootDir, version) {
+function validateFixedSignedArtifactInventory(artifactFiles, rootDir) {
   const actual = artifactFiles.map((filePath) => relativeArtifactPath(rootDir, filePath)).sort(compareStrings);
-  const expected = fixedSignedArtifactPaths(version);
+  const expected = SIGNED_ARTIFACTS;
   if (
     actual.length !== expected.length ||
     new Set(actual.map((item) => item.toLowerCase())).size !== actual.length ||
@@ -245,17 +244,6 @@ function validateFixedSignedArtifactInventory(artifactFiles, rootDir, version) {
       `Release package must contain exactly the fixed signed artifact set. Expected: ${expected.join(", ")}; received: ${actual.join(", ")}.`,
     );
   }
-}
-
-function fixedSignedArtifactPaths(version) {
-  return [
-    "windows-x64-release-assets/GoatCitadel-Setup-windows-x64.exe",
-    "windows-x64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    "windows-arm64-release-assets/GoatCitadel-Setup-windows-arm64.exe",
-    "windows-arm64-release-assets/GoatCitadel-Mission-Control-Windows-Identity.msix",
-    `linux-x64-experimental-release-assets/GoatCitadel-${version}-linux-x64.tar.gz`,
-    `macos-arm64-experimental-release-assets/GoatCitadel-${version}-macos-arm64.dmg`,
-  ].sort(compareStrings);
 }
 
 function relativeArtifactPath(rootDir, filePath) {
@@ -301,6 +289,7 @@ function copyDocs(destinationDir) {
       rewrite: (content) => content.replaceAll("(docs/security/findings-triage.md)", "(security/findings-triage.md)"),
     },
     { source: path.join(repoRoot, "docs", "reproducible-release.md"), target: "reproducible-release.md" },
+    { source: path.join(repoRoot, "docs", "windows-stable-release.md"), target: "windows-stable-release.md" },
     { source: path.join(repoRoot, "docs", "supported-platforms.md"), target: "supported-platforms.md" },
     { source: path.join(repoRoot, "docs", "smoke-tests.md"), target: "smoke-tests.md" },
     { source: path.join(repoRoot, "docs", "dependency-policy.md"), target: "dependency-policy.md" },
@@ -377,28 +366,13 @@ function buildMetadataRecord(input) {
       "pnpm install --frozen-lockfile",
       "pnpm package:windows-host --target <windows-target>",
       "pnpm package:windows-msix --allow-unsigned",
-      "signtool sign /fd SHA256 /f <pfx> /p <password> /tr http://timestamp.digicert.com /td SHA256 component-input/GoatCitadel-Mission-Control-Windows.exe",
-      "signtool verify /pa component-input/GoatCitadel-Mission-Control-Windows.exe",
-      "signtool sign /fd SHA256 /f <pfx> /p <password> /tr http://timestamp.digicert.com /td SHA256 component-input/GoatCitadel-Mission-Control-Windows-Identity.msix",
-      "signtool verify /pa component-input/GoatCitadel-Mission-Control-Windows-Identity.msix",
+      "Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 (OIDC, SHA256, RFC3161 http://timestamp.acs.microsoft.com) GoatCitadel-Mission-Control-Windows.exe GoatCitadel-Mission-Control-Windows-Identity.msix",
+      "signtool verify /pa /all /tw GoatCitadel-Mission-Control-Windows.exe",
+      "signtool verify /pa /all /tw GoatCitadel-Mission-Control-Windows-Identity.msix",
       "pnpm package:bundle --target <windows-target>",
       "pnpm package:windows --target <windows-target>",
-      "signtool sign /fd SHA256 /f <pfx> /p <password> /tr http://timestamp.digicert.com /td SHA256 installer-input/GoatCitadel-Setup-<windows-target>.exe",
-      "signtool verify /pa installer-input/GoatCitadel-Setup-<windows-target>.exe",
-      "pnpm package:bundle --target linux-x64 --skip-desktop",
-      'tar -czf "<linux-tar>" -C "<bundle-parent>" "<bundle-directory>"',
-      'sha256sum "<linux-tar>" > "<linux-tar>.sha256"',
-      'tar -xzf "<linux-tar>" -C "<smoke-dir>"',
-      'sha256sum -c "<linux-tar>.sha256"',
-      "pnpm package:macos --target macos-arm64",
-      'codesign --force --deep --options runtime --timestamp --sign <developer-id> "$WORK/dmg-root/GoatCitadel Mission Control.app"',
-      'codesign --verify --deep --strict --verbose=2 "$WORK/dmg-root/GoatCitadel Mission Control.app"',
-      'hdiutil create -volname "GoatCitadel Mission Control" -srcfolder "$WORK/dmg-root" -ov -format UDZO "$OUTPUT_DMG"',
-      'xcrun notarytool submit "$OUTPUT_DMG" --apple-id <apple-id> --team-id <team-id> --password <app-password> --wait',
-      'xcrun stapler staple "$OUTPUT_DMG"',
-      'xcrun stapler validate "$OUTPUT_DMG"',
-      'hdiutil verify "$OUTPUT_DMG"',
-      'shasum -a 256 "$OUTPUT_DMG" > "$OUTPUT_DMG.sha256"',
+      "Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 (OIDC, SHA256, RFC3161 http://timestamp.acs.microsoft.com) GoatCitadel-Setup-<windows-target>.exe",
+      "signtool verify /pa /all /tw GoatCitadel-Setup-<windows-target>.exe",
       "node scripts/release/release-acceptance-cli.mjs scope --tag <tag>",
       "node scripts/release/release-acceptance-cli.mjs select-record-run --repository <owner/repo> --commit <commit-sha>",
       "node scripts/release/release-acceptance-cli.mjs evidence-runs --record artifacts/release/acceptance-record/release-candidate-acceptance.json",
@@ -406,11 +380,11 @@ function buildMetadataRecord(input) {
       "node scripts/release/release-acceptance-cli.mjs verify --repository <owner/repo> --commit <commit-sha> --tag <tag> --record artifacts/release/acceptance-record/release-candidate-acceptance.json --evidence-dir <evidence-dir> --record-actor <acceptance-run-actor>",
       "FETCH_LICENSE=false CDXGEN_FETCH_PKG_METADATA=false env -u NODE_PATH node node_modules/@cyclonedx/cdxgen/bin/cdxgen.js . --type js --spec-version 1.6 --no-install-deps --fail-on-error --no-babel --no-recurse --validate --output <sbom>",
       "env -u NODE_PATH node scripts/release/validate-pnpm-sbom.mjs --repo-root <repo-root> --sbom-file <sbom>",
-      ...fixedSignedArtifactPaths(input.version).flatMap((relativePath) => {
+      ...SIGNED_ARTIFACTS.flatMap((relativePath) => {
         const artifactPath = `release-artifacts/${relativePath}`;
         return [
-          `cosign sign-blob --yes --output-signature ${artifactPath}.sig --output-certificate ${artifactPath}.pem ${artifactPath}`,
-          `cosign verify-blob --signature ${artifactPath}.sig --certificate ${artifactPath}.pem --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity <workflow-ref> --certificate-github-workflow-name "Release Installers and Bundles" --certificate-github-workflow-ref <tag-ref> --certificate-github-workflow-repository goatcitadel/GoatCitadel --certificate-github-workflow-sha <commit-sha> --certificate-github-workflow-trigger push ${artifactPath}`,
+          `cosign sign-blob --yes --bundle ${artifactPath}.sigstore.json ${artifactPath}`,
+          `cosign verify-blob --bundle ${artifactPath}.sigstore.json --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity <workflow-ref> --certificate-github-workflow-name "Release Installers and Bundles" --certificate-github-workflow-ref <tag-ref> --certificate-github-workflow-repository goatcitadel/GoatCitadel --certificate-github-workflow-sha <commit-sha> --certificate-github-workflow-trigger push ${artifactPath}`,
         ];
       }),
       "node scripts/release/assemble-release-package.mjs --version <version> --tag <tag> --artifacts-dir <dir> --sbom-file <sbom>",
@@ -512,6 +486,9 @@ function listReleaseLockedInputs() {
     "pnpm-workspace.yaml",
     "Dockerfile",
     ".github/workflows/release-installers.yml",
+    ".github/workflows/windows-release-sign.yml",
+    ".github/workflows/release-controller.yml",
+    ".github/workflows/release-candidate-acceptance.yml",
   ];
   return [
     ...fixedInputs,
@@ -549,7 +526,7 @@ function renderHandoff(input) {
     `**Release date:** ${new Date().toISOString().slice(0, 10)}`,
     `**Primary artifact:** ${primaryArtifactPath}`,
     `**Checksum:** ${primaryArtifactPath}.sha256`,
-    `**Signature:** ${primaryArtifactPath}.sig (certificate: ${primaryArtifactPath}.pem)`,
+    `**Sigstore bundle:** ${primaryArtifactPath}.sigstore.json`,
     ``,
     `**CI job:** ${input.buildMetadata.workflow.name} (run ${input.buildMetadata.workflow.runId ?? "local"})`,
     `**Commit/tag:** ${input.tagName} (commit ${input.buildMetadata.commit ?? "local"})`,

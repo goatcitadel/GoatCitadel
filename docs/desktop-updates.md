@@ -32,7 +32,7 @@ Each run creates:
 
 Assets are uploaded to a draft. Publication occurs only after all expected assets are present with matching sizes. Reruns use a new tag; the workflow never overwrites an existing release. Repository administrators should enable GitHub immutable releases and protect the preview tags against manual replacement. Unsigned Preview metadata is not cryptographic publisher identity.
 
-The signed producer and its protected environment, signing credentials, and exact-SHA release certificate requirements are unchanged. Stable discovery authenticates that existing certificate with the packaged, pinned Sigstore verifier without starting the Gateway.
+The [Windows stable producer](windows-stable-release.md) requires a protected tag, independent approvals, verified Windows signatures and an exact-commit release certificate. Stable discovery authenticates that certificate with the packaged, pinned Sigstore verifier without starting the Gateway.
 
 ## Preparing a daily profile
 
