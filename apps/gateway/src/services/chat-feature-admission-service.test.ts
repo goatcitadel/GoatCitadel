@@ -29,16 +29,20 @@ async function harness(content = "# Reports\n\nRead source evidence and summariz
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chat-feature-skill-"));
   roots.push(dir);
   await fs.writeFile(path.join(dir, "SKILL.md"), content);
+  return skillHarness("reports", dir, content);
+}
+
+function skillHarness(name: string, dir: string, content: string) {
   const manifest = captureSkillContentIntegritySync(dir);
   const skill: LoadedSkill = {
-    skillId: "bundled:reports",
-    name: "reports",
-    description: "Summarize research reports",
+    skillId: `bundled:${name}`,
+    name,
+    description: name === "reports" ? "Summarize research reports" : "Polish interface designs",
     source: "bundled",
     dir,
     declaredTools: [],
     requires: [],
-    keywords: ["reports"],
+    keywords: [name],
     instructionBody: content,
     mtime: "2026-10-11",
   };
@@ -177,6 +181,69 @@ describe("fresh Chat provider route admission", () => {
 });
 
 describe("fresh Chat feature skill admission", () => {
+  async function designHarness() {
+    const dir = path.resolve(import.meta.dirname, "../../../../skills/bundled/impeccable");
+    const h = skillHarness("impeccable", dir, await fs.readFile(path.join(dir, "SKILL.md"), "utf8"));
+    const content = "@skill impeccable polish the settings page";
+    const req = { ...request(), content, admission: { ...admission(), admittedRequest: { content } } };
+    return { h, req };
+  }
+
+  it.each([false, true])(
+    "admits and replays the shipped design skill with workspace documents present=%s",
+    async (present) => {
+      const { h, req } = await designHarness();
+      h.state.contextWindow = 131_072;
+      const docs = { product: "Private product brief", design: "Use teal for navigation." };
+      h.host.contextDocs = () => (docType) => ({ exists: present, content: present ? docs[docType] : "" });
+      const binding = await resolveChatFeatureAdmission(h.host, req);
+      const receipt = binding?.references.selectedSkills?.activatedSkills[0];
+      expect(receipt?.skillId).toBe("bundled:impeccable");
+      expect(binding!.references.selectedSkills!.instructionBudgetTokens).toBeLessThanOrEqual(
+        h.state.contextWindow / 8,
+      );
+      expect(receipt?.contextDocuments).toEqual(
+        present
+          ? Object.entries(docs).map(([docType, text]) => ({
+              docType,
+              scope: "workspace",
+              sha256: createHash("sha256").update(text).digest("hex"),
+              bytes: Buffer.byteLength(text),
+              truncated: false,
+            }))
+          : [],
+      );
+      expect(JSON.stringify(binding)).not.toContain(docs.product);
+      expect(JSON.stringify(binding)).not.toContain(docs.design);
+      const replay = await resolveChatFeatureAdmission(h.host, {
+        ...req,
+        expectedReferenceSha256: binding!.referenceSha256,
+      });
+      expect(h.resolveSkills).toHaveBeenCalledTimes(1);
+      expect(h.bindFeatureReferences).toHaveBeenCalledTimes(1);
+      const render = () => renderAdmittedSkillInstructions(h.host, replay!.references, "workspace");
+      const original = await render();
+      expect(original).toContain(present ? docs.design : "No workspace PRODUCT.md or DESIGN.md exists yet");
+      h.host.contextDocs = () => () => ({ exists: true, content: "Updated after admission" });
+      if (present) await expect(render()).rejects.toThrow(/PRODUCT.md changed/);
+      else await expect(render()).resolves.toBe(original);
+    },
+  );
+
+  it("keeps the model share and the ordinary skill ceiling even when design instructions need more room", async () => {
+    const { h: design, req } = await designHarness();
+    design.host.contextDocs = () => () => ({ exists: false, content: "" });
+    await expect(resolveChatFeatureAdmission(design.host, req)).rejects.toThrow(/4096-token instruction budget/);
+    expect(design.bindFeatureReferences).not.toHaveBeenCalled();
+
+    const ordinary = await harness("# Reports\n" + "Read source evidence. ".repeat(600));
+    ordinary.state.contextWindow = 131_072;
+    await expect(resolveChatFeatureAdmission(ordinary.host, request())).rejects.toThrow(
+      /4096-token instruction budget/,
+    );
+    expect(ordinary.bindFeatureReferences).not.toHaveBeenCalled();
+  });
+
   it.each(["local", "hosted"])(
     "selects exact skill bytes for %s without a whole capability profile and reuses receipts",
     async (providerId) => {

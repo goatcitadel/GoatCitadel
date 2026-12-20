@@ -284,6 +284,15 @@ const trustedSkill = z
     contentBytes: z.number().int().nonnegative(),
   })
   .strict();
+const skillContextDocument = z
+  .object({
+    docType: z.enum(["product", "design"]),
+    scope: z.literal("workspace"),
+    sha256: digest,
+    bytes: z.number().int().positive(),
+    truncated: z.boolean(),
+  })
+  .strict();
 const selectedSkill = z
   .object({
     capabilityId: identifier,
@@ -307,6 +316,12 @@ const selectedSkill = z
           .strict(),
       )
       .max(16),
+    // Omitted for older receipts. An empty list freezes the absence of workspace documents.
+    contextDocuments: z
+      .array(skillContextDocument)
+      .max(2)
+      .refine((docs) => new Set(docs.map((doc) => doc.docType)).size === docs.length, "Duplicate workspace document")
+      .optional(),
   })
   .strict();
 

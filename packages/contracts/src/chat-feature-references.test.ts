@@ -48,6 +48,57 @@ describe("Chat feature reference decoding", () => {
       }),
     ).toThrow(/exact trusted/u);
   });
+  it("keeps workspace document receipts content-free and preserves older skills without them", () => {
+    const identity = {
+      capabilityId: "skill:bundled:impeccable",
+      skillId: "bundled:impeccable",
+      treeSha256: "a".repeat(64),
+    };
+    const selected = {
+      ...identity,
+      confidence: 1,
+      reasons: ["explicit"],
+      instructionSha256: "b".repeat(64),
+      instructionBytes: 100,
+      modules: [],
+    };
+    const read = (contextDocuments?: unknown) =>
+      readChatTurnFeatureReferences({
+        ...base,
+        selectedSkills: {
+          selectionMode: "ranked",
+          instructionBudgetTokens: 4096,
+          trustedSkills: [
+            {
+              ...identity,
+              category: "built_in",
+              lifecycleState: "trusted",
+              trustLabel: "bundled_trusted",
+              source: "bundled",
+              contentIntegrityManifestVersion: "goatcitadel.skill-tree.v1",
+              contentFileCount: 1,
+              contentBytes: 100,
+            },
+          ],
+          activatedSkills: [contextDocuments === undefined ? selected : { ...selected, contextDocuments }],
+        },
+      }).selectedSkills!.activatedSkills[0];
+    const doc = { docType: "design", scope: "workspace", sha256: "c".repeat(64), bytes: 7000, truncated: true };
+    expect(read()).toStrictEqual(selected);
+    expect(read([])).toStrictEqual({ ...selected, contextDocuments: [] });
+    expect(read([doc])).toStrictEqual({ ...selected, contextDocuments: [doc] });
+    for (const invalid of [
+      [doc, doc],
+      [{ ...doc, scope: "global" }],
+      [{ ...doc, docType: "secrets" }],
+      [{ ...doc, content: "private" }],
+      [{ ...doc, sha256: "unknown" }],
+      [{ ...doc, bytes: -1 }],
+      [{ ...doc, truncated: "true" }],
+    ]) {
+      expect(() => read(invalid)).toThrow();
+    }
+  });
   it("records an operator model council request and rejects any other council shape", () => {
     const modelCouncil = { version: "chat.model-council.admission.v1" };
     expect(readChatTurnFeatureReferences({ ...base, modelCouncil }).modelCouncil).toEqual(modelCouncil);
