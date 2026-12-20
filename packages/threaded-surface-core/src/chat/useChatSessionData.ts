@@ -116,6 +116,8 @@ export function useChatSessionData(input: ChatSessionDataInput) {
   const [projects, setProjects] = useState<ChatProjectsResponse | null>(null);
   const [sessions, setSessions] = useState<ChatSessionsResponse | null>(null);
   const [thread, setThread] = useChatThreadState();
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const pendingHistoryId = thread?.historyPending && thread.sessionId === selectedSessionId ? selectedSessionId : null;
   const [prefs, setPrefs] = useState<ChatSessionPrefsRecord | null>(null);
   const [binding, setBinding] = useState<ChatSessionBindingRecord | null>(null);
   const [generatedArtifacts, setGeneratedArtifacts] = useState<ChatGeneratedArtifactsResponse | null>(null);
@@ -595,8 +597,8 @@ export function useChatSessionData(input: ChatSessionDataInput) {
   // Start the full read only after the recent conversation has committed. Reuse
   // normal stream reconciliation so a late response cannot undo local edits.
   useEffect(() => {
-    if (!thread?.historyPending || thread.sessionId !== selectedSessionId) return;
-    const sessionId = selectedSessionId;
+    if (!pendingHistoryId) return;
+    const sessionId = pendingHistoryId;
     const gatewayCurrent = gatewayScopeCurrent();
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && gatewayCurrent() && selectedSessionIdRef.current === sessionId;
@@ -611,17 +613,13 @@ export function useChatSessionData(input: ChatSessionDataInput) {
         ),
       )
       .catch(() => {
-        if (current()) setError("Older messages could not be loaded. Reopen the conversation to retry.");
+        if (current()) setHistoryError("Older messages could not be loaded. Reopen the conversation to retry.");
       });
-    return () => controller.abort();
-  }, [
-    thread?.historyPending,
-    thread?.sessionId,
-    selectedSessionId,
-    applyFetchedThreadRef,
-    messageMutationVersionRef,
-    setError,
-  ]);
+    return () => {
+      controller.abort();
+      setHistoryError(null);
+    };
+  }, [pendingHistoryId, applyFetchedThreadRef, messageMutationVersionRef]);
 
   const loadSessionCoreStateInternal = useCallback(
     async (sessionId: string, options: ChatCoreLoadOptions = {}) => {
@@ -956,6 +954,7 @@ export function useChatSessionData(input: ChatSessionDataInput) {
     setSessions,
     thread,
     setThread,
+    historyError: pendingHistoryId ? historyError : null,
     prefs,
     setPrefs,
     binding,

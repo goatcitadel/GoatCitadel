@@ -718,7 +718,8 @@ export function MissionThreadedControllerHost({
     lockSurface,
     renderWhileLoading,
     ownsFrameStatus,
-    error: errorState.error,
+    // A missing history window belongs to the frame, never the send recovery controls.
+    error: errorState.error ?? session.sessionData.historyError,
     hidePageHeader,
     approvalsCount,
     workspaceName,

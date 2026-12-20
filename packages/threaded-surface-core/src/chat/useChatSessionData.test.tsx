@@ -432,11 +432,35 @@ describe("useChatSessionData", () => {
       });
       expect(fetchChatThreadMock).toHaveBeenCalledTimes(3);
       expect(latestHarness?.result.thread).toEqual(accepted ? fresh : partial);
-      expect(latestHarness?.errors).toEqual(
-        accepted ? [] : ["Older messages could not be loaded. Reopen the conversation to retry."],
+      expect(latestHarness?.errors).toEqual([]);
+      expect(latestHarness?.result.historyError).toBe(
+        accepted ? null : "Older messages could not be loaded. Reopen the conversation to retry.",
       );
     },
   );
+
+  it("clears a failed history read on full reload without reporting a failed send", async () => {
+    const partial = { ...makeThread("session-1"), historyPending: true };
+    const full = makeThread("session-1");
+    fetchChatThreadMock
+      .mockResolvedValueOnce(partial)
+      .mockRejectedValueOnce(new Error("Older messages unavailable"))
+      .mockResolvedValueOnce(full);
+    await act(async () => {
+      create(<Harness workspaceId="workspace-reload" initialSelectedSessionId="session-1" />);
+      await flushEffects();
+    });
+    await vi.waitFor(() => expect(fetchChatThreadMock).toHaveBeenCalledTimes(2));
+    expect(latestHarness?.result.thread).toEqual(partial);
+    expect(latestHarness?.errors).toEqual([]);
+    expect(latestHarness?.result.historyError).toContain("Older messages could not be loaded");
+    await act(async () => {
+      await latestHarness!.result.loadSessionCoreState("session-1", { background: true, includeThread: true });
+    });
+    expect(latestHarness?.result.thread).toEqual(full);
+    expect(latestHarness?.result.historyError).toBeNull();
+    expect(latestHarness?.errors).toEqual([]);
+  });
 
   it("isolates both reads when leaving and reopening a long conversation", async () => {
     const partial = { ...makeThread("session-1"), historyPending: true };
