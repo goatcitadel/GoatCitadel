@@ -77,6 +77,8 @@ describe("CanvasWidgetService", () => {
     "<script type='module'>const ready = true;</script>",
     "<script>const a = 1;</script><script>const b = 2;</script extra>",
     "<template><script>const ready = true;</script extra></template>",
+    "<svg><script><script>window.inner = 1;</script>window.outer = 1;</script></svg>",
+    "<svg><script><g><script>const =</script></g>window.ready = true;</script></svg>",
   ])("refuses malformed or unsupported script tags before storage: %s", async (html) => {
     const { service, create } = fixture();
     await expect(

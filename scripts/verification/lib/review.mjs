@@ -251,16 +251,9 @@ function deriveLikelySurfaces(item, family) {
 }
 
 function collectArtifactRefs(artifacts) {
-  return [
-    ...new Set([
-      ...artifacts.diagnostics,
-      ...artifacts.screenshots,
-      ...artifacts.logs,
-      ...artifacts.perf,
-      ...artifacts.playwright,
-      ...artifacts.traces,
-    ]),
-  ];
+  // A scenario can report only the artifacts it produced, such as startup diagnostics.
+  const groups = ["diagnostics", "screenshots", "logs", "perf", "playwright", "traces"];
+  return [...new Set(groups.flatMap((group) => artifacts?.[group] ?? []))];
 }
 
 function buildChecklist(item, family) {

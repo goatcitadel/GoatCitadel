@@ -476,6 +476,7 @@ test("OS creation identity binds a serving descendant to its live wrapper only",
   });
   const wrapperClosed = new Promise((resolve) => wrapper.once("close", resolve));
   let descendantPid;
+  let cleanupError;
   try {
     const reportedPid = Number(await readFirstLine(wrapper));
     assert.ok(wrapper.pid && Number.isSafeInteger(reportedPid) && reportedPid > 0);
@@ -500,10 +501,12 @@ test("OS creation identity binds a serving descendant to its live wrapper only",
       try {
         process.kill(descendantPid, "SIGKILL");
       } catch (error) {
-        if (error?.code !== "ESRCH") throw error;
+        if (error?.code !== "ESRCH") cleanupError = error;
       }
     }
   }
+  // A teardown error must not replace an earlier assertion failure.
+  if (cleanupError) throw cleanupError;
 });
 
 test("Vite strictPort rejects a TCP-only listener without replacing it", async () => {

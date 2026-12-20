@@ -73,29 +73,95 @@ describe("the intended Chat turn", () => {
     },
   );
 
-  it.each(["set", "clear"])("shows recovery guidance if the conflict refresh fails (%s)", async (operation) => {
+  function renderGoalActions() {
+    const selectedSessionRevisionRef = { current: 0 };
+    const refreshChatSessionAggregate = vi.fn();
     const setUiError = vi.fn();
-    const refreshChatSessionAggregate = vi.fn().mockRejectedValue(new Error("offline"));
+    const setPinnedGoal = vi.fn();
+    const loadSidebar = vi.fn();
+    const pushLocalNotice = vi.fn();
     let actions!: ReturnType<typeof useChatGoalActions>;
     function Harness() {
       actions = useChatGoalActions({
         workspaceId: "workspace",
         selectedSessionId: "one",
         selectedSession: { sessionId: "one", revision: 2 },
-        selectedSessionRevisionRef: { current: 0 },
+        selectedSessionRevisionRef,
         selectedSessionIntentRef: { current: "one" },
+        historyView: "active",
         refreshChatSessionAggregate,
         setUiError,
+        setPinnedGoal,
+        loadSidebar,
+        pushLocalNotice,
       } as unknown as Parameters<typeof useChatGoalActions>[0]);
       return null;
     }
     act(() => {
       root = create(<Harness />);
     });
+    return {
+      actions,
+      selectedSessionRevisionRef,
+      refreshChatSessionAggregate,
+      setUiError,
+      setPinnedGoal,
+      loadSidebar,
+      pushLocalNotice,
+    };
+  }
+
+  it.each(["set", "clear"])("keeps the revision, pinned goal and notice consistent on %s", async (operation) => {
+    const { actions, setPinnedGoal, loadSidebar, pushLocalNotice, setUiError } = renderGoalActions();
+    goalRequest.mockResolvedValueOnce({ goal: "saved goal" });
+    if (operation === "set") {
+      await actions.handleSetGoal("draft", 4);
+      expect(goalRequest).toHaveBeenCalledWith("one", { goal: "draft", turnBudget: 4, expectedRevision: 2 });
+    } else {
+      await actions.handleClearGoal();
+      expect(goalRequest).toHaveBeenCalledWith("one", 2);
+    }
+    expect(setPinnedGoal.mock.calls[0]![0]("old")).toBe(operation === "set" ? "saved goal" : undefined);
+    expect(loadSidebar).toHaveBeenCalledWith("active", { bypassCache: true, preserveSelection: true });
+    expect(pushLocalNotice).toHaveBeenCalledWith(
+      operation === "set" ? "Goal set: saved goal" : "Goal cleared.",
+      "success",
+      expect.any(Function),
+    );
+    expect(setUiError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["set", "Your goal draft is preserved"],
+    ["clear", "Review the latest goal"],
+  ])("explains what to do after a successful conflict refresh (%s)", async (operation, guidance) => {
+    const { actions, refreshChatSessionAggregate, setUiError, pushLocalNotice } = renderGoalActions();
+    goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
+    await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
+    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(setUiError).toHaveBeenCalledWith(expect.stringContaining(guidance));
+    expect(pushLocalNotice).not.toHaveBeenCalled();
+  });
+
+  it.each(["set", "clear"])("shows recovery guidance if the conflict refresh fails (%s)", async (operation) => {
+    const { actions, refreshChatSessionAggregate, setUiError } = renderGoalActions();
+    refreshChatSessionAggregate.mockRejectedValueOnce(new Error("offline"));
     goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
     await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
     expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
     expect(setUiError).toHaveBeenCalledWith(expect.stringContaining("Reload the chat"));
+  });
+
+  it.each(["set", "clear"])("does not report a late conflict in a reselected chat (%s)", async (operation) => {
+    const { actions, selectedSessionRevisionRef, refreshChatSessionAggregate, setUiError } = renderGoalActions();
+    refreshChatSessionAggregate.mockImplementationOnce(async () => {
+      selectedSessionRevisionRef.current++;
+      if (operation === "set") throw new Error("offline");
+    });
+    goalRequest.mockRejectedValueOnce(Object.assign(Object.create(ApiRequestError.prototype), { status: 409 }));
+    await (operation === "set" ? actions.handleSetGoal("draft") : actions.handleClearGoal());
+    expect(refreshChatSessionAggregate).toHaveBeenCalledWith("one");
+    expect(setUiError).not.toHaveBeenCalled();
   });
 
   it("uses a matching live stream or the displayed active reply, never a prior or foreign turn", () => {
