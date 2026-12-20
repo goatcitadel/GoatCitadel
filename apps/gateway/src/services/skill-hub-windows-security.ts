@@ -120,7 +120,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   private nextRequestId = 0;
   private readonly pending = new Map<string, PendingRequest>();
   // Requests the caller cancelled while the worker may still answer them; their late responses are ignored.
-  private readonly abandoned = new Map<string, PendingRequest["timeout"]>();
+  private readonly abandoned = new Set<string>();
   private stdoutBuffer = "";
   private stderrBytes = 0;
   // True once the current worker has answered a request; reset on every spawn.
@@ -180,16 +180,17 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     const line = `${requestId}|${operation}|${kind}|${encodedPath}\n`;
 
     return new Promise<string>((resolve, reject) => {
-      // Cancelling one request must not kill the shared worker or reject the others' requests.
       const abortHandler = () => {
-        const pendingRequest = this.pending.get(requestId);
-        if (!pendingRequest) return;
-        this.pending.delete(requestId);
-        this.abandoned.set(requestId, pendingRequest.timeout);
-        pendingRequest.signal.removeEventListener("abort", pendingRequest.abortHandler);
-        pendingRequest.reject(new SkillHubWindowsSecurityError("cancelled"));
+        if (!this.pending.delete(requestId)) return;
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abortHandler);
+        this.abandoned.add(requestId);
+        reject(new SkillHubWindowsSecurityError("cancelled"));
+        this.scheduleIdleShutdown();
       };
-      const timeout = setTimeout(() => this.failWorker(workerFailure()), timeoutMs);
+      const timeout = setTimeout(() => {
+        if (this.child === child && this.pending.has(requestId)) this.failWorker(workerFailure());
+      }, timeoutMs);
       timeout.unref();
       this.pending.set(requestId, { resolve, reject, signal, abortHandler, timeout });
       signal.addEventListener("abort", abortHandler, { once: true });
@@ -229,11 +230,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     };
     child.stdin.on("error", handleWorkerError);
     child.once("error", handleWorkerError);
-    child.once("exit", () => {
-      if (this.child !== child) return;
-      this.stopChild();
-      if (this.pending.size > 0) this.rejectPending(workerFailure());
-    });
+    child.once("exit", handleWorkerError);
     return child;
   }
 
@@ -264,13 +261,7 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     this.ready = true;
     const pending = this.pending.get(match[1]);
     if (!pending) {
-      const abandonedTimeout = this.abandoned.get(match[1]);
-      if (abandonedTimeout) {
-        clearTimeout(abandonedTimeout);
-        this.abandoned.delete(match[1]);
-        this.scheduleIdleShutdown();
-        return;
-      }
+      if (this.abandoned.delete(match[1])) return;
       this.failWorker(new SkillHubWindowsSecurityError("invalid_response"));
       return;
     }
@@ -283,14 +274,10 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
   }
 
   private scheduleIdleShutdown(): void {
-    if (
-      this.pending.size > 0 ||
-      this.abandoned.size > 0 ||
-      this.idleTimer ||
-      !this.child ||
-      !Number.isFinite(this.idleShutdownMs)
-    )
-      return;
+    if (this.pending.size > 0 || !this.child) return;
+    // Only live requests own deadlines. Retire a worker still processing cancelled work once they drain.
+    if (this.abandoned.size > 0) return this.stopChild();
+    if (!Number.isFinite(this.idleShutdownMs)) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.pending.size === 0) this.stopChild();
@@ -317,7 +304,6 @@ export class PowerShellSkillHubWindowsSecurityProtocol implements SkillHubWindow
     this.idleTimer = undefined;
     const child = this.child;
     this.child = undefined;
-    for (const timeout of this.abandoned.values()) clearTimeout(timeout);
     this.abandoned.clear();
     if (!child) return;
     child.stdin.destroy();
