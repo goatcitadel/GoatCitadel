@@ -82,6 +82,15 @@ export class WorkspaceTurnSkills {
     return await this.keepForSession(await this.catalog.listCatalog(scope, chosen, workspaceId), sessionId);
   }
 
+  /** Freeze both views from the same workspace- and session-filtered catalog for one profile. */
+  public createProfileCatalogReader(workspaceId: string, sessionId: string) {
+    let snapshot: Promise<CapabilityCatalogEntry[]> | undefined;
+    return async (scope: CapabilityCatalogScope) => {
+      const entries = await (snapshot ??= this.listCatalog("inspectable", workspaceId, sessionId));
+      return scope === "callable" ? entries.filter((entry) => entry.callable) : entries;
+    };
+  }
+
   private async keepForSession<T extends { trustLabel?: string }>(items: T[], sessionId?: string): Promise<T[]> {
     const isPrivateOnly = (item: T) => item.trustLabel === LEARNED_AUTOMATICALLY_TRUST_LABEL;
     if (sessionId === undefined || !items.some(isPrivateOnly) || (await this.isPrivate(sessionId))) return items;

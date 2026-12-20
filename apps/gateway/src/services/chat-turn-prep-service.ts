@@ -160,6 +160,7 @@ export interface ChatTurnRoute {
 }
 
 export interface ChatTurnSessionState {
+  historyPending?: boolean;
   traces: ChatTurnTraceRecord[];
   tracesById: Map<string, ChatTurnTraceRecord>;
   turnLineageById: Map<string, { turnId: string; parentTurnId?: string }>;

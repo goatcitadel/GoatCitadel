@@ -9,6 +9,58 @@ import {
 } from "./chat-turn-trace-hydration.js";
 
 describe("chat turn trace hydration", () => {
+  it("hydrates only a continuous suffix and falls back for an older selected branch", async () => {
+    const traces = Array.from({ length: 50 }, (_, index) =>
+      createTrace({
+        turnId: "t" + index,
+        userMessageId: "u" + index,
+        parentTurnId: index ? "t" + (index - 1) : undefined,
+        startedAt: new Date(index * 1000).toISOString(),
+      }),
+    ).reverse();
+    const storage = createStorage({ traces });
+    storage.chatTurnTraces.listBySession = vi.fn((_id: string, limit: number) => traces.slice(0, limit));
+    const deps = { storage, ensureChatMessageProjection: vi.fn() };
+    const recent = await loadChatTurnSessionState(deps, "session-1", { initialWindow: true });
+    expect(recent.historyPending).toBe(true);
+    expect(recent.activeLeafTurnId).toBe("t49");
+    expect(recent.traces).toHaveLength(40);
+    expect(storage.chatTurnTraces.listLineageFrom).not.toHaveBeenCalled();
+    expect(storage.chatMessages.listByMessageIds).toHaveBeenCalledWith(
+      traces
+        .slice(0, 40)
+        .reverse()
+        .map((trace) => trace.userMessageId),
+    );
+
+    storage.chatSessionBranchState.get = vi.fn(() => ({ activeLeafTurnId: "t4" }));
+    const selected = await loadChatTurnSessionState(deps, "session-1", { initialWindow: true });
+    expect(selected.historyPending).toBeUndefined();
+    expect(selected.activeLeafTurnId).toBe("t4");
+    expect(selected.traces).toHaveLength(50);
+  });
+
+  it("loads the full branch when the cut would hide an older sibling", async () => {
+    const traces = Array.from({ length: 43 }, (_, index) =>
+      createTrace({
+        turnId: "t" + index,
+        userMessageId: "u" + index,
+        parentTurnId: index ? "t" + (index - 1) : undefined,
+        startedAt: new Date(index * 1000).toISOString(),
+      }),
+    ).reverse();
+    const sibling = createTrace({ turnId: "alternate", parentTurnId: "t2", userMessageId: "other" });
+    const storage = createStorage({ traces });
+    storage.chatTurnTraces.listBySession = vi.fn((_id: string, limit: number) => traces.slice(0, limit));
+    storage.chatTurnTraces.listSiblingsByParentTurnIds = vi.fn(() => new Map([["t2", [sibling]]]));
+    const state = await loadChatTurnSessionState({ storage, ensureChatMessageProjection: vi.fn() }, "session-1", {
+      initialWindow: true,
+    });
+    expect(state.historyPending).toBeUndefined();
+    expect(state.activeLeafTurnId).toBe("t42");
+    expect(storage.chatMessages.listByMessageIds).toHaveBeenCalledWith(expect.arrayContaining(["u0", "other"]));
+  });
+
   it("hydrates a single trace with persisted tool runs and default citations", async () => {
     const storage = createStorage();
     const trace = createTrace({ citations: undefined });

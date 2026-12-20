@@ -27,6 +27,7 @@ const fetchChatSessionsMock = vi.fn();
 const fetchChatSessionSearchMock = vi.fn();
 const fetchChatSpecialistCandidatesMock = vi.fn();
 const fetchChatThreadMock = vi.fn();
+const coreRead = vi.fn();
 const fetchMcpServersMock = vi.fn();
 const fetchMcpTemplatesMock = vi.fn();
 const fetchSettingsMock = vi.fn();
@@ -81,6 +82,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
   fetchChatSpecialistCandidates: (...args: unknown[]) => fetchChatSpecialistCandidatesMock(...args),
   fetchChatThread: (...args: unknown[]) => fetchChatThreadMock(...args),
   fetchChatSessionCoreState: async (sessionId: string, options: { includeThread?: boolean } = {}) => {
+    coreRead(sessionId, options);
     const [thread, binding, prefs] = await Promise.all([
       options.includeThread === false ? undefined : fetchChatThreadMock(sessionId),
       fetchChatSessionBindingMock(sessionId),
@@ -380,6 +382,118 @@ describe("useChatSessionData", () => {
       evidenceImport.wait = undefined;
       await act(async () => renderer?.unmount());
     }
+  });
+
+  it("shows recent turns before reconciling the full history", async () => {
+    const partial = { ...makeThread("session-1"), historyPending: true };
+    let finish!: (thread: ChatThreadResponse) => void;
+    const pending = new Promise<ChatThreadResponse>((resolve) => {
+      finish = resolve;
+    });
+    fetchChatThreadMock.mockResolvedValueOnce(partial).mockReturnValueOnce(pending);
+    await act(async () => {
+      create(<Harness workspaceId="workspace-window" />);
+      await flushEffects();
+    });
+    expect(latestHarness?.result.thread?.historyPending).toBe(true);
+    expect(fetchChatThreadMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finish(makeThread("session-1"));
+      await flushEffects();
+    });
+    expect(latestHarness?.result.thread).toEqual(makeThread("session-1"));
+  });
+
+  it("isolates both reads when leaving and reopening a long conversation", async () => {
+    const partial = { ...makeThread("session-1"), historyPending: true };
+    const fresh = { ...makeThread("session-1"), activeLeafTurnId: "new" };
+    let finish!: (thread: ChatThreadResponse) => void;
+    fetchChatThreadMock
+      .mockResolvedValueOnce(partial)
+      .mockReturnValueOnce(
+        new Promise<ChatThreadResponse>((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(makeThread("session-2"))
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(fresh);
+    await act(async () => {
+      create(<Harness workspaceId="workspace-reopened" initialSelectedSessionId="session-1" />);
+      await flushEffects();
+    });
+    await vi.waitFor(() => expect(fetchChatThreadMock).toHaveBeenCalledTimes(2));
+    const initial = coreRead.mock.calls[0]?.[1];
+    const history = fetchChatThreadMock.mock.calls[1]?.[1];
+    await act(async () => {
+      latestHarness!.setSelectedSessionId("session-2");
+    });
+    expect(initial.initialWindow).toBe(true);
+    expect(initial.signal?.aborted).toBe(true);
+    expect(history?.signal?.aborted).toBe(true);
+    await act(async () => {
+      latestHarness!.setSelectedSessionId("session-1");
+    });
+    await vi.waitFor(() => expect(latestHarness?.result.thread).toEqual(fresh));
+    await act(async () => {
+      finish(makeThread("session-1"));
+    });
+    expect(latestHarness?.result.thread).toEqual(fresh);
+    expect(latestHarness?.errors).toEqual([]);
+  });
+
+  it("ignores a retired initial-window failure after reopening the same chat", async () => {
+    let reject!: (reason: Error) => void;
+    const fresh = { ...makeThread("session-1"), activeLeafTurnId: "current" };
+    fetchChatThreadMock
+      .mockReturnValueOnce(
+        new Promise<ChatThreadResponse>((_, fail) => {
+          reject = fail;
+        }),
+      )
+      .mockResolvedValueOnce(makeThread("session-2"))
+      .mockResolvedValueOnce(fresh);
+    await act(async () => {
+      create(<Harness workspaceId="workspace-slow-initial" initialSelectedSessionId="session-1" />);
+      await flushEffects();
+    });
+    const first = coreRead.mock.calls[0]?.[1];
+    await act(async () => {
+      latestHarness!.setSelectedSessionId("session-2");
+    });
+    await act(async () => {
+      latestHarness!.setSelectedSessionId("session-1");
+    });
+    expect(first.signal.aborted).toBe(true);
+    expect(coreRead.mock.calls[2]?.[1].signal.aborted).toBe(false);
+    await act(async () => {
+      reject(new Error("Retired window"));
+    });
+    expect(latestHarness?.result.thread).toEqual(fresh);
+    expect(latestHarness?.errors).toEqual([]);
+  });
+
+  it("retires a late history read after a replacement thread is applied", async () => {
+    const partial = { ...makeThread("session-1"), historyPending: true };
+    let finish!: (thread: ChatThreadResponse) => void;
+    const pending = new Promise<ChatThreadResponse>((resolve) => {
+      finish = resolve;
+    });
+    fetchChatThreadMock.mockResolvedValueOnce(partial).mockReturnValueOnce(pending);
+    await act(async () => {
+      create(<Harness workspaceId="workspace-replaced" />);
+      await flushEffects();
+    });
+    expect(latestHarness?.result.thread?.historyPending).toBe(true);
+    const replacement = { ...makeThread("session-1"), activeLeafTurnId: "other-leaf" };
+    await act(async () => {
+      latestHarness?.result.setThread(replacement);
+    });
+    await act(async () => {
+      finish(makeThread("session-1"));
+      await flushEffects();
+    });
+    expect(latestHarness?.result.thread).toEqual(replacement);
   });
 
   it("bootstraps sidebar runtime catalogs and selected-session state", async () => {

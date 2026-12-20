@@ -256,6 +256,10 @@ describe("ingestion backend coverage", () => {
       query: "needle",
     });
 
+    expect(storage.knowledge.listChunksByNamespace).toHaveBeenCalledWith(undefined, 2000, {
+      excludeMemory: true,
+      omitEmbeddings: true,
+    });
     expect(result).toEqual({
       namespace: "all",
       query: "needle",

@@ -1,5 +1,7 @@
-import type { ChatMode } from "@goatcitadel/contracts";
+import type { ChatHistoryContinuationCursor, ChatMode, ChatSessionSearchHitRecord } from "@goatcitadel/contracts";
 import {
+  fetchChatHistoryContinuation,
+  fetchChatHistoryWindow,
   fetchChatSessions,
   fetchChatSessionSearch,
   type ChatSessionsResponse,
@@ -10,15 +12,39 @@ import {
   sidebarMembershipIncomplete,
   type ChatHistoryView,
 } from "./chat-session-data-bootstrap";
+import { historicalWindowIdentityMismatch, isHistoricalContinuationValid } from "./chat-session-history-projection.js";
 
-export { fetchChatHistoryWindow, fetchChatHistoryContinuation } from "@goatcitadel/mission-control-shared/api/client";
-export {
-  historicalWindowIdentityMismatch,
-  isHistoricalContinuationValid,
-  mergeHistoricalContinuation,
-} from "./chat-session-history-projection.js";
-
+export { mergeHistoricalContinuation } from "./chat-session-history-projection.js";
 export { appendSidebarSessions } from "./chat-session-data-bootstrap";
+
+export async function readHistoricalWindow({
+  workspaceId,
+  sessionId,
+  messageId,
+  sequence,
+}: ChatSessionSearchHitRecord) {
+  const request = { workspaceId, sessionId, messageId, sequence };
+  const window = await fetchChatHistoryWindow(request);
+  if (historicalWindowIdentityMismatch(window, workspaceId, sessionId, request)) {
+    throw new Error("Historical response identity did not match the selected search result");
+  }
+  return window;
+}
+
+export async function readHistoricalContinuation(
+  target: { workspaceId: string; sessionId: string },
+  direction: "older" | "newer",
+  cursor: ChatHistoryContinuationCursor,
+) {
+  const page = await fetchChatHistoryContinuation({ ...target, direction, cursor });
+  if (page.cursorState === "stale") {
+    throw new Error("Historical continuation is stale because its boundary message changed");
+  }
+  if (!isHistoricalContinuationValid(page, direction, cursor, target)) {
+    throw new Error("Historical continuation identity did not match the requested cursor");
+  }
+  return page;
+}
 
 interface SidebarPageRequest {
   workspaceId?: string;

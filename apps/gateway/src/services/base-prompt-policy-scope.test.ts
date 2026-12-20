@@ -58,7 +58,7 @@ function createGateway(
       rootDir: "/repo",
       assistant: { workspaceDir: "workspace", deploymentProfile: "local", web: { firecrawl: { enabled: false } } },
     },
-    policyEngine: { inspectAccess },
+    policyEngine: { inspectAccess, createPromptCatalogInspector: vi.fn(() => inspectAccess) },
     workspaceTurnSkills: {
       listCatalog: vi.fn(async () => TOOL_NAMES.map((toolName) => ({ kind: "tool", toolName }))),
     },
@@ -79,6 +79,13 @@ function createGateway(
 
 describe("resolveBasePromptCapabilityCatalog policy scope", () => {
   const profile = { profileId: "custom", deny: ["fs.write"], askFirst: ["shell.exec"] };
+
+  it("starts a fresh advisory grant snapshot even for a second pass in the same session", async () => {
+    const { gateway } = createGateway(profile);
+    await gateway.resolveBasePromptCapabilityCatalog(SCOPE);
+    await gateway.resolveBasePromptCapabilityCatalog(SCOPE);
+    expect(gateway.policyEngine.createPromptCatalogInspector).toHaveBeenCalledTimes(2);
+  });
 
   it("resolves the turn's policy context, Citadel and session project once for the whole catalog", async () => {
     const { gateway, counters } = createGateway(profile);

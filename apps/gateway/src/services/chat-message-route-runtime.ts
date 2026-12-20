@@ -47,6 +47,7 @@ import { projectHistoricalGoogleReadApproval } from "./chat-google-read-approval
 import { projectAssistantWorkspaceFileDownloads } from "./chat-artifact-result-projection.js";
 
 export interface ChatThreadLoadOptions {
+  initialWindow?: boolean;
   includeDecisionTrace?: boolean;
   /** Internal only: keeps retained system runs out of Chat branch hydration. */
   isConversationTrace?: (trace: ChatTurnTraceRecord) => boolean;
@@ -124,8 +125,15 @@ export async function getChatThread(
   await runtime.getSession(sessionId);
   const state = await runtime.loadChatTurnSessionState(sessionId, {
     includeDecisionTrace: options.includeDecisionTrace === true,
+    ...(options.initialWindow ? { initialWindow: true } : {}),
   });
-  return await buildChatThreadFromState(runtime, sessionId, state, options);
+  const thread = await buildChatThreadFromState(runtime, sessionId, state, options);
+  if (!state.historyPending) return thread;
+  // Missing messages or hidden system turns can break the apparent recent path.
+  if (thread.turns.length !== state.traces.length) return getChatThread(runtime, sessionId);
+  const first = thread.turns[0];
+  if (first) first.parentTurnId = state.tracesById.get(first.turnId)?.parentTurnId;
+  return { ...thread, historyPending: true };
 }
 
 export async function selectChatBranchTurn(
@@ -714,31 +722,40 @@ async function buildChatThreadFromState(
   const workspaceFileRootDir = runtime.config
     ? path.resolve(runtime.config.rootDir, runtime.config.assistant.workspaceDir)
     : undefined;
-  const turns = await Promise.all(
-    renderableTraces.map(async (trace) => {
-      const assistantMessage = projectChatMessageForPublic(
-        trace.assistantMessageId ? state.messagesById.get(trace.assistantMessageId) : undefined,
-      );
-      const reconciledAssistantMessage = await projectHistoricalGoogleReadApproval(
-        runtime.storage,
-        assistantMessage,
-        trace,
-      );
-      return {
-        trace: projectChatTurnTraceForPublic(trace),
-        userMessage:
-          trace.turnId === liveTurnId ? liveAppend?.userMessage : state.messagesById.get(trace.userMessageId),
-        assistantMessage: await projectAssistantWorkspaceFileDownloads(
-          reconciledAssistantMessage,
+  // Redaction and artifact projection are CPU-heavy. Yield between batches so
+  // filling in a long conversation doesn't stall unrelated streams.
+  const turns: Parameters<typeof buildChatThreadResponse>[0]["turns"] = [];
+  const batchSize = 32;
+  for (let offset = 0; offset < renderableTraces.length; offset += batchSize) {
+    if (offset) await new Promise<void>((resolve) => setImmediate(resolve));
+    const batch = renderableTraces.slice(offset, offset + batchSize);
+    const projected = await Promise.all(
+      batch.map(async (trace) => {
+        const assistantMessage = projectChatMessageForPublic(
+          trace.assistantMessageId ? state.messagesById.get(trace.assistantMessageId) : undefined,
+        );
+        const reconciledAssistantMessage = await projectHistoricalGoogleReadApproval(
+          runtime.storage,
+          assistantMessage,
           trace,
-          workspaceFileRootDir,
-        ),
-        generatedArtifacts: (generatedArtifactsByTurnId.get(trace.turnId) ?? []).map(
-          chatGeneratedArtifactService.buildGeneratedArtifactReference,
-        ),
-      };
-    }),
-  );
+        );
+        return {
+          trace: projectChatTurnTraceForPublic(trace),
+          userMessage:
+            trace.turnId === liveTurnId ? liveAppend?.userMessage : state.messagesById.get(trace.userMessageId),
+          assistantMessage: await projectAssistantWorkspaceFileDownloads(
+            reconciledAssistantMessage,
+            trace,
+            workspaceFileRootDir,
+          ),
+          generatedArtifacts: (generatedArtifactsByTurnId.get(trace.turnId) ?? []).map(
+            chatGeneratedArtifactService.buildGeneratedArtifactReference,
+          ),
+        };
+      }),
+    );
+    turns.push(...projected);
+  }
   return buildChatThreadResponse({
     sessionId,
     activeLeafTurnId: liveTurnId ?? state.activeLeafTurnId,

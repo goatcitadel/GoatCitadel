@@ -5254,24 +5254,11 @@ export class GatewayService {
 
   public async loadChatTurnSessionState(
     sessionId: string,
-    options: { includeDecisionTrace?: boolean } = {},
-  ): Promise<{
-    traces: ChatTurnTraceRecord[];
-    tracesById: Map<string, ChatTurnTraceRecord>;
-    turnLineageById: Map<string, { turnId: string; parentTurnId?: string }>;
-    messages: ChatMessageRecord[];
-    messagesById: Map<string, ChatMessageRecord>;
-    childrenByTurnId: Map<string, string[]>;
-    activeLeafTurnId?: string;
-  }> {
-    return chatTurnTraceHydration.loadChatTurnSessionState(
-      {
-        storage: this.storage,
-        ensureChatMessageProjection: async (targetSessionId) => await this.ensureChatMessageProjection(targetSessionId),
-      },
-      sessionId,
-      options,
-    );
+    options: chatTurnTraceHydration.LoadChatTurnSessionStateOptions = {},
+  ): Promise<chatTurnPrepService.ChatTurnSessionState> {
+    const ensureChatMessageProjection = this.ensureChatMessageProjection.bind(this);
+    const deps = { storage: this.storage, ensureChatMessageProjection };
+    return chatTurnTraceHydration.loadChatTurnSessionState(deps, sessionId, options);
   }
 
   private buildChatThreadKnowledgeDependencies(): chatThreadKnowledgeService.ChatThreadKnowledgeDependencies {
@@ -7652,8 +7639,7 @@ export class GatewayService {
         // execution time; never recompute this binding from raw storage.
         resolveToolCallBeforeInterposition: (workspaceId) =>
           this.hooksService.getToolCallBeforeInterposition(workspaceId),
-        listCapabilityCatalog: (scope) =>
-          this.workspaceTurnSkills.listCatalog(scope, input.workspaceId, input.sessionId),
+        listCapabilityCatalog: this.workspaceTurnSkills.createProfileCatalogReader(input.workspaceId, input.sessionId),
         resolveToolSchema: (runnerInput, nativeTools, meshTools) =>
           this.turnRuntime.resolveCapabilityToolSchema(runnerInput, nativeTools, meshTools),
         resolveMeshToolSchemas: (hookInput) => resolveMeshChatToolSchemas(this.meshChatBindingDeps(), hookInput),
@@ -9747,7 +9733,8 @@ export class GatewayService {
     const request = await this.prepareToolAccessEvaluation(input);
     const mesh = await resolveMeshChatToolBinding(this.meshChatBindingDeps(), request, options.meshTurnContext);
     if (mesh) return this.policyEngine.evaluateAccess(request, { meshToolBinding: mesh.schema.policyBinding });
-    return this.probeNativeMcpToolAccess("evaluateAccess", request, options.mcpRequesterTurnContext);
+    const evaluate = this.policyEngine.evaluateAccess.bind(this.policyEngine);
+    return this.probeNativeMcpToolAccess(evaluate, request, options.mcpRequesterTurnContext);
   }
 
   /** The server-owned state MCP approval relief reads; shared with the tool invocation coordinator. */
@@ -9761,7 +9748,7 @@ export class GatewayService {
 
   /** The native MCP Chat path both access probes share: its binding plus any server-authored approval relief. */
   private async probeNativeMcpToolAccess(
-    probe: "evaluateAccess" | "inspectAccess",
+    probe: ToolPolicyEngine["inspectAccess"],
     request: ToolAccessEvaluateRequest,
     turnContext: ToolInvocationRuntimeOptions["mcpRequesterTurnContext"],
   ): Promise<ToolAccessEvaluateResponse> {
@@ -9769,7 +9756,7 @@ export class GatewayService {
       this.restoreNativeAdmissionSchemas(handle),
     );
     const mcpOptions = await resolveMcpToolPolicyOptions(this.mcpApprovalReliefPort(), request, binding?.policyBinding);
-    return mcpOptions ? this.policyEngine[probe](request, mcpOptions) : this.policyEngine[probe](request);
+    return mcpOptions ? probe(request, mcpOptions) : probe(request);
   }
 
   /**
@@ -9784,6 +9771,14 @@ export class GatewayService {
       meshCatalogPolicyBinding?: MeshToolPolicyBinding;
     } = {},
   ): Promise<ToolAccessEvaluateResponse> {
+    return this.inspectScopedToolAccess(input, options, this.policyEngine.inspectAccess.bind(this.policyEngine));
+  }
+
+  private async inspectScopedToolAccess(
+    input: ToolAccessEvaluateRequest,
+    options: NonNullable<Parameters<GatewayService["inspectToolAccess"]>[1]>,
+    inspect: ToolPolicyEngine["inspectAccess"],
+  ): Promise<ToolAccessEvaluateResponse> {
     const request = await this.prepareToolAccessEvaluation(input);
     if (isManagedProjectFileTool(request.toolName)) {
       return this.chatAutoActions.inspectManagedAvailability(request, () =>
@@ -9794,20 +9789,20 @@ export class GatewayService {
       // Only the internal catalog owner supplies this non-serializable handle.
       // The policy engine validates its exact mapping and shared remote-tool
       // ceilings. This inspection path never dispatches or grants authority.
-      return this.policyEngine.inspectAccess(request, {
+      return inspect(request, {
         mcpToolBinding: options.mcpCatalogPolicyBinding,
         meshToolBinding: options.meshCatalogPolicyBinding,
       });
     }
     if (options.mcpCatalogPolicyBinding) {
-      return this.policyEngine.inspectAccess(
+      return inspect(
         request,
         await resolveMcpToolPolicyOptions(this.mcpApprovalReliefPort(), request, options.mcpCatalogPolicyBinding),
       );
     }
     const mesh = await resolveMeshChatToolBinding(this.meshChatBindingDeps(), request, options.meshTurnContext);
-    if (mesh) return this.policyEngine.inspectAccess(request, { meshToolBinding: mesh.schema.policyBinding });
-    return this.probeNativeMcpToolAccess("inspectAccess", request, options.mcpRequesterTurnContext);
+    if (mesh) return inspect(request, { meshToolBinding: mesh.schema.policyBinding });
+    return this.probeNativeMcpToolAccess(inspect, request, options.mcpRequesterTurnContext);
   }
 
   private async prepareToolAccessEvaluation(input: ToolAccessEvaluateRequest): Promise<ToolAccessEvaluateRequest> {
@@ -10659,7 +10654,8 @@ export class GatewayService {
       }
       const safeWriteDir = path.resolve(this.config.rootDir, this.config.assistant.workspaceDir, "goatcitadel_out");
       if (!scope) return { toolNames, skills };
-      const inspect = (request: ToolAccessEvaluateRequest) => this.inspectToolAccess(request);
+      const inspectCatalog = this.policyEngine.createPromptCatalogInspector();
+      const inspect = (request: ToolAccessEvaluateRequest) => this.inspectScopedToolAccess(request, {}, inspectCatalog);
       const find = async (id: string) => await this.storage.workspaces?.find(id);
       const probe = withBasePromptPolicyScope(scope, inspect, (input) => this.resolveToolPolicyContext(input), find);
       return await withSharedSessionPathScopeReads(this.storage, () =>

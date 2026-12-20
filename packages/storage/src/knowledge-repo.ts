@@ -293,15 +293,20 @@ export class KnowledgeRepository {
   public listChunksByNamespace(
     namespace?: string,
     limit = 500,
-    options: KnowledgeReadOptions = {},
+    options: KnowledgeReadOptions & { omitEmbeddings?: boolean } = {},
   ): KnowledgeChunkRecord[] {
+    // Keep vector JSON out of lexical reads while preserving the shared chunk row shape.
+    const columns = options.omitEmbeddings
+      ? "kc.chunk_id, kc.doc_id, kc.seq, kc.content, kc.token_estimate, kc.created_at, NULL AS embedding_json"
+      : "kc.*";
     const rows = toKnowledgeChunkRows(
-      options.excludeMemory
+      options.excludeMemory || options.omitEmbeddings
         ? this.db
             .prepare(
-              `SELECT kc.* FROM knowledge_chunks kc
+              `SELECT ${columns} FROM knowledge_chunks kc
             INNER JOIN knowledge_documents kd ON kd.doc_id = kc.doc_id
-            WHERE kd.source_type <> 'memory' ${namespace ? "AND kd.namespace = @namespace" : ""}
+            WHERE ${options.excludeMemory ? "kd.source_type <> 'memory'" : "TRUE"}
+            ${namespace ? "AND kd.namespace = @namespace" : ""}
             ORDER BY kc.created_at DESC, kc.seq ASC LIMIT @limit`,
             )
             .all({ ...(namespace ? { namespace } : {}), limit })

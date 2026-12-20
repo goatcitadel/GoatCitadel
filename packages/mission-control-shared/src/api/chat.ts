@@ -642,16 +642,19 @@ export async function removeThreadKnowledgeAttachment(
 
 export async function fetchChatSessionCoreState(
   sessionId: string,
-  options: { includeThread?: boolean } = {},
+  options: { includeThread?: boolean; initialWindow?: boolean; signal?: AbortSignal } = {},
 ): Promise<ChatSessionCoreStateResponse> {
-  const query = options.includeThread === false ? "?includeThread=false" : "";
-  return request<ChatSessionCoreStateResponse>(
-    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/core-state${query}`,
-  );
+  const query =
+    options.includeThread === false ? "?includeThread=false" : options.initialWindow ? "?initialWindow=true" : "";
+  const path = `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/core-state${query}`;
+  return options.signal ? request(path, { signal: options.signal }) : request(path);
 }
 
-export async function fetchChatThread(sessionId: string): Promise<ChatThreadResponse> {
-  return request<ChatThreadResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/thread`);
+export async function fetchChatThread(
+  sessionId: string,
+  options?: { signal?: AbortSignal },
+): Promise<ChatThreadResponse> {
+  return request<ChatThreadResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/thread`, options);
 }
 
 export async function fetchChatPendingApprovals(sessionId: string): Promise<{

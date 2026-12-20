@@ -84,6 +84,23 @@ describe("skills learned in the operator's private chats", () => {
 });
 
 describe("WorkspaceTurnSkills", () => {
+  it("builds both profile views from one private-session filtered read and refreshes on the next profile", async () => {
+    const active = { capabilityId: "active", callable: true };
+    const inactive = { capabilityId: "inactive", callable: false };
+    const learned = { ...active, capabilityId: "private", trustLabel: LEARNED_AUTOMATICALLY_TRUST_LABEL };
+    const source = {
+      listSkills: async () => [],
+      listCatalog: vi.fn(async () => [active, inactive, learned]),
+    } as unknown as TurnSkillCatalogSource;
+    const { skills } = turnSkills(source, resolver([]));
+    const read = skills.createProfileCatalogReader("w", "s");
+    expect(await Promise.all([read("inspectable"), read("callable")])).toEqual([[active, inactive], [active]]);
+    expect(source.listCatalog).toHaveBeenCalledTimes(1);
+    active.callable = false;
+    expect(await skills.createProfileCatalogReader("w", "s")("callable")).toEqual([]);
+    expect(source.listCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps reads without a workspace install-wide, as before", async () => {
     const source = catalog();
     const { skills, resolveCitadelId } = turnSkills(source, resolver([]));

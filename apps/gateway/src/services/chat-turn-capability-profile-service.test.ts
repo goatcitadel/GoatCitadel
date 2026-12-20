@@ -1249,13 +1249,13 @@ describe("mesh Chat current policy binding", () => {
     const access = { allowed: true, requiresApproval: true, reasonCodes: ["approval_required"] };
     const inspectAccess = vi.fn(async () => access);
     const evaluateAccess = vi.fn(async () => access);
-    const host = {
+    const host = Object.assign(Object.create(GatewayService.prototype), {
       prepareToolAccessEvaluation: vi.fn(async (request: ToolInvokeRequest) => request),
       storage: fixture.runtime.storage,
       meshCapabilityActivationService: fixture.runtime.activations,
       meshChatBindingDeps: () => fixture.runtime,
       policyEngine: { inspectAccess, evaluateAccess },
-    } as unknown as GatewayService;
+    }) as GatewayService;
     expect(
       await GatewayService.prototype.inspectToolAccess.call(host, fixture.request, {
         meshTurnContext: fixture.context,
