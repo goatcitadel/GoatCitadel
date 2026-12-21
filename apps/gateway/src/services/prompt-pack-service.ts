@@ -617,8 +617,7 @@ export class PromptPackService {
   }
 
   async listPromptPackTests(packId: string, limit = 2000): Promise<PromptPackTestRecord[]> {
-    await this.ctx.storage.promptPacks.getPack(packId);
-    return await this.ctx.storage.promptPacks.listTests(packId, limit);
+    return await this.ctx.storage.promptPacks.listTestsForExistingPack(packId, limit);
   }
 
   async runPromptPackTest(

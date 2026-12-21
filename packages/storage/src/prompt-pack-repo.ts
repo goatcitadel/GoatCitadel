@@ -188,6 +188,11 @@ export class PromptPackRepository {
     return rows.map(mapTestRow);
   }
 
+  public listTestsForExistingPack(packId: string, limit: number): PromptPackTestRecord[] {
+    this.getPack(packId);
+    return this.listTests(packId, limit);
+  }
+
   public searchTemplates(needle: string): PromptPackTemplateMatch[] {
     const escapePattern = (value: string) => value.replace(/[!%_]/gu, (character) => "!" + character);
     const escaped = escapePattern(needle);

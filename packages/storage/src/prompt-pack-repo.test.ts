@@ -380,6 +380,7 @@ describe("PromptPackRepository", () => {
     const db = (repo as unknown as { db: ReturnType<typeof createDatabase> }).db;
 
     assert.throws(() => repo.getPack("missing-pack"), /Prompt pack missing-pack not found/);
+    assert.throws(() => repo.listTestsForExistingPack("missing-pack", 5), /Prompt pack missing-pack not found/);
     assert.throws(() => repo.getTest("missing-test"), /Prompt pack test missing-test not found/);
 
     const generated = repo.replacePackTests({
