@@ -8,6 +8,7 @@ import type {
 } from "@goatcitadel/contracts";
 // The calibrated anti-slop table lives with the design detector so Ops evidence and runtime advisories share it.
 import { ANTI_SLOP_PATTERNS, DESIGN_DETECTOR_RULES } from "./design-detector/rules.js";
+import { craftFloorSource } from "./craft-floor-source.js";
 import { enumerateSkillRoutes, IMPECCABLE_SKILL_ID, IMPECCABLE_SKILL_NAME } from "./skill-module-routes.js";
 
 function isRetiringClassicPath(filePath: string): boolean {
@@ -324,7 +325,7 @@ export function readDesignQualityEvidence(repoRoot: string): OpsDesignQualitySna
       path.join(root, "packages", "mission-control-shared", "src", "components"),
     ],
     DESIGN_DETECTOR_RULES,
-    { recursive: true, repoRoot: root, exclude: isRetiringClassicPath },
+    { recursive: true, repoRoot: root, exclude: isRetiringClassicPath, prepare: craftFloorSource },
   );
   const craftFloorCounts = [...new Map(craftFloorHits.map((hit) => [hit.pattern, 0]))]
     .map(([pattern]) => `${pattern}: ${craftFloorHits.filter((hit) => hit.pattern === pattern).length}`)
@@ -464,15 +465,21 @@ function collectRawColorLiteralHits(
 function collectPatternHits(
   rootsOrFiles: readonly string[],
   patterns: readonly { id: string; re: RegExp }[],
-  options: { recursive?: boolean; repoRoot?: string; exclude?: (filePath: string) => boolean } = {},
+  options: {
+    recursive?: boolean;
+    repoRoot?: string;
+    exclude?: (filePath: string) => boolean;
+    prepare?: (filePath: string, source: string) => string;
+  } = {},
 ): DesignQualityHit[] {
   const hits: DesignQualityHit[] = [];
   for (const entryPath of rootsOrFiles) {
     const files = options.recursive ? listTextFiles(entryPath) : [entryPath];
     for (const filePath of files) {
       if (options.exclude?.(filePath)) continue;
-      const text = readText(filePath);
-      if (!text) continue;
+      const source = readText(filePath);
+      if (!source || (options.prepare && !patterns.some(({ re }) => re.test(source)))) continue;
+      const text = options.prepare?.(filePath, source) ?? source;
       for (const pattern of patterns) {
         if (pattern.re.test(text)) {
           hits.push({ path: normalizeEvidencePath(filePath, options.repoRoot), pattern: pattern.id });

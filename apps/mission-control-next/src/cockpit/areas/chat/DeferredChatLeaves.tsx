@@ -1,4 +1,5 @@
 import { isBackgroundChatUserInputPrompt, type ApprovalRequest } from "@goatcitadel/contracts";
+import { CircleAlert, Clock } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   createDeferredDialogRuntime,
@@ -39,8 +40,9 @@ export function DeferredChatStreamErrorNotice({
       fallback={
         <p
           aria-busy="true"
-          className={`${props.className ?? "mt-2"} border-l-2 border-status-failed pl-2 text-sm text-fg-secondary`}
+          className={`${props.className ?? "mt-2"} flex items-start gap-2 border-t border-line-subtle pt-2 text-sm text-fg-secondary`}
         >
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-failed" />
           The request failed. Loading recovery options…
         </p>
       }
@@ -93,9 +95,12 @@ export function DeferredPendingChatQuestion({
           aria-label="Pending question"
           tabIndex={-1}
           data-chat-waiting-decision=""
-          className="mt-3 border-l-2 border-status-waiting pl-3 text-sm"
+          className="mt-3 border-t border-line-subtle pt-3 text-sm"
         >
-          <h3 className="font-semibold text-fg">{prompt.title || "Your input is needed"}</h3>
+          <h3 className="flex items-start gap-2 font-semibold text-fg">
+            <Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-waiting" />
+            {prompt.title || "Your input is needed"}
+          </h3>
           {isBackgroundChatUserInputPrompt(prompt) ? (
             <p className="mt-1 text-xs text-fg-muted">Optional · Work continues</p>
           ) : null}
