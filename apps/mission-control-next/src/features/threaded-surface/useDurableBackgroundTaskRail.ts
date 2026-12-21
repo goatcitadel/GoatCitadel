@@ -228,7 +228,7 @@ export function useDurableBackgroundTaskRail(input: {
       // rail; a 404 means the run is missing or outside this workspace/session
       // scope, so it MUST stay an error — but as an operator sentence, not the
       // raw API envelope JSON.
-      if (isApiRequestError(caught)) {
+      if (isApiRequestError(caught) && caught.kind !== "protocol") {
         if (caught.status === 401 || caught.status === 403 || caught.status === 404) {
           // A denied or missing rail invalidates prior reviews, even if a later read returns the same versions.
           accessVersion.current += 1;

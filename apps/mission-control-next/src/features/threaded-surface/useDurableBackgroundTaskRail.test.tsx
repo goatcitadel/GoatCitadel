@@ -140,6 +140,52 @@ describe("useDurableBackgroundTaskRail", () => {
     act(() => renderer.unmount());
   });
 
+  it("pauses after a 200 for another run until a manual refresh restores a valid rail", async () => {
+    const api = await vi.importActual<typeof import("@goatcitadel/mission-control-shared/api/durable")>(
+      "@goatcitadel/mission-control-shared/api/durable",
+    );
+    vi.useFakeTimers();
+    const running = snapshot("run-a");
+    running.parent.status = "running";
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(snapshot("other-run")))
+      .mockResolvedValueOnce(Response.json(running))
+      .mockImplementation(async () => Response.json(snapshot("run-a")));
+    mockedFetch.mockImplementation(api.fetchDurableBackgroundTaskRail);
+    let owner!: DurableBackgroundTaskRailState;
+    function Capture() {
+      owner = useDurableBackgroundTaskRail({ parentRunId: "run-a", workspaceId: "workspace-a", sessionId: "session-a" });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        renderer = create(<Capture />);
+      });
+      await act(async () => {
+        await expect(mockedFetch.mock.results[0]!.value).rejects.toMatchObject({ kind: "protocol", method: "GET" });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000);
+      });
+      expect(transport).toHaveBeenCalledOnce();
+      expect(owner.snapshot).toBeNull();
+      expect(owner.error).toContain("couldn't read");
+      await act(async () => owner.refresh());
+      expect(owner.error).toBeNull();
+      expect(owner.snapshot?.parent.status).toBe("running");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(owner.snapshot?.parent.status).toBe("completed");
+    } finally {
+      act(() => renderer.unmount());
+      transport.mockRestore();
+    }
+  });
+
   it("pauses after a permanent error and resumes polling after a manual retry", async () => {
     vi.useFakeTimers();
     const running = snapshot("run-a");
