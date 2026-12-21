@@ -29,7 +29,7 @@ Mission Control and the Gateway run on your machine or a host you manage. You ch
 
 ### Windows preview
 
-GoatCitadel remains in beta until [1.0 acceptance](./docs/1_0_RELEASE_EVIDENCE.md) is recorded. The [unsigned Windows guide](./docs/windows-unsigned.md) explains manual installation and updates for the 1.0 candidate. Stable requires a signed release.
+GoatCitadel remains in beta until [1.0 acceptance](./docs/1_0_RELEASE_EVIDENCE.md) is recorded. The planned unsigned Windows 1.0 Stable release uses [manual updates](./docs/windows-unsigned.md). Windows cannot verify its publisher. In-app Stable downloads require a signed release.
 
 1. Open [GitHub Releases](https://github.com/goatcitadel/GoatCitadel/releases) and select the newest **unsigned Windows preview**. Read its notes before upgrading.
 2. Download the installer for your PC and its matching checksum from the **same release**.

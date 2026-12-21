@@ -116,6 +116,7 @@ public sealed class DesktopUpdateService : IDisposable
         DesktopUpdateRelease? candidate = null;
         DesktopUpdateEvidence? candidateEvidence = null;
         var unsignedNotice = Status.UnsignedNoticeVersion;
+        var manualStable = Status.ManualStableVersion;
         IOException? lastVerificationError = null;
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
@@ -128,6 +129,8 @@ public sealed class DesktopUpdateService : IDisposable
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.ValueKind != JsonValueKind.Array) throw new IOException("GitHub returned invalid update metadata.");
             unsignedNotice = DesktopUpdatePolicy.FindUnsignedNotice(document.RootElement, Status.InstalledVersion);
+            manualStable = DesktopUpdatePolicy.FindManualStableNotice(document.RootElement,
+                Status.InstalledVersion, Status.InstalledCommit);
             var inspected = 0;
             var channelReleases = document.RootElement.EnumerateArray().Where(release =>
                 !release.GetProperty("draft").GetBoolean()
@@ -135,6 +138,7 @@ public sealed class DesktopUpdateService : IDisposable
             foreach (var release in channelReleases)
             {
                 var tag = release.GetProperty("tag_name").GetString() ?? "";
+                if (tag == DesktopUpdatePolicy.ManualStableTag) continue;
                 if (Status.Channel == "preview" && !tag.StartsWith("preview-", StringComparison.Ordinal)) continue;
                 if (++inspected > 8) break;
                 JsonElement? manifest;
@@ -184,7 +188,7 @@ public sealed class DesktopUpdateService : IDisposable
             _cachedStableEvidence = null;
             ReportError(lastVerificationError, Status with
             {
-                UnsignedNoticeVersion = unsignedNotice, AvailableRelease = null,
+                UnsignedNoticeVersion = unsignedNotice, ManualStableVersion = manualStable, AvailableRelease = null,
                 DownloadedPath = null, DownloadedBytes = 0,
             });
             return;
@@ -219,14 +223,15 @@ public sealed class DesktopUpdateService : IDisposable
         SetStatus(Status with
         {
             Phase = available is null ? "idle" : downloaded is null ? "available" : "downloaded",
-            UnsignedNoticeVersion = unsignedNotice,
+            UnsignedNoticeVersion = unsignedNotice, ManualStableVersion = manualStable,
             AvailableRelease = available, LastSuccessfulCheck = _preferences.LastSuccessfulCheck,
             NextCheckAt = _preferences.NextCheckAt, DownloadedPath = downloaded,
             DownloadedBytes = downloaded is null ? 0 : available!.Installer.SizeBytes,
             Message = downloaded is not null ? ReadyToInstallMessage(available!)
                 : available is not null ? "An update is available. Download and install when you are ready."
+                : manualStable is not null ? ManualUpdateMessage(manualStable, Status.InstalledVersion)
                 : unsignedNotice is not null ? $"Unsigned Windows {unsignedNotice} is available for manual download in App updates."
-                : candidate is null && Status.Channel == "stable" ? "No stable release available."
+                : candidate is null && Status.Channel == "stable" ? "No signed Stable update available."
                 : candidate is null ? "No newer complete preview release available." : "You are up to date.",
         });
         if (available is not null && (_preferences.SnoozedUntil is null || _preferences.SnoozedUntil <= _now()))
@@ -235,6 +240,11 @@ public sealed class DesktopUpdateService : IDisposable
             Notification?.Invoke(available);
         }
     }
+
+    private static string ManualUpdateMessage(string stable, string installed) =>
+        installed.Split('+')[0].Split('-')[0] == stable
+            ? $"Stable is a different {stable} build. Verify the checksum before updating manually."
+            : $"Verify the installer checksum before updating manually to Windows {stable} Stable.";
 
     public async Task DownloadAsync(string expectedTag, CancellationToken cancellationToken = default)
     {

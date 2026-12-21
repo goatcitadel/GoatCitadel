@@ -46,7 +46,10 @@ export function DesktopUpdateSettings() {
           <p className="text-sm text-fg-secondary">
             Installed: <strong className="text-fg">{status.installedVersion}</strong>
           </p>
-          <UnsignedUpdateNotice version={status.unsignedNoticeVersion} />
+          <UnsignedUpdateNotice
+            version={status.unsignedNoticeVersion}
+            manualStableVersion={status.manualStableVersion}
+          />
           {offered ? null : buildDetails}
           <label className="block text-sm text-fg-secondary">
             Update channel

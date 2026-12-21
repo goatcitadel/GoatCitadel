@@ -159,7 +159,9 @@ async function selectRunForCommit(repository, commit, workflowFile, token) {
   const url =
     `https://api.github.com/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}` +
     `/runs?head_sha=${commit}&per_page=100`;
-  return fetchReleaseCommitRun(url, { commit, token });
+  // A tag push can rerun release proof on the same SHA after a candidate is published.
+  const branch = process.env.GITHUB_REF === "refs/heads/main" ? "main" : undefined;
+  return fetchReleaseCommitRun(url, { commit, token, branch });
 }
 
 export function readRecord(filePath) {

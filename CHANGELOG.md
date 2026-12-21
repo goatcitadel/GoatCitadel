@@ -10,7 +10,8 @@ All notable changes to GoatCitadel are documented in this file.
 - Gateway checks the requested host. Shared computers should require authentication even on loopback.
 - Browser Errands requires ChatGPT (Codex). Recovery checks the durable Chat admission when there is no legacy profile. Shopping costs stay tied to one listing.
 - Plain text can compact even when stored as text parts. A failed backup model can advance to another authorized backup before any output or effects.
-- [Unsigned Windows builds](./docs/windows-unsigned.md) have manual download notices, separate from signed Stable.
+- The Windows release controller can stage [unsigned Windows 1.0 Stable](./docs/windows-unsigned.md) for manual installation. Settings links to the GitHub instructions. In-app Stable downloads still require a signed release.
+- A newer RC tag run no longer hides the latest release proof on `main` for the same commit.
 
 
 ### Added

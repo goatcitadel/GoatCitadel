@@ -42,6 +42,8 @@ export interface DesktopUpdateStatus {
   phase: "idle" | "checking" | "available" | "downloading" | "downloaded" | "error";
   installedVersion: string;
   unsignedNoticeVersion?: string | null;
+  /** Informational only. Never a desktop installer offer. */
+  manualStableVersion?: string | null;
   installedCommit: string | null;
   rollbackOptions?: DesktopRollbackOption[];
   availableRelease: DesktopUpdateRelease | null;

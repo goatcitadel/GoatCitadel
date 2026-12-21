@@ -8,14 +8,58 @@ public static class DesktopUpdatePolicy
 {
     public const string Repository = "goatcitadel/GoatCitadel";
     public const string ReleasesUrl = "https://api.github.com/repos/" + Repository + "/releases?per_page=100";
+    public const string ManualStableTag = "1.0.0";
+    private static readonly string[] UnsignedFiles = ["windows-unsigned.json", "INSTALL.md", "SHA256SUMS",
+        "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-arm64.exe",
+        "GoatCitadel-Setup-windows-x64.exe.sha256", "GoatCitadel-Setup-windows-arm64.exe.sha256"];
+
+    private static bool HasRequiredFiles(JsonElement item, bool stable = false)
+    {
+        if (!item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return false;
+        if (stable && assets.GetArrayLength() != UnsignedFiles.Length + 1) return false;
+        var uploaded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object ||
+                !asset.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String ||
+                state.GetString() != "uploaded" || !asset.TryGetProperty("name", out var file) ||
+                file.ValueKind != JsonValueKind.String || file.GetString() is not string name) continue;
+            if (stable && (!asset.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
+                digest.GetString() is not string value || !value.StartsWith("sha256:", StringComparison.Ordinal) ||
+                value.Length != 71 || !Hash.IsMatch(value[7..]))) return false;
+            uploaded.Add(name);
+        }
+        return UnsignedFiles.All(uploaded.Contains) && (!stable || uploaded.Contains("goatcitadel-v1.0.0.cyclonedx.json"));
+    }
+
+    // RC installers also identify as 1.0.0. Offer the guide for a different, known stable commit.
+    public static string? FindManualStableNotice(JsonElement releases, string installed, string? installedCommit)
+    {
+        if (!System.Version.TryParse(installed.Split('+')[0].Split('-')[0], out var current)) return null;
+        var stable = System.Version.Parse(ManualStableTag);
+        if (current > stable) return null;
+        foreach (var item in releases.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String ||
+                tag.GetString() != ManualStableTag ||
+                !item.TryGetProperty("prerelease", out var pre) || pre.ValueKind != JsonValueKind.False ||
+                !item.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
+                !item.TryGetProperty("immutable", out var locked) || locked.ValueKind != JsonValueKind.True ||
+                !HasRequiredFiles(item, stable: true)) continue;
+            if (current < stable) return ManualStableTag;
+            if (installedCommit is { Length: 40 } && Sha.IsMatch(installedCommit) &&
+                item.TryGetProperty("target_commitish", out var target) && target.ValueKind == JsonValueKind.String &&
+                target.GetString() is { Length: 40 } commit && Sha.IsMatch(commit) && commit != installedCommit) return ManualStableTag;
+        }
+        return null;
+    }
+
     // Informational only. This never creates a release eligible for download or install.
     public static string? FindUnsignedNotice(JsonElement releases, string installed)
     {
         if (!System.Version.TryParse(installed.Split('+')[0].Split('-')[0], out var current)) return null;
         const string prefix = "windows-unsigned-";
-        string[] files = ["windows-unsigned.json", "INSTALL.md", "SHA256SUMS",
-            "GoatCitadel-Setup-windows-x64.exe", "GoatCitadel-Setup-windows-arm64.exe",
-            "GoatCitadel-Setup-windows-x64.exe.sha256", "GoatCitadel-Setup-windows-arm64.exe.sha256"];
         static System.Version? ReadVersion(JsonElement item)
         {
             if (item.ValueKind != JsonValueKind.Object ||
@@ -27,16 +71,6 @@ public static class DesktopUpdatePolicy
                 !item.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
                 !item.TryGetProperty("immutable", out var locked) || locked.ValueKind != JsonValueKind.True) return null;
             return version;
-        }
-
-        bool HasRequiredFiles(JsonElement item)
-        {
-            if (!item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return false;
-            var uploaded = assets.EnumerateArray().Where(asset => asset.ValueKind == JsonValueKind.Object &&
-                asset.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String &&
-                state.GetString() == "uploaded" && asset.TryGetProperty("name", out var file) &&
-                file.ValueKind == JsonValueKind.String).Select(asset => asset.GetProperty("name").GetString()).ToHashSet();
-            return files.All(uploaded.Contains);
         }
         return releases.EnumerateArray()
             .Select(item => (Item: item, Version: ReadVersion(item)))
@@ -82,7 +116,8 @@ public static class DesktopUpdatePolicy
             var tag = root.TryGetProperty("releaseTag", out var t) ? t.GetString() : null;
             if (action == "channel" && channel is not ("stable" or "preview")) return null;
             if (action is ("download" or "install")
-                && (tag is null || !Tag.IsMatch(tag) || tag.Contains("..", StringComparison.Ordinal))) return null;
+                && (tag is null || tag == ManualStableTag || tag.StartsWith("windows-unsigned-", StringComparison.Ordinal)
+                    || !Tag.IsMatch(tag) || tag.Contains("..", StringComparison.Ordinal))) return null;
             // The native host owns installer paths and confirms renderer install requests.
             if (root.EnumerateObject().Any(p => p.Name is not ("type" or "requestId" or "action" or "channel" or "releaseTag" or "rollback"))) return null;
             DesktopRollbackRequest? rollback = null;

@@ -9,8 +9,16 @@ on:
         description: Full 40-character commit at the tip of protected main
         type: string
         required: true
+      delivery:
+        description: Signed Windows or unsigned Windows with manual updates only
+        type: choice
+        required: true
+        default: signed
+        options:
+          - signed
+          - unsigned-manual
       create_tag:
-        description: Request independent approval to create v1.0.0
+        description: Request separate approval to create the selected stable tag
         type: boolean
         default: false
 
@@ -31,6 +39,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       snapshot: ${{ steps.verify.outputs.snapshot }}
+      upgrade_run: ${{ steps.verify.outputs.upgrade_run }}
     steps:
       - name: Checkout only the protected dispatch commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -38,16 +47,42 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Set up the release verification runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
+
+      - name: Exercise release safeguards with local fixtures
+        run: >-
+          node --test
+          scripts/release/release-controller.test.mjs
+          scripts/release/release-certificate-proof.test.mjs
+          scripts/release/release-acceptance.test.mjs
+          scripts/release/windows-unsigned.test.mjs
+          scripts/release/windows-manual-stable.test.mjs
+
       - name: Rebuild the acceptance record and check all twelve upgrades
         id: verify
         env:
           CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          RELEASE_DELIVERY: ${{ inputs.delivery }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release/release-controller.mjs
 
-  create-tag:
+  manual-package:
     needs: preflight
+    if: inputs.delivery == 'unsigned-manual'
+    uses: ./.github/workflows/windows-unsigned-package.yml
+    with:
+      upgrade_run: ${{ needs.preflight.outputs.upgrade_run }}
+      stable_snapshot: ${{ needs.preflight.outputs.snapshot }}
+
+  create-tag:
+    needs: [preflight, manual-package]
     if: >-
+      !cancelled() && needs.preflight.result == 'success' &&
+      ((inputs.delivery == 'signed' && needs.manual-package.result == 'skipped') ||
+       (inputs.delivery == 'unsigned-manual' && needs.manual-package.result == 'success')) &&
       github.event_name == 'workflow_dispatch' && inputs.create_tag &&
       github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == 1 && github.sha == inputs.candidate_commit
@@ -61,11 +96,25 @@ jobs:
           BOT_ID: ${{ vars.GOATCITADEL_RELEASE_BOT_ID }}
           CLIENT_ID: ${{ vars.GOATCITADEL_RELEASE_APP_CLIENT_ID }}
           PUBLISHER: ${{ vars.WINDOWS_MSIX_PUBLISHER }}
+          DELIVERY: ${{ inputs.delivery }}
+          ENABLED: ${{ vars.GOATCITADEL_MANUAL_STABLE_ENABLED }}
+          PACKAGE_TAG: ${{ needs.manual-package.outputs.tag }}
+          DIGEST: ${{ needs.manual-package.outputs.checksum }}
+          ARTIFACT: ${{ needs.manual-package.outputs.artifact }}
           CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
         run: |
           set -euo pipefail
-          [[ "$AUTHORIZATION" == "v1.0.0@$GITHUB_SHA" && "$GITHUB_SHA" == "$CANDIDATE_COMMIT" ]]
-          [[ "$BOT_ID" =~ ^[1-9][0-9]+$ && -n "$CLIENT_ID" && -n "$PUBLISHER" ]]
+          [[ "$GITHUB_SHA" == "$CANDIDATE_COMMIT" && "$BOT_ID" =~ ^[1-9][0-9]+$ && -n "$CLIENT_ID" ]]
+          case "$DELIVERY" in
+            signed)
+              [[ "$AUTHORIZATION" == "v1.0.0@$GITHUB_SHA" && -n "$PUBLISHER" ]]
+              ;;
+            unsigned-manual)
+              [[ "$ENABLED" == true && "$AUTHORIZATION" == "1.0.0@$GITHUB_SHA" && "$PACKAGE_TAG" == 1.0.0 ]]
+              [[ "$DIGEST" =~ ^[a-f0-9]{64}$ && "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+              ;;
+            *) exit 1 ;;
+          esac
 
       # No checkout, artifact downloads, package install or project code in this job.
       # The installation is restricted to this repository. Its token is revoked on exit.
@@ -81,6 +130,7 @@ jobs:
 
       - name: Recheck the approved evidence and create the ref once
         env:
+          RELEASE_DELIVERY: ${{ inputs.delivery }}
           READ_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
@@ -93,12 +143,13 @@ jobs:
           const repo = 'goatcitadel/GoatCitadel';
           const api = 'https://api.github.com/repos/' + repo;
           const sha = env.GITHUB_SHA;
-          const tag = 'v1.0.0';
+          const tag = env.RELEASE_DELIVERY === 'unsigned-manual' ? '1.0.0' : 'v1.0.0';
           const ref = 'refs/tags/' + tag;
           const proof = JSON.parse(env.SNAPSHOT);
           function requireTrue(value, message) {
             if (!value) throw new Error(message);
           }
+          requireTrue(['signed', 'unsigned-manual'].includes(env.RELEASE_DELIVERY), 'Unknown release path.');
           requireTrue(env.GITHUB_REPOSITORY === repo && env.GITHUB_REPOSITORY_ID === '1169096639' &&
             env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
             env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true' &&
@@ -132,8 +183,8 @@ jobs:
               run.status === 'completed' && run.conclusion === 'success', 'Proof changed for ' + file);
             if (latest) {
               const list = await read(api + '/actions/workflows/' + encodeURIComponent(file) +
-                '/runs?head_sha=' + sha + '&per_page=100');
-              const newest = list.workflow_runs.find(item => item.head_sha === sha &&
+                '/runs?head_sha=' + sha + '&branch=main&per_page=100');
+              const newest = list.workflow_runs.find(item => item.head_sha === sha && item.head_branch === 'main' &&
                 ['workflow_dispatch', 'push', 'schedule'].includes(item.event));
               requireTrue(newest?.id === id && newest.run_attempt === attempt && newest.status === 'completed' &&
                 newest.conclusion === 'success', 'Proof superseded for ' + file);
@@ -152,7 +203,7 @@ jobs:
             requireTrue(result.total_count <= 100 && check?.id === id && check.status === 'completed' &&
               check.conclusion === 'success', 'Required check changed: ' + context);
           }
-          for (const name of [tag, '1.0.0']) {
+          for (const name of ['v1.0.0', '1.0.0']) {
             const refs = await read(api + '/git/matching-refs/tags/' + name);
             requireTrue(!refs.some(item => item.ref === 'refs/tags/' + name), 'A release tag already exists.');
           }
@@ -179,3 +230,53 @@ jobs:
           }
           console.log('Confirmed ' + ref + ' at ' + sha + '. Publication requires separate approval.');
           JS
+
+  publish-manual:
+    needs: [preflight, manual-package, create-tag]
+    if: >-
+      needs.create-tag.result == 'success' && inputs.create_tag && inputs.delivery == 'unsigned-manual' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.sha == inputs.candidate_commit
+    environment: unsigned-release
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      id-token: none
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require independent approval for these eight files
+        env:
+          APPROVAL: ${{ vars.GOATCITADEL_MANUAL_STABLE_APPROVAL }}
+          ENABLED: ${{ vars.GOATCITADEL_MANUAL_STABLE_ENABLED }}
+          DIGEST: ${{ needs.manual-package.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$APPROVAL" == "1.0.0@$GITHUB_SHA:$DIGEST" ]]
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            scripts/packaging
+      - name: Recheck repository protections
+        env:
+          GH_TOKEN: ${{ secrets.UNSIGNED_POLICY_READ_TOKEN || github.token }}
+          TEAM_ID: ${{ vars.SOLO_MAINTAINER_TEAM_ID }}
+        run: node scripts/release/windows-repository-policy.mjs check "$TEAM_ID"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.manual-package.outputs.artifact }}
+          merge-multiple: true
+          path: public-windows
+      - name: Verify the controller tag, draft and immutable manual release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVAL: ${{ vars.GOATCITADEL_MANUAL_STABLE_APPROVAL }}
+          DIGEST: ${{ needs.manual-package.outputs.checksum }}
+          SNAPSHOT: ${{ needs.preflight.outputs.snapshot }}
+        run: node scripts/release/windows-manual-stable.mjs

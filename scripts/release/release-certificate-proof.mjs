@@ -15,14 +15,22 @@ export function matchesHostileSandboxProofRun(proof, { commit, repository, proof
   );
 }
 
-export function selectReleaseCommitRun(runs, targetCommit) {
+export function selectReleaseCommitRun(runs, targetCommit, branch) {
   if (!targetCommit || !Array.isArray(runs)) return null;
   // Pull-request run metadata can name the head SHA while checkout tested a synthetic merge commit.
-  return runs.find((run) => run?.head_sha === targetCommit && RELEASE_COMMIT_EVENTS.has(run.event)) ?? null;
+  return (
+    runs.find(
+      (run) =>
+        run?.head_sha === targetCommit &&
+        (!branch || run.head_branch === branch) &&
+        RELEASE_COMMIT_EVENTS.has(run.event),
+    ) ?? null
+  );
 }
 
-export async function fetchReleaseCommitRun(url, { commit, token, fetchImpl = fetch }) {
+export async function fetchReleaseCommitRun(url, { commit, token, branch, fetchImpl = fetch }) {
   const pageUrl = new URL(url);
+  if (branch) pageUrl.searchParams.set("branch", branch);
   for (let page = 1; ; page += 1) {
     // Keep credentials and the exact-SHA query on the configured endpoint.
     pageUrl.searchParams.set("page", String(page));
@@ -38,7 +46,7 @@ export async function fetchReleaseCommitRun(url, { commit, token, fetchImpl = fe
       return { status: `github-api-${response.status}`, run: null };
     }
     const payload = await response.json();
-    const run = selectReleaseCommitRun(payload.workflow_runs, commit);
+    const run = selectReleaseCommitRun(payload.workflow_runs, commit, branch);
     if (run) {
       return { status: run.conclusion ?? run.status ?? "unknown", run };
     }
@@ -67,9 +75,7 @@ export function summarizeWorkflowRun(run, workflowFile) {
 
 export async function resolveRequiredLaneProofs({ specs, releaseProofWorkflowFile, targetCommit, readWorkflowRun }) {
   const workflowFiles = new Set([releaseProofWorkflowFile, ...specs.map((spec) => spec.workflowFile)]);
-  const runs = new Map(
-    await Promise.all([...workflowFiles].map(async (file) => [file, await readWorkflowRun(file)])),
-  );
+  const runs = new Map(await Promise.all([...workflowFiles].map(async (file) => [file, await readWorkflowRun(file)])));
   const checkedAt = new Date().toISOString();
   return specs.map((spec) => ({
     ...resolveLaneProof({

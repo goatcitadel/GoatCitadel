@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { inspectCandidate, validateControllerContext } from "./release-controller.mjs";
+import {
+  confirmManualPublication,
+  inspectCandidate,
+  latestMainRun,
+  validateControllerContext,
+} from "./release-controller.mjs";
 import {
   acceptanceFixture,
   fixtureRecord,
@@ -15,7 +20,7 @@ const workflow = readFileSync(
   new URL("../../.github/workflows/release-controller.yml", import.meta.url),
   "utf8",
 ).replaceAll("\r\n", "\n");
-const tagJob = workflow.split("\n  create-tag:\n")[1];
+const [tagJob, manualPublisher] = workflow.split("\n  create-tag:\n")[1].split("\n  publish-manual:\n");
 const repo = FIXTURE_REPOSITORY;
 const api = "https://api.github.com/repos/" + repo + "/";
 const commit = "a".repeat(40);
@@ -96,9 +101,9 @@ function data() {
   return state;
 }
 
-function inspect(state) {
+function inspect(state, delivery = "signed") {
   return inspectCandidate({
-    env,
+    env: { ...env, RELEASE_DELIVERY: delivery },
     version: "1.0.0",
     get: (path) => state.get(path),
     latestRun: state.last,
@@ -117,20 +122,33 @@ test("the read-only job is the default and the write job has an independent appr
   assert.match(workflow, /actions: read\s+checks: read\s+contents: read\s+id-token: none/u);
   assert.match(
     tagJob,
-    /needs: preflight[\s\S]*inputs\.create_tag &&[\s\S]*github\.ref_protected && github\.run_attempt == 1/u,
+    /needs: \[preflight, manual-package\][\s\S]*inputs\.create_tag &&[\s\S]*github\.ref_protected && github\.run_attempt == 1/u,
   );
   assert.match(tagJob, /environment: release-controller/u);
   assert.match(tagJob, /"v1\.0\.0@\$GITHUB_SHA"[\s\S]*actions\/create-github-app-token@[0-9a-f]{40}/u);
   assert.match(tagJob, /repositories: GoatCitadel\s+permission-contents: write/u);
   assert.doesNotMatch(tagJob, /checkout@|run download|scripts\/|id-token: write|secrets: inherit|git push|gh release/u);
   assert.doesNotMatch(workflow.split("\n  create-tag:\n")[0], /secrets\.|: write|environment:/u);
-  assert.equal(workflow.match(/secrets\./gu)?.length, 1);
+  assert.equal(tagJob.match(/secrets\./gu)?.length, 1);
+  assert.match(workflow, /default: signed\s+options:\s+- signed\s+- unsigned-manual/u);
+  assert.match(workflow, /inputs\.delivery == 'unsigned-manual' && needs\.manual-package\.result == 'success'/u);
+  assert.match(tagJob, /"\$ENABLED" == true && "\$AUTHORIZATION" == "1\.0\.0@\$GITHUB_SHA"/u);
+  assert.match(tagJob, /"\$PACKAGE_TAG" == 1\.0\.0/u);
+  assert.match(
+    manualPublisher,
+    /needs\.create-tag\.result == 'success' && inputs\.create_tag && inputs\.delivery == 'unsigned-manual'/u,
+  );
+  assert.match(manualPublisher, /environment: unsigned-release/u);
+  assert.match(manualPublisher, /"\$APPROVAL" == "1\.0\.0@\$GITHUB_SHA:\$DIGEST"/u);
+  assert.match(manualPublisher, /artifact-ids: \$\{\{ needs\.manual-package\.outputs\.artifact \}\}/u);
+  assert.doesNotMatch(manualPublisher, /id-token: write|APP_PRIVATE_KEY|SIGNING|release-installers/u);
   assert.equal(workflow.match(/method: 'POST'/gu)?.length, 1);
   assert.doesNotMatch(workflow, /\b(?:PATCH|DELETE|PUT)\b|\/releases\b|--force/u);
 });
 
 test("rejects wrong branch, repository, workflow, event, target, stale SHA and version before reading evidence", () => {
   for (const change of [
+    { RELEASE_DELIVERY: "unknown" },
     { GITHUB_REPOSITORY: "someone/fork" },
     { GITHUB_REPOSITORY_ID: "1234" },
     { GITHUB_REF: "refs/heads/dev" },
@@ -162,6 +180,43 @@ test("preflight covers both the original acceptance evidence and the newest rele
   assert.equal(proof.runs.length, 8);
   assert.equal(proof.runs.find((run) => run.id === 503).latest, false);
   assert.equal(proof.runs.find((run) => run.id === 603).latest, true);
+});
+
+test("a newer RC tag cannot mask main or make a failed or pending main look green", async () => {
+  const file = "verification-1-0-release-proof.yml";
+  const main = data().last(file);
+  const tag = { ...main, id: 803, head_branch: "1.0.0-rc.5", event: "push" };
+  const other = { ...main, id: 802, head_branch: "topic" };
+  const select = (runs) =>
+    latestMainRun(file, commit, "test", async (url) => {
+      assert.equal(url.searchParams.get("branch"), "main");
+      assert.equal(url.searchParams.get("head_sha"), commit);
+      return Response.json({ workflow_runs: runs });
+    });
+  assert.equal((await select([tag, other, main])).id, main.id);
+  assert.equal(await select([tag, other]), null);
+  const interleaved = (before) => (state) => {
+    const get = state.get.bind(state);
+    state.get = (path) => {
+      const response = get(path);
+      if (!path.startsWith("actions/workflows/" + file + "/runs?")) return response;
+      assert.equal(new URL(path, api).searchParams.get("branch"), "main");
+      return { workflow_runs: [...before, ...response.workflow_runs] };
+    };
+  };
+  const valid = await exerciseWriter({ change: interleaved([tag, other]) });
+  assert.ifError(valid.error);
+  assert.equal(valid.writes.length, 1);
+  for (const change of [{ status: "in_progress", conclusion: null }, { conclusion: "failure" }]) {
+    const newer = { ...main, id: 801, ...change };
+    assert.equal((await select([tag, newer, main])).id, newer.id);
+    const state = data();
+    Object.assign(state.last(file), newer);
+    await assert.rejects(inspect(state), /successful/u);
+    const blocked = await exerciseWriter({ change: interleaved([tag, newer]) });
+    assert.match(blocked.error.message, /superseded/u);
+    assert.equal(blocked.writes.length, 0);
+  }
 });
 
 const changedEvidence = {
@@ -242,13 +297,20 @@ test("missing, failed, stale and unrelated proofs cannot pass preflight", async 
 
 // Execute the actual no-checkout writer with a recording transport. The context
 // has no ambient network, process credentials, filesystem or command runner.
-async function exerciseWriter({ change, override, postStatus = 201, wrongReadback = false, timeout = false } = {}) {
+async function exerciseWriter({
+  change,
+  override,
+  postStatus = 201,
+  wrongReadback = false,
+  timeout = false,
+  delivery = "signed",
+} = {}) {
   const state = data();
-  const proof = await inspect(state);
+  const proof = await inspect(state, delivery);
   change?.(state);
   const source = tagJob.split("node --input-type=module <<'JS'\n")[1].split("\n          JS")[0];
   const writes = [];
-  const ref = "refs/tags/v1.0.0";
+  const ref = "refs/tags/" + proof.tag;
   const refData = { ref, object: { type: "commit", sha: commit } };
   const context = {
     AbortSignal,
@@ -256,7 +318,8 @@ async function exerciseWriter({ change, override, postStatus = 201, wrongReadbac
       env: {
         ...env,
         SNAPSHOT: JSON.stringify(proof),
-        AUTHORIZATION: "v1.0.0@" + commit,
+        RELEASE_DELIVERY: delivery,
+        AUTHORIZATION: proof.tag + "@" + commit,
         BOT_ID: "123",
         APP_SLUG: "dedicated",
         READ_TOKEN: "read-only",
@@ -276,7 +339,7 @@ async function exerciseWriter({ change, override, postStatus = 201, wrongReadbac
         return { ok: true, json: () => ({ type: "Bot", id: 123 }) };
       }
       assert.ok(url.startsWith(api));
-      if (url === api + "git/ref/tags/v1.0.0") {
+      if (url === api + "git/ref/tags/" + proof.tag) {
         return {
           ok: true,
           json: () => (wrongReadback ? { ref, object: { type: "commit", sha: different } } : refData),
@@ -299,6 +362,58 @@ test("only one exact ref creation is requested and the returned SHA is checked",
   assert.deepEqual(writes, [
     [api + "git/refs", "POST", { ref: "refs/tags/v1.0.0", sha: commit }, "Bearer one-installation"],
   ]);
+});
+
+test("publication rechecks the tag-triggered proof separately from main and the approved attempt", async () => {
+  const state = data();
+  const proof = await inspect(state, "unsigned-manual");
+  const releaseProof = "verification-1-0-release-proof.yml";
+  const tagProof = { ...state.last(releaseProof), event: "push", head_branch: "1.0.0", id: 700 };
+  const ref = { ref: "refs/tags/1.0.0", object: { type: "commit", sha: commit } };
+  const get = (resource) => {
+    if (resource === "git/ref/tags/1.0.0") return ref;
+    if (resource.includes("branch=1.0.0")) return { workflow_runs: [state.last(releaseProof), tagProof] };
+    return state.get(resource);
+  };
+  await confirmManualPublication(proof, get);
+  for (const [target, field, value] of [
+    [ref.object, "sha", different],
+    [ref.object, "type", "tag"],
+    [tagProof, "event", "workflow_dispatch"],
+    [tagProof, "status", "in_progress"],
+    [tagProof, "conclusion", "failure"],
+    [state.checks[0], "conclusion", "skipped"],
+    [state.last(releaseProof), "run_attempt", 2],
+    [state.branch.commit, "sha", different],
+  ]) {
+    const prior = target[field];
+    target[field] = value;
+    await assert.rejects(confirmManualPublication(proof, get));
+    target[field] = prior;
+  }
+  state.refs.push({ ref: "refs/tags/v1.0.0" });
+  await assert.rejects(confirmManualPublication(proof, get));
+});
+
+test("manual approval can create only the bare tag and cannot authorize the signed path", async () => {
+  const delivery = "unsigned-manual";
+  const { error, writes } = await exerciseWriter({ delivery });
+  assert.ifError(error);
+  assert.deepEqual(writes, [
+    [api + "git/refs", "POST", { ref: "refs/tags/1.0.0", sha: commit }, "Bearer one-installation"],
+  ]);
+  for (const options of [
+    { delivery, override: { AUTHORIZATION: "v1.0.0@" + commit } },
+    { delivery, override: { RELEASE_DELIVERY: "signed", AUTHORIZATION: "v1.0.0@" + commit } },
+    { delivery, change: changedEvidence["existing tag"] },
+    { delivery, change: changedEvidence["unprefixed stable name"] },
+    { override: { AUTHORIZATION: "1.0.0@" + commit } },
+    { override: { RELEASE_DELIVERY: "unknown" } },
+  ]) {
+    const blocked = await exerciseWriter(options);
+    assert.ok(blocked.error);
+    assert.equal(blocked.writes.length, 0);
+  }
 });
 
 test("the App cannot act on stale approval, a new requirement or changed proof", async () => {
