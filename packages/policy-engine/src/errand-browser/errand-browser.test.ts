@@ -528,6 +528,90 @@ describe("errand browser launcher", () => {
     60_000,
   );
 
+  it("relays the operator's press and release, and drops a press whose pause has ended", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => {
+      const log = (kind: string) => () =>
+        localStorage.setItem("pointer", (localStorage.getItem("pointer") ?? "") + kind);
+      window.addEventListener("mousedown", log("d"));
+      window.addEventListener("mouseup", log("u"));
+    });
+    await page.goto(baseUrl);
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => false)).rejects.toThrow(
+      "no longer paused",
+    );
+    expect(await page.evaluate(() => localStorage.getItem("pointer"))).toBeNull();
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => true);
+    // A release goes through even when the pause has ended: a held button is never left down.
+    await browser.relayOperatorPointer!({ type: "up", x: 320, y: 140 }, () => false);
+    expect(await page.evaluate(() => localStorage.getItem("pointer"))).toBe("du");
+  }, 60_000);
+
+  it("drops a press when the pause ends while the pointer moves to it", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => window.addEventListener("mousedown", () => localStorage.setItem("pressed", "yes")));
+    await page.goto(baseUrl);
+    let paused = true;
+    const move = page.mouse.move.bind(page.mouse);
+    vi.spyOn(page.mouse, "move").mockImplementationOnce(async (x, y, options) => {
+      await move(x, y, options);
+      paused = false;
+    });
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => paused)).rejects.toThrow(
+      "no longer paused",
+    );
+    expect(await page.evaluate(() => localStorage.getItem("pressed"))).toBeNull();
+  }, 60_000);
+
+  it("keeps a relayed press on the page that took it when another page takes over", async () => {
+    const browser = await launch(makeProfileDir());
+    const first = browser.page();
+    await first.goto(baseUrl);
+    await first.evaluate(() => {
+      const marks: string[] = [];
+      (window as unknown as { marks: string[] }).marks = marks;
+      window.addEventListener("mousedown", () => marks.push("down"));
+      window.addEventListener("mouseup", () => marks.push("up"));
+    });
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 });
+    const second = await first.context().newPage();
+    await second.goto(baseUrl);
+    expect(browser.page()).toBe(second);
+    await expect(browser.relayOperatorPointer!({ type: "move", x: 330, y: 140 })).rejects.toThrow("page changed");
+    await browser.relayOperatorPointer!({ type: "up", x: 330, y: 140 });
+    expect(await first.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual(["down", "up"]);
+  }, 60_000);
+
+  it("lets go without moving on a document that replaced the pressed one in the same tab", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 });
+    await page.goto(baseUrl);
+    expect(browser.page()).toBe(page);
+    await page.evaluate(() => {
+      const marks: string[] = [];
+      (window as unknown as { marks: string[] }).marks = marks;
+      window.addEventListener("mousemove", () => marks.push("move"));
+    });
+    await browser.relayOperatorPointer!({ type: "up", x: 400, y: 200 });
+    expect(await page.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual([]);
+  }, 60_000);
+
+  it("lets go at once when a relayed press fails, and holds nothing for it", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const up = vi.spyOn(page.mouse, "up");
+    vi.spyOn(page.mouse, "down").mockRejectedValueOnce(new Error("down failed"));
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 })).rejects.toThrow("down failed");
+    expect(up).toHaveBeenCalledTimes(1);
+    // Nothing is left pressed: a move on the page is not refused as a press on another page.
+    await expect(browser.relayOperatorPointer!({ type: "move", x: 330, y: 150 })).resolves.toBeUndefined();
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();
