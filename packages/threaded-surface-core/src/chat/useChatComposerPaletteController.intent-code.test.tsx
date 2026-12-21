@@ -239,8 +239,12 @@ describe("composer palette optional source-code custody", () => {
   });
 
   it("offers current commands before the debounce and while context reads are pending", async () => {
+    const readStarted = deferred<void>();
     const files = deferred<{ items: [] }>();
-    api.files.mockReturnValue(files.promise);
+    api.files.mockImplementation(() => {
+      readStarted.resolve();
+      return files.promise;
+    });
     props = {
       ...props,
       active: true,
@@ -254,6 +258,8 @@ describe("composer palette optional source-code custody", () => {
     expect(scope.loads).toBe(0);
     await advance();
     await releaseCode();
+    // Import completion alone does not guarantee that the registry started its first read.
+    await readStarted.promise;
     expect(api.files).toHaveBeenCalledOnce();
     const plan = { key: "plan-on", command: "/plan on", description: "Plan", applyValue: "/plan on" };
     props = { ...props, query: "plan", inlineCommandSuggestions: [plan] };
@@ -275,7 +281,12 @@ describe("composer palette optional source-code custody", () => {
       await render();
       expect(latest.items[0]?.key).toBe(`help-${query}`);
       await advance();
-      if (!query) await releaseCode();
+      if (!query) {
+        await releaseCode();
+        await act(async () => {
+          await vi.waitFor(() => expect(api.files).toHaveBeenCalledOnce());
+        });
+      }
       expect(latest.loading).toBe(false);
       expect(latest.items[0]?.key).toBe(`help-${query}`);
     }
