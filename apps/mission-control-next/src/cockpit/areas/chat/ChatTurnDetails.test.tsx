@@ -255,6 +255,13 @@ describe("ChatTurnDetails copy feedback (CH-31)", () => {
       tools().dispatchEvent(new Event("toggle"));
     });
 
+  it("keeps routine tool results available without repeating the same count three times", async () => {
+    render(turnWith([toolRun({})]));
+    expect(tools().querySelector("summary")?.textContent).toBe("Changed hero.css");
+    await openToolRows();
+    expect(tools().querySelector('[data-tool-run-id="tool-run-1"]')).not.toBeNull();
+  });
+
   it("keeps a matching inline approval's activity available on demand", async () => {
     const tool = { ...toolRun({}), approvalId: "approval-1", status: "approval_required" } as const;
     const turn = turnWith([tool]);

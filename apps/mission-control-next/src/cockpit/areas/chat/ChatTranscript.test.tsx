@@ -1310,6 +1310,7 @@ describe("ChatTranscript", () => {
 
   it("keeps an approval wait visible even while the stream is connected", async () => {
     const waiting = turn("waiting", true, "failed");
+    waiting.thinking = "Waiting for approval before the next step.";
     waiting.trace.status = "waiting_for_approval";
     waiting.trace.failure = undefined;
     await act(async () =>
@@ -1323,7 +1324,9 @@ describe("ChatTranscript", () => {
     );
     const reply = container.querySelector("article")!;
     expect(reply.querySelector('[data-tone="waiting"]')?.textContent).toBe("Waiting on you");
-    expect(reply.textContent).not.toMatch(/Responding|Preparing response/);
+    await act(async () => vi.dynamicImportSettled());
+    expect(reply.textContent).toContain("Thought process");
+    expect(reply.textContent).not.toMatch(/Responding|Preparing response|Thinking…/);
   });
 
   it("keeps routine durable links in the reply inspector and retains the fallback without it", async () => {

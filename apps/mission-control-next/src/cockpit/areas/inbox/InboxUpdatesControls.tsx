@@ -28,7 +28,7 @@ export function InboxUpdatesControls({
 }) {
   const unread = shownCount - viewedCount;
   return (
-    <div className="grid items-center gap-x-4 gap-y-1 text-xs text-fg-muted md:grid-cols-[minmax(0,1fr)_auto]">
+    <div className="grid items-center gap-x-4 gap-y-1 text-xs text-fg-muted md:grid-cols-2">
       <p>
         {unread} unread · {viewedCount} read from shown notices.
       </p>
@@ -45,7 +45,7 @@ export function InboxUpdatesControls({
         </p>
       ) : null}
       {unread > 0 || viewedCount > 0 ? (
-        <div className="flex flex-wrap gap-2 md:col-start-2 md:row-start-1 md:row-span-2">
+        <div className="flex flex-wrap gap-2 md:col-start-2 md:row-start-1 md:row-span-2 md:justify-end">
           {unread > 0 ? (
             <Button
               size="sm"

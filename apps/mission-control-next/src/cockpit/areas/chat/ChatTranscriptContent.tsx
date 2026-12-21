@@ -103,6 +103,7 @@ export const Turn = memo(function Turn({
   const stopped = turn.trace.status === "cancelled";
   const live = !isChatTurnTerminalStatus(turn.trace.status);
   const progress = turnProgress(turn, streaming, Boolean(assistantText));
+  const reasoningLive = turn.trace.status === "running" && turn.trace.reflection?.answerReview?.outcome !== "running";
   const capture = getWorkflowSkillCaptureDisplay(turn.userMessage.content);
   // What someone else wrote through a channel is theirs: it is neither retried, edited nor captured as a workflow.
   const fromChannel = turn.userMessage.sourceAuthority === "external_channel";
@@ -168,17 +169,11 @@ export const Turn = memo(function Turn({
               identity={turn.turnId}
               fallback={
                 <p className="mb-2 text-xs text-fg-muted">
-                  {!assistantText && (streaming || !isChatTurnTerminalStatus(turn.trace.status))
-                    ? "Thinking…"
-                    : "Loading thought process…"}
+                  {!assistantText && reasoningLive ? "Thinking…" : "Loading thought process…"}
                 </p>
               }
             >
-              <ChatTurnThinking
-                thinking={turn.thinking}
-                live={streaming || !isChatTurnTerminalStatus(turn.trace.status)}
-                answerStarted={Boolean(assistantText)}
-              />
+              <ChatTurnThinking thinking={turn.thinking} live={reasoningLive} answerStarted={Boolean(assistantText)} />
             </DeferredChatLeaf>
           ) : null}
           {assistantText ? (
