@@ -74,7 +74,6 @@ export const Turn = memo(function Turn({
   streaming,
   actions,
   capabilitySuggestions,
-  draftEmpty,
   continueActions,
   channel,
   newMessageCount,
@@ -96,8 +95,6 @@ export const Turn = memo(function Turn({
    * moving it re-renders only the turns it leaves and reaches. Callers pass one shared empty list to every other turn.
    */
   capabilitySuggestions: ChatCapabilityUpgradeSuggestion[];
-  /** Whether the composer is empty; it matters only to a turn that `turnReadsDraft`. */
-  draftEmpty: boolean;
   /**
    * The live session surface, passed only to a stopped latest turn: Continue follows the composer's draft and send
    * state, so that one turn re-renders as the draft changes.
@@ -126,7 +123,7 @@ export const Turn = memo(function Turn({
   const inChannel = useInChannelConversation() || channel !== undefined;
   const resendable = !fromChannel && !inChannel;
   const eligibleForSkill = !actions.historicalReadOnly && !fromChannel && !streaming && turnReadsDraft(turn);
-  const skillCapture = useTurnSkillCapture(turn, actions, eligibleForSkill, draftEmpty);
+  const skillCapture = useTurnSkillCapture(turn, actions, eligibleForSkill);
   const source = channel ? describeChannelMessageSource(channel, turn.userMessage.sourceAuthority) : null;
   return (
     <article
@@ -200,13 +197,15 @@ export const Turn = memo(function Turn({
             </DeferredChatLeaf>
           ) : null}
           {assistantText ? (
-            <AssistantMessageRenderer
-              role="assistant"
-              content={assistantText}
-              running={streaming}
-              previewPaced={previewText !== null}
-              streamTurnId={turn.turnId}
-            />
+            <div data-turn-answer>
+              <AssistantMessageRenderer
+                role="assistant"
+                content={assistantText}
+                running={streaming}
+                previewPaced={previewText !== null}
+                streamTurnId={turn.turnId}
+              />
+            </div>
           ) : streaming && !turn.thinking?.trim() ? (
             <p className="text-sm text-fg-muted">Preparing response…</p>
           ) : null}

@@ -22,11 +22,10 @@ export function isPlainMessage(content: string): boolean {
   );
 }
 
-export function NativeMessageRenderer(props: Props) {
-  const plain = !props.running && isPlainMessage(props.content);
+function PlainMessageBody(props: Props) {
   const content = props.content.trim();
   const paragraphs = content ? content.replace(/\r\n?/gu, "\n").split(/\n[ \t]*\n+/u) : [];
-  const body = (
+  return (
     <div
       className={cn(
         "mc-assistant-markdown",
@@ -41,6 +40,10 @@ export function NativeMessageRenderer(props: Props) {
       ))}
     </div>
   );
+}
+
+export function NativeMessageRenderer(props: Props) {
+  const plain = !props.running && isPlainMessage(props.content);
   return (
     <div
       className={cn(
@@ -52,7 +55,7 @@ export function NativeMessageRenderer(props: Props) {
     >
       <AssistantMessageContainer role={props.role} content={props.content} running={props.running}>
         {plain ? (
-          body
+          <PlainMessageBody {...props} />
         ) : (
           <Suspense fallback={<p role="status">Formatting response…</p>}>
             <FormattedBody {...props} />
