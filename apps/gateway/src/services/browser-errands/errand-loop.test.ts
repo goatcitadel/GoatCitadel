@@ -860,12 +860,18 @@ describe("runErrandLoop", () => {
     vi.useFakeTimers();
     try {
       const startedAt = Date.now();
-      const { deps, browser } = makeDeps([textReply("done")], { now: () => Date.now() - startedAt });
+      const onInterruptedBrowserAction = vi.fn();
+      const { deps, browser } = makeDeps([textReply("done")], {
+        now: () => Date.now() - startedAt,
+        onInterruptedBrowserAction,
+      });
       browser.captureForModel.mockImplementation(() => new Promise(() => undefined));
       const result = runErrandLoop(deps, { goal: "x" });
       await vi.advanceTimersByTimeAsync(ERRAND_MAX_ACTIVE_MS);
       await expect(result).resolves.toMatchObject({ status: "time_limit" });
       expect(deps.callModel).not.toHaveBeenCalled();
+      expect(browser.captureForPeople).not.toHaveBeenCalled();
+      expect(onInterruptedBrowserAction).toHaveBeenCalledExactlyOnceWith("capture_failed");
     } finally {
       vi.useRealTimers();
     }
@@ -1017,6 +1023,21 @@ describe("runErrandLoop", () => {
     await runErrandLoop(deps, { goal: "buy" });
     expect(afterApprovedAction).toHaveBeenCalledWith(PEOPLE_PNG);
     expect(order).toEqual(["run", "after"]);
+  });
+
+  it("retires the browser when after evidence for an approved action fails", async () => {
+    const afterApprovedAction = vi.fn(async () => undefined);
+    const onInterruptedBrowserAction = vi.fn();
+    const { deps, browser, ran } = makeDeps([click("Send", { risk: "send" })], {
+      afterApprovedAction,
+      onInterruptedBrowserAction,
+    });
+    browser.captureForPeople.mockResolvedValueOnce(PEOPLE_PNG).mockRejectedValueOnce(new Error("capture failed"));
+    await expect(runErrandLoop(deps, { goal: "send" })).resolves.toMatchObject({ status: "failed" });
+    expect(ran).toHaveLength(1);
+    expect(browser.captureForPeople).toHaveBeenCalledTimes(2);
+    expect(afterApprovedAction).not.toHaveBeenCalled();
+    expect(onInterruptedBrowserAction).toHaveBeenCalledExactlyOnceWith("approved");
   });
 
   it.each([

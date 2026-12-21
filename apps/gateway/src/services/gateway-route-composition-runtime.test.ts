@@ -571,6 +571,7 @@ function createGateway() {
     },
     promptPackService: {
       listPromptPackTests: vi.fn(() => []),
+      searchPromptPackTemplates: vi.fn(() => []),
       promptPacks: true,
     },
     realtimeEventService: {

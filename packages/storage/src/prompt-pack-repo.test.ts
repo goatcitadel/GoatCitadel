@@ -41,6 +41,40 @@ describe("PromptPackRepository", () => {
     assert.equal(replaced.pack.runVariableSchemaHash, hashRunVariableSchema(schema));
   });
 
+  it("bounds template search and finds matches beyond the default results", () => {
+    const repo = createRepo();
+    const schema = {
+      version: RUN_VARIABLE_SCHEMA_VERSION,
+      fields: [{ id: "topic", label: "Topic", type: "text" as const, required: true }],
+    };
+    repo.replacePackTests({
+      packId: "typed",
+      name: "Typed pack",
+      runVariableSchema: schema,
+      tests: Array.from({ length: 40 }, (_, orderIndex) => ({
+        code: "T-" + orderIndex,
+        title: orderIndex === 39 ? "Special label" : "Ordinary example",
+        prompt: orderIndex === 39 ? "Explain 100% of {{topic}}" : "Explain {{topic}}",
+        orderIndex,
+      })),
+    });
+    repo.replacePackTests({
+      packId: "plain",
+      name: "Plain pack",
+      tests: [{ code: "P-1", title: "Special label", prompt: "Explain 100% of anything", orderIndex: 0 }],
+    });
+    const defaults = repo.searchTemplates("");
+    assert.equal(defaults.length, 32);
+    assert.ok(defaults.every((match) => match.packId === "typed" && match.title === "Ordinary example"));
+    const matches = repo.searchTemplates("special label");
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0]?.code, "T-39");
+    assert.equal(matches[0]?.schemaHash, hashRunVariableSchema(schema));
+    assert.deepEqual(repo.searchTemplates("100%"), matches);
+    assert.deepEqual(repo.searchTemplates("special explain"), matches);
+    assert.deepEqual(repo.searchTemplates("100_"), []);
+  });
+
   it("uses the current default policy for inherited_default packs on replacement", () => {
     const repo = createRepo();
     const legacyInheritedPolicy: PromptPackPolicyV2 = {

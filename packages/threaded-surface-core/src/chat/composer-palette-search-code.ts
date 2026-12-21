@@ -4,7 +4,6 @@ import type {
   ComposerPaletteSourceId,
   ComposerPaletteSourceDefinition,
   ComposerPaletteItem,
-  ComposerPaletteSourceContext,
   ComposerPaletteSourceFailure,
   ComposerPaletteSearchInput,
   ComposerPaletteSearchResult,
@@ -69,8 +68,9 @@ export class ComposerPaletteSourceRegistry {
 
   private loadSource(
     source: ComposerPaletteSourceDefinition,
-    context: ComposerPaletteSourceContext,
+    context: ComposerPaletteSearchInput,
   ): Promise<ComposerPaletteItem[]> {
+    if (source.queryDependent) return Promise.resolve().then(() => source.load(context));
     const cacheKey = `${context.sessionKey}\u0000${context.workspaceId}\u0000${source.id}`;
     const now = Date.now();
     const cached = this.cache.get(cacheKey);

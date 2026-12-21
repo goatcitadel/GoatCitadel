@@ -204,3 +204,12 @@ describe("the retired Connections sections' new homes", () => {
     expect(page.entries.every((entry) => entry.discoverable && entry.searchTerms.length > 0)).toBe(true);
   });
 });
+
+it("finds the Browser errands controls with a Settings-qualified query", () => {
+  expect(
+    searchSettingsPages(buildSettingsIndex(), " Settings  Browser errands ").flatMap((page) => page.entries),
+  ).toEqual(searchSettingsPages(buildSettingsIndex(), "browser errands").flatMap((page) => page.entries));
+  expect(
+    searchSettingsPages(buildSettingsIndex(), "settings browser errands").flatMap((page) => page.entries),
+  ).toContainEqual(expect.objectContaining({ label: "Browser errands" }));
+});

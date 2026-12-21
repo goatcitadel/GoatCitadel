@@ -5,6 +5,7 @@ import type {
   PromptPackPolicySource,
   PromptPackPolicyV2,
   PromptPackRecord,
+  PromptPackTemplateMatch,
   PromptPackTestRecord,
   RunVariableSchema,
 } from "@goatcitadel/contracts";
@@ -187,6 +188,71 @@ export class PromptPackRepository {
     return rows.map(mapTestRow);
   }
 
+  public searchTemplates(needle: string): PromptPackTemplateMatch[] {
+    const escapePattern = (value: string) => value.replace(/[!%_]/gu, (character) => "!" + character);
+    const escaped = escapePattern(needle);
+    const words = needle.split(" ").filter(Boolean);
+    const wordParameters = Object.fromEntries(
+      words.map((word, index) => ["word" + index, "%" + escapePattern(word) + "%"]),
+    );
+    const everyWord = Object.keys(wordParameters)
+      .map((name) => `(label LIKE @${name} ESCAPE '!' OR details LIKE @${name} ESCAPE '!')`)
+      .join(" AND ");
+    const statement = this.db.prepare(`
+      WITH templates AS (
+        SELECT t.test_id, t.pack_id, t.code, t.title, t.prompt, t.order_index,
+          p.name AS pack_name, p.updated_at AS pack_revision,
+          p.run_variable_schema_json, p.run_variable_schema_hash,
+          LOWER(p.name || ': ' || t.title) AS label,
+          LOWER(SUBSTR(t.prompt, 1, 180) || ' prompt pack ' || t.pack_id || ' ' || t.code) AS details
+        FROM prompt_pack_tests t JOIN prompt_packs p ON p.pack_id = t.pack_id
+        WHERE p.run_variable_schema_json IS NOT NULL
+      ), ranked AS (
+        SELECT *, CASE
+          WHEN @needle = '' THEN 1
+          WHEN label = @needle THEN 100
+          WHEN label LIKE @prefix ESCAPE '!' THEN 80
+          WHEN label LIKE @contains ESCAPE '!' THEN 70
+          WHEN LENGTH(@needle) >= 3 AND details LIKE @contains ESCAPE '!' THEN 60
+          ${words.length > 1 ? `WHEN LENGTH(@needle) >= 3 AND ${everyWord} THEN 50` : ""}
+          ELSE 0
+        END AS score FROM templates
+      )
+      SELECT * FROM ranked WHERE score > 0
+      ORDER BY score DESC, pack_revision DESC, pack_id, order_index, test_id
+      LIMIT 32
+    `);
+    const rows = statement.all({
+      needle,
+      prefix: escaped + "%",
+      contains: "%" + escaped + "%",
+      ...(words.length > 1 ? wordParameters : {}),
+    }) as Array<
+      Pick<PromptPackTestRow, "test_id" | "pack_id" | "code" | "title" | "prompt"> &
+        Pick<PromptPackRow, "run_variable_schema_json" | "run_variable_schema_hash"> & {
+          pack_name: string;
+          pack_revision: string;
+        }
+    >;
+    return rows.flatMap((row) => {
+      const schema = safeJsonParse<RunVariableSchema | undefined>(row.run_variable_schema_json ?? "", undefined);
+      if (!schema) return [];
+      return [
+        {
+          packId: row.pack_id,
+          packName: row.pack_name,
+          packRevision: row.pack_revision,
+          schema,
+          schemaHash: row.run_variable_schema_hash ?? undefined,
+          testId: row.test_id,
+          code: row.code,
+          title: row.title,
+          prompt: row.prompt,
+        },
+      ];
+    });
+  }
+
   public getTest(testId: string): PromptPackTestRecord {
     const row = toPromptPackTestRow(this.getTestStmt.get(testId));
     if (!row) {
@@ -241,15 +307,23 @@ export class PromptPackRepository {
       if (this.hasTable("model_comparison_runs") && this.hasTable("model_comparison_execution_claims")) {
         // Share execution's claim -> run lock order, including legacy runs
         // without a claim slot. Different comparisons use a stable lock order.
-        this.db.prepare(`
+        this.db
+          .prepare(
+            `
           INSERT INTO model_comparison_execution_claims (comparison_id, claim_id)
           SELECT comparison_id, NULL FROM model_comparison_runs WHERE pack_id = ? ORDER BY comparison_id
           ON CONFLICT (comparison_id) DO UPDATE SET comparison_id = excluded.comparison_id
-        `).run(packId);
-        this.db.prepare(`
+        `,
+          )
+          .run(packId);
+        this.db
+          .prepare(
+            `
           DELETE FROM model_comparison_execution_claims
           WHERE comparison_id IN (SELECT comparison_id FROM model_comparison_runs WHERE pack_id = ?)
-        `).run(packId);
+        `,
+          )
+          .run(packId);
       }
       for (const table of PACK_CASCADE_TABLES) {
         if (LAZY_PACK_TABLES.has(table) && !this.hasTable(table)) continue;

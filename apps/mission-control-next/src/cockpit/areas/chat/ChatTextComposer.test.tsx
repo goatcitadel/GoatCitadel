@@ -605,9 +605,9 @@ describe("cockpit text composer", () => {
       }
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
     });
-    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ key: "Tab", shiftKey: true }),
-    );
+    expect(props.onComposerKeyDown).toHaveBeenCalledTimes(2);
+    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(1, expect.objectContaining({ key: "Escape" }));
+    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(2, expect.objectContaining({ key: "Tab", shiftKey: true }));
     // A dismissed menu does not apply its hidden suggestion on Enter.
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(props.onApplyDraftCommand).not.toHaveBeenCalled();
@@ -617,6 +617,34 @@ describe("cockpit text composer", () => {
     // The next keystroke brings the menu back.
     await act(async () => root.render(<ChatTextComposer props={{ ...props, draft: "/s" }} />));
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it("reveals the selected option when results change at the same index", async () => {
+    const props = composerProps({
+      draft: "/",
+      commandIndex: 0,
+      commandSuggestions: [{ key: "status", command: "/status", description: "Show status", applyValue: "/status" }],
+    });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    const scroll = vi.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      await act(async () =>
+        root.render(
+          <ChatTextComposer
+            props={{
+              ...props,
+              commandSuggestions: [{ key: "help", command: "/help", description: "Show help", applyValue: "/help" }],
+            }}
+          />,
+        ),
+      );
+      expect(scroll.mock.contexts).toContain(container.querySelector('[role="option"]'));
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
   });
 
   it.each(["touch", "Escape"])("closes Commands and context via %s and returns to the phone draft", async (action) => {

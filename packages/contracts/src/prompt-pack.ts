@@ -248,6 +248,18 @@ export interface PromptPackSecurityQualityGatesResponse {
   warnings: string[];
 }
 
+export interface PromptPackTemplateMatch {
+  packId: string;
+  packName: string;
+  packRevision: string;
+  schema: RunVariableSchema;
+  schemaHash?: string;
+  testId: string;
+  code: string;
+  title: string;
+  prompt: string;
+}
+
 export interface PromptPackTestRecord {
   testId: string;
   packId: string;

@@ -276,6 +276,20 @@ export const promptPackRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  fastify.get(
+    "/api/v1/prompt-packs/templates/search",
+    { config: { rateLimit: { max: 500 } } },
+    async (request, reply) => {
+      const query = z.object({ q: z.string().max(256).default("") }).safeParse(request.query);
+      if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
+      try {
+        return reply.send({ items: await promptPacks.searchPromptPackTemplates(query.data.q) });
+      } catch (error) {
+        return sendRouteError(reply, error, request.log);
+      }
+    },
+  );
+
   fastify.get("/api/v1/prompt-packs/:packId/tests", async (request, reply) => {
     const params = promptPackParamsSchema.safeParse(request.params);
     const query = promptPackListQuerySchema.safeParse(request.query);

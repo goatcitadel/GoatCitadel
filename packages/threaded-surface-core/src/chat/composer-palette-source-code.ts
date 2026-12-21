@@ -1,4 +1,4 @@
-import { fetchFilesList, fetchPromptPacks, fetchPromptPackTests } from "@goatcitadel/mission-control-shared/api/client";
+import { fetchFilesList, searchPromptPackTemplates } from "@goatcitadel/mission-control-shared/api/client";
 import { fetchChatGeneratedArtifacts } from "@goatcitadel/mission-control-shared/api/chat";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import type { ComposerPaletteSearchInput } from "./composer-palette.js";
@@ -14,8 +14,7 @@ import {
 } from "./composer-palette-search-code.js";
 const canonicalReads: PaletteReadOperations = {
   fetchFilesList,
-  fetchPromptPacks,
-  fetchPromptPackTests,
+  searchPromptPackTemplates,
   fetchChatGeneratedArtifacts,
   listNotes,
 };
@@ -29,8 +28,7 @@ export function createComposerPaletteSourceCode(input: ComposerContextInput, req
     };
   const reads: PaletteReadOperations = {
     fetchFilesList: guarded(canonicalReads.fetchFilesList),
-    fetchPromptPacks: guarded(canonicalReads.fetchPromptPacks),
-    fetchPromptPackTests: guarded(canonicalReads.fetchPromptPackTests),
+    searchPromptPackTemplates: guarded(canonicalReads.searchPromptPackTemplates),
     fetchChatGeneratedArtifacts: guarded(canonicalReads.fetchChatGeneratedArtifacts),
     listNotes: guarded(canonicalReads.listNotes),
   };

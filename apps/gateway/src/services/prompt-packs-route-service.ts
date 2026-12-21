@@ -7,6 +7,7 @@ export interface PromptPacksRoutePort {
   listSecurityEvalPacks: PromptPackService["listSecurityEvalPacks"];
   listSecurityQualityGates: PromptPackService["listSecurityQualityGates"];
   listPromptPacks: PromptPackService["listPromptPacks"];
+  searchPromptPackTemplates: PromptPackService["searchPromptPackTemplates"];
   listPromptPackTests: PromptPackService["listPromptPackTests"];
   runPromptPackTest: PromptPackService["runPromptPackTest"];
   scorePromptPackTest: PromptPackService["scorePromptPackTest"];
@@ -62,6 +63,10 @@ export class PromptPacksRouteService {
 
   public listPromptPacks(limit: number) {
     return this.promptPacks.listPromptPacks(limit);
+  }
+
+  public searchPromptPackTemplates(query: string) {
+    return this.promptPacks.searchPromptPackTemplates(query);
   }
 
   public listPromptPackTests(packId: string, limit: number) {
