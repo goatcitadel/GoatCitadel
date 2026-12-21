@@ -217,6 +217,26 @@ describe("useChatComposerInteractions", () => {
   });
 
   describe("Escape fallthrough to the document-level stream-stop shortcut", () => {
+    it("ignores dismissed suggestions but still closes a visible error and dock", async () => {
+      await act(async () => {
+        create(
+          React.createElement(ComposerHarness, {
+            commandSuggestions: [{ key: "plan", command: "/plan", applyValue: "/plan on", description: "Plan" }],
+            initialDockOpen: true,
+          }),
+        );
+      });
+      const close = makeKeyEvent("Escape");
+      await act(async () => latest?.handleComposerKeyDown(close, true));
+      expect(close.preventDefault).toHaveBeenCalled();
+      expect(latestState?.error).toBeNull();
+      expect(latestState?.dockOpen).toBe(false);
+
+      const stop = makeKeyEvent("Escape");
+      await act(async () => latest?.handleComposerKeyDown(stop, true));
+      expect(stop.preventDefault).not.toHaveBeenCalled();
+    });
+
     it("resets the command-suggestion index and prevents default when suggestions are open", async () => {
       await act(async () => {
         create(

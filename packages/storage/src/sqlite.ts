@@ -437,6 +437,7 @@ export function createDatabase(options: SqliteOptions): DatabaseClient {
     }
   });
   db.function("gc_js_trim", { deterministic: true }, (value) => (value === null ? null : String(value).trim()));
+  db.function("gc_js_lower", { deterministic: true }, (value) => (value === null ? null : String(value).toLowerCase()));
   db.function("gc_unicode_scalar_length", { deterministic: true }, (value) => {
     if (value === null) return null;
     let count = 0;

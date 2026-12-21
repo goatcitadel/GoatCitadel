@@ -1,4 +1,5 @@
 import React from "react";
+import { RUN_VARIABLE_SCHEMA_VERSION, type PromptPackTemplateMatch } from "@goatcitadel/contracts";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { useChatComposerPaletteController as PaletteHook } from "./useChatComposerPaletteController";
@@ -221,8 +222,8 @@ describe("composer palette optional source-code custody", () => {
     },
   );
 
-  it("discards prompt-pack results after the caller changes", async () => {
-    const packs = deferred<{ items: Array<{ packId: string; runVariableSchema: object }> }>();
+  it.each([true, false])("shows prompt-pack results only for the original caller (changed=%s)", async (changed) => {
+    const packs = deferred<{ items: PromptPackTemplateMatch[] }>();
     api.packs.mockReturnValue(packs.promise);
     props = { ...props, active: true, typedRunVariablesEnabled: true };
     await render();
@@ -231,12 +232,28 @@ describe("composer palette optional source-code custody", () => {
     await act(async () => {
       await vi.waitFor(() => expect(api.packs).toHaveBeenCalledTimes(1));
     });
-    expect(api.packs).toHaveBeenCalledTimes(1);
-    scope.caller += 1;
+    if (changed) scope.caller += 1;
     await act(async () => {
-      packs.resolve({ items: [{ packId: "pack-a", runVariableSchema: { fields: [] } }] });
+      packs.resolve({
+        items: [
+          {
+            packId: "pack-a",
+            packName: "Briefs",
+            packRevision: "2026-10-14T00:00:00.000Z",
+            testId: "summary",
+            code: "T-1",
+            title: "Summarize",
+            prompt: "Summarize {{topic}}",
+            schema: {
+              version: RUN_VARIABLE_SCHEMA_VERSION,
+              fields: [{ id: "topic", label: "Topic", type: "text", required: true }],
+            },
+          },
+        ],
+      });
     });
-    expect(latest.items).toEqual([]);
+    if (changed) expect(latest.items).toEqual([]);
+    else expect(latest.items.map((item) => item.key)).toContain("prompt-pack-pack-a-summary");
   });
 
   it("offers current commands before the debounce and while context reads are pending", async () => {

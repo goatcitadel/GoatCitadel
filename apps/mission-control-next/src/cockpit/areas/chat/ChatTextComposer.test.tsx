@@ -606,8 +606,12 @@ describe("cockpit text composer", () => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
     });
     expect(props.onComposerKeyDown).toHaveBeenCalledTimes(2);
-    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(1, expect.objectContaining({ key: "Escape" }));
-    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(2, expect.objectContaining({ key: "Tab", shiftKey: true }));
+    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(1, expect.objectContaining({ key: "Escape" }), true);
+    expect(props.onComposerKeyDown).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ key: "Tab", shiftKey: true }),
+      true,
+    );
     // A dismissed menu does not apply its hidden suggestion on Enter.
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(props.onApplyDraftCommand).not.toHaveBeenCalled();
@@ -707,7 +711,7 @@ describe("cockpit text composer", () => {
     await act(async () => root.render(<ChatTextComposer props={closed} />));
     const textarea = container.querySelector("textarea")!;
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, bubbles: true })));
-    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(shortcut));
+    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(shortcut), true);
   });
 
   it("badges only rows that differ from the usual state, and keeps the menu open while searching", async () => {

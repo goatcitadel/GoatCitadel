@@ -53,8 +53,8 @@ describe("PromptPackRepository", () => {
       runVariableSchema: schema,
       tests: Array.from({ length: 40 }, (_, orderIndex) => ({
         code: "T-" + orderIndex,
-        title: orderIndex === 39 ? "Special label" : "Ordinary example",
-        prompt: orderIndex === 39 ? "Explain 100% of {{topic}}" : "Explain {{topic}}",
+        title: orderIndex === 39 ? "Special label ÉQUIPE" : "Ordinary example",
+        prompt: orderIndex === 39 ? "Explain 100% of {{topic}} CAFÉ" : "Explain {{topic}}",
         orderIndex,
       })),
     });
@@ -72,6 +72,8 @@ describe("PromptPackRepository", () => {
     assert.equal(matches[0]?.schemaHash, hashRunVariableSchema(schema));
     assert.deepEqual(repo.searchTemplates("100%"), matches);
     assert.deepEqual(repo.searchTemplates("special explain"), matches);
+    assert.deepEqual(repo.searchTemplates("équipe"), matches);
+    assert.deepEqual(repo.searchTemplates("café"), matches);
     assert.deepEqual(repo.searchTemplates("100_"), []);
   });
 
