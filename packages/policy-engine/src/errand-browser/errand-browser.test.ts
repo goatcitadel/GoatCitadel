@@ -600,6 +600,18 @@ describe("errand browser launcher", () => {
     expect(await page.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual([]);
   }, 60_000);
 
+  it("lets go at once when a relayed press fails, and holds nothing for it", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const up = vi.spyOn(page.mouse, "up");
+    vi.spyOn(page.mouse, "down").mockRejectedValueOnce(new Error("down failed"));
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 })).rejects.toThrow("down failed");
+    expect(up).toHaveBeenCalledTimes(1);
+    // Nothing is left pressed: a move on the page is not refused as a press on another page.
+    await expect(browser.relayOperatorPointer!({ type: "move", x: 330, y: 150 })).resolves.toBeUndefined();
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();

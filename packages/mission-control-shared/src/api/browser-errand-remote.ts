@@ -55,11 +55,17 @@ export async function fetchBrowserErrandRemoteScreen(
   };
 }
 
-/** Sends one step of your pointer to the paused errand's page. A release answers with how long the press was held. */
+/** How long one pointer step may wait for the Gateway, so a stalled answer never holds up the release behind it. */
+export const BROWSER_ERRAND_POINTER_TIMEOUT_MS = 8_000;
+
+/**
+ * Sends one step of your pointer to the paused errand's page. A release answers with how long the press was held. Each
+ * step gives up after `BROWSER_ERRAND_POINTER_TIMEOUT_MS`; it is never retried.
+ */
 export function sendBrowserErrandPointer(errandId: string, input: BrowserErrandPointerInput) {
   return request<{ status: "accepted"; heldMs?: number }>(
     `/api/v1/browser-errands/${encodeURIComponent(errandId)}/remote/pointer`,
-    { method: "POST", body: JSON.stringify(input) },
+    { method: "POST", body: JSON.stringify(input), timeoutMs: BROWSER_ERRAND_POINTER_TIMEOUT_MS },
   );
 }
 

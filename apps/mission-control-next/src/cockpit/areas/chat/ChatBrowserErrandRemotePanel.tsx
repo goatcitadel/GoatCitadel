@@ -95,6 +95,10 @@ export function ChatBrowserErrandRemotePanel(props: {
   const lastMoveAt = useRef(0);
   /** Pointer steps reach the Gateway one at a time, in order. */
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** False once the panel closes: a press still queued then is never sent, while releases still go. */
+  // The error line below is an always-present live region, so a refusal is announced while focus stays on the page; the
+  // held-time readout stays outside it.
+  const open = useRef(true);
   const ended = useRef(onPauseEnded);
   ended.current = onPauseEnded;
 
@@ -153,6 +157,7 @@ export function ChatBrowserErrandRemotePanel(props: {
   const send = useCallback(
     (input: BrowserErrandPointerInput, forGesture = gesture.current) => {
       const step = queue.current.then(async () => {
+        if (!open.current && input.type !== "up") return undefined;
         let next = input;
         if (input.type === "move") {
           if (moveQueuedFor.current === forGesture) moveQueuedFor.current = undefined;
@@ -229,17 +234,18 @@ export function ChatBrowserErrandRemotePanel(props: {
   }, [pressedSince, sendMove]);
 
   // Closing the panel mid-press lets go at once instead of waiting for the Gateway's safety release.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
       if (pressed.current) {
         pressed.current = false;
         activePointer.current = undefined;
         pendingMove.current = undefined;
         void send({ type: "up", ...lastPoint.current, gesture: gestureId.current });
       }
-    },
-    [send],
-  );
+    };
+  }, [send]);
 
   /** The ring's place on the image for a point in the page's own pixels. */
   const showRingAt = (point: Point) => {
@@ -452,9 +458,9 @@ export function ChatBrowserErrandRemotePanel(props: {
         </span>
         <span>{holding ? `Lets go at ${REMOTE_HOLD_LIMIT_SECONDS} s` : "Live"}</span>
       </div>
-      {screenError || inputError ? (
-        <p className="mt-1.5 text-xs text-status-failed">{inputError ?? screenError}</p>
-      ) : null}
+      <p aria-live="polite" className="mt-1.5 text-xs text-status-failed empty:hidden">
+        {inputError ?? screenError}
+      </p>
       <div className="mt-2.5 flex flex-wrap justify-between gap-2">
         <Button size="sm" variant="ghost" onClick={onClose}>
           Close

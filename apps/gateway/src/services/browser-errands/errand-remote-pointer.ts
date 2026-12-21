@@ -150,7 +150,8 @@ export class ErrandRemotePointer {
         if (this.press) return { status: "refused", reason: "already_pressed" };
         if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
         await record?.("tap");
-        await this.pressAt(input);
+        const tapRefused = await this.pressAt(input);
+        if (tapRefused) return tapRefused;
         try {
           await this.options.relay({ type: "up", x: input.x, y: input.y });
         } catch (error) {
@@ -161,13 +162,15 @@ export class ErrandRemotePointer {
         }
         return { status: "accepted" };
       }
-      case "down":
+      case "down": {
         if (this.press) return { status: "refused", reason: "already_pressed" };
         if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
         await record?.("press");
-        await this.pressAt(input);
+        const pressRefused = await this.pressAt(input);
+        if (pressRefused) return pressRefused;
         this.press = this.newPress(input);
         return { status: "accepted" };
+      }
       case "move": {
         const press = this.press;
         if (!press) return { status: "refused", reason: "not_pressed" };
@@ -212,8 +215,19 @@ export class ErrandRemotePointer {
     return () => this.stillAllowed() && this.onPageShown(page);
   }
 
-  private pressAt(input: ErrandRemotePointerInput): Promise<void> {
-    return this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillOnPage(input.page));
+  /**
+   * Presses on the page. The pause ending or the page changing while the press waited is an expected refusal, answered
+   * as one; any other failure reaches the caller.
+   */
+  private async pressAt(input: ErrandRemotePointerInput): Promise<ErrandRemotePointerResult | undefined> {
+    try {
+      await this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillOnPage(input.page));
+      return undefined;
+    } catch (error) {
+      if (!this.stillAllowed()) return { status: "refused", reason: "ended" };
+      if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
+      throw error;
+    }
   }
 
   private newPress(input: ErrandRemotePointerInput): Press {

@@ -509,11 +509,11 @@ async function createErrandBrowser(
           pressedRevision = undefined;
           return;
         }
-        // A navigation since the press (even in the same tab) means a new document that never took it: let go where the
-        // button already is, so that document gets no held-button move.
-        const sameDocument =
-          page === activePage && (pressedRevision === undefined || pressedRevision === navigationRevision);
         await overlay.withAutomationInput(async () => {
+          // A navigation since the press (even in the same tab, and even while this waited for the guard) means a new
+          // document that never took it: let go where the button already is, so that document gets no held-button move.
+          const sameDocument =
+            page === activePage && (pressedRevision === undefined || pressedRevision === navigationRevision);
           // A release with the proxy closed only lets go, where the button already is: it sends nothing new.
           if (egress.isListening() && sameDocument) await page.mouse.move(x, y);
           await page.mouse.up();
@@ -536,7 +536,15 @@ async function createErrandBrowser(
         if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
         pressedPage = page;
         pressedRevision = navigationRevision;
-        await page.mouse.down();
+        try {
+          await page.mouse.down();
+        } catch (error) {
+          // A press that failed may still have reached the page, and the Gateway never records it: let go here at once.
+          await page.mouse.up().catch(() => undefined);
+          pressedPage = undefined;
+          pressedRevision = undefined;
+          throw error;
+        }
       });
     },
     page: () => activePage,

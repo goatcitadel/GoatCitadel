@@ -194,6 +194,35 @@ describe("ChatBrowserErrandRemotePanel", () => {
     await vi.waitFor(() => expect(sent().at(-1)).toEqual({ type: "up", x: 640, y: 400 }));
   });
 
+  it("never sends a press still queued when the panel closes, but still sends its releases", async () => {
+    const surface = await mount();
+    let answerFirst: (() => void) | undefined;
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "down" && !answerFirst) {
+        return new Promise((resolve) => (answerFirst = () => resolve({ status: "accepted" })));
+      }
+      return { status: "accepted" };
+    });
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    await act(async () => pointer(surface, "pointerup", 20, 30));
+    // A second press waits behind the slow first one, then the panel closes.
+    await act(async () => pointer(surface, "pointerdown", 60, 30));
+    await vi.waitFor(() => expect(answerFirst).toBeDefined());
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => answerFirst!());
+    await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up", "up"]));
+  });
+
+  it("announces a refused press in a live region", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockRejectedValueOnce(Object.assign(refused("ended"), { said: "The pause ended." }));
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    await vi.waitFor(() =>
+      expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("The pause ended."),
+    );
+  });
+
   it("hands the errand back and reports the pause ended", async () => {
     await mount();
     await act(async () => buttonNamed("Hand back").click());

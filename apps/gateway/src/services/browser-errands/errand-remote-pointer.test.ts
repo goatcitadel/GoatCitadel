@@ -351,6 +351,46 @@ describe("ErrandRemotePointer", () => {
     expect(pointer.isPressed()).toBe(false);
   });
 
+  it("answers a press refused where it reached the page as a refusal, not a failure", async () => {
+    let revision = 2;
+    let allowed = true;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event, stillAllowed) => {
+        // The page changes, or the pause ends, while the press waits to reach it.
+        if (event.type === "down") {
+          revision = allowed ? 3 : revision;
+          if (stillAllowed?.() === false) throw new Error("no longer allowed");
+        }
+      },
+      stillAllowed: () => allowed,
+      pageRevision: () => revision,
+      timers: fakeTimers(),
+    });
+    expect(await pointer.apply({ type: "down", x: 1, y: 1, page: 2 })).toEqual({
+      status: "refused",
+      reason: "page_changed",
+    });
+    expect(await pointer.apply({ type: "tap", x: 1, y: 1, page: 3 })).toEqual({ status: "accepted" });
+    revision = 4;
+    expect(pointer.isPressed()).toBe(false);
+    allowed = false;
+    const ending = new ErrandRemotePointer({
+      relay: async (event, stillAllowed) => {
+        if (event.type === "down" && stillAllowed?.() === false) throw new Error("no longer allowed");
+      },
+      stillAllowed: () => allowed,
+      timers: fakeTimers(),
+    });
+    expect(await ending.apply({ type: "down", x: 1, y: 1 })).toEqual({ status: "refused", reason: "ended" });
+    const broken = new ErrandRemotePointer({
+      relay: async () => {
+        throw new Error("browser gone");
+      },
+      timers: fakeTimers(),
+    });
+    await expect(broken.apply({ type: "down", x: 1, y: 1 })).rejects.toThrow("browser gone");
+  });
+
   it("does not wait on stalled input to end: it gives up after the bound and reports the press as not let go", async () => {
     const timers = fakeTimers();
     const pointer = new ErrandRemotePointer({
