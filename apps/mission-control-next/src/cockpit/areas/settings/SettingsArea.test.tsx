@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsArea } from "./SettingsArea";
 import { FIRST_RUN_LANE_DESTINATIONS } from "./FirstRunVerification";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
+import { CommandPalette } from "../../app/CommandPalette";
 import { resolveCockpitCompatibility } from "../../app/cockpit-compatibility";
 import { buildSettingsIndex } from "./settings-index";
 import { selectedSettingsSection } from "./SettingsSectionTabs";
@@ -14,6 +15,13 @@ import { SAFETY_RULES_HREF, toolBlockHref } from "../capabilities/tools/tool-lin
 import { TOOL_BLOCK_LINES } from "../capabilities/tools/tool-view";
 
 const owner = vi.hoisted(() => ({ mounted: vi.fn(), unmounted: vi.fn() }));
+vi.mock("../../app/inspector", () => ({ useInspector: () => ({ open: vi.fn() }) }));
+vi.mock("../../app/use-command-palette-search", () => ({
+  useCommandPaletteSearch: () => ({ groups: [], loading: false }),
+}));
+vi.mock("../../data/use-model-label", () => ({ useModelLabel: () => "Default model" }));
+vi.mock("../../data/use-workspace-name", () => ({ useWorkspaceName: () => "Workspace" }));
+vi.mock("@goatcitadel/mission-control-shared/api/platform", () => ({ fetchLlmConfig: async () => ({}) }));
 const onboarding = vi.hoisted(() => ({ verified: false }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/client")>()),
@@ -100,10 +108,11 @@ vi.mock("./TrustPolicySettings", () => ({ TrustPolicySettings: () => <OwnerProbe
 vi.mock("./FirstRunArea", () => ({ FirstRunArea: () => <p>First run owner</p> }));
 vi.mock("./FirstRunStatus", () => ({ FirstRunStatus: () => <p>First run status</p> }));
 let root: Root, container: HTMLDivElement, queryClient: QueryClient;
-const settingsView = () => (
+const settingsView = (palette = false) => (
   <QueryClientProvider client={queryClient}>
     <CockpitNavigationProvider>
       <SettingsArea />
+      {palette ? <CommandPalette open onOpenChange={() => undefined} /> : null}
     </CockpitNavigationProvider>
   </QueryClientProvider>
 );
@@ -230,6 +239,30 @@ describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
 });
 
 describe("Settings section tabs", () => {
+  it("reveals the current filtered control when it is chosen again in the palette", async () => {
+    await render("/settings/safety?shell=cockpit#desktop-errands");
+    await vi.waitFor(() => expect(container.querySelector("#desktop-errands")).not.toBeNull());
+    const target = container.querySelector<HTMLElement>("#desktop-errands")!;
+    target.scrollIntoView = vi.fn();
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await fill(search, "unrelated");
+    expect(target.closest("[hidden]")).not.toBeNull();
+    const original = window.location.href;
+    await act(async () => root.render(settingsView(true)));
+    await act(async () => {
+      await import("../../app/CommandPaletteView");
+    });
+    await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
+    await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, "Desktop errands");
+    const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
+      item.textContent?.startsWith("Settings · Desktop errands"),
+    );
+    await act(async () => hit!.click());
+    expect(search.value).toBe("");
+    expect(target.closest("[hidden]")).toBeNull();
+    await vi.waitFor(() => expect(target.scrollIntoView).toHaveBeenCalled());
+    expect(window.location.href).toBe(original);
+  });
   // ST-03: Get started shows a compact status with "Open setup"; only /settings/first-run mounts the full stepper.
   it.each(["/settings/onboarding", "/settings/models#onboarding"])(
     "renders the first-run status at %s",

@@ -1,4 +1,4 @@
-import { Suspense, useLayoutEffect, useMemo, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
@@ -20,6 +20,7 @@ import {
   type SettingsIndexEntry,
 } from "./settings-index";
 import { SettingsSectionTabs, selectedSettingsSection, useSettingsSectionHash } from "./SettingsSectionTabs";
+import { useSettingsSearch } from "./use-settings-search";
 import {
   FirstRunArea,
   FirstRunStatus,
@@ -86,12 +87,10 @@ function preloadPageTab(target: EventTarget) {
 export function SettingsArea() {
   const { rest, pathname, search, navigate } = useCockpitRoute();
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
-  const [query, setQuery] = useState("");
   const locationHash = useSettingsSectionHash();
-  // The palette and browser history can move between settings without remounting this area.
-  useLayoutEffect(() => setQuery(""), [pathname, search, locationHash]);
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
+  const [query, setQuery] = useSettingsSearch(pathname, search, hash);
   const page =
     PAGES.find((item) => item.id === rest[0]) ??
     PAGES.find((item) => item.entries.some((entry) => entry.section === rest[0])) ??

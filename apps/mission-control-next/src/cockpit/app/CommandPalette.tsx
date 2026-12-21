@@ -9,6 +9,7 @@ import { useCockpitShellSwitch } from "./use-cockpit-shell-switch";
 import { useUiPreferences, type UiTheme } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { CLASSIC_VIEW_SEARCH_TERMS, otherThemeOptions } from "./theme-options";
 import { buildSettingsIndex, settingsSearchEntries } from "../areas/settings/settings-index";
+import { openPaletteDestination } from "../areas/settings/use-settings-search";
 import { resourceTitle } from "../areas/library/resource-title";
 import { LIBRARY_SECTION_LABELS } from "../areas/library/library-sections";
 import { CAPABILITIES_TABS } from "../areas/capabilities/capabilities-tabs";
@@ -180,12 +181,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       });
     });
   };
-  const onChooseModel = () => run(() => navigate("/settings/models#providers"));
+  const onDestination = (href: string) => run(() => openPaletteDestination(href, navigate));
+  const onChooseModel = () => onDestination("/settings/models#providers");
   const onTheme = (next: UiTheme) => run(() => setTheme(next));
   const onDensity = () => run(() => setDensity(nextDensity));
   const onClassic = () => run(shellSwitch.request);
-  const onDestination = (path: string) => run(() => navigate(path));
-  const onSetting = (href: string) => run(() => navigate(href));
   const creationNotice = visibleAttempt ? (
     <div role="status" className="mb-2 px-3 text-sm text-fg-secondary">
       <p>{visibleAttempt.message}</p>
@@ -258,7 +258,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             onDensity={onDensity}
             onClassic={onClassic}
             onDestination={onDestination}
-            onSetting={onSetting}
+            onSetting={onDestination}
             selectObject={selectObject}
           />
         ) : (
