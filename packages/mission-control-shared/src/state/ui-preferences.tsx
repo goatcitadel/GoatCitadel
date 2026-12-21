@@ -2,8 +2,8 @@ import { isPracticeGateway } from "../api/gateway-transport.js";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { UiEffectsMode } from "./effects-mode";
 import type { OperatorAttentionSoundMode } from "./operator-attention";
-import type { ShellNavMode } from "../components/ShellNavRail";
 
+type ShellNavMode = "expanded" | "compact" | "icon";
 export type UiExperienceMode = "simple" | "advanced";
 export type UiDensity = "comfortable" | "default" | "compact";
 /** The saved theme choice. `system` follows `prefers-color-scheme` live and is the default when nothing is saved. */
