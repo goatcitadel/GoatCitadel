@@ -229,6 +229,21 @@ describe("ChatBrowserErrandRemotePanel", () => {
     now.mockRestore();
   });
 
+  it("keeps a refused press's error when its quick release is refused too", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "down") throw new Error("The input could not be recorded in the audit log.");
+      throw refused("not_pressed");
+    });
+    await act(async () => {
+      pointer(surface, "pointerdown", 20, 30);
+      pointer(surface, "pointerup", 20, 30);
+    });
+    await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up"]));
+    await vi.waitFor(() => expect(container.textContent).toContain("could not be recorded in the audit log"));
+    expect(container.textContent).not.toContain("You tapped the page");
+  });
+
   it("never reads a failed release as a tap or a hold", async () => {
     const surface = await mount();
     api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {

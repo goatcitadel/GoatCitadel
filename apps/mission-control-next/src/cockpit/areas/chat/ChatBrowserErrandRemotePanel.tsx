@@ -153,9 +153,10 @@ export function ChatBrowserErrandRemotePanel(props: {
             endLocally();
             setLetGoThere(refusal === "not_pressed");
           }
-          if (refusal === "not_pressed" && next.type !== "down") {
+          if (refusal === "not_pressed" && next.type === "move") {
             setInputError(undefined);
-          } else {
+          } else if (refusal !== "not_pressed" || next.type !== "up") {
+            // A release refused because nothing is pressed keeps the error that explains why (a refused press).
             setInputError(describeApiError(error).summary);
           }
           return undefined;
