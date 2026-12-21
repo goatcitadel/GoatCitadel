@@ -40,6 +40,7 @@ import type { ErrandChannelReplies, PendingErrandDelivery } from "./errand-chann
 import { warnErrandNoticeFailure } from "./errand-channel-notices.js";
 import { ERRAND_APPROVAL_KIND } from "./errand-constants.js";
 import { createRemoteHandOver, startRemotePointer } from "./browser-errand-remote.js";
+import type { RemoteInputAudit } from "./errand-remote-pointer.js";
 
 export const BROWSER_ERRAND_DISABLED_MESSAGE = "Browser errands are turned off. Turn on Browser errands in Settings.";
 export const BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE =
@@ -200,11 +201,14 @@ export class BrowserErrandService {
     () => ({ errand: this.active, browser: this.browser }),
     // The same path as Hand back in the errand's window.
     (errand, browser) => this.onOverlayEvent(errand, browser, { type: "hand_back" }, errand.now),
+    (entry) => this.remoteAudit?.(entry) ?? Promise.resolve(),
   );
 
   public constructor(
     private readonly deps: BrowserErrandServiceDeps,
     private readonly checkpoints?: ReturnType<typeof researchCheckpoints>,
+    /** Records each accepted press, tap and hand back from another device in the audit log. */
+    private readonly remoteAudit?: RemoteInputAudit,
   ) {
     this.gateDependencies = deps.gate;
     this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;

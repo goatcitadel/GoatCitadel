@@ -11,6 +11,7 @@ import {
   logRemoteInput,
   type ErrandRemotePointerInput,
   type ErrandRemotePointerResult,
+  type RemoteInputAudit,
 } from "./errand-remote-pointer.js";
 
 /** The parts of a running errand that the remote hand-over reads and writes. */
@@ -63,6 +64,7 @@ export async function relayRemotePointer(
   found: RemotePauseLookup<RemotePausableErrand>,
   input: ErrandRemotePointerInput,
   actorId: string,
+  audit?: RemoteInputAudit,
 ): Promise<ErrandRemotePointerResult | { status: "unavailable"; reason: "not_found" | "not_paused" }> {
   if (!found.ok) return { status: "unavailable", reason: found.reason };
   const pointer = found.errand.remotePointer;
@@ -70,10 +72,10 @@ export async function relayRemotePointer(
   const result = await pointer.apply(input);
   if (result.status === "accepted" && input.type === "tap") {
     found.errand.view.stepText = "You tapped the page from another device";
-    logRemoteInput(found.errand.view.errandId, actorId, "tap");
+    logRemoteInput(found.errand.view.errandId, actorId, "tap", audit);
   }
   if (result.status === "accepted" && input.type === "down") {
-    logRemoteInput(found.errand.view.errandId, actorId, "press");
+    logRemoteInput(found.errand.view.errandId, actorId, "press", audit);
   }
   return result;
 }
@@ -89,8 +91,15 @@ export function startRemotePointer(
 ): () => Promise<void> {
   const relay = browser.relayOperatorPointer?.bind(browser);
   if (reason !== "bot_check" || !relay) return async () => undefined;
-  const pointer = new ErrandRemotePointer({
+  const pointer: ErrandRemotePointer = new ErrandRemotePointer({
     relay,
+    // Read where each press or move reaches the page, so input that waited behind a Stop never lands.
+    stillAllowed: () =>
+      errand.remotePointer === pointer &&
+      !errand.stopping &&
+      !errand.controller.signal.aborted &&
+      errand.view.state === "waiting_on_you" &&
+      errand.view.handOverReason === "bot_check",
     onPressEnded: (heldMs, why) => {
       errand.view.stepText = describeRemotePress(heldMs, why);
     },
@@ -117,6 +126,7 @@ export interface RemoteHandOver {
 export function createRemoteHandOver<E extends RemotePausableErrand>(
   current: () => { errand: E | undefined; browser: ErrandBrowserSession | undefined },
   handBack: (errand: E, browser: ErrandBrowserSession) => void,
+  audit?: RemoteInputAudit,
 ): RemoteHandOver {
   const find = (errandId: string) => {
     const { errand, browser } = current();
@@ -124,11 +134,11 @@ export function createRemoteHandOver<E extends RemotePausableErrand>(
   };
   return {
     readScreen: (errandId) => readRemoteScreen(find(errandId)),
-    relayPointer: (errandId, input, actorId) => relayRemotePointer(find(errandId), input, actorId),
+    relayPointer: (errandId, input, actorId) => relayRemotePointer(find(errandId), input, actorId, audit),
     handBack(errandId, actorId) {
       const found = find(errandId);
       if (!found.ok) return false;
-      logRemoteInput(found.errand.view.errandId, actorId, "hand_back");
+      logRemoteInput(found.errand.view.errandId, actorId, "hand_back", audit);
       handBack(found.errand, found.browser);
       return true;
     },

@@ -528,6 +528,26 @@ describe("errand browser launcher", () => {
     60_000,
   );
 
+  it("relays the operator's press and release, and drops a press whose pause has ended", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => {
+      const log = (kind: string) => () =>
+        localStorage.setItem("pointer", (localStorage.getItem("pointer") ?? "") + kind);
+      window.addEventListener("mousedown", log("d"));
+      window.addEventListener("mouseup", log("u"));
+    });
+    await page.goto(baseUrl);
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => false)).rejects.toThrow(
+      "no longer paused",
+    );
+    expect(await page.evaluate(() => localStorage.getItem("pointer"))).toBeNull();
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => true);
+    // A release goes through even when the pause has ended: a held button is never left down.
+    await browser.relayOperatorPointer!({ type: "up", x: 320, y: 140 }, () => false);
+    expect(await page.evaluate(() => localStorage.getItem("pointer"))).toBe("du");
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();

@@ -126,7 +126,11 @@ export function missionOrigin(overrides: Partial<ErrandOriginDeps> = {}): Errand
   };
 }
 
-export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDeps> = {}) {
+export function buildService(
+  spy: Spy,
+  overrides: Partial<BrowserErrandServiceDeps> = {},
+  remoteAudit?: ConstructorParameters<typeof BrowserErrandService>[2],
+) {
   const browser = fakeBrowser(spy);
   const gate = fakeGate(spy);
   const uploads: Array<{ fileName: string; bytes: Buffer }> = [];
@@ -155,5 +159,12 @@ export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDe
     runLoop: async () => outcome("done", { answer: "Found one." }),
     ...overrides,
   };
-  return { service: new BrowserErrandService(deps), browser, gate, uploads, launchBrowser, createGate };
+  return {
+    service: new BrowserErrandService(deps, undefined, remoteAudit),
+    browser,
+    gate,
+    uploads,
+    launchBrowser,
+    createGate,
+  };
 }

@@ -8,7 +8,13 @@ const api = vi.hoisted(() => ({
   fetchBrowserErrandRemoteScreen: vi.fn(),
   sendBrowserErrandPointer: vi.fn(),
   handBackBrowserErrand: vi.fn(),
+  readBrowserErrandPointerRefusal: vi.fn(),
 }));
+
+/** A Gateway 409 refusal, as the shared client reads it. */
+function refused(reason: "already_pressed" | "not_pressed" | "ended") {
+  return Object.assign(new Error("Refused."), { refusal: reason });
+}
 vi.mock("@goatcitadel/mission-control-shared/api/browser-errand-remote", () => api);
 
 let root: Root;
@@ -25,6 +31,7 @@ beforeEach(() => {
   api.fetchBrowserErrandRemoteScreen.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   api.sendBrowserErrandPointer.mockResolvedValue({ status: "accepted" });
   api.handBackBrowserErrand.mockResolvedValue({ resumed: true });
+  api.readBrowserErrandPointerRefusal.mockImplementation((error: { refusal?: string }) => error?.refusal);
 });
 
 afterEach(() => {
@@ -196,6 +203,76 @@ describe("ChatBrowserErrandRemotePanel", () => {
     await act(async () => pointer(surface, "pointerdown", 170, 120));
     await vi.waitFor(() => expect(container.textContent).toContain("isn't paused on a bot check"));
     expect(container.querySelector("img")).not.toBeNull();
+    // Nothing was pressed on the errand's side, so nothing is held here either.
+    expect(container.textContent).not.toContain("Holding");
+    expect(buttonNamed("Hand back").disabled).toBe(false);
+  });
+
+  it("ends the press here when the errand's side has already let go, and never presses again on its own", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "move") throw refused("not_pressed");
+      return { status: "accepted" };
+    });
+    const now = vi.spyOn(Date, "now");
+    let clock = 1_000;
+    now.mockImplementation(() => clock);
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    clock += 200;
+    await act(async () => pointer(surface, "pointermove", 60, 30));
+    await vi.waitFor(() => expect(container.textContent).toContain("The errand let go of your press"));
+    expect(container.textContent).not.toContain("Holding");
+    expect(buttonNamed("Hand back").disabled).toBe(false);
+    // The finger is still down here, but the press is over: lifting it sends nothing.
+    await act(async () => pointer(surface, "pointerup", 60, 30));
+    expect(sent().map((input) => input.type)).toEqual(["down", "move"]);
+    now.mockRestore();
+  });
+
+  it("never reads a failed release as a tap or a hold", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "up") throw new Error("The Gateway could not be reached.");
+      return { status: "accepted" };
+    });
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    await act(async () => pointer(surface, "pointerup", 20, 30));
+    await vi.waitFor(() => expect(container.textContent).toContain("could not be reached"));
+    expect(container.textContent).not.toContain("You tapped the page");
+    expect(container.textContent).not.toContain("You pressed and held");
+  });
+
+  it("never sends one press's queued move for the next press", async () => {
+    const surface = await mount();
+    const pending: Array<() => void> = [];
+    api.sendBrowserErrandPointer.mockImplementation(
+      () => new Promise((resolve) => pending.push(() => resolve({ status: "accepted" }))),
+    );
+    const now = vi.spyOn(Date, "now");
+    let clock = 1_000;
+    now.mockImplementation(() => clock);
+    // Press A: its down is in flight and one move waits behind it.
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    clock += 200;
+    await act(async () => pointer(surface, "pointermove", 60, 30));
+    await act(async () => pointer(surface, "pointerup", 60, 30));
+    // Press B starts and moves before any of A's steps have gone out.
+    clock += 200;
+    await act(async () => pointer(surface, "pointerdown", 250, 30));
+    clock += 200;
+    await act(async () => pointer(surface, "pointermove", 290, 30));
+    for (let i = 0; i < 10 && (pending.length > 0 || i < 2); i += 1) {
+      if (pending.length > 0) await act(async () => pending.shift()!());
+      else await act(async () => undefined);
+    }
+    await vi.waitFor(() => expect(sent()).toHaveLength(4));
+    expect(sent()).toEqual([
+      { type: "down", x: 40, y: 40 },
+      { type: "up", x: 200, y: 40 },
+      { type: "down", x: 960, y: 40 },
+      { type: "move", x: 1120, y: 40 },
+    ]);
+    now.mockRestore();
   });
 
   it("closes from Close", async () => {

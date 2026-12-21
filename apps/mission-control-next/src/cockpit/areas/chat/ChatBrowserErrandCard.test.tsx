@@ -29,10 +29,14 @@ vi.mock("./ChatBrowserErrandRemotePanel", async () => {
       useEffect(() => onOpenChange(open), [open, onOpenChange]);
       return open ? (
         <div data-testid="remote-panel" data-errand={errandId}>
-          <button onClick={() => setOpen(false)}>Close</button>
+          <button type="button" onClick={() => setOpen(false)}>
+            Close
+          </button>
         </div>
       ) : (
-        <button onClick={() => setOpen(true)}>Clear it here</button>
+        <button type="button" onClick={() => setOpen(true)}>
+          Clear it here
+        </button>
       );
     },
   };

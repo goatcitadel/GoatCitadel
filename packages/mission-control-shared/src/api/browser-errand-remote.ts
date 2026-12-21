@@ -4,6 +4,7 @@
  */
 
 import { buildGatewayUrl, readGatewayAuthHeaders, request } from "./client-core.js";
+import { isApiRequestError } from "./http-internal.js";
 
 /** One step of your own pointer on the errand's page, in the page's viewport pixels. */
 export interface BrowserErrandPointerInput {
@@ -34,6 +35,16 @@ export function sendBrowserErrandPointer(errandId: string, input: BrowserErrandP
     `/api/v1/browser-errands/${encodeURIComponent(errandId)}/remote/pointer`,
     { method: "POST", body: JSON.stringify(input) },
   );
+}
+
+/** Why the Gateway refused a pointer step: a press already held, nothing pressed, or the pause has ended. */
+export type BrowserErrandPointerRefusal = "already_pressed" | "not_pressed" | "ended";
+
+/** The refusal reason from a failed pointer step, or undefined when it failed for any other reason. */
+export function readBrowserErrandPointerRefusal(error: unknown): BrowserErrandPointerRefusal | undefined {
+  if (!isApiRequestError(error) || error.status !== 409) return undefined;
+  const reason = (error.body as { reason?: unknown } | undefined)?.reason;
+  return reason === "already_pressed" || reason === "not_pressed" || reason === "ended" ? reason : undefined;
 }
 
 /** Hands the paused errand back from this device, as Hand back in its browser window does. */

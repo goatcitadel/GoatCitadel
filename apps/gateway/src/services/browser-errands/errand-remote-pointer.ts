@@ -42,7 +42,9 @@ interface Press {
 }
 
 export interface ErrandRemotePointerOptions {
-  relay(event: ErrandOperatorPointerEvent): Promise<void>;
+  relay(event: ErrandOperatorPointerEvent, stillAllowed?: () => boolean): Promise<void>;
+  /** Checked again where a press or move reaches the page: false once the pause has ended. */
+  stillAllowed?(): boolean;
   /** Told once per press when it ends, however it ended. */
   onPressEnded?(heldMs: number, why: ErrandRemoteHoldEnd): void;
   timers?: ErrandRemotePointerTimers;
@@ -87,26 +89,26 @@ export class ErrandRemotePointer {
     switch (input.type) {
       case "tap":
         if (this.press) return { status: "refused", reason: "already_pressed" };
-        await this.options.relay({ type: "down", x: input.x, y: input.y });
-        await this.options.relay({ type: "up", x: input.x, y: input.y });
+        await this.pressAt(input);
+        try {
+          await this.options.relay({ type: "up", x: input.x, y: input.y });
+        } catch (error) {
+          // The button is still down: keep it tracked so the safety release or the pause's end lets go of it.
+          this.press = this.newPress(input);
+          throw error;
+        }
         return { status: "accepted" };
       case "down":
         if (this.press) return { status: "refused", reason: "already_pressed" };
-        await this.options.relay({ type: "down", x: input.x, y: input.y });
-        this.press = {
-          since: this.timers.now(),
-          x: input.x,
-          y: input.y,
-          capTimer: this.timers.setTimeout(() => this.autoRelease("timed_out"), ERRAND_REMOTE_HOLD_MAX_MS),
-          contactTimer: this.contactTimer(),
-        };
+        await this.pressAt(input);
+        this.press = this.newPress(input);
         return { status: "accepted" };
       case "move": {
         const press = this.press;
         if (!press) return { status: "refused", reason: "not_pressed" };
         this.timers.clearTimeout(press.contactTimer);
         this.press = { ...press, x: input.x, y: input.y, contactTimer: this.contactTimer() };
-        await this.options.relay({ type: "move", x: input.x, y: input.y });
+        await this.options.relay({ type: "move", x: input.x, y: input.y }, this.stillAllowed);
         return { status: "accepted" };
       }
       case "up": {
@@ -116,6 +118,23 @@ export class ErrandRemotePointer {
         return { status: "accepted", heldMs };
       }
     }
+  }
+
+  /** Fails closed once the pause has ended, including for input that waited in the queue meanwhile. */
+  private readonly stillAllowed = (): boolean => !this.ended && this.options.stillAllowed?.() !== false;
+
+  private pressAt(input: { x: number; y: number }): Promise<void> {
+    return this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillAllowed);
+  }
+
+  private newPress(input: { x: number; y: number }): Press {
+    return {
+      since: this.timers.now(),
+      x: input.x,
+      y: input.y,
+      capTimer: this.timers.setTimeout(() => this.autoRelease("timed_out"), ERRAND_REMOTE_HOLD_MAX_MS),
+      contactTimer: this.contactTimer(),
+    };
   }
 
   private contactTimer(): unknown {
@@ -159,8 +178,28 @@ export function describeRemotePress(heldMs: number, why: ErrandRemoteHoldEnd): s
   }
 }
 
-/** A bounded record of each remote press, tap and hand back, with who sent it. Never carries coordinates or page data. */
-export function logRemoteInput(errandId: string, actorId: string, kind: "tap" | "press" | "hand_back"): void {
+export type RemoteInputKind = "tap" | "press" | "hand_back";
+/** Writes one accepted remote input to the audit log. */
+export type RemoteInputAudit = (entry: { errandId: string; actorId: string; kind: RemoteInputKind }) => Promise<void>;
+
+/**
+ * A bounded record of each accepted remote press, tap and hand back, with who sent it, in the log and the audit log.
+ * Never carries coordinates or page data. The operator's input is not held up by the audit write.
+ */
+export function logRemoteInput(
+  errandId: string,
+  actorId: string,
+  kind: RemoteInputKind,
+  audit?: RemoteInputAudit,
+): void {
   // eslint-disable-next-line no-console -- bounded diagnostic; the operator's own input from their other device.
   console.info("[goatcitadel] browser errand remote input", { errandId, actorId, kind });
+  audit?.({ errandId, actorId, kind }).catch((error: unknown) => {
+    // eslint-disable-next-line no-console -- bounded diagnostic; the input already happened and stays logged above.
+    console.warn("[goatcitadel] browser errand remote input was not audited", {
+      errandId,
+      kind,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 }

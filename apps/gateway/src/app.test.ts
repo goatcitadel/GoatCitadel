@@ -268,6 +268,16 @@ describe("gateway app config helpers", () => {
     ).toBe("general");
   });
 
+  it("gives the remote errand pointer its own bounded bucket, and only its POST", () => {
+    expect(__internal.classifyRateLimitBucket("/api/v1/browser-errands/:errandId/remote/pointer", "POST")).toBe(
+      "remote_pointer",
+    );
+    expect(__internal.classifyRateLimitBucket("/api/v1/browser-errands/:errandId/remote/hand-back", "POST")).toBe(
+      "mutation",
+    );
+    expect(__internal.classifyRateLimitBucket("/api/v1/browser-errands/:errandId/stop", "POST")).toBe("mutation");
+  });
+
   it("does not allowlist loopback-looking rate-limit keys with proxy provenance", () => {
     expect(
       __internal.isLoopbackRateLimitAllowlisted("127.0.0.1", {

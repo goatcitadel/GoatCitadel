@@ -60,9 +60,11 @@ export interface ErrandBrowserSession extends ErrandSurfaceSession {
   /**
    * Sends the operator's own pointer, relayed from another device, to the page: press, move while pressed, release.
    * Only the Gateway's remote hand-over calls this, while the errand is paused for the operator; the errand model has
-   * no path to it. Points are viewport pixels and are clamped to the viewport.
+   * no path to it. Points are viewport pixels and are clamped to the viewport. `stillAllowed` is checked again at
+   * dispatch for a press or move, so one that waited behind other input never lands after the pause ended; a release
+   * always goes through, even once the network proxy has closed, so a held button is never left down.
    */
-  relayOperatorPointer?(event: ErrandOperatorPointerEvent): Promise<void>;
+  relayOperatorPointer?(event: ErrandOperatorPointerEvent, stillAllowed?: () => boolean): Promise<void>;
 }
 
 /** One relayed pointer step from the operator's other device. */
@@ -487,17 +489,25 @@ async function createErrandBrowser(
       }
       return await settle(ran, false);
     },
-    async relayOperatorPointer(event) {
+    async relayOperatorPointer(event, stillAllowed) {
       if (closing || closed) throw new Error("The errand browser is closed.");
-      if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+      const release = event.type === "up";
+      if (!release && !egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
       const x = clampToViewport(event.x, VIEWPORT.width);
       const y = clampToViewport(event.y, VIEWPORT.height);
       const page = requireActivePage();
       // Through the automation guard, so the overlay's own controls never read the relayed press as a click on them.
       await overlay.withAutomationInput(async () => {
+        if (release) {
+          // A release with the proxy closed only lets go, where the button already is: it sends nothing new.
+          if (egress.isListening()) await page.mouse.move(x, y);
+          await page.mouse.up();
+          return;
+        }
+        if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+        if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
         await page.mouse.move(x, y);
         if (event.type === "down") await page.mouse.down();
-        if (event.type === "up") await page.mouse.up();
       });
     },
     page: () => activePage,

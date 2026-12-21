@@ -150,4 +150,45 @@ describe("ErrandRemotePointer", () => {
     expect(pointer.isPressed()).toBe(false);
     await expect(pointer.end()).resolves.toBeUndefined();
   });
+
+  it("keeps a tap whose release failed tracked, so the pause's end still lets go", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    let failUp = true;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "up" && failUp) throw new Error("release failed");
+      },
+      timers: fakeTimers(),
+    });
+    await expect(pointer.apply({ type: "tap", x: 5, y: 6 })).rejects.toThrow("release failed");
+    expect(pointer.isPressed()).toBe(true);
+    failUp = false;
+    await pointer.end();
+    expect(pointer.isPressed()).toBe(false);
+    expect(sent.map((event) => event.type)).toEqual(["down", "up", "up"]);
+  });
+
+  it("hands the page a live pause check for presses and moves that fails closed once ended", async () => {
+    const checks: Array<{ type: string; check?: () => boolean }> = [];
+    let paused = true;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event, stillAllowed) => {
+        checks.push({ type: event.type, check: stillAllowed });
+      },
+      stillAllowed: () => paused,
+      timers: fakeTimers(),
+    });
+    await pointer.apply({ type: "down", x: 1, y: 1 });
+    await pointer.apply({ type: "move", x: 2, y: 2 });
+    const [down, move] = checks;
+    expect(down?.check?.()).toBe(true);
+    paused = false;
+    expect(move?.check?.()).toBe(false);
+    paused = true;
+    await pointer.end();
+    expect(down?.check?.()).toBe(false);
+    // The release itself carries no check: it always lets go.
+    expect(checks.at(-1)).toEqual({ type: "up", check: undefined });
+  });
 });

@@ -118,7 +118,9 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
         resolveActorId(request),
       );
       if (result.status === "unavailable") return sendRemoteUnavailable(reply, result.reason);
-      if (result.status === "refused") return reply.code(409).send({ error: REMOTE_REFUSED_COPY[result.reason] });
+      if (result.status === "refused") {
+        return reply.code(409).send({ error: REMOTE_REFUSED_COPY[result.reason], reason: result.reason });
+      }
       return reply.send(result);
     } catch (error) {
       return sendRouteError(reply, error, request.log);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } fr
 import {
   fetchBrowserErrandRemoteScreen,
   handBackBrowserErrand,
+  readBrowserErrandPointerRefusal,
   sendBrowserErrandPointer,
   type BrowserErrandPointerInput,
 } from "@goatcitadel/mission-control-shared/api/browser-errand-remote";
@@ -58,6 +59,8 @@ export function ChatBrowserErrandRemotePanel(props: {
   const [pressedSince, setPressedSince] = useState<number>();
   const [heldNowMs, setHeldNowMs] = useState(0);
   const [lastHeldMs, setLastHeldMs] = useState<number>();
+  /** The errand's side let go of the press first (its time cap, a lost connection, or a refused press). */
+  const [letGoThere, setLetGoThere] = useState(false);
   const [handingBack, setHandingBack] = useState(false);
   /** Where the held press is, as a share of the image, for the ring under the finger. */
   const [ringAt, setRingAt] = useState<{ left: number; top: number }>();
@@ -65,9 +68,15 @@ export function ChatBrowserErrandRemotePanel(props: {
   const pressed = useRef(false);
   /** The finger that started the press; other fingers on the page neither move nor release it. */
   const activePointer = useRef<number | undefined>(undefined);
-  /** The newest move not sent yet. A slow connection sends only the latest one, never a backlog of stale moves. */
-  const pendingMove = useRef<Point | undefined>(undefined);
-  const moveQueued = useRef(false);
+  /** Counts presses, so a step queued for one press never acts on the next. */
+  const gesture = useRef(0);
+  /**
+   * The newest move not sent yet, with the press it belongs to. A slow connection sends only the latest one, never a
+   * backlog of stale moves.
+   */
+  const pendingMove = useRef<{ point: Point; gesture: number } | undefined>(undefined);
+  /** The press whose move is waiting in the queue, if any. */
+  const moveQueuedFor = useRef<number | undefined>(undefined);
   const lastPoint = useRef<Point>({ x: 0, y: 0 });
   const lastMoveAt = useRef(0);
   /** Pointer steps reach the Gateway one at a time, in order. */
@@ -109,40 +118,63 @@ export function ChatBrowserErrandRemotePanel(props: {
     };
   }, [errandId]);
 
+  /** Ends the press here without sending anything: the errand's side has already let go, or never pressed. */
+  const endLocally = useCallback(() => {
+    pressed.current = false;
+    activePointer.current = undefined;
+    pendingMove.current = undefined;
+    setPressedSince(undefined);
+  }, []);
+
   const send = useCallback(
-    (input: BrowserErrandPointerInput) => {
+    (input: BrowserErrandPointerInput, forGesture = gesture.current) => {
       const step = queue.current.then(async () => {
         let next = input;
         if (input.type === "move") {
-          moveQueued.current = false;
-          const point = pendingMove.current;
+          if (moveQueuedFor.current === forGesture) moveQueuedFor.current = undefined;
+          const pending = pendingMove.current;
+          // A release, or a newer press, since this move was queued makes it obsolete.
+          if (!pending || pending.gesture !== forGesture || !pressed.current || gesture.current !== forGesture) {
+            return undefined;
+          }
           pendingMove.current = undefined;
-          // A release since this move was queued makes it obsolete.
-          if (!point || !pressed.current) return undefined;
-          next = { type: "move", ...point };
+          next = { type: "move", ...pending.point };
         }
         try {
           const result = await sendBrowserErrandPointer(errandId, next);
           setInputError(undefined);
           return result;
         } catch (error) {
-          setInputError(describeApiError(error).summary);
+          const refusal = readBrowserErrandPointerRefusal(error);
+          // The press this step belonged to is over on the errand's side (or never began there): end it here too, and
+          // never press again on its own.
+          const pressEnded = next.type === "down" || (next.type === "move" && refusal === "not_pressed");
+          if (pressEnded && gesture.current === forGesture && pressed.current) {
+            endLocally();
+            setLetGoThere(refusal === "not_pressed");
+          }
+          if (refusal === "not_pressed" && next.type !== "down") {
+            setInputError(undefined);
+          } else {
+            setInputError(describeApiError(error).summary);
+          }
           return undefined;
         }
       });
       queue.current = step;
       return step;
     },
-    [errandId],
+    [errandId, endLocally],
   );
 
   const sendMove = useCallback(
     (point: Point) => {
-      pendingMove.current = point;
-      if (moveQueued.current) return;
-      moveQueued.current = true;
-      // One move waits in the queue at a time and reads the newest point when its turn comes.
-      void send({ type: "move", ...point }).catch(() => undefined);
+      const current = gesture.current;
+      pendingMove.current = { point, gesture: current };
+      if (moveQueuedFor.current === current) return;
+      moveQueuedFor.current = current;
+      // One move per press waits in the queue at a time and reads that press's newest point when its turn comes.
+      void send({ type: "move", ...point }, current).catch(() => undefined);
     },
     [send],
   );
@@ -195,11 +227,13 @@ export function ChatBrowserErrandRemotePanel(props: {
     } catch {
       // Intentionally ignored: a pointer the browser no longer tracks cannot be captured, and the press goes on.
     }
+    gesture.current += 1;
     pressed.current = true;
     activePointer.current = event.pointerId;
     lastPoint.current = point;
     lastMoveAt.current = Date.now();
     setLastHeldMs(undefined);
+    setLetGoThere(false);
     setHeldNowMs(0);
     setPressedSince(Date.now());
     void send({ type: "down", ...point });
@@ -225,7 +259,9 @@ export function ChatBrowserErrandRemotePanel(props: {
     const since = pressedSince;
     setPressedSince(undefined);
     void send({ type: "up", ...point }).then((result) => {
-      setLastHeldMs(result?.heldMs ?? (since === undefined ? undefined : Date.now() - since));
+      // Only an accepted release reads as a tap or a hold; a failed one leaves its error showing instead.
+      if (result?.status !== "accepted") return;
+      setLastHeldMs(result.heldMs ?? (since === undefined ? undefined : Date.now() - since));
     });
   };
 
@@ -245,11 +281,13 @@ export function ChatBrowserErrandRemotePanel(props: {
   const holding = pressedSince !== undefined;
   const status = holding
     ? `Holding · ${seconds(heldNowMs)} s`
-    : lastHeldMs !== undefined
-      ? lastHeldMs < TAP_MAX_MS
-        ? "You tapped the page"
-        : `You pressed and held for ${seconds(lastHeldMs)} s`
-      : "Tap, drag, or press and hold on the page";
+    : letGoThere
+      ? "The errand let go of your press. Press again if the check needs it."
+      : lastHeldMs !== undefined
+        ? lastHeldMs < TAP_MAX_MS
+          ? "You tapped the page"
+          : `You pressed and held for ${seconds(lastHeldMs)} s`
+        : "Tap, drag, or press and hold on the page";
 
   return (
     <div className="mt-3" data-testid="errand-remote-panel">

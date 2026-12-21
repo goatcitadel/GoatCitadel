@@ -42,6 +42,28 @@ describe("BrowserErrandService remote hand-over", () => {
     await service.dispose();
   });
 
+  it("records each accepted tap, press and hand back with who sent it, and no coordinates", async () => {
+    const audited: unknown[] = [];
+    const { service } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) }, async (entry) => {
+      audited.push(entry);
+    });
+    const running = service.run(errandRequest());
+    const errandId = await pausedErrandId(service);
+    await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 2 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4 }, "phone");
+    // Refused (already pressed): not recorded.
+    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "up", x: 3, y: 4 }, "phone");
+    service.remote.handBack(errandId, "phone");
+    await running;
+    expect(audited).toEqual([
+      { errandId, actorId: "phone", kind: "tap" },
+      { errandId, actorId: "phone", kind: "press" },
+      { errandId, actorId: "phone", kind: "hand_back" },
+    ]);
+    await service.dispose();
+  });
+
   it("lets go of a press still held when the errand is handed back from the window", async () => {
     const { service, browser } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) });
     const running = service.run(errandRequest());

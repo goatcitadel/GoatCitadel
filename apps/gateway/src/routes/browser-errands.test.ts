@@ -110,7 +110,7 @@ describe("browser errand routes", () => {
         payload: { type: "down", x: 1, y: 1 },
       });
       expect(again.statusCode).toBe(409);
-      expect(again.json()).toEqual({ error: "A press is already held. Let go first." });
+      expect(again.json()).toEqual({ error: "A press is already held. Let go first.", reason: "already_pressed" });
       const up = await fastify.inject({
         method: "POST",
         url: `${base}/pointer`,
