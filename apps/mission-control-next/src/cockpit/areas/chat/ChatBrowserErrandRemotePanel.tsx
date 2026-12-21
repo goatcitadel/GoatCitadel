@@ -63,6 +63,11 @@ export function ChatBrowserErrandRemotePanel(props: {
   const [ringAt, setRingAt] = useState<{ left: number; top: number }>();
   const imageRef = useRef<HTMLImageElement>(null);
   const pressed = useRef(false);
+  /** The finger that started the press; other fingers on the page neither move nor release it. */
+  const activePointer = useRef<number | undefined>(undefined);
+  /** The newest move not sent yet. A slow connection sends only the latest one, never a backlog of stale moves. */
+  const pendingMove = useRef<Point | undefined>(undefined);
+  const moveQueued = useRef(false);
   const lastPoint = useRef<Point>({ x: 0, y: 0 });
   const lastMoveAt = useRef(0);
   /** Pointer steps reach the Gateway one at a time, in order. */
@@ -107,8 +112,17 @@ export function ChatBrowserErrandRemotePanel(props: {
   const send = useCallback(
     (input: BrowserErrandPointerInput) => {
       const step = queue.current.then(async () => {
+        let next = input;
+        if (input.type === "move") {
+          moveQueued.current = false;
+          const point = pendingMove.current;
+          pendingMove.current = undefined;
+          // A release since this move was queued makes it obsolete.
+          if (!point || !pressed.current) return undefined;
+          next = { type: "move", ...point };
+        }
         try {
-          const result = await sendBrowserErrandPointer(errandId, input);
+          const result = await sendBrowserErrandPointer(errandId, next);
           setInputError(undefined);
           return result;
         } catch (error) {
@@ -122,22 +136,35 @@ export function ChatBrowserErrandRemotePanel(props: {
     [errandId],
   );
 
+  const sendMove = useCallback(
+    (point: Point) => {
+      pendingMove.current = point;
+      if (moveQueued.current) return;
+      moveQueued.current = true;
+      // One move waits in the queue at a time and reads the newest point when its turn comes.
+      void send({ type: "move", ...point }).catch(() => undefined);
+    },
+    [send],
+  );
+
   // While pressed: the held-time readout, and a heartbeat so the Gateway keeps holding.
   useEffect(() => {
     if (pressedSince === undefined) return;
     const tick = setInterval(() => setHeldNowMs(Date.now() - pressedSince), 100);
-    const heartbeat = setInterval(() => void send({ type: "move", ...lastPoint.current }), HOLD_HEARTBEAT_MS);
+    const heartbeat = setInterval(() => sendMove(lastPoint.current), HOLD_HEARTBEAT_MS);
     return () => {
       clearInterval(tick);
       clearInterval(heartbeat);
     };
-  }, [pressedSince, send]);
+  }, [pressedSince, sendMove]);
 
   // Closing the panel mid-press lets go at once instead of waiting for the Gateway's safety release.
   useEffect(
     () => () => {
       if (pressed.current) {
         pressed.current = false;
+        activePointer.current = undefined;
+        pendingMove.current = undefined;
         void send({ type: "up", ...lastPoint.current });
       }
     },
@@ -169,6 +196,7 @@ export function ChatBrowserErrandRemotePanel(props: {
       // Intentionally ignored: a pointer the browser no longer tracks cannot be captured, and the press goes on.
     }
     pressed.current = true;
+    activePointer.current = event.pointerId;
     lastPoint.current = point;
     lastMoveAt.current = Date.now();
     setLastHeldMs(undefined);
@@ -178,19 +206,21 @@ export function ChatBrowserErrandRemotePanel(props: {
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!pressed.current) return;
+    if (!pressed.current || event.pointerId !== activePointer.current) return;
     const point = pointAt(event);
     if (!point) return;
     lastPoint.current = point;
     const now = Date.now();
     if (now - lastMoveAt.current < MOVE_THROTTLE_MS) return;
     lastMoveAt.current = now;
-    void send({ type: "move", ...point });
+    sendMove(point);
   };
 
   const release = (event: PointerEvent<HTMLDivElement>) => {
-    if (!pressed.current) return;
+    if (!pressed.current || event.pointerId !== activePointer.current) return;
     pressed.current = false;
+    activePointer.current = undefined;
+    pendingMove.current = undefined;
     const point = pointAt(event) ?? lastPoint.current;
     const since = pressedSince;
     setPressedSince(undefined);

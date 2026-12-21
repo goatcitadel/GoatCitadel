@@ -50,8 +50,8 @@ async function mount() {
   return image.parentElement as HTMLDivElement;
 }
 
-function pointer(target: Element, type: string, clientX: number, clientY: number) {
-  const event = new PointerEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, pointerId: 1 });
+function pointer(target: Element, type: string, clientX: number, clientY: number, pointerId = 1) {
+  const event = new PointerEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, pointerId });
   target.dispatchEvent(event);
 }
 
@@ -92,9 +92,69 @@ describe("ChatBrowserErrandRemotePanel", () => {
     const surface = await mount();
     vi.useFakeTimers();
     await act(async () => pointer(surface, "pointerdown", 170, 120));
-    await act(async () => vi.advanceTimersByTime(2_500));
-    expect(sent().filter((input) => input.type === "move").length).toBeGreaterThanOrEqual(3);
+    // One heartbeat each 800 ms, each sent once the one before it has reached the Gateway.
+    for (let beat = 0; beat < 3; beat += 1) await act(async () => vi.advanceTimersByTimeAsync(800));
+    expect(sent().filter((input) => input.type === "move").length).toBe(3);
+    await act(async () => pointer(surface, "pointerup", 170, 120));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(sent().at(-1)?.type).toBe("up");
     vi.useRealTimers();
+  });
+
+  it("ignores a second finger, so it neither drags nor releases the held press", async () => {
+    const surface = await mount();
+    await act(async () => pointer(surface, "pointerdown", 170, 120, 1));
+    await act(async () => pointer(surface, "pointerdown", 50, 50, 2));
+    await act(async () => pointer(surface, "pointermove", 60, 60, 2));
+    await act(async () => pointer(surface, "pointerup", 60, 60, 2));
+    expect(container.textContent).toContain("Holding · ");
+    expect(sent()).toEqual([{ type: "down", x: 640, y: 400 }]);
+    await act(async () => pointer(surface, "pointerup", 170, 120, 1));
+    await vi.waitFor(() => expect(sent().at(-1)).toEqual({ type: "up", x: 640, y: 400 }));
+  });
+
+  it("sends only the newest move on a slow connection and drops stale moves once released", async () => {
+    const surface = await mount();
+    const pending: Array<() => void> = [];
+    api.sendBrowserErrandPointer.mockImplementation(
+      () => new Promise((resolve) => pending.push(() => resolve({ status: "accepted" }))),
+    );
+    const now = vi.spyOn(Date, "now");
+    let clock = 1_000;
+    now.mockImplementation(() => clock);
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    // The down is still in flight while the finger moves three times.
+    for (const x of [60, 100, 140]) {
+      clock += 200;
+      await act(async () => pointer(surface, "pointermove", x, 30));
+    }
+    clock += 200;
+    await act(async () => pointer(surface, "pointerup", 140, 30));
+    // Settle each request in turn: the down, then the up. No move was worth sending after the release.
+    while (pending.length > 0) await act(async () => pending.shift()!());
+    await vi.waitFor(() => expect(sent().at(-1)?.type).toBe("up"));
+    expect(sent().map((input) => input.type)).toEqual(["down", "up"]);
+    now.mockRestore();
+  });
+
+  it("coalesces a backlog of moves into the newest one while held", async () => {
+    const surface = await mount();
+    const pending: Array<() => void> = [];
+    api.sendBrowserErrandPointer.mockImplementation(
+      () => new Promise((resolve) => pending.push(() => resolve({ status: "accepted" }))),
+    );
+    const now = vi.spyOn(Date, "now");
+    let clock = 1_000;
+    now.mockImplementation(() => clock);
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    for (const x of [60, 100, 140]) {
+      clock += 200;
+      await act(async () => pointer(surface, "pointermove", x, 30));
+    }
+    await act(async () => pending.shift()!());
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toEqual({ type: "move", x: 520, y: 40 });
+    now.mockRestore();
   });
 
   it("calls a short press a tap", async () => {
