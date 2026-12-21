@@ -12,7 +12,13 @@ import { EmptyState } from "../../ui/EmptyState";
 import { cockpitInputClass } from "../../ui/input-class";
 import { projectFirstRunState } from "./first-run-state";
 import { isModifiedClick } from "../../lib/modified-click";
-import { buildSettingsIndex, searchSettingsPages, type SettingsIndexEntry } from "./settings-index";
+import {
+  buildSettingsIndex,
+  errandScrollTarget,
+  hasSettingsDestination,
+  searchSettingsPages,
+  type SettingsIndexEntry,
+} from "./settings-index";
 import { SettingsSectionTabs, selectedSettingsSection, useSettingsSectionHash } from "./SettingsSectionTabs";
 import {
   FirstRunArea,
@@ -198,9 +204,6 @@ export function SettingsArea() {
             <SettingsApprovalSkipControl />
             <BrowserErrandsControl workspaceId={activeWorkspaceId || "default"} />
             <DesktopErrandsControl />
-            {!searching && (hash === "browser-errands" || hash === "desktop-errands") ? (
-              <ErrandSearchTarget anchor={hash} />
-            ) : null}
             <FilesystemWriteRootsControl />
             <ToolGrantSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />
             <SafetyCatalogSummary />
@@ -238,23 +241,7 @@ export function SettingsArea() {
       ? `${selectedEntry.label} is not part of this release, so it can't be opened here.`
       : rest[0] && !PAGES.some((item) => item.id === rest[0] || item.entries.some((entry) => entry.section === rest[0]))
         ? "This link does not match a settings page. Choose a page from Settings."
-        : hash &&
-            ![
-              "application-updates",
-              "approval-mode",
-              "browser-errands",
-              "desktop-errands",
-              "chat-thinking-stream",
-              "claude-cli-tool-bridge",
-              "claude-cli-warm-continuation",
-              "filesystem-write-roots",
-              "notification-routing",
-              "settings-approval-skip",
-              "spoken-reply-voice",
-              "voice-runtime",
-            ].includes(hash) &&
-            !isFeatureSwitchHash(hash) &&
-            !page.entries.some((entry) => entry.anchor === hash || entry.section === hash)
+        : hash && !isFeatureSwitchHash(hash) && !hasSettingsDestination(page, hash)
           ? "This link does not match a section on this settings page. Choose a section from Settings."
           : undefined;
 
@@ -323,6 +310,7 @@ export function SettingsArea() {
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
+              data-cockpit-scroll-target={searching ? undefined : errandScrollTarget(hash)}
               aria-label={page.label}
               className="min-w-0"
             >
@@ -356,15 +344,6 @@ export function SettingsArea() {
   );
 }
 
-// Mount inside the section's Suspense boundary so even a cold navigation finds the control.
-function ErrandSearchTarget({ anchor }: { anchor: string }) {
-  useLayoutEffect(() => {
-    const frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
-    return () => cancelAnimationFrame(frame);
-  }, [anchor]);
-  return null;
-}
-
 function SettingsDestinations({
   entries,
   onNavigate,
@@ -387,8 +366,8 @@ function SettingsDestinations({
               event.preventDefault();
               onNavigate(entry.href);
               const sectionId = entry.href.split("#")[1];
-              if (sectionId && sectionId !== "browser-errands" && sectionId !== "desktop-errands")
-                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView({ block: "start" }));
+              if (sectionId)
+                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" }));
             }}
           >
             <SettingsDestinationContent entry={entry} />

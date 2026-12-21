@@ -254,6 +254,7 @@ describe("Settings section tabs", () => {
     expect(window.location.pathname).toBe("/settings/safety");
     expect(window.location.hash).toBe(`#${anchor}`);
     expect(container.querySelector(`#${anchor}`)?.closest("[hidden]")).toBeNull();
+    expect(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`)).not.toBeNull();
     expect(search.value).toBe("");
   });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.

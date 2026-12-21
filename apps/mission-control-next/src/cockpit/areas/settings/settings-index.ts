@@ -95,13 +95,44 @@ export function buildConnectorSetupPage(): SettingsIndexPage {
 }
 
 const ERRAND_DESTINATIONS = [
-  { label: "Browser errands", anchor: "browser-errands", description: "Manage errands in GoatCitadel’s Chrome window." },
+  {
+    label: "Browser errands",
+    anchor: "browser-errands",
+    description: "Manage errands in GoatCitadel’s Chrome window.",
+  },
   { label: "Desktop errands", anchor: "desktop-errands", description: "Manage errands in a Windows app you select." },
 ];
 
+export function errandScrollTarget(hash: string) {
+  return ERRAND_DESTINATIONS.find((entry) => entry.anchor === hash)?.anchor;
+}
+
+/** Recognized links to controls within a section, in addition to the sections themselves. */
+const CONTROL_ANCHORS = new Set([
+  "application-updates",
+  "approval-mode",
+  ...ERRAND_DESTINATIONS.map((entry) => entry.anchor),
+  "chat-thinking-stream",
+  "claude-cli-tool-bridge",
+  "claude-cli-warm-continuation",
+  "filesystem-write-roots",
+  "notification-routing",
+  "settings-approval-skip",
+  "spoken-reply-voice",
+  "voice-runtime",
+]);
+
+export function hasSettingsDestination(page: SettingsIndexPage, hash: string): boolean {
+  return CONTROL_ANCHORS.has(hash) || page.entries.some((entry) => entry.anchor === hash || entry.section === hash);
+}
+
 /** Direct links to controls in Safety, without adding duplicate tabs or exposing a hidden section. */
 export function settingsSearchEntries(entries: SettingsIndexEntry[], query: string): SettingsIndexEntry[] {
-  const needle = query.trim().toLowerCase().replace(/^settings\s+/u, "").replace(/\s+/gu, " ");
+  const needle = query
+    .trim()
+    .toLowerCase()
+    .replace(/^settings\s+/u, "")
+    .replace(/\s+/gu, " ");
   if (needle.length < 3) return entries;
   const errands = ERRAND_DESTINATIONS.filter(
     ({ label }) => label.toLowerCase().startsWith(needle) || "errands".startsWith(needle),
