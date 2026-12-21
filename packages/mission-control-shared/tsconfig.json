@@ -17,11 +17,7 @@
   "exclude": [
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
-    "src/**/*.coverage.test.tsx",
-    "src/components/OfficeCanvas.tsx",
-    "src/components/OfficeCanvasErrorBoundary.tsx",
-    "src/components/ResizablePaneLayout.tsx",
-    "src/components/OperatorSplitLayout.tsx"
+    "src/**/*.coverage.test.tsx"
   ],
   "references": [{ "path": "../contracts" }, { "path": "../session-control-client" }]
 }

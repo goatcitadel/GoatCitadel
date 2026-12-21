@@ -1205,8 +1205,18 @@
   }
 
   .mc-pp-filter-scroller .mc-pp-filter-row {
-    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 2rem), transparent 100%);
-    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 2rem), transparent 100%);
+    -webkit-mask-image: linear-gradient(
+      to right,
+      var(--mask-opaque) 0,
+      var(--mask-opaque) calc(100% - 2rem),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      var(--mask-opaque) 0,
+      var(--mask-opaque) calc(100% - 2rem),
+      transparent 100%
+    );
   }
 
   .mc-pp-filter-hint {

@@ -9,48 +9,6 @@ const monacoMocks = vi.hoisted(() => ({
   stopTheme: vi.fn(),
 }));
 
-vi.mock("./ui", () => ({
-  GCModal: ({
-    open,
-    title,
-    description,
-    confirmLabel,
-    cancelLabel,
-    confirmDisabled,
-    dismissDisabled,
-    onConfirm,
-    onOpenChange,
-    children,
-  }: {
-    open: boolean;
-    title: string;
-    description: string;
-    confirmLabel: string;
-    cancelLabel: string;
-    confirmDisabled?: boolean;
-    dismissDisabled?: boolean;
-    onConfirm: () => void;
-    onOpenChange: (open: boolean) => void;
-    children?: React.ReactNode;
-  }) =>
-    open ? (
-      <section
-        data-confirm-disabled={String(Boolean(confirmDisabled))}
-        data-dismiss-disabled={String(Boolean(dismissDisabled))}
-      >
-        <h1>{title}</h1>
-        <p>{description}</p>
-        <button type="button" disabled={confirmDisabled} onClick={onConfirm}>
-          {confirmLabel}
-        </button>
-        <button type="button" disabled={dismissDisabled} onClick={() => onOpenChange(false)}>
-          {cancelLabel}
-        </button>
-        {children}
-      </section>
-    ) : null,
-}));
-
 vi.mock("./monaco-loader", () => ({
   loadMonacoEditorRuntime: monacoMocks.loadMonacoEditorRuntime,
   normalizeMonacoLoaderLanguage: monacoMocks.normalizeMonacoLoaderLanguage,
@@ -71,8 +29,6 @@ vi.mock("./monaco-runtime", async (importOriginal) => {
 import { ChatQueueBar, buildVisibleQueueItems, type ChatQueueItemView } from "./chat/ChatQueueBar";
 import { ChatExecutionPlanSummary } from "./chat/ChatExecutionPlanSummary";
 import { ConfigFormBuilder } from "./ConfigFormBuilder";
-import { DeviceAccessApprovalModal } from "./DeviceAccessApprovalModal";
-import { RemoteApprovalActionModal } from "./RemoteApprovalActionModal";
 import { GCSegmentedControl } from "./ui/GCSegmentedControl";
 import { WorkbenchMonacoEditor } from "./WorkbenchMonacoEditor";
 
@@ -201,143 +157,6 @@ describe("shared loop 24 component tails", () => {
     });
     expect(onResumeAll).toHaveBeenCalled();
     expect(onRemove).toHaveBeenCalledWith("1");
-  });
-
-  it("renders device approval prompt variants and actions", () => {
-    const onApprove = vi.fn();
-    const onReject = vi.fn();
-    const onDismiss = vi.fn();
-    const renderer = create(
-      <DeviceAccessApprovalModal
-        open
-        busy={false}
-        onApprove={onApprove}
-        onReject={onReject}
-        onDismiss={onDismiss}
-        prompt={{
-          approvalId: "approval-1",
-          requestId: "request-1",
-          deviceLabel: "Surface Laptop",
-          deviceType: "desktop",
-          platform: "Windows",
-          requestedIp: "127.0.0.1",
-          requestedOrigin: "companion",
-        }}
-      />,
-    );
-    const text = textOf(renderer.toJSON());
-    expect(text).toContain("Surface Laptop is waiting");
-    expect(text).toContain("Windows");
-    expect(text).toContain("desktop");
-    expect(text).toContain("127.0.0.1");
-    expect(text).toContain("companion");
-
-    act(() => {
-      renderer.root.findAllByType("button")[0]!.props.onClick();
-      renderer.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Reject device"))!
-        .props.onClick();
-      renderer.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Not now"))!
-        .props.onClick();
-    });
-    expect(onApprove).toHaveBeenCalled();
-    expect(onReject).toHaveBeenCalled();
-    expect(onDismiss).toHaveBeenCalled();
-
-    renderer.update(
-      <DeviceAccessApprovalModal
-        open
-        busy
-        onApprove={onApprove}
-        onReject={onReject}
-        onDismiss={onDismiss}
-        prompt={undefined}
-      />,
-    );
-    expect(textOf(renderer.toJSON())).toContain("A new device is requesting access.");
-    expect(textOf(renderer.toJSON())).toContain("Working...");
-  });
-
-  it("renders remote approval actionable, busy, and expired-token branches", () => {
-    const onApprove = vi.fn();
-    const onReject = vi.fn();
-    const onDismiss = vi.fn();
-    const renderer = create(
-      <RemoteApprovalActionModal
-        open
-        busy={false}
-        onApprove={onApprove}
-        onReject={onReject}
-        onDismiss={onDismiss}
-        prompt={{
-          approvalId: "approval-2",
-          actionType: "approval.resolve",
-          tokenId: "token-1",
-          token: "secret-token",
-          kind: "shell.run",
-          riskLevel: "high",
-          status: "pending",
-          preview: { command: "pnpm test" },
-          expiresAt: "2999-01-01T00:00:00.000Z",
-        }}
-      />,
-    );
-    expect(textOf(renderer.toJSON())).toContain("shell.run is ready");
-    expect(textOf(renderer.toJSON())).toContain("pnpm test");
-    act(() => {
-      renderer.root.findAllByType("button")[0]!.props.onClick();
-      renderer.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Reject action"))!
-        .props.onClick();
-      renderer.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Dismiss"))!
-        .props.onClick();
-    });
-    expect(onApprove).toHaveBeenCalled();
-    expect(onReject).toHaveBeenCalled();
-    expect(onDismiss).toHaveBeenCalled();
-
-    renderer.update(
-      <RemoteApprovalActionModal
-        open
-        busy={false}
-        onApprove={onApprove}
-        onReject={onReject}
-        onDismiss={onDismiss}
-        prompt={{
-          approvalId: "approval-3",
-          actionType: "approval.resolve",
-          tokenId: "token-2",
-          token: "secret-token",
-          kind: "tool.call",
-          riskLevel: "medium",
-          status: "pending",
-          expiresAt: "2000-01-01T00:00:00.000Z",
-        }}
-      />,
-    );
-    expect(textOf(renderer.toJSON())).toContain("single-use connector token expired");
-    expect(textOf(renderer.toJSON())).toContain("This approval token expired");
-    expect(renderer.root.findByType("section").props["data-confirm-disabled"]).toBe("true");
-
-    renderer.update(
-      <RemoteApprovalActionModal
-        open
-        busy
-        onApprove={onApprove}
-        onReject={onReject}
-        onDismiss={onDismiss}
-        prompt={undefined}
-      />,
-    );
-    expect(textOf(renderer.toJSON())).toContain("A remote approval action is ready.");
-    expect(textOf(renderer.toJSON())).toContain("Working...");
-    expect(renderer.root.findByType("section").props["data-dismiss-disabled"]).toBe("true");
   });
 
   it("renders config fields and handles number, boolean, and circular-value input branches", () => {

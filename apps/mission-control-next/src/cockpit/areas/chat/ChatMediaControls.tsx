@@ -43,7 +43,7 @@ export function ChatMediaControls({ props }: { props: ChatMediaProps }) {
         <Button
           size="sm"
           className="h-auto min-h-8 py-1 max-sm:min-h-11"
-          disabled={disabled || !props.liveVoiceAvailable || (props.voiceBusy && !props.liveVoiceActive)}
+          disabled={!props.liveVoiceActive && (disabled || !props.liveVoiceAvailable || props.voiceBusy)}
           onClick={props.onToggleLiveVoice}
         >
           {props.liveVoiceActive ? "Stop live voice" : "Live voice"}
@@ -51,7 +51,7 @@ export function ChatMediaControls({ props }: { props: ChatMediaProps }) {
         <Button
           size="sm"
           className="h-auto min-h-8 py-1 max-sm:min-h-11"
-          disabled={disabled || !props.voiceInputAvailable || props.voiceBusy}
+          disabled={!props.voiceTalkActive && (disabled || !props.voiceInputAvailable || props.voiceBusy)}
           onClick={props.onToggleVoiceTalk}
         >
           {props.voiceTalkLoopEnabled

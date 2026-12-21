@@ -472,7 +472,6 @@ export function MissionControlNextApp() {
       .reduce((sum, item) => sum + item.count, 0);
     return {
       id: "mc-next-route-context",
-      kicker: currentAreaMeta.kicker,
       title: currentRouteLabel,
       subtitle: (
         <div className="mc-next-inspector-subtitle">
@@ -539,7 +538,6 @@ export function MissionControlNextApp() {
   }, [
     activeCitadelName,
     activeWorkspaceName,
-    currentAreaMeta.kicker,
     currentAreaMeta.label,
     currentReleaseScope.note,
     currentReleaseScope.releaseAction,

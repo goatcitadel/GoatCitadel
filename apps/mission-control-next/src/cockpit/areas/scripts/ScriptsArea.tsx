@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { queryKeys } from "../../data/query-keys";
+import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ScriptInventoryItem } from "@goatcitadel/contracts";
 import {
@@ -69,9 +70,11 @@ function ScriptsDirectory({
   const client = useQueryClient();
   const key = queryKeys.scripts(workspaceId, identity);
   const inventory = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchScripts(workspaceId, signal) });
-  const loadError = inventory.isLoadingError ? describeApiError(inventory.error) : null;
+  const directory = useAuthorizedQueryData(key, inventory);
+  const loadError = inventory.isError && !directory ? describeApiError(inventory.error) : null;
   const needsOperatorAccess = loadError?.category === "permission";
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [retention, setRetention] = useState("all");
   const [kind, setKind] = useState("all");
   const [visibleLimit, setVisibleLimit] = useState(100);
@@ -79,6 +82,13 @@ function ScriptsDirectory({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  useLayoutEffect(() => {
+    if (!directory) {
+      setSelected(undefined);
+      setPreviewOpen(false);
+      setNotice("");
+    }
+  }, [directory]);
   const change = useMutation({
     mutationFn: async (item: ScriptInventoryItem) => {
       if (!current()) throw new Error("Workspace access changed. Reopen Scripts.");
@@ -96,7 +106,7 @@ function ScriptsDirectory({
     },
   });
   const items =
-    inventory.data?.items.filter(
+    directory?.items.filter(
       (item) =>
         (retention === "all" || item.retention === retention) &&
         (kind === "all" || item.kind === kind) &&
@@ -127,7 +137,7 @@ function ScriptsDirectory({
             )
           }
         />
-        {!loadError ? (
+        {directory?.items.length ? (
           <p className="text-sm text-fg-secondary">
             Temporary items have no automatic expiration. Changing retention does not delete files or change execution
             records.
@@ -135,10 +145,10 @@ function ScriptsDirectory({
         ) : null}
         <div role="status" className="text-sm text-fg-secondary">
           {inventory.isPending ? <p>Loading Scripts…</p> : null}
-          {inventory.isRefetchError ? (
+          {inventory.isRefetchError && directory ? (
             <p>{describeApiError(inventory.error).summary} Showing the last loaded list.</p>
           ) : null}
-          {change.isPending ? <p>Saving retention…</p> : notice ? <p>{notice}</p> : null}
+          {change.isPending ? <p>Saving retention…</p> : notice && directory ? <p>{notice}</p> : null}
           {change.isError ? <p>{describeApiError(change.error).summary} Refresh Scripts before trying again.</p> : null}
         </div>
         {loadError ? (
@@ -157,12 +167,13 @@ function ScriptsDirectory({
             }
           />
         ) : null}
-        {inventory.data?.items.length ? (
+        {directory?.items.length ? (
           <>
             <div className="flex flex-wrap items-end gap-3">
               <label className="min-w-0 flex-1 basis-full text-sm sm:basis-64">
                 Search Scripts
                 <input
+                  ref={searchInput}
                   type="search"
                   value={search}
                   maxLength={200}
@@ -276,23 +287,43 @@ function ScriptsDirectory({
               </div>
             ) : null}
             {!items.length ? (
-              <EmptyState title="No matching scripts" description="Try another search or filter." />
+              <EmptyState
+                title="No matching scripts"
+                description="Try another search or show all scripts in this workspace."
+                action={
+                  <Button
+                    onClick={() => {
+                      setSearch("");
+                      setRetention("all");
+                      setKind("all");
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                }
+              />
             ) : null}
           </>
-        ) : inventory.data ? (
+        ) : inventory.isSuccess ? (
           <EmptyState
             title="No scripts yet"
-            description="Files and artifacts saved by Chat and agent runs will appear here."
+            description="Ask Chat to write a script and save it in this workspace."
+            action={
+              <NativeOwnerLink href="/chat" scope={key} className="inline-flex min-h-11 items-center font-medium">
+                Open Chat
+              </NativeOwnerLink>
+            }
           />
         ) : null}
-        {inventory.data ? <p className="text-xs text-fg-muted">{inventory.data.coverage}</p> : null}
+        {directory ? <p className="text-xs text-fg-muted">{directory.coverage}</p> : null}
         <Sheet
-          open={previewOpen}
+          open={Boolean(directory && previewOpen)}
           onOpenChange={setPreviewOpen}
           title={runOpen ? "Source run" : (selected?.title ?? "Script preview")}
           sideOnDesktop
         >
-          {selected ? (
+          {selected && directory ? (
             runOpen ? (
               <ScriptRunDetail key={selected.id} item={selected} identity={identity} current={current} />
             ) : (
@@ -313,27 +344,29 @@ function ScriptPreview({
   identity: string;
   current: () => boolean;
 }) {
+  const queryKey = ["script-preview", item.workspaceId, identity, item.id, item.revision];
   const query = useQuery({
-    queryKey: ["script-preview", item.workspaceId, identity, item.id, item.revision],
+    queryKey,
     queryFn: async ({ signal }) => {
       const value = await fetchScriptPreview(item.workspaceId, item.id, signal);
       if (!current()) throw new Error("Workspace access changed. Reopen Scripts.");
       return value;
     },
   });
+  const preview = useAuthorizedQueryData(queryKey, query);
   return (
     <div className="grid min-w-0 gap-3">
       <div role="status">
         {query.isPending ? <p>Loading preview…</p> : null}
         {query.isError ? <p>{describeApiError(query.error).summary}</p> : null}
       </div>
-      {query.data && current() ? (
+      {preview && current() ? (
         <>
           <p className="text-sm text-fg-secondary">Read-only preview. Scripts are never executed here.</p>
           <pre className="max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-3 text-sm">
-            {query.data.content}
+            {preview.content}
           </pre>
-          {query.data.truncated ? <p>Preview shortened.</p> : null}
+          {preview.truncated ? <p>Preview shortened.</p> : null}
         </>
       ) : null}
     </div>

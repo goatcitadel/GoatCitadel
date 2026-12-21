@@ -495,11 +495,26 @@ describe("ChatEmptyState", () => {
     act(() => root.render(<ChatEmptyState rail={{ ...base, selectedSessionId: null, ...rail }} {...options} />));
   }
 
-  it("invites the first conversation when the list is empty", () => {
-    renderEmpty({ missionSessions: [], search: "" });
+  it("offers a blank conversation and editable first prompts when the list is empty", () => {
+    const onStarter = vi.fn();
+    renderEmpty({ missionSessions: [], search: "" }, { onStarter });
     expect(container.textContent).toContain("Start your first conversation");
-    expect(container.textContent).toContain("Help me plan my week");
+    expect(container.querySelector("img[alt='']")?.getAttribute("src")).toContain("goatcitadel-mark-tray.svg");
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Conversation starters"] button')];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Help me plan my week", "Draft a reply to this email"]);
+    act(() => buttons[0]!.click());
+    expect(onStarter).toHaveBeenCalledExactlyOnceWith("Help me plan my week");
     expect(container.textContent).not.toContain("Choose a conversation");
+  });
+
+  it("withholds first prompts while history is loading, unavailable, or a selection is opening", () => {
+    const onStarter = vi.fn();
+    for (const rail of [{ loading: true }, { historyUnavailable: true }, { selectedSessionId: "opening" }]) {
+      renderEmpty({ missionSessions: [], ...rail }, { onStarter });
+      expect(container.textContent).not.toContain("Help me plan my week");
+    }
+    renderEmpty({ missionSessions: [], creatingSession: true }, { onStarter });
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Conversation starters"] button')?.disabled).toBe(true);
   });
 
   it("waits for workspace identity before showing first-use guidance", () => {
@@ -549,9 +564,11 @@ describe("ChatEmptyState", () => {
           isError: false,
         },
         onSetup,
+        onStarter: vi.fn(),
       },
     );
     expect(container.querySelector("summary")?.textContent).toBe("See a sample approval");
+    expect(container.textContent).not.toContain("Help me plan my week");
     expect(container.querySelector("details")?.textContent).toContain("Recorded result");
     expect(onCreateSession).not.toHaveBeenCalled();
     const setup = container.querySelector<HTMLButtonElement>("button.bg-accent");

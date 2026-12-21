@@ -173,13 +173,8 @@
   max-width: min(38rem, 100%);
 }
 
-.mc-next-threaded-header-meta,
-.mc-next-threaded-model-picker {
+.mc-next-threaded-header-meta {
   min-width: 0;
-}
-
-.mc-next-threaded-surface.unified .mc-next-threaded-model-picker {
-  flex: 0 1 18rem;
 }
 
 .mc-next-threaded-surface.unified .mc-next-threaded-panel-switcher-row {
@@ -326,7 +321,6 @@
   max-width: min(100%, 24rem);
 }
 
-.mc-next-threaded-mode-trigger,
 .mc-next-threaded-mode-control-readout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -344,21 +338,6 @@
   color: var(--text);
   text-align: left;
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 7%, transparent);
-}
-
-.mc-next-threaded-mode-trigger {
-  cursor: pointer;
-}
-
-.mc-next-threaded-mode-trigger:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--accent) 42%, var(--mc-border-subtle, var(--border)));
-  background: color-mix(in oklab, var(--background) 92%, var(--accent));
-  color: var(--text);
-}
-
-.mc-next-threaded-mode-trigger:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .mc-next-threaded-mode-control.variant-compact {
@@ -404,162 +383,6 @@
   font-size: var(--text-2xs);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.mc-next-threaded-mode-control.mode-cowork .mc-next-threaded-mode-trigger,
-.mc-next-threaded-mode-control.mode-cowork .mc-next-threaded-mode-control-readout {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--area-cowork) 16%, transparent);
-}
-
-.mc-next-threaded-mode-control.mode-code .mc-next-threaded-mode-trigger,
-.mc-next-threaded-mode-control.mode-code .mc-next-threaded-mode-control-readout {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--area-code) 16%, transparent);
-}
-
-.mc-next-threaded-mode-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 100;
-  display: grid;
-  gap: 0.4rem;
-  width: min(24rem, 92vw);
-  padding: 0.45rem;
-  background: var(--background);
-  border: 1px solid var(--mc-border-subtle, var(--border));
-  border-radius: var(--r-sm, 6px);
-  box-shadow: 0 4px 12px color-mix(in oklab, var(--text) 12%, transparent);
-}
-
-.mc-next-threaded-mode-preview {
-  display: grid;
-  gap: 0.16rem;
-  padding: 0.34rem 0.4rem 0.45rem;
-  border-bottom: 1px solid var(--mc-border-subtle, var(--border));
-}
-
-.mc-next-threaded-mode-preview span,
-.mc-next-threaded-mode-preview small {
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.mc-next-threaded-mode-preview strong {
-  color: var(--text);
-  font-size: var(--text-sm);
-}
-
-.mc-next-threaded-mode-preview p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-
-.mc-next-threaded-mode-item {
-  display: grid;
-  gap: 0.12rem;
-  width: 100%;
-  padding: 0.45rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--r-xs, 4px);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.mc-next-threaded-mode-item:hover,
-.mc-next-threaded-mode-item[aria-current="true"] {
-  border-color: color-mix(in oklab, var(--accent) 36%, var(--mc-border-subtle, var(--border)));
-  background: color-mix(in oklab, var(--background) 91%, var(--accent));
-  color: var(--text);
-}
-
-.mc-next-threaded-mode-item strong {
-  display: block;
-  color: var(--text);
-  font-weight: 600;
-}
-
-.mc-next-threaded-mode-item em,
-.mc-next-threaded-mode-item small {
-  display: block;
-  color: var(--text-secondary);
-  font-style: normal;
-  line-height: 1.35;
-}
-
-.mc-next-threaded-mode-item small {
-  color: var(--text-tertiary);
-}
-
-.mc-next-threaded-model-picker .chat-model-picker {
-  display: grid;
-  gap: 0.28rem;
-  grid-template-columns: minmax(6.2rem, 7.4rem) minmax(7.8rem, 9.2rem);
-  justify-content: start;
-  align-items: start;
-}
-
-.mc-next-threaded-model-picker .gc-select-shell,
-.mc-next-threaded-model-picker .gc-combobox-trigger {
-  width: 100%;
-  min-width: 0;
-  min-height: 1.75rem;
-  padding: 0.2rem 0.46rem;
-  border-radius: var(--r-xs);
-  font-size: var(--text-xs);
-}
-
-.mc-next-threaded-model-picker .gc-combobox-trigger > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mc-next-threaded-model-picker .chat-model-picker-note {
-  display: none;
-}
-
-.mc-next-threaded-model-picker .chat-model-picker-metadata {
-  grid-column: 1 / -1;
-  display: flex;
-  max-width: 18rem;
-  flex-wrap: wrap;
-  gap: 0.22rem;
-  margin: 0;
-}
-
-.mc-next-threaded-model-picker .chat-model-picker-metadata div {
-  display: inline-flex;
-  max-width: 100%;
-  gap: 0.18rem;
-  align-items: center;
-  padding: 0.08rem 0.32rem;
-  border-radius: var(--r-pill);
-  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.2;
-}
-
-.mc-next-threaded-model-picker .chat-model-picker-metadata dt,
-.mc-next-threaded-model-picker .chat-model-picker-metadata dd {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mc-next-threaded-model-picker .chat-model-picker-metadata dt {
-  color: var(--text-tertiary);
-  font-weight: 700;
 }
 
 .mc-next-threaded-conversation {

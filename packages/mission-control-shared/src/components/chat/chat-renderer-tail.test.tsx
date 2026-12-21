@@ -455,6 +455,7 @@ describe("chat rendering tail coverage", () => {
     // The renderer loads lazily, and the program text already shows in the code fallback; wait for the renderer itself.
     await waitForRenderedContent(renderer, '"gc-openui-renderer"');
     expect(renderer.root.findAllByProps({ className: "gc-openui-renderer" })).toHaveLength(1);
+    expect(normalizedTextOf(renderer.toJSON())).toContain("Renderer ready Success");
     expect(normalizedTextOf(renderer.toJSON())).toContain("Structured UI rendered.");
 
     renderer.update(

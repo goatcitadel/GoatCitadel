@@ -1,9 +1,9 @@
 import { BudgetExceededError } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
+import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 
 const mocks = vi.hoisted(() => ({
   createCostsRoutePort: vi.fn((deps: any) => ({ storage: deps.storage })),
-  getSettings: vi.fn((deps: unknown) => ({ method: "getSettings", deps })),
   getAuthRuntimeSettings: vi.fn((deps: unknown) => ({ method: "getAuthRuntimeSettings", deps })),
   updateSettings: vi.fn((deps: unknown, input: unknown) => ({ method: "updateSettings", deps, input })),
   createSettingsRuntimeDependenciesForGateway: vi.fn((gateway: any) => ({ settingsGateway: gateway })),
@@ -105,7 +105,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./costs-route-service.js", () => ({ createCostsRoutePort: mocks.createCostsRoutePort }));
 vi.mock("./settings-auth-service.js", () => ({
   getAuthRuntimeSettings: mocks.getAuthRuntimeSettings,
-  getSettings: mocks.getSettings,
   updateSettings: mocks.updateSettings,
 }));
 vi.mock("./gateway-route-composition-shared.js", () => ({
@@ -207,7 +206,7 @@ function createGateway(imageSpendUsd = 0) {
         apiKeySource: "env",
       })),
       getRuntimeConfig: fn((options: unknown) => ({ activeProviderId: "openai", options })),
-      withPublicCodexStatusSnapshot: async (read: () => unknown) => read(),
+      withPublicCodexStatusSnapshot: fn(async (read: () => unknown) => read()),
       listModelsWithSource: fn((providerId?: string) => [{ providerId, model: "gpt" }]),
       listProviders: fn(() => [{ providerId: "openai" }]),
       pollOpenAICodexOAuthDeviceFlow: fn((flowId: string) => ({ flowId, status: "pending" })),
@@ -256,9 +255,12 @@ function createGateway(imageSpendUsd = 0) {
     persistLlmConfig: fn(() => undefined),
     deleteProviderSecret: fn(async (input: unknown) => ({ method: "deleteProviderSecret", input })),
     saveProviderSecret: fn(async (input: unknown) => ({ method: "saveProviderSecret", input })),
-    updateSettings: fn(async (input: any) =>
-      input.llm ? { revision: 9, llm: { input: input.llm, updated: true } } : { method: "updateSettings", input },
-    ),
+    settingsRuntime: {
+      getSettings: fn(async () => ({ revision: 8 }) as RuntimeSettings),
+      updateSettings: fn(async (input: any) =>
+        input.llm ? { revision: 9, llm: { input: input.llm, updated: true } } : { method: "updateSettings", input },
+      ),
+    },
     readSettingsRevision: fn(() => 8),
     publishRealtime: fn((eventType: string, source: string, payload?: unknown) => ({ eventType, source, payload })),
     readMcpAuthState: fn(async () => ({ "server-1": { state: "connected" } })),
@@ -312,9 +314,10 @@ describe("route composition loop 15 delegates", () => {
     gateway.readSettingsRevision.mockImplementation(() => {
       throw fence;
     });
-    mocks.getSettings.mockImplementationOnce((deps: any) => deps.settingsGateway.readSettingsRevision());
-
-    const systemDeps = composeSystemRouteDependencies(gateway as never) as any;
+    gateway.settingsRuntime.getSettings.mockImplementation(
+      async () => ({ revision: gateway.readSettingsRevision() }) as RuntimeSettings,
+    );
+    const systemDeps = composeSystemRouteDependencies(gateway as never);
     const toolsDeps = composeToolsMcpRouteDependencies({ ...gateway, mcpAdministration: gateway } as never) as any;
 
     await expect(systemDeps.settings.getSettings()).rejects.toThrow(fence);
@@ -324,6 +327,7 @@ describe("route composition loop 15 delegates", () => {
 
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
+    const readSettings = gateway.settingsRuntime.getSettings;
     const deps = composeSystemRouteDependencies(gateway as never) as any;
 
     expect(deps.assembly.createAssemblyRun({ goal: "ship" })).toEqual({ input: { goal: "ship" }, runId: "assembly-1" });
@@ -341,7 +345,10 @@ describe("route composition loop 15 delegates", () => {
     expect(deps.settings.deletePersonality("guide")).toEqual({ id: "guide", deleted: true });
     expect(await deps.settings.getAuthRuntimeSettings()).toMatchObject({ method: "getAuthRuntimeSettings" });
     expect(deps.settings.getPersonalityCatalog()).toEqual([{ id: "default" }]);
-    expect(await deps.settings.getSettings()).toMatchObject({ method: "getSettings" });
+    expect(readSettings).not.toHaveBeenCalled();
+    expect(await deps.settings.getSettings()).toEqual({ revision: 8 });
+    expect(gateway.llmService.withPublicCodexStatusSnapshot).toHaveBeenCalledExactlyOnceWith(readSettings);
+    expect(readSettings).toHaveBeenCalledOnce();
     expect(deps.settings.setDefaultPersonality("guide")).toEqual({ id: "guide" });
     expect(deps.settings.updatePersonality("guide", { tone: "direct" })).toEqual({
       id: "guide",
@@ -464,7 +471,7 @@ describe("route composition loop 15 delegates", () => {
       input: { activeProviderId: "openai" },
       updated: true,
     });
-    expect(gateway.updateSettings).toHaveBeenCalledWith({
+    expect(gateway.settingsRuntime.updateSettings).toHaveBeenCalledWith({
       expectedRevision: 8,
       llm: { activeProviderId: "openai" },
     });

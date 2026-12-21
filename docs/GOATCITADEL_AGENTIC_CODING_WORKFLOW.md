@@ -48,7 +48,7 @@ Examples of good GoatCitadel contracts:
 
 - "Fix the chat follow-up routing bug without changing session storage semantics."
 - "Improve the Mission Control stream-status affordance without changing the chat API contract."
-- "Simplify OfficeCanvas internals while preserving the `OfficePage` prop interface."
+- "Simplify the route adapter while keeping old Office links working in Ops Kanban."
 
 ## 3. Smallest Safe Change
 
@@ -82,7 +82,7 @@ Use the smallest validation that still proves the contract:
 - Shared package, storage, gateway, chat, routing, auth, or contract change:
   - targeted tests plus subsystem typecheck
   - expand to repo-wide checks if the change crosses package boundaries or affects multiple surfaces
-- Mission Control, TUI, Office, or interactive UX change:
+- Mission Control, TUI, or other interactive UX change:
   - targeted tests/typecheck
   - plus a manual-test note for visible behavior, interaction, or scanability
 - Release hardening or public-testing work:

@@ -49,13 +49,12 @@ import { useOptionalStableHandler, useStableHandler } from "../../../features/th
 
 export { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
 
-export function ChatArea({
-  onVisibleSessionChange,
-  gatewayUnavailable,
-}: {
+type ChatAreaProps = {
   onVisibleSessionChange?: (sessionId: string | undefined) => void;
   gatewayUnavailable?: boolean;
-}) {
+};
+
+export function ChatArea(props: ChatAreaProps) {
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
   const getChatApprovalModeIntent = useChatApprovalModeIntent(activeWorkspaceId ?? "default");
   // `search` is the page the views show: while a Back move is held, the live URL names its target.
@@ -94,12 +93,8 @@ export function ChatArea({
         onOpenOpsRuntime={() => navigate("/system")}
         renderSurface={(input: MissionThreadedRenderSurfaceInput) => (
           <ChatOwnerNavigationBoundary input={input} owner={conversationNavigation}>
-            {(reviewedInput) => (
-              <ChatAreaView
-                input={reviewedInput}
-                gatewayUnavailable={gatewayUnavailable}
-                onVisibleSessionChange={onVisibleSessionChange}
-              />
+            {(reviewedInput, onStarter) => (
+              <ChatAreaView {...props} input={reviewedInput} onStarter={onStarter} />
             )}
           </ChatOwnerNavigationBoundary>
         )}
@@ -110,12 +105,12 @@ export function ChatArea({
 
 export function ChatAreaView({
   input,
+  onStarter,
   onVisibleSessionChange,
   gatewayUnavailable,
-}: {
+}: ChatAreaProps & {
   input: MissionThreadedRenderSurfaceInput;
-  onVisibleSessionChange?: (sessionId: string | undefined) => void;
-  gatewayUnavailable?: boolean;
+  onStarter?: (prompt: string) => void;
 }) {
   const { navigate, rest, search } = useCockpitRoute();
   const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
@@ -373,6 +368,7 @@ export function ChatAreaView({
         ) : (
           <DeferredChatEmpty
             unavailable={gatewayUnavailable || Boolean(input.hostStatus?.error)}
+            onStarter={onStarter}
             identity={selectedSessionId ?? ""}
             rail={input.sessionRail}
             onboarding={onboarding}

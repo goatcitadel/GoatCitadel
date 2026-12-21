@@ -74,6 +74,12 @@ it.each([false, true])("marks only the current area link as the current row (col
   expect(rows.every((row) => row.hasAttribute("data-current-row"))).toBe(true);
 });
 
+it.each([false, true])("keeps the Settings gear in the sidebar's own scroller (collapsed: %s)", async (collapsed) => {
+  await renderSidebar(collapsed);
+  const rail = host.querySelector('[aria-label="Settings and theme"]')?.closest("aside");
+  expect(rail?.classList.contains("overflow-y-auto")).toBe(true);
+});
+
 it("marks the Settings gear as a current row while Settings is open", async () => {
   route.area = "settings";
   await renderSidebar(false);

@@ -1,6 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
 import type { ChangePlanRecord, ChatMessagingOverview } from "@goatcitadel/contracts";
-import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
@@ -12,6 +10,7 @@ import {
   GovernedSettingLoadState,
 } from "./GovernedSettingParts";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 
 export const BROWSER_ERRAND_APPROVALS_ANCHOR = "browser-errand-approvals";
 const OPERATION = "browser_errand_approval_conversation";
@@ -56,11 +55,7 @@ const matchesPlan = (plan: ChangePlanRecord, submitted: string) =>
  * not the operator's own.
  */
 export function BrowserErrandsApprovalConversationField({ workspaceId }: { workspaceId: string }) {
-  const query = useQuery({
-    queryKey: ["system", "settings-browser-errands"],
-    queryFn: fetchSettings,
-    refetchInterval: 60_000,
-  });
+  const query = useGovernedSettingsQuery();
   const overview = useMessagingOverview(workspaceId);
   const governed = useGovernedRuntimeSetting<string>({
     settings: query,

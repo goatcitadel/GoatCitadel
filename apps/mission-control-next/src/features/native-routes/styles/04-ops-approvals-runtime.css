@@ -605,10 +605,6 @@
   }
 }
 
-.mc-next-ops-runtime-page-runtime .mc-next-directory-grid-native > .mc-next-section-index {
-  order: -2;
-}
-
 .mc-next-ops-runtime-page-runtime .mc-next-runtime-posture-card {
   order: -1;
 }

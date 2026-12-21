@@ -6,7 +6,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  border-top: 1px solid var(--border, rgba(120, 120, 140, 0.28));
+  border-top: 1px solid var(--border, var(--activity-border));
   padding-top: 0.6rem;
   margin-top: 0.6rem;
 }
@@ -27,7 +27,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  border: 1px solid var(--border, rgba(120, 120, 140, 0.28));
+  border: 1px solid var(--border, var(--activity-border));
   border-radius: 0.5rem;
   padding: 0.5rem 0.6rem;
 }
@@ -44,12 +44,12 @@
   flex-wrap: wrap;
   gap: 0.25rem 0.6rem;
   font-size: var(--text-2xs);
-  color: var(--text-2, #9aa0ac);
+  color: var(--text-2, var(--activity-text));
 }
 
 .mc-next-remote-activity__unavailable {
   font-size: var(--text-2xs);
-  color: var(--text-2, #9aa0ac);
+  color: var(--text-2, var(--activity-text));
   margin: 0;
 }
 
@@ -57,8 +57,8 @@
   align-self: flex-start;
   min-height: 44px;
   background: none;
-  border: 1px solid var(--accent, #6b8afd);
-  color: var(--accent, #6b8afd);
+  border: 1px solid var(--accent, var(--activity-link));
+  color: var(--accent, var(--activity-link));
   border-radius: 0.4rem;
   padding: 0.25rem 0.6rem;
   font-size: var(--text-2xs);
@@ -66,7 +66,7 @@
 }
 
 .mc-next-remote-activity__ops-link:focus-visible {
-  outline: 2px solid var(--accent, #6b8afd);
+  outline: 2px solid var(--accent, var(--activity-link));
   outline-offset: 2px;
 }
 

@@ -189,7 +189,7 @@ describe("ChatTranscript turn memo across composer and record changes", () => {
     expect(rerenderedSince(before)).toEqual([last.turnId]);
   });
 
-  it("re-renders only the turns that read the draft when it empties and fills", async () => {
+  it("updates open skill controls without rendering the whole turn when the draft empties and fills", async () => {
     renderSettled({ ...settledProps, draft: "typed" });
     await act(async () => {
       await vi.dynamicImportSettled();
@@ -199,7 +199,7 @@ describe("ChatTranscript turn memo across composer and record changes", () => {
 
     renderSettled({ ...settledProps, draft: "" });
 
-    expect(rerenderedSince(before)).toEqual(capturingTurnIds);
+    expect(rerenderedSince(before)).toEqual([]);
     expect([...container.querySelectorAll("[data-skill-capture]")].map((node) => node.textContent)).toEqual(
       capturingTurnIds.map(() => "empty"),
     );
@@ -207,7 +207,10 @@ describe("ChatTranscript turn memo across composer and record changes", () => {
 
     renderSettled({ ...settledProps, draft: "typed again" });
 
-    expect(rerenderedSince(emptied)).toEqual(capturingTurnIds);
+    expect(rerenderedSince(emptied)).toEqual([]);
+    expect([...container.querySelectorAll("[data-skill-capture]")].map((node) => node.textContent)).toEqual(
+      capturingTurnIds.map(() => "drafting"),
+    );
   });
 
   it("re-renders only the previously and newly selected turns when the selection moves", () => {

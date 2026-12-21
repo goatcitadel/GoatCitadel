@@ -303,10 +303,6 @@ vi.mock("@goatcitadel/mission-control-shared/api/capabilities", () => ({
   createCodeModeRun: (...args: unknown[]) => createCodeModeRunMock(...args),
 }));
 
-vi.mock("@goatcitadel/mission-control-shared/components/CardSkeleton", () => ({
-  CardSkeleton: () => <div data-card-skeleton />,
-}));
-
 vi.mock("@goatcitadel/mission-control-shared/components/ConfirmModal", () => ({
   ConfirmModal: (props: any) => {
     confirmModalProps.push(props);

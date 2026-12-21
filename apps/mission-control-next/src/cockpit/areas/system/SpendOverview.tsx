@@ -140,7 +140,7 @@ export function SpendOverview() {
             )}
           </Section>
 
-          <Section title="Budget setting">
+          <Section title="Budget settings">
             <p className="text-sm text-fg-secondary">
               {"Budget preference: "}
               <strong className="text-fg">
@@ -155,15 +155,17 @@ export function SpendOverview() {
               </p>
             ) : null}
             <p className="mt-2 text-xs text-fg-muted">
-              This settings response does not report a daily dollar warning or hard cap. The mode is not a spend limit.
+              The mode is not a spend limit. The daily cap covers paid automatic background calls. Installation-wide
+              limits still apply.
             </p>
-            <NativeOwnerLink
-              scope="installation-budget"
-              className="mt-2 inline-block text-sm font-medium text-accent underline-offset-2 hover:underline"
-              href="/settings/safety#budget-mode"
-            >
-              Review budget preference
-            </NativeOwnerLink>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm font-medium">
+              <NativeOwnerLink scope="installation-budget" href="/settings/safety#budget-mode">
+                Review budget preference
+              </NativeOwnerLink>
+              <NativeOwnerLink scope="automatic-background-budget" href="/settings/safety#automatic-background-budget">
+                Review automatic background budget
+              </NativeOwnerLink>
+            </div>
           </Section>
 
           <Section

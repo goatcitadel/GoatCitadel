@@ -344,8 +344,19 @@ export async function openInboxDocumentProposalRow(page, item, workspaceId) {
   const details = row.getByRole("button", { name: "Details", exact: true });
   await details.waitFor({ state: "visible", timeout: 30_000 });
   if (await details.count() !== 1) throw new Error("Inbox document row has ambiguous Details controls.");
+  // Opening the inspector can move the entire list. Measure the title relative to its own row.
+  const titleInset = () => row.evaluate((element) => {
+    const title = element.querySelector("article h3");
+    if (!title) throw new Error("Inbox document row has no title.");
+    return title.getBoundingClientRect().left - element.getBoundingClientRect().left;
+  });
+  const initialInset = await titleInset();
   await details.click();
   await assertSelectedDocumentProposalRow(page, item.id);
+  const selectedInset = await titleInset();
+  if (Math.abs(selectedInset - initialInset) > 0.5) {
+    throw new Error(`Selecting the Inbox row moved its title from ${initialInset}px to ${selectedInset}px.`);
+  }
 }
 
 async function assertSelectedDocumentProposalRow(page, itemId) {

@@ -2,7 +2,8 @@ import { useTranscriptAnnouncement, type ChatTranscriptProps } from "./use-trans
 import { ChatSystemNotice, partitionSystemNotices } from "./ChatSystemNotice";
 import { Turn, ChatTranscriptEmpty, ChatTranscriptFooter, type TranscriptFooterContext } from "./ChatTranscriptContent";
 
-import { turnReadsDraft, useTurnActions } from "./use-turn-actions";
+import { SkillDraftEmpty } from "./use-turn-skill-capture";
+import { useTurnActions } from "./use-turn-actions";
 import { selectTurnCapabilitySuggestions } from "./turn-capability-suggestions";
 import { useChannelReading } from "./use-channel-conversation";
 import { ChatInspectorLoadFailure } from "./ChatInspectorLoadFailure";
@@ -309,7 +310,6 @@ export function ChatTranscript({
         streaming={pendingTurnId === turn.turnId && props.hasActiveStream}
         actions={turnActions}
         capabilitySuggestions={selectTurnCapabilitySuggestions(props, turn.turnId, turn.turnId === latestTurn?.turnId)}
-        draftEmpty={turnReadsDraft(turn) ? !props.draft.trim() : true}
         continueActions={turn.turnId === continueTurnId ? props : undefined}
         channel={channel}
         newMessageCount={newChannelMessages?.turnId === turn.turnId ? newChannelMessages.count : undefined}
@@ -359,36 +359,38 @@ export function ChatTranscript({
           // overflow stays inside it instead of escaping to <main> and shifting the header and composer.
           className="relative min-h-0 w-full flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <div className="w-full">
-            {virtualized && Virtuoso && scrollElement ? (
-              <Virtuoso<ChatThreadTurnRecord, TranscriptFooterContext>
-                key={props.selectedSessionId}
-                ref={virtuoso}
-                customScrollParent={scrollElement}
-                data={visibleTurns}
-                initialTopMostItemIndex={props.followOutput ? visibleTurns.length - 1 : (initialIndex ?? 0)}
-                rangeChanged={rangeChanged}
-                // Render the first row immediately, then measure actual long and enlarged-text row heights.
-                initialItemCount={Math.min(visibleTurns.length, 1)}
-                className="w-full"
-                followOutput={false}
-                computeItemKey={(_index, turn) => turn.turnId}
-                components={TRANSCRIPT_COMPONENTS}
-                // Virtualized, the footer context carries no rendered-turn subset, so it is exactly Virtuoso's context.
-                context={footerContext}
-                itemContent={(index, turn) => renderTurn(turn, index + 1)}
-              />
-            ) : (
-              <>
-                {fallbackTurns.map((turn, index) => (
-                  <div key={turn.turnId}>{renderTurn(turn, fallbackOffset + index + 1)}</div>
-                ))}
-                {!visibleTurns.length && !trailingNotices.length ? (
-                  <ChatTranscriptEmpty context={footerContext} />
-                ) : null}
-              </>
-            )}
-          </div>
+          <SkillDraftEmpty.Provider value={!props.draft.trim()}>
+            <div className="w-full">
+              {virtualized && Virtuoso && scrollElement ? (
+                <Virtuoso<ChatThreadTurnRecord, TranscriptFooterContext>
+                  key={props.selectedSessionId}
+                  ref={virtuoso}
+                  customScrollParent={scrollElement}
+                  data={visibleTurns}
+                  initialTopMostItemIndex={props.followOutput ? visibleTurns.length - 1 : (initialIndex ?? 0)}
+                  rangeChanged={rangeChanged}
+                  // Render the first row immediately, then measure actual long and enlarged-text row heights.
+                  initialItemCount={Math.min(visibleTurns.length, 1)}
+                  className="w-full"
+                  followOutput={false}
+                  computeItemKey={(_index, turn) => turn.turnId}
+                  components={TRANSCRIPT_COMPONENTS}
+                  // Virtualized, the footer context carries no rendered-turn subset, so it is exactly Virtuoso's context.
+                  context={footerContext}
+                  itemContent={(index, turn) => renderTurn(turn, index + 1)}
+                />
+              ) : (
+                <>
+                  {fallbackTurns.map((turn, index) => (
+                    <div key={turn.turnId}>{renderTurn(turn, fallbackOffset + index + 1)}</div>
+                  ))}
+                  {!visibleTurns.length && !trailingNotices.length ? (
+                    <ChatTranscriptEmpty context={footerContext} />
+                  ) : null}
+                </>
+              )}
+            </div>
+          </SkillDraftEmpty.Provider>
           {trailingNotices.map((notice) => (
             <ChatSystemNotice key={notice.noticeId} notice={notice} />
           ))}

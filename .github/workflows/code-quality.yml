@@ -68,3 +68,10 @@ jobs:
           node scripts/check-mission-control-next-contrast.mjs
           node --test scripts/check-mission-control-next-scroll-contracts.test.mjs
           node scripts/check-mission-control-next-scroll-contracts.mjs
+
+      - name: Mission Control unused code (advisory)
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          node --test scripts/check-mission-control-next-unused.test.mjs
+          pnpm check:unused:next

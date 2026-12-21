@@ -8,7 +8,12 @@ export function assertCockpitObserverRequest(entry, expected = {}) {
   }
   assert.ok(expected.sessionId && expected.prefsOverride, "No Chat inspection scope was supplied.");
   assert.equal(entry.pathname, `/api/v1/chat/sessions/${encodeURIComponent(expected.sessionId)}/route-preflight`);
-  const basic = { action: "send", fullWebAccess: true };
+  // Chat omits the single fallback for a saved chain and sends null for an empty selection.
+  const basic = {
+    action: "send",
+    fullWebAccess: true,
+    ...(Object.hasOwn(entry.body, "providerFallback") ? { providerFallback: null } : {}),
+  };
   assert.deepEqual(
     entry.body,
     Object.hasOwn(entry.body, "prefsOverride") ? { ...basic, prefsOverride: expected.prefsOverride } : basic,

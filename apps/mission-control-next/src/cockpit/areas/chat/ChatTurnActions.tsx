@@ -23,9 +23,9 @@ export type TurnActionHandlers = Pick<
   onSaveAsSkill?: () => void;
 };
 
-const INLINE = "inline-flex min-h-8 items-center px-1 text-accent hover:underline";
+const INLINE = "inline-flex min-h-8 items-center px-1 text-fg-secondary hover:text-fg hover:underline";
 const PHONE =
-  "inline-flex min-h-11 items-center rounded-md border border-line-control px-3 text-sm font-medium text-accent";
+  "inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium text-fg-secondary hover:bg-sunken hover:text-fg";
 
 /**
  * Turn actions. On a phone, Retry and Copy stay as 44 px buttons and the rest move into a

@@ -324,13 +324,17 @@ export function InboxArea() {
             />
           ) : null}
           {shownGroups.map(({ group, allItems, known, complete }) => {
-            const viewedCount = allItems.filter(isViewed).length;
+            const shownItems = orderedItems.filter((item) => groupOf(item) === group.id);
+            // Read notices may be hidden, but the toggle must still count those matching the filters.
+            const matchingNotices =
+              group.id === "updates" ? allItems.filter((item) => matchesInboxFilters(item, filters)) : [];
+            const viewedCount = matchingNotices.filter(isViewed).length;
             const exact = inboxCountIsExact(projection, complete);
             return (
               <InboxGroupSection
                 key={group.id}
                 group={group}
-                items={orderedItems.filter((item) => groupOf(item) === group.id)}
+                items={shownItems}
                 known={known}
                 exact={exact}
                 filtered={filtered}
@@ -347,14 +351,14 @@ export function InboxArea() {
                 controls={
                   group.id === "updates" ? (
                     <InboxUpdatesControls
-                      shownCount={allItems.length}
+                      shownCount={matchingNotices.length}
                       viewedCount={viewedCount}
                       readScope={readScope}
                       localReadsAvailable={localReads.available}
                       readNotice={readNotice}
                       reading={reading}
                       showViewed={showViewed}
-                      onMarkAllRead={() => void acknowledge(allItems)}
+                      onMarkAllRead={() => void acknowledge(shownItems)}
                       onToggleShowViewed={() => setShowViewedScope(showViewed ? null : scopeKey)}
                     />
                   ) : null

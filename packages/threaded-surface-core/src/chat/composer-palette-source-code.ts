@@ -1,9 +1,12 @@
 import { fetchFilesList, fetchPromptPacks, fetchPromptPackTests } from "@goatcitadel/mission-control-shared/api/client";
 import { fetchChatGeneratedArtifacts } from "@goatcitadel/mission-control-shared/api/chat";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
-import type { BuildSourcesInput } from "./composer-palette-source-types.js";
 import type { ComposerPaletteSearchInput } from "./composer-palette.js";
-import { buildChatComposerPaletteSources, type PaletteReadOperations } from "./composer-palette-source-builders.js";
+import {
+  buildComposerContextSources,
+  type ComposerContextInput,
+  type PaletteReadOperations,
+} from "./composer-palette-source-builders.js";
 import {
   ComposerPaletteSourceRegistry,
   rankComposerPaletteItems,
@@ -17,7 +20,7 @@ const canonicalReads: PaletteReadOperations = {
   listNotes,
 };
 
-export function createComposerPaletteSourceCode(input: BuildSourcesInput, requireCurrentScope: () => void) {
+export function createComposerPaletteSourceCode(input: ComposerContextInput, requireCurrentScope: () => void) {
   const guarded =
     <Args extends unknown[], Result>(read: (...args: Args) => Result) =>
     (...args: Args): Result => {
@@ -31,7 +34,7 @@ export function createComposerPaletteSourceCode(input: BuildSourcesInput, requir
     fetchChatGeneratedArtifacts: guarded(canonicalReads.fetchChatGeneratedArtifacts),
     listNotes: guarded(canonicalReads.listNotes),
   };
-  const sources = buildChatComposerPaletteSources(
+  const sources = buildComposerContextSources(
     input.loadFiles ? { ...input, loadFiles: guarded(input.loadFiles) } : input,
     reads,
   );

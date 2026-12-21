@@ -192,7 +192,7 @@ describe("mission-control-next vite config", () => {
     expect(packageJson.dependencies).not.toHaveProperty("terser");
   });
 
-  it("splits assistant-ui and markdown renderer dependencies into focused lazy chunks", async () => {
+  it("splits markdown renderer dependencies into a focused lazy chunk", async () => {
     const config =
       typeof viteConfig === "function"
         ? await viteConfig({ command: "build", mode: "production", isPreview: false, isSsrBuild: false })
@@ -201,9 +201,6 @@ describe("mission-control-next vite config", () => {
     const manualChunks = (Array.isArray(output) ? output[0] : output)?.manualChunks;
 
     expect(typeof manualChunks).toBe("function");
-    expect(
-      (manualChunks as (id: string) => string | undefined)("C:/repo/node_modules/@assistant-ui/react/index.js"),
-    ).toBe("vendor-assistant-ui");
     expect((manualChunks as (id: string) => string | undefined)("C:/repo/node_modules/react-markdown/index.js")).toBe(
       "vendor-markdown",
     );

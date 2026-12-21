@@ -77,7 +77,7 @@
   min-height: 18rem;
   border: 0;
   border-radius: var(--r-xs);
-  background: #fff;
+  background: var(--document-surface);
 }
 
 .generated-artifact-viewer.compact .generated-artifact-frame {
@@ -110,7 +110,7 @@
   padding: 0.5rem;
   overflow: auto;
   border-radius: var(--r-xs);
-  background: #fff;
+  background: var(--document-surface);
 }
 
 .generated-artifact-mermaid svg {

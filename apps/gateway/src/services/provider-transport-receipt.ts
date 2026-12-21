@@ -4,7 +4,8 @@ import type { UpdateSettingsInput } from "./settings-auth-service.js";
 import { matchesAppliedProviderTransport } from "./llm-service.js";
 
 type Input = NonNullable<UpdateSettingsInput["llm"]> & { expectedRevision: number };
-type Owner = Pick<GatewayRouteCompositionPort, "updateSettings" | "readSettingsRevision" | "llmService">;
+type Owner = Pick<GatewayRouteCompositionPort, "readSettingsRevision" | "llmService"> &
+  Pick<GatewayRouteCompositionPort["settingsRuntime"], "updateSettings">;
 
 /** Attests only an exact transport-only CAS command after the raw owner confirms it. */
 export async function updateLlmConfigWithTransportReceipt(owner: Owner, input: Input) {

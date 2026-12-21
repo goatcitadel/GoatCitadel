@@ -163,6 +163,8 @@ export function ChatTurnDetails({
   // A completed turn that read other pages already worked around a page it could not open and says so in its
   // answer, so those rows stay folded below it instead of pushing the answer away from the composer.
   const turnCompleted = !turnLive && turn.trace.status === "completed";
+  const routineTools =
+    turnCompleted && turn.toolRuns.every((tool) => tool.status === "executed" && !hasChatToolFailureSignal(tool));
   const toolDisclosure = useAutoOpenDisclosure(
     (turnLive && !parkedOnCodeModeCard && !onlyCodeModeCard && !turn.toolRuns.some(hasInlineApproval)) ||
       turn.toolRuns.some(
@@ -186,7 +188,7 @@ export function ChatTurnDetails({
     (run) => run.toolName === "browser.search" || run.toolName === "chat.tool_batch",
   );
   return (
-    <div className="mt-3 space-y-2 text-xs text-fg-muted">
+    <div className="space-y-2 text-xs text-fg-muted">
       {hasSearchReceipts ? (
         <DeferredChatLeaf label="Web search status" identity={turn.turnId} loadingVisible={false}>
           <ChatFirecrawlFallbackNotice runs={turn.toolRuns} />
@@ -206,10 +208,12 @@ export function ChatTurnDetails({
         <details {...toolDisclosure} aria-label="Tool activity for this turn">
           <summary className="cursor-pointer text-accent">
             {summarizeTurnToolRuns(turn.toolRuns, turnLive, turnWorking)}
-            <span className="text-fg-muted">
-              {" · "}
-              {plural(turn.toolRuns.length, "tool call")} · {activitySummary}
-            </span>
+            {!routineTools ? (
+              <span className="text-fg-muted">
+                {" · "}
+                {plural(turn.toolRuns.length, "tool call")} · {activitySummary}
+              </span>
+            ) : null}
           </summary>
           {toolBodyMounted || toolDisclosure.open ? (
             <DeferredChatLeaf label="Tool activity" identity={turn.turnId}>

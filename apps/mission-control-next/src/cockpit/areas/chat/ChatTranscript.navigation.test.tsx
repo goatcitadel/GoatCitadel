@@ -206,6 +206,8 @@ describe("sticky prompt", () => {
     place(first!.querySelector("[data-turn-prompt]")!, -880, -800);
     place(second!, -300, 900);
     place(second!.querySelector("[data-turn-prompt]")!, -280, -200);
+    const answer = second!.querySelector("[data-turn-answer]")!;
+    place(answer, -190, 760);
     await act(async () => scroller.dispatchEvent(new Event("scroll")));
     await frame();
 
@@ -224,7 +226,14 @@ describe("sticky prompt", () => {
     await act(async () => sticky.click());
     expect(scroller.scrollTop).toBe(100);
 
+    // A footer alone cannot pin an old question over the next reply.
+    place(answer, -190, 88);
+    await act(async () => scroller.dispatchEvent(new Event("scroll")));
+    await frame();
+    expect(container.querySelector("[data-chat-sticky-prompt]")).toBeNull();
+
     // Back at the question, the bar goes away.
+    place(answer, 210, 1200);
     place(second!, 100, 1300);
     place(second!.querySelector("[data-turn-prompt]")!, 120, 200);
     await act(async () => scroller.dispatchEvent(new Event("scroll")));

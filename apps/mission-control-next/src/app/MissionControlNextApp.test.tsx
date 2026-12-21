@@ -141,31 +141,6 @@ vi.mock("@goatcitadel/mission-control-shared/components/PageErrorBoundary", () =
     ),
 }));
 
-vi.mock("@goatcitadel/mission-control-shared/components/SideInspectorDrawer", () => ({
-  SideInspectorDrawer: ({
-    children,
-    actions,
-    title,
-    onClose,
-    onTogglePinned,
-  }: {
-    children: ReactNode;
-    actions?: ReactNode;
-    title: ReactNode;
-    onClose: () => void;
-    onTogglePinned: () => void;
-  }) =>
-    createElement(
-      "aside",
-      { className: "mock-inspector" },
-      createElement("h2", null, title),
-      actions,
-      children,
-      createElement("button", { type: "button", onClick: onTogglePinned }, "Pin"),
-      createElement("button", { type: "button", onClick: onClose }, "Close"),
-    ),
-}));
-
 vi.mock("@goatcitadel/mission-control-shared/components/ShellDetailPanelContext", () => ({
   ShellDetailPanelProvider: ({
     children,
@@ -564,7 +539,6 @@ describe("MissionControlNextApp", () => {
       /\.mc-next-stage:not\(\.mc-next-stage-work\) \.mc-next-stage-scroll\s*\{[\s\S]*?overscroll-behavior: contain;/,
     );
     expect(css).toMatch(/\.mc-gc-combobox-list\s*\{[\s\S]*?overscroll-behavior: contain;/);
-    expect(css).toMatch(/\.mc-next-shell-inspector\.side-inspector-drawer\s*\{[\s\S]*?overscroll-behavior: contain;/);
   });
 
   it("keeps passive notification copy from blocking operator controls", () => {

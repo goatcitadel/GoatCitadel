@@ -127,6 +127,10 @@ export function WorkBoard() {
       .filter(Boolean)
       .join(" · ");
   const columnDataReady = (kind === "run" || tasks.isSuccess) && (kind === "task" || runs.isSuccess);
+  const unavailable = !board && !taskBoard && runs.isError && tasks.isError;
+  // Check all columns, including ones hidden by the phone column picker.
+  const noMatches =
+    columnDataReady && Boolean(query) && !COLUMNS.some(({ id }) => visibleTasks(id).length || visibleRuns(id).length);
   const shownColumns = COLUMNS.filter((column) => !stacked || column.id === shownColumn);
   const visibleTaskIds = new Set(shownColumns.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
   const selectedTasks = loadedTasks.filter((task) => selectedIds.has(task.taskId) && visibleTaskIds.has(task.taskId));
@@ -151,10 +155,12 @@ export function WorkBoard() {
   };
   // Below the sm breakpoint the secondary header buttons fold into the "More" menu so the header stays one row.
   const phoneActions = [
-    ...(boardEmpty && !selecting
+    ...((boardEmpty || unavailable) && !selecting
       ? []
       : [{ label: "Select tasks", disabled: !selecting && !tasks.data, onSelect: toggleSelecting }]),
-    { label: "Refresh", disabled: runs.isFetching || tasks.isFetching, onSelect: refreshBoard },
+    ...(unavailable
+      ? []
+      : [{ label: "Refresh", disabled: runs.isFetching || tasks.isFetching, onSelect: refreshBoard }]),
   ];
   const open = (path: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (isModifiedClick(event)) return;
@@ -178,7 +184,7 @@ export function WorkBoard() {
               New task
             </Button>
             {/* Bulk selection hides until the board has rows (DESIGN.md › Page anatomy). */}
-            {boardEmpty && !selecting ? null : (
+            {(boardEmpty || unavailable) && !selecting ? null : (
               <Button
                 size="sm"
                 className={selecting ? undefined : "max-sm:hidden"}
@@ -189,20 +195,22 @@ export function WorkBoard() {
                 {selecting ? "Done selecting" : "Select tasks"}
               </Button>
             )}
-            <Button
-              size="sm"
-              className="max-sm:hidden"
-              onClick={refreshBoard}
-              disabled={runs.isFetching || tasks.isFetching}
-            >
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-            </Button>
+            {unavailable ? null : (
+              <Button
+                size="sm"
+                className="max-sm:hidden"
+                onClick={refreshBoard}
+                disabled={runs.isFetching || tasks.isFetching}
+              >
+                <RefreshCw aria-hidden="true" className="size-4" /> Refresh
+              </Button>
+            )}
             <WorkMoreViews phoneActions={phoneActions} />
           </>
         }
       />
       <WorkWaitingDecisions workspaceId={workspaceId} hideEmpty={boardEmpty} />
-      {boardEmpty ? null : (
+      {boardEmpty || unavailable ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor={searchId} className="sr-only">
             Search loaded work
@@ -281,21 +289,57 @@ export function WorkBoard() {
           Loading recent work…
         </p>
       ) : null}
-      {runs.isError ? (
+      {runs.isError && !unavailable ? (
         <p role="alert" className="text-sm text-status-failed">
           Run list could not be refreshed: {describeApiError(runs.error).summary}{" "}
           {runs.data ? "Previously loaded records remain visible; their status may have changed." : ""}
         </p>
       ) : null}
-      {tasks.isError ? (
+      {tasks.isError && !unavailable ? (
         <p role="alert" className="text-sm text-status-failed">
           Task list unavailable: {describeApiError(tasks.error).summary}
         </p>
       ) : null}
-      {boardEmpty ? (
+      {unavailable ? (
         <EmptyState
-          title="No tasks or runs yet"
-          description="Tasks you create here and runs started from Chat or a supervised plan appear on this board."
+          tone="error"
+          title="Board unavailable"
+          description={[...new Set([describeApiError(tasks.error).summary, describeApiError(runs.error).summary])].join(
+            " ",
+          )}
+          action={<Button onClick={refreshBoard}>Try again</Button>}
+        />
+      ) : boardEmpty ? (
+        creating ? null : (
+          <EmptyState
+            title="No tasks or runs yet"
+            description="Create a task here or start work in Chat to track it on this board."
+            action={
+              <NativeOwnerLink
+                href="/chat"
+                scope={workspaceId}
+                className="inline-flex min-h-11 items-center font-medium"
+              >
+                Open Chat
+              </NativeOwnerLink>
+            }
+          />
+        )
+      ) : noMatches ? (
+        <EmptyState
+          title="No matching work"
+          description="No loaded tasks or runs match these filters."
+          action={
+            <Button
+              onClick={() => {
+                setSearch("");
+                setKind("all");
+                document.getElementById(searchId)?.focus();
+              }}
+            >
+              Clear filters
+            </Button>
+          }
         />
       ) : board || taskBoard ? (
         <>
