@@ -1,11 +1,10 @@
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
-import { useQuery } from "@tanstack/react-query";
 import { CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS, type ChangePlanRecord } from "@goatcitadel/contracts";
-import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { Button } from "../../ui/Button";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { BrowserErrandsApprovalConversationField } from "./BrowserErrandsApprovalConversationField";
 import {
   GovernedSettingChangeStatus,
@@ -34,11 +33,7 @@ const matchesPlan = (plan: ChangePlanRecord, submitted: boolean) =>
 
 /** `workspaceId` is whose Messaging conversations the approval conversation picker lists. */
 export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId?: string }) {
-  const query = useQuery({
-    queryKey: ["system", "settings-browser-errands"],
-    queryFn: fetchSettings,
-    refetchInterval: 60_000,
-  });
+  const query = useGovernedSettingsQuery();
   const governed = useGovernedRuntimeSetting<boolean>({
     settings: query,
     draftKey: "features:system:browser-errands",

@@ -134,16 +134,12 @@ export const queryKeys = {
  */
 export const SETTINGS_READER_KEYS: readonly QueryKey[] = [
   ["system", "managed-runtime-settings"],
-  // The budget preference, model reasoning in Chat, the two Claude Code CLI switches, Memory search and Spend share it.
+  // Safety controls, model preferences, Memory search and Spend share one display read.
   ["system", "settings-governed"],
   // Settings › Advanced › Features and the screens that say a feature is off read the feature switches.
   ["system", "settings-feature-switches"],
   ["system", "settings-claude-cli-background-jobs"],
   ["system", "settings-web-search"],
-  ["system", "settings-approval-mode"],
-  ["system", "settings-approval-skip"],
-  ["system", "settings-browser-errands"],
-  ["system", "settings-filesystem-write-access"],
   ["system", "first-run-defaults"],
   ["settings", "gateway-auth"],
   ["settings", "permission-selection"],

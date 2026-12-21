@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { InfiniteQueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCockpitQueryClient } from "../data/query-client";
 import { workspaceDurableRunsOptions, workspaceTasksOptions } from "../areas/work/work-queries";
@@ -33,16 +34,26 @@ afterEach(() => {
 async function warmed() {
   await vi.waitFor(() => {
     expect(client.getQueryData(workspaceDurableRunsOptions("a").queryKey)).toBeDefined();
-    expect(client.getQueryData(workspaceTasksOptions("a").queryKey)).toBeDefined();
   });
 }
 
-it("warms only the first bounded pages and shares them with the board", async () => {
+it("warms the first run page and reads tasks exactly once, after the board mounts", async () => {
   preloadCockpitDestination(client, "work", "a");
   preloadCockpitDestination(client, "work", "a");
   await warmed();
-  await client.fetchInfiniteQuery(workspaceDurableRunsOptions("a"));
-  await client.fetchInfiniteQuery(workspaceTasksOptions("a"));
+  expect(mocks.tasks).not.toHaveBeenCalled();
+  const runs = new InfiniteQueryObserver(client, workspaceDurableRunsOptions("a"));
+  const tasks = new InfiniteQueryObserver(client, workspaceTasksOptions("a"));
+  const stopRuns = runs.subscribe(() => {});
+  const stopTasks = tasks.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(tasks.getCurrentResult().isFetchedAfterMount).toBe(true));
+    expect(tasks.getCurrentResult().isSuccess).toBe(true);
+    expect(runs.getCurrentResult().isSuccess).toBe(true);
+  } finally {
+    stopRuns();
+    stopTasks();
+  }
   expect(mocks.runs).toHaveBeenCalledOnce();
   expect(mocks.runs.mock.calls[0]?.[0]).toEqual({ workspaceId: "a", limit: 100, cursor: undefined });
   expect(mocks.tasks).toHaveBeenCalledOnce();
@@ -68,9 +79,8 @@ it("keeps cached pagination intact and still obeys owner invalidation", async ()
 it("partitions preloaded pages by workspace and Gateway", async () => {
   preloadCockpitDestination(client, "work", "a");
   await warmed();
-  expect(client.getQueryData(workspaceTasksOptions("b").queryKey)).toBeUndefined();
+  expect(client.getQueryData(workspaceDurableRunsOptions("b").queryKey)).toBeUndefined();
   mocks.installation = "http://gateway-b.invalid";
-  expect(client.getQueryData(workspaceTasksOptions("a").queryKey)).toBeUndefined();
   expect(client.getQueryData(workspaceDurableRunsOptions("a").queryKey)).toBeUndefined();
 });
 
@@ -93,16 +103,17 @@ it("rejects a late read begun under the previous Gateway", async () => {
 });
 
 it("does not hammer failed speculative reads with repeated pointer events", async () => {
-  mocks.tasks.mockRejectedValue(new Error("Unavailable"));
+  mocks.runs.mockRejectedValue(new Error("Unavailable"));
   preloadCockpitDestination(client, "work", "a");
-  await vi.waitFor(() => expect(client.getQueryState(workspaceTasksOptions("a").queryKey)?.status).toBe("error"));
+  const runs = workspaceDurableRunsOptions("a");
+  await vi.waitFor(() => expect(client.getQueryState(runs.queryKey)?.status).toBe("error"));
   preloadCockpitDestination(client, "work", "a");
   preloadCockpitDestination(client, "work", "a");
-  expect(mocks.tasks).toHaveBeenCalledOnce();
+  expect(mocks.runs).toHaveBeenCalledOnce();
   // An explicit destination read may retry immediately.
-  mocks.tasks.mockResolvedValue({ items: [] });
-  await client.fetchInfiniteQuery(workspaceTasksOptions("a"));
-  expect(mocks.tasks).toHaveBeenCalledTimes(2);
+  mocks.runs.mockResolvedValue({ items: [] });
+  await client.fetchInfiniteQuery(runs);
+  expect(mocks.runs).toHaveBeenCalledTimes(2);
 });
 
 it("avoids speculative reads when offline or using data saver", () => {
