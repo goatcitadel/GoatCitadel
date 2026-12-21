@@ -27,6 +27,7 @@ async function harness(t) {
   network.send = async (command) => assert.equal(command, "Network.enable");
   network.detach = async () => network.removeAllListeners();
   const continued = [];
+  const handlers = [];
   let intercept;
   const page = {
     context: () => ({ newCDPSession: async () => network }),
@@ -36,7 +37,10 @@ async function harness(t) {
       assert.equal(matches(new URL(gateway + "/api/v1/events")), false);
       intercept = callback;
     },
-    unroute: async (_, callback) => assert.equal(callback, intercept),
+    async unrouteAll({ behavior }) {
+      assert.equal(behavior, "wait");
+      await Promise.all(handlers);
+    },
     evaluate: async () => null,
     locator(selector) {
       assert.match(selector, /aria-label="Live updates: Streaming"/);
@@ -54,10 +58,12 @@ async function harness(t) {
       type: "EventSource",
       request: { method: "GET", url: stream + "?" + query + "&sse_token=private-probe-value" },
     });
-    return intercept({
+    const handler = intercept({
       request: () => ({ resourceType: () => "eventsource", method: () => "GET" }),
       continue: async () => continued.push(requestId),
     });
+    handlers.push(handler);
+    return handler;
   }
   function frame(requestId, eventName, payload) {
     network.emit("Network.eventSourceMessageReceived", { requestId, eventName, data: JSON.stringify(payload) });
@@ -131,8 +137,8 @@ test("a stalled cursor read fails recovery and cleanup releases the held stream"
   page.evaluate = stalledRead(t, null);
   await assert.rejects(proof.waitForRecovery(), /timed out reading the browser cursor/);
   await proof.dispose();
-  await held;
   assert.deepEqual(continued, ["first", "second"]);
+  await held;
 });
 
 test("a healthy initial stream cannot stand in for replay-gap recovery", async (t) => {

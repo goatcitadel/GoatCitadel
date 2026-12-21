@@ -157,8 +157,13 @@ export async function observeReplayStream(page, gatewayUrl, staleCursor) {
     },
     async dispose() {
       gate.resolve();
-      await page.unroute(isStream, intercept);
-      await network.detach();
+      // This page belongs only to the replay proof. Wait for route.continue()
+      // before removing interception, or teardown can handle the request twice.
+      try {
+        await page.unrouteAll({ behavior: "wait" });
+      } finally {
+        await network.detach();
+      }
     },
   };
 }
