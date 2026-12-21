@@ -4,6 +4,7 @@ import { Field } from "../../ui/Field";
 import { cockpitInputClass } from "../../ui/input-class";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
+import { AutomaticBackgroundBudgetControl } from "./AutomaticBackgroundBudgetControl";
 import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 import {
@@ -33,6 +34,15 @@ function isBudgetMode(value: unknown): value is BudgetMode {
 
 export function BudgetModeControl() {
   const query = useGovernedSettingsQuery();
+  return (
+    <>
+      <BudgetPreference query={query} />
+      <AutomaticBackgroundBudgetControl settings={query} />
+    </>
+  );
+}
+
+function BudgetPreference({ query }: { query: ReturnType<typeof useGovernedSettingsQuery> }) {
   const governed = useGovernedRuntimeSetting<BudgetMode>({
     settings: query,
     draftKey: "budget:system:mode",
@@ -111,7 +121,7 @@ export function BudgetModeControl() {
           <NativeOwnerLink
             href="/system/spend"
             scope="budget-mode"
-            className="mt-2 inline-block text-sm font-medium text-accent hover:underline"
+            className="mt-2 block text-sm font-medium text-accent hover:underline"
           >
             See what you spent in System › Spend
           </NativeOwnerLink>

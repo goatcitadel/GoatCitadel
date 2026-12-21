@@ -28,23 +28,28 @@ export function InboxUpdatesControls({
 }) {
   const unread = shownCount - viewedCount;
   return (
-    <div className="space-y-2 text-xs text-fg-muted">
+    <div className="grid items-center gap-x-4 gap-y-1 text-xs text-fg-muted md:grid-cols-2">
       <p>
         {unread} unread · {viewedCount} read from shown notices.
       </p>
-      <p>
+      <p className="md:col-start-1">
         {readScope === "operator"
           ? "Read status is saved for this operator and workspace."
           : readScope === "browser_local" && localReadsAvailable
             ? "Read status is saved in this browser for this workspace."
             : "Read storage unavailable."}
       </p>
-      {readNotice ? <p role="status">{readNotice}</p> : null}
+      {readNotice ? (
+        <p role="status" className="md:col-span-2">
+          {readNotice}
+        </p>
+      ) : null}
       {unread > 0 || viewedCount > 0 ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 md:col-start-2 md:row-start-1 md:row-span-2 md:justify-end">
           {unread > 0 ? (
             <Button
               size="sm"
+              variant="ghost"
               // A background refetch (30 s poll, realtime invalidations) must not swallow the click:
               // receipts carry each shown notice's version, so a changed notice stays unread.
               disabled={

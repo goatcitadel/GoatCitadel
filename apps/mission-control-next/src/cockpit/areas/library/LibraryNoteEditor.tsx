@@ -13,6 +13,7 @@ import {
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { useDraftLeave } from "../../../features/native-routes/library/DraftLeaveDialog";
+import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Dialog } from "../../ui/Dialog";
@@ -59,12 +60,14 @@ function LibraryNoteEditorContent({
   useEffect(() => {
     setHistoryOpen(historyRequested);
   }, [historyRequested]);
+  const historyKey = ["library", "note-history", workspaceId, note?.noteId, note?.revision, operation.identity];
   const history = useQuery({
-    queryKey: ["library", "note-history", workspaceId, note?.noteId, note?.revision, operation.identity],
+    queryKey: historyKey,
     queryFn: () => listNoteRevisions(note!.noteId, workspaceId),
     enabled: historyOpen && Boolean(note),
     staleTime: 0,
   });
+  const revisions = useAuthorizedQueryData(historyKey, history);
   const stale = Boolean(note && draft.baseRevision !== note.revision);
   const reviewStale = Boolean(
     review?.note && (review.note.revision !== note?.revision || review.note.lifecycleStatus !== note?.lifecycleStatus),
@@ -222,7 +225,7 @@ function LibraryNoteEditorContent({
           {history.isFetching ? <p role="status">Reading history…</p> : null}
           {history.error ? <Callout tone="error">{describeApiError(history.error).summary}</Callout> : null}
           <ul className="divide-y divide-line-subtle">
-            {history.data?.items
+            {revisions?.items
               .filter((item) => item.workspaceId === workspaceId && item.noteId === note?.noteId)
               .map((item) => (
                 <li key={item.revision} className="py-3">

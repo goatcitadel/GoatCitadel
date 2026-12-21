@@ -285,7 +285,17 @@ export async function fetchDurableBackgroundTaskRail(
   assertCurrent();
   const { parseDurableBackgroundTaskRail } = await import("./durable-background-task-validation.js");
   assertCurrent();
-  return parseDurableBackgroundTaskRail(payload, expected);
+  try {
+    return parseDurableBackgroundTaskRail(payload, expected);
+  } catch (cause) {
+    // A successful status can still carry a malformed response or another run's rail.
+    throw new ApiRequestError("Gateway returned an invalid durable background-task envelope.", {
+      kind: "protocol",
+      method: "GET",
+      path,
+      cause,
+    });
+  }
 }
 
 export async function controlDurableBackgroundTask(

@@ -240,14 +240,6 @@ export function useAnySectionDirty(): readonly string[] {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
-/**
- * Convenience hook — returns true if any section is dirty. Reuses the same
- * subscription as `useAnySectionDirty`.
- */
-export function useHasAnyDirtySection(): boolean {
-  return useAnySectionDirty().length > 0;
-}
-
 const BEFORE_UNLOAD_MESSAGE = "You have unsaved changes. Leave anyway?";
 
 /**

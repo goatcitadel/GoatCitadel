@@ -3,11 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MISSION_CONTROL_SHELL_CSP } from "@goatcitadel/policy-engine";
 import { __internal, buildApp } from "./app.js";
 import type { GatewayRuntimeConfig } from "./config.js";
 import { assertDeploymentProfileStartupSafety } from "./deployment-profile-guard.js";
+import { BackgroundLearningReadinessRuntime } from "./services/background-learning-readiness.js";
 
 // Anchor on this file's location, not process.cwd(), so the diagnostics config
 // fixture resolves regardless of where the test runner is launched from.
@@ -481,6 +482,40 @@ describe("gateway request diagnostics", { timeout: 120_000 }, () => {
       expect(bodyText).not.toContain("secret-token");
       expect(bodyText).not.toContain("access_token");
       expect(bodyText).not.toContain("state=ok");
+    } finally {
+      await app.close();
+    }
+  }, 45_000);
+
+  it("returns automatic usage with the saved cap and keeps settings readable if usage is unavailable", async () => {
+    configureDiagnosticsGateway(tempRoots);
+    const app = await buildApp();
+    try {
+      const read = () => app.inject({ method: "GET", url: "/api/v1/settings" });
+      const response = await read();
+      expect(response.statusCode).toBe(200);
+      const settings = response.json();
+      expect(settings).toMatchObject({
+        automaticBackgroundUsdCap: expect.any(Number),
+        automaticBackground: {
+          utcDay: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          limitUsd: expect.any(Number),
+          spentUsd: 0,
+          reservedUsd: 0,
+          pendingCount: 0,
+        },
+      });
+
+      const usage = vi.spyOn(BackgroundLearningReadinessRuntime.prototype, "readSettings");
+      try {
+        usage.mockRejectedValue(new Error("usage unavailable"));
+        const partial = await read();
+        expect(partial.statusCode).toBe(200);
+        expect(partial.json().automaticBackgroundUsdCap).toBe(settings.automaticBackgroundUsdCap);
+        expect(partial.json()).not.toHaveProperty("automaticBackground");
+      } finally {
+        usage.mockRestore();
+      }
     } finally {
       await app.close();
     }

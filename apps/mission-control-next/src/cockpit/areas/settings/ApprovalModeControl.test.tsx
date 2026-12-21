@@ -336,7 +336,7 @@ describe("cockpit tool approval rule", () => {
     await click("Review prompt skipping");
     owner = { ...owner, revision: 3, deploymentProfile: "remote_hardened" };
     await act(async () => {
-      client.setQueryData(["system", "settings-approval-mode"], { ...owner });
+      client.setQueryData(["system", "settings-governed"], { ...owner });
     });
     await vi.waitFor(() => expect(button("Skip normal prompts").disabled).toBe(true));
     await click("Skip normal prompts");

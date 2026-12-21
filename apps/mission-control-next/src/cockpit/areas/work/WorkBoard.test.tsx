@@ -361,6 +361,7 @@ describe("WK-N05 empty board", () => {
       section.textContent?.startsWith("No tasks or runs yet"),
     )!;
     expect(empty).toBeDefined();
+    expect(empty.querySelector('a[href^="/chat"]')?.textContent).toBe("Open Chat");
     const actions = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
       (button) => button.textContent === "New task",
     );
@@ -369,6 +370,44 @@ describe("WK-N05 empty board", () => {
     await vi.waitFor(() => expect(action.disabled).toBe(false));
     await act(async () => action.click());
     expect(container.textContent).toContain("Close new task");
+    expect(container.textContent).not.toContain("No tasks or runs yet");
+  });
+
+  it("keeps a single way to retry a failed first load", async () => {
+    vi.mocked(fetchTasks).mockRejectedValueOnce(new Error("Tasks offline"));
+    vi.mocked(fetchDurableRunHistory).mockRejectedValueOnce(new Error("Runs offline"));
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Board unavailable"));
+    expect(container.textContent).not.toContain("No tasks or runs yet");
+    expect(container.querySelector('input[type="search"]')).toBeNull();
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+  });
+
+  it("clears a search across all columns and returns focus to the search field", async () => {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+    await setValue("Record type", "run");
+    await setValue("Search loaded work", "no matching task");
+    expect(container.textContent).toContain("No matching work");
+    expect(container.textContent).not.toContain("Nothing here matches the filter.");
+    const clear = [...container.querySelectorAll("button")].find((button) => button.textContent === "Clear filters")!;
+    await act(async () => clear.click());
+    expect(container.textContent).toContain("Outline release");
+    expect(document.activeElement).toBe(container.querySelector('input[type="search"]'));
   });
 
   it("keeps the columns once any task is loaded", async () => {

@@ -82,6 +82,40 @@ it("restores after keyboard scrolling and late content", async () => {
   }
 });
 
+it.each(["browser-errands", "desktop-errands"])(
+  "keeps the %s hash target in view as settings fill in, until the operator scrolls",
+  async (anchor) => {
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const home = window.location.href;
+    try {
+      window.history.replaceState(null, "", `/settings/safety?shell=cockpit#${anchor}`);
+      await act(async () => root.render(<Probe identity={anchor} />));
+      const main = element.querySelector("main")!;
+      const panel = document.createElement("section");
+      panel.dataset.cockpitScrollTarget = anchor;
+      main.append(panel);
+      const control = document.createElement("section");
+      control.id = anchor;
+      const align = vi.fn();
+      control.scrollIntoView = align;
+      panel.append(control);
+      await vi.waitFor(() => expect(align).toHaveBeenCalledWith({ block: "start" }));
+      align.mockClear();
+      panel.prepend(document.createElement("p"));
+      await vi.waitFor(() => expect(align).toHaveBeenCalledOnce());
+      main.dispatchEvent(new Event("wheel"));
+      panel.prepend(document.createElement("p"));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(align).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      window.history.replaceState(null, "", home);
+    }
+  },
+);
+
 it("keeps saving after a navigation that never happened (a swallowed Back)", async () => {
   vi.useFakeTimers();
   const element = document.createElement("div");

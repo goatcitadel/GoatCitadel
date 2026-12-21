@@ -1,5 +1,6 @@
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useRef, useState } from "react";
+import { CitadelMark } from "../ui/CitadelMark";
 import {
   Activity,
   Blocks,
@@ -161,8 +162,9 @@ export function MobileTabBar({
             onOpenHealth={() => openArea("/system/health")}
           />
         ) : null}
-        <p data-cockpit-scope-line="" className="truncate px-3 text-sm text-fg-secondary">
-          {scopeLine}
+        <p data-cockpit-scope-line="" className="flex items-center gap-2 px-3 text-sm font-medium text-fg">
+          <CitadelMark className="size-6 shrink-0" />
+          <span className="min-w-0 truncate">{scopeLine}</span>
         </p>
         <TechnicalDetails label="Operating scope identifiers">
           <p>Citadel: {activeCitadelId}</p>

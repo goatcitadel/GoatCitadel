@@ -1,9 +1,6 @@
 import type {
   ChatDelegateRequest,
-  ChatDelegateResponse,
-  ChatDelegationRunStatus,
   ChatDelegationStepRecord,
-  ChatDelegationStepStatus,
   ChatDelegationSuggestionRecord,
   ChatMessageRecord,
   ChatMode,
@@ -24,6 +21,10 @@ import {
   fetchLatestChatWorkspaceExplorer,
 } from "@goatcitadel/mission-control-shared/api/client";
 import { resolveActiveWorkflowTurn } from "@goatcitadel/mission-control-shared/components/chat/active-workflow-turn";
+import type {
+  ActiveChatDelegationRun,
+  ActiveChatDelegationStep,
+} from "@goatcitadel/mission-control-shared/pages/chat/active-chat-delegation";
 
 import type {
   ActiveExplorerObservation,
@@ -78,39 +79,7 @@ export const CODE_DELEGATION_PRESETS = {
   },
 } as const;
 
-export interface ActiveChatDelegationStep {
-  stepId: string;
-  runId?: string;
-  role: string;
-  label?: string;
-  status: ChatDelegationStepStatus;
-  index: number;
-  startedAt?: string;
-  finishedAt?: string;
-  durationMs?: number;
-  summary?: string;
-  output?: string;
-  error?: string;
-  durableRunId?: string;
-  childSessionId?: string;
-  childTurnId?: string;
-  workResult?: ChatDelegationStepRecord["workResult"];
-  scopeControl?: DelegatedFilesystemScopePublicProjection;
-}
-
-export interface ActiveChatDelegationRun {
-  runId?: string;
-  taskId?: string;
-  executionPlanId?: string;
-  attachedTurnId?: string | null;
-  label: string;
-  objective: string;
-  mode: NonNullable<ChatDelegateRequest["mode"]>;
-  status: ChatDelegationRunStatus;
-  steps: ActiveChatDelegationStep[];
-  stitchedOutput?: string;
-  explorer?: ChatDelegateResponse["explorer"];
-}
+export type { ActiveChatDelegationRun, ActiveChatDelegationStep };
 
 export function toActiveDelegationStep(step: ChatDelegationStepRecord): ActiveChatDelegationStep {
   return {

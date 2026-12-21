@@ -819,10 +819,6 @@ export function isHiddenRoute(route: { area: PrimaryArea; section?: AppRoute["se
   return (readRouteReleaseStatus(getRouteReleaseKey(route)) ?? "hide") === "hide";
 }
 
-export function isReleaseSurfaceReady(status: ReleaseSurfaceStatus): boolean {
-  return status === "ship";
-}
-
 export function buildNavigationTarget(current: AppRoute, item: RailItem): AppRoute {
   const preserveThread = item.preserveThread ?? false;
   return normalizeAppRoute({

@@ -119,13 +119,6 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
-export function useManagedRuntimeUncertainty() {
-  return useSyncExternalStore(
-    subscribe,
-    () => lock?.message,
-    () => undefined,
-  );
-}
 export function useManagedRuntimeLock() {
   return useSyncExternalStore(
     subscribe,

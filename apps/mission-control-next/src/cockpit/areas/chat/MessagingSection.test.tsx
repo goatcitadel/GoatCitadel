@@ -190,14 +190,13 @@ describe("MessagingSection", () => {
     await mount(overviewOf([]));
     expect(container.textContent).toContain("No channels yet");
     const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href^="/chat/messaging/add"]')];
-    // The heading's Add link and the empty state's link go to the same place: the channel picker.
-    expect(links).toHaveLength(2);
-    for (const link of links) {
-      expect(new URL(link.getAttribute("href")!, "http://cockpit.invalid").pathname).toBe("/chat/messaging/add");
-      expect(link.getAttribute("aria-label")).toBe("Add a channel");
-      expect(link.textContent).toContain("Add");
-      expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-    }
+    expect(links).toHaveLength(1);
+    const link = links[0]!;
+    expect(link.parentElement?.querySelector("h2")?.textContent).toBe("Messaging");
+    expect(new URL(link.getAttribute("href")!, "http://cockpit.invalid").pathname).toBe("/chat/messaging/add");
+    expect(link.getAttribute("aria-label")).toBe("Add a channel");
+    expect(link.textContent).toContain("Add");
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("keeps the Add link and says what happened when channels cannot be read", async () => {
@@ -245,17 +244,13 @@ describe("MessagingSection", () => {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-      // The heading has one Add link and the empty state another.
-      expect(links()).toHaveLength(2);
+      expect(links()).toHaveLength(1);
     }
 
-    it.each([
-      ["heading", 0],
-      ["empty state", 1],
-    ])("tells its host once the %s Add link has taken the operator on", async (_name, index) => {
+    it("tells its host once the heading Add link has taken the operator on", async () => {
       const onNavigate = vi.fn();
       await mountWithNavigation(onNavigate);
-      await act(async () => links()[index]!.click());
+      await act(async () => links()[0]!.click());
       expect(window.location.pathname).toBe("/chat/messaging/add");
       expect(onNavigate).toHaveBeenCalledTimes(1);
     });

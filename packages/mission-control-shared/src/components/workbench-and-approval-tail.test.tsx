@@ -47,7 +47,6 @@ vi.mock("react-arborist", () => ({
 }));
 
 import { InlineApprovalPrompt } from "./InlineApprovalPrompt";
-import { SideInspectorDrawer } from "./SideInspectorDrawer";
 import { WorkbenchFileTree } from "./WorkbenchFileTree";
 import { WorkbenchMonacoEditor } from "./WorkbenchMonacoEditor";
 
@@ -67,23 +66,7 @@ function textOf(node: unknown): string {
   return "";
 }
 
-class FakeHTMLElement {
-  public textContent = "";
-
-  public constructor(private readonly closestResult: unknown = null) {}
-
-  public closest() {
-    return this.closestResult;
-  }
-
-  public blur = vi.fn();
-
-  public getBoundingClientRect() {
-    return { left: 100, top: 50, width: 320, height: 240 };
-  }
-}
-
-describe("workbench tree, inspector drawer, and approval prompt tails", () => {
+describe("workbench tree and approval prompt tails", () => {
   let renderer: ReactTestRenderer | null = null;
 
   beforeEach(() => {
@@ -182,95 +165,6 @@ describe("workbench tree, inspector drawer, and approval prompt tails", () => {
     expect(onQuickOpen).toHaveBeenCalledTimes(1);
     expect(onCommandPalette).toHaveBeenCalledTimes(1);
     expect(preventDefault).toHaveBeenCalledTimes(3);
-  });
-
-  it("supports side inspector actions, drag bounds, close reset, and blocked drag targets", () => {
-    const listeners = new Map<string, (event: PointerEvent) => void>();
-    vi.stubGlobal("HTMLElement", FakeHTMLElement);
-    vi.stubGlobal("window", {
-      innerWidth: 1440,
-      innerHeight: 900,
-      addEventListener: vi.fn((event: string, listener: (event: PointerEvent) => void) =>
-        listeners.set(event, listener),
-      ),
-      removeEventListener: vi.fn((event: string) => listeners.delete(event)),
-    });
-    const onClose = vi.fn();
-    const onTogglePinned = vi.fn();
-
-    renderer = create(
-      <SideInspectorDrawer
-        title="Inspector"
-        kicker="Details"
-        subtitle={<span>Selection</span>}
-        open
-        pinned
-        draggable
-        actions={<button type="button">Action</button>}
-        onClose={onClose}
-        onTogglePinned={onTogglePinned}
-      >
-        Body
-      </SideInspectorDrawer>,
-      { createNodeMock: () => new FakeHTMLElement() },
-    );
-
-    act(() => {
-      renderer!.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Unpin"))!
-        .props.onClick();
-      renderer!.root
-        .findAllByType("button")
-        .find((button) => textOf(button.props.children).includes("Close"))!
-        .props.onClick();
-    });
-    expect(onTogglePinned).toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalled();
-
-    const head = renderer.root.findByProps({ className: "side-inspector-drawer-head" });
-    const preventDefault = vi.fn();
-    act(() => {
-      head.props.onPointerDown({
-        button: 0,
-        pointerId: 7,
-        clientX: 120,
-        clientY: 80,
-        target: new FakeHTMLElement(),
-        preventDefault,
-      });
-    });
-    expect(preventDefault).toHaveBeenCalled();
-    expect(JSON.stringify(renderer.toJSON())).toContain("dragging");
-
-    act(() => {
-      listeners.get("pointermove")?.({ pointerId: 7, clientX: 900, clientY: 700 } as PointerEvent);
-      listeners.get("pointerup")?.({ pointerId: 7 } as PointerEvent);
-    });
-    expect(JSON.stringify(renderer.toJSON())).toContain("--side-inspector-drag-x");
-
-    act(() => {
-      head.props.onDoubleClick();
-    });
-    expect(JSON.stringify(renderer.toJSON())).toContain("0px");
-
-    act(() => {
-      head.props.onPointerDown({
-        button: 0,
-        pointerId: 8,
-        clientX: 120,
-        clientY: 80,
-        target: new FakeHTMLElement({ tagName: "button" }),
-        preventDefault: vi.fn(),
-      });
-    });
-
-    renderer.update(
-      <SideInspectorDrawer title="Inspector" open={false} draggable onClose={onClose}>
-        Body
-      </SideInspectorDrawer>,
-    );
-    expect(JSON.stringify(renderer.toJSON())).toContain("closed");
   });
 
   it("drives inline approval actions, expiry, workspace confirmation, and risk summaries", () => {

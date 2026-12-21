@@ -2,9 +2,9 @@
   display: grid;
   gap: 0.75rem;
   padding: 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--mc-accent, #33d5c5) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mc-accent, var(--session-status-accent)) 34%, transparent);
   border-radius: 0.9rem;
-  background: color-mix(in srgb, var(--mc-surface, #10171d) 94%, var(--mc-accent, #33d5c5) 6%);
+  background: color-mix(in srgb, var(--mc-surface, var(--session-status-surface)) 94%, var(--mc-accent, var(--session-status-accent)) 6%);
 }
 
 .mc-next-chat-status__header,
@@ -22,7 +22,7 @@
 
 .mc-next-chat-status__header span,
 .mc-next-chat-status__section > span:first-child {
-  color: var(--mc-text-muted, #91a2ad);
+  color: var(--mc-text-muted, var(--session-status-muted));
   font-size: var(--text-2xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -57,10 +57,10 @@
 
 .mc-next-chat-status__fanout-stop {
   flex: 0 0 auto;
-  border: 1px solid color-mix(in srgb, var(--mc-danger, #f1788e) 56%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mc-danger, var(--session-status-danger)) 56%, transparent);
   border-radius: 0.38rem;
   background: transparent;
-  color: var(--mc-danger, #f1788e);
+  color: var(--mc-danger, var(--session-status-danger));
   cursor: pointer;
   font: inherit;
   font-size: var(--text-2xs);

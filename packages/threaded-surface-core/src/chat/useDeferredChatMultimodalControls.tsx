@@ -153,11 +153,11 @@ export function useDeferredChatMultimodalControls(input: DeferredChatMultimodalI
     },
     [invoke],
   );
-  const handleToggleVoiceTalk = useCallback(async () => {
-    await invoke((ready) => ready.handleToggleVoiceTalk());
+  const handleToggleVoiceTalk = useCallback(async (intent?: "stop") => {
+    await invoke((ready) => ready.handleToggleVoiceTalk(intent));
   }, [invoke]);
-  const handleToggleLiveVoice = useCallback(async () => {
-    await invoke((ready) => ready.handleToggleLiveVoice());
+  const handleToggleLiveVoice = useCallback(async (intent?: "stop") => {
+    await invoke((ready) => ready.handleToggleLiveVoice(intent));
   }, [invoke]);
   const handleToggleLiveVoiceMute = useCallback(() => controls.current?.handleToggleLiveVoiceMute(), []);
   const handleOpenAudioTranscribe = useCallback(() => audioInputRef.current?.click(), []);

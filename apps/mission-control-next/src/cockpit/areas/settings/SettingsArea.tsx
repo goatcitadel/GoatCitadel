@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
@@ -12,8 +12,15 @@ import { EmptyState } from "../../ui/EmptyState";
 import { cockpitInputClass } from "../../ui/input-class";
 import { projectFirstRunState } from "./first-run-state";
 import { isModifiedClick } from "../../lib/modified-click";
-import { buildSettingsIndex, searchSettingsPages, type SettingsIndexEntry } from "./settings-index";
+import {
+  buildSettingsIndex,
+  hasSettingsDestination,
+  safetyControlDestination,
+  searchSettingsPages,
+  type SettingsIndexEntry,
+} from "./settings-index";
 import { SettingsSectionTabs, selectedSettingsSection, useSettingsSectionHash } from "./SettingsSectionTabs";
+import { useSettingsSearch } from "./use-settings-search";
 import {
   FirstRunArea,
   FirstRunStatus,
@@ -78,12 +85,12 @@ function preloadPageTab(target: EventTarget) {
 }
 
 export function SettingsArea() {
-  const { rest, navigate } = useCockpitRoute();
+  const { rest, pathname, search, navigate } = useCockpitRoute();
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
-  const [query, setQuery] = useState("");
   const locationHash = useSettingsSectionHash();
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
+  const [query, setQuery] = useSettingsSearch(pathname, search, hash);
   const page =
     PAGES.find((item) => item.id === rest[0]) ??
     PAGES.find((item) => item.entries.some((entry) => entry.section === rest[0])) ??
@@ -233,23 +240,7 @@ export function SettingsArea() {
       ? `${selectedEntry.label} is not part of this release, so it can't be opened here.`
       : rest[0] && !PAGES.some((item) => item.id === rest[0] || item.entries.some((entry) => entry.section === rest[0]))
         ? "This link does not match a settings page. Choose a page from Settings."
-        : hash &&
-            ![
-              "application-updates",
-              "approval-mode",
-              "browser-errands",
-              "desktop-errands",
-              "chat-thinking-stream",
-              "claude-cli-tool-bridge",
-              "claude-cli-warm-continuation",
-              "filesystem-write-roots",
-              "notification-routing",
-              "settings-approval-skip",
-              "spoken-reply-voice",
-              "voice-runtime",
-            ].includes(hash) &&
-            !isFeatureSwitchHash(hash) &&
-            !page.entries.some((entry) => entry.anchor === hash || entry.section === hash)
+        : hash && !isFeatureSwitchHash(hash) && !hasSettingsDestination(page, hash)
           ? "This link does not match a section on this settings page. Choose a section from Settings."
           : undefined;
 
@@ -318,6 +309,7 @@ export function SettingsArea() {
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
+              data-cockpit-scroll-target={searching ? undefined : safetyControlDestination(hash)?.anchor}
               aria-label={page.label}
               className="min-w-0"
             >
@@ -374,7 +366,7 @@ function SettingsDestinations({
               onNavigate(entry.href);
               const sectionId = entry.href.split("#")[1];
               if (sectionId)
-                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView({ block: "start" }));
+                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" }));
             }}
           >
             <SettingsDestinationContent entry={entry} />

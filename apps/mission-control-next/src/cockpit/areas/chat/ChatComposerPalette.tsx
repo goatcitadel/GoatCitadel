@@ -13,9 +13,11 @@ type PaletteProps = Pick<
 export function ChatComposerPalette({
   props,
   onSelect,
+  onDismiss,
 }: {
   props: PaletteProps;
   onSelect?: (item: PaletteProps["commandSuggestions"][number]) => void;
+  onDismiss: () => void;
 }) {
   const palette = props.composerPalette;
   const activeId = `cockpit-suggestion-${props.commandIndex}`;
@@ -32,44 +34,58 @@ export function ChatComposerPalette({
     props.composerRef.current?.focus();
   };
   return (
-    <div className="mb-2 rounded-md border border-line bg-overlay p-2">
+    <div
+      className="mb-2 rounded-md border border-line bg-overlay p-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || isImeEnter(event)) return;
+        event.preventDefault();
+        onDismiss();
+      }}
+    >
       {palette?.globalOpen ? (
-        <label className="block text-xs text-fg-muted">
-          Find a command, model, file, or variable
-          <input
-            autoFocus
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={true}
-            aria-controls="cockpit-composer-suggestions"
-            aria-activedescendant={
-              props.commandSuggestions[props.commandIndex] ? `cockpit-suggestion-${props.commandIndex}` : undefined
-            }
-            value={palette.query}
-            onChange={(event) => palette.onQueryChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                palette.onClose();
-                props.composerRef.current?.focus();
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1 text-xs text-fg-muted">
+            Find a command, model, file, or variable
+            <input
+              autoFocus
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={true}
+              aria-controls="cockpit-composer-suggestions"
+              aria-activedescendant={
+                props.commandSuggestions[props.commandIndex] ? `cockpit-suggestion-${props.commandIndex}` : undefined
               }
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                palette.onIndexChange(Math.min(props.commandIndex + 1, props.commandSuggestions.length - 1));
-              }
-              if (event.key === "ArrowUp") {
-                event.preventDefault();
-                palette.onIndexChange(Math.max(0, props.commandIndex - 1));
-              }
-              if (event.key === "Enter") {
-                if (isImeEnter(event)) return;
-                event.preventDefault();
-                choose(props.commandIndex);
-              }
-            }}
-            className="mt-1 h-9 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
-          />
-        </label>
+              value={palette.query}
+              onChange={(event) => palette.onQueryChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  if (props.commandSuggestions.length) {
+                    palette.onIndexChange(Math.min(props.commandIndex + 1, props.commandSuggestions.length - 1));
+                  }
+                }
+                if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  palette.onIndexChange(Math.max(0, props.commandIndex - 1));
+                }
+                if (event.key === "Enter") {
+                  if (isImeEnter(event)) return;
+                  event.preventDefault();
+                  choose(props.commandIndex);
+                }
+              }}
+              className="mt-1 h-9 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg sm:text-sm"
+            />
+          </label>
+          <button
+            type="button"
+            aria-label="Close Commands and context"
+            onClick={onDismiss}
+            className="min-h-11 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-sunken sm:min-h-9"
+          >
+            Close
+          </button>
+        </div>
       ) : null}
       {palette?.loading ? (
         <p role="status" className="p-2 text-xs text-fg-muted">

@@ -89,5 +89,6 @@ it("combines complete empty reads into one history state", async () => {
     ),
   );
   await vi.waitFor(() => expect(container.textContent).toContain("No work history yet"));
+  expect(container.querySelector('a[href^="/chat"]')?.textContent).toBe("Open Chat");
   expect(container.textContent).not.toContain("No recent work returned");
 });

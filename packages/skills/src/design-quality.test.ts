@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { craftFloorSource } from "./craft-floor-source.js";
 import { hasBlockingDesignQualityFindings, readDesignQualityEvidence } from "./design-quality.js";
 import { enumerateSkillRoutes, IMPECCABLE_SKILL_ID, IMPECCABLE_SKILL_NAME } from "./skill-module-routes.js";
 
@@ -296,6 +297,63 @@ describe("installs without the source files", () => {
 });
 
 describe("craft-floor advisory scan", () => {
+  async function scanFiles(files: Record<string, string>) {
+    const root = await createFixture();
+    const directory = path.join(root, "apps", "mission-control-next", "src", "cockpit");
+    await fs.mkdir(directory, { recursive: true });
+    for (const [file, content] of Object.entries(files)) await fs.writeFile(path.join(directory, file), content);
+    return readDesignQualityEvidence(root).checks.find((item) => item.id === "mission-control.craft-floor.scan");
+  }
+
+  it("ignores comments, erased types and selectors whose only declaration hides the element", async () => {
+    const check = await scanFiles({
+      "Card.tsx": [
+        "/** No eyebrow above the title. */",
+        "type Badge = 'kicker' | 'bounce';",
+        "interface Props { eyebrow?: string }",
+        "const view = <header>{/* border-l-2 */}Title</header>; // backdrop-blur-sm",
+      ].join("\n"),
+      "embedded.css": "/* Hide the kicker */\n.embedded .old-kicker,\n.embedded .copy > span { display: none; }",
+    });
+    expect(check).toMatchObject({ severity: "P3", status: "passing" });
+  });
+
+  it("keeps actual markup, forwarded props, ambiguous strings and later matches in the same file", async () => {
+    const check = await scanFiles({
+      "Header.tsx": 'type Props = { eyebrow?: string }; const view = <Header eyebrow="Title" />;',
+      "Badge.tsx": 'const view = <span aria-hidden="true" className="hidden lg:block data-[on=true]:border-l-2" />;',
+      "strings.ts": 'const url = "https://example.org"; const example = "/* eyebrow */";',
+      "markup.jsx": 'const view = <p>// kicker</p>;',
+      "mixed.css": '.kicker { display: none; } .kicker { display: block; } .hint::before { content: "/* bounce */"; }',
+      "nested.css": "@media (width < 40rem) { .eyebrow { display: none; } }",
+      "overrides.css": ".eyebrow { display: none; display: block; }",
+    });
+    expect(check?.nextAction).toContain("kicker-eyebrow: 6");
+    expect(check?.nextAction).toContain("side-stripe-border: 1");
+    expect(check?.nextAction).toContain("bounce-easing: 1");
+  });
+
+  it.each(["[", "(", "]", ")", "([)]", "{[}]", "[)"])("retains the original CSS for broken grouping %s", (suffix) => {
+    const source = `.eyebrow { display: none; } ${suffix}`;
+    expect(craftFloorSource("broken.css", source)).toBe(source);
+  });
+
+  it("ignores escaped, quoted and commented delimiters inside valid CSS groups", () => {
+    const source = '.eyebrow { display: none; } .a\\[\\):is([title="("]) { content: "]}"; /* ) ] */ }';
+    const filtered = craftFloorSource("valid.css", source);
+    expect(filtered).not.toContain(".eyebrow");
+    expect(filtered).toContain('.a\\[\\):is([title="("]) { content: "]}";');
+  });
+
+  it("keeps the original scan for malformed or unknown source", async () => {
+    const check = await scanFiles({
+      "broken.tsx": "/* eyebrow */ const view = <",
+      "broken.css": ".kicker { display: none; } /* unclosed",
+      "notes.md": "// eyebrow",
+    });
+    expect(check?.nextAction).toContain("kicker-eyebrow: 3");
+  });
+
   it("reports cockpit and shared-component hits as an advisory with per-rule counts", async () => {
     const root = await createFixture();
     const cockpitDir = path.join(root, "apps", "mission-control-next", "src", "cockpit", "areas", "work");

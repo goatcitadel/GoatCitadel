@@ -313,59 +313,6 @@
   justify-content: flex-end;
 }
 
-.mc-next-new-session-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.65rem;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--gc-area-chat);
-  background: color-mix(in oklab, var(--gc-area-chat) 14%, var(--mc-surface-1));
-  color: var(--foreground);
-  font: 600 var(--text-xs)/1.1 var(--mc-font-sans);
-  cursor: pointer;
-  transition:
-    transform var(--motion-fast) var(--motion-ease),
-    filter var(--motion-fast) var(--motion-ease),
-    background-color var(--motion-fast) var(--motion-ease);
-}
-
-.mc-next-new-session-button[data-mode="chat"] {
-  --new-session-accent: var(--gc-area-chat);
-}
-
-.mc-next-new-session-button[data-mode="cowork"] {
-  --new-session-accent: var(--gc-area-cowork);
-}
-
-.mc-next-new-session-button[data-mode="code"] {
-  --new-session-accent: var(--gc-area-code);
-}
-
-.mc-next-new-session-button {
-  border-color: color-mix(in oklab, var(--new-session-accent, var(--mc-area-color)) 32%, var(--border));
-  background: color-mix(in oklab, var(--new-session-accent, var(--mc-area-color)) 12%, var(--mc-surface-1));
-}
-
-.mc-next-new-session-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-  filter: brightness(1.08);
-}
-
-.mc-next-new-session-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.mc-next-new-session-button-swatch {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--new-session-accent, var(--mc-area-color));
-  flex: 0 0 auto;
-}
-
 .mc-next-card-subtitle {
   margin: 0.15rem 0 0;
   color: var(--fg-secondary);

@@ -6,7 +6,6 @@ interface PageChromeProps {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
-  eyebrow?: string;
   hint?: ReactNode;
   className?: string;
   variant?: "hero" | "section";
@@ -18,7 +17,6 @@ export function PageChrome({
   title,
   subtitle,
   actions,
-  eyebrow,
   hint,
   className,
   variant = "hero",
@@ -47,7 +45,6 @@ export function PageChrome({
       )}
     >
       <div className="page-chrome-copy page-header-main">
-        {eyebrow ? <p className="page-chrome-eyebrow page-header-eyebrow">{eyebrow}</p> : null}
         <div className="page-chrome-row page-header-title-row">
           <h2 className="page-chrome-title page-header-title">{title}</h2>
           {hasActions ? <div className="page-chrome-actions page-header-actions mobile-only">{actions}</div> : null}

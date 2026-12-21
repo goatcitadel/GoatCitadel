@@ -8,7 +8,6 @@ import {
   type ChangePlanScope,
   type CodeModeRunStatus,
   type CuratorReviewItem,
-  type DocumentPatchAuthorKind,
   type DocumentPatchProposalState,
   type DurableSupportedWorkflowKey,
   type ImprovementEvaluationStatus,
@@ -145,11 +144,6 @@ const documentProposalStates: Readonly<Record<DocumentPatchProposalState, Status
 export function presentDocumentProposalState(value: DocumentPatchProposalState): StatusPresentation {
   return documentProposalStates[value] ?? status("Status unknown", "neutral");
 }
-
-export const documentAuthorLabels: Readonly<Record<DocumentPatchAuthorKind, string>> = {
-  assistant: "Assistant",
-  operator: "Operator",
-};
 
 const capabilityProposalStatuses: Readonly<Record<CapabilityProposalStatus, StatusPresentation>> = {
   proposed: status("Proposed", "neutral"),

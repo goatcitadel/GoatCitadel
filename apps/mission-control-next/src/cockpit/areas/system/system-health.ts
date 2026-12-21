@@ -5,7 +5,7 @@ import { currentGatewayHost } from "../../app/gateway-host-hint";
 import type { BackupTrustState } from "./backup-trust";
 import type { HealthCheck } from "./health-overview";
 import { backupHealthCheck, BACKUP_INSPECT_PATH, RUNTIME_INSPECT_PATH, deriveHealthChecks } from "./health-overview";
-import { firstRunModelSummary } from "../settings/first-run-summaries";
+import { firstRunModelSummary } from "../settings/first-run-model-summary";
 import { projectFirstRunState } from "../settings/first-run-state";
 import { retainedHealthObservations, staleHealthSources, type SystemHealthSources } from "./system-health-sources";
 

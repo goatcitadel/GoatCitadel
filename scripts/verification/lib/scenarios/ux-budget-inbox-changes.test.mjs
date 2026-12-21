@@ -5,7 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import { runScenario, writeJson } from "../shared.mjs";
 import { createVerificationRunManifest } from "../validation.mjs";
-import { runUxBudgetInboxChanges } from "./ux-budget-inbox-changes.mjs";
+import { openInboxDocumentProposalRow, runUxBudgetInboxChanges } from "./ux-budget-inbox-changes.mjs";
+
+test("rejects a title shift within a selected Inbox row even when the list moves", async () => {
+  let selected = false;
+  const item = { id: "document_proposal:a", source: { proposalId: "a", workspaceId: "w" } };
+  const row = {
+    async waitFor() {}, async count() { return 1; }, async getAttribute() { return item.id; },
+    getByRole() { return { ...row, async click() { selected = true; } }; },
+    async evaluate(measure) {
+      const left = selected ? 272 : 319;
+      return measure({
+        getBoundingClientRect: () => ({ left }),
+        querySelector: () => ({ getBoundingClientRect: () => ({ left: left + (selected ? 14 : 0) }) }),
+      });
+    },
+  };
+  const page = { evaluate: async () => item.id, locator: () => row, async waitForFunction() {} };
+  await assert.rejects(openInboxDocumentProposalRow(page, item, "w"), /moved its title from 0px to 14px/);
+});
 
 async function fixture(mode) {
   const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goat-inbox-document-evidence-"));
@@ -54,6 +72,7 @@ async function fixture(mode) {
     });
     const details = { async waitFor() {}, async count() { return 1; }, async click() { selected.push(item.id); events.push("open:" + variant); } };
     const row = { async waitFor(options) { assert.equal(options.state, "visible"); }, async count() { return 1; }, async getAttribute(name) { assert.equal(name, "data-inbox-row"); return item.id; },
+      async evaluate() { return 12; },
       getByRole(role, options) { assert.equal(role, "button"); assert.deepEqual(options, { name: "Details", exact: true }); return details; } };
     const detail = { getByText(text) { return { async waitFor() {
       if (text.startsWith("Proposal ")) assert.equal(proposal.state, variant === "desktop" ? "applied" : "rejected");

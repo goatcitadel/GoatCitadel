@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { MessageSquarePlus } from "lucide-react";
 import type { ChatMode, ChatSessionRecord } from "@goatcitadel/contracts";
 import { EmptyState } from "../primitives";
 import type { NativeRoutePagesProps } from "../types";
@@ -57,32 +56,6 @@ export function ProjectHomeMetric({ label, value, detail }: { label: string; val
       <strong>{value}</strong>
       <p>{detail}</p>
     </div>
-  );
-}
-
-export function NewSessionButton({
-  mode,
-  label,
-  disabled,
-  onSelect,
-}: {
-  mode: ChatMode;
-  label: string;
-  disabled: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="mc-next-new-session-button"
-      data-mode={mode}
-      disabled={disabled}
-      onClick={onSelect}
-    >
-      <span className="mc-next-new-session-button-swatch" aria-hidden="true" />
-      <MessageSquarePlus size={16} />
-      {label}
-    </button>
   );
 }
 

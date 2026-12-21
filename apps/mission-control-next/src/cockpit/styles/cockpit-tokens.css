@@ -28,6 +28,10 @@
   /* Modal backdrop and generated-document canvases keep these values in both themes. */
   --cockpit-scrim: rgb(5 17 29 / 0.52);
   --cockpit-document-surface: #fff;
+  --cockpit-tutorial-scrim: rgb(35 64 83 / 27%);
+  --cockpit-tutorial-shadow: 0 9px 25px rgb(0 0 0 / 25%);
+  /* Shared with Classic so the prompt pack filter can fade in either shell. */
+  --mask-opaque: #000;
   /* Motion is theme-independent; DESIGN.md names these tokens and the cockpit declares no other durations. */
   --motion-fast: 120ms;
   --motion-base: 160ms;

@@ -1,7 +1,6 @@
 import type {
   ChatAttachmentRecord,
   ChatMode,
-  ChatSessionPrefsPatch,
   ChatSessionPrefsRecord,
   ChatSessionRecord,
   ChatThreadResponse,
@@ -116,14 +115,6 @@ export function buildSelectedConversationContext(input: {
     content,
     createdAt: new Date().toISOString(),
   };
-}
-
-export function buildPrefsPatchFromRecord(prefs: ChatSessionPrefsRecord | null): ChatSessionPrefsPatch | null {
-  if (!prefs) {
-    return null;
-  }
-  const { sessionId: _sessionId, createdAt: _createdAt, updatedAt: _updatedAt, ...patch } = prefs;
-  return patch;
 }
 
 export function formatRoutingTargetSummary(labels: Map<string, string>, providerId?: string, model?: string): string {

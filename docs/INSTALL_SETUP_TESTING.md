@@ -1,6 +1,6 @@
 # GoatCitadel Install, Setup, and Testing
 
-Last updated: 2026-11-30
+Last updated: 2026-12-21
 Target release: `1.0.0`
 
 Related guides:
@@ -264,7 +264,7 @@ pnpm config:sync
 
 `pnpm config:sync` materializes local `config/*.json` files from the tracked `config/*.example.json` templates and rebuilds `config/goatcitadel.json` if needed.
 
-The default clone keeps the shipped Office runtime assets in-repo. The full Office source provenance bundle is published separately so code-first contributors do not need to pull heavy source kits. See [office-source-manifest.json](./office-source-manifest.json) when you need the original source asset manifest.
+Current builds omit the retired 3D Office assets. To reproduce an older build, see the [Office archive](./ARCHIVED_PIXEL_OFFICE_UI.md#3d-office) for the Git revision and [source manifest](./office-source-manifest.json) for asset hashes.
 
 ### Manual path commands
 

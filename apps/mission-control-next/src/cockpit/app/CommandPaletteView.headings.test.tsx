@@ -29,8 +29,8 @@ const props: CommandPaletteViewProps = {
   noMatches: false,
   destinations: [{ key: "inbox", label: "Inbox", path: "/inbox" }],
   settingsMatches: [{ section: "models", label: "Models", href: "/settings/models" }],
-  theme: "dark",
-  density: "comfortable",
+  themeOptions: [{ value: "light", label: "Light", action: "Use light theme" }],
+  densityAction: "Switch to compact density",
   search: {
     groups: [
       {

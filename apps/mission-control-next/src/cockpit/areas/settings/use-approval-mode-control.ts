@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ToolApprovalMode } from "@goatcitadel/contracts";
 import {
   fetchSettings,
@@ -22,6 +22,7 @@ import {
 } from "../../../features/native-routes/settings/settings-save-outcome";
 import type { TrackedAttempt } from "../../../features/native-routes/settings/mutation-attempt-tracking";
 import { useSettingsChange } from "../../../features/native-routes/settings/use-settings-change";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 import {
   APPROVAL_MODE_DRAFT_KEY,
   clearApprovalModeUncertainty,
@@ -49,11 +50,7 @@ export interface ApprovalReview {
 }
 export function useApprovalModeControl({ scope = "installation", safeOnly = false } = {}) {
   const queryClient = useQueryClient();
-  const settings = useQuery({
-    queryKey: ["system", "settings-approval-mode"],
-    queryFn: fetchSettings,
-    refetchInterval: 60_000,
-  });
+  const settings = useGovernedSettingsQuery();
   const ready = !settings.isError && hasApprovalSettings(settings.data);
   const current = isApprovalMode(settings.data?.toolApprovalMode) ? settings.data.toolApprovalMode : "approve_all";
   const draft = useSessionDraft(APPROVAL_MODE_DRAFT_KEY, current, settings.data?.revision, {
@@ -151,7 +148,7 @@ export function useApprovalModeControl({ scope = "installation", safeOnly = fals
     try {
       const latest = await fetchSettings();
       if (!isCurrent(intent.generation)) return false;
-      const cached = queryClient.getQueryData<RuntimeSettingsResponse>(["system", "settings-approval-mode"]);
+      const cached = queryClient.getQueryData<RuntimeSettingsResponse>(["system", "settings-governed"]);
       if (
         !hasApprovalSettings(cached) ||
         cached.revision !== intent.revision ||

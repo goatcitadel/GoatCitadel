@@ -155,7 +155,7 @@ describe("approval save review lifetime", () => {
     await act(async () => {
       pending = control.requestSave();
     });
-    await act(async () => client.setQueryData(["system", "settings-approval-mode"], { ...owner, revision: 42 }));
+    await act(async () => client.setQueryData(["system", "settings-governed"], { ...owner, revision: 42 }));
     await act(async () => {
       read.resolve(owner);
       await pending;

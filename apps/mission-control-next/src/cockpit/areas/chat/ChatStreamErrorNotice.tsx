@@ -1,4 +1,5 @@
 import type { ChatMcpAccessBlocker } from "@goatcitadel/contracts";
+import { CircleAlert } from "lucide-react";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { describeThreadedUiError } from "../../../features/threaded-surface/threaded-error-copy";
 import { Button } from "../../ui/Button";
@@ -56,9 +57,10 @@ export function ChatStreamErrorNotice({
   return (
     <div
       role="alert"
-      className={`${className} space-y-2 rounded-md border border-status-failed p-2 text-sm text-fg-secondary`}
+      className={`${className} space-y-2 border-t border-line-subtle pt-2 text-sm text-fg-secondary`}
     >
-      <p>
+      <p className="flex items-start gap-2">
+        <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-failed" />
         {recognized && mapped ? mapped.summary : /stream|disconnect|interrupted/i.test(error) ? INTERRUPTED : GENERIC}
       </p>
       {needsModel ? (

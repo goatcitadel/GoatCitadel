@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { COCKPIT_LOCATION_EVENT, samePage } from "./cockpit-back-guard";
+import { COCKPIT_LOCATION_EVENT, readCockpitLocation, samePage } from "./cockpit-back-guard";
 
 // App-session view state only. Key includes installation, caller, scope and exact URL.
 // How long a started navigation may take to replace this page before the page is taken to be staying.
@@ -11,19 +11,39 @@ export function useCockpitScroll(key: string) {
     const element = ref.current;
     if (!element) return;
     const target = positions.get(key) ?? 0;
+    const anchor = readCockpitLocation().hash.slice(1);
+    let frame: number | undefined;
     let restoring = true;
     // Set once navigation starts: the next page may clamp this shared scroller before React swaps it in.
     let leaving = false;
     const restore = () => {
-      if (restoring) element.scrollTop = target;
+      if (!restoring) return;
+      // An opted-in deep link takes precedence over the old page offset. Controls and the
+      // sections above them can arrive in separate commits, including after the tab moves.
+      const control = anchor ? document.getElementById(anchor) : null;
+      if (
+        control &&
+        element.contains(control) &&
+        control.closest<HTMLElement>("[data-cockpit-scroll-target]")?.dataset.cockpitScrollTarget === anchor
+      ) {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          if (restoring && !leaving && element.contains(control)) control.scrollIntoView?.({ block: "start" });
+        });
+      } else element.scrollTop = target;
     };
     restore();
     // Lazy area content may arrive after the first layout. Stop restoring on operator input.
     const observer = new MutationObserver(restore);
-    observer.observe(element, { childList: true, subtree: true });
+    observer.observe(element, {
+      childList: true,
+      subtree: true,
+      ...(anchor ? { attributeFilter: ["data-cockpit-scroll-target"] } : {}),
+    });
     const interact = () => {
       leaving = false;
       restoring = false;
+      if (frame !== undefined) cancelAnimationFrame(frame);
       observer.disconnect();
     };
     const remember = () => {
@@ -54,6 +74,7 @@ export function useCockpitScroll(key: string) {
     element.addEventListener("scroll", remember, { passive: true });
     return () => {
       clearTimeout(stay);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       observer.disconnect();
       element.removeEventListener("wheel", interact);
       element.removeEventListener("touchstart", interact);

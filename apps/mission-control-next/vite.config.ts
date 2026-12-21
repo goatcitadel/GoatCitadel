@@ -629,15 +629,6 @@ export function createCockpitBootChunkSelector() {
     if (normalized.includes("/node_modules/@radix-ui/")) {
       return "vendor-radix";
     }
-    if (normalized.includes("/node_modules/@react-three/")) {
-      return "vendor-r3f";
-    }
-    if (normalized.includes("/node_modules/three/")) {
-      return "vendor-three";
-    }
-    if (normalized.includes("/node_modules/@assistant-ui/")) {
-      return "vendor-assistant-ui";
-    }
     if (normalized.includes("/node_modules/react-markdown/") || normalized.includes("/node_modules/remark-gfm/")) {
       return "vendor-markdown";
     }

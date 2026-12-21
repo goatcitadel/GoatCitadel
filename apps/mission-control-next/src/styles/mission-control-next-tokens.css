@@ -6,9 +6,22 @@
    resolve to identical values so old and new selectors work in parallel.
 
    Cascade contract: imported before mission-control-next-foundation.css and
-   mission-control-next.css in main.tsx. */
+   mission-control-next.css in classic-entry.tsx. */
 
 :root {
+  /* Before the theme class is applied, controls and overlays use the foundation palette. */
+  --background: oklch(0.18 0.01 255);
+  --foreground: oklch(0.97 0.004 255);
+  --card: oklch(0.24 0.01 255);
+  --muted: oklch(0.28 0.008 255);
+  --muted-foreground: oklch(0.72 0.01 250);
+  --border: oklch(0.42 0.01 255 / 26%);
+  --input: oklch(0.42 0.01 255 / 30%);
+  --primary: oklch(0.72 0.11 240);
+  --primary-foreground: oklch(0.16 0.01 255);
+  --shadow-foundation-soft: 0 18px 44px rgba(15, 23, 42, 0.08);
+  --shadow-foundation-strong: 0 28px 60px rgba(15, 23, 42, 0.18);
+
   /* Per-area accents spread across the hue wheel so adjacent areas are
      distinguishable at a glance (was 4 near-identical blues: chat/projects/
      library/ops). Dark accents are visual-only (dark --primary = cool brand),
@@ -95,6 +108,55 @@
 
   /* Upward shadow for bottom-docked drawers. */
   --shadow-drawer-up: 0 -8px 24px rgb(0 0 0 / 0.35);
+
+  /* Shared by both themes. Document previews keep an opaque paper surface. */
+  --mask-opaque: #000;
+  --document-surface: #fff;
+  --shadow-topbar-menu: 0 0.75rem 1.75rem rgba(0, 0, 0, 0.34);
+  --shadow-command-palette: 0 28px 60px rgba(0, 0, 0, 0.45);
+  --shadow-demo-card: 0 24px 60px rgba(0, 0, 0, 0.32);
+
+  /* Conversation surfaces and their overlays. */
+  --shadow-composer: 0 18px 50px rgba(0, 0, 0, 0.2);
+  --shadow-composer-menu: 0 20px 45px rgba(15, 23, 42, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-command-popover: 0 18px 50px rgba(0, 0, 0, 0.22);
+  --shadow-command-sheet: 0 -18px 60px rgba(0, 0, 0, 0.34);
+  --shadow-panel-menu: 0 18px 48px rgba(0, 0, 0, 0.28);
+  --shadow-side-chat: 0 22px 60px rgba(0, 0, 0, 0.34);
+  --shadow-inspector: 0 18px 48px rgba(0, 0, 0, 0.18);
+  --bg-inspector-scrim: rgba(0, 0, 0, 0.46);
+  --shadow-source-picker: 0 24px 80px rgba(0, 0, 0, 0.42);
+  --bg-source-picker-scrim: color-mix(in oklab, #020617 74%, transparent);
+  --shadow-jump-latest: 0 12px 28px rgba(0, 0, 0, 0.28);
+  --shadow-jump-latest-hover: 0 14px 32px rgba(0, 0, 0, 0.32);
+  --shadow-delegation-summary: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --shadow-attachment-hover: 0 8px 20px rgba(0, 0, 0, 0.22);
+  --shadow-lightbox: 0 32px 64px rgba(0, 0, 0, 0.5);
+  --bg-lightbox-scrim: rgba(0, 0, 0, 0.82);
+  --bg-lightbox-close: rgba(0, 0, 0, 0.55);
+  --bg-lightbox-close-hover: rgba(0, 0, 0, 0.75);
+  --border-lightbox-close: rgba(255, 255, 255, 0.2);
+  --fg-lightbox-close: #fff;
+
+  /* Fallbacks for surfaces mounted without their optional host overrides. */
+  --activity-border: rgba(120, 120, 140, 0.28);
+  --activity-text: #9aa0ac;
+  --activity-link: #6b8afd;
+  --session-status-accent: #33d5c5;
+  --session-status-surface: #10171d;
+  --session-status-muted: #91a2ad;
+  --session-status-danger: #f1788e;
+  --run-variable-error: #ff8f9c;
+  --workbench-shadow-color: rgba(0, 0, 0, 0.4);
+  --mode-chat-fallback: oklch(0.72 0.12 240);
+  --mode-cowork-fallback: oklch(0.73 0.13 315);
+  --mode-code-fallback: oklch(0.74 0.12 175);
+}
+
+/* Chromium 120 and 121 do not inherit custom properties on ::backdrop.
+   Keep the root fallback separate so engines without ::backdrop still parse it. */
+.mc-next-attachment-lightbox::backdrop {
+  --bg-lightbox-scrim: rgba(0, 0, 0, 0.82);
 }
 
 /* Scoped to the bare .theme-* class (on <html>/<body>), not .mc-next-shell, so
@@ -124,6 +186,21 @@
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-default: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(0, 229, 255, 0.25);
+  --border-input: rgba(244, 241, 234, 0.18);
+  --portal-accent-strong: #f4ead6;
+  --accent-tint: rgba(244, 234, 214, 0.1);
+
+  --shadow-shell-soft: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --shadow-shell-strong: 0 18px 48px rgba(0, 0, 0, 0.36);
+  --scrollbar-track: rgba(28, 35, 48, 0.58);
+  --scrollbar-thumb: rgba(164, 177, 201, 0.44);
+  --scrollbar-thumb-hover: rgba(189, 202, 225, 0.62);
+
+  --border-popup: rgba(255, 255, 255, 0.16);
+  --bg-popup: rgba(70, 82, 104, 0.98);
+  --fg-popup: oklch(0.968 0.004 255);
+  --shadow-popup: 0 28px 64px rgba(10, 14, 22, 0.34);
+  --bg-popup-selected: rgba(93, 108, 132, 0.72);
 }
 
 .theme-citadel-light {
@@ -145,6 +222,20 @@
   --border-subtle: rgba(13, 42, 55, 0.14);
   --border-default: rgba(13, 42, 55, 0.2);
   --border-strong: rgba(13, 42, 55, 0.32);
+  --border-input: rgba(30, 26, 18, 0.18);
+  --accent-shade: oklch(0.4 0.02 255);
+
+  --shadow-shell-soft: 0 14px 30px rgba(48, 36, 16, 0.06);
+  --shadow-shell-strong: 0 20px 40px rgba(48, 36, 16, 0.12);
+  --scrollbar-track: rgba(150, 138, 110, 0.32);
+  --scrollbar-thumb: rgba(74, 66, 50, 0.34);
+  --scrollbar-thumb-hover: rgba(74, 66, 50, 0.5);
+
+  --border-popup: rgba(54, 67, 90, 0.16);
+  --bg-popup: rgba(252, 253, 255, 0.98);
+  --fg-popup: oklch(0.17 0.012 255);
+  --shadow-popup: 0 24px 52px rgba(15, 23, 42, 0.14);
+  --bg-popup-selected: rgba(221, 231, 244, 0.88);
 
   --brand: #0f6070;
   --brand-deep: #073d48;

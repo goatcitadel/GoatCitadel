@@ -117,6 +117,7 @@ const ROUTE_COMPOSITION_PRIVATE_DEPENDENCY_NAMES = [
   "realtimeEventService",
   "researchService",
   "runtimeLifecycleReadService",
+  "settingsRuntime",
   "taskLifecycleService",
   "toolInvocationCoordinator",
 ] as const;
@@ -513,6 +514,7 @@ describe("gateway service host guard", () => {
       "realtimeEventService",
       "researchService",
       "runtimeLifecycleReadService",
+      "settingsRuntime",
       "taskLifecycleService",
       "toolInvocationCoordinator",
       "continuationGateService",
