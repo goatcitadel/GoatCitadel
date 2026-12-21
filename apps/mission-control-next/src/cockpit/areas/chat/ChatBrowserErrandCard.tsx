@@ -1,5 +1,5 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
@@ -17,11 +17,7 @@ import { presentBrowserErrand } from "@goatcitadel/mission-control-shared/conten
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { Button } from "../../ui/Button";
 import { StatusBadge } from "../../ui/StatusBadge";
-
-// Loaded only when the operator opens it, so a bot-check pause costs Chat's first load nothing.
-const ChatBrowserErrandRemotePanel = lazy(async () => ({
-  default: (await import("./ChatBrowserErrandRemotePanel")).ChatBrowserErrandRemotePanel,
-}));
+import { ChatBrowserErrandRemote } from "./ChatBrowserErrandRemotePanel";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
@@ -216,11 +212,6 @@ export function ChatBrowserErrandCard(props: {
         {stop.isPending ? "Stopping…" : "Stop"}
       </Button>
     ) : null;
-  // The panel belongs to one pause: once that pause ends it closes, so a later bot check starts with it closed.
-  const pausedOnBotCheck = view?.state === "waiting_on_you" && view.handOverReason === "bot_check";
-  useEffect(() => {
-    if (!pausedOnBotCheck) setRemoteOpen(false);
-  }, [pausedOnBotCheck]);
   if (!view) {
     if (query.isError) {
       return (
@@ -270,24 +261,13 @@ export function ChatBrowserErrandCard(props: {
       ) : (
         <>
           <p className="mt-2 text-fg-secondary">{liveStepCopy(view)}</p>
-          {remoteAvailable && !remoteShown ? (
-            <div className="mt-2.5">
-              <Button size="sm" variant="primary" onClick={() => setRemoteOpen(true)}>
-                Clear it here
-              </Button>
-            </div>
-          ) : null}
-          {remoteShown ? (
-            <Suspense fallback={<p className="mt-3 text-xs text-fg-muted">Opening the errand's page…</p>}>
-              <ChatBrowserErrandRemotePanel
-                errandId={view.errandId}
-                onClose={() => setRemoteOpen(false)}
-                onPauseEnded={() => {
-                  setRemoteOpen(false);
-                  void queryClient.invalidateQueries({ queryKey });
-                }}
-              />
-            </Suspense>
+          {remoteAvailable ? (
+            // The panel belongs to one pause: it unmounts when the pause ends, so a later bot check starts closed.
+            <ChatBrowserErrandRemote
+              errandId={view.errandId}
+              onOpenChange={setRemoteOpen}
+              onPauseEnded={() => void queryClient.invalidateQueries({ queryKey })}
+            />
           ) : null}
           {view.stepCount > 0 ? (
             <p className="mt-1 text-xs text-fg-muted">

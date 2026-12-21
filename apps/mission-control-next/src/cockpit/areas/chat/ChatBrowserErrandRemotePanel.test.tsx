@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   sendBrowserErrandPointer: vi.fn(),
   handBackBrowserErrand: vi.fn(),
 }));
-vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => api);
+vi.mock("@goatcitadel/mission-control-shared/api/browser-errand-remote", () => api);
 
 let root: Root;
 let container: HTMLDivElement;

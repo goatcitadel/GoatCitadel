@@ -20,14 +20,23 @@ vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => ({
   continueBrowserResearch: api.continueBrowserResearch,
   canContinueBrowserResearch: api.canContinueBrowserResearch,
 }));
-// The remote panel has its own tests; here it only shows whether the card opened it.
-vi.mock("./ChatBrowserErrandRemotePanel", () => ({
-  ChatBrowserErrandRemotePanel: ({ errandId, onClose }: { errandId: string; onClose(): void }) => (
-    <div data-testid="remote-panel" data-errand={errandId}>
-      <button onClick={onClose}>Close</button>
-    </div>
-  ),
-}));
+// The remote hand-over has its own tests; here it stands in with the same button and a bare panel.
+vi.mock("./ChatBrowserErrandRemotePanel", async () => {
+  const { useEffect, useState } = await import("react");
+  return {
+    ChatBrowserErrandRemote: ({ errandId, onOpenChange }: { errandId: string; onOpenChange(open: boolean): void }) => {
+      const [open, setOpen] = useState(false);
+      useEffect(() => onOpenChange(open), [open, onOpenChange]);
+      return open ? (
+        <div data-testid="remote-panel" data-errand={errandId}>
+          <button onClick={() => setOpen(false)}>Close</button>
+        </div>
+      ) : (
+        <button onClick={() => setOpen(true)}>Clear it here</button>
+      );
+    },
+  };
+});
 // The image fetch is the shared AttachmentImage's; these tests cover which attachment the card asks for.
 vi.mock("../../ui/AttachmentImage", () => ({
   AttachmentImage: ({ attachmentId, alt }: { attachmentId: string; alt: string }) => (
@@ -161,7 +170,7 @@ describe("ChatBrowserErrandCard", () => {
     await mount({ toolRunOpen: true });
     await vi.waitFor(() => expect(container.textContent).toContain("check you're a person"));
     expect(container.textContent).not.toContain("Waiting for your decision");
-    expect(buttons().map((button) => button.textContent)).toEqual(["Stop", "Clear it here"]);
+    await vi.waitFor(() => expect(buttons().map((button) => button.textContent)).toEqual(["Stop", "Clear it here"]));
     expect(container.querySelector("img")?.getAttribute("data-attachment")).toBe("thumb-1");
   });
 
