@@ -213,6 +213,8 @@ public class DesktopUpdateTests
         Assert.IsTrue(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", rc6, 0));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", stable.SourceCommit, 0));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", new string('a', 40), 0));
+        Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0+local-build", new string('a', 40), 0));
+        Assert.IsTrue(DesktopUpdatePolicy.IsNewer(stable, "1.0.0-rc.6+local-build", new string('a', 40), 0));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable with { PublisherSigned = false }, "1.0.0", rc6, 0));
         Assert.IsTrue(DesktopUpdatePolicy.IsNewer(candidate, candidate.Version, new string('a', 40), 1));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(candidate, candidate.Version, candidate.SourceCommit, 1));

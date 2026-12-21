@@ -232,7 +232,7 @@ public static class DesktopUpdatePolicy
                 or "cdddebcf01f3cbf69658b40a73aab5b5f726b69c") return true;
         return System.Version.TryParse(installedReleaseVersion.Split('-')[0], out var current)
             && System.Version.TryParse(candidate.Version, out var next)
-            && (next > current || next == current && installedVersion.Contains('-'));
+            && (next > current || next == current && installedReleaseVersion.Contains('-'));
     }
 
     public static bool IsPreferred(DesktopUpdateRelease candidate, DesktopUpdateRelease? current)
