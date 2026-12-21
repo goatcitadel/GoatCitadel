@@ -326,14 +326,14 @@ describe("automatic background budget in Safety", () => {
       automaticBackground: {
         utcDay: "2026-12-21",
         limitUsd: 0.0000002,
-        spentUsd: 0,
+        spentUsd: 0.1 + 0.2,
         reservedUsd: 0.0000001,
         pendingCount: 1,
       },
     });
     expect(api.fetchSettings).toHaveBeenCalledTimes(1);
-    expect(panel.textContent).toContain("Effective daily limit $0.0000002");
-    expect(panel.textContent).toContain("$0.0000001 reserved for 1 pending call");
+    expect(panel.textContent).toContain("Effective daily limit <$0.01");
+    expect(panel.textContent).toContain("$0.30 spent · <$0.01 reserved for 1 pending call");
     expect(input().value).toBe("0.25");
     expect(button().disabled).toBe(true);
   });

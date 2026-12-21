@@ -82,6 +82,11 @@ interface ChatAssistantRoutePort {
   }): Promise<import("@goatcitadel/contracts").BackgroundLearningReadiness>;
 }
 
+interface SettingsRuntimeRoutePort {
+  getSettings(): Promise<RuntimeSettings>;
+  updateSettings(input: settingsAuthService.UpdateSettingsInput): Promise<RuntimeSettings>;
+}
+
 export interface GatewayRouteCompositionPort {
   revalidateChatRoutedContextSnapshot(
     snapshot: import("@goatcitadel/contracts").ChatRoutedContextSnapshotRecord,
@@ -147,6 +152,7 @@ export interface GatewayRouteCompositionPort {
   readonly recentChannelSetupTests: Map<string, ChannelSetupRecentTestCacheEntry>;
   readonly researchService: ResearchService;
   readonly runtimeLifecycleReadService: RuntimeLifecycleReadService;
+  readonly settingsRuntime: SettingsRuntimeRoutePort;
   /** The OS key store, present only while it can be used. Each reader decides whether it may write keys. */
   readonly secretStore?: SecretStoreService;
   /** The same key store, read by channel credential custody. */
@@ -281,7 +287,6 @@ export interface GatewayRouteCompositionPort {
   syncDiscordRuntime: IntegrationChannelServicePort["syncChannelRuntimes"];
   updateChatSessionPrefs: RouteDependencyMethod<"chatSupport", "prefs">["updateChatSessionPrefs"];
   updateFeatureFlags: settingsAuthService.SettingsRuntimeDependencies["updateFeatureFlags"];
-  updateSettings(input: settingsAuthService.UpdateSettingsInput): Promise<RuntimeSettings>;
   updateSkillActivationPolicy: RouteDependencyMethod<"skills", "updateSkillActivationPolicy">;
   validateSkillImport: RouteDependencyMethod<"skills", "validateSkillImport">;
   reviewSkillHubSource: RouteDependencyMethod<"skills", "reviewSkillHubSource">;
@@ -318,6 +323,7 @@ export type GatewayRouteCompositionPrivateDependencies = Pick<
   | "realtimeEventService"
   | "researchService"
   | "runtimeLifecycleReadService"
+  | "settingsRuntime"
   | "taskLifecycleService"
   | "toolInvocationCoordinator"
 >;
@@ -367,6 +373,7 @@ export function createGatewayRouteCompositionPort(
     researchService: privateDependencies.researchService,
     resolveChatRunVariableInput: gateway.resolveChatRunVariableInput.bind(gateway),
     runtimeLifecycleReadService: privateDependencies.runtimeLifecycleReadService,
+    settingsRuntime: privateDependencies.settingsRuntime,
     taskLifecycleService: privateDependencies.taskLifecycleService,
     toolInvocationCoordinator: privateDependencies.toolInvocationCoordinator,
     approvalEffectsService: gateway.approvalEffectsService,
@@ -523,7 +530,6 @@ export function createGatewayRouteCompositionPort(
     syncDiscordRuntime: gateway.syncDiscordRuntime.bind(gateway),
     updateChatSessionPrefs: gateway.updateChatSessionPrefs.bind(gateway),
     updateFeatureFlags: gateway.updateFeatureFlags.bind(gateway),
-    updateSettings: gateway.updateSettings.bind(gateway),
     updateSkillActivationPolicy: gateway.updateSkillActivationPolicy.bind(gateway),
     validateSkillImport: gateway.validateSkillImport.bind(gateway),
     reviewSkillHubSource: gateway.reviewSkillHubSource.bind(gateway),

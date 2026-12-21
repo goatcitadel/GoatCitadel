@@ -3636,6 +3636,7 @@ export class GatewayService {
       realtimeEventService: this.realtimeEventService,
       researchService: this.researchService,
       runtimeLifecycleReadService: this.runtimeLifecycleReadService,
+      settingsRuntime: { getSettings: () => this.getSettings(), updateSettings: (input) => this.updateSettings(input) },
       taskLifecycleService: this.taskLifecycleService,
       toolInvocationCoordinator: this.toolInvocationCoordinator,
     });
@@ -3837,7 +3838,7 @@ export class GatewayService {
   }
 
   private buildRouteServices(changePlanAdapters: EvolutionControlPlaneAdapterRegistry): GatewayRouteServices {
-    const composed = composeGatewayRouteServices(this.getRouteCompositionPort(), () => this.getSettings());
+    const composed = composeGatewayRouteServices(this.getRouteCompositionPort());
     return {
       ...composed,
       canvasWidgets: this.getCanvasWidgets(),
@@ -10855,7 +10856,11 @@ export class GatewayService {
       createSettingsRuntimeDependenciesForGateway(this.getRouteCompositionPort()),
     );
     const automaticBackground = await this.backgroundLearningReadiness?.readSettings().catch(() => undefined);
-    return automaticBackground ? { ...settings, automaticBackground } : settings;
+    // A concurrent settings change can replace the live limits while usage is loading.
+    const generation = this.configGenerationService;
+    return automaticBackground && generation.runtimeReadsReady() && generation.getRevision() === settings.revision
+      ? { ...settings, automaticBackground }
+      : settings;
   }
 
   public readSettingsRevision(): number {

@@ -6,7 +6,6 @@ import { PersonalOpsService } from "./personal-ops-service.js";
 import { ScriptsService } from "./scripts-service.js";
 import * as settingsAuthService from "./settings-auth-service.js";
 import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gateway-route-composition-port.js";
-import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import type {
   CommunicationsMailDraftRecovery,
   CommunicationsMailDraftStore,
@@ -20,7 +19,6 @@ import {
 
 export function composeSystemRouteDependencies(
   gateway: GatewayRouteCompositionPort,
-  readSettings: () => Promise<RuntimeSettings>,
 ): RouteDependencyDomain<
   | "a2a"
   | "assembly"
@@ -95,11 +93,11 @@ export function composeSystemRouteDependencies(
         return settingsAuthService.getAuthRuntimeSettings(settingsRuntimeDeps);
       },
       getPersonalityCatalog: () => personalityCatalogService.getCatalog(),
-      getSettings: () => gateway.llmService.withPublicCodexStatusSnapshot(readSettings),
+      getSettings: () => gateway.llmService.withPublicCodexStatusSnapshot(gateway.settingsRuntime.getSettings),
       setDefaultPersonality: (id, expectedRevision) =>
         personalityCatalogService.setDefaultPersonality(id, expectedRevision),
       updatePersonality: (id, input) => personalityCatalogService.updatePersonality(id, input),
-      updateSettings: (input) => gateway.updateSettings(input),
+      updateSettings: (input) => gateway.settingsRuntime.updateSettings(input),
     },
     scripts: new ScriptsService(storage, path.resolve(gateway.config.rootDir, gateway.config.assistant.workspaceDir)),
     tasks: taskLifecycleService,

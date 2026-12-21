@@ -1,6 +1,5 @@
 import { createGatewayRouteServices, type GatewayRouteServices } from "./gateway-route-services.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
-import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import { composeChatAssistantSupport, composeChatRouteDependencies } from "./gateway-route-composition-chat.js";
 import { composeIntegrationChannelRouteDependencies } from "./gateway-route-composition-integrations.js";
 import { composeRuntimeAdminRouteDependencies } from "./gateway-route-composition-runtime.js";
@@ -33,10 +32,7 @@ export {
   createIntegrationDiagnosticsServiceForGateway,
 } from "./gateway-route-composition-integrations.js";
 
-export function composeGatewayRouteServices(
-  gateway: GatewayRouteCompositionPort,
-  readSettings: () => Promise<RuntimeSettings>,
-): GatewayRouteServices {
+export function composeGatewayRouteServices(gateway: GatewayRouteCompositionPort): GatewayRouteServices {
   return {
     ...createGatewayRouteServices({
       ...composeChatRouteDependencies(gateway),
@@ -44,7 +40,7 @@ export function composeGatewayRouteServices(
       ...composeRuntimeAdminRouteDependencies(gateway),
       ...composeMemoryKnowledgeRouteDependencies(gateway),
       ...composeToolsMcpRouteDependencies(gateway),
-      ...composeSystemRouteDependencies(gateway, readSettings),
+      ...composeSystemRouteDependencies(gateway),
     }),
     chatAssistantSupport: composeChatAssistantSupport(gateway),
     mailDrafts: composeCommunicationsMailDraftStore(gateway),

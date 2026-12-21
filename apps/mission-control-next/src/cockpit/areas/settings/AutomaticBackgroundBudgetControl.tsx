@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
+import { formatMoney } from "@goatcitadel/mission-control-shared/content/format";
 import { useModelLabel } from "../../data/use-model-label";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
@@ -13,9 +14,9 @@ import {
 } from "./GovernedSettingParts";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 
-// Use the same precision as the Gateway approval summary. Zero disables paid calls.
+// Keep the current cap exact when comparing a draft with the Gateway approval summary.
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
-const formatBudget = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
+const formatExactCap = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
 
 function isValidCap(value: string) {
   const amount = Number(value);
@@ -81,10 +82,10 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
       {stats ? (
         <div className="mt-3 space-y-1 break-words text-sm text-fg-secondary">
           <p>
-            {stats.utcDay} UTC · {formatBudget(stats.spentUsd)} spent · {formatBudget(stats.reservedUsd)} reserved for{" "}
+            {stats.utcDay} UTC · {formatMoney(stats.spentUsd)} spent · {formatMoney(stats.reservedUsd)} reserved for{" "}
             {stats.pendingCount} pending {stats.pendingCount === 1 ? "call" : "calls"}
           </p>
-          <p>Effective daily limit {formatBudget(stats.limitUsd)}</p>
+          <p>Effective daily limit {formatMoney(stats.limitUsd)}</p>
           {stats.model ? (
             <>
               <p>Background model · {modelLabel}</p>
@@ -141,7 +142,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
           <GovernedSettingDraftState
             governed={governed}
             unsaved="Unsaved spending limit"
-            currentLabel={formatBudget(Number(governed.current))}
+            currentLabel={formatExactCap(Number(governed.current))}
           />
           <Button variant="primary" className="mt-3" disabled={!governed.canSave} onClick={() => void governed.save()}>
             {governed.busy ? "Saving…" : "Save daily cap"}

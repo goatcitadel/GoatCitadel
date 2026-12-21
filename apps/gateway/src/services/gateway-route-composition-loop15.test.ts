@@ -255,9 +255,12 @@ function createGateway(imageSpendUsd = 0) {
     persistLlmConfig: fn(() => undefined),
     deleteProviderSecret: fn(async (input: unknown) => ({ method: "deleteProviderSecret", input })),
     saveProviderSecret: fn(async (input: unknown) => ({ method: "saveProviderSecret", input })),
-    updateSettings: fn(async (input: any) =>
-      input.llm ? { revision: 9, llm: { input: input.llm, updated: true } } : { method: "updateSettings", input },
-    ),
+    settingsRuntime: {
+      getSettings: fn(async () => ({ revision: 8 }) as RuntimeSettings),
+      updateSettings: fn(async (input: any) =>
+        input.llm ? { revision: 9, llm: { input: input.llm, updated: true } } : { method: "updateSettings", input },
+      ),
+    },
     readSettingsRevision: fn(() => 8),
     publishRealtime: fn((eventType: string, source: string, payload?: unknown) => ({ eventType, source, payload })),
     readMcpAuthState: fn(async () => ({ "server-1": { state: "connected" } })),
@@ -311,8 +314,10 @@ describe("route composition loop 15 delegates", () => {
     gateway.readSettingsRevision.mockImplementation(() => {
       throw fence;
     });
-    const readSettings = async () => ({ revision: gateway.readSettingsRevision() }) as RuntimeSettings;
-    const systemDeps = composeSystemRouteDependencies(gateway as never, readSettings);
+    gateway.settingsRuntime.getSettings.mockImplementation(
+      async () => ({ revision: gateway.readSettingsRevision() }) as RuntimeSettings,
+    );
+    const systemDeps = composeSystemRouteDependencies(gateway as never);
     const toolsDeps = composeToolsMcpRouteDependencies({ ...gateway, mcpAdministration: gateway } as never) as any;
 
     await expect(systemDeps.settings.getSettings()).rejects.toThrow(fence);
@@ -322,8 +327,8 @@ describe("route composition loop 15 delegates", () => {
 
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
-    const readSettings = fn(async () => ({ revision: 8 }) as RuntimeSettings);
-    const deps = composeSystemRouteDependencies(gateway as never, readSettings) as any;
+    const readSettings = gateway.settingsRuntime.getSettings;
+    const deps = composeSystemRouteDependencies(gateway as never) as any;
 
     expect(deps.assembly.createAssemblyRun({ goal: "ship" })).toEqual({ input: { goal: "ship" }, runId: "assembly-1" });
     expect(deps.assembly.getAssemblyRunDetail("run-1")).toEqual({ runId: "run-1" });
@@ -466,7 +471,7 @@ describe("route composition loop 15 delegates", () => {
       input: { activeProviderId: "openai" },
       updated: true,
     });
-    expect(gateway.updateSettings).toHaveBeenCalledWith({
+    expect(gateway.settingsRuntime.updateSettings).toHaveBeenCalledWith({
       expectedRevision: 8,
       llm: { activeProviderId: "openai" },
     });
