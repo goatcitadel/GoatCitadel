@@ -598,6 +598,16 @@ describe("cockpit text composer", () => {
     expect(textarea.value).toBe("/");
     expect(textarea.hasAttribute("aria-controls")).toBe(false);
     expect(props.onDraftChange).not.toHaveBeenCalled();
+    // Hidden items can't take navigation keys, but Shift+Tab still toggles planning.
+    await act(async () => {
+      for (const key of ["ArrowUp", "ArrowDown", "Tab", "Escape"]) {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    });
+    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ key: "Tab", shiftKey: true }),
+    );
     // A dismissed menu does not apply its hidden suggestion on Enter.
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(props.onApplyDraftCommand).not.toHaveBeenCalled();
@@ -642,6 +652,34 @@ describe("cockpit text composer", () => {
     expect(props.onDraftChange).not.toHaveBeenCalled();
     expect(props.onSend).not.toHaveBeenCalled();
     expect(palette.onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { key: "ArrowUp", shiftKey: false },
+    { key: "Tab", shiftKey: true },
+  ])("forwards $key after closing Commands and context on an empty draft", async (shortcut) => {
+    const palette = {
+      enabled: true,
+      globalOpen: true,
+      query: "",
+      failures: [],
+      onOpen: vi.fn(),
+      onQueryChange: vi.fn(),
+      onClose: vi.fn(),
+      onIndexChange: vi.fn(),
+      onSelect: vi.fn(),
+      loading: false,
+    };
+    const props = composerProps({ draft: "", composerPalette: palette });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close Commands and context"]')!;
+    await act(async () => close.click());
+    expect(palette.onClose).toHaveBeenCalledOnce();
+    const closed = { ...props, composerPalette: { ...palette, globalOpen: false } };
+    await act(async () => root.render(<ChatTextComposer props={closed} />));
+    const textarea = container.querySelector("textarea")!;
+    await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, bubbles: true })));
+    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(shortcut));
   });
 
   it("badges only rows that differ from the usual state, and keeps the menu open while searching", async () => {

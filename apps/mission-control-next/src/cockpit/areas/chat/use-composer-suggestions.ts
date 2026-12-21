@@ -30,8 +30,13 @@ export function useComposerSuggestions(props: ComposerProps): {
   };
   const paletteHandlesKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!isImeEnter(event)) {
-      // Don't let the controller navigate hidden items or swallow a second Escape meant to stop a stream.
-      if (slashDismissed && ["ArrowDown", "ArrowUp", "Tab", "Escape"].includes(event.key)) return true;
+      if (slashDismissed) {
+        // Keep draft recall and the controller's Shift+Tab planning shortcut available.
+        if (!props.commandSuggestions.length) return false;
+        if (event.key === "Tab" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) return false;
+        // Hidden rows must not take navigation keys or swallow Escape meant to stop a stream.
+        return ["ArrowDown", "ArrowUp", "Tab", "Escape"].includes(event.key);
+      }
       if (event.key === "Escape" && (ownsSuggestions || composerPalette?.globalOpen || composerPalette?.loading)) {
         event.preventDefault();
         dismissPalette();
