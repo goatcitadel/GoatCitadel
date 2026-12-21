@@ -48,6 +48,7 @@ function createStorageStub(): Storage & AsyncStorage {
   return {
     runImmediateTransaction: vi.fn(async <T>(work: () => T | Promise<T>): Promise<T> => await work()),
     approvals: {
+      lockApprovedForUpdate: vi.fn(),
       create: vi.fn(async (input) => ({
         approvalId: "approval-1",
         kind: input.kind,
@@ -73,6 +74,7 @@ function createStorageStub(): Storage & AsyncStorage {
       get: vi.fn(async (approvalId: string) => createApprovalRequest({ approvalId, status: "approved" })),
     },
     approvalEvents: {
+      listByApprovalId: vi.fn(async () => []),
       append: vi.fn(async () => undefined),
     },
     audit: {
@@ -3081,6 +3083,14 @@ describe("ToolPolicyEngine policy edge coverage", () => {
       );
       const engine = new ToolPolicyEngine(policyConfig, storage);
       const result = await engine.executeApprovedAction("apr-context");
+      const marker = vi
+        .mocked(storage.approvalEvents.append)
+        .mock.calls.find(([e]) => e.eventType === "approved_action_started")?.[0];
+      expect(marker).toBeDefined();
+      vi.mocked(storage.approvalEvents.listByApprovalId).mockResolvedValueOnce([
+        { ...marker!, eventId: "start", timestamp: new Date().toISOString() },
+      ]);
+      await expect(engine.executeApprovedAction("apr-context")).resolves.toMatchObject({ outcome: "blocked" });
       expect(result).toMatchObject({
         outcome: "executed",
         result: {

@@ -2,6 +2,20 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execFileMock = vi.fn();
+const safety = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "filter.demo.process=",
+  "-c",
+  "filter.demo.clean=",
+  "-c",
+  "filter.demo.smudge=",
+  "-c",
+  "filter.demo.required=false",
+];
 
 vi.mock("node:child_process", () => ({
   execFile: execFileMock,
@@ -12,7 +26,7 @@ describe("worktree manager coverage", () => {
     vi.resetModules();
     execFileMock.mockReset();
     execFileMock.mockImplementation((_, __, ___, callback) => {
-      callback?.(null, "", "");
+      callback?.(null, { stdout: "filter.demo.clean\0", stderr: "" });
       return {} as never;
     });
   });
@@ -35,12 +49,12 @@ describe("worktree manager coverage", () => {
     const expectedPath = path.resolve("/repo/worktrees", "wt-1");
     const expectedResolvedPath = path.resolve(expectedPath);
     expect(createdPath).toBe(expectedPath);
-    expect(execFileMock).toHaveBeenCalledTimes(2);
-    expect(execFileMock.mock.calls[0]?.[0]).toBe("git");
-    expect(execFileMock.mock.calls[0]?.[1]).toEqual(["worktree", "add", "--detach", expectedPath, "main"]);
+    expect(execFileMock).toHaveBeenCalledTimes(4);
     expect(execFileMock.mock.calls[1]?.[0]).toBe("git");
+    expect(execFileMock.mock.calls[1]?.[1]).toEqual([...safety, "worktree", "add", "--detach", expectedPath, "main"]);
+    expect(execFileMock.mock.calls[3]?.[0]).toBe("git");
     // Unforced removal would run `git status` through the worktree's own `.git` file.
-    expect(execFileMock.mock.calls[1]?.[1]).toEqual(["worktree", "remove", "--force", expectedResolvedPath]);
+    expect(execFileMock.mock.calls[3]?.[1]).toEqual([...safety, "worktree", "remove", "--force", expectedResolvedPath]);
   });
 
   it("refuses to remove a path outside the worktrees root and accepts names starting with dots", async () => {
@@ -60,7 +74,7 @@ describe("worktree manager coverage", () => {
     const dotted = await manager.create("..cache", "main");
     expect(dotted).toBe(path.resolve("/repo/worktrees", "..cache"));
     await manager.remove(dotted);
-    expect(execFileMock).toHaveBeenCalledTimes(2);
+    expect(execFileMock).toHaveBeenCalledTimes(4);
   });
 
   it("prunes stale worktree metadata so .git/worktrees entries are not orphaned", async () => {
@@ -72,9 +86,9 @@ describe("worktree manager coverage", () => {
 
     await manager.prune();
 
-    expect(execFileMock).toHaveBeenCalledTimes(1);
-    expect(execFileMock.mock.calls[0]?.[0]).toBe("git");
-    expect(execFileMock.mock.calls[0]?.[1]).toEqual(["worktree", "prune"]);
+    expect(execFileMock).toHaveBeenCalledTimes(2);
+    expect(execFileMock.mock.calls[1]?.[0]).toBe("git");
+    expect(execFileMock.mock.calls[1]?.[1]).toEqual([...safety, "worktree", "prune"]);
   });
 
   it("runs every git worktree command with a scrubbed, prompt-free environment", async () => {
@@ -92,10 +106,10 @@ describe("worktree manager coverage", () => {
       await manager.remove(await manager.create("wt-env", "main"));
       await manager.prune();
 
-      expect(execFileMock).toHaveBeenCalledTimes(3);
+      expect(execFileMock).toHaveBeenCalledTimes(6);
       for (const call of execFileMock.mock.calls) {
         const options = call[2] as { cwd: string; env: Record<string, string> };
-        expect(options.cwd).toBe("/repo/root");
+        if (!call[1].includes("config")) expect(options.cwd).toBe("/repo/root");
         expect(options.env.GOATCITADEL_WT_UNIT_TOKEN).toBeUndefined();
         expect(options.env).toMatchObject({
           GIT_TERMINAL_PROMPT: "0",

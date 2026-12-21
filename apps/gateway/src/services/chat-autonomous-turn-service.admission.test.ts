@@ -1,9 +1,12 @@
+import { normalizeAgentTurnCronActionConfig } from "./gateway/cron-agent-turn-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import * as scheduledAuthority from "./scheduled-chat-authority.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  type CronAgentTurnConfig,
   canonicalJsonString,
   NotFoundError,
   buildCronCreatorAuthority,
@@ -65,7 +68,19 @@ const CRON_TOKEN = {
 } as const;
 
 function buildPrepared(sessionId: string, content: string, options: PrepareOptions): PreparedAgentChatTurn {
+  const references = {
+    version: "chat.turn.feature-references.v1" as const,
+    scheduledOccurrence: options.scheduledOccurrence,
+  };
   return {
+    ...(options.scheduledOccurrence
+      ? {
+          featureAdmission: {
+            references,
+            referenceSha256: createHash("sha256").update(canonicalJsonString(references)).digest("hex"),
+          },
+        }
+      : {}),
     session: { sessionId },
     content,
     userEventId: options.userMessageId ?? "random-user-message",
@@ -176,6 +191,14 @@ function buildDeps(overrides: Partial<ChatAutonomousTurnDeps> = {}) {
     if (stored) stored.status = "cancelled";
   });
   const baseStorage = {
+    permissionProfiles: {
+      getProfile: async () => ({
+        ...SCHEDULED_RESTRICTED_PROFILE,
+        profileId: "fixture-creator",
+        scope: "global",
+        scopeRef: undefined,
+      }),
+    },
     chatTurnTraces: {
       get: vi.fn((turnId: string) => {
         const trace = traces.get(turnId);
@@ -191,6 +214,10 @@ function buildDeps(overrides: Partial<ChatAutonomousTurnDeps> = {}) {
       get: vi.fn(() => ({ workspaceId: "default" })),
     },
     sessionMutationAdmissions: {
+      findFeatureReferences: async () =>
+        buildPrepared("session-cron", "", {
+          scheduledOccurrence: buildScheduledOccurrenceReference(buildCronChatAdmissionIdentity(CRON_TOKEN)),
+        } as PrepareOptions).featureAdmission,
       require: vi.fn((admissionId: string) => admissionRecords.get(admissionId)),
       bindDurableRun: vi.fn((input) => {
         const key = `${input.admissionId}:${input.turnId}`;
@@ -201,7 +228,9 @@ function buildDeps(overrides: Partial<ChatAutonomousTurnDeps> = {}) {
   };
   const deps = {
     cron: {},
-    isFeatureEnabled: vi.fn((flag: string) => flag === "durableKernelV1Enabled"),
+    isFeatureEnabled: vi.fn(
+      (flag: string) => flag === "durableKernelV1Enabled" || flag === "scheduledChatTurnsV1Enabled",
+    ),
     createCronInboxTask: vi.fn(() => ({ taskId: "inbox-task" })),
     getSessionAutonomyPrefs: vi.fn(),
     patchSessionAutonomyPrefs: vi.fn(),
@@ -322,7 +351,9 @@ function createRealAutonomousReplayHarness(token: typeof CRON_TOKEN) {
       },
       publishRealtime,
       requireFeatureEnabled: vi.fn(),
-      isFeatureEnabled: vi.fn((flag: string) => flag === "durableKernelV1Enabled"),
+      isFeatureEnabled: vi.fn(
+        (flag: string) => flag === "durableKernelV1Enabled" || flag === "scheduledChatTurnsV1Enabled",
+      ),
     } as unknown as ServiceContext,
     {
       backgroundTasks: new Set(),
@@ -872,7 +903,10 @@ describe("deterministic autonomous Chat child admission", () => {
     const createCronInboxTask = vi.fn((_job: CronJobRecord, options?: { taskId?: string }) => ({
       taskId: options?.taskId ?? "unexpected-random-task",
     }));
-    const { deps, createDurableRun } = buildDeps({ createCronInboxTask });
+    const { deps, createDurableRun } = buildDeps({
+      createCronInboxTask,
+      isFeatureEnabled: (flag) => flag === "durableKernelV1Enabled",
+    });
     const job = {
       jobId: CRON_TOKEN.jobId,
       name: "Weekly review",
@@ -896,7 +930,7 @@ describe("deterministic autonomous Chat child admission", () => {
     const createCronInboxTask = vi.fn((_job: CronJobRecord, options?: { taskId?: string }) => ({
       taskId: options?.taskId ?? "unexpected-random-task",
     }));
-    const { deps } = buildDeps({ createCronInboxTask });
+    const { deps } = buildDeps({ createCronInboxTask, isFeatureEnabled: (flag) => flag === "durableKernelV1Enabled" });
     const job = {
       jobId: CRON_TOKEN.jobId,
       name: "Weekly review",
@@ -920,7 +954,9 @@ describe("deterministic autonomous Chat child admission", () => {
 
   it("rejects a new autonomous turn before admission, prep, or durable writes", async () => {
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
-    const { deps, admitSystemChatTurn, prepareAgentChatTurn, createDurableRun } = buildDeps();
+    const { deps, admitSystemChatTurn, prepareAgentChatTurn, createDurableRun } = buildDeps({
+      isFeatureEnabled: (flag) => flag === "durableKernelV1Enabled",
+    });
     await expect(enqueueAutonomousChatTurn(deps, deterministicInput(identity))).rejects.toThrow(
       "Scheduled and heartbeat Chat execution is temporarily unavailable",
     );
@@ -929,7 +965,32 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(createDurableRun).not.toHaveBeenCalled();
   });
 
-  it.skip("creates and reuses a cron session when the real storage lookup reports it missing", async () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // These historical replay fixtures exercise ownership after cron admission.
+  // Current occurrence validation has its own live-generation tests above.
+  function admitFixtureSchedule(config = { prompt: "Review the external repositories." } as CronAgentTurnConfig) {
+    const actionConfig = {
+      agentTurn: { ...config, createdBy: { operatorId: "fixture-operator", permissionProfileId: "fixture-creator" } },
+    };
+    const job = { ...CRON_TOKEN, action: "agent_turn", actionConfig } as unknown as CronJobRecord;
+    job.creatorAuthority = buildCronCreatorAuthority(job, {
+      actorId: "fixture-operator",
+      source: "authenticated_operator",
+    });
+    vi.spyOn(scheduledAuthority, "readCurrentScheduledOccurrence").mockResolvedValue({
+      config: normalizeAgentTurnCronActionConfig(actionConfig)!.agentTurn!,
+      job,
+      identity: buildCronChatAdmissionIdentity(CRON_TOKEN),
+      run: { ...CRON_TOKEN, createdAt: "2026-10-11T00:00:00Z", actionSnapshot: { action: "agent_turn", actionConfig } },
+    } as Awaited<ReturnType<typeof scheduledAuthority.readCurrentScheduledOccurrence>>);
+    vi.spyOn(scheduledAuthority, "assertScheduledOccurrenceCurrent").mockResolvedValue(
+      {} as Awaited<ReturnType<typeof scheduledAuthority.assertScheduledOccurrenceCurrent>>,
+    );
+  }
+
+  it("creates and reuses a cron session when the real storage lookup reports it missing", async () => {
+    admitFixtureSchedule();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "goat-cron-new-session-"));
     const storage = new Storage({
       dbPath: path.join(root, "test.db"),
@@ -957,7 +1018,10 @@ describe("deterministic autonomous Chat child admission", () => {
           enabled: true,
         } as CronJobRecord,
         runId: CRON_TOKEN.runId,
-        config: { prompt: "Review the external repositories." },
+        config: {
+          prompt: "Review the external repositories.",
+          createdBy: { operatorId: "fixture-operator", permissionProfileId: "fixture-creator" },
+        },
         cronRun: CRON_TOKEN,
       };
       const first = await runCronAgentTurn(deps, input);
@@ -987,6 +1051,7 @@ describe("deterministic autonomous Chat child admission", () => {
   it("preserves an unavailable session-store failure while replaying a historical cron run", async () => {
     const failure = new Error("session store unavailable");
     const { deps, traces, prepareAgentChatTurn, createDurableRun } = buildDeps({
+      isFeatureEnabled: (flag) => flag === "durableKernelV1Enabled",
       getSession: vi.fn().mockRejectedValue(failure),
     });
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
@@ -1026,7 +1091,12 @@ describe("deterministic autonomous Chat child admission", () => {
     });
   });
 
-  it.skip("threads the canonical cron owner through stable prep, immutable payload, metadata, and outcome linkage", async () => {
+  it("threads the canonical cron owner through stable prep, immutable payload, metadata, and outcome linkage", async () => {
+    admitFixtureSchedule({
+      prompt: "Review the external repositories.",
+      sessionId: "session-cron",
+      deliverMode: "always",
+    });
     const { deps, prepareAgentChatTurn, createDurableRun, admitSystemChatTurn, bindDurableRun } = buildDeps();
     const job = {
       jobId: CRON_TOKEN.jobId,
@@ -1042,6 +1112,7 @@ describe("deterministic autonomous Chat child admission", () => {
       config: {
         prompt: "Review the external repositories.",
         sessionId: "session-cron",
+        createdBy: { operatorId: "fixture-operator", permissionProfileId: "fixture-creator" },
         deliverMode: "always",
       },
       cronRun: CRON_TOKEN,
@@ -1092,7 +1163,8 @@ describe("deterministic autonomous Chat child admission", () => {
     );
   });
 
-  it.skip("terminalizes a caught pre-bind failure and never redispatches the same occurrence", async () => {
+  it("terminalizes a caught pre-bind failure and never redispatches the same occurrence", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const { deps, prepareAgentChatTurn, createDurableRun, requestDurableRunProcessing } = buildDeps();
     createDurableRun
@@ -1110,7 +1182,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(requestDurableRunProcessing).not.toHaveBeenCalled();
   });
 
-  it.skip("adopts an existing deterministic child only when its immutable payload and audit owner match", async () => {
+  it("adopts an existing deterministic child only when its immutable payload and audit owner match", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const { deps, createDurableRun } = buildDeps();
     let canonicalRun: DurableRunRecord | undefined;
@@ -1127,7 +1200,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(canonicalRun?.runId).toBe(identity.durableRunId);
   });
 
-  it.skip("quarantines a terminal replay that lacks checkpoint-anchored runtime authority", async () => {
+  it("quarantines a terminal replay that lacks checkpoint-anchored runtime authority", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const harness = buildDeps();
     await enqueueAutonomousChatTurn(harness.deps, deterministicInput(identity));
@@ -1149,7 +1223,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(harness.requestDurableRunProcessing).toHaveBeenCalledOnce();
   });
 
-  it.skip("quarantines a legacy deterministic child without a v2 mutation admission", async () => {
+  it("quarantines a legacy deterministic child without a v2 mutation admission", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity({
       ...CRON_TOKEN,
       runId: "cron-run-legacy-unadmitted",
@@ -1175,7 +1250,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(harness.requestDurableRunProcessing).toHaveBeenCalledOnce();
   });
 
-  it.skip("replays a real capability-bound Storage run parked for approval with runtime metadata intact", async () => {
+  it("replays a real capability-bound Storage run parked for approval with runtime metadata intact", async () => {
+    admitFixtureSchedule();
     const harness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-real-waiting",
@@ -1243,7 +1319,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("replays a real terminalized and post-commit-settled Storage run without redispatch", async () => {
+  it("replays a real terminalized and post-commit-settled Storage run without redispatch", async () => {
+    admitFixtureSchedule();
     const harness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-real-terminal",
@@ -1331,7 +1408,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("accepts a completed durable run whose canonical terminal trace is partial", async () => {
+  it("accepts a failed durable run whose canonical terminal trace is partial", async () => {
+    admitFixtureSchedule();
     const harness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-real-partial",
@@ -1340,15 +1418,15 @@ describe("deterministic autonomous Chat child admission", () => {
     try {
       const first = await enqueueAutonomousChatTurn(harness.deps, harness.input);
       await finalizeRealAutonomousRun(harness, "partial");
+      expect(harness.storage.durableRuns.getRun(harness.identity.durableRunId).metadata?.outputText).toBeUndefined();
 
       expect(await enqueueAutonomousChatTurn(harness.deps, harness.input)).toEqual(first);
       const run = harness.storage.durableRuns.getRun(harness.identity.durableRunId);
       expect(run).toMatchObject({
-        status: "completed",
+        status: "failed",
         metadata: {
-          outputText: "Canonical autonomous completion.",
           chatTurnRuntimeAuthority: {
-            material: { durableStatus: "completed", traceStatus: "partial" },
+            material: { durableStatus: "failed", traceStatus: "partial" },
           },
         },
       });
@@ -1359,7 +1437,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("rejects malformed seals, unanchored checkpoints, stale generations, stale output, and stray finalizers", async () => {
+  it("rejects malformed seals, unanchored checkpoints, stale generations, stale output, and stray finalizers", async () => {
+    admitFixtureSchedule();
     const waitingHarness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-runtime-adversarial-waiting",
@@ -1501,7 +1580,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("accepts only exact pending or settled linked-finalization evidence", async () => {
+  it("accepts only exact pending or settled linked-finalization evidence", async () => {
+    admitFixtureSchedule();
     const harness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-runtime-linked-finalization",
@@ -1597,7 +1677,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("fails closed on capability identity, trace, catalog, binding, and permission drift", async () => {
+  it("fails closed on capability identity, trace, catalog, binding, and permission drift", async () => {
+    admitFixtureSchedule();
     const harness = createRealAutonomousReplayHarness({
       ...CRON_TOKEN,
       runId: "cron-run-real-capability-drift",
@@ -1696,7 +1777,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("never cross-accepts failed and cancelled terminal trace authority", async () => {
+  it("never cross-accepts failed and cancelled terminal trace authority", async () => {
+    admitFixtureSchedule();
     for (const [index, status, conflictingTraceStatus] of [
       [11, "failed", "cancelled"],
       [12, "cancelled", "failed"],
@@ -1741,7 +1823,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("rejects conflicting terminal authority and current policy drift", async () => {
+  it("rejects conflicting terminal authority and current policy drift", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const terminalHarness = buildDeps();
     await enqueueAutonomousChatTurn(terminalHarness.deps, deterministicInput(identity));
@@ -1826,7 +1909,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(createDurableRun).not.toHaveBeenCalled();
   });
 
-  it.skip("converges retries on one real durable owner and refuses a conflicting immutable payload", async () => {
+  it("converges retries on one real durable owner and refuses a conflicting immutable payload", async () => {
+    admitFixtureSchedule();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-cron-chat-admission-"));
     const storage = new Storage({
       dbPath: path.join(root, "gateway.db"),
@@ -1875,7 +1959,8 @@ describe("deterministic autonomous Chat child admission", () => {
     }
   });
 
-  it.skip("fails closed before trace, stream, or processing when a stable durable id has conflicting ownership", async () => {
+  it("fails closed before trace, stream, or processing when a stable durable id has conflicting ownership", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const { deps, createDurableRun, persistChatStreamChunk, requestDurableRunProcessing } = buildDeps();
     createDurableRun.mockImplementation((input) => ({
@@ -1893,7 +1978,8 @@ describe("deterministic autonomous Chat child admission", () => {
     expect(requestDurableRunProcessing).not.toHaveBeenCalled();
   });
 
-  it.skip("fails closed when prep returns ids outside the canonical admission", async () => {
+  it("fails closed when prep returns ids outside the canonical admission", async () => {
+    admitFixtureSchedule();
     const identity = buildCronChatAdmissionIdentity(CRON_TOKEN);
     const prepareAgentChatTurn = vi.fn(async () =>
       buildPrepared("session-cron", "Review the external repositories.", {
@@ -1936,7 +2022,10 @@ describe("deterministic autonomous Chat child admission", () => {
     const createCronInboxTask = vi.fn((_job: CronJobRecord, options?: { taskId?: string }) => ({
       taskId: options?.taskId ?? "random-inbox-task",
     }));
-    const { deps, createDurableRun } = buildDeps({ createCronInboxTask });
+    const { deps, createDurableRun } = buildDeps({
+      createCronInboxTask,
+      isFeatureEnabled: (flag) => flag === "durableKernelV1Enabled",
+    });
     const job = {
       jobId: CRON_TOKEN.jobId,
       name: "Weekly review",
@@ -2116,7 +2205,8 @@ describe("deterministic autonomous Chat child admission", () => {
     await expect(runHeartbeatSweep(deps)).rejects.toThrow(/cursor did not advance/u);
   });
 
-  it.skip("uses real storage to replay a live occurrence and terminalize only expired unbound startup work", async () => {
+  it("uses real storage to replay a live occurrence and terminalize only expired unbound startup work", async () => {
+    admitFixtureSchedule();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-autonomous-session-admission-"));
     const storage = new Storage({
       dbPath: path.join(root, "gateway.db"),
