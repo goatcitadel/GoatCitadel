@@ -36,8 +36,13 @@ describe("errand overlay", () => {
   const profileDirs: string[] = [];
 
   beforeAll(async () => {
-    server = http.createServer((_req, res) => {
+    server = http.createServer((req, res) => {
       res.setHeader("content-type", "text/html");
+      if (req.url === "/strict-styles") {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'self'");
+        res.end('<!doctype html><body><button id="buy">View details</button></body>');
+        return;
+      }
       res.end(PAGE_HTML);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -273,6 +278,32 @@ describe("errand overlay", () => {
       Math.min(0.005, peopleDifference / 4),
     );
     expect((await browser.overlay.snapshot()).displayed, "the overlay is restored after the capture").toBe(true);
+  }, 60_000);
+
+  it("keeps the controls visible to people and out of captures on a page that forbids inline styles", async () => {
+    const { browser, events } = await openErrand();
+    const page = browser.page();
+    await page.goto(`${baseUrl}strict-styles`);
+    const reference = await browser.captureForPeople();
+    await browser.overlay.render(drivingState());
+    const people = await browser.captureForPeople();
+    expect(await differingRatio(reference, people)).toBeGreaterThan(0.002);
+    for (let i = 0; i < 2; i += 1) {
+      expect(await differingRatio(reference, await browser.captureForModel())).toBe(0);
+      expect((await browser.overlay.snapshot()).displayed).toBe(true);
+    }
+    const { controls } = await browser.overlay.snapshot();
+    expect(controls.stop).toBeDefined();
+    const stop = controls.stop!;
+    await page.mouse.click(stop.x + stop.width / 2, stop.y + stop.height / 2);
+    await expect.poll(() => events.slice()).toEqual([{ type: "stop" }]);
+    // The site's own content policy still applies.
+    expect(
+      await page.locator("#buy").evaluate((node) => {
+        node.setAttribute("style", "display: none");
+        return getComputedStyle(node).display;
+      }),
+    ).not.toBe("none");
   }, 60_000);
 
   it("re-applies the last state after navigation", async () => {
