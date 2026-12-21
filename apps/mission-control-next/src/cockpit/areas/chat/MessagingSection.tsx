@@ -118,8 +118,7 @@ function ChannelItem({
  * Chat's Messaging area: the channels connected to this workspace, with the conversations people hold through each
  * one indented under it. The Gateway builds the overview, so status, titles and new-message counts are shown as
  * given. Loading and failure are plain text rather than live regions: this area refreshes on its own.
- * `onNavigate` runs after either Add link has taken the operator on (see `NativeOwnerLink`), so a sheet holding this
- * section can close.
+ * `onNavigate` closes the sheet after the header's Add link navigates (see `NativeOwnerLink`).
  */
 export function MessagingSection({
   workspaceId,
@@ -155,10 +154,7 @@ export function MessagingSection({
           ))}
         </ul>
       ) : channels ? (
-        <div className="flex items-center justify-between gap-2 px-2 py-1">
-          <p className="text-xs text-fg-muted">No channels yet</p>
-          <AddChannelLink workspaceId={workspaceId} onNavigate={onNavigate} />
-        </div>
+        <p className="px-2 py-1 text-xs text-fg-muted">No channels yet</p>
       ) : overview.isError ? (
         <div className="px-2 py-1 text-xs text-fg-muted">
           <p>Couldn't load your channels.</p>
