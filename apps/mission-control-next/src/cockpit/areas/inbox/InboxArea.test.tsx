@@ -804,6 +804,40 @@ it("keeps triage selection and owner focus beyond the window without resolving a
   client.clear();
 });
 
+it.each(["operator", "browser_local"] as const)("marks only matching notices read (%s)", async (scope) => {
+  const data = updateProjection();
+  const hidden: OperatorInboxItem = {
+    ...update,
+    id: "completed_background_run:report",
+    kind: "completed_background_run",
+    source: { workspaceId: "default", runId: "report" },
+    title: "Background run",
+  };
+  data.items.push(hidden);
+  if (scope === "operator") {
+    data.readStatus = { scope, scopeId: "operator-a" };
+    apiMocks.markRead.mockResolvedValue({ acknowledged: [update], skipped: [] });
+  }
+  await renderUpdates(new QueryClient());
+  const kind = container.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    kind.value = update.kind;
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(container.textContent).toContain("1 unread · 0 read from shown notices");
+  await clickButton("Mark all shown notices read");
+  if (scope === "operator") {
+    expect(apiMocks.markRead).toHaveBeenCalledExactlyOnceWith("default", [{ id: update.id, version: update.version }]);
+  } else {
+    expect(kind.value).toBe(update.kind);
+    expect(isInboxUpdateViewed(inboxMock.installation, "default", update)).toBe(true);
+    expect(isInboxUpdateViewed(inboxMock.installation, "default", hidden)).toBe(false);
+    expect(container.textContent).toContain("Show read notices (1)");
+    await clickButton("Clear filters");
+    expect(container.textContent).toContain(hidden.title);
+  }
+});
+
 it("acknowledges only shown update references and reports skipped operator receipts", async () => {
   const data = updateProjection();
   data.readStatus = { scope: "operator", scopeId: "operator-a" };
@@ -1433,6 +1467,8 @@ describe("decision focus, shortcuts, filters and expiry (IN-05, IN-07, IN-08, IN
     expect(container.textContent).toContain("Nothing here matches the filters.");
     await choose("Kind", "all");
     await choose("Risk", "caution");
+    expect(count("updates")).toBe("0 of at least 3 shown");
+    expect(container.textContent).not.toContain("Mark all shown notices read");
     expect(summary()).toBe("1 of 3 loaded items shown. Sorted by risk, then expiry, then age.");
     expect([...container.querySelectorAll("[data-inbox-item] h3")].map((node) => node.textContent)).toEqual([
       "Second write",
