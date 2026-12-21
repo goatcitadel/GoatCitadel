@@ -119,6 +119,65 @@ describe("useDurableBackgroundTaskRail", () => {
     vi.useRealTimers();
   });
 
+  it("accepts a four-second read without starting another when the three-second poll fires", async () => {
+    vi.useFakeTimers();
+    const slow = deferred<DurableBackgroundTaskRailResponse>();
+    mockedFetch.mockReturnValue(slow.promise);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness parentRunId="run-a" />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    await act(async () => slow.resolve(snapshot("run-a")));
+    expect(text(renderer)).toBe("run-a");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
+
+  it("pauses after a permanent error and resumes polling after a manual retry", async () => {
+    vi.useFakeTimers();
+    const running = snapshot("run-a");
+    running.parent.status = "running";
+    mockedFetch
+      .mockRejectedValueOnce(new ApiRequestError("Missing", { method: "GET", path: "/rail", kind: "http", status: 404 }))
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new ApiRequestError("Busy", { method: "GET", path: "/rail", kind: "http", status: 503 }))
+      .mockResolvedValue(snapshot("run-a"));
+    let owner!: DurableBackgroundTaskRailState;
+    function Capture() {
+      owner = useDurableBackgroundTaskRail({ parentRunId: "run-a", workspaceId: "workspace-a", sessionId: "session-a" });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Capture />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    expect(owner.error).toContain("No background-task rail");
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(owner.snapshot).toBe(running);
+    expect(owner.error).toContain("503");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(owner.snapshot?.parent.status).toBe("completed");
+    expect(owner.error).toBeNull();
+    act(() => renderer.unmount());
+  });
+
   it("does not let a stale response from a prior selected run overwrite the current scope", async () => {
     const first = deferred<DurableBackgroundTaskRailResponse>();
     const second = deferred<DurableBackgroundTaskRailResponse>();
@@ -132,6 +191,7 @@ describe("useDurableBackgroundTaskRail", () => {
     await act(async () => {
       renderer.update(<Harness parentRunId="run-b" />);
     });
+    expect(mockedFetch.mock.calls[0]![2]?.signal?.aborted).toBe(true);
     await act(async () => second.resolve(snapshot("run-b")));
     expect(text(renderer)).toBe("run-b");
 
@@ -235,6 +295,7 @@ describe("useDurableBackgroundTaskRail", () => {
       controlled = await captured!.control("watcher-1", "cancel");
     });
     expect(controlled).toBe(true);
+    expect(mockedFetch.mock.calls[1]![2]?.signal?.aborted).toBe(true);
 
     // The masked poll response settles: it must neither clobber the control
     // rail nor leave `refreshing` stuck true forever.

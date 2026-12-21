@@ -5,6 +5,7 @@ import {
   fetchDurableBackgroundTaskRail,
 } from "@goatcitadel/mission-control-shared/api/durable";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/client";
+import { shouldRetrySafeRequest } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { SHELL_NAVIGATION_EVENTS } from "../../app/shell-transition";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -114,18 +115,24 @@ export function useDurableBackgroundTaskRail(input: {
     parentRunId && sessionId && workspaceId
       ? `${installation}\u0000${parentRunId}\u0000${workspaceId}\u0000${sessionId}`
       : "";
-  const [snapshot, setSnapshot] = useState<DurableBackgroundTaskRailResponse | null>(null);
+  const [observation, setObservation] = useState<{ view: object; snapshot: DurableBackgroundTaskRailResponse } | null>(null);
   const [loading, setLoading] = useState(Boolean(scopeKey));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const requestSequence = useRef(0);
-  const currentSnapshot = useRef(snapshot);
-  currentSnapshot.current = snapshot;
+  const [pollPaused, setPollPaused] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const cancelRead = useCallback(() => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+  }, []);
   const mounted = useRef(true);
   const [, renewView] = useReducer((revision: number) => revision + 1, 0);
   const view = useRef({ scopeKey, token: {} });
   if (view.current.scopeKey !== scopeKey) view.current = { scopeKey, token: {} };
   const renderedView = view.current.token;
+  const snapshot = observation?.view === renderedView ? observation.snapshot : null;
+  const currentSnapshot = useRef(snapshot);
+  currentSnapshot.current = snapshot;
   const consumed = useRef(new WeakSet<object>());
   const dismissed = useRef(new WeakSet<object>());
   const activeReview = useRef<BackgroundTaskControlReview | null>(null);
@@ -145,8 +152,8 @@ export function useDurableBackgroundTaskRail(input: {
     mounted.current = true;
     const invalidate = () => {
       view.current = { ...view.current, token: {} };
-      requestSequence.current += 1;
-      setSnapshot(null);
+      cancelRead();
+      setObservation(null);
       // An already-empty snapshot cannot schedule a render by itself.
       renewView();
     };
@@ -154,12 +161,11 @@ export function useDurableBackgroundTaskRail(input: {
       for (const event of SHELL_NAVIGATION_EVENTS) window.addEventListener(event, invalidate);
     return () => {
       mounted.current = false;
-      requestSequence.current += 1;
       view.current = { ...view.current, token: {} };
       if (typeof window !== "undefined")
         for (const event of SHELL_NAVIGATION_EVENTS) window.removeEventListener(event, invalidate);
     };
-  }, []);
+  }, [cancelRead]);
 
   const review = useCallback(
     (watcherId: string): BackgroundTaskControlReview | null => {
@@ -197,21 +203,26 @@ export function useDurableBackgroundTaskRail(input: {
   );
 
   const refresh = useCallback(async () => {
-    if (!parentRunId || !sessionId || !workspaceId || !isCurrent()) return;
-    const requestId = ++requestSequence.current;
+    // A timer tick must never supersede a slower, still-current read.
+    if (!parentRunId || !sessionId || !workspaceId || !isCurrent() || inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
     setRefreshing(true);
     try {
       // A fresh read must not join a transport started before a committed control.
       const next = await fetchDurableBackgroundTaskRail(
         parentRunId,
         { workspaceId, sessionId },
-        { signal: new AbortController().signal },
+        { signal: controller.signal },
       );
-      if (requestId !== requestSequence.current || !isCurrent()) return;
-      setSnapshot(next);
+      if (controller.signal.aborted || !isCurrent()) return;
+      setObservation({ view: renderedView, snapshot: next });
+      setPollPaused(false);
       setError(null);
     } catch (caught) {
-      if (requestId !== requestSequence.current || !isCurrent()) return;
+      if (controller.signal.aborted || !isCurrent()) return;
+      const description = describeApiError(caught, "Background-task state could not be loaded.");
+      setPollPaused(isApiRequestError(caught) && !(description.retryable ?? shouldRetrySafeRequest("GET", caught)));
       // A valid parent run with no child watchers returns a successful empty
       // rail; a 404 means the run is missing or outside this workspace/session
       // scope, so it MUST stay an error — but as an operator sentence, not the
@@ -223,35 +234,37 @@ export function useDurableBackgroundTaskRail(input: {
             : `Background-task state could not be loaded (HTTP ${caught.status ?? "error"}).`,
         );
       } else {
-        setError(describeApiError(caught, "Background-task state could not be loaded.").summary);
+        setError(description.summary);
       }
     } finally {
-      if (requestId === requestSequence.current && isCurrent()) {
+      if (inFlight.current === controller) inFlight.current = null;
+      if (!controller.signal.aborted && isCurrent()) {
         setLoading(false);
         setRefreshing(false);
       }
     }
-  }, [isCurrent, parentRunId, sessionId, workspaceId]);
+  }, [isCurrent, parentRunId, renderedView, sessionId, workspaceId]);
 
   useEffect(() => {
-    requestSequence.current += 1;
-    setSnapshot(null);
+    setObservation(null);
+    setPollPaused(false);
     setError(null);
     setLoading(Boolean(scopeKey));
     setRefreshing(false);
     if (!scopeKey) return;
     void refresh();
-  }, [refresh, scopeKey]);
+    return cancelRead;
+  }, [cancelRead, refresh, scopeKey]);
 
   const shouldPoll = snapshot
     ? !isTerminalStatus(snapshot.parent.status) ||
       snapshot.tasks.some((task) => !isTerminalStatus(task.canonicalStatus))
     : Boolean(scopeKey);
   useEffect(() => {
-    if (!scopeKey || !shouldPoll) return;
+    if (!scopeKey || !shouldPoll || pollPaused) return;
     const timer = setInterval(() => void refresh(), ACTIVE_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [refresh, scopeKey, shouldPoll]);
+  }, [pollPaused, refresh, scopeKey, shouldPoll]);
 
   const control = useCallback(
     async (
@@ -300,14 +313,11 @@ export function useDurableBackgroundTaskRail(input: {
           throw new Error("The control receipt identifies another child run.");
         publish(requestScopeKey);
         if (!isCurrent()) return false;
-        requestSequence.current += 1;
-        // The bump masks any in-flight refresh's sequence-guarded `.finally`,
-        // so this commit must settle the flags that refresh can no longer
-        // clear: when the control rail ends polling (everything terminal)
-        // while a poll refresh is in flight, `refreshing` would otherwise
-        // stick true forever. A committed rail also means the scope is past
-        // its initial load, so `loading` drops at this choke point too.
-        setSnapshot(result.rail);
+        // The receipt supersedes a pre-control read, including its loading flags.
+        cancelRead();
+        setObservation({ view: renderedView, snapshot: result.rail });
+        setError(null);
+        setPollPaused(false);
         setLoading(false);
         setRefreshing(false);
         return true;
@@ -322,12 +332,13 @@ export function useDurableBackgroundTaskRail(input: {
             : "The background control outcome is unconfirmed. Further controls are locked; inspect the canonical run evidence before taking another action.",
         });
         if (isCurrent()) {
+          cancelRead();
           void refresh();
         }
         return false;
       }
     },
-    [isCurrent, isReviewCurrent, parentRunId, refresh, review, scopeKey, sessionId, workspaceId],
+    [cancelRead, isCurrent, isReviewCurrent, parentRunId, refresh, renderedView, review, scopeKey, sessionId, workspaceId],
   );
 
   return {

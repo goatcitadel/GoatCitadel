@@ -72,7 +72,7 @@ function LineageInspection(props: { runId: string; sessionId: string; workspaceI
 
 function LineageSnapshot({ runId, sessionId, workspaceId }: { runId: string; sessionId: string; workspaceId: string }) {
   const rail = useDurableBackgroundTaskRail({ parentRunId: runId, sessionId, workspaceId });
-  const snapshot = !rail.error && !rail.loading && !rail.refreshing ? rail.snapshot : null;
+  const snapshot = !rail.error && !rail.loading ? rail.snapshot : null;
   const bound =
     snapshot &&
     snapshot.parent.runId === runId &&
@@ -83,9 +83,9 @@ function LineageSnapshot({ runId, sessionId, workspaceId }: { runId: string; ses
   return (
     <div className="grid min-w-0 gap-3">
       <Button size="sm" disabled={rail.loading || rail.refreshing} onClick={() => void rail.refresh()}>
-        Refresh lineage
+        {rail.refreshing && bound ? "Refreshing lineage…" : "Refresh lineage"}
       </Button>
-      {rail.loading || rail.refreshing ? (
+      {rail.loading || (rail.refreshing && !bound) ? (
         <p role="status" className="text-sm text-fg-muted">
           Reading run lineage…
         </p>
