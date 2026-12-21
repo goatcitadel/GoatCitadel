@@ -64,6 +64,23 @@ describe("BrowserErrandService remote hand-over", () => {
     await service.dispose();
   });
 
+  it("closes the window when a held press cannot be let go as the pause ends", async () => {
+    const { service, browser } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) });
+    browser.relayOperatorPointer = async (event) => {
+      browser.pointerEvents.push(event);
+      if (event.type === "up") throw new Error("page gone");
+    };
+    const running = service.run(errandRequest());
+    const errandId = await pausedErrandId(service);
+    await service.remote.relayPointer(errandId, { type: "down", x: 10, y: 20 }, "phone");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    browser.fireOverlay({ type: "hand_back" });
+    await running.catch(() => undefined);
+    expect(browser.close).toHaveBeenCalled();
+    warn.mockRestore();
+    await service.dispose();
+  });
+
   it("lets go of a press still held when the errand is handed back from the window", async () => {
     const { service, browser } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) });
     const running = service.run(errandRequest());

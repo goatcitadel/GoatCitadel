@@ -39,6 +39,8 @@ interface Press {
   y: number;
   capTimer: unknown;
   contactTimer: unknown;
+  /** Set once a release of this press failed: it now only takes a release, and why it was being let go. */
+  releaseFailed?: ErrandRemoteHoldEnd;
 }
 
 export interface ErrandRemotePointerOptions {
@@ -118,6 +120,11 @@ export class ErrandRemotePointer {
       case "move": {
         const press = this.press;
         if (!press) return { status: "refused", reason: "not_pressed" };
+        if (press.releaseFailed) {
+          // Being let go, not held: a move only tries the release again, and the press is over for the operator.
+          await this.release(press.releaseFailed).catch(() => undefined);
+          return { status: "refused", reason: "not_pressed" };
+        }
         this.timers.clearTimeout(press.contactTimer);
         this.press = { ...press, x: input.x, y: input.y, contactTimer: this.contactTimer() };
         await this.options.relay({ type: "move", x: input.x, y: input.y }, this.stillAllowed);
@@ -168,7 +175,7 @@ export class ErrandRemotePointer {
     if (!press) return undefined;
     this.timers.clearTimeout(press.capTimer);
     this.timers.clearTimeout(press.contactTimer);
-    this.press = { ...press, capTimer: undefined, contactTimer: undefined };
+    this.press = { ...press, capTimer: undefined, contactTimer: undefined, releaseFailed: press.releaseFailed ?? why };
     await this.options.relay({ type: "up", x: press.x, y: press.y });
     this.press = undefined;
     const heldMs = Math.max(0, this.timers.now() - press.since);

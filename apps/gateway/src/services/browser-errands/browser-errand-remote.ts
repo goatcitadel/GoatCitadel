@@ -106,6 +106,14 @@ export function startRemotePointer(
   return async () => {
     if (errand.remotePointer === pointer) delete errand.remotePointer;
     await pointer.end();
+    if (!pointer.isPressed()) return;
+    // The button could not be let go, so the page may still hold it down. Retire the window rather than let the errand
+    // go on with a held button; the errand ends as it does when its window closes.
+    // eslint-disable-next-line no-console -- bounded diagnostic; the window is retired and the errand says so.
+    console.warn("[goatcitadel] browser errand remote press could not be let go; closing its window", {
+      errandId: errand.view.errandId,
+    });
+    await browser.close().catch(() => undefined);
   };
 }
 
