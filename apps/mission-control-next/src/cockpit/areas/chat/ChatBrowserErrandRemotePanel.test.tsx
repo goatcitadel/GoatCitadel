@@ -214,6 +214,15 @@ describe("ChatBrowserErrandRemotePanel", () => {
     await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up", "up"]));
   });
 
+  it("shows a failed read of the live page without announcing it, since that read repeats", async () => {
+    api.fetchBrowserErrandRemoteScreen.mockReset().mockRejectedValue(new Error("The errand page could not be shown."));
+    await act(async () =>
+      root.render(<ChatBrowserErrandRemotePanel errandId="errand-1" onClose={onClose} onPauseEnded={onPauseEnded} />),
+    );
+    await vi.waitFor(() => expect(container.querySelector("p.text-status-failed:not([aria-live])")).not.toBeNull());
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("");
+  });
+
   it("announces a refused press in a live region", async () => {
     const surface = await mount();
     api.sendBrowserErrandPointer.mockRejectedValueOnce(Object.assign(refused("ended"), { said: "The pause ended." }));

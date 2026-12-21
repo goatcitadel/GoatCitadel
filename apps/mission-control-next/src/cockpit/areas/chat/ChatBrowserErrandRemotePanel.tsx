@@ -30,6 +30,7 @@ import {
   type Point,
   type ShownScreen,
 } from "./browser-errand-remote-input";
+import { ChatBrowserErrandRemoteErrors } from "./ChatBrowserErrandRemoteErrors";
 
 /** How often the page image refreshes while nothing is pressed, and while a press is held. */
 const SCREEN_IDLE_MS = 500;
@@ -96,8 +97,6 @@ export function ChatBrowserErrandRemotePanel(props: {
   /** Pointer steps reach the Gateway one at a time, in order. */
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** False once the panel closes: a press still queued then is never sent, while releases still go. */
-  // The error line below is an always-present live region, visually hidden but never display:none while empty, so a
-  // refusal is announced while focus stays on the page; the held-time readout stays outside it.
   const open = useRef(true);
   const ended = useRef(onPauseEnded);
   ended.current = onPauseEnded;
@@ -458,9 +457,7 @@ export function ChatBrowserErrandRemotePanel(props: {
         </span>
         <span>{holding ? `Lets go at ${REMOTE_HOLD_LIMIT_SECONDS} s` : "Live"}</span>
       </div>
-      <p aria-live="polite" className="mt-1.5 text-xs text-status-failed empty:sr-only">
-        {inputError ?? screenError}
-      </p>
+      <ChatBrowserErrandRemoteErrors input={inputError} screen={screenError} />
       <div className="mt-2.5 flex flex-wrap justify-between gap-2">
         <Button size="sm" variant="ghost" onClick={onClose}>
           Close
