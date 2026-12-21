@@ -20,11 +20,36 @@ Use a dedicated GitHub App installed on this repository alone with Contents read
 
 The manual release uses the accepted EXE bytes for x64 and ARM64. Windows cannot verify their publisher. Keep Windows protections enabled. There is no signing step, desktop install feed, release certificate, MSIX download or automatic fallback from the signed path. The signed workflow still uses `v1.0.0`. A tag for either path blocks the other.
 
-1. Keep both tag locks active. Finish the [candidate checklist](windows-1.0-candidate.md), including manual acceptance. Dispatch `release-controller.yml` on protected `main` with the full `candidate_commit`, `delivery=unsigned-manual` and `create_tag=false`. The controller checks the newest main run for each required workflow, the acceptance record, recorded attempts and all twelve upgrades. A newer RC tag run cannot replace main evidence. A failed or pending main run blocks the check.
+1. Keep both tag locks active. Finish the [candidate checklist](windows-1.0-candidate.md), including manual acceptance. Dispatch `release-controller.yml` on protected `main` with the full `candidate_commit`, `delivery=unsigned-manual`, `create_tag=false` and an empty `resume_from_run`. The controller checks the newest main run for each required workflow, the acceptance record, recorded attempts and all twelve upgrades. The `release-proof-result` check must belong to the selected main proof run’s check suite. A newer RC tag run cannot replace main evidence. A failed or pending main run blocks the check.
 2. Review the package artifact and controller summary. Expect exactly two installers, two matching SHA-256 sidecars, `goatcitadel-v1.0.0.cyclonedx.json`, `INSTALL.md`, `windows-unsigned.json` and `SHA256SUMS`. Run `sha256sum --check --strict SHA256SUMS` from the extracted root. The publication digest is the SHA-256 of `SHA256SUMS` itself. The seven entries bind the exact distributed files. Verify the [manual guide](windows-unsigned.md) and match both installers to acceptance. The record's logical `v1.0.0` comparison value creates no tag.
 3. Stop here until an independent reviewer, the App and both protected environments are ready and the owner explicitly authorizes Stable. Verify the [repository policy](windows-1.0-candidate.md#repository-controls), including `SOLO_MAINTAINER_TEAM_ID`, immutable releases and read access for the policy check. If needed, supply a read-only `UNSIGNED_POLICY_READ_TOKEN` in `unsigned-release`. The preview publication flag does not authorize Stable.
 4. For the approved window only, permit the dedicated App to create **only** the bare `1.0.0` tag. Keep updates and deletions locked and retain the entire `v*` freeze. Set repository variable `GOATCITADEL_MANUAL_STABLE_ENABLED=true` and controller environment variable `GOATCITADEL_RELEASE_TAG_AUTHORIZATION=1.0.0@<commit>`. Start a fresh run with `delivery=unsigned-manual` and `create_tag=true`. Review the new package and exact commit before approving `release-controller`. Restore the full creation lock and clear tag authorization immediately after the attempt. Stop and inspect GitHub on any ambiguity. Never move, replace or delete a tag to retry.
 5. Wait for the tag's own full release proof. For separate publication approval, independently verify **this run's** artifact, including the regenerated SBOM. Set `GOATCITADEL_MANUAL_STABLE_APPROVAL` in `unsigned-release` to `1.0.0@<commit>:<digest>` for those exact bytes before approving the waiting job. A changed attempt, failed check, moved main, missing tag or existing draft blocks publication. The job verifies the draft, publishes it as the latest non-prerelease, then verifies immutability and downloads all eight files again. Clear the approval and enable flag. Stop for investigation on any failure. A failed final readback may follow a successful publication.
+
+### If publication is interrupted
+
+Keep the tag locked. First check GitHub for a release or draft under either spelling of 1.0.0. If a draft exists, stop and reconcile its ID and contents. The controller never replaces a draft. If publication happened, use the read-only check below.
+
+If only the bare tag exists, an authorized operator may start a fresh `unsigned-manual` run on the same protected commit. Keep `create_tag=false` and supply the interrupted controller’s numeric ID as `resume_from_run`. This is an explicit request for publication. The original first attempt must show successful manual staging and tag creation, followed by interruption or failure. A different commit, conflicting signed tag or incomplete authorization history stops recovery. Keep the App exception closed and leave tag authorization unset.
+
+Review all evidence and the freshly staged digest. Commit and installer hashes must still match. Authorize this one recovery in `unsigned-release` with `GOATCITADEL_MANUAL_STABLE_ENABLED=true` at repository scope and environment approval `1.0.0@<commit>:<digest>:resume-<original-run-id>-<new-run-id>`. Clear both after the attempt. This path never mints an App token. A normal approval cannot be reused for recovery.
+
+For an already public release, obtain the exact approved package from the publisher’s staging artifact. In its extracted directory, set `DIGEST` to the independently recorded SHA-256 of `SHA256SUMS` and `COMMIT` to the approved full commit. Run this read-only check in Bash with the GitHub CLI. It works even after `main` moves.
+
+```bash
+set -euo pipefail
+repo=goatcitadel/GoatCitadel
+[[ "$DIGEST" =~ ^[0-9a-f]{64}$ && "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(gh api "repos/$repo/git/ref/tags/1.0.0" --jq '.object.sha')" == "$COMMIT" ]]
+gh api "repos/$repo/releases/tags/1.0.0" | jq -e '.immutable and (.draft == false) and (.prerelease == false) and (.assets | length == 8)'
+[[ "$(sha256sum SHA256SUMS)" == "$DIGEST  SHA256SUMS" ]]
+sha256sum --check --strict SHA256SUMS
+public=$(mktemp -d)
+gh release download 1.0.0 --repo "$repo" --dir "$public"
+diff --recursive --no-dereference . "$public"
+```
+
+Keep the downloaded files and command results with the incident record. If anything differs, stop promotion and investigate the public bytes.
 
 ## Optional signed release only
 

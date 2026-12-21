@@ -74,8 +74,15 @@ export async function publishManual(env, gh, directory, recheck = confirmManualP
   assert.equal(env.GITHUB_REF_PROTECTED, "true");
   assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
   assert.equal(env.GITHUB_RUN_ATTEMPT, "1");
-  assert.equal(env.APPROVAL, tag + "@" + commit + ":" + digest, "Missing exact manual publication approval.");
   const proof = JSON.parse(env.SNAPSHOT);
+  const resume = env.RESUME_FROM_RUN ?? "";
+  assert.equal(resume, String(proof.resumeRun ?? ""), "Recovery scope mismatch.");
+  if (resume) {
+    assert.match(resume, /^[1-9][0-9]*$/u);
+    assert.match(env.GITHUB_RUN_ID, /^[1-9][0-9]*$/u);
+  }
+  const authority = tag + "@" + commit + ":" + digest + (resume ? ":resume-" + resume + "-" + env.GITHUB_RUN_ID : "");
+  assert.equal(env.APPROVAL, authority, "Missing exact manual publication approval.");
   assert.equal(proof.commit, commit);
   const hashes = await verifyManualPackage(directory, digest, proof);
   const get = (path, ...args) => JSON.parse(gh("api", "repos/" + repo + "/" + path, ...args));
@@ -136,11 +143,12 @@ export async function publishManual(env, gh, directory, recheck = confirmManualP
   assert.equal(published.id, draft.id);
   assert.equal(published.immutable, true);
   checkRelease(published, false);
-  assert.equal(get("releases/latest").id, draft.id);
-  await recheck(proof, get);
+  // Finish reading the public bytes even if main advances immediately after promotion.
   const downloaded = join(env.RUNNER_TEMP, "manual-stable-readback");
   gh("release", "download", tag, "--dir", downloaded);
   await verifyManualPackage(downloaded, digest, proof);
+  assert.equal(get("releases/latest").id, draft.id);
+  await recheck(proof, get);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -21,6 +21,10 @@ on:
         description: Request separate approval to create the selected stable tag
         type: boolean
         default: false
+      resume_from_run:
+        description: "Manual publication only. Interrupted controller run ID, with create_tag off. Leave empty for checks."
+        type: string
+        default: ""
 
 concurrency:
   group: stable-release-controller
@@ -66,6 +70,8 @@ jobs:
         env:
           CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
           RELEASE_DELIVERY: ${{ inputs.delivery }}
+          RESUME_FROM_RUN: ${{ inputs.resume_from_run }}
+          CREATE_TAG: ${{ inputs.create_tag }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release/release-controller.mjs
 
@@ -83,7 +89,7 @@ jobs:
       !cancelled() && needs.preflight.result == 'success' &&
       ((inputs.delivery == 'signed' && needs.manual-package.result == 'skipped') ||
        (inputs.delivery == 'unsigned-manual' && needs.manual-package.result == 'success')) &&
-      github.event_name == 'workflow_dispatch' && inputs.create_tag &&
+      github.event_name == 'workflow_dispatch' && inputs.resume_from_run == '' && inputs.create_tag &&
       github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == 1 && github.sha == inputs.candidate_commit
     environment: release-controller
@@ -173,6 +179,7 @@ jobs:
           }
           requireTrue(proof.runs.filter(run => run.file === 'release-installers.yml').length === 2,
             'Missing native candidate or installed live run.');
+          let mainProofSuite;
           for (const { id, file, latest, attempt } of proof.runs) {
             requireTrue(Number.isSafeInteger(id) && Number.isSafeInteger(attempt), 'Invalid proof run.');
             const run = await read(api + '/actions/runs/' + id);
@@ -182,6 +189,7 @@ jobs:
               ['workflow_dispatch', 'push', 'schedule'].includes(run.event) &&
               run.status === 'completed' && run.conclusion === 'success', 'Proof changed for ' + file);
             if (latest) {
+              if (file === 'verification-1-0-release-proof.yml') mainProofSuite = run.check_suite_id;
               const list = await read(api + '/actions/workflows/' + encodeURIComponent(file) +
                 '/runs?head_sha=' + sha + '&branch=main&per_page=100');
               const newest = list.workflow_runs.find(item => item.head_sha === sha && item.head_branch === 'main' &&
@@ -195,11 +203,14 @@ jobs:
           for (const rule of await read(api + '/rules/branches/main')) {
             if (rule.type === 'required_status_checks') required.push(...rule.parameters.required_status_checks);
           }
+          requireTrue(Number.isSafeInteger(mainProofSuite) && mainProofSuite > 0, 'Missing main proof check suite.');
           for (const { context, owner, id } of proof.checks) {
-            const result = await read(api + '/commits/' + sha + '/check-runs?filter=latest&per_page=100&check_name=' +
-              encodeURIComponent(context));
+            const scoped = context === 'release-proof-result' && owner === 15368;
+            const filter = scoped ? 'all' : 'latest';
+            const result = await read(api + '/commits/' + sha + '/check-runs?filter=' + filter +
+              '&per_page=100&check_name=' + encodeURIComponent(context));
             const check = result.check_runs.filter(item => item.app?.id === owner && item.name === context &&
-              item.head_sha === sha).sort((a, b) => b.id - a.id)[0];
+              item.head_sha === sha && (!scoped || item.check_suite?.id === mainProofSuite)).sort((a, b) => b.id - a.id)[0];
             requireTrue(result.total_count <= 100 && check?.id === id && check.status === 'completed' &&
               check.conclusion === 'success', 'Required check changed: ' + context);
           }
@@ -234,7 +245,10 @@ jobs:
   publish-manual:
     needs: [preflight, manual-package, create-tag]
     if: >-
-      needs.create-tag.result == 'success' && inputs.create_tag && inputs.delivery == 'unsigned-manual' &&
+      !cancelled() && needs.preflight.result == 'success' && needs.manual-package.result == 'success' &&
+      inputs.delivery == 'unsigned-manual' &&
+      ((needs.create-tag.result == 'success' && inputs.create_tag && inputs.resume_from_run == '') ||
+       (needs.create-tag.result == 'skipped' && !inputs.create_tag && inputs.resume_from_run != '')) &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
       github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.sha == inputs.candidate_commit
@@ -250,12 +264,18 @@ jobs:
       - name: Require independent approval for these eight files
         env:
           APPROVAL: ${{ vars.GOATCITADEL_MANUAL_STABLE_APPROVAL }}
+          RESUME_FROM_RUN: ${{ inputs.resume_from_run }}
           ENABLED: ${{ vars.GOATCITADEL_MANUAL_STABLE_ENABLED }}
           DIGEST: ${{ needs.manual-package.outputs.checksum }}
         run: |
           set -euo pipefail
           [[ "$ENABLED" == true && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$APPROVAL" == "1.0.0@$GITHUB_SHA:$DIGEST" ]]
+          if [[ -n "$RESUME_FROM_RUN" ]]; then
+            [[ "$RESUME_FROM_RUN" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+            [[ "$APPROVAL" == "1.0.0@$GITHUB_SHA:$DIGEST:resume-$RESUME_FROM_RUN-$GITHUB_RUN_ID" ]]
+          else
+            [[ "$APPROVAL" == "1.0.0@$GITHUB_SHA:$DIGEST" ]]
+          fi
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ github.sha }}
@@ -277,6 +297,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVAL: ${{ vars.GOATCITADEL_MANUAL_STABLE_APPROVAL }}
+          RESUME_FROM_RUN: ${{ inputs.resume_from_run }}
           DIGEST: ${{ needs.manual-package.outputs.checksum }}
           SNAPSHOT: ${{ needs.preflight.outputs.snapshot }}
         run: node scripts/release/windows-manual-stable.mjs

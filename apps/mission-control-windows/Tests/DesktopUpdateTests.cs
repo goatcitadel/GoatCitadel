@@ -58,14 +58,12 @@ public class DesktopUpdateTests
         using var manifest = JsonDocument.Parse(Manifest());
         Assert.IsNull(DesktopUpdatePolicy.ReadRelease(release, manifest.RootElement, "stable", "x64"));
         const string origin = "http://127.0.0.1:5173";
-        foreach (var action in new[] { "download", "install" })
+        var requests = new[] { "download", "install" }.Select(action => JsonSerializer.Serialize(new
         {
-            var request = JsonSerializer.Serialize(new
-            {
-                type = "goatcitadel.updates.request", requestId = Guid.NewGuid().ToString(), action, releaseTag = "1.0.0"
-            });
+            type = "goatcitadel.updates.request", requestId = Guid.NewGuid().ToString(), action, releaseTag = "1.0.0"
+        }));
+        foreach (var request in requests)
             Assert.IsNull(DesktopUpdatePolicy.ReadRequest(origin, origin, request));
-        }
     }
 
     [TestMethod]

@@ -48,12 +48,14 @@ function data() {
     run(604, "release-candidate-acceptance.yml"),
     run(605, "windows-unsigned-upgrades.yml"),
   ];
+  latest[2].check_suite_id = 456;
   const all = [...latest, ...Object.values(runs)];
   for (const item of all) item.head_branch = "main";
   const checks = ["fast", "lint", "Code Mode Sandbox Canary", "release-proof-result", "legacy", "extra"].map(
     (name, i) => ({
       name,
       id: 100 + i,
+      check_suite: { id: i === 3 ? 456 : 453 + i },
       app: { id: 15368 },
       head_sha: commit,
       status: "completed",
@@ -88,6 +90,8 @@ function data() {
       if (resource === "rules/branches/main") return this.rules;
       if (resource.startsWith("git/matching-refs/tags/")) return this.refs;
       if (resource.startsWith("commits/" + commit + "/check-runs?")) {
+        if (url.searchParams.get("check_name") === "release-proof-result")
+          assert.equal(url.searchParams.get("filter"), "all");
         const matches = checks.filter((item) => item.name === url.searchParams.get("check_name"));
         return { total_count: matches.length, check_runs: matches };
       }
@@ -101,9 +105,9 @@ function data() {
   return state;
 }
 
-function inspect(state, delivery = "signed") {
+function inspect(state, delivery = "signed", overrides = {}) {
   return inspectCandidate({
-    env: { ...env, RELEASE_DELIVERY: delivery },
+    env: { ...env, RELEASE_DELIVERY: delivery, ...overrides },
     version: "1.0.0",
     get: (path) => state.get(path),
     latestRun: state.last,
@@ -134,10 +138,17 @@ test("the read-only job is the default and the write job has an independent appr
   assert.match(workflow, /inputs\.delivery == 'unsigned-manual' && needs\.manual-package\.result == 'success'/u);
   assert.match(tagJob, /"\$ENABLED" == true && "\$AUTHORIZATION" == "1\.0\.0@\$GITHUB_SHA"/u);
   assert.match(tagJob, /"\$PACKAGE_TAG" == 1\.0\.0/u);
+  assert.match(tagJob, /inputs\.resume_from_run == '' && inputs\.create_tag/u);
+  assert.match(manualPublisher, /inputs\.delivery == 'unsigned-manual'/u);
   assert.match(
     manualPublisher,
-    /needs\.create-tag\.result == 'success' && inputs\.create_tag && inputs\.delivery == 'unsigned-manual'/u,
+    /needs\.create-tag\.result == 'success' && inputs\.create_tag && inputs\.resume_from_run == ''/u,
   );
+  assert.match(
+    manualPublisher,
+    /needs\.create-tag\.result == 'skipped' && !inputs\.create_tag && inputs\.resume_from_run != ''/u,
+  );
+  assert.match(manualPublisher, /resume-\$RESUME_FROM_RUN-\$GITHUB_RUN_ID/u);
   assert.match(manualPublisher, /environment: unsigned-release/u);
   assert.match(manualPublisher, /"\$APPROVAL" == "1\.0\.0@\$GITHUB_SHA:\$DIGEST"/u);
   assert.match(manualPublisher, /artifact-ids: \$\{\{ needs\.manual-package\.outputs\.artifact \}\}/u);
@@ -216,6 +227,157 @@ test("a newer RC tag cannot mask main or make a failed or pending main look gree
     const blocked = await exerciseWriter({ change: interleaved([tag, newer]) });
     assert.match(blocked.error.message, /superseded/u);
     assert.equal(blocked.writes.length, 0);
+  }
+});
+
+test("the release gate follows the main proof check suite, including during tag approval", async () => {
+  const tagCheck = (state) =>
+    state.checks.push({
+      ...state.checks[3],
+      id: 981,
+      check_suite: { id: 9001 },
+      conclusion: "failure",
+    });
+  const state = data();
+  tagCheck(state);
+  const proof = await inspect(state);
+  assert.equal(proof.checks.find((check) => check.context === "release-proof-result").id, 103);
+  const allowed = await exerciseWriter({ change: tagCheck });
+  assert.ifError(allowed.error);
+  assert.equal(allowed.writes.length, 1);
+  for (const mutation of [
+    (s) => {
+      s.last("verification-1-0-release-proof.yml").check_suite_id = undefined;
+    },
+    (s) => {
+      s.checks[3].check_suite = { id: 999 };
+    },
+    (s) => {
+      s.checks[3].status = "in_progress";
+    },
+    (s) => {
+      s.checks.push({ ...s.checks[3], id: 975, conclusion: "failure" });
+    },
+  ]) {
+    const change = (s) => {
+      tagCheck(s);
+      s.checks.at(-1).conclusion = "success";
+      mutation(s);
+    };
+    const failed = data();
+    change(failed);
+    await assert.rejects(inspect(failed));
+    const blocked = await exerciseWriter({ change });
+    assert.ok(blocked.error);
+    assert.equal(blocked.writes.length, 0);
+  }
+});
+
+function interruptedController() {
+  const s = data();
+  const controller = {
+    ...s.last("verification-1-0-release-proof.yml"),
+    id: 900,
+    run_attempt: 1,
+    event: "workflow_dispatch",
+    path: ".github/workflows/release-controller.yml",
+    status: "completed",
+    conclusion: "cancelled",
+  };
+  const jobs = ["manual-package / prepare", "create-tag", "publish-manual"].map((name) => ({
+    name,
+    run_id: 900,
+    head_sha: commit,
+    status: "completed",
+    conclusion: name === "publish-manual" ? "cancelled" : "success",
+  }));
+  const ref = { ref: "refs/tags/1.0.0", object: { type: "commit", sha: commit } };
+  const read = s.get.bind(s);
+  s.all.push(controller);
+  s.refs.push(ref);
+  s.get = (path) => {
+    if (path === "git/ref/tags/1.0.0") return ref;
+    if (path === "actions/runs/900/attempts/1/jobs?per_page=100") return { total_count: jobs.length, jobs };
+    if (path.includes("branch=1.0.0"))
+      return { workflow_runs: [{ ...s.latest[2], id: 700, event: "push", head_branch: "1.0.0" }] };
+    if (path === "git/matching-refs/tags/1.0.0" && !s.refs.includes(ref)) return [ref];
+    return read(path);
+  };
+  const run = (overrides = {}) =>
+    inspect(s, "unsigned-manual", {
+      RESUME_FROM_RUN: "900",
+      CREATE_TAG: "false",
+      GITHUB_RUN_ATTEMPT: "1",
+      ...overrides,
+    });
+  return { s, controller, jobs, ref, run };
+}
+
+test("only a fresh, separately requested recovery can reuse the exact controller-created manual tag", async () => {
+  const { s, controller, run } = interruptedController();
+  const original = await run();
+  assert.equal(original.resumeRun, 900);
+  assert.equal(original.tag, "1.0.0");
+  await confirmManualPublication(original, s.get);
+  await assert.rejects(inspect(s, "unsigned-manual"), /already exists/u);
+  await assert.rejects(inspect(s, "signed"), /already exists/u);
+  for (const override of [
+    { CREATE_TAG: "true" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { RELEASE_DELIVERY: "signed" },
+    { RESUME_FROM_RUN: "9/0" },
+    { RESUME_FROM_RUN: "1e2" },
+    { RESUME_FROM_RUN: "999999999999999999" },
+  ]) {
+    await assert.rejects(run(override));
+  }
+  controller.run_attempt = 2;
+  await assert.rejects(confirmManualPublication(original, s.get));
+});
+
+test("recovery refuses a conflicting tag, untrusted run, missing success or previous publication", async () => {
+  for (const mutate of [
+    ({ s }) => s.refs.push({ ref: "refs/tags/v1.0.0" }),
+    ({ ref }) => {
+      ref.object.sha = different;
+    },
+    ({ ref }) => {
+      ref.object.type = "tag";
+    },
+    ({ controller }) => {
+      controller.head_branch = "topic";
+    },
+    ({ controller }) => {
+      controller.head_sha = different;
+    },
+    ({ controller }) => {
+      controller.head_repository = { full_name: "a/fork" };
+    },
+    ({ controller }) => {
+      controller.path = ".github/workflows/other.yml";
+    },
+    ({ controller }) => {
+      controller.run_attempt = 2;
+    },
+    ({ controller }) => {
+      controller.conclusion = "success";
+    },
+    ({ jobs }) => {
+      jobs[0].conclusion = "skipped";
+    },
+    ({ jobs }) => {
+      jobs[1].conclusion = "failure";
+    },
+    ({ jobs }) => {
+      jobs[1].run_id = 2;
+    },
+    ({ jobs }) => {
+      jobs[2].conclusion = "success";
+    },
+  ]) {
+    const scenario = interruptedController();
+    mutate(scenario);
+    await assert.rejects(scenario.run());
   }
 });
 

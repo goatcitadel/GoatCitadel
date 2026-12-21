@@ -114,7 +114,9 @@ function fixture(t, modify = () => {}) {
       return;
     }
     if (action === "release" && verb === "download" && name === tag) {
+      state.downloaded = true;
       cpSync(directory, args.at(-1), { recursive: true });
+      if (state.corruptDownload) writeFileSync(join(args.at(-1), "INSTALL.md"), "changed");
       return;
     }
     assert.fail("Unexpected request " + args.join(" "));
@@ -214,12 +216,36 @@ test("a changed draft, missing approval evidence or moved main stops before publ
   }
 });
 
-test("changed bytes on final download surface an error without a second publication", async (t) => {
-  const { run, directory, writes } = fixture(t);
+test("a post-publication change of main cannot prevent verification of public downloads", async (t) => {
+  const { run, state, writes } = fixture(t);
   await assert.rejects(
     run({}, ({ checks }) => {
-      if (checks === 3) writeFileSync(join(directory, "INSTALL.md"), "changed");
+      if (checks === 3) throw new Error("main moved");
     }),
+    /main moved/u,
   );
+  assert.equal(state.downloaded, true);
+  assert.deepEqual(writes, ["draft", "publish"]);
+});
+
+test("recovery approval must explicitly bind both the interrupted and new controller run", async (t) => {
+  const { run, writes, env, proof } = fixture(t);
+  const resume = {
+    RESUME_FROM_RUN: "900",
+    GITHUB_RUN_ID: "901",
+    SNAPSHOT: JSON.stringify({ ...proof, resumeRun: 900 }),
+  };
+  await assert.rejects(run(resume), /approval/u);
+  await assert.rejects(run({ ...resume, RESUME_FROM_RUN: "902" }), /scope/u);
+  await assert.rejects(run({ ...resume, APPROVAL: env.APPROVAL + ":resume-900-899" }), /approval/u);
+  assert.deepEqual(writes, []);
+  await run({ ...resume, APPROVAL: env.APPROVAL + ":resume-900-901" });
+  assert.deepEqual(writes, ["draft", "publish"]);
+});
+
+test("changed bytes on final download surface an error without a second publication", async (t) => {
+  const { run, state, writes } = fixture(t);
+  state.corruptDownload = true;
+  await assert.rejects(run());
   assert.deepEqual(writes, ["draft", "publish"]);
 });
