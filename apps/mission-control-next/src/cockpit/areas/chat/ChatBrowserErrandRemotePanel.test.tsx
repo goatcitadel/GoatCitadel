@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   sendBrowserErrandPointer: vi.fn(),
   handBackBrowserErrand: vi.fn(),
   readBrowserErrandPointerRefusal: vi.fn(),
+  describeBrowserErrandPointerRefusal: vi.fn(),
 }));
 
 /** A Gateway 409 refusal, as the shared client reads it. */
@@ -37,6 +38,9 @@ beforeEach(() => {
   api.sendBrowserErrandPointer.mockResolvedValue({ status: "accepted" });
   api.handBackBrowserErrand.mockResolvedValue({ accepted: true });
   api.readBrowserErrandPointerRefusal.mockImplementation((error: { refusal?: string }) => error?.refusal);
+  api.describeBrowserErrandPointerRefusal.mockImplementation((error: { refusal?: string; said?: string }) =>
+    error?.refusal ? error.said : undefined,
+  );
 });
 
 afterEach(() => {
@@ -320,6 +324,22 @@ describe("ChatBrowserErrandRemotePanel", () => {
     expect(firstUp).not.toHaveProperty("pause");
     expect(secondDown!.gesture).not.toBe(firstDown!.gesture);
     expect(secondUp!.gesture).toBe(secondDown!.gesture);
+  });
+
+  it("shows the Gateway's own words for a refused press, and sends nothing more", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockRejectedValue(
+      Object.assign(new Error("This changed somewhere else. Refresh and try again."), {
+        refusal: "page_changed",
+        said: "The page changed. Look again, then press.",
+      }),
+    );
+    await act(async () => pointer(surface, "pointerdown", 170, 120));
+    await vi.waitFor(() => expect(container.textContent).toContain("The page changed. Look again, then press."));
+    expect(container.textContent).not.toContain("Refresh and try again");
+    expect(container.textContent).not.toContain("Holding");
+    await act(async () => pointer(surface, "pointerup", 170, 120));
+    expect(sent().map((input) => input.type)).toEqual(["down"]);
   });
 
   it("ends the press here when the page changed under it", async () => {

@@ -10,6 +10,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  describeBrowserErrandPointerRefusal,
   fetchBrowserErrandRemoteScreen,
   handBackBrowserErrand,
   readBrowserErrandPointerRefusal,
@@ -193,7 +194,7 @@ export function ChatBrowserErrandRemotePanel(props: {
             setInputError(undefined);
           } else if (refusal !== "not_pressed" || next.type !== "up") {
             // A release refused because nothing is pressed keeps the error that explains why (a refused press).
-            setInputError(describeApiError(error).summary);
+            setInputError(describeBrowserErrandPointerRefusal(error) ?? describeApiError(error).summary);
           }
           return undefined;
         }

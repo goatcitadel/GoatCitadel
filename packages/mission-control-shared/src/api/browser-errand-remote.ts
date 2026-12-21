@@ -81,6 +81,16 @@ export function readBrowserErrandPointerRefusal(error: unknown): BrowserErrandPo
 }
 
 /**
+ * What the Gateway said when it refused a pointer step ("The page changed. Look again, then press."), or undefined when
+ * the step failed for any other reason. A refusal's own words say what to do next; a generic conflict message does not.
+ */
+export function describeBrowserErrandPointerRefusal(error: unknown): string | undefined {
+  if (!readBrowserErrandPointerRefusal(error) || !isApiRequestError(error)) return undefined;
+  const message = (error.body as { error?: unknown } | undefined)?.error;
+  return typeof message === "string" && message.trim() ? message : undefined;
+}
+
+/**
  * Asks the paused errand to go on from this device, as Hand back in its browser window does. Accepted means the request
  * was taken: the errand lets go of any held press first, and its status shows whether it resumed or ended. `pause` is the
  * pause of the screen image you were looking at; a Hand back for another pause is refused.
