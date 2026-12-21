@@ -24,6 +24,13 @@ const TAP_MAX_MS = 400;
 type Point = { x: number; y: number };
 
 /** Where a pointer event lands on the page, in the page's own pixels, from where it lands on the scaled image. */
+/** A fresh random id for one press, so another device's press, or a later one here, is never mistaken for it. */
+function newGestureId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function toPagePoint(
   client: { clientX: number; clientY: number },
   box: { left: number; top: number; width: number; height: number },
@@ -70,11 +77,15 @@ export function ChatBrowserErrandRemotePanel(props: {
   const activePointer = useRef<number | undefined>(undefined);
   /** Counts presses, so a step queued for one press never acts on the next. */
   const gesture = useRef(0);
+  /** The Gateway's id for the current press: only this press, from this device, can drag or let go of it. */
+  const gestureId = useRef(newGestureId());
+  /** The page revision the shown image is of; a press names it so it lands only on that page. */
+  const shownPage = useRef<number | undefined>(undefined);
   /**
    * The newest move not sent yet, with the press it belongs to. A slow connection sends only the latest one, never a
    * backlog of stale moves.
    */
-  const pendingMove = useRef<{ point: Point; gesture: number } | undefined>(undefined);
+  const pendingMove = useRef<{ point: Point; gesture: number; id: string } | undefined>(undefined);
   /** The press whose move is waiting in the queue, if any. */
   const moveQueuedFor = useRef<number | undefined>(undefined);
   const lastPoint = useRef<Point>({ x: 0, y: 0 });
@@ -92,13 +103,14 @@ export function ChatBrowserErrandRemotePanel(props: {
     const controller = new AbortController();
     const read = async () => {
       try {
-        const blob = await fetchBrowserErrandRemoteScreen(errandId, controller.signal);
+        const screen = await fetchBrowserErrandRemoteScreen(errandId, controller.signal);
         if (cancelled) return;
-        if (!blob) {
+        if (!screen) {
           ended.current();
           return;
         }
-        const next = URL.createObjectURL(blob);
+        shownPage.current = screen.page;
+        const next = URL.createObjectURL(screen.image);
         if (currentUrl) URL.revokeObjectURL(currentUrl);
         currentUrl = next;
         setImageUrl(next);
@@ -138,7 +150,7 @@ export function ChatBrowserErrandRemotePanel(props: {
             return undefined;
           }
           pendingMove.current = undefined;
-          next = { type: "move", ...pending.point };
+          next = { type: "move", ...pending.point, gesture: pending.id };
         }
         try {
           const result = await sendBrowserErrandPointer(errandId, next);
@@ -148,7 +160,10 @@ export function ChatBrowserErrandRemotePanel(props: {
           const refusal = readBrowserErrandPointerRefusal(error);
           // The press this step belonged to is over on the errand's side (or never began there): end it here too, and
           // never press again on its own.
-          const pressEnded = next.type === "down" || (next.type === "move" && refusal === "not_pressed");
+          const pressEnded =
+            next.type === "down" ||
+            (next.type === "move" &&
+              (refusal === "not_pressed" || refusal === "not_yours" || refusal === "page_changed"));
           if (pressEnded && gesture.current === forGesture && pressed.current) {
             endLocally();
             setLetGoThere(refusal === "not_pressed");
@@ -171,11 +186,11 @@ export function ChatBrowserErrandRemotePanel(props: {
   const sendMove = useCallback(
     (point: Point) => {
       const current = gesture.current;
-      pendingMove.current = { point, gesture: current };
+      pendingMove.current = { point, gesture: current, id: gestureId.current };
       if (moveQueuedFor.current === current) return;
       moveQueuedFor.current = current;
       // One move per press waits in the queue at a time and reads that press's newest point when its turn comes.
-      void send({ type: "move", ...point }, current).catch(() => undefined);
+      void send({ type: "move", ...point, gesture: gestureId.current }, current).catch(() => undefined);
     },
     [send],
   );
@@ -198,7 +213,7 @@ export function ChatBrowserErrandRemotePanel(props: {
         pressed.current = false;
         activePointer.current = undefined;
         pendingMove.current = undefined;
-        void send({ type: "up", ...lastPoint.current });
+        void send({ type: "up", ...lastPoint.current, gesture: gestureId.current });
       }
     },
     [send],
@@ -229,6 +244,7 @@ export function ChatBrowserErrandRemotePanel(props: {
       // Intentionally ignored: a pointer the browser no longer tracks cannot be captured, and the press goes on.
     }
     gesture.current += 1;
+    gestureId.current = newGestureId();
     pressed.current = true;
     activePointer.current = event.pointerId;
     lastPoint.current = point;
@@ -237,7 +253,8 @@ export function ChatBrowserErrandRemotePanel(props: {
     setLetGoThere(false);
     setHeldNowMs(0);
     setPressedSince(Date.now());
-    void send({ type: "down", ...point });
+    // Aimed at the page in the image: if the page has changed since, the Gateway refuses it rather than press elsewhere.
+    void send({ type: "down", ...point, gesture: gestureId.current, page: shownPage.current });
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -259,7 +276,7 @@ export function ChatBrowserErrandRemotePanel(props: {
     const point = pointAt(event) ?? lastPoint.current;
     const since = pressedSince;
     setPressedSince(undefined);
-    void send({ type: "up", ...point }).then((result) => {
+    void send({ type: "up", ...point, gesture: gestureId.current }).then((result) => {
       // Only an accepted release reads as a tap or a hold; a failed one leaves its error showing instead.
       if (result?.status !== "accepted") return;
       setLastHeldMs(result.heldMs ?? (since === undefined ? undefined : Date.now() - since));

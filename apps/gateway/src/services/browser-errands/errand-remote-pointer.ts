@@ -11,15 +11,33 @@ import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
 export const ERRAND_REMOTE_HOLD_MAX_MS = 20_000;
 /** While pressed, the device sends a move at least this often; silence this long releases the press. */
 export const ERRAND_REMOTE_HOLD_CONTACT_MS = 3_000;
+/** When the pause ends, a held press must be let go within this long, or the errand's window is retired. */
+export const ERRAND_REMOTE_END_WAIT_MS = 5_000;
 
-export type ErrandRemotePointerInput = { type: "down" | "move" | "up" | "tap"; x: number; y: number };
+export type ErrandRemotePointerInput = {
+  type: "down" | "move" | "up" | "tap";
+  x: number;
+  y: number;
+  /**
+   * Who is pressing: the signed-in actor and the gesture their device started. A press is moved and let go only by the
+   * gesture that made it; another device or a later gesture gets `not_yours`.
+   */
+  owner?: string;
+  /** For a press or tap: the page revision of the screen image it was aimed at. */
+  page?: number;
+};
+
+export type ErrandRemotePointerRefusal = "already_pressed" | "not_pressed" | "not_yours" | "page_changed" | "ended";
 
 export type ErrandRemotePointerResult =
   | { status: "accepted"; heldMs?: number }
-  | { status: "refused"; reason: "already_pressed" | "not_pressed" | "ended" };
+  | { status: "refused"; reason: ErrandRemotePointerRefusal };
 
-/** Why a press ended: the operator let go, it hit the time cap, their device went quiet, or the pause ended. */
-export type ErrandRemoteHoldEnd = "released" | "timed_out" | "lost_contact" | "ended";
+/**
+ * Why a press ended: the operator let go, it hit the time cap, their device went quiet, the page it was on changed, or
+ * the pause ended.
+ */
+export type ErrandRemoteHoldEnd = "released" | "timed_out" | "lost_contact" | "page_changed" | "ended";
 
 export interface ErrandRemotePointerTimers {
   now(): number;
@@ -37,6 +55,9 @@ interface Press {
   since: number;
   x: number;
   y: number;
+  owner?: string;
+  /** The page revision the press landed on. */
+  page?: number;
   capTimer: unknown;
   contactTimer: unknown;
   /** Set once a release of this press failed: it now only takes a release, and why it was being let go. */
@@ -47,6 +68,11 @@ export interface ErrandRemotePointerOptions {
   relay(event: ErrandOperatorPointerEvent, stillAllowed?: () => boolean): Promise<void>;
   /** Checked again where a press or move reaches the page: false once the pause has ended. */
   stillAllowed?(): boolean;
+  /**
+   * The page's current revision, which changes when the errand's page navigates or another page takes over. When given,
+   * a press or tap lands only on the revision its screen image showed, and a held press is let go if the page changes.
+   */
+  pageRevision?(): number;
   /** Told once per press when it ends, however it ended. */
   onPressEnded?(heldMs: number, why: ErrandRemoteHoldEnd): void;
   timers?: ErrandRemotePointerTimers;
@@ -78,13 +104,25 @@ export class ErrandRemotePointer {
     return this.enqueue(() => this.applyNow(input, record));
   }
 
-  /** Ends the relay for good: a press still held is released (best effort), and later input is refused. */
-  public end(): Promise<void> {
+  /**
+   * Ends the relay for good: later input is refused, and a press still held is let go. Resolves true once nothing is
+   * held; false if the release failed or did not finish within `ERRAND_REMOTE_END_WAIT_MS` (input stalled ahead of it),
+   * so the caller can retire the window instead of waiting on it.
+   */
+  public end(): Promise<boolean> {
     this.ended = true;
-    return this.enqueue(() => this.release("ended")).then(
-      () => undefined,
-      () => undefined,
+    const letGo = this.enqueue(() => this.release("ended")).then(
+      () => true,
+      () => false,
     );
+    let timer: unknown;
+    const gaveUp = new Promise<boolean>((resolve) => {
+      timer = this.timers.setTimeout(() => resolve(false), ERRAND_REMOTE_END_WAIT_MS);
+    });
+    return Promise.race([letGo, gaveUp]).then((ok) => {
+      this.timers.clearTimeout(timer);
+      return ok && !this.isPressed();
+    });
   }
 
   private enqueue<T>(step: () => Promise<T>): Promise<T> {
@@ -99,8 +137,9 @@ export class ErrandRemotePointer {
   ): Promise<ErrandRemotePointerResult> {
     if (this.ended) return { status: "refused", reason: "ended" };
     switch (input.type) {
-      case "tap":
+      case "tap": {
         if (this.press) return { status: "refused", reason: "already_pressed" };
+        if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
         await record?.("tap");
         await this.pressAt(input);
         try {
@@ -112,8 +151,10 @@ export class ErrandRemotePointer {
           throw error;
         }
         return { status: "accepted" };
+      }
       case "down":
         if (this.press) return { status: "refused", reason: "already_pressed" };
+        if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
         await record?.("press");
         await this.pressAt(input);
         this.press = this.newPress(input);
@@ -121,19 +162,26 @@ export class ErrandRemotePointer {
       case "move": {
         const press = this.press;
         if (!press) return { status: "refused", reason: "not_pressed" };
+        if (press.owner !== input.owner) return { status: "refused", reason: "not_yours" };
         if (press.releaseFailed) {
           // Being let go, not held: a move only tries the release again, and the press is over for the operator.
           // A retry that fails reaches the caller: the press is still release-only, and the operator's device keeps it.
           await this.release(press.releaseFailed);
           return { status: "refused", reason: "not_pressed" };
         }
+        if (!this.onPageShown(press.page)) {
+          // The page under the press changed: let go there, and say so, rather than drag on another page.
+          await this.release("page_changed");
+          return { status: "refused", reason: "page_changed" };
+        }
         this.timers.clearTimeout(press.contactTimer);
         this.press = { ...press, x: input.x, y: input.y, contactTimer: this.contactTimer() };
-        await this.options.relay({ type: "move", x: input.x, y: input.y }, this.stillAllowed);
+        await this.options.relay({ type: "move", x: input.x, y: input.y }, this.stillOnPage(press.page));
         return { status: "accepted" };
       }
       case "up": {
         if (!this.press) return { status: "refused", reason: "not_pressed" };
+        if (this.press.owner !== input.owner) return { status: "refused", reason: "not_yours" };
         this.press = { ...this.press, x: input.x, y: input.y };
         const heldMs = await this.release("released");
         return { status: "accepted", heldMs };
@@ -144,15 +192,28 @@ export class ErrandRemotePointer {
   /** Fails closed once the pause has ended, including for input that waited in the queue meanwhile. */
   private readonly stillAllowed = (): boolean => !this.ended && this.options.stillAllowed?.() !== false;
 
-  private pressAt(input: { x: number; y: number }): Promise<void> {
-    return this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillAllowed);
+  /** True when no page check applies, or the page is still the revision given. A missing revision never matches. */
+  private onPageShown(page: number | undefined): boolean {
+    const revision = this.options.pageRevision;
+    return !revision || page === revision();
   }
 
-  private newPress(input: { x: number; y: number }): Press {
+  /** `stillAllowed`, and the page is still the one the press was aimed at, checked where the input reaches it. */
+  private stillOnPage(page: number | undefined): () => boolean {
+    return () => this.stillAllowed() && this.onPageShown(page);
+  }
+
+  private pressAt(input: ErrandRemotePointerInput): Promise<void> {
+    return this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillOnPage(input.page));
+  }
+
+  private newPress(input: ErrandRemotePointerInput): Press {
     return {
       since: this.timers.now(),
       x: input.x,
       y: input.y,
+      owner: input.owner,
+      page: input.page,
       capTimer: this.timers.setTimeout(() => this.autoRelease("timed_out"), ERRAND_REMOTE_HOLD_MAX_MS),
       contactTimer: this.contactTimer(),
     };
@@ -196,6 +257,8 @@ export function describeRemotePress(heldMs: number, why: ErrandRemoteHoldEnd): s
       return `Your press was let go after ${seconds} s, the longest a remote press can last`;
     case "lost_contact":
       return `Your press was let go after ${seconds} s because your device stopped responding`;
+    case "page_changed":
+      return `Your press was let go after ${seconds} s because the page changed`;
     case "ended":
       return `Your press was let go after ${seconds} s when the pause ended`;
   }

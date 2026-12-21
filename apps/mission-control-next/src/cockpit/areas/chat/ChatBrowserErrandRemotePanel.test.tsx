@@ -28,9 +28,9 @@ beforeEach(() => {
   root = createRoot(container);
   URL.createObjectURL = vi.fn(() => "blob:screen");
   URL.revokeObjectURL = vi.fn();
-  api.fetchBrowserErrandRemoteScreen.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  api.fetchBrowserErrandRemoteScreen.mockResolvedValue({ image: new Blob(["png"], { type: "image/png" }), page: 7 });
   api.sendBrowserErrandPointer.mockResolvedValue({ status: "accepted" });
-  api.handBackBrowserErrand.mockResolvedValue({ resumed: true });
+  api.handBackBrowserErrand.mockResolvedValue({ accepted: true });
   api.readBrowserErrandPointerRefusal.mockImplementation((error: { refusal?: string }) => error?.refusal);
 });
 
@@ -62,7 +62,10 @@ function pointer(target: Element, type: string, clientX: number, clientY: number
   target.dispatchEvent(event);
 }
 
-const sent = () => api.sendBrowserErrandPointer.mock.calls.map(([, input]) => input);
+type SentInput = { type: string; x: number; y: number; gesture: string; page?: number };
+const sentWithIds = (): SentInput[] => api.sendBrowserErrandPointer.mock.calls.map(([, input]) => input as SentInput);
+/** The steps sent, without their gesture ids and page revision (checked on their own below). */
+const sent = () => sentWithIds().map(({ type, x, y }) => ({ type, x, y }));
 const buttonNamed = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
 
 describe("toPagePoint", () => {
@@ -294,5 +297,38 @@ describe("ChatBrowserErrandRemotePanel", () => {
     await mount();
     await act(async () => buttonNamed("Close").click());
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("names each press by its own gesture and aims it at the page in the image", async () => {
+    const page = await mount();
+    pointer(page, "pointerdown", 90, 70);
+    pointer(page, "pointerup", 90, 70);
+    pointer(page, "pointerdown", 170, 120);
+    pointer(page, "pointerup", 170, 120);
+    await vi.waitFor(() => expect(sentWithIds()).toHaveLength(4));
+    const [firstDown, firstUp, secondDown, secondUp] = sentWithIds();
+    expect(firstDown).toMatchObject({ type: "down", page: 7 });
+    expect(firstDown!.gesture).toMatch(/^[0-9a-f]{24}$/);
+    expect(firstUp!.gesture).toBe(firstDown!.gesture);
+    expect(firstUp).not.toHaveProperty("page");
+    expect(secondDown!.gesture).not.toBe(firstDown!.gesture);
+    expect(secondUp!.gesture).toBe(secondDown!.gesture);
+  });
+
+  it("ends the press here when the page changed under it", async () => {
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type !== "move") return { status: "accepted" };
+      throw Object.assign(new Error("The page changed. Look again, then press."), { refusal: "page_changed" });
+    });
+    const page = await mount();
+    pointer(page, "pointerdown", 90, 70);
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    pointer(page, "pointermove", 120, 90);
+    await vi.waitFor(() => expect(container.textContent).toContain("The page changed. Look again, then press."));
+    expect(container.textContent).not.toContain("Holding");
+    pointer(page, "pointerup", 120, 90);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent().map((input) => input.type)).toEqual(["down", "move"]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
 import {
+  ERRAND_REMOTE_END_WAIT_MS,
   ERRAND_REMOTE_HOLD_CONTACT_MS,
   ERRAND_REMOTE_HOLD_MAX_MS,
   ErrandRemotePointer,
@@ -149,7 +150,8 @@ describe("ErrandRemotePointer", () => {
     // The button may still be down, so the press is kept for a later release to retry; it has not ended.
     expect(ended).toEqual([]);
     expect(pointer.isPressed()).toBe(true);
-    await expect(pointer.end()).resolves.toBeUndefined();
+    // Still held after the end: the caller retires the window.
+    await expect(pointer.end()).resolves.toBe(false);
   });
 
   it("keeps a tap whose release failed tracked, so the pause's end still lets go", async () => {
@@ -299,5 +301,77 @@ describe("ErrandRemotePointer", () => {
     await expect(pointer.apply({ type: "move", x: 9, y: 9 })).rejects.toThrow("release failed");
     expect(pointer.isPressed()).toBe(true);
     expect(sent.map((event) => event.type)).toEqual(["down", "up", "up"]);
+  });
+
+  it("lets only the gesture that pressed drag or let go", async () => {
+    const { sent, pointer } = setup();
+    await pointer.apply({ type: "down", x: 1, y: 1, owner: "phone:a" });
+    expect(await pointer.apply({ type: "move", x: 9, y: 9, owner: "tablet:b" })).toEqual({
+      status: "refused",
+      reason: "not_yours",
+    });
+    expect(await pointer.apply({ type: "up", x: 9, y: 9, owner: "phone:c" })).toEqual({
+      status: "refused",
+      reason: "not_yours",
+    });
+    expect(pointer.isPressed()).toBe(true);
+    expect(await pointer.apply({ type: "up", x: 1, y: 1, owner: "phone:a" })).toMatchObject({ status: "accepted" });
+    expect(sent.map((event) => event.type)).toEqual(["down", "up"]);
+  });
+
+  it("presses only on the page its image showed, and lets go when that page changes", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const ended: ErrandRemoteHoldEnd[] = [];
+    let revision = 2;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event, stillAllowed) => {
+        if (event.type !== "up" && stillAllowed?.() === false) throw new Error("no longer allowed");
+        sent.push(event);
+      },
+      pageRevision: () => revision,
+      onPressEnded: (_heldMs, why) => ended.push(why),
+      timers: fakeTimers(),
+    });
+    for (const page of [undefined, 1]) {
+      expect(await pointer.apply({ type: "down", x: 1, y: 1, page })).toEqual({
+        status: "refused",
+        reason: "page_changed",
+      });
+      expect(await pointer.apply({ type: "tap", x: 1, y: 1, page })).toEqual({
+        status: "refused",
+        reason: "page_changed",
+      });
+    }
+    expect(sent).toEqual([]);
+    expect(await pointer.apply({ type: "down", x: 1, y: 1, page: 2 })).toEqual({ status: "accepted" });
+    revision = 3;
+    expect(await pointer.apply({ type: "move", x: 5, y: 5 })).toEqual({ status: "refused", reason: "page_changed" });
+    expect(sent.map((event) => event.type)).toEqual(["down", "up"]);
+    expect(ended).toEqual(["page_changed"]);
+    expect(pointer.isPressed()).toBe(false);
+  });
+
+  it("does not wait on stalled input to end: it gives up after the bound and reports the press as not let go", async () => {
+    const timers = fakeTimers();
+    const pointer = new ErrandRemotePointer({
+      relay: (event) => (event.type === "move" ? new Promise<void>(() => undefined) : Promise.resolve()),
+      timers,
+    });
+    await pointer.apply({ type: "down", x: 1, y: 1 });
+    void pointer.apply({ type: "move", x: 2, y: 2 });
+    // The move is now on its way to the page, and never arrives.
+    await settle();
+    let done: boolean | undefined;
+    const ending = pointer.end().then((letGo) => (done = letGo));
+    await settle();
+    expect(done).toBeUndefined();
+    timers.advance(ERRAND_REMOTE_END_WAIT_MS);
+    await ending;
+    expect(done).toBe(false);
+  });
+
+  it("ends cleanly when nothing is held", async () => {
+    const { pointer } = setup();
+    await expect(pointer.end()).resolves.toBe(true);
   });
 });

@@ -15,7 +15,11 @@ function pausedErrand(): RemotePausableErrand {
 }
 
 function fakeBrowser(capture: () => Promise<Buffer>): ErrandBrowserSession {
-  return { isClosed: () => false, captureForPeople: capture } as unknown as ErrandBrowserSession;
+  return {
+    isClosed: () => false,
+    captureForPeople: capture,
+    navigationRevision: () => 0,
+  } as unknown as ErrandBrowserSession;
 }
 
 describe("createRemoteHandOver", () => {

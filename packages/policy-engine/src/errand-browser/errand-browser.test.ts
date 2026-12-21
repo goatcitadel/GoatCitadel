@@ -565,6 +565,25 @@ describe("errand browser launcher", () => {
     expect(await page.evaluate(() => localStorage.getItem("pressed"))).toBeNull();
   }, 60_000);
 
+  it("keeps a relayed press on the page that took it when another page takes over", async () => {
+    const browser = await launch(makeProfileDir());
+    const first = browser.page();
+    await first.goto(baseUrl);
+    await first.evaluate(() => {
+      const marks: string[] = [];
+      (window as unknown as { marks: string[] }).marks = marks;
+      window.addEventListener("mousedown", () => marks.push("down"));
+      window.addEventListener("mouseup", () => marks.push("up"));
+    });
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 });
+    const second = await first.context().newPage();
+    await second.goto(baseUrl);
+    expect(browser.page()).toBe(second);
+    await expect(browser.relayOperatorPointer!({ type: "move", x: 330, y: 140 })).rejects.toThrow("page changed");
+    await browser.relayOperatorPointer!({ type: "up", x: 330, y: 140 });
+    expect(await first.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual(["down", "up"]);
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();

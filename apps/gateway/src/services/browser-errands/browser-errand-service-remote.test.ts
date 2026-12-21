@@ -24,8 +24,8 @@ describe("BrowserErrandService remote hand-over", () => {
     const errandId = await pausedErrandId(service);
     expect(service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check");
 
-    expect(await service.remote.readScreen(errandId)).toEqual({ ok: true, png: Buffer.from("people-png") });
-    expect(await service.remote.relayPointer(errandId, { type: "down", x: 640, y: 400 }, "phone")).toEqual({
+    expect(await service.remote.readScreen(errandId)).toEqual({ ok: true, png: Buffer.from("people-png"), page: 0 });
+    expect(await service.remote.relayPointer(errandId, { type: "down", x: 640, y: 400, page: 0 }, "phone")).toEqual({
       status: "accepted",
     });
     await service.remote.relayPointer(errandId, { type: "move", x: 640, y: 400 }, "phone");
@@ -49,10 +49,10 @@ describe("BrowserErrandService remote hand-over", () => {
     });
     const running = service.run(errandRequest());
     const errandId = await pausedErrandId(service);
-    await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 2 }, "phone");
-    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 2, page: 0 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4, page: 0 }, "phone");
     // Refused (already pressed): not recorded.
-    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4, page: 0 }, "phone");
     await service.remote.relayPointer(errandId, { type: "up", x: 3, y: 4 }, "phone");
     await service.remote.handBack(errandId, "phone");
     await running;
@@ -72,7 +72,7 @@ describe("BrowserErrandService remote hand-over", () => {
     };
     const running = service.run(errandRequest());
     const errandId = await pausedErrandId(service);
-    await service.remote.relayPointer(errandId, { type: "down", x: 10, y: 20 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 10, y: 20, page: 0 }, "phone");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     browser.fireOverlay({ type: "hand_back" });
     await running.catch(() => undefined);
@@ -85,7 +85,7 @@ describe("BrowserErrandService remote hand-over", () => {
     const { service, browser } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) });
     const running = service.run(errandRequest());
     const errandId = await pausedErrandId(service);
-    await service.remote.relayPointer(errandId, { type: "down", x: 10, y: 20 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 10, y: 20, page: 0 }, "phone");
     browser.fireOverlay({ type: "hand_back" });
     await expect(running).resolves.toMatchObject({ outcome: "done" });
     expect(browser.pointerEvents).toEqual([
@@ -93,7 +93,7 @@ describe("BrowserErrandService remote hand-over", () => {
       { type: "up", x: 10, y: 20 },
     ]);
     // The errand has finished, so the phone gets nothing more onto the page.
-    expect(await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 1 }, "phone")).toMatchObject({
+    expect(await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 1, page: 0 }, "phone")).toMatchObject({
       status: "unavailable",
     });
     expect(browser.pointerEvents).toHaveLength(2);
@@ -104,7 +104,7 @@ describe("BrowserErrandService remote hand-over", () => {
     const { service, browser } = buildService(vi.fn, { runLoop: pausingLoop("bot_check", []) });
     const running = service.run(errandRequest());
     const errandId = await pausedErrandId(service);
-    await service.remote.relayPointer(errandId, { type: "down", x: 5, y: 5 }, "phone");
+    await service.remote.relayPointer(errandId, { type: "down", x: 5, y: 5, page: 0 }, "phone");
     await service.stop(errandId, "operator");
     await expect(running).resolves.toMatchObject({ outcome: "stopped" });
     expect(browser.pointerEvents.at(-1)).toEqual({ type: "up", x: 5, y: 5 });
@@ -117,7 +117,7 @@ describe("BrowserErrandService remote hand-over", () => {
     await vi.waitFor(() => expect(["waiting_on_you", "taken_over"]).toContain(service.getStatus("tool-run-1")?.state));
     const errandId = service.getStatus("tool-run-1")!.errandId;
     expect(await service.remote.readScreen(errandId)).toEqual({ ok: false, reason: "not_paused" });
-    expect(await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 1 }, "phone")).toEqual({
+    expect(await service.remote.relayPointer(errandId, { type: "tap", x: 1, y: 1, page: 0 }, "phone")).toEqual({
       status: "unavailable",
       reason: "not_paused",
     });
