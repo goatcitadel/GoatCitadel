@@ -524,7 +524,6 @@ Navigation tabs currently implemented:
   - Includes beginner artifact templates and template-to-file creation helpers.
 - Memory Pasture: workspace area and `memory/*` breakdown.
 - Goat Crew (Agents): role roster with runtime overlays.
-- Herd HQ (Office): WebGL office with operator + radial goat stations.
 - Pulse (Activity): realtime event feed.
 - Bell Tower (Cron): scheduled jobs state.
 - Runs (Sessions): session health and spend totals.
@@ -537,17 +536,8 @@ Navigation tabs currently implemented:
 - Connections: integration catalog and connection management.
 - Tool Access: catalog, grant lifecycle (create/revoke), access evaluation, and dry-run invoke.
 - Prompt Lab: execution benchmarking with separate runtime-failure and quality-failure classification.
-- Every tab now includes a `PageGuideCard` with plain-English "what/when/actions/terms".
-- Editable tabs use shared change-awareness components with goat-themed risk badges.
 
-Office implementation details:
-
-- True WebGL scene via `@react-three/fiber`.
-- Repeated desk kit geometry for performance and visual consistency.
-- Neutral lighting and clear status glows.
-- Central operator model with presets and rename.
-- Goat stations with click-to-inspect details and thought/action overlays.
-- Procedural fallback when optional external models are unavailable.
+Legacy Office and Herd Lab links open Ops Kanban (`/ops/kanban`). The [Office archive](./ARCHIVED_PIXEL_OFFICE_UI.md#3d-office) records the retired WebGL scene and assets.
 
 ## 10. API Surface Reference
 

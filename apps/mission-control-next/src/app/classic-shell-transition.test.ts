@@ -58,8 +58,8 @@ const unchanged = () => {
 
 describe("same-document classic owner fallback", () => {
   it("opens a temporary owner view without changing the saved layout", async () => {
-    const { openClassicShell } = await import("./classic-shell-transition");
-    expect(await openClassicShell("/ops/approvals?approvalId=exact&shellScope=visit", { isCurrent: () => true })).toBe(
+    const { openApplicationShell } = await import("./shell-transition");
+    expect(await openApplicationShell("classic", "/ops/approvals?approvalId=exact&shellScope=visit", { isCurrent: () => true })).toBe(
       "opened",
     );
     expect(document.documentElement.dataset.shell).toBe("classic");
@@ -70,10 +70,10 @@ describe("same-document classic owner fallback", () => {
   it("loads lazily then replaces the current entry and mounts its existing root", async () => {
     const loading = deferred();
     owner.ready = loading.promise;
-    const { openClassicShell } = await import("./classic-shell-transition");
+    const { openApplicationShell } = await import("./shell-transition");
     expect(owner.load).not.toHaveBeenCalled();
     const previousLength = window.history.length;
-    const open = openClassicShell("/library/citadel-overview?record=one#profile", { isCurrent: () => true });
+    const open = openApplicationShell("classic", "/library/citadel-overview?record=one#profile", { isCurrent: () => true });
     await vi.waitFor(() => expect(owner.load).toHaveBeenCalledOnce());
     unchanged();
     loading.resolve();
@@ -93,10 +93,10 @@ describe("same-document classic owner fallback", () => {
     async (change) => {
       const loading = deferred();
       owner.ready = loading.promise;
-      const { openClassicShell } = await import("./classic-shell-transition");
+      const { openApplicationShell } = await import("./shell-transition");
       let active = true;
       const controller = new AbortController();
-      const open = openClassicShell("/library/citadel-overview", {
+      const open = openApplicationShell("classic", "/library/citadel-overview", {
         isCurrent: () => active,
         signal: controller.signal,
       });
@@ -123,8 +123,8 @@ describe("same-document classic owner fallback", () => {
     async (event) => {
       const loading = deferred();
       owner.ready = loading.promise;
-      const { openClassicShell } = await import("./classic-shell-transition");
-      const open = openClassicShell("/library/citadel-overview", { isCurrent: () => true });
+      const { openApplicationShell } = await import("./shell-transition");
+      const open = openApplicationShell("classic", "/library/citadel-overview", { isCurrent: () => true });
       await vi.waitFor(() => expect(owner.load).toHaveBeenCalledOnce());
       window.history.replaceState(null, "", "/settings/models");
       window.dispatchEvent(new Event(event));
@@ -139,9 +139,9 @@ describe("same-document classic owner fallback", () => {
   it("allows only the newest handoff to commit", async () => {
     const loading = deferred();
     owner.ready = loading.promise;
-    const { openClassicShell } = await import("./classic-shell-transition");
-    const first = openClassicShell("/library/citadel-overview?record=old", { isCurrent: () => true });
-    const second = openClassicShell("/library/citadel-overview?record=current", { isCurrent: () => true });
+    const { openApplicationShell } = await import("./shell-transition");
+    const first = openApplicationShell("classic", "/library/citadel-overview?record=old", { isCurrent: () => true });
+    const second = openApplicationShell("classic", "/library/citadel-overview?record=current", { isCurrent: () => true });
     loading.resolve();
     expect(await first).toBe("cancelled");
     expect(await second).toBe("opened");
@@ -153,18 +153,18 @@ describe("same-document classic owner fallback", () => {
     owner.ready = Promise.reject(new Error("Chunk unavailable"));
     // The dynamic import installs its rejection handler during this turn.
     void owner.ready.catch(() => undefined);
-    const { openClassicShell } = await import("./classic-shell-transition");
-    await expect(openClassicShell("/library/citadel-overview", { isCurrent: () => true })).rejects.toThrow();
+    const { openApplicationShell } = await import("./shell-transition");
+    await expect(openApplicationShell("classic", "/library/citadel-overview", { isCurrent: () => true })).rejects.toThrow();
     unchanged();
   });
 
   it("rejects external targets and missing ownership without importing the entry", async () => {
-    const { openClassicShell } = await import("./classic-shell-transition");
-    await expect(openClassicShell("https://external.invalid/library", { isCurrent: () => true })).rejects.toThrow(
+    const { openApplicationShell } = await import("./shell-transition");
+    await expect(openApplicationShell("classic", "https://external.invalid/library", { isCurrent: () => true })).rejects.toThrow(
       "within this application",
     );
     owner.capture.mockReturnValue(undefined);
-    await expect(openClassicShell("/library/citadel-overview", { isCurrent: () => true })).rejects.toThrow(
+    await expect(openApplicationShell("classic", "/library/citadel-overview", { isCurrent: () => true })).rejects.toThrow(
       "root is unavailable",
     );
     expect(owner.load).not.toHaveBeenCalled();
@@ -172,11 +172,11 @@ describe("same-document classic owner fallback", () => {
   });
 
   it("does not start loading for an already-aborted view", async () => {
-    const { openClassicShell } = await import("./classic-shell-transition");
+    const { openApplicationShell } = await import("./shell-transition");
     const controller = new AbortController();
     controller.abort();
     expect(
-      await openClassicShell("/library/citadel-overview", { isCurrent: () => true, signal: controller.signal }),
+      await openApplicationShell("classic", "/library/citadel-overview", { isCurrent: () => true, signal: controller.signal }),
     ).toBe("cancelled");
     expect(owner.load).not.toHaveBeenCalled();
     unchanged();

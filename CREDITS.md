@@ -1,6 +1,6 @@
 # GoatCitadel Credits
 
-Last updated: 2026-03-07
+Last updated: 2026-12-21
 
 ## Core Product
 
@@ -16,7 +16,9 @@ Bundled third-party assets may use one of these licenses only:
 
 Every bundled CC BY 4.0 asset must include exact attribution here and detailed provenance in `ASSET_LICENSES.md`.
 
-### Current Attribution-Required Assets
+### Retired 3D Office models
+
+These credits apply to earlier distributions of the [3D Office](./docs/ARCHIVED_PIXEL_OFFICE_UI.md#3d-office).
 
 - "Goat" (https://skfb.ly/osEZ8) by hendrikReyneke is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
 - "Animated Goat: 2 Texture Variants (Free Asset)" (https://skfb.ly/pGW7u) by 3D_Tech is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
@@ -25,7 +27,7 @@ Every bundled CC BY 4.0 asset must include exact attribution here and detailed p
 
 - Rajdhani by Indian Type Foundry, bundled under the SIL Open Font License 1.1. Source: https://github.com/google/fonts/tree/main/ofl/rajdhani
 
-### Office V5 Sourcing Targets
+### Sources considered for Office V5
 
 - Quaternius (CC0 packs): https://quaternius.com/
 - Kenney (CC0 assets): https://kenney.nl/assets

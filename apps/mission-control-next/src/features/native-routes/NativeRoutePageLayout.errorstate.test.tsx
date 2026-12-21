@@ -2,7 +2,7 @@
 import { act } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
-import { NativeDisclosureCard, NativePageFrame, NativeSectionIndex } from "./NativeRoutePageLayout";
+import { NativeDisclosureCard, NativePageFrame } from "./NativeRoutePageLayout";
 
 vi.mock("@goatcitadel/mission-control-shared/state/dev-diagnostics-store", () => ({
   recordClientDiagnostic: vi.fn(),
@@ -100,33 +100,22 @@ describe("NativePageFrame error state (STATE-01)", () => {
 });
 
 describe("Native long-page navigation", () => {
-  it("keeps section links and disclosure summaries in the keyboard tab order", () => {
+  it("keeps the disclosure summary in the tab order and scrolls it into view only on opening", () => {
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
-        <>
-          <NativeSectionIndex
-            items={[
-              { id: "runtime-posture", label: "Runtime posture" },
-              { id: "diagnostics", label: "Diagnostics" },
-            ]}
-          />
-          <NativeDisclosureCard
-            id="diagnostics"
-            title="Diagnostics"
-            subtitle="Technical evidence and recovery detail."
-            defaultOpen={false}
-            revealOnOpen
-          >
-            <p>Technical evidence</p>
-          </NativeDisclosureCard>
-        </>,
+        <NativeDisclosureCard
+          id="diagnostics"
+          title="Diagnostics"
+          subtitle="Technical evidence and recovery detail."
+          defaultOpen={false}
+          revealOnOpen
+        >
+          <p>Technical evidence</p>
+        </NativeDisclosureCard>,
       );
     });
 
-    const links = renderer.root.findAllByType("a");
-    expect(links.map((link) => link.props.href)).toEqual(["#runtime-posture", "#diagnostics"]);
-    expect(links.every((link) => link.props.tabIndex !== -1)).toBe(true);
     const disclosure = renderer.root.findByType("details");
     expect(disclosure.props.id).toBe("diagnostics");
     const scrollIntoView = vi.fn();

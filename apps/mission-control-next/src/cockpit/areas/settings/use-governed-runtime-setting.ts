@@ -53,6 +53,8 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
   read: (settings: RuntimeSettingsResponse) => T | undefined;
   fallback: T;
   patch: (value: T) => SettingsPatch;
+  /** Applies to both the control's button and Save and continue when leaving a draft. */
+  isValid?: (value: T) => boolean;
   /**
    * The form the Gateway stores a submitted value in when it tidies it, such as an address it lower-cases and drops a
    * trailing slash from. A save is confirmed when the saved value equals this form, and the draft then shows it.
@@ -157,6 +159,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     if (
       !ready ||
       !settings.data ||
+      options.isValid?.(submitted) === false ||
       readingOwn ||
       draft.hasRemoteChanges ||
       !(value === undefined ? draft.isDirty : value !== current) ||
@@ -326,6 +329,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     locked: busy || change.hasPending || outcomeUncertain,
     canSave:
       draft.isDirty &&
+      options.isValid?.(draft.value) !== false &&
       !draft.hasRemoteChanges &&
       !busy &&
       !readingOwn &&

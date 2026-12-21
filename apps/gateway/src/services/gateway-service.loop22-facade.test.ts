@@ -221,6 +221,7 @@ describe("GatewayService loop 22 route facade composition", () => {
         durableOperatorService: gateway.durableOperatorService,
         realtimeEventService: gateway.realtimeEventService,
         runtimeLifecycleReadService: gateway.runtimeLifecycleReadService,
+        settingsRuntime: { getSettings: expect.any(Function), updateSettings: expect.any(Function) },
         toolInvocationCoordinator: gateway.toolInvocationCoordinator,
       }),
     );

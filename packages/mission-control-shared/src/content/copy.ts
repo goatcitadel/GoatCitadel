@@ -81,8 +81,6 @@ export const appCopy = {
     { id: "files", label: "Files", code: "FS" },
     { id: "memory", label: "Memory", code: "MEM" },
     { id: "agents", label: "Agents", code: "AGT" },
-    { id: "office", label: "Office", code: "OFC" },
-    { id: "officeLab", label: "Herd Lab", code: "LAB" },
     { id: "activity", label: "Activity", code: "ACT" },
     { id: "cron", label: "Scheduler", code: "CRN" },
     { id: "sessions", label: "Sessions", code: "SES" },
@@ -113,8 +111,6 @@ export const appCopy = {
         "improvement",
         "tasks",
         "agents",
-        "office",
-        "officeLab",
         "approvals",
         "sessions",
       ],
@@ -129,8 +125,6 @@ export const appCopy = {
     files: "Create or update a file, then review path and risk hints before saving.",
     memory: "Use this when replies feel off-context or forgetful.",
     agents: "Configure crew roles so each agent has a clear job.",
-    office: "Pick an agent station to see what it is doing right now.",
-    officeLab: "Use Herd Lab to watch deck load, approvals, and live crew activity in the 2D operations view.",
     activity: "Keep this open while you test actions in other tabs.",
     cron: "Review scheduled jobs and confirm recent runs look healthy.",
     sessions: "Choose a session and inspect timeline, usage, and outcomes.",
@@ -250,39 +244,6 @@ export const pageCopy: Record<PageId, PageCopy> = {
       terms: [
         { term: "Role ID", meaning: "Stable identity key for a role. Built-in Role IDs are immutable." },
         { term: "Archived", meaning: "Hidden from active views but still recoverable." },
-      ],
-    },
-  },
-  office: {
-    title: "Office",
-    subtitle: "Live floor view of what your agents are doing right now.",
-    guide: {
-      what: "Visual operations room for real-time agent activity and triage.",
-      when: "Use this for live observability and quick agent-by-agent inspection.",
-      actions: [
-        "Select an agent station to inspect details.",
-        "Review thought/action overlays.",
-        "Track active and idle roles at a glance.",
-      ],
-    },
-  },
-  officeLab: {
-    title: "Herd Lab",
-    subtitle: "A separate 2D pixel-style office view mapped onto GoatCitadel decks and live agent activity.",
-    guide: {
-      what: "Herd Lab is the non-3D office surface: deck-based, pixel-inspired, and fed by the same live GoatCitadel runtime data.",
-      when: "Use this when you want a clearer 2D operations floor instead of the immersive 3D office.",
-      actions: [
-        "Scan which deck is carrying live load or waiting on approvals.",
-        "Pick an operator tile to inspect what that role is doing right now.",
-        "Use the live rail to see event traffic without opening the full activity stream.",
-      ],
-      terms: [
-        {
-          term: "Deck",
-          meaning: "A named citadel area like Command Deck or Build Bay that groups related agent roles.",
-        },
-        { term: "Live rail", meaning: "The recent event feed driving the office floor state and urgency indicators." },
       ],
     },
   },

@@ -35,7 +35,12 @@ const catalog = vi.hoisted(() => ({ read: vi.fn(async () => ({ items: [], issues
 vi.mock("../library/capability-catalog", () => ({ loadCapabilityCatalog: catalog.read }));
 vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => ({
   ...(await original<object>()),
-  fetchSettings: vi.fn(async () => ({ revision: 1, llm: { activeProviderId: "", providers: [] } })),
+  fetchSettings: vi.fn(async () => ({
+    revision: 1,
+    llm: { activeProviderId: "", providers: [] },
+    budgetMode: "balanced",
+    automaticBackgroundUsdCap: 0.25,
+  })),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", async (original) => ({
   ...(await original<object>()),
@@ -83,7 +88,6 @@ vi.mock("./CapabilityScopesSettings", () => ({
 }));
 vi.mock("./McpServersSettings", () => ({ McpServersSettings: () => <OwnerProbe name="MCP owner" /> }));
 vi.mock("./WebSearchSettings", () => ({ WebSearchSettings: () => <OwnerProbe name="Web & Search owner" /> }));
-vi.mock("./BudgetModeControl", () => ({ BudgetModeControl: () => <OwnerProbe name="Budget owner" /> }));
 vi.mock("./ApprovalModeControl", () => ({ ApprovalModeControl: () => <OwnerProbe name="Approval owner" /> }));
 vi.mock("./FilesystemWriteRootsControl", () => ({
   FilesystemWriteRootsControl: () => <OwnerProbe name="Filesystem write roots owner" />,
@@ -239,10 +243,13 @@ describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
 });
 
 describe("Settings section tabs", () => {
-  it("reveals the current filtered control when it is chosen again in the palette", async () => {
-    await render("/settings/safety?shell=cockpit#desktop-errands");
-    await vi.waitFor(() => expect(container.querySelector("#desktop-errands")).not.toBeNull());
-    const target = container.querySelector<HTMLElement>("#desktop-errands")!;
+  it.each([
+    ["Desktop errands", "desktop-errands"],
+    ["Automatic background budget", "automatic-background-budget"],
+  ])("reveals the filtered %s control when it is chosen again in the palette", async (label, anchor) => {
+    await render(`/settings/safety?shell=cockpit#${anchor}`);
+    await vi.waitFor(() => expect(container.querySelector(`#${anchor}`)).not.toBeNull());
+    const target = container.querySelector<HTMLElement>(`#${anchor}`)!;
     target.scrollIntoView = vi.fn();
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     await fill(search, "unrelated");
@@ -253,14 +260,18 @@ describe("Settings section tabs", () => {
       await import("../../app/CommandPaletteView");
     });
     await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
-    await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, "Desktop errands");
+    await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, label);
     const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
-      item.textContent?.startsWith("Settings · Desktop errands"),
+      item.textContent?.startsWith(`Settings · ${label}`),
     );
     await act(async () => hit!.click());
     expect(search.value).toBe("");
     expect(target.closest("[hidden]")).toBeNull();
     await vi.waitFor(() => expect(target.scrollIntoView).toHaveBeenCalled());
+    if (anchor === "automatic-background-budget") {
+      await act(async () => root.render(settingsView(false)));
+      await vi.waitFor(() => expect(document.activeElement).toBe(target));
+    }
     expect(window.location.href).toBe(original);
   });
   // ST-03: Get started shows a compact status with "Open setup"; only /settings/first-run mounts the full stepper.
@@ -276,6 +287,7 @@ describe("Settings section tabs", () => {
   it.each([
     ["Browser errands", "browser-errands"],
     ["Desktop errands", "desktop-errands"],
+    ["Automatic background budget", "automatic-background-budget"],
   ])("opens the %s control from a search result", async (label, anchor) => {
     await render();
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -289,6 +301,15 @@ describe("Settings section tabs", () => {
     expect(container.querySelector(`#${anchor}`)?.closest("[hidden]")).toBeNull();
     expect(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`)).not.toBeNull();
     expect(search.value).toBe("");
+  });
+  it("keeps the budget tab on the preference link and opens both controls there", async () => {
+    await render("/settings/safety?shell=cockpit#approval-mode");
+    await activate("Budgets");
+    expect(window.location.hash).toBe("#budget-mode");
+    expect(active()).toBe("Budgets");
+    await vi.waitFor(() => expect(container.querySelector("#budget-mode select")).not.toBeNull());
+    expect(container.querySelector("#automatic-background-budget input")?.closest("[hidden]")).toBeNull();
+    expect(container.querySelector("[data-cockpit-scroll-target]")).toBeNull();
   });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.
   it("accepts the notification routing deep link on General", async () => {

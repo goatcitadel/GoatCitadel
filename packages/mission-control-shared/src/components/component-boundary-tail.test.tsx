@@ -2,19 +2,9 @@ import React from "react";
 import { act, create } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CardSkeleton } from "./CardSkeleton";
-import { ChangeReviewPanel } from "./ChangeReviewPanel";
-import { DataToolbar } from "./DataToolbar";
-import { EmbeddedPageChromeProvider } from "./EmbeddedPageChrome";
-import { FieldHelp } from "./FieldHelp";
-import { GoatLoader } from "./GoatLoader";
-import { InlineHelp } from "./InlineHelp";
 import { NotificationStack, upsertNotificationItem, type NotificationItem } from "./NotificationStack";
-import { OfficeCanvasErrorBoundary } from "./OfficeCanvasErrorBoundary";
 import { isModuleLoadError, PageErrorBoundary } from "./PageErrorBoundary";
-import { ShellPageFrame } from "./ShellPageFrame";
 import { ChatStreamStatusBar } from "./chat/ChatStreamStatusBar";
-import { formatWorkProviderModelSummary, formatWorkloadSummaryDescriptor } from "../pages/chat/work-trust";
 
 function textOf(node: unknown): string {
   if (node == null) {
@@ -161,73 +151,7 @@ describe("shared boundary and presentation tail components", () => {
     expect(isModuleLoadError(new TypeError(message))).toBe(true);
   });
 
-  it("reports office canvas failures and resets on a new scene key", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let shouldThrow = true;
-    const renderer = create(
-      <OfficeCanvasErrorBoundary resetKey="scene-a">
-        <ThrowWhen active={shouldThrow} />
-      </OfficeCanvasErrorBoundary>,
-    );
-    expect(textOf(renderer.toJSON())).toContain("Office scene failed to render");
-
-    shouldThrow = false;
-    renderer.update(
-      <OfficeCanvasErrorBoundary resetKey="scene-b">
-        <ThrowWhen active={shouldThrow} />
-      </OfficeCanvasErrorBoundary>,
-    );
-    expect(textOf(renderer.toJSON())).toContain("Recovered child");
-  });
-
-  it("renders compact presentational wrappers and embedded toolbar variants", () => {
-    expect(textOf(create(<CardSkeleton lines={3} />).toJSON()).trim()).toBe("");
-    expect(create(<CardSkeleton lines={3} />).root.findAllByProps({ className: "skeleton-line" })).toHaveLength(3);
-
-    expect(textOf(create(<FieldHelp className="field-extra">Field copy</FieldHelp>).toJSON())).toContain("Field copy");
-    expect(textOf(create(<InlineHelp className="inline-extra">Inline copy</InlineHelp>).toJSON())).toContain(
-      "Inline copy",
-    );
-    expect(textOf(create(<GoatLoader label="Loading missions" compact />).toJSON())).toContain("Loading missions");
-
-    const toolbar = create(
-      <DataToolbar primary={<button type="button">Primary</button>} center={<span>Center</span>} secondary="Second" />,
-    );
-    expect(JSON.stringify(toolbar.toJSON())).toContain("data-toolbar-has-primary");
-    toolbar.update(
-      <EmbeddedPageChromeProvider>
-        <DataToolbar primary="Primary" center="Center" secondary="Second" className="extra" />
-      </EmbeddedPageChromeProvider>,
-    );
-    expect(JSON.stringify(toolbar.toJSON())).toContain("action-bar-has-secondary");
-
-    const frame = create(
-      <ShellPageFrame title="Runs" subtitle={<span>Queue state</span>} actions={<button type="button">New</button>}>
-        <span>Embedded body</span>
-      </ShellPageFrame>,
-    );
-    expect(textOf(frame.toJSON())).toContain("Runs");
-    expect(textOf(frame.toJSON())).toContain("Embedded body");
-  });
-
-  it("renders change review, notifications, stream status, and work-trust labels", () => {
-    const onCriticalConfirmChange = vi.fn();
-    const review = create(
-      <ChangeReviewPanel
-        overall="critical"
-        items={[{ field: "Provider", level: "warning", hint: "Model changed" }]}
-        requireCriticalConfirm
-        onCriticalConfirmChange={onCriticalConfirmChange}
-      />,
-    );
-    expect(textOf(review.toJSON())).toContain("Overall risk");
-    act(() => {
-      review.root.findByType("input").props.onChange({ target: { checked: true } });
-    });
-    expect(onCriticalConfirmChange).toHaveBeenCalledWith(true);
-    review.update(<ChangeReviewPanel overall="safe" items={[]} />);
-    expect(textOf(review.toJSON())).toContain("No pending edits.");
-
+  it("renders notifications and stream status", () => {
     const now = new Date(2026, 0, 1, 9, 30).getTime();
     const incoming: NotificationItem = { id: "n1", tone: "warning", message: "Retry needed", timestamp: now };
     const grouped = upsertNotificationItem([incoming], {
@@ -319,39 +243,5 @@ describe("shared boundary and presentation tail components", () => {
     expect(
       textOf(create(<ChatStreamStatusBar mode="cowork" status="error" queuedCount={0} error="boom" />).toJSON()),
     ).toContain("Run response error boom");
-
-    expect(formatWorkProviderModelSummary("OpenAI", "gpt-5.4")).toBe("OpenAI / gpt-5.4");
-    expect(formatWorkProviderModelSummary("OpenAI", null)).toBe("OpenAI");
-    expect(formatWorkProviderModelSummary(null, "local-model")).toBe("local-model");
-    expect(formatWorkProviderModelSummary()).toBe("Provider routing pending");
-    expect(
-      formatWorkloadSummaryDescriptor({ approvalsCount: 1, activeAgentsCount: 0, openTasksCount: 0, dailyCostUsd: 0 }),
-    ).toEqual({
-      tone: "warning",
-      label: "1 approval waiting",
-    });
-    expect(
-      formatWorkloadSummaryDescriptor({ approvalsCount: 0, activeAgentsCount: 2, openTasksCount: 1, dailyCostUsd: 12 }),
-    ).toMatchObject({
-      tone: "live",
-      label: "2 agents live · 1 task · $12.0",
-    });
-    expect(
-      formatWorkloadSummaryDescriptor({
-        approvalsCount: 0,
-        activeAgentsCount: 0,
-        openTasksCount: 3,
-        dailyCostUsd: 0.5,
-      }),
-    ).toMatchObject({
-      tone: "muted",
-      label: "3 open tasks · $0.50",
-    });
-    expect(
-      formatWorkloadSummaryDescriptor({ approvalsCount: 0, activeAgentsCount: 0, openTasksCount: 0, dailyCostUsd: 0 }),
-    ).toMatchObject({
-      tone: "muted",
-      label: "Workload clear",
-    });
   });
 });

@@ -17,7 +17,6 @@ export interface FeatureSwitchDefinition {
 }
 
 export const FEATURE_SWITCHES_ANCHOR = "feature-switches";
-export const FEATURE_SWITCHES_QUERY_KEY = ["system", "settings-feature-switches"] as const;
 
 export const FEATURE_SWITCHES: readonly FeatureSwitchDefinition[] = FEATURE_SWITCH_FLAGS.map((flag) => {
   const { label, description, slug, usedIn } = SHIPPED_FEATURE_CONTROLS[flag];

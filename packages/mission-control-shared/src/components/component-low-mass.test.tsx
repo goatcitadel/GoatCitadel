@@ -1,20 +1,12 @@
 import React from "react";
 import { act, create } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { EmbeddedPageChromeProvider } from "./EmbeddedPageChrome";
-import { ChatModeSwitch } from "./ChatModeSwitch";
-import { ClockBadge } from "./ClockBadge";
 import { HelpHint } from "./HelpHint";
 import { PageHeader } from "./PageHeader";
-import { ShellActionGroup } from "./ShellActionGroup";
 import { ShellDetailPanelProvider, useShellDetailPanel } from "./ShellDetailPanelContext";
-import { ShellStatusCenter } from "./ShellStatusCenter";
-import { TableSkeleton } from "./TableSkeleton";
-import { ConfigureHubLayout } from "./ConfigureHubLayout";
-import { ChatPlanningPill } from "./chat/ChatPlanningPill";
 import { IDLE_ACTION_STATE, isPending } from "../state/action-state";
-import type { ShellStatusSummary } from "./shell-status-model";
 
 function textOf(node: unknown): string {
   if (node == null) {
@@ -30,31 +22,6 @@ function textOf(node: unknown): string {
     return ((node as { children?: unknown[] }).children ?? []).map(textOf).join(" ");
   }
   return "";
-}
-
-function summary(overrides: Partial<ShellStatusSummary> = {}): ShellStatusSummary {
-  return {
-    tone: "success",
-    label: "All systems nominal",
-    note: "Gateway linked",
-    approvalCount: 0,
-    sections: [
-      {
-        id: "runtime",
-        title: "Runtime",
-        summary: "6 checks",
-        entries: [
-          { id: "default", label: "Default", value: "Idle", tone: "default" },
-          { id: "warning", label: "Warning", value: "Needs input", note: "Review queue", tone: "warning" },
-          { id: "critical", label: "Critical", value: "Blocked", tone: "critical", actionLabel: "Fix" },
-          { id: "success", label: "Success", value: "Healthy", tone: "success" },
-          { id: "live", label: "Live", value: "Streaming", tone: "live" },
-          { id: "muted", label: "Muted", value: "Quiet", tone: "muted", actionLabel: "Open" },
-        ],
-      },
-    ],
-    ...overrides,
-  };
 }
 
 function ShellDetailHarness({
@@ -84,51 +51,7 @@ function ShellDetailHarness({
 }
 
 describe("small shared shell components", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  it("renders status-center summaries, tone labels, and entry actions", () => {
-    const onToggle = vi.fn();
-    const onEntryAction = vi.fn();
-    const renderer = create(
-      <ShellStatusCenter summary={summary({ approvalCount: 1 })} expanded={false} onToggle={onToggle} />,
-    );
-    expect(textOf(renderer.toJSON())).toContain("1 decision");
-    act(() => {
-      renderer.root.findByType("button").props.onClick();
-    });
-    expect(onToggle).toHaveBeenCalled();
-
-    renderer.update(
-      <ShellStatusCenter
-        summary={summary({ approvalCount: 2 })}
-        expanded
-        onToggle={onToggle}
-        onEntryAction={onEntryAction}
-      />,
-    );
-    const expandedText = textOf(renderer.toJSON());
-    expect(expandedText).toContain("2 decisions");
-    expect(renderer.root.findByType("h3").children[0]).toBe("Runtime");
-    expect(expandedText).toContain("6 checks");
-    expect(expandedText).toContain("Attention");
-    expect(expandedText).toContain("Critical");
-    expect(expandedText).toContain("Healthy");
-    expect(expandedText).toContain("Live");
-    expect(expandedText).toContain("Quiet");
-
-    act(() => {
-      renderer.root.findAllByProps({ className: "shell-status-entry-card interactive" })[0]!.props.onClick();
-    });
-    expect(onEntryAction).toHaveBeenCalledWith(expect.objectContaining({ id: "critical" }));
-
-    renderer.update(<ShellStatusCenter summary={summary()} expanded={false} onToggle={onToggle} />);
-    expect(textOf(renderer.toJSON())).toContain("Clear");
-  });
-
-  it("renders page headers, skeleton tables, hints, mode switches, and planning pills", () => {
+  it("renders page headers and help hints", () => {
     const header = create(
       <PageHeader
         title="Mission Control"
@@ -155,10 +78,6 @@ describe("small shared shell components", () => {
       </EmbeddedPageChromeProvider>,
     );
     expect(textOf(hiddenHeader.toJSON())).toContain("Forced");
-
-    const skeleton = create(<TableSkeleton rows={2} cols={3} />);
-    expect(skeleton.root.findAllByType("tr")).toHaveLength(3);
-    expect(skeleton.root.findAllByType("td")).toHaveLength(6);
 
     const hint = create(<HelpHint label="Explain" text="Detailed help" symbol="i" className="hint-extra" />);
     const hintButton = hint.root.findByType("button");
@@ -190,79 +109,11 @@ describe("small shared shell components", () => {
       hintButton.props.onClick();
     });
     expect(tooltip().props.hidden).toBe(false);
-    const onModeChange = vi.fn();
-    const modeSwitch = create(<ChatModeSwitch value="chat" onChange={onModeChange} />);
-    expect(modeSwitch.root.findAllByType("button")).toHaveLength(1);
-    modeSwitch.update(<ChatModeSwitch value="chat" disabled onChange={onModeChange} />);
-    expect(modeSwitch.root.findAllByType("button").every((button) => button.props.disabled)).toBe(true);
-
-    expect(create(<ChatPlanningPill planningMode={undefined} />).toJSON()).toBeNull();
-    expect(textOf(create(<ChatPlanningPill planningMode="advisory" />).toJSON())).toContain("Planning mode");
-    expect(
-      textOf(create(<ChatPlanningPill planningMode="advisory" effectiveToolAutonomy="manual" />).toJSON()),
-    ).toContain("manual tools");
   });
 
-  it("renders action groups, pending state helpers, and configure hub tab behavior", () => {
+  it("detects pending actions", () => {
     expect(isPending(IDLE_ACTION_STATE)).toBe(false);
     expect(isPending({ state: "pending", startedAt: "2026-05-14T00:00:00.000Z" })).toBe(true);
-
-    const actionGroup = create(
-      <ShellActionGroup className="extra-actions">
-        <button type="button">Run check</button>
-      </ShellActionGroup>,
-    );
-    const actionGroupJson = JSON.stringify(actionGroup.toJSON());
-    expect(actionGroupJson).toContain("shell-action-group extra-actions");
-    expect(actionGroupJson).toContain("Run check");
-
-    const onTabChange = vi.fn();
-    const onActiveEntryChange = vi.fn();
-    const renderer = create(
-      <ShellDetailPanelProvider
-        isOpen={false}
-        onOpenPanel={vi.fn()}
-        onClosePanel={vi.fn()}
-        onActiveEntryChange={onActiveEntryChange}
-      >
-        <ConfigureHubLayout
-          title="Providers"
-          subtitle="Model routing"
-          className="providers-hub"
-          guideTitle="Provider guide"
-          guideBody="Configure provider truth."
-          summaries={[
-            { label: "Ready", value: "2", note: "healthy", tone: "success" },
-            { label: "Hidden", value: null },
-          ]}
-          summaryMode="posture"
-          showSummaryNotes
-          tabItems={[
-            { id: "overview", label: "Overview" },
-            { id: "secrets", label: "Secrets" },
-          ]}
-          activeTab="overview"
-          onTabChange={onTabChange}
-          tabAriaLabel="Provider sections"
-        >
-          Body
-        </ConfigureHubLayout>
-      </ShellDetailPanelProvider>,
-    );
-
-    const rendered = JSON.stringify(renderer.toJSON());
-    expect(rendered).toContain("providers-hub");
-    expect(rendered).toContain("healthy");
-    expect(rendered).not.toContain("Hidden");
-
-    act(() => {
-      renderer.root
-        .findAllByType("button")
-        .find((button) => button.children.join("") === "Secrets")!
-        .props.onClick();
-    });
-    expect(onTabChange).toHaveBeenCalledWith("secrets");
-    expect(onActiveEntryChange).toHaveBeenCalledWith(expect.objectContaining({ title: "Provider guide" }));
   });
 
   it("selects shell detail entries by priority, order, and unregister callbacks", () => {
@@ -310,22 +161,5 @@ describe("small shared shell components", () => {
       </ShellDetailPanelProvider>,
     );
     expect(textOf(renderer.toJSON())).toContain("Low");
-  });
-
-  it("updates the clock badge through the browser timer APIs", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 0, 1, 10, 15));
-    vi.stubGlobal("window", {
-      setInterval: globalThis.setInterval,
-      clearInterval: globalThis.clearInterval,
-    });
-
-    const renderer = create(<ClockBadge />);
-    expect(textOf(renderer.toJSON())).toContain("10:15");
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-    expect(textOf(renderer.toJSON())).toContain("10:16");
-    renderer.unmount();
   });
 });

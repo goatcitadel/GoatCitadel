@@ -949,8 +949,7 @@
   color: color-mix(in oklab, var(--mc-area-color) 56%, var(--foreground));
 }
 
-.mc-next-rail-head h2,
-.side-inspector-drawer-title {
+.mc-next-rail-head h2 {
   margin: 0.18rem 0 0;
   font-size: var(--text-sm);
   line-height: 1.12;
@@ -1129,7 +1128,6 @@
   overflow: hidden;
 }
 
-.side-inspector-drawer-subtitle,
 .mc-next-inspector-subtitle,
 .mc-next-inspector-list,
 .mc-next-inspector-section p {
@@ -1162,72 +1160,13 @@
   }
 }
 
-.mc-next-shell-inspector.side-inspector-drawer {
-  position: fixed;
-  top: 4.65rem;
-  right: 0.9rem;
-  z-index: var(--z-panel);
-  width: var(--shell-inspector-width);
-  max-height: calc(100dvh - 5.45rem);
-  padding: 0.72rem;
-  padding-inline-end: calc(0.72rem + var(--mc-scrollbar-safe-gutter));
-  border-radius: var(--r-sm);
-  border: 1px solid color-mix(in oklab, var(--mc-area-color) 34%, var(--mc-surface-3));
-  background: color-mix(in oklab, var(--mc-surface-2) 72%, var(--background));
-  box-shadow: 0 1rem 2.35rem color-mix(in oklab, black 14%, transparent);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  transform: translate3d(var(--side-inspector-drag-x, 0), var(--side-inspector-drag-y, 0), 0);
-}
-
-.mc-next-shell-inspector.side-inspector-drawer::before {
-  content: "";
-  position: absolute;
-  left: var(--r-lg);
-  right: var(--r-lg);
-  top: 0;
-  height: 2px;
-  background: linear-gradient(90deg, var(--mc-area-color), transparent 70%);
-  opacity: 0.7;
-  border-radius: 0 0 1px 1px;
-  pointer-events: none;
-}
-
 .mc-next-nav-scrim {
   display: none;
 }
 
-.side-inspector-drawer-head,
-.side-inspector-drawer-actions,
-.side-inspector-drawer-copy,
 .mc-next-inspector-stack {
   display: grid;
   gap: 0.5rem;
-}
-
-.side-inspector-drawer.draggable .side-inspector-drawer-head {
-  cursor: grab;
-  user-select: none;
-}
-
-.side-inspector-drawer.draggable.dragging .side-inspector-drawer-head {
-  cursor: grabbing;
-}
-
-.side-inspector-drawer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  justify-content: start;
-}
-
-.mc-next-shell-inspector .side-inspector-drawer-actions .gc-nav-tier-chip {
-  min-height: 1.55rem;
-  padding: 0.12rem 0.45rem;
-  border-color: color-mix(in oklab, var(--border) 46%, transparent);
-  background: color-mix(in oklab, var(--mc-surface-1) 58%, transparent);
-  font-size: var(--text-2xs);
 }
 
 .mc-next-inspector-subtitle {
@@ -1602,8 +1541,7 @@
   border-bottom: 1px solid color-mix(in oklab, var(--mc-area-color) 10%, var(--mc-border-subtle));
 }
 
-.mc-next-rail-head h2,
-.side-inspector-drawer-title {
+.mc-next-rail-head h2 {
   font-size: var(--text-lg);
   font-weight: 780;
 }
@@ -1645,15 +1583,6 @@
 
 .mc-next-surface-host:not(.mc-next-surface-host-work) {
   align-content: start;
-}
-
-.mc-next-shell-inspector.side-inspector-drawer {
-  top: 4.05rem;
-  right: 1rem;
-  max-height: calc(100dvh - 5rem);
-  border-color: color-mix(in oklab, var(--mc-area-color) 30%, var(--mc-border-subtle));
-  background: color-mix(in oklab, var(--mc-surface-1) 90%, var(--background));
-  box-shadow: 0 1.25rem 3rem color-mix(in oklab, black 15%, transparent);
 }
 
 .mc-next-status-strip {
@@ -2272,23 +2201,6 @@
 
   .mc-next-rail-link > div > span {
     display: none;
-  }
-}
-
-@media (max-width: 1279px) {
-  /* F1: collapse the workspace switcher to a compact trigger before the ≤1023
-     tier folds it (and command search) into the nav drawer entirely. */
-
-  .mc-next-shell-inspector.side-inspector-drawer {
-    top: auto;
-    right: 0.9rem;
-    left: 0.9rem;
-    bottom: 0.9rem;
-    width: auto;
-    max-height: min(74dvh, 42rem);
-    /* Keep in sync with SIDE_INSPECTOR_DOCKED_MAX_WIDTH (SideInspectorDrawer.tsx):
-       drag affordance is disabled at or below this width. */
-    transform: none;
   }
 }
 

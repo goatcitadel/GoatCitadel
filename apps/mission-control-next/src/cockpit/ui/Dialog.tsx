@@ -19,6 +19,8 @@ export interface DialogProps {
   description?: string;
   children: ReactNode;
   onCloseAutoFocus?: DialogFocusHandler;
+  /** A destination chosen in the dialog can take focus in place of the opener. */
+  getReturnFocus?: () => HTMLElement | null;
   onOpenAutoFocus?: DialogFocusHandler;
 }
 

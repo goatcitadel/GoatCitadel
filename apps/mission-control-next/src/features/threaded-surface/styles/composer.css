@@ -1591,7 +1591,6 @@ details.mc-next-thread-action-menu:not([open]) > .mc-next-thread-action-menu-bod
 .mc-next-panel-list,
 .mc-next-cowork-command-center,
 .mc-next-cowork-intervention,
-.mc-next-cowork-mission-brief,
 .mc-next-cowork-action-callout,
 .mc-next-cowork-now,
 .mc-next-cowork-blockers,
@@ -1677,7 +1676,6 @@ details.mc-next-thread-action-menu:not([open]) > .mc-next-thread-action-menu-bod
 .mc-next-cowork-stage-card span,
 .mc-next-cowork-command-center dt,
 .mc-next-cowork-intervention p,
-.mc-next-cowork-mission-brief dt,
 .mc-next-cowork-facts dt,
 .mc-next-cowork-checkpoint-list summary span,
 .mc-next-cowork-checkpoint-list summary em {
@@ -1754,30 +1752,6 @@ details.mc-next-thread-action-menu:not([open]) > .mc-next-thread-action-menu-bod
 
 .mc-next-cowork-intervention article.is-attention {
   border-color: color-mix(in oklab, var(--warning) 50%, var(--border));
-}
-
-.mc-next-cowork-mission-brief {
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  align-items: start;
-}
-
-.mc-next-cowork-mission-brief h5,
-.mc-next-cowork-mission-brief p {
-  margin: 0;
-}
-
-.mc-next-cowork-mission-brief dl {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.35rem 0.5rem;
-  margin: 0;
-}
-
-.mc-next-cowork-mission-brief dd {
-  margin: 0.1rem 0 0;
-  color: var(--foreground);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
 }
 
 .mc-next-cowork-facts {

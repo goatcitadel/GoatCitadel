@@ -335,44 +335,6 @@ export function NativeCard({
   );
 }
 
-export type NativeSectionIndexItem = {
-  id: string;
-  label: string;
-};
-
-export function NativeSectionIndex({
-  items,
-  label = "On this page",
-}: {
-  items: NativeSectionIndexItem[];
-  label?: string;
-}) {
-  const itemIds = items.map((item) => item.id).join("|");
-  useEffect(() => {
-    const hash = globalThis.location?.hash.replace(/^#/, "") ?? "";
-    if (!hash || !itemIds.split("|").includes(hash)) {
-      return;
-    }
-    globalThis.document?.getElementById(hash)?.scrollIntoView?.({ block: "start" });
-  }, [itemIds]);
-
-  if (items.length < 2) {
-    return null;
-  }
-  return (
-    <nav className="mc-next-section-index" aria-label={label}>
-      <span>{label}</span>
-      <div className="mc-next-section-index-links">
-        {items.map((item) => (
-          <a key={item.id} href={`#${item.id}`}>
-            {item.label}
-          </a>
-        ))}
-      </div>
-    </nav>
-  );
-}
-
 export function NativeDisclosureCard({
   id,
   title,
