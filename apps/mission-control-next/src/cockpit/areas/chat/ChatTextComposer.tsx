@@ -15,6 +15,7 @@ import { ChatModelOptionsButton, type ModelOptionsRequest } from "./ChatModelOpt
 import { ChatComposerModePills, ChatComposerPlusMenu } from "./ChatComposerPlusMenu";
 import { ComposerSuggestionsHint, composerDescribedBy } from "./ChatComposerSuggestionsHint";
 import { ChatComposerPalette } from "./ChatComposerPalette";
+import { useComposerSuggestions } from "./use-composer-suggestions";
 import { channelReplyBlock, channelReplyPlaceholder } from "./channel-composer";
 import { composerSubmitLabel } from "./composer-submit-label";
 import { ChatRunVariables } from "./ChatRunVariables";
@@ -103,20 +104,8 @@ export function ChatTextComposer({
     props.composerPalette?.onSelect(item);
   };
   const command = props.draft.trim().toLowerCase();
-  // Escape hides the slash menu for the current draft and leaves the draft alone; the next keystroke brings it back.
-  const [dismissedDraft, setDismissedDraft] = useState<Pick<ComposerProps, "selectedSessionId" | "draft"> | null>(null);
-  const slashDismissed =
-    !props.composerPalette?.globalOpen &&
-    dismissedDraft?.draft === props.draft &&
-    dismissedDraft.selectedSessionId === props.selectedSessionId;
-  const dismissPalette = () => {
-    if (props.composerPalette?.globalOpen) props.composerPalette.onClose();
-    setDismissedDraft({ selectedSessionId: props.selectedSessionId, draft: props.draft });
-    props.composerRef.current?.focus();
-  };
-  const commandSuggestions = slashDismissed ? [] : props.commandSuggestions;
-  // While the global palette is open, its search input owns the suggestions listbox.
-  const ownsSuggestions = !props.composerPalette?.globalOpen && commandSuggestions.length > 0;
+  const { slashDismissed, commandSuggestions, ownsSuggestions, dismissPalette, changeDraft, paletteHandlesKey } =
+    useComposerSuggestions(props);
   const localCommand =
     !props.editingTurnId &&
     !props.composerPalette?.globalOpen &&
@@ -175,18 +164,7 @@ export function ChatTextComposer({
     send();
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (
-      event.key === "Escape" &&
-      !isImeEnter(event) &&
-      !slashDismissed &&
-      (ownsSuggestions || props.composerPalette?.globalOpen || props.composerPalette?.loading)
-    ) {
-      event.preventDefault();
-      dismissPalette();
-      return;
-    }
-    // Only the palette's search box can apply a global suggestion.
-    if (props.composerPalette?.globalOpen) return;
+    if (paletteHandlesKey(event)) return;
     if (event.key === "Enter") {
       if (isImeEnter(event) || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
       // A committed command (`/help`, `/help args`) sends; only a partial token applies the highlighted suggestion.
@@ -203,12 +181,6 @@ export function ChatTextComposer({
         }
       } else send();
       return;
-    }
-    if (!isImeEnter(event)) {
-      // A dismissed menu takes no navigation keys; the controller would still move through its hidden items. A later
-      // Escape isn't forwarded either: the controller would swallow it (preventDefault) for the hidden menu, so it
-      // could never reach document handlers such as stopping a stream.
-      if (slashDismissed && ["ArrowDown", "ArrowUp", "Tab", "Escape"].includes(event.key)) return;
     }
     props.onComposerKeyDown(event);
   };
@@ -318,10 +290,7 @@ export function ChatTextComposer({
               channelReplyBlock(props.channelReply) !== null
             }
             aria-describedby={composerDescribedBy(visibleReason ? COMPOSER_SEND_REASON_ID : null, ownsSuggestions)}
-            onChange={(event) => {
-              setDismissedDraft(null);
-              props.onDraftChange(event.target.value);
-            }}
+            onChange={(event) => changeDraft(event.target.value)}
             onKeyDown={keyDown}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
