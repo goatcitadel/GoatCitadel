@@ -59,10 +59,11 @@ html[data-shell="cockpit"] body {
   --breakpoint-*: initial;
   --shadow-*: initial;
 
-  --breakpoint-sm: 40rem;
-  --breakpoint-md: 64rem;
-  --breakpoint-lg: 80rem;
-  --breakpoint-xl: 100rem;
+  /* Match RESPONSIVE_QUERIES even when the browser's default font size changes. */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 1024px;
+  --breakpoint-lg: 1280px;
+  --breakpoint-xl: 1600px;
 
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Hanken Grotesk Variable", "Geist Variable", ui-sans-serif, sans-serif;

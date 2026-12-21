@@ -163,7 +163,7 @@ export function Sidebar({
     <aside
       aria-label="Cockpit sidebar"
       data-collapsed={collapsed}
-      className={`hidden shrink-0 flex-col gap-1 border-r border-line-subtle bg-raised p-2 sm:flex ${collapsed ? "w-14" : "w-62"}`}
+      className={`hidden min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-line-subtle bg-raised p-2 [scrollbar-width:thin] sm:flex ${collapsed ? "w-14" : "w-62"}`}
     >
       <ScopeSwitcher compact={collapsed} workspaceName={workspaceName} />
       <IconButton
