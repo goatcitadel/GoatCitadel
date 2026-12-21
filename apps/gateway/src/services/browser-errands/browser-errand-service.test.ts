@@ -1,6 +1,11 @@
 import type { ChatCompletionRequest, ChatCompletionResponse, ChatMessageSourceAuthority } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { ErrandBrowserLaunchError, type ComputerAction, type ErrandBrowserSession } from "@goatcitadel/policy-engine";
+import {
+  ErrandBrowserLaunchError,
+  ErrandOverlayError,
+  type ComputerAction,
+  type ErrandBrowserSession,
+} from "@goatcitadel/policy-engine";
 import {
   BROWSER_ERRAND_APPROVAL_UNRECORDED_SUMMARY,
   BROWSER_ERRAND_APPROVAL_WITHDRAWAL_UNCONFIRMED_SUMMARY,
@@ -83,6 +88,44 @@ describe("BrowserErrandService", () => {
       { goal: "compare prices", scope: "read_only" },
       { goal: "find a USB-C hub under $40", scope: "act_with_approval" },
     ]);
+  });
+
+  it("retires a browser after an unsafe model capture without retrying the errand", async () => {
+    const first = fakeBrowser(vi.fn);
+    const next = fakeBrowser(vi.fn);
+    first.captureForModel = vi.fn().mockRejectedValue(new ErrandOverlayError("Cannot hide controls"));
+    const launchBrowser = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+    const callModel = vi.fn().mockResolvedValue({ choices: [{ message: { role: "assistant", content: "Done" } }] });
+    const { service } = buildService(vi.fn, { runLoop: undefined, launchBrowser, callModel });
+    try {
+      await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "failed", modelRequests: 0 });
+      expect(first.captureForModel).toHaveBeenCalledTimes(2);
+      expect(callModel).not.toHaveBeenCalled();
+      expect(launchBrowser).toHaveBeenCalledOnce();
+      expect(first.close).toHaveBeenCalledOnce();
+      await expect(service.run(errandRequest({ toolRunId: "next" }))).resolves.toMatchObject({ outcome: "done" });
+      expect(launchBrowser).toHaveBeenCalledTimes(2);
+      expect(callModel).toHaveBeenCalledOnce();
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("keeps a browser when a single overlay capture retry succeeds", async () => {
+    const browser = fakeBrowser(vi.fn);
+    const capture = vi.spyOn(browser, "captureForModel").mockRejectedValueOnce(new ErrandOverlayError("Navigating"));
+    const launchBrowser = vi.fn().mockResolvedValue(browser);
+    const callModel = vi.fn().mockResolvedValue({ choices: [{ message: { role: "assistant", content: "Done" } }] });
+    const { service } = buildService(vi.fn, { runLoop: undefined, launchBrowser, callModel });
+    try {
+      await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
+      expect(capture).toHaveBeenCalledTimes(2);
+      await expect(service.run(errandRequest({ toolRunId: "next" }))).resolves.toMatchObject({ outcome: "done" });
+      expect(launchBrowser).toHaveBeenCalledOnce();
+      expect(browser.close).not.toHaveBeenCalled();
+    } finally {
+      await service.dispose();
+    }
   });
 
   it("waits for idle Chrome to close before launching a new errand browser", async () => {

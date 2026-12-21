@@ -818,7 +818,7 @@ export class BrowserErrandService {
       offClosed();
       offOverlay();
       if (interrupted && this.browser === browser) {
-        // An aborted Playwright operation may still act. Detach synchronously and never lend this window again.
+        // Never lend out a window with an unresolved action or a page we cannot safely capture.
         this.browser = undefined;
         this.interruptedBrowser = browser;
         this.closeUnusedBrowser(browser);
