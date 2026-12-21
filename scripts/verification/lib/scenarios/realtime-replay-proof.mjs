@@ -6,6 +6,20 @@ import { readBrowserSseDiagnostics } from "./browser-helpers.mjs";
 export const REPLAY_SCENARIO = "realtime-truth.explicit-compatibility-replay-gap";
 const CURSOR_KEY = "goatcitadel.events.cursor.v1";
 
+// A stalled renderer cannot enforce a deadline on its own page.evaluate().
+// Time out in Node so the owner can release the route and close the browser.
+async function boundBrowserRead(read, description) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`realtime-truth timed out reading ${description}`)), 5000);
+  });
+  try {
+    return await Promise.race([read, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function replayStorageState(uiUrl, staleCursor) {
   if (!/^[1-9]\d*$/.test(String(staleCursor)) || !Number.isSafeInteger(Number(staleCursor))) {
     throw new Error("realtime-truth requires a positive stale cursor");
@@ -108,7 +122,11 @@ export async function observeReplayStream(page, gatewayUrl, staleCursor) {
         () => evidence.replayGapMs !== undefined && evidence.reconnectHeldMs !== undefined,
         "the browser replay gap and its reconnect",
       );
-      if ((await page.evaluate((key) => window.localStorage.getItem(key), CURSOR_KEY)) !== null) {
+      const cursor = await boundBrowserRead(
+        page.evaluate((key) => window.localStorage.getItem(key), CURSOR_KEY),
+        "the browser cursor",
+      );
+      if (cursor !== null) {
         throw new Error("realtime-truth expected the stale cursor to be cleared before reconnecting");
       }
     },
@@ -160,7 +178,9 @@ export async function replayFailure(context, { correlationId, page, evidence, er
     } catch {
       // A crashed page must not replace the original assertion or discard the network evidence.
     }
-    const { records } = await readBrowserSseDiagnostics(page);
+    const { records } = await boundBrowserRead(readBrowserSseDiagnostics(page), "SSE diagnostics").catch(() => ({
+      records: [],
+    }));
     browserEvents = records
       .map(({ event }) => event)
       .filter((event) => ["connect", "open", "close", "error", "retry", "freshness"].includes(event));

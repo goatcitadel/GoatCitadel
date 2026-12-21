@@ -110,6 +110,31 @@ test("cleanup unblocks a held connection after a failed assertion", async (t) =>
   assert.deepEqual(continued, ["first", "second"]);
 });
 
+// Advance the deadline first, then let the renderer reply late. A missing
+// deadline fails the assertion instead of leaving the test runner stuck.
+function stalledRead(t, response) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  return () =>
+    new Promise((resolve) => {
+      queueMicrotask(() => {
+        t.mock.timers.tick(5000);
+        resolve(response);
+      });
+    });
+}
+
+test("a stalled cursor read fails recovery and cleanup releases the held stream", async (t) => {
+  const { proof, page, request, frame, continued } = await harness(t);
+  await request("first", "afterCursor=152");
+  frame("first", "replay-gap", gap);
+  const held = request("second", "replay=20");
+  page.evaluate = stalledRead(t, null);
+  await assert.rejects(proof.waitForRecovery(), /timed out reading the browser cursor/);
+  await proof.dispose();
+  await held;
+  assert.deepEqual(continued, ["first", "second"]);
+});
+
 test("a healthy initial stream cannot stand in for replay-gap recovery", async (t) => {
   const { proof, request, frame } = await harness(t);
   await request("first", "afterCursor=152");
@@ -167,4 +192,25 @@ test("failed scenarios link sanitized browser evidence even when screenshots fai
     assert.deepEqual(diagnostic.browserEvents, ["retry"]);
     assert.equal(diagnostic.browserReplay.requests, 2);
   }
+});
+
+test("a stalled diagnostics bridge cannot mask the original failure", async (t) => {
+  const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "gc-replay-stalled-"));
+  t.after(() => fs.rm(artifactRoot, { recursive: true, force: true }));
+  const page = {
+    isClosed: () => false,
+    async screenshot() {
+      throw new Error("renderer unresponsive");
+    },
+    evaluate: stalledRead(t, { available: true, records: [{ event: "retry" }] }),
+  };
+  const failure = await replayFailure(
+    { artifactRoot },
+    { page, correlationId: "stalled", error: new Error("original failure"), evidence: { requests: 1 } },
+  );
+  const diagnostic = JSON.parse(await fs.readFile(path.join(artifactRoot, failure.artifacts.diagnostics[0]), "utf8"));
+  assert.equal(failure.status, "failed");
+  assert.match(failure.error, /original failure|canonical redactor is unavailable/);
+  assert.deepEqual(diagnostic.browserEvents, []);
+  assert.equal(diagnostic.browserReplay.requests, 1);
 });
