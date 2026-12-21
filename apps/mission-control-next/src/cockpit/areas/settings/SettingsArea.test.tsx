@@ -165,6 +165,26 @@ describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
     await render(path);
     await vi.waitFor(() => expect(container.querySelector("h1")?.textContent).toBe(title));
   });
+  it("reveals a destination opened from outside Settings search, including same-page history", async () => {
+    await render("/settings/general?shell=cockpit");
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await fill(search, "no-such-setting");
+    expect(container.textContent).toContain("No matching settings");
+    await act(async () => {
+      window.history.pushState(null, "", "/settings/general?shell=cockpit#work-personality");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(search.value).toBe("");
+    expect(active()).toBe("Personalities · Experimental");
+    await fill(search, "no-such-setting");
+    await act(async () => {
+      window.history.pushState(null, "", "/settings/models?shell=cockpit#providers");
+      window.dispatchEvent(new Event("goatcitadel:cockpit-location"));
+    });
+    expect(search.value).toBe("");
+    expect(container.querySelector("h1")?.textContent).toBe("Models");
+    await vi.waitFor(() => expect(container.textContent).toContain("Models owner"));
+  });
   it("titles each search result group as a section (text-lg), below the page h1 (U-GL-035)", async () => {
     await render();
     await fill(container.querySelector('input[type="search"]')!, "notifications");
@@ -220,6 +240,22 @@ describe("Settings section tabs", () => {
       expect(container.textContent).not.toContain("Models owner");
     },
   );
+  it.each([
+    ["Browser errands", "browser-errands"],
+    ["Desktop errands", "desktop-errands"],
+  ])("opens the %s control from a search result", async (label, anchor) => {
+    await render();
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await fill(search, label);
+    const link = container.querySelector<HTMLAnchorElement>(`a[href="/settings/safety#${anchor}"]`)!;
+    expect(link.textContent).toContain(label);
+    await act(async () => link.click());
+    await vi.waitFor(() => expect(container.querySelector(`#${anchor} h3`)?.textContent).toContain(label));
+    expect(window.location.pathname).toBe("/settings/safety");
+    expect(window.location.hash).toBe(`#${anchor}`);
+    expect(container.querySelector(`#${anchor}`)?.closest("[hidden]")).toBeNull();
+    expect(search.value).toBe("");
+  });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.
   it("accepts the notification routing deep link on General", async () => {
     await render("/settings/general?shell=cockpit#notification-routing");

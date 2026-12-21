@@ -7,8 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchLlmConfig } from "@goatcitadel/mission-control-shared/api/platform";
 import { useCockpitShellSwitch } from "./use-cockpit-shell-switch";
 import { useUiPreferences, type UiTheme } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { CLASSIC_VIEW_SEARCH_TERMS, THEME_SEARCH_TERMS } from "./theme-options";
-import { buildSettingsIndex } from "../areas/settings/settings-index";
+import { CLASSIC_VIEW_SEARCH_TERMS, otherThemeOptions } from "./theme-options";
+import { buildSettingsIndex, settingsSearchEntries } from "../areas/settings/settings-index";
 import { resourceTitle } from "../areas/library/resource-title";
 import { LIBRARY_SECTION_LABELS } from "../areas/library/library-sections";
 import { CAPABILITIES_TABS } from "../areas/capabilities/capabilities-tabs";
@@ -143,15 +143,23 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       : undefined;
   // Labels such as "Work › Schedules" are compared as plain words, so "work schedules" matches them.
   const normalizeForMatch = (text: string) => text.replace(/[›»]/gu, " ").replace(/\s+/gu, " ").toLowerCase();
-  const matches = (text: string) => normalizeForMatch(text).includes(normalizeForMatch(query).trim());
+  const needle = normalizeForMatch(query).trim();
+  const matches = (text: string) => normalizeForMatch(text).includes(needle);
   // Static destinations are matched here, synchronously; remote records stream in below them.
   const destinations = [...DESTINATIONS, ...(query.trim() ? TAB_DESTINATIONS : [])].filter((entry) =>
     matches(`Go to ${entry.label} ${entry.terms}`),
   );
-  const settingsMatches = SETTINGS.filter((entry) => matches(`settings ${entry.label} ${entry.searchTerms}`));
+  const settingsMatches = settingsSearchEntries(SETTINGS, needle).filter((entry) =>
+    matches(`settings ${entry.label} ${entry.searchTerms}`),
+  );
   const commandMatches = matches("New chat conversation") || matches("Choose default model provider models switch");
-  const preferenceMatches =
-    matches(THEME_SEARCH_TERMS) || matches("Switch density comfortable compact") || matches(CLASSIC_VIEW_SEARCH_TERMS);
+  const themeOptions = otherThemeOptions(themePreference).filter(
+    (option) => matches(option.action) || matches(`Switch theme ${option.value}`),
+  );
+  const nextDensity = density === "compact" ? "comfortable" : "compact";
+  const densityLabel = `Switch to ${nextDensity} density`;
+  const densityAction = matches(densityLabel) || matches(`Switch density ${nextDensity}`) ? densityLabel : undefined;
+  const preferenceMatches = themeOptions.length > 0 || Boolean(densityAction) || matches(CLASSIC_VIEW_SEARCH_TERMS);
   const noMatches =
     Boolean(query.trim()) &&
     !commandMatches &&
@@ -174,7 +182,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   };
   const onChooseModel = () => run(() => navigate("/settings/models#providers"));
   const onTheme = (next: UiTheme) => run(() => setTheme(next));
-  const onDensity = () => run(() => setDensity(density === "compact" ? "comfortable" : "compact"));
+  const onDensity = () => run(() => setDensity(nextDensity));
   const onClassic = () => run(shellSwitch.request);
   const onDestination = (path: string) => run(() => navigate(path));
   const onSetting = (href: string) => run(() => navigate(href));
@@ -241,8 +249,8 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             noMatches={noMatches}
             destinations={destinations}
             settingsMatches={settingsMatches}
-            theme={themePreference}
-            density={density}
+            themeOptions={themeOptions}
+            densityAction={densityAction}
             search={search}
             onNewChat={onNewChat}
             onChooseModel={onChooseModel}

@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
@@ -78,10 +78,12 @@ function preloadPageTab(target: EventTarget) {
 }
 
 export function SettingsArea() {
-  const { rest, navigate } = useCockpitRoute();
+  const { rest, pathname, search, navigate } = useCockpitRoute();
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const [query, setQuery] = useState("");
   const locationHash = useSettingsSectionHash();
+  // The palette and browser history can move between settings without remounting this area.
+  useLayoutEffect(() => setQuery(""), [pathname, search, locationHash]);
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
   const page =
@@ -196,6 +198,9 @@ export function SettingsArea() {
             <SettingsApprovalSkipControl />
             <BrowserErrandsControl workspaceId={activeWorkspaceId || "default"} />
             <DesktopErrandsControl />
+            {!searching && (hash === "browser-errands" || hash === "desktop-errands") ? (
+              <ErrandSearchTarget anchor={hash} />
+            ) : null}
             <FilesystemWriteRootsControl />
             <ToolGrantSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />
             <SafetyCatalogSummary />
@@ -351,6 +356,15 @@ export function SettingsArea() {
   );
 }
 
+// Mount inside the section's Suspense boundary so even a cold navigation finds the control.
+function ErrandSearchTarget({ anchor }: { anchor: string }) {
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [anchor]);
+  return null;
+}
+
 function SettingsDestinations({
   entries,
   onNavigate,
@@ -373,7 +387,7 @@ function SettingsDestinations({
               event.preventDefault();
               onNavigate(entry.href);
               const sectionId = entry.href.split("#")[1];
-              if (sectionId)
+              if (sectionId && sectionId !== "browser-errands" && sectionId !== "desktop-errands")
                 requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView({ block: "start" }));
             }}
           >

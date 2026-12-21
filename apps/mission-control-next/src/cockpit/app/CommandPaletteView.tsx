@@ -11,7 +11,7 @@ import type { useCommandPaletteSearch } from "./use-command-palette-search";
 import { Button } from "../ui/Button";
 import { TechnicalDetails } from "../ui/TechnicalDetails";
 import type { UiTheme } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { CLASSIC_VIEW_SEARCH_TERMS, otherThemeOptions, THEME_SEARCH_TERMS } from "./theme-options";
+import { CLASSIC_VIEW_SEARCH_TERMS, type ThemeOption } from "./theme-options";
 export { PaletteResourcePreview } from "./CommandPaletteResults";
 export interface CommandPaletteViewProps {
   query: string;
@@ -28,8 +28,8 @@ export interface CommandPaletteViewProps {
   noMatches: boolean;
   destinations: { key: string; label: string; path: string }[];
   settingsMatches: { section: string; label: string; href: string; releaseStatus?: string }[];
-  theme: UiTheme;
-  density: string;
+  themeOptions: readonly ThemeOption[];
+  densityAction: string | undefined;
   search: ReturnType<typeof useCommandPaletteSearch>;
   onNewChat: () => void;
   onChooseModel: () => void;
@@ -56,8 +56,8 @@ export function CommandPaletteView({
   noMatches,
   destinations,
   settingsMatches,
-  theme,
-  density,
+  themeOptions,
+  densityAction,
   search,
   onNewChat,
   onChooseModel,
@@ -127,21 +127,19 @@ export function CommandPaletteView({
           ) : null}
           {preferenceMatches ? (
             <Command.Group heading="Preferences" className={PALETTE_GROUP_CLASS}>
-              {matches(THEME_SEARCH_TERMS)
-                ? otherThemeOptions(theme).map((option) => (
-                    <Command.Item
-                      key={option.value}
-                      value={`theme-${option.value}`}
-                      onSelect={() => onTheme(option.value)}
-                      className={PALETTE_ITEM_CLASS}
-                    >
-                      {option.action}
-                    </Command.Item>
-                  ))
-                : null}
-              {matches("Switch density comfortable compact") ? (
+              {themeOptions.map((option) => (
+                <Command.Item
+                  key={option.value}
+                  value={`theme-${option.value}`}
+                  onSelect={() => onTheme(option.value)}
+                  className={PALETTE_ITEM_CLASS}
+                >
+                  {option.action}
+                </Command.Item>
+              ))}
+              {densityAction ? (
                 <Command.Item value="density" onSelect={onDensity} className={PALETTE_ITEM_CLASS}>
-                  Switch to {density === "compact" ? "comfortable" : "compact"} density
+                  {densityAction}
                 </Command.Item>
               ) : null}
               {matches(CLASSIC_VIEW_SEARCH_TERMS) ? (
@@ -155,8 +153,8 @@ export function CommandPaletteView({
             <Command.Group heading="Settings" className={PALETTE_GROUP_CLASS}>
               {settingsMatches.map((entry) => (
                 <Command.Item
-                  key={entry.section}
-                  value={`settings-${entry.section}`}
+                  key={entry.href}
+                  value={`settings-${entry.href}`}
                   onSelect={() => onSetting(entry.href)}
                   className={PALETTE_ITEM_CLASS}
                 >
