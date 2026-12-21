@@ -537,8 +537,6 @@ Navigation tabs currently implemented:
 - Connections: integration catalog and connection management.
 - Tool Access: catalog, grant lifecycle (create/revoke), access evaluation, and dry-run invoke.
 - Prompt Lab: execution benchmarking with separate runtime-failure and quality-failure classification.
-- Every tab now includes a `PageGuideCard` with plain-English "what/when/actions/terms".
-- Editable tabs use shared change-awareness components with goat-themed risk badges.
 
 Office implementation details:
 

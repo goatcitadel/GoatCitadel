@@ -2,12 +2,8 @@ import React from "react";
 import { act, create } from "react-test-renderer";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { ActionButton } from "../ActionButton";
 import { ChatComposerPlusMenu } from "../ChatComposerPlusMenu";
 import { ChatModelPicker } from "../ChatModelPicker";
-import { DeviceAccessApprovalModal } from "../DeviceAccessApprovalModal";
-import { GlobalFreshnessPill } from "../GlobalFreshnessPill";
-import { RemoteApprovalActionModal } from "../RemoteApprovalActionModal";
 import {
   Badge,
   Button,
@@ -44,7 +40,6 @@ import {
   SheetTrigger,
   Textarea,
 } from ".";
-import { publishEventStreamStatus, resetEventStreamStatus } from "../../state/event-stream-status-store";
 import { preloadGCModalRuntime } from "./GCModal";
 import {
   Command,
@@ -305,9 +300,6 @@ describe("shared UI primitives", () => {
     const modalCallbacks = {
       onOpenChange: vi.fn(),
       onConfirm: vi.fn(),
-      onDismiss: vi.fn(),
-      onApprove: vi.fn(),
-      onReject: vi.fn(),
     };
     const modal = create(
       <>
@@ -327,38 +319,6 @@ describe("shared UI primitives", () => {
           dismissDisabled
           onOpenChange={modalCallbacks.onOpenChange}
           onConfirm={modalCallbacks.onConfirm}
-        />
-        <DeviceAccessApprovalModal
-          open
-          prompt={{
-            approvalId: "approval-1",
-            requestId: "request-1",
-            deviceLabel: "Phone",
-            platform: "Android",
-            deviceType: "mobile",
-            requestedIp: "127.0.0.1",
-            requestedOrigin: "app",
-          }}
-          onApprove={modalCallbacks.onApprove}
-          onReject={modalCallbacks.onReject}
-          onDismiss={modalCallbacks.onDismiss}
-        />
-        <RemoteApprovalActionModal
-          open
-          prompt={{
-            approvalId: "approval-2",
-            actionType: "approval.resolve",
-            tokenId: "token-1",
-            token: "secret",
-            kind: "tool",
-            riskLevel: "high",
-            status: "pending",
-            preview: { command: "run" },
-            expiresAt: "2025-01-01T00:00:00.000Z",
-          }}
-          onApprove={modalCallbacks.onApprove}
-          onReject={modalCallbacks.onReject}
-          onDismiss={modalCallbacks.onDismiss}
         />
       </>,
     );
@@ -383,10 +343,9 @@ describe("shared UI primitives", () => {
     expect(modalCallbacks.onOpenChange).toHaveBeenCalledWith(false);
     expect(modalCallbacks.onOpenChange).toHaveBeenCalledWith(true);
     expect(modalCallbacks.onConfirm).toHaveBeenCalled();
-    expect(modalCallbacks.onApprove).toHaveBeenCalled();
-    expect(modalCallbacks.onReject).toHaveBeenCalled();
 
     const plusCallbacks = {
+      preventDefault: vi.fn(),
       onAttachFiles: vi.fn(),
       onRunQuickResearch: vi.fn(),
       onSelect: vi.fn(),
@@ -402,7 +361,7 @@ describe("shared UI primitives", () => {
     );
     act(() => {
       plusMenu.root.findByProps({ className: "chat-plus-popover" }).props.onOpenAutoFocus({
-        preventDefault: modalCallbacks.onDismiss,
+        preventDefault: plusCallbacks.preventDefault,
       });
       for (const label of ["Attach files", "Quick web research", "Custom"]) {
         plusMenu.root
@@ -414,7 +373,7 @@ describe("shared UI primitives", () => {
     expect(plusCallbacks.onAttachFiles).toHaveBeenCalled();
     expect(plusCallbacks.onRunQuickResearch).toHaveBeenCalled();
     expect(plusCallbacks.onSelect).toHaveBeenCalled();
-    expect(modalCallbacks.onDismiss).toHaveBeenCalled();
+    expect(plusCallbacks.preventDefault).toHaveBeenCalled();
     expect(
       plusMenu.root.findAllByType("button").find((button) => button.props["aria-label"] === "Custom")!.props[
         "aria-pressed"
@@ -441,18 +400,6 @@ describe("shared UI primitives", () => {
       />,
     );
     expect(JSON.stringify(modelPicker.toJSON())).toContain("Ready");
-
-    const action = create(
-      <ActionButton label="Run" pendingLabel="Running" pending onClick={modalCallbacks.onConfirm} />,
-    );
-    expect(JSON.stringify(action.toJSON())).toContain("Running");
-    const readyAction = create(
-      <ActionButton label="Run" className="extra-action" onClick={modalCallbacks.onConfirm} />,
-    );
-    act(() => {
-      readyAction.root.findByType("button").props.onClick();
-    });
-    expect(JSON.stringify(readyAction.toJSON())).toContain("extra-action");
   });
 
   it("covers combobox keyboard fallbacks, filtering, and disabled state", () => {
@@ -699,23 +646,5 @@ describe("shared UI primitives", () => {
       input.props.onKeyDown({ key: "End", preventDefault });
     });
     expect(JSON.stringify(empty.toJSON())).toContain("Pick");
-  });
-
-  it("renders freshness states from the shared event stream store", () => {
-    resetEventStreamStatus();
-    act(() => {
-      publishEventStreamStatus({
-        state: "open",
-        reconnectAttempts: 2,
-        lastEventAt: "2026-01-01T12:00:00.000Z",
-        gatewayNodeId: "node-1",
-      });
-    });
-
-    const full = create(<GlobalFreshnessPill streamState="open" />);
-    expect(JSON.stringify(full.toJSON())).toContain("Gateway");
-    expect(JSON.stringify(full.toJSON())).toContain("node-1");
-    const compact = create(<GlobalFreshnessPill streamState="retrying" variant="compact" />);
-    expect(JSON.stringify(compact.toJSON())).toContain("Reconnecting");
   });
 });

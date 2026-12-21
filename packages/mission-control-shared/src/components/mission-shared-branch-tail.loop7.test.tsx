@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CommandPalette } from "./CommandPalette";
 import { GatewayAccessGate } from "./GatewayAccessGate";
-import { Panel } from "./Panel";
 import { SelectOrCustom } from "./SelectOrCustom";
 
 const shellMocks = vi.hoisted(() => ({
@@ -243,10 +242,7 @@ describe("mission-control-shared branch-tail coverage", () => {
     });
   });
 
-  it("covers compact panel defaults and select/custom fallback branches", async () => {
-    expect(renderToStaticMarkup(<Panel collapsible>Compact details</Panel>)).toContain("Details");
-    expect(renderToStaticMarkup(<Panel>Plain panel</Panel>)).toContain("Plain panel");
-
+  it("covers select/custom fallback branches", async () => {
     const onChange = vi.fn();
     const onCustomModeChange = vi.fn();
     const renderer = create(

@@ -215,7 +215,6 @@
   display: none;
 }
 
-.mc-next-threaded-surface.unified .mc-next-threaded-header-copy .mc-next-threaded-mode-trigger,
 .mc-next-threaded-surface.unified .mc-next-threaded-header-copy .mc-next-threaded-mode-control-readout {
   min-height: 1.95rem;
   padding: 0.22rem 0.52rem;
@@ -238,10 +237,6 @@
   justify-content: flex-end;
   gap: 0.36rem;
   max-width: none;
-}
-
-.mc-next-threaded-surface.unified .mc-next-threaded-model-picker {
-  display: none;
 }
 
 .mc-next-threaded-surface.unified .mc-next-threaded-model-control {
@@ -1380,10 +1375,6 @@
     width: auto;
     max-width: none;
     justify-content: flex-end;
-  }
-
-  .mc-next-threaded-surface.unified .mc-next-threaded-model-picker {
-    display: none;
   }
 
   .mc-next-threaded-surface.unified .mc-next-threaded-thread-card {

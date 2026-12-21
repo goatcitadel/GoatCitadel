@@ -321,10 +321,6 @@
   .mc-next-composer-head {
     flex-direction: column;
   }
-
-  .mc-next-threaded-model-picker .chat-model-picker {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 639px) {
@@ -380,11 +376,6 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
-  }
-
-  .mc-next-threaded-surface.unified .mc-next-threaded-model-picker .chat-model-picker {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
   }
 
   .mc-next-threaded-surface.unified .mc-next-threaded-action-row {
