@@ -65,6 +65,13 @@ jobs:
           scripts/release/windows-unsigned.test.mjs
           scripts/release/windows-manual-stable.test.mjs
 
+      - name: Verify manual release protections before tag creation
+        if: inputs.delivery == 'unsigned-manual' && inputs.create_tag
+        env:
+          GH_TOKEN: ${{ secrets.UNSIGNED_POLICY_READ_TOKEN || github.token }}
+          TEAM_ID: ${{ vars.SOLO_MAINTAINER_TEAM_ID }}
+        run: node scripts/release/windows-repository-policy.mjs check "$TEAM_ID"
+
       - name: Rebuild the acceptance record and check all twelve upgrades
         id: verify
         env:
@@ -193,7 +200,7 @@ jobs:
               const list = await read(api + '/actions/workflows/' + encodeURIComponent(file) +
                 '/runs?head_sha=' + sha + '&branch=main&per_page=100');
               const newest = list.workflow_runs.find(item => item.head_sha === sha && item.head_branch === 'main' &&
-                ['workflow_dispatch', 'push', 'schedule'].includes(item.event));
+                ['workflow_dispatch', 'push'].includes(item.event));
               requireTrue(newest?.id === id && newest.run_attempt === attempt && newest.status === 'completed' &&
                 newest.conclusion === 'success', 'Proof superseded for ' + file);
             }

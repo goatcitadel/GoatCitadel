@@ -1,6 +1,6 @@
 # GoatCitadel 1.0 Release Evidence
 
-Last updated: 2026-11-30
+Last updated: 2026-12-21
 
 This document maps the public `1.0` claims to the repo-visible code paths, tests, and named verification lanes that back them.
 
@@ -81,7 +81,7 @@ Record acceptance before tagging. Two runs must first succeed on the candidate c
 
 The [stable controller](windows-stable-release.md) checks this record and all twelve native upgrade cases at the exact protected `main` tip. It selects the newest eligible run on `main` for each workflow and commit, even after an RC tag triggers its own proof. A failed or pending main run blocks approval. Re-running a cited job requires fresh acceptance.
 
-For manual Windows Stable, the controller stages only the accepted installer bytes, two checksums, the CycloneDX SBOM, `INSTALL.md`, `windows-unsigned.json` and `SHA256SUMS`. Keep the preflight summary, eight-file digest, two independent approvals, bare `1.0.0` tag proof and immutable public download verification. No publisher signature, release certificate or desktop download manifest is produced. Preparation and an RC prerelease confer no publication authority.
+For manual Windows Stable, the controller stages only the accepted installer bytes, two checksums, the CycloneDX SBOM, `INSTALL.md`, `windows-unsigned.json` and `SHA256SUMS`. Keep the preflight summary, eight-file digest, separate tag and publication approval records (one listed reviewer cannot prove independent review), bare `1.0.0` tag proof and immutable public download verification. No publisher signature, release certificate or desktop download manifest is produced. Preparation and an RC prerelease confer no publication authority.
 
 For signed Windows Stable, the `v1.0.0` tag workflow accepts only a new protected tag from the configured controller bot. Its `release-acceptance` job re-derives the evidence, checks the acceptance run's actor and gates every signing job. The certificate writer embeds the verified record as `releaseCandidateAcceptance` and refuses `--require-success` without it. Verify signed bytes and native lifecycle separately.
 

@@ -1,3 +1,4 @@
+import { mcpFirstApprovalKey } from "./mcp-server-store.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
@@ -733,3 +734,16 @@ function authState(serverId = "server-1"): McpAuthStateRecord {
     updatedAt: "2026-09-11T00:00:00.000Z",
   };
 }
+
+it("binds first use to the advertised schema and annotations", () => {
+  const tool = {
+    serverId: "one",
+    toolName: "lookup",
+    enabled: true,
+    updatedAt: "",
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  };
+  expect(mcpFirstApprovalKey(tool)).not.toEqual(mcpFirstApprovalKey({ ...tool, inputSchema: { type: "string" } }));
+  expect(mcpFirstApprovalKey(tool)).not.toEqual(mcpFirstApprovalKey({ ...tool, annotations: { readOnlyHint: false } }));
+});

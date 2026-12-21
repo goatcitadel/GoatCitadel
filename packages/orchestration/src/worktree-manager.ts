@@ -1,10 +1,46 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
 import { GIT_REPOSITORY_ENV_KEYS, buildScrubbedSpawnEnv } from "@goatcitadel/contracts";
 
 const execFileAsync = promisify(execFile);
+
+// Discover driver names without running a checkout, diff or filter. A filter
+// can have any subsection name, so disabling just LFS is insufficient.
+function gitDriverOverrides(keys: string): string[] {
+  const args = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+  const drivers = new Set<string>();
+  for (const key of keys.split("\0")) {
+    const driver = /^filter\.(.*)\.(clean|smudge|process|required)$/is.exec(key)?.[1];
+    if (!driver) continue;
+    if (!/^[a-zA-Z0-9_.-]+$/.test(driver)) throw new Error("Unsupported Git filter name");
+    drivers.add(driver);
+  }
+  for (const driver of drivers) {
+    for (const suffix of ["process=", "clean=", "smudge=", "required=false"]) {
+      args.push("-c", "filter." + driver + "." + suffix);
+    }
+  }
+  return args;
+}
+
+const configKeys = ["config", "--includes", "--null", "--name-only", "--list"];
+
+export async function gitSafetyArgs(location: string[], env: NodeJS.ProcessEnv): Promise<string[]> {
+  const { stdout } = await execFileAsync("git", [...location, ...configKeys], {
+    env,
+    windowsHide: true,
+    timeout: 10000,
+  });
+  return gitDriverOverrides(stdout);
+}
+
+export function gitSafetyArgsSync(location: string[], env: NodeJS.ProcessEnv): string[] {
+  return gitDriverOverrides(
+    execFileSync("git", [...location, ...configKeys], { env, windowsHide: true, timeout: 10000, encoding: "utf8" }),
+  );
+}
 
 // Git transport plumbing whose name matches the secret-key scrub but whose value is not a credential:
 // an agent socket path that same-user processes can already reach. Git LFS smudge over SSH needs it.
@@ -64,10 +100,21 @@ export class WorktreeManager {
     if (!isStrictlyInside(worktreesRoot, worktreePath)) {
       throw new Error(`Worktree id resolves outside worktrees root: ${worktreeId}`);
     }
-    await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, baseRef], {
-      cwd: this.options.repoRoot,
-      env: this.gitEnv(),
-    });
+    await execFileAsync(
+      "git",
+      [
+        ...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())),
+        "worktree",
+        "add",
+        "--detach",
+        worktreePath,
+        baseRef,
+      ],
+      {
+        cwd: this.options.repoRoot,
+        env: this.gitEnv(),
+      },
+    );
     return worktreePath;
   }
 
@@ -82,10 +129,20 @@ export class WorktreeManager {
     // GIT_DIR set to the worktree's own `.git` file, read again after git has
     // validated it, so a writer that swaps the file in between points git at a
     // git dir whose config or hooks run commands.
-    await execFileAsync("git", ["worktree", "remove", "--force", resolvedPath], {
-      cwd: this.options.repoRoot,
-      env: this.gitEnv(),
-    });
+    await execFileAsync(
+      "git",
+      [
+        ...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())),
+        "worktree",
+        "remove",
+        "--force",
+        resolvedPath,
+      ],
+      {
+        cwd: this.options.repoRoot,
+        env: this.gitEnv(),
+      },
+    );
   }
 
   /**
@@ -189,10 +246,14 @@ export class WorktreeManager {
     // Reclaim stale `.git/worktrees/<id>` administrative entries left behind
     // when a worktree directory was removed outside of `git worktree remove`
     // (e.g. a filesystem-level cleanup fallback).
-    await execFileAsync("git", ["worktree", "prune"], {
-      cwd: this.options.repoRoot,
-      env: this.gitEnv(),
-    });
+    await execFileAsync(
+      "git",
+      [...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())), "worktree", "prune"],
+      {
+        cwd: this.options.repoRoot,
+        env: this.gitEnv(),
+      },
+    );
   }
 }
 

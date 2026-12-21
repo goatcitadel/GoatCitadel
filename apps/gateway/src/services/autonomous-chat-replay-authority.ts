@@ -1,18 +1,12 @@
 import { createHash } from "node:crypto";
-import {
-  canonicalJsonString,
-  isDurableRunTerminal,
-} from "@goatcitadel/contracts";
+import { canonicalJsonString, isDurableRunTerminal } from "@goatcitadel/contracts";
 import type {
   ChatTurnTraceRecord,
   ChatSendMessageRequest,
   CronAgentTurnConfig,
   DurableRunRecord,
 } from "@goatcitadel/contracts";
-import {
-  verifyChatTurnCapabilityCatalogBinding,
-  verifyChatTurnCapabilityProfile,
-} from "@goatcitadel/storage";
+import { verifyChatTurnCapabilityCatalogBinding, verifyChatTurnCapabilityProfile } from "@goatcitadel/storage";
 import type { AgentTurnCronRunOutcome } from "./gateway/cron-agent-turn-support.js";
 import { type AutonomousTurnKind } from "./gateway/autonomous-turn-policy.js";
 import {
@@ -413,7 +407,8 @@ function isExactAutonomousTerminalTraceStatus(
   traceStatus: ChatTurnTraceRecord["status"],
 ): boolean {
   if (runStatus === "completed") return traceStatus === "completed" || traceStatus === "partial";
-  if (runStatus === "failed" || runStatus === "dead_lettered") return traceStatus === "failed";
+  if (runStatus === "failed") return traceStatus === "failed" || traceStatus === "partial";
+  if (runStatus === "dead_lettered") return traceStatus === "failed";
   if (runStatus === "cancelled") return traceStatus === "cancelled";
   return false;
 }

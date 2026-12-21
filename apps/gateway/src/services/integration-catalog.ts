@@ -1356,13 +1356,21 @@ export const INTEGRATION_CATALOG: IntegrationCatalogEntry[] = [
   entry(
     "platform",
     "windows-wsl2",
-    "Windows (WSL2 Recommended)",
-    "Windows host platform support.",
+    "Windows native",
+    "Native Windows desktop and Gateway. WSL2 is optional.",
     "native",
     ["local"],
     ["desktop"],
   ),
-  entry("platform", "linux-native", "Linux Native", "Linux native platform support.", "native", ["local"], ["desktop"]),
+  entry(
+    "platform",
+    "linux-native",
+    "Linux Gateway",
+    "Gateway hosting on Linux. The Windows desktop app is unavailable on Linux.",
+    "native",
+    ["local"],
+    ["gateway"],
+  ),
 ];
 
 validateCatalogSchemas(INTEGRATION_CATALOG);
