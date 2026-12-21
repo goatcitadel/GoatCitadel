@@ -1,6 +1,6 @@
 import { useLibraryOperation } from "./use-library-operation";
 import { useSessionViewState } from "../../../hooks/use-session-view-state";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { completeReminder, createReminder, listReminders } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -19,6 +19,7 @@ export function LibraryReminders(props: Parameters<typeof LibraryRemindersConten
 function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; note?: NoteRecord }) {
   const operation = useLibraryOperation(JSON.stringify(["reminders", workspaceId, note?.noteId]));
   const client = useQueryClient();
+  const statusSelect = useRef<HTMLSelectElement>(null);
   const query = useQuery({
     queryKey: ["library", "reminders", workspaceId, operation.identity],
     queryFn: () => listReminders(workspaceId, { status: "all" }),
@@ -90,13 +91,21 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
       setBusy(false);
     }
   }
-  const items =
-    query.data?.items.filter(
-      (item) => item.workspaceId === workspaceId && (status === "all" || item.status === status),
-    ) ?? [];
+  const reminders = query.data?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
+  const items = reminders.filter((item) => status === "all" || item.status === status);
   return (
     <section className="grid gap-3 border-t border-line-subtle pt-4" aria-label="Reminders">
-      <h2 className="text-base font-semibold text-fg">Reminders</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-fg">Reminders</h2>
+        <Button
+          size="sm"
+          disabled={busy || operation.locked}
+          loading={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          Refresh reminders
+        </Button>
+      </div>
       {query.isPending ? <p role="status">Loading reminders…</p> : null}
       {query.error ? <Callout tone="error">{describeApiError(query.error).summary}</Callout> : null}
       {notice ? <Callout tone={notice.error ? "error" : "info"}>{notice.text}</Callout> : null}
@@ -104,7 +113,7 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
         <Callout tone="warning">{operation.attempt.message}</Callout>
       ) : null}
       <details>
-        <summary>New reminder</summary>
+        <summary className="w-fit cursor-pointer py-2 font-medium text-accent">New reminder</summary>
         <div className="mt-2 grid gap-3">
           {note ? (
             <p className="text-sm">Linked note: {note.title}</p>
@@ -145,58 +154,76 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
               />
             )}
           </Field>
-          <Button disabled={busy || operation.locked || query.isError} onClick={() => void mutate()}>
-            Schedule reminder
-          </Button>
-          <Button variant="ghost" disabled={busy} onClick={draft.discard}>
-            Discard reminder draft
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              disabled={busy || operation.locked || query.isError}
+              onClick={() => void mutate()}
+            >
+              Schedule reminder
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={draft.discard}>
+              Discard reminder draft
+            </Button>
+          </div>
         </div>
       </details>
-      <Field label="Reminder status">
-        {(props) => (
-          <select
-            {...props}
-            className="rounded-md border border-line bg-raised p-2"
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
-          >
-            <option value="scheduled">Scheduled</option>
-            <option value="completed">Completed</option>
-            <option value="cancelled">Cancelled</option>
-            <option value="all">All reminders</option>
-          </select>
-        )}
-      </Field>
-      <Button disabled={busy || operation.locked || query.isFetching} onClick={() => void query.refetch()}>
-        Refresh reminders
-      </Button>
-      <ul className="divide-y divide-line-subtle">
-        {items.slice(0, 100).map((item) => (
-          <li key={item.reminderId} className="py-3">
-            <h3>{item.title}</h3>
-            <p className="text-sm text-fg-secondary">
-              {presentReminderStatus(item.status).label} · <TimeText prefix="Due" value={item.dueAt} absolute /> ·{" "}
-              {item.recurrenceRule ? `Repeats: ${item.recurrenceRule}` : "One time"}
-            </p>
-            {item.sourceRef ? (
-              <p className="break-words text-sm">
-                {item.sourceRef.startsWith("/library/notes") ? "Linked to a note" : `Source: ${item.sourceRef}`}
+      {reminders.length ? (
+        <Field label="Reminder status">
+          {(props) => (
+            <select
+              {...props}
+              ref={statusSelect}
+              className="rounded-md border border-line bg-raised p-2"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              <option value="scheduled">Scheduled</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="all">All reminders</option>
+            </select>
+          )}
+        </Field>
+      ) : null}
+      {items.length ? (
+        <ul className="divide-y divide-line-subtle">
+          {items.slice(0, 100).map((item) => (
+            <li key={item.reminderId} className="py-3">
+              <h3>{item.title}</h3>
+              <p className="text-sm text-fg-secondary">
+                {presentReminderStatus(item.status).label} · <TimeText prefix="Due" value={item.dueAt} absolute /> ·{" "}
+                {item.recurrenceRule ? `Repeats: ${item.recurrenceRule}` : "One time"}
               </p>
-            ) : null}
-            {item.status === "scheduled" ? (
-              <Button
-                disabled={busy || operation.locked || query.isError || query.isFetching}
-                onClick={() => void mutate(item.reminderId)}
-              >
-                Complete {item.title}
-              </Button>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {!query.isPending && !query.isError && !items.length ? (
-        <p className="text-sm text-fg-muted">No matching reminders.</p>
+              {item.sourceRef ? (
+                <p className="break-words text-sm">
+                  {item.sourceRef.startsWith("/library/notes") ? "Linked to a note" : `Source: ${item.sourceRef}`}
+                </p>
+              ) : null}
+              {item.status === "scheduled" ? (
+                <Button
+                  disabled={busy || operation.locked || query.isError || query.isFetching}
+                  onClick={() => void mutate(item.reminderId)}
+                >
+                  Complete {item.title}
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : query.isSuccess && reminders.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+          No matching reminders.
+          <Button
+            size="sm"
+            onClick={() => {
+              setStatus("all");
+              statusSelect.current?.focus();
+            }}
+          >
+            Show all reminders
+          </Button>
+        </div>
       ) : null}
     </section>
   );

@@ -103,8 +103,9 @@ async function input(label: string, value: string) {
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function render(kind: "notes" | "agents") {
-  window.history.replaceState(null, "", `/library/${kind}?${kind === "notes" ? "noteId" : "agentId"}=a&shell=cockpit`);
+async function render(kind: "notes" | "agents", directory = false) {
+  const query = directory ? "" : `${kind === "notes" ? "noteId" : "agentId"}=a&`;
+  window.history.replaceState(null, "", `/library/${kind}?${query}shell=cockpit`);
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -118,8 +119,42 @@ async function render(kind: "notes" | "agents") {
       </QueryClientProvider>,
     ),
   );
-  await vi.waitFor(() => expect(container.querySelector('[aria-label$="editor"] h2')?.textContent).toBe("Existing A"));
+  if (!directory)
+    await vi.waitFor(() =>
+      expect(container.querySelector('[aria-label$="editor"] h2')?.textContent).toBe("Existing A"),
+    );
 }
+it("distinguishes failed and empty notes, with a single create action and no filters", async () => {
+  vi.mocked(listNotes).mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ items: [] });
+  await render("notes", true);
+  await vi.waitFor(() => expect(container.textContent).toContain("Refresh notes to resume editing"));
+  expect(container.textContent).not.toContain("No notes yet");
+  await click("Refresh notes");
+  await vi.waitFor(() => expect(container.textContent).toContain("No notes yet"));
+  expect(container.querySelector("select")).toBeNull();
+  expect(container.textContent).not.toContain("Narrow your search");
+  expect([...container.querySelectorAll("button")].filter((button) => button.textContent === "New note")).toHaveLength(
+    1,
+  );
+  await click("New note");
+  expect(container.textContent).not.toContain("No notes yet");
+  expect(container.querySelector('[aria-label="Note editor"]')).not.toBeNull();
+});
+it("shows narrowing advice only above the cap and clears a failed search", async () => {
+  vi.mocked(listNotes).mockResolvedValue({
+    items: Array.from({ length: 101 }, (_, i) => ({ ...note, noteId: String(i), title: `Record ${i}` })),
+  });
+  await render("notes", true);
+  await vi.waitFor(() => expect(container.textContent).toContain("Showing 100 of 101"));
+  await input("Search notes", "Record 100");
+  expect(container.textContent).toContain("Record 100");
+  expect(container.textContent).not.toContain("Narrow your search");
+  await input("Search notes", "absent");
+  expect(container.textContent).toContain("No matching notes");
+  await click("Show all notes");
+  expect(document.activeElement).toBe(container.querySelector('input[type="search"]'));
+  expect(container.textContent).toContain("Showing 100 of 101");
+});
 it.each(["notes", "agents"] as const)(
   "%s commits same-record and different-record selection after clean creation",
   async (kind) => {

@@ -75,6 +75,11 @@ export function WorkHistory() {
         <EmptyState
           title="No work history yet"
           description="Saved runs, conversations and recent activity for this workspace will appear here."
+          action={
+            <NativeOwnerLink href="/chat" scope={workspaceId} className="inline-flex min-h-11 items-center font-medium">
+              Open Chat
+            </NativeOwnerLink>
+          }
         />
       </section>
     );

@@ -118,6 +118,46 @@ it("offers a working retry after an initial server error", async () => {
   expect(findButton("Try again")).toBeDefined();
   act(() => findButton("Try again")!.click());
   await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("No scripts yet"));
+  expect(host.querySelector('a[href^="/chat"]')?.textContent).toBe("Open Chat");
+  expect(host.textContent).not.toContain("Temporary items");
+  expect(host.querySelector("select")).toBeNull();
+});
+
+it("clears the script search and both filters without reloading", async () => {
+  vi.mocked(fetchScripts).mockResolvedValue({
+    items: [
+      {
+        id: "one",
+        workspaceId: "one",
+        title: "Example script",
+        kind: "workspace",
+        sourceId: "file",
+        retention: "temporary",
+        retentionVersion: 0,
+        expiresAt: null,
+      },
+    ],
+    coverage: "",
+  });
+  render();
+  await vi.waitFor(() => expect(host.textContent).toContain("Example script"));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const selects = [...host.querySelectorAll("select")];
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "absent");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const select of selects) {
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  expect(host.textContent).toContain("No matching scripts");
+  act(() => findButton("Clear filters")!.click());
+  expect(host.textContent).toContain("Example script");
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("");
+  expect(selects.map((select) => select.value)).toEqual(["all", "all"]);
+  expect(fetchScripts).toHaveBeenCalledOnce();
 });
 
 it("keeps the loaded list and shows an inline note if Refresh fails", async () => {

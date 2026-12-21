@@ -68,6 +68,20 @@ async function click(name: string) {
   )!;
   await act(async () => button.click());
 }
+it("shows all reminders again from a status that has no matches", async () => {
+  await render();
+  const select = container.querySelector("select")!;
+  await act(async () => {
+    select.value = "completed";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(container.textContent).toContain("No matching reminders");
+  await click("Show all reminders");
+  expect(document.activeElement).toBe(select);
+  expect(container.textContent).toContain("Complete Review note");
+  expect(select.value).toBe("all");
+  expect(listReminders).toHaveBeenCalledOnce();
+});
 it("creates a note-associated reminder with UTC conversion and recurrence preserved", async () => {
   vi.mocked(createReminder).mockResolvedValue(reminder);
   await render();

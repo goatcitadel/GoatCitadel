@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { queryKeys } from "../../data/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ScriptInventoryItem } from "@goatcitadel/contracts";
@@ -72,6 +72,7 @@ function ScriptsDirectory({
   const loadError = inventory.isLoadingError ? describeApiError(inventory.error) : null;
   const needsOperatorAccess = loadError?.category === "permission";
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [retention, setRetention] = useState("all");
   const [kind, setKind] = useState("all");
   const [visibleLimit, setVisibleLimit] = useState(100);
@@ -127,7 +128,7 @@ function ScriptsDirectory({
             )
           }
         />
-        {!loadError ? (
+        {inventory.data?.items.length ? (
           <p className="text-sm text-fg-secondary">
             Temporary items have no automatic expiration. Changing retention does not delete files or change execution
             records.
@@ -163,6 +164,7 @@ function ScriptsDirectory({
               <label className="min-w-0 flex-1 basis-full text-sm sm:basis-64">
                 Search Scripts
                 <input
+                  ref={searchInput}
                   type="search"
                   value={search}
                   maxLength={200}
@@ -276,13 +278,33 @@ function ScriptsDirectory({
               </div>
             ) : null}
             {!items.length ? (
-              <EmptyState title="No matching scripts" description="Try another search or filter." />
+              <EmptyState
+                title="No matching scripts"
+                description="Try another search or show all scripts in this workspace."
+                action={
+                  <Button
+                    onClick={() => {
+                      setSearch("");
+                      setRetention("all");
+                      setKind("all");
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                }
+              />
             ) : null}
           </>
-        ) : inventory.data ? (
+        ) : inventory.isSuccess ? (
           <EmptyState
             title="No scripts yet"
-            description="Files and artifacts saved by Chat and agent runs will appear here."
+            description="Ask Chat to write a script and save it in this workspace."
+            action={
+              <NativeOwnerLink href="/chat" scope={key} className="inline-flex min-h-11 items-center font-medium">
+                Open Chat
+              </NativeOwnerLink>
+            }
           />
         ) : null}
         {inventory.data ? <p className="text-xs text-fg-muted">{inventory.data.coverage}</p> : null}
