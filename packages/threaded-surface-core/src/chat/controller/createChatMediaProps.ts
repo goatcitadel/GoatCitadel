@@ -143,14 +143,16 @@ export function createChatMediaProps({
       });
     },
     onToggleLiveVoice: () => {
-      if (!blockHistoricalMutation()) void handleToggleLiveVoice();
+      if (multimodal.liveVoiceActive) void handleToggleLiveVoice("stop");
+      else if (!blockHistoricalMutation()) void handleToggleLiveVoice();
     },
     onToggleLiveVoiceMute: () => {
       if (!blockHistoricalMutation()) handleToggleLiveVoiceMute();
     },
     // Older messages block starting Talk, never stopping it: the microphone must always be closable.
     onToggleVoiceTalk: () => {
-      if (multimodal.voiceTalkActive || !blockHistoricalMutation()) void handleToggleVoiceTalk();
+      if (multimodal.voiceTalkActive) void handleToggleVoiceTalk("stop");
+      else if (!blockHistoricalMutation()) void handleToggleVoiceTalk();
     },
     onOpenAudioTranscribe: () => {
       if (!blockHistoricalMutation()) handleOpenAudioTranscribe();

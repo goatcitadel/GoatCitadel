@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
-import { useTurnSkillCapture } from "./use-turn-skill-capture";
+import { SkillDraftEmpty, useTurnSkillCapture } from "./use-turn-skill-capture";
 import { __resetSessionViewStateForTests } from "../../../hooks/use-session-view-state";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetApprovalOperationAttemptsForTests } from "../inbox/approval-operation-attempts";
@@ -32,13 +32,13 @@ const actions = {
 
 let latest: ReturnType<typeof useTurnSkillCapture>;
 function Harness() {
-  latest = useTurnSkillCapture(turn, actions as never, true, true);
+  latest = useTurnSkillCapture(turn, actions as never, true);
   return (
     <article>
       <button type="button" aria-label="More message actions">
         More
       </button>
-      {latest.control}
+      <SkillDraftEmpty.Provider value>{latest.control}</SkillDraftEmpty.Provider>
     </article>
   );
 }

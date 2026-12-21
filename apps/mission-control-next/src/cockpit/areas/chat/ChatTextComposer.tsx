@@ -104,8 +104,16 @@ export function ChatTextComposer({
   };
   const command = props.draft.trim().toLowerCase();
   // Escape hides the slash menu for the current draft and leaves the draft alone; the next keystroke brings it back.
-  const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
-  const slashDismissed = !props.composerPalette?.globalOpen && dismissedDraft === props.draft;
+  const [dismissedDraft, setDismissedDraft] = useState<Pick<ComposerProps, "selectedSessionId" | "draft"> | null>(null);
+  const slashDismissed =
+    !props.composerPalette?.globalOpen &&
+    dismissedDraft?.draft === props.draft &&
+    dismissedDraft.selectedSessionId === props.selectedSessionId;
+  const dismissPalette = () => {
+    if (props.composerPalette?.globalOpen) props.composerPalette.onClose();
+    setDismissedDraft({ selectedSessionId: props.selectedSessionId, draft: props.draft });
+    props.composerRef.current?.focus();
+  };
   const commandSuggestions = slashDismissed ? [] : props.commandSuggestions;
   // While the global palette is open, its search input owns the suggestions listbox.
   const ownsSuggestions = !props.composerPalette?.globalOpen && commandSuggestions.length > 0;
@@ -128,7 +136,7 @@ export function ChatTextComposer({
     ? GATEWAY_UNAVAILABLE_BLOCK
     : localReady
       ? null
-      : composerSendBlock({ ...props, canSend: sendAllowed });
+      : composerSendBlock({ ...props, commandSuggestions, canSend: sendAllowed });
   const routeChecking = block?.kind === "route-checking";
   // The controller performs a fresh, authoritative preflight before dispatch. Let an explicit
   // send start that path while the display preflight is still debouncing this draft.
@@ -167,6 +175,18 @@ export function ChatTextComposer({
     send();
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      event.key === "Escape" &&
+      !isImeEnter(event) &&
+      !slashDismissed &&
+      (ownsSuggestions || props.composerPalette?.globalOpen || props.composerPalette?.loading)
+    ) {
+      event.preventDefault();
+      dismissPalette();
+      return;
+    }
+    // Only the palette's search box can apply a global suggestion.
+    if (props.composerPalette?.globalOpen) return;
     if (event.key === "Enter") {
       if (isImeEnter(event) || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
       // A committed command (`/help`, `/help args`) sends; only a partial token applies the highlighted suggestion.
@@ -185,7 +205,6 @@ export function ChatTextComposer({
       return;
     }
     if (!isImeEnter(event)) {
-      if (event.key === "Escape" && ownsSuggestions) setDismissedDraft(props.draft);
       // A dismissed menu takes no navigation keys; the controller would still move through its hidden items. A later
       // Escape isn't forwarded either: the controller would swallow it (preventDefault) for the hidden menu, so it
       // could never reach document handlers such as stopping a stream.
@@ -233,10 +252,9 @@ export function ChatTextComposer({
         />
         <ChatLongInputNotice draft={props.draft} />
         <ChatRunVariables panel={props.runVariablePanel} />
-        <ChatComposerPalette
-          props={slashDismissed ? { ...props, commandSuggestions } : props}
-          onSelect={selectPaletteItem}
-        />
+        {!slashDismissed ? (
+          <ChatComposerPalette props={props} onSelect={selectPaletteItem} onDismiss={dismissPalette} />
+        ) : null}
         {projectReview.notice ? (
           <p role="status" className="mb-2 text-sm text-fg-secondary">
             {projectReview.notice}
