@@ -163,7 +163,7 @@ export function Sidebar({
     <aside
       aria-label="Cockpit sidebar"
       data-collapsed={collapsed}
-      className={`hidden min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-line-subtle bg-raised p-2 [scrollbar-width:thin] sm:flex ${collapsed ? "w-14" : "w-62"}`}
+      className={`hidden min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-line-subtle bg-sunken p-2 [scrollbar-width:thin] sm:flex ${collapsed ? "w-14" : "w-62"}`}
     >
       <ScopeSwitcher compact={collapsed} workspaceName={workspaceName} />
       <IconButton
@@ -184,7 +184,7 @@ export function Sidebar({
         aria-keyshortcuts={shortcutKeys("k")}
         title={`Search (${shortcutLabel("k")})`}
         onClick={onOpenPalette}
-        className="mb-2 flex h-8 items-center gap-2 rounded-md border border-line-control px-2 text-sm text-fg-muted hover:border-fg"
+        className="mb-2 flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary hover:bg-raised hover:text-fg"
       >
         <Search aria-hidden="true" className="size-4" />
         {!collapsed ? (
@@ -194,7 +194,7 @@ export function Sidebar({
           </>
         ) : null}
       </button>
-      <nav aria-label="Areas" className="flex flex-col gap-0.5">
+      <nav aria-label="Areas" className="flex flex-col gap-1 border-t border-line-subtle pt-2">
         {COCKPIT_AREAS.map((entry) => {
           const Icon = AREA_ICONS[entry.area];
           return (
@@ -216,7 +216,7 @@ export function Sidebar({
               onFocus={() => preload(entry.area)}
               onPointerDown={() => preload(entry.area)}
               data-current-row=""
-              className="relative flex h-8 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary hover:bg-sunken aria-[current=page]:bg-sunken aria-[current=page]:font-medium aria-[current=page]:text-fg"
+              className="relative flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary hover:bg-raised aria-[current=page]:bg-accent/10 aria-[current=page]:font-medium aria-[current=page]:text-fg"
             >
               <Icon aria-hidden="true" className="size-4 shrink-0" />
               <span className={collapsed ? "sr-only" : "flex-1 text-left"}>{entry.label}</span>
@@ -296,7 +296,7 @@ export function Sidebar({
             // ST-11: Settings has no Areas entry, so its gear is the sidebar's current item while Settings is open.
             aria-current={current === "settings" ? "page" : undefined}
             data-current-row=""
-            className="rounded-md p-1 text-fg-muted hover:bg-sunken aria-[current=page]:bg-sunken aria-[current=page]:text-fg"
+            className="rounded-md p-1 text-fg-muted hover:bg-raised aria-[current=page]:bg-accent/10 aria-[current=page]:text-fg"
             onPointerEnter={() => preload("settings")}
             onFocus={() => preload("settings")}
             onPointerDown={() => preload("settings")}

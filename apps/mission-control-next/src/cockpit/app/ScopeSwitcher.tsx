@@ -4,7 +4,7 @@ import { useCitadelName } from "../data/use-citadel-name";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { readCockpitHistory } from "./cockpit-history";
-import { Compass } from "lucide-react";
+import { CitadelMark } from "../ui/CitadelMark";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import {
   createDeferredDialogRuntime,
@@ -127,7 +127,7 @@ export function ScopeSwitcher({
           }}
           className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-fg hover:bg-sunken"
         >
-          <Compass aria-hidden="true" className="size-4 shrink-0" />
+          <CitadelMark className="size-5 shrink-0" />
           {!compact ? <span className="min-w-0 truncate">{scopeName}</span> : null}
         </button>
       ) : null}
