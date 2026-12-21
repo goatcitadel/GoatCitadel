@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatBrowserErrandRemotePanel, toPagePoint } from "./ChatBrowserErrandRemotePanel";
+import { toPagePoint } from "./browser-errand-remote-input";
+import { ChatBrowserErrandRemotePanel } from "./ChatBrowserErrandRemotePanel";
 
 const api = vi.hoisted(() => ({
   fetchBrowserErrandRemoteScreen: vi.fn(),
@@ -28,7 +29,11 @@ beforeEach(() => {
   root = createRoot(container);
   URL.createObjectURL = vi.fn(() => "blob:screen");
   URL.revokeObjectURL = vi.fn();
-  api.fetchBrowserErrandRemoteScreen.mockResolvedValue({ image: new Blob(["png"], { type: "image/png" }), page: 7 });
+  api.fetchBrowserErrandRemoteScreen.mockResolvedValue({
+    image: new Blob(["png"], { type: "image/png" }),
+    pause: "pause-1",
+    page: 7,
+  });
   api.sendBrowserErrandPointer.mockResolvedValue({ status: "accepted" });
   api.handBackBrowserErrand.mockResolvedValue({ accepted: true });
   api.readBrowserErrandPointerRefusal.mockImplementation((error: { refusal?: string }) => error?.refusal);
@@ -62,7 +67,7 @@ function pointer(target: Element, type: string, clientX: number, clientY: number
   target.dispatchEvent(event);
 }
 
-type SentInput = { type: string; x: number; y: number; gesture: string; page?: number };
+type SentInput = { type: string; x: number; y: number; gesture: string; page?: number; pause?: string };
 const sentWithIds = (): SentInput[] => api.sendBrowserErrandPointer.mock.calls.map(([, input]) => input as SentInput);
 /** The steps sent, without their gesture ids and page revision (checked on their own below). */
 const sent = () => sentWithIds().map(({ type, x, y }) => ({ type, x, y }));
@@ -188,7 +193,7 @@ describe("ChatBrowserErrandRemotePanel", () => {
   it("hands the errand back and reports the pause ended", async () => {
     await mount();
     await act(async () => buttonNamed("Hand back").click());
-    expect(api.handBackBrowserErrand).toHaveBeenCalledWith("errand-1");
+    expect(api.handBackBrowserErrand).toHaveBeenCalledWith("errand-1", "pause-1");
     expect(onPauseEnded).toHaveBeenCalled();
   });
 
@@ -242,7 +247,8 @@ describe("ChatBrowserErrandRemotePanel", () => {
       pointer(surface, "pointerdown", 20, 30);
       pointer(surface, "pointerup", 20, 30);
     });
-    await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up"]));
+    // The press got no answer, so it is let go at once (release only), and the finger's own release follows.
+    await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up", "up"]));
     await vi.waitFor(() => expect(container.textContent).toContain("could not be recorded in the audit log"));
     expect(container.textContent).not.toContain("You tapped the page");
   });
@@ -307,10 +313,11 @@ describe("ChatBrowserErrandRemotePanel", () => {
     pointer(page, "pointerup", 170, 120);
     await vi.waitFor(() => expect(sentWithIds()).toHaveLength(4));
     const [firstDown, firstUp, secondDown, secondUp] = sentWithIds();
-    expect(firstDown).toMatchObject({ type: "down", page: 7 });
+    expect(firstDown).toMatchObject({ type: "down", page: 7, pause: "pause-1" });
     expect(firstDown!.gesture).toMatch(/^[0-9a-f]{24}$/);
     expect(firstUp!.gesture).toBe(firstDown!.gesture);
     expect(firstUp).not.toHaveProperty("page");
+    expect(firstUp).not.toHaveProperty("pause");
     expect(secondDown!.gesture).not.toBe(firstDown!.gesture);
     expect(secondUp!.gesture).toBe(secondDown!.gesture);
   });
@@ -330,5 +337,100 @@ describe("ChatBrowserErrandRemotePanel", () => {
     pointer(page, "pointerup", 120, 90);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(sent().map((input) => input.type)).toEqual(["down", "move"]);
+  });
+  it("lets go at once, without pressing again, when a press gets no answer; a refused press sends nothing more", async () => {
+    const surface = await mount();
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "down") throw new Error("The Gateway could not be reached.");
+      return { status: "accepted" };
+    });
+    await act(async () => pointer(surface, "pointerdown", 170, 120));
+    await vi.waitFor(() => expect(sentWithIds().map((input) => input.type)).toEqual(["down", "up"]));
+    const [down, up] = sentWithIds();
+    expect(up).toEqual({ type: "up", x: 640, y: 400, gesture: down!.gesture });
+    expect(container.textContent).toContain("could not be reached");
+    expect(container.textContent).not.toContain("Holding");
+
+    api.sendBrowserErrandPointer.mockReset();
+    api.sendBrowserErrandPointer.mockRejectedValue(refused("already_pressed"));
+    await act(async () => pointer(surface, "pointerup", 170, 120));
+    await act(async () => pointer(surface, "pointerdown", 170, 120));
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent().map((input) => input.type)).toEqual(["down"]);
+  });
+
+  it("never lets an earlier press's late answer speak for the current one", async () => {
+    const surface = await mount();
+    const pending: Array<() => void> = [];
+    api.sendBrowserErrandPointer.mockImplementation(async (_id: string, input: { type: string }) => {
+      if (input.type === "up" && pending.length === 0) {
+        // The first release is slow: it is answered only after the next press began.
+        return new Promise((resolve) => pending.push(() => resolve({ status: "accepted", heldMs: 100 })));
+      }
+      return { status: "accepted" };
+    });
+    await act(async () => pointer(surface, "pointerdown", 20, 30));
+    await act(async () => pointer(surface, "pointerup", 20, 30));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pointer(surface, "pointerdown", 60, 30));
+    await act(async () => pending.shift()!());
+    await vi.waitFor(() => expect(sent().map((input) => input.type)).toEqual(["down", "up", "down"]));
+    expect(container.textContent).not.toContain("You tapped the page");
+    expect(container.textContent).toContain("Holding");
+    // Let go here, so this press's release does not reach the next test.
+    await act(async () => pointer(surface, "pointerup", 60, 30));
+    await vi.waitFor(() => expect(sent()).toHaveLength(4));
+  });
+
+  it("aims a press at the image on screen until its replacement has decoded", async () => {
+    let finishDecode!: () => void;
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode");
+    const surface = await mount();
+    decode.mockImplementation(() => new Promise<void>((resolve) => (finishDecode = resolve)));
+    decode.mockClear();
+    api.fetchBrowserErrandRemoteScreen.mockResolvedValue({
+      image: new Blob(["png"], { type: "image/png" }),
+      pause: "pause-1",
+      page: 8,
+    });
+    // The next read (every 500 ms) brings page 8, which is still decoding.
+    await vi.waitFor(() => expect(decode).toHaveBeenCalled(), { timeout: 2_000 });
+    pointer(surface, "pointerdown", 90, 70);
+    pointer(surface, "pointerup", 90, 70);
+    await vi.waitFor(() => expect(sentWithIds()).toHaveLength(2));
+    expect(sentWithIds()[0]).toMatchObject({ type: "down", page: 7 });
+    await act(async () => finishDecode());
+    pointer(surface, "pointerdown", 90, 70);
+    await vi.waitFor(() => expect(sentWithIds()).toHaveLength(3));
+    expect(sentWithIds()[2]).toMatchObject({ type: "down", page: 8 });
+    pointer(surface, "pointerup", 90, 70);
+    await vi.waitFor(() => expect(sentWithIds()).toHaveLength(4));
+    decode.mockRestore();
+  });
+
+  it("works from the keyboard: arrow keys move the pointer and holding Space presses", async () => {
+    const surface = await mount();
+    expect(surface.getAttribute("role")).toBe("application");
+    expect(surface.getAttribute("aria-label")).toContain("Arrow keys move the pointer");
+    expect(surface.tabIndex).toBe(0);
+    const key = (type: "keydown" | "keyup", keyName: string, init: KeyboardEventInit = {}) =>
+      surface.dispatchEvent(new KeyboardEvent(type, { key: keyName, bubbles: true, cancelable: true, ...init }));
+    await act(async () => {
+      surface.focus();
+      key("keydown", "ArrowRight");
+      key("keydown", "ArrowDown", { shiftKey: true });
+      key("keydown", " ");
+    });
+    expect(container.textContent).toContain("Holding");
+    // A held key repeats; that is not a second press.
+    await act(async () => key("keydown", " ", { repeat: true }));
+    await act(async () => key("keyup", " "));
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()).toEqual([
+      { type: "down", x: 650, y: 450 },
+      { type: "up", x: 650, y: 450 },
+    ]);
+    expect(sentWithIds()[0]).toMatchObject({ page: 7, pause: "pause-1" });
   });
 });

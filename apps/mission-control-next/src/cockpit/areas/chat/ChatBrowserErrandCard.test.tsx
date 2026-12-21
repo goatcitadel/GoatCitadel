@@ -21,7 +21,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => ({
   canContinueBrowserResearch: api.canContinueBrowserResearch,
 }));
 // The remote hand-over has its own tests; here it stands in with the same button and a bare panel.
-vi.mock("./ChatBrowserErrandRemotePanel", async () => {
+vi.mock("./ChatBrowserErrandRemote", async () => {
   const { useEffect, useState } = await import("react");
   return {
     ChatBrowserErrandRemote: ({ errandId, onOpenChange }: { errandId: string; onOpenChange(open: boolean): void }) => {

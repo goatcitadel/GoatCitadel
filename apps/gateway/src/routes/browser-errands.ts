@@ -15,6 +15,9 @@ const errandParamsSchema = z.object({
   errandId: z.string().trim().min(1).max(200),
 });
 
+/** The pause a screen image was taken in (`X-Errand-Pause`), as a press, tap or Hand back names it. */
+const remotePauseSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
+
 /** Viewport pixels; the errand browser clamps them to its own viewport as well. */
 const remotePointerSchema = z
   .object({
@@ -25,8 +28,12 @@ const remotePointerSchema = z
     gesture: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
     /** For a press or tap: the page revision from the screen image (`X-Errand-Page`) it was aimed at. */
     page: z.number().int().min(0).optional(),
+    /** For a press or tap: the pause from the screen image it was aimed at; a press or tap without it is refused. */
+    pause: remotePauseSchema.optional(),
   })
   .strict();
+
+const remoteHandBackSchema = z.object({ pause: remotePauseSchema }).strict();
 
 const REMOTE_SCREEN_PER_MINUTE = 300;
 const REMOTE_POINTER_PER_MINUTE = 600;
@@ -131,11 +138,14 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
       const { errandId } = errandParamsSchema.parse(request.params);
       const screen = await fastify.gatewayRuntime.browserErrandService.remote.readScreen(errandId);
       if (!screen.ok) return sendRemoteUnavailable(reply, screen.reason);
-      const image = reply.type("image/png").header("X-Content-Type-Options", "nosniff");
-      // The page revision this image shows, for a press aimed at it; absent when the page changed during the capture.
-      if (screen.page !== undefined) {
-        image.header("X-Errand-Page", String(screen.page)).header("Access-Control-Expose-Headers", "X-Errand-Page");
-      }
+      // The pause the image was taken in, and the page revision it shows (absent when the page changed during the
+      // capture): a press, tap or Hand back names what it was aimed at.
+      const image = reply
+        .type("image/png")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("X-Errand-Pause", screen.pause)
+        .header("Access-Control-Expose-Headers", "X-Errand-Pause, X-Errand-Page");
+      if (screen.page !== undefined) image.header("X-Errand-Page", String(screen.page));
       return image.send(screen.png);
     } catch (error) {
       return sendRouteError(reply, error, request.log);
@@ -166,9 +176,12 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/v1/browser-errands/:errandId/remote/hand-back", remoteInput, async (request, reply) => {
     try {
       const { errandId } = errandParamsSchema.parse(request.params);
+      const body = remoteHandBackSchema.safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ error: "Invalid hand back." });
       const accepted = await fastify.gatewayRuntime.browserErrandService.remote.handBack(
         errandId,
         resolveActorId(request),
+        body.data.pause,
       );
       if (!accepted) return sendRemoteUnavailable(reply, "not_paused");
       // Taken, not yet resumed: the errand lets go of any held press first, and its status says how it went on.

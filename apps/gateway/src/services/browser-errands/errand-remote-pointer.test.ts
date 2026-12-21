@@ -370,6 +370,36 @@ describe("ErrandRemotePointer", () => {
     expect(done).toBe(false);
   });
 
+  it("never lets a safety timer armed for one press let go of a later one", async () => {
+    const timers = fakeTimers();
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const ended: ErrandRemoteHoldEnd[] = [];
+    let unstall!: () => void;
+    const pointer = new ErrandRemotePointer({
+      relay: (event) => {
+        sent.push(event);
+        return event.type === "move" ? new Promise<void>((resolve) => (unstall = resolve)) : Promise.resolve();
+      },
+      onPressEnded: (_heldMs, why) => ended.push(why),
+      timers,
+    });
+    await pointer.apply({ type: "down", x: 1, y: 1, owner: "a" });
+    const move = pointer.apply({ type: "move", x: 2, y: 2, owner: "a" });
+    await settle();
+    // The first press's release and a second press queue behind the stalled move; then its contact timer fires.
+    const up = pointer.apply({ type: "up", x: 2, y: 2, owner: "a" });
+    const down = pointer.apply({ type: "down", x: 3, y: 3, owner: "b" });
+    timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+    unstall();
+    await move;
+    await up;
+    await down;
+    await settle();
+    expect(pointer.isPressed()).toBe(true);
+    expect(ended).toEqual(["released"]);
+    expect(await pointer.apply({ type: "up", x: 3, y: 3, owner: "b" })).toMatchObject({ status: "accepted" });
+  });
+
   it("ends cleanly when nothing is held", async () => {
     const { pointer } = setup();
     await expect(pointer.end()).resolves.toBe(true);

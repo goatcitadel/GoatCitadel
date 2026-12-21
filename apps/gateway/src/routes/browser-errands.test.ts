@@ -81,6 +81,12 @@ describe("browser errand routes", () => {
 
   describe("remote hand-over", () => {
     const GESTURE = "gesture-0001";
+    /** The pause a screen image names, read the way the routes serve it. */
+    async function pauseOf(service: ReturnType<typeof buildService>["service"], errandId: string) {
+      const screen = await service.remote.readScreen(errandId);
+      if (!screen.ok) throw new Error("not paused");
+      return screen.pause;
+    }
     async function pausedOnBotCheck(options: { rateLimit?: boolean } = {}) {
       const built = buildService(vi.fn, {
         runLoop: async (deps) => outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
@@ -89,16 +95,17 @@ describe("browser errand routes", () => {
       const running = built.service.run(errandRequest());
       await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check"));
       const errandId = built.service.getStatus("tool-run-1")!.errandId;
-      return { ...built, fastify, running, errandId };
+      const pause = await pauseOf(built.service, errandId);
+      return { ...built, fastify, running, errandId, pause };
     }
 
     it("keeps room for the release after presses and moves use up their limit", async () => {
-      const { fastify, running, errandId } = await pausedOnBotCheck({ rateLimit: true });
+      const { fastify, running, errandId, pause } = await pausedOnBotCheck({ rateLimit: true });
       const pointer = (payload: { type: string; x: number; y: number }) =>
         fastify.inject({
           method: "POST",
           url: `/api/v1/browser-errands/${errandId}/remote/pointer`,
-          payload: { gesture: GESTURE, page: 0, ...payload },
+          payload: { gesture: GESTURE, page: 0, pause, ...payload },
         });
       expect((await pointer({ type: "down", x: 5, y: 5 })).statusCode).toBe(200);
       for (let index = 1; index < 600; index += 1) await pointer({ type: "move", x: 5, y: 5 });
@@ -106,7 +113,11 @@ describe("browser errand routes", () => {
       const up = await pointer({ type: "up", x: 5, y: 5 });
       expect(up.statusCode).toBe(200);
       expect(up.json()).toMatchObject({ status: "accepted" });
-      await fastify.inject({ method: "POST", url: `/api/v1/browser-errands/${errandId}/remote/hand-back` });
+      await fastify.inject({
+        method: "POST",
+        url: `/api/v1/browser-errands/${errandId}/remote/hand-back`,
+        payload: { pause },
+      });
       await running;
     });
 
@@ -126,15 +137,16 @@ describe("browser errand routes", () => {
       await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check"));
       const errandId = built.service.getStatus("tool-run-1")!.errandId;
       const base = `/api/v1/browser-errands/${errandId}/remote`;
+      const pause = await pauseOf(built.service, errandId);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const down = await fastify.inject({
         method: "POST",
         url: `${base}/pointer`,
-        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 0 },
+        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 0, pause },
       });
       expect(down.statusCode).toBe(503);
       expect(down.json().error).toMatch(/could not be recorded/);
-      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back` });
+      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back`, payload: { pause } });
       expect(handBack.statusCode).toBe(503);
       expect(built.browser.pointerEvents).toEqual([]);
       expect(built.service.getStatus("tool-run-1")?.state).toBe("waiting_on_you");
@@ -144,7 +156,7 @@ describe("browser errand routes", () => {
     });
 
     it("serves the page, relays a press and hands back while paused on a bot check", async () => {
-      const { fastify, running, errandId, browser } = await pausedOnBotCheck();
+      const { fastify, running, errandId, browser, pause } = await pausedOnBotCheck();
       const base = `/api/v1/browser-errands/${errandId}/remote`;
 
       const screen = await fastify.inject({ method: "GET", url: `${base}/screen` });
@@ -153,17 +165,19 @@ describe("browser errand routes", () => {
       expect(screen.headers["cache-control"]).toBe("private, no-store");
       expect(screen.rawPayload).toEqual(Buffer.from("people-png"));
       expect(screen.headers["x-errand-page"]).toBe("0");
+      expect(screen.headers["x-errand-pause"]).toBe(pause);
+      expect(screen.headers["access-control-expose-headers"]).toBe("X-Errand-Pause, X-Errand-Page");
 
       const down = await fastify.inject({
         method: "POST",
         url: `${base}/pointer`,
-        payload: { type: "down", x: 640, y: 400, gesture: GESTURE, page: 0 },
+        payload: { type: "down", x: 640, y: 400, gesture: GESTURE, page: 0, pause },
       });
       expect(down.statusCode).toBe(200);
       const again = await fastify.inject({
         method: "POST",
         url: `${base}/pointer`,
-        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 0 },
+        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 0, pause },
       });
       expect(again.statusCode).toBe(409);
       expect(again.json()).toEqual({ error: "A press is already held. Let go first.", reason: "already_pressed" });
@@ -185,13 +199,28 @@ describe("browser errand routes", () => {
       const stalePage = await fastify.inject({
         method: "POST",
         url: `${base}/pointer`,
-        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 5 },
+        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 5, pause },
       });
       expect(stalePage.statusCode).toBe(409);
       expect(stalePage.json()).toEqual({ error: "The page changed. Look again, then press.", reason: "page_changed" });
+      const stalePause = await fastify.inject({
+        method: "POST",
+        url: `${base}/pointer`,
+        payload: { type: "down", x: 1, y: 1, gesture: GESTURE, page: 0, pause: "pause-from-another-screen" },
+      });
+      expect(stalePause.statusCode).toBe(409);
+      expect(stalePause.json()).toMatchObject({ reason: "page_changed" });
       expect(browser.pointerEvents).toHaveLength(2);
+      const noPause = await fastify.inject({ method: "POST", url: `${base}/hand-back` });
+      expect(noPause.statusCode).toBe(400);
+      const otherPause = await fastify.inject({
+        method: "POST",
+        url: `${base}/hand-back`,
+        payload: { pause: "pause-from-another-screen" },
+      });
+      expect(otherPause.statusCode).toBe(409);
 
-      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back` });
+      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back`, payload: { pause } });
       expect(handBack.statusCode).toBe(202);
       expect(handBack.json()).toEqual({ accepted: true });
       await expect(running).resolves.toMatchObject({ outcome: "done" });
@@ -211,6 +240,7 @@ describe("browser errand routes", () => {
         { type: "tap", x: 1, y: 1 },
         { type: "tap", x: 1, y: 1, gesture: "short" },
         { type: "tap", x: 1, y: 1, gesture: GESTURE, page: -1 },
+        { type: "tap", x: 1, y: 1, gesture: GESTURE, page: 0, pause: "no" },
       ]) {
         expect((await fastify.inject({ method: "POST", url, payload })).statusCode).toBe(400);
       }
@@ -232,17 +262,20 @@ describe("browser errand routes", () => {
       await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.state).toBe("running"));
       const errandId = built.service.getStatus("tool-run-1")!.errandId;
       const base = `/api/v1/browser-errands/${errandId}/remote`;
+      const pause = "pause-from-another-screen";
       expect((await fastify.inject({ method: "GET", url: `${base}/screen` })).statusCode).toBe(409);
       expect(
         (
           await fastify.inject({
             method: "POST",
             url: `${base}/pointer`,
-            payload: { type: "tap", x: 1, y: 1, gesture: GESTURE, page: 0 },
+            payload: { type: "tap", x: 1, y: 1, gesture: GESTURE, page: 0, pause },
           })
         ).statusCode,
       ).toBe(409);
-      expect((await fastify.inject({ method: "POST", url: `${base}/hand-back` })).statusCode).toBe(409);
+      expect((await fastify.inject({ method: "POST", url: `${base}/hand-back`, payload: { pause } })).statusCode).toBe(
+        409,
+      );
       expect(built.browser.pointerEvents).toEqual([]);
       release();
       await running;

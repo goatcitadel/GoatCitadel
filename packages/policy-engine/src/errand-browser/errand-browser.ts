@@ -322,6 +322,8 @@ async function createErrandBrowser(
   let navigationRevision = 0;
   /** The page that took the operator's relayed press; its drag and release go there, never to another page. */
   let pressedPage: Page | undefined;
+  /** The navigation revision the relayed press landed on: after a navigation its release does not move on the new page. */
+  let pressedRevision: number | undefined;
   let closing = false;
   let closed = false;
   const requireActivePage = (): Page => {
@@ -504,14 +506,20 @@ async function createErrandBrowser(
         const page = pressedPage ?? requireActivePage();
         if (page.isClosed()) {
           pressedPage = undefined;
+          pressedRevision = undefined;
           return;
         }
+        // A navigation since the press (even in the same tab) means a new document that never took it: let go where the
+        // button already is, so that document gets no held-button move.
+        const sameDocument =
+          page === activePage && (pressedRevision === undefined || pressedRevision === navigationRevision);
         await overlay.withAutomationInput(async () => {
           // A release with the proxy closed only lets go, where the button already is: it sends nothing new.
-          if (egress.isListening() && page === activePage) await page.mouse.move(x, y);
+          if (egress.isListening() && sameDocument) await page.mouse.move(x, y);
           await page.mouse.up();
         });
         pressedPage = undefined;
+        pressedRevision = undefined;
         return;
       }
       const page = requireActivePage();
@@ -527,6 +535,7 @@ async function createErrandBrowser(
         // Again after the move: the pause may have ended while it was awaited, and a press must not land after that.
         if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
         pressedPage = page;
+        pressedRevision = navigationRevision;
         await page.mouse.down();
       });
     },

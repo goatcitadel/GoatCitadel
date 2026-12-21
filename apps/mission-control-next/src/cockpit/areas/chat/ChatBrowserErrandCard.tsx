@@ -17,7 +17,7 @@ import { presentBrowserErrand } from "@goatcitadel/mission-control-shared/conten
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { Button } from "../../ui/Button";
 import { StatusBadge } from "../../ui/StatusBadge";
-import { ChatBrowserErrandRemote } from "./ChatBrowserErrandRemotePanel";
+import { ChatBrowserErrandRemote } from "./ChatBrowserErrandRemote";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;

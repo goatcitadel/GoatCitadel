@@ -5,6 +5,7 @@
  * only automatic input is the safety release.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
 
 /** A press is released after this long even if the operator's device never sends its release. */
@@ -52,6 +53,8 @@ const REAL_TIMERS: ErrandRemotePointerTimers = {
 };
 
 interface Press {
+  /** Names this press, so a safety timer armed for it never lets go of a later one. */
+  token: number;
   since: number;
   x: number;
   y: number;
@@ -79,7 +82,13 @@ export interface ErrandRemotePointerOptions {
 }
 
 export class ErrandRemotePointer {
+  /**
+   * Names the pause this relay serves. The screen carries it, and a press, tap or Hand back must name it, so input aimed at
+   * an earlier pause of the same errand fails closed.
+   */
+  public readonly pauseId: string = randomUUID();
   private press: Press | undefined;
+  private nextToken = 0;
   private ended = false;
   /** Pointer steps reach the page one at a time, in the order they arrived. */
   private queue: Promise<unknown> = Promise.resolve();
@@ -175,7 +184,7 @@ export class ErrandRemotePointer {
           return { status: "refused", reason: "page_changed" };
         }
         this.timers.clearTimeout(press.contactTimer);
-        this.press = { ...press, x: input.x, y: input.y, contactTimer: this.contactTimer() };
+        this.press = { ...press, x: input.x, y: input.y, contactTimer: this.contactTimer(press.token) };
         await this.options.relay({ type: "move", x: input.x, y: input.y }, this.stillOnPage(press.page));
         return { status: "accepted" };
       }
@@ -208,24 +217,29 @@ export class ErrandRemotePointer {
   }
 
   private newPress(input: ErrandRemotePointerInput): Press {
+    const token = ++this.nextToken;
     return {
+      token,
       since: this.timers.now(),
       x: input.x,
       y: input.y,
       owner: input.owner,
       page: input.page,
-      capTimer: this.timers.setTimeout(() => this.autoRelease("timed_out"), ERRAND_REMOTE_HOLD_MAX_MS),
-      contactTimer: this.contactTimer(),
+      capTimer: this.timers.setTimeout(() => this.autoRelease("timed_out", token), ERRAND_REMOTE_HOLD_MAX_MS),
+      contactTimer: this.contactTimer(token),
     };
   }
 
-  private contactTimer(): unknown {
-    return this.timers.setTimeout(() => this.autoRelease("lost_contact"), ERRAND_REMOTE_HOLD_CONTACT_MS);
+  private contactTimer(token: number): unknown {
+    return this.timers.setTimeout(() => this.autoRelease("lost_contact", token), ERRAND_REMOTE_HOLD_CONTACT_MS);
   }
 
-  /** A safety release from a timer. On failure the press stays tracked, so a later release or the pause's end retries. */
-  private autoRelease(why: "timed_out" | "lost_contact"): void {
-    this.enqueue(() => this.release(why)).catch(() => undefined);
+  /**
+   * A safety release from a timer, for the press that armed it only: by the time its turn in the queue comes, that press
+   * may be over and a later one held. On failure the press stays tracked, so a later release or the pause's end retries.
+   */
+  private autoRelease(why: "timed_out" | "lost_contact", token: number): void {
+    this.enqueue(async () => (this.press?.token === token ? this.release(why) : undefined)).catch(() => undefined);
   }
 
   /**

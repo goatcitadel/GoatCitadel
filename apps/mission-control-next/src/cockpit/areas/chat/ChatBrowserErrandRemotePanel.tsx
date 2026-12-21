@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import {
   fetchBrowserErrandRemoteScreen,
   handBackBrowserErrand,
@@ -8,6 +18,17 @@ import {
 } from "@goatcitadel/mission-control-shared/api/browser-errand-remote";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { Button } from "../../ui/Button";
+import {
+  decodeImage,
+  describeRemoteStatus,
+  KEYBOARD_POINTER,
+  KEYBOARD_STEPS,
+  newGestureId,
+  stepKeyboardPoint,
+  toPagePoint,
+  type Point,
+  type ShownScreen,
+} from "./browser-errand-remote-input";
 
 /** How often the page image refreshes while nothing is pressed, and while a press is held. */
 const SCREEN_IDLE_MS = 500;
@@ -18,39 +39,12 @@ const HOLD_HEARTBEAT_MS = 800;
 const MOVE_THROTTLE_MS = 100;
 /** The Gateway lets go of a remote press after this long; shown so the limit is never a surprise. */
 export const REMOTE_HOLD_LIMIT_SECONDS = 20;
-/** A press shorter than this reads as a tap. */
-const TAP_MAX_MS = 400;
-
-type Point = { x: number; y: number };
-
-/** Where a pointer event lands on the page, in the page's own pixels, from where it lands on the scaled image. */
-/** A fresh random id for one press, so another device's press, or a later one here, is never mistaken for it. */
-function newGestureId(): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export function toPagePoint(
-  client: { clientX: number; clientY: number },
-  box: { left: number; top: number; width: number; height: number },
-  page: { width: number; height: number },
-): Point {
-  const scaleX = box.width > 0 ? page.width / box.width : 1;
-  const scaleY = box.height > 0 ? page.height / box.height : 1;
-  const clamp = (value: number, max: number) => Math.min(Math.max(Math.round(value), 0), Math.max(max - 1, 0));
-  return {
-    x: clamp((client.clientX - box.left) * scaleX, page.width),
-    y: clamp((client.clientY - box.top) * scaleY, page.height),
-  };
-}
-
-const seconds = (ms: number) => (ms / 1_000).toFixed(1);
 
 /**
  * While an errand is paused on a bot check: its page, live, with your own finger or mouse relayed to it (tap, drag, or
- * press and hold for as long as you hold), and Hand back. Nothing presses on its own; the Gateway lets go of a press
- * after 20 s or when this device goes quiet.
+ * press and hold for as long as you hold), and Hand back. The keyboard works too: the arrow keys move the pointer, and
+ * Space or Enter presses for as long as it is held. Nothing presses on its own; the Gateway lets go of a press after 20 s
+ * or when this device goes quiet.
  */
 export function ChatBrowserErrandRemotePanel(props: {
   errandId: string;
@@ -60,7 +54,8 @@ export function ChatBrowserErrandRemotePanel(props: {
 }) {
   const { errandId, onClose, onPauseEnded } = props;
   const hintId = useId();
-  const [imageUrl, setImageUrl] = useState<string>();
+  /** The image on screen, with the pause and page revision it shows: they change together, never apart. */
+  const [shown, setShown] = useState<ShownScreen>();
   const [screenError, setScreenError] = useState<string>();
   const [inputError, setInputError] = useState<string>();
   const [pressedSince, setPressedSince] = useState<number>();
@@ -69,18 +64,25 @@ export function ChatBrowserErrandRemotePanel(props: {
   /** The errand's side let go of the press first (its time cap, a lost connection, or a refused press). */
   const [letGoThere, setLetGoThere] = useState(false);
   const [handingBack, setHandingBack] = useState(false);
-  /** Where the held press is, as a share of the image, for the ring under the finger. */
+  /** Where the pointer is, as a share of the image, for the ring under the finger or the keyboard's pointer. */
   const [ringAt, setRingAt] = useState<{ left: number; top: number }>();
+  /** The page has keyboard focus: its pointer shows, ready to move with the arrow keys. */
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const pressed = useRef(false);
-  /** The finger that started the press; other fingers on the page neither move nor release it. */
+  /** The finger (or the keyboard) that started the press; others on the page neither move nor release it. */
   const activePointer = useRef<number | undefined>(undefined);
   /** Counts presses, so a step queued for one press never acts on the next. */
   const gesture = useRef(0);
   /** The Gateway's id for the current press: only this press, from this device, can drag or let go of it. */
   const gestureId = useRef(newGestureId());
-  /** The page revision the shown image is of; a press names it so it lands only on that page. */
-  const shownPage = useRef<number | undefined>(undefined);
+  /**
+   * The pause and page revision of the image on screen, set as it is put on screen (before the browser paints it), so a
+   * press is never aimed with one image's spot and another image's page.
+   */
+  const shownScreen = useRef<{ pause?: string; page?: number }>({});
+  /** The keyboard's pointer, in the page's own pixels. */
+  const keyboardPoint = useRef<Point | undefined>(undefined);
   /**
    * The newest move not sent yet, with the press it belongs to. A slow connection sends only the latest one, never a
    * backlog of stale moves.
@@ -95,7 +97,12 @@ export function ChatBrowserErrandRemotePanel(props: {
   const ended = useRef(onPauseEnded);
   ended.current = onPauseEnded;
 
+  useLayoutEffect(() => {
+    shownScreen.current = shown ? { pause: shown.pause, page: shown.page } : {};
+  }, [shown]);
+
   // The live page: one read at a time, faster while a press is held. Stops when the pause ends or the panel closes.
+  // Each image is decoded before it replaces the one on screen, so the old one (and its page) stays until then.
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -109,12 +116,16 @@ export function ChatBrowserErrandRemotePanel(props: {
           ended.current();
           return;
         }
-        shownPage.current = screen.page;
         const next = URL.createObjectURL(screen.image);
-        if (currentUrl) URL.revokeObjectURL(currentUrl);
-        currentUrl = next;
-        setImageUrl(next);
-        setScreenError(undefined);
+        const decoded = await decodeImage(next);
+        if (cancelled || !decoded) {
+          URL.revokeObjectURL(next);
+        } else {
+          if (currentUrl) URL.revokeObjectURL(currentUrl);
+          currentUrl = next;
+          setShown({ url: next, pause: screen.pause, page: screen.page });
+          setScreenError(undefined);
+        }
       } catch (error) {
         if (cancelled) return;
         setScreenError(describeApiError(error).summary);
@@ -152,22 +163,32 @@ export function ChatBrowserErrandRemotePanel(props: {
           pendingMove.current = undefined;
           next = { type: "move", ...pending.point, gesture: pending.id };
         }
+        // An answer for an earlier press never changes what this panel says about the current one.
+        const current = () => gesture.current === forGesture;
         try {
           const result = await sendBrowserErrandPointer(errandId, next);
-          setInputError(undefined);
+          if (current()) setInputError(undefined);
           return result;
         } catch (error) {
           const refusal = readBrowserErrandPointerRefusal(error);
+          if (next.type === "down" && refusal === undefined) {
+            // No answer, so the press may have landed: let go of it at once (release only, never a second press), so
+            // the button is not left down until the Gateway's own safety release.
+            await sendBrowserErrandPointer(errandId, { type: "up", x: next.x, y: next.y, gesture: next.gesture }).catch(
+              () => undefined,
+            );
+          }
           // The press this step belonged to is over on the errand's side (or never began there): end it here too, and
           // never press again on its own.
           const pressEnded =
             next.type === "down" ||
             (next.type === "move" &&
               (refusal === "not_pressed" || refusal === "not_yours" || refusal === "page_changed"));
-          if (pressEnded && gesture.current === forGesture && pressed.current) {
+          if (pressEnded && current() && pressed.current) {
             endLocally();
             setLetGoThere(refusal === "not_pressed");
           }
+          if (!current()) return undefined;
           if (refusal === "not_pressed" && next.type === "move") {
             setInputError(undefined);
           } else if (refusal !== "not_pressed" || next.type !== "up") {
@@ -219,16 +240,62 @@ export function ChatBrowserErrandRemotePanel(props: {
     [send],
   );
 
+  /** The ring's place on the image for a point in the page's own pixels. */
+  const showRingAt = (point: Point) => {
+    const image = imageRef.current;
+    if (!image?.naturalWidth || !image.naturalHeight) return;
+    setRingAt({ left: point.x / image.naturalWidth, top: point.y / image.naturalHeight });
+  };
+
   const pointAt = (event: PointerEvent<HTMLElement>): Point | undefined => {
     const image = imageRef.current;
     if (!image || !image.naturalWidth) return undefined;
-    const box = image.getBoundingClientRect();
-    if (box.width > 0 && box.height > 0) {
-      setRingAt({ left: (event.clientX - box.left) / box.width, top: (event.clientY - box.top) / box.height });
-    }
-    return toPagePoint(event, image.getBoundingClientRect(), {
+    const point = toPagePoint(event, image.getBoundingClientRect(), {
       width: image.naturalWidth,
       height: image.naturalHeight,
+    });
+    showRingAt(point);
+    return point;
+  };
+
+  /** Starts a press at a point on the page, from a finger, the mouse, or the keyboard. */
+  const startPress = (point: Point, pointerId: number) => {
+    gesture.current += 1;
+    gestureId.current = newGestureId();
+    pressed.current = true;
+    activePointer.current = pointerId;
+    lastPoint.current = point;
+    lastMoveAt.current = Date.now();
+    setLastHeldMs(undefined);
+    setLetGoThere(false);
+    setHeldNowMs(0);
+    setPressedSince(Date.now());
+    // Aimed at the pause and page in the image: if either has changed since, the Gateway refuses it rather than press
+    // elsewhere.
+    const { pause, page } = shownScreen.current;
+    void send({ type: "down", ...point, gesture: gestureId.current, page, pause });
+  };
+
+  /** Moves the held press, at most every `MOVE_THROTTLE_MS`. */
+  const movePress = (point: Point) => {
+    lastPoint.current = point;
+    const now = Date.now();
+    if (now - lastMoveAt.current < MOVE_THROTTLE_MS) return;
+    lastMoveAt.current = now;
+    sendMove(point);
+  };
+
+  /** Lets go of the held press at a point; only an accepted release of this press reads as a tap or a hold. */
+  const endPress = (point: Point) => {
+    pressed.current = false;
+    activePointer.current = undefined;
+    pendingMove.current = undefined;
+    const since = pressedSince;
+    const forGesture = gesture.current;
+    setPressedSince(undefined);
+    void send({ type: "up", ...point, gesture: gestureId.current }, forGesture).then((result) => {
+      if (result?.status !== "accepted" || gesture.current !== forGesture) return;
+      setLastHeldMs(result.heldMs ?? (since === undefined ? undefined : Date.now() - since));
     });
   };
 
@@ -243,51 +310,89 @@ export function ChatBrowserErrandRemotePanel(props: {
     } catch {
       // Intentionally ignored: a pointer the browser no longer tracks cannot be captured, and the press goes on.
     }
-    gesture.current += 1;
-    gestureId.current = newGestureId();
-    pressed.current = true;
-    activePointer.current = event.pointerId;
-    lastPoint.current = point;
-    lastMoveAt.current = Date.now();
-    setLastHeldMs(undefined);
-    setLetGoThere(false);
-    setHeldNowMs(0);
-    setPressedSince(Date.now());
-    // Aimed at the page in the image: if the page has changed since, the Gateway refuses it rather than press elsewhere.
-    void send({ type: "down", ...point, gesture: gestureId.current, page: shownPage.current });
+    startPress(point, event.pointerId);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!pressed.current || event.pointerId !== activePointer.current) return;
     const point = pointAt(event);
-    if (!point) return;
-    lastPoint.current = point;
-    const now = Date.now();
-    if (now - lastMoveAt.current < MOVE_THROTTLE_MS) return;
-    lastMoveAt.current = now;
-    sendMove(point);
+    if (point) movePress(point);
   };
 
   const release = (event: PointerEvent<HTMLDivElement>) => {
     if (!pressed.current || event.pointerId !== activePointer.current) return;
-    pressed.current = false;
-    activePointer.current = undefined;
-    pendingMove.current = undefined;
-    const point = pointAt(event) ?? lastPoint.current;
-    const since = pressedSince;
-    setPressedSince(undefined);
-    void send({ type: "up", ...point, gesture: gestureId.current }).then((result) => {
-      // Only an accepted release reads as a tap or a hold; a failed one leaves its error showing instead.
-      if (result?.status !== "accepted") return;
-      setLastHeldMs(result.heldMs ?? (since === undefined ? undefined : Date.now() - since));
-    });
+    endPress(pointAt(event) ?? lastPoint.current);
+  };
+
+  /** The keyboard's pointer, starting in the middle of the page. */
+  const readKeyboardPoint = (): Point | undefined => {
+    const image = imageRef.current;
+    if (!image?.naturalWidth || !image.naturalHeight) return undefined;
+    keyboardPoint.current ??= { x: Math.round(image.naturalWidth / 2), y: Math.round(image.naturalHeight / 2) };
+    return keyboardPoint.current;
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const point = readKeyboardPoint();
+    const image = imageRef.current;
+    if (!point || !image) return;
+    const step = KEYBOARD_STEPS[event.key];
+    if (step) {
+      event.preventDefault();
+      if (pressed.current && activePointer.current !== KEYBOARD_POINTER) return;
+      const next = stepKeyboardPoint(point, step, event.shiftKey, {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
+      keyboardPoint.current = next;
+      showRingAt(next);
+      if (pressed.current) movePress(next);
+      return;
+    }
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat || pressed.current) return;
+      showRingAt(point);
+      startPress(point, KEYBOARD_POINTER);
+      return;
+    }
+    if (event.key === "Escape" && pressed.current && activePointer.current === KEYBOARD_POINTER) {
+      event.preventDefault();
+      endPress(point);
+    }
+  };
+
+  const onKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (pressed.current && activePointer.current === KEYBOARD_POINTER)
+      endPress(keyboardPoint.current ?? lastPoint.current);
+  };
+
+  const onBlur = () => {
+    setKeyboardFocus(false);
+    // Focus leaving the page lets go of a keyboard press, as lifting the key would.
+    if (pressed.current && activePointer.current === KEYBOARD_POINTER)
+      endPress(keyboardPoint.current ?? lastPoint.current);
+  };
+
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.matches(":focus-visible")) return;
+    setKeyboardFocus(true);
+    const point = readKeyboardPoint();
+    if (point) showRingAt(point);
   };
 
   const handBack = async () => {
+    const { pause } = shownScreen.current;
+    if (!pause) {
+      setInputError("Wait for the errand's page to show, then hand back.");
+      return;
+    }
     setHandingBack(true);
     try {
       await queue.current;
-      await handBackBrowserErrand(errandId);
+      await handBackBrowserErrand(errandId, pause);
       ended.current();
     } catch (error) {
       setInputError(describeApiError(error).summary);
@@ -297,31 +402,30 @@ export function ChatBrowserErrandRemotePanel(props: {
   };
 
   const holding = pressedSince !== undefined;
-  const status = holding
-    ? `Holding · ${seconds(heldNowMs)} s`
-    : letGoThere
-      ? "The errand let go of your press. Press again if the check needs it."
-      : lastHeldMs !== undefined
-        ? lastHeldMs < TAP_MAX_MS
-          ? "You tapped the page"
-          : `You pressed and held for ${seconds(lastHeldMs)} s`
-        : "Tap, drag, or press and hold on the page";
+  const status = describeRemoteStatus({ holding, heldNowMs, letGoThere, lastHeldMs, keyboardFocus });
 
   return (
     <div className="mt-3" data-testid="errand-remote-panel">
       <div
-        className="relative select-none overflow-hidden rounded-md border border-line-control bg-sunken [-webkit-touch-callout:none] [touch-action:none]"
+        role="application"
+        aria-label="The errand's page. Arrow keys move the pointer; hold Space or Enter to press."
+        tabIndex={shown ? 0 : -1}
+        className="relative select-none overflow-hidden rounded-md border border-line-control bg-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [-webkit-touch-callout:none] [touch-action:none]"
         aria-describedby={hintId}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={release}
         onPointerCancel={release}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onContextMenu={(event) => event.preventDefault()}
       >
-        {imageUrl ? (
+        {shown ? (
           <img
             ref={imageRef}
-            src={imageUrl}
+            src={shown.url}
             alt="Live view of the errand's page"
             draggable={false}
             className="block h-auto w-full"
@@ -332,11 +436,11 @@ export function ChatBrowserErrandRemotePanel(props: {
             Loading the errand's page…
           </p>
         )}
-        {pressedSince !== undefined && ringAt ? (
+        {(holding || keyboardFocus) && ringAt ? (
           <span
             aria-hidden="true"
             data-testid="errand-remote-ring"
-            className="pointer-events-none absolute size-7 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent"
+            className={`pointer-events-none absolute size-7 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent${holding ? "" : " border-dashed"}`}
             style={{ left: `${ringAt.left * 100}%`, top: `${ringAt.top * 100}%` }}
           />
         ) : null}
@@ -366,42 +470,5 @@ export function ChatBrowserErrandRemotePanel(props: {
         </Button>
       </div>
     </div>
-  );
-}
-
-/**
- * The errand card's remote hand-over while it is paused on a bot check: the "Clear it here" button, then the panel.
- * `onOpenChange` tells the card when the panel stands in for its picture.
- */
-export function ChatBrowserErrandRemote(props: {
-  errandId: string;
-  onOpenChange(open: boolean): void;
-  onPauseEnded(): void;
-}) {
-  const { errandId, onOpenChange, onPauseEnded } = props;
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    onOpenChange(open);
-  }, [open, onOpenChange]);
-  // Unmounting ends the pause's panel, so the card shows its picture again.
-  useEffect(() => () => onOpenChange(false), [onOpenChange]);
-  if (!open) {
-    return (
-      <div className="mt-2.5">
-        <Button size="sm" variant="primary" onClick={() => setOpen(true)}>
-          Clear it here
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <ChatBrowserErrandRemotePanel
-      errandId={errandId}
-      onClose={() => setOpen(false)}
-      onPauseEnded={() => {
-        setOpen(false);
-        onPauseEnded();
-      }}
-    />
   );
 }

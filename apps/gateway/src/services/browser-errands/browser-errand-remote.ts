@@ -58,17 +58,27 @@ export async function readRemoteScreen(
   found: RemotePauseLookup<RemotePausableErrand>,
 ): Promise<RemoteScreen | RemotePauseRefusal> {
   if (!found.ok) return found;
+  // findRemotePause only finds a pause that has its relay.
+  const pause = found.errand.remotePointer?.pauseId ?? "";
   const before = found.browser.navigationRevision();
   const png = await found.browser.captureForPeople();
   // A page that changed during the capture leaves the image unbound: a press aimed at it is refused.
-  return before === found.browser.navigationRevision() ? { ok: true, png, page: before } : { ok: true, png };
+  return before === found.browser.navigationRevision()
+    ? { ok: true, png, pause, page: before }
+    : { ok: true, png, pause };
 }
 
-/** The page image, and the page revision it shows when that is certain; a press or tap names that revision. */
-export type RemoteScreen = { ok: true; png: Buffer; page?: number };
+/**
+ * The page image, the pause it was taken in, and the page revision it shows when that is certain. A press or tap names
+ * both; a Hand back names the pause.
+ */
+export type RemoteScreen = { ok: true; png: Buffer; pause: string; page?: number };
 
-/** One pointer step as a device sends it: its gesture id, and for a press or tap the page revision it aimed at. */
-export type RemotePointerRequest = Omit<ErrandRemotePointerInput, "owner"> & { gesture?: string };
+/**
+ * One pointer step as a device sends it: its gesture id, and for a press or tap the pause and page revision of the screen
+ * image it aimed at.
+ */
+export type RemotePointerRequest = Omit<ErrandRemotePointerInput, "owner"> & { gesture?: string; pause?: string };
 
 /** The operator's own pointer, sent to the page while the errand is paused on a bot check. */
 export async function relayRemotePointer(
@@ -83,7 +93,11 @@ export async function relayRemotePointer(
   const errandId = found.errand.view.errandId;
   // A press or tap is in the audit log before it reaches the page; one that cannot be recorded is not sent.
   // A press belongs to the actor and the gesture that made it: another device can neither drag nor let go of it.
-  const { gesture, ...step } = input;
+  const { gesture, pause, ...step } = input;
+  // A press or tap aimed at another pause's screen (this errand paused before, and its image is stale) fails closed.
+  if ((step.type === "down" || step.type === "tap") && pause !== pointer.pauseId) {
+    return { status: "refused", reason: "page_changed" };
+  }
   const owner = `${actorId}\u0000${gesture ?? ""}`;
   const result = await pointer.apply({ ...step, owner }, (kind) => recordRemoteInput(errandId, actorId, kind, audit));
   if (result.status === "accepted" && input.type === "tap") {
@@ -142,10 +156,10 @@ export interface RemoteHandOver {
   ): Promise<ErrandRemotePointerResult | { status: "unavailable"; reason: "not_found" | "not_paused" }>;
   /**
    * Asks the paused errand to go on, as Hand back in its window does, once the audit log has it; false when it is not
-   * paused on a bot check. True means the request was taken, not that the errand has resumed: the errand lets go of any
+   * paused on a bot check, or on another pause than `pause` (the one its screen showed). True means the request was taken, not that the errand has resumed: the errand lets go of any
    * held press first and may end instead, which its status shows. Throws `RemoteInputNotRecordedError`, handing nothing back, when the audit write fails.
    */
-  handBack(errandId: string, actorId: string): Promise<boolean>;
+  handBack(errandId: string, actorId: string, pause: string): Promise<boolean>;
 }
 
 export function createRemoteHandOver<E extends RemotePausableErrand>(
@@ -171,11 +185,11 @@ export function createRemoteHandOver<E extends RemotePausableErrand>(
       return screen;
     },
     relayPointer: (errandId, input, actorId) => relayRemotePointer(find(errandId), input, actorId, audit),
-    async handBack(errandId, actorId) {
+    async handBack(errandId, actorId, pauseId) {
       const before = find(errandId);
-      if (!before.ok) return false;
       // Each bot-check pause has its own relay, so it names the pause the operator was looking at.
-      const pause = before.errand.remotePointer;
+      const pause = before.ok ? before.errand.remotePointer : undefined;
+      if (!pause || pause.pauseId !== pauseId) return false;
       await recordRemoteInput(errandId, actorId, "hand_back", audit);
       // Read again: the pause may have ended, or a new one begun, while the record was written.
       const found = find(errandId);

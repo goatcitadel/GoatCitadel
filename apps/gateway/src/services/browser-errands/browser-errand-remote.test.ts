@@ -35,7 +35,8 @@ describe("createRemoteHandOver", () => {
       },
     );
     vi.spyOn(console, "info").mockImplementation(() => undefined);
-    expect(await remote.handBack("errand-1", "phone")).toBe(false);
+    // Named right when sent: the audit write is what lets the new pause begin.
+    expect(await remote.handBack("errand-1", "phone", errand.remotePointer!.pauseId)).toBe(false);
     expect(handBack).not.toHaveBeenCalled();
   });
 
@@ -54,13 +55,27 @@ describe("createRemoteHandOver", () => {
     expect(await remote.readScreen("errand-1")).toEqual({ ok: false, reason: "not_paused" });
   });
 
+  it("refuses a Hand back that names another pause, before recording anything", async () => {
+    const errand = pausedErrand();
+    const handBack = vi.fn();
+    const audit = vi.fn(async () => undefined);
+    const remote = createRemoteHandOver(
+      () => ({ errand, browser: fakeBrowser(async () => Buffer.from("png")) }),
+      handBack,
+      audit,
+    );
+    expect(await remote.handBack("errand-1", "phone", "pause-from-another-screen")).toBe(false);
+    expect(audit).not.toHaveBeenCalled();
+    expect(handBack).not.toHaveBeenCalled();
+  });
+
   it("refuses every remote access to a pause that has no relay", async () => {
     const errand = { ...pausedErrand(), remotePointer: undefined };
     const capture = vi.fn(async () => Buffer.from("png"));
     const handBack = vi.fn();
     const remote = createRemoteHandOver(() => ({ errand, browser: fakeBrowser(capture) }), handBack);
     expect(await remote.readScreen("errand-1")).toEqual({ ok: false, reason: "not_paused" });
-    expect(await remote.handBack("errand-1", "phone")).toBe(false);
+    expect(await remote.handBack("errand-1", "phone", "pause-from-another-screen")).toBe(false);
     expect(capture).not.toHaveBeenCalled();
     expect(handBack).not.toHaveBeenCalled();
   });

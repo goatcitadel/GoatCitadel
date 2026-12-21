@@ -584,6 +584,22 @@ describe("errand browser launcher", () => {
     expect(await first.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual(["down", "up"]);
   }, 60_000);
 
+  it("lets go without moving on a document that replaced the pressed one in the same tab", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 });
+    await page.goto(baseUrl);
+    expect(browser.page()).toBe(page);
+    await page.evaluate(() => {
+      const marks: string[] = [];
+      (window as unknown as { marks: string[] }).marks = marks;
+      window.addEventListener("mousemove", () => marks.push("move"));
+    });
+    await browser.relayOperatorPointer!({ type: "up", x: 400, y: 200 });
+    expect(await page.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual([]);
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();

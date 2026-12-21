@@ -15,11 +15,17 @@ export interface BrowserErrandPointerInput {
   gesture: string;
   /** For a press or tap: the page revision of the image it was aimed at. Without it the press is refused. */
   page?: number;
+  /** For a press or tap: the pause of the image it was aimed at. Without it the press is refused. */
+  pause?: string;
 }
 
-/** The errand's page as a PNG, and the page revision it shows when that is certain. */
+/**
+ * The errand's page as a PNG, the pause it was taken in (a press, tap or Hand back names it), and the page revision it
+ * shows when that is certain.
+ */
 export interface BrowserErrandRemoteScreen {
   image: Blob;
+  pause?: string;
   page?: number;
 }
 
@@ -40,8 +46,13 @@ export async function fetchBrowserErrandRemoteScreen(
   if (response.status === 404 || response.status === 409) return null;
   if (!response.ok) throw new Error(`The errand page could not be shown (${response.status}).`);
   const page = Number(response.headers.get("X-Errand-Page") ?? Number.NaN);
+  const pause = response.headers.get("X-Errand-Pause") ?? undefined;
   const image = await response.blob();
-  return Number.isInteger(page) && page >= 0 ? { image, page } : { image };
+  return {
+    image,
+    ...(pause ? { pause } : {}),
+    ...(Number.isInteger(page) && page >= 0 ? { page } : {}),
+  };
 }
 
 /** Sends one step of your pointer to the paused errand's page. A release answers with how long the press was held. */
@@ -71,10 +82,12 @@ export function readBrowserErrandPointerRefusal(error: unknown): BrowserErrandPo
 
 /**
  * Asks the paused errand to go on from this device, as Hand back in its browser window does. Accepted means the request
- * was taken: the errand lets go of any held press first, and its status shows whether it resumed or ended.
+ * was taken: the errand lets go of any held press first, and its status shows whether it resumed or ended. `pause` is the
+ * pause of the screen image you were looking at; a Hand back for another pause is refused.
  */
-export function handBackBrowserErrand(errandId: string): Promise<{ accepted: boolean }> {
+export function handBackBrowserErrand(errandId: string, pause: string): Promise<{ accepted: boolean }> {
   return request<{ accepted: boolean }>(`/api/v1/browser-errands/${encodeURIComponent(errandId)}/remote/hand-back`, {
     method: "POST",
+    body: JSON.stringify({ pause }),
   });
 }
