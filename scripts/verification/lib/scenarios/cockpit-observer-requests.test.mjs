@@ -20,6 +20,12 @@ test("observer classification permits only the exact event bridge or scoped rout
   };
   assert.equal(assertCockpitObserverRequest(route, expected), "route-inspection");
   assertCockpitObserverRequest({ ...route, body: { ...route.body, prefsOverride: expected.prefsOverride } }, expected);
+  for (const body of [route.body, { ...route.body, prefsOverride: expected.prefsOverride }]) {
+    assertCockpitObserverRequest({ ...route, body: { ...body, providerFallback: null } }, expected);
+    assert.throws(() =>
+      assertCockpitObserverRequest({ ...route, body: { ...body, providerFallback: { providerId: "other" } } }, expected),
+    );
+  }
   for (const entry of [
     { ...bridge, method: "PUT" },
     { ...bridge, body: { scope: "dev:diagnostics:stream" } },
