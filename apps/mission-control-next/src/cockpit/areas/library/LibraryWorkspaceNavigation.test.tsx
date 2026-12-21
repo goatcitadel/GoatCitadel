@@ -124,6 +124,36 @@ async function render(kind: "notes" | "agents", directory = false) {
       expect(container.querySelector('[aria-label$="editor"] h2')?.textContent).toBe("Existing A"),
     );
 }
+it("hides denied notes and linked reminders until a fresh read, keeping both drafts", async () => {
+  await render("notes");
+  await input("Note title", "Unsaved note");
+  await input("Reminder title", "Unsaved reminder");
+  vi.mocked(listNotes)
+    .mockRejectedValueOnce(new ApiRequestError("Denied", { kind: "http", method: "GET", path: "/notes", status: 403 }))
+    .mockRejectedValueOnce(new Error("Offline"));
+  await click("Refresh notes");
+  await vi.waitFor(() => expect(container.textContent).toContain("permission"));
+  expect(container.querySelector('[aria-label="Note editor"]')).toBeNull();
+  expect(container.textContent).not.toMatch(/Existing A|Existing B|Schedule reminder|No notes yet/);
+  await click("Refresh notes");
+  await vi.waitFor(() => expect(container.textContent).toContain("Offline"));
+  expect(container.textContent).not.toContain("Existing A");
+  await click("Refresh notes");
+  await vi.waitFor(() => expect(container.textContent).toContain("Linked note: Existing A"));
+  const values = [...container.querySelectorAll("input")].map((element) => element.value);
+  expect(values).toContain("Unsaved note");
+  expect(values).toContain("Unsaved reminder");
+});
+it("leaves notes visible and blocks saves after a temporary refresh failure", async () => {
+  await render("notes");
+  vi.mocked(listNotes).mockRejectedValueOnce(new Error("Offline"));
+  await click("Refresh notes");
+  await vi.waitFor(() => expect(container.textContent).toContain("Refresh notes to resume editing"));
+  expect(container.textContent).toContain("Existing A");
+  expect(container.querySelector('[aria-label="Note editor"]')).not.toBeNull();
+  const save = [...container.querySelectorAll("button")].find((button) => button.textContent === "Review note save");
+  expect(save?.disabled).toBe(true);
+});
 it("distinguishes failed and empty notes, with a single create action and no filters", async () => {
   vi.mocked(listNotes).mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ items: [] });
   await render("notes", true);

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { completeReminder, createReminder, listReminders } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
+import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Field } from "../../ui/Field";
@@ -20,11 +21,14 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
   const operation = useLibraryOperation(JSON.stringify(["reminders", workspaceId, note?.noteId]));
   const client = useQueryClient();
   const statusSelect = useRef<HTMLSelectElement>(null);
+  const queryKey = ["library", "reminders", workspaceId, operation.identity];
   const query = useQuery({
-    queryKey: ["library", "reminders", workspaceId, operation.identity],
+    queryKey,
     queryFn: () => listReminders(workspaceId, { status: "all" }),
     staleTime: 0,
   });
+  const directory = useAuthorizedQueryData(queryKey, query);
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const empty = { title: "", dueAt: "", recurrenceRule: "" };
   const draft = useSessionDraft(operation.presentationScope, empty, undefined, { label: "New reminder" });
   const [status, setStatus] = useState("scheduled"),
@@ -80,7 +84,7 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
           ? `Reminder completed: ${result.title}.`
           : `Reminder ${presentReminderStatus(result.status).label.toLowerCase()}: ${result.title}.`,
       });
-      await client.invalidateQueries({ queryKey: ["library", "reminders", workspaceId, operation.identity] });
+      await client.invalidateQueries({ queryKey });
     } catch (cause) {
       if (operation.current())
         setNotice({
@@ -91,7 +95,7 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
       setBusy(false);
     }
   }
-  const reminders = query.data?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
+  const reminders = directory?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
   const items = reminders.filter((item) => status === "all" || item.status === status);
   return (
     <section className="grid gap-3 border-t border-line-subtle pt-4" aria-label="Reminders">
@@ -108,7 +112,9 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
       </div>
       {query.isPending ? <p role="status">Loading reminders…</p> : null}
       {query.error ? <Callout tone="error">{describeApiError(query.error).summary}</Callout> : null}
-      {notice ? <Callout tone={notice.error ? "error" : "info"}>{notice.text}</Callout> : null}
+      {notice && (notice.error || directory) ? (
+        <Callout tone={notice.error ? "error" : "info"}>{notice.text}</Callout>
+      ) : null}
       {operation.locked && operation.attempt?.message ? (
         <Callout tone="warning">{operation.attempt.message}</Callout>
       ) : null}
@@ -188,7 +194,7 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
       ) : null}
       {items.length ? (
         <ul className="divide-y divide-line-subtle">
-          {items.slice(0, 100).map((item) => (
+          {items.slice(0, visibleLimit).map((item) => (
             <li key={item.reminderId} className="py-3">
               <h3>{item.title}</h3>
               <p className="text-sm text-fg-secondary">
@@ -222,6 +228,14 @@ function LibraryRemindersContent({ workspaceId, note }: { workspaceId: string; n
             }}
           >
             Show all reminders
+          </Button>
+        </div>
+      ) : null}
+      {items.length > visibleLimit ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+          Showing {visibleLimit} of {items.length} reminders.
+          <Button size="sm" onClick={() => setVisibleLimit((limit) => limit + 100)}>
+            Show more reminders
           </Button>
         </div>
       ) : null}

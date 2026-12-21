@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
+import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { EmptyState } from "../../ui/EmptyState";
@@ -21,12 +22,14 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
   const [filter, setFilter] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<"active" | "archived" | "all">("active");
+  const queryKey = ["library", "notes", workspaceId];
   const notes = useQuery({
-    queryKey: ["library", "notes", workspaceId],
+    queryKey,
     queryFn: () => listNotes(workspaceId, { lifecycleStatus: "all" }),
     staleTime: 0,
   });
-  const scoped = notes.data?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
+  const directory = useAuthorizedQueryData(queryKey, notes);
+  const scoped = directory?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
   const selected = scoped.find((item) => item.noteId === noteId);
   const visible = scoped.filter(
     (item) =>
@@ -174,11 +177,9 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
           ))}
         </ul>
       ) : null}
-      <LibraryReminders
-        key={creating ? "unlinked" : (selected?.noteId ?? "unlinked")}
-        workspaceId={workspaceId}
-        note={creating ? undefined : selected}
-      />
+      {!noteId || selected ? (
+        <LibraryReminders key={selected?.noteId ?? "unlinked"} workspaceId={workspaceId} note={selected} />
+      ) : null}
     </section>
   );
 }
