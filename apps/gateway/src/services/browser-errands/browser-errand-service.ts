@@ -143,6 +143,8 @@ interface ActiveErrand {
   handBackWaiters: Set<(answer: "resumed" | "stopped") => void>;
   takenOverSince?: number;
   takenOverMs: number;
+  /** The errand's clock, read once from the service's dependencies. */
+  now: () => number;
   /** Counts the operator's Take overs; a batch planned from a screenshot taken before the latest one never runs. */
   takeovers: number;
   /** `takeovers` when the latest screenshot for the model was taken. */
@@ -197,7 +199,7 @@ export class BrowserErrandService {
   public readonly remote = createRemoteHandOver(
     () => ({ errand: this.active, browser: this.browser }),
     // The same path as Hand back in the errand's window.
-    (errand, browser) => this.onOverlayEvent(errand, browser, { type: "hand_back" }, this.deps.now ?? Date.now),
+    (errand, browser) => this.onOverlayEvent(errand, browser, { type: "hand_back" }, errand.now),
   );
 
   public constructor(
@@ -449,6 +451,7 @@ export class BrowserErrandService {
       throw new Error(BROWSER_ERRAND_BUSY_MESSAGE);
     }
     const errand: ActiveErrand = {
+      now: this.deps.now ?? Date.now,
       view: {
         errandId: randomUUID(),
         toolRunId,
@@ -587,8 +590,8 @@ export class BrowserErrandService {
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
     const signal = errand.controller.signal;
-    const { now: injectedNow, searchWeb } = this.deps;
-    const realNow = injectedNow ?? Date.now;
+    const { searchWeb } = this.deps;
+    const realNow = errand.now;
     const offClosed = browser.onClosed(() => {
       errand.windowClosed = true;
       errand.controller.abort();
