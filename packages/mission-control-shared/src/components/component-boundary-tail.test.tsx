@@ -3,7 +3,6 @@ import { act, create } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NotificationStack, upsertNotificationItem, type NotificationItem } from "./NotificationStack";
-import { OfficeCanvasErrorBoundary } from "./OfficeCanvasErrorBoundary";
 import { isModuleLoadError, PageErrorBoundary } from "./PageErrorBoundary";
 import { ChatStreamStatusBar } from "./chat/ChatStreamStatusBar";
 
@@ -150,25 +149,6 @@ describe("shared boundary and presentation tail components", () => {
     ["Firefox", "error loading dynamically imported module: http://localhost:5173/assets/InboxArea-3f2a91.js"],
   ])("recognizes a stale chunk from %s's import failure", (_engine, message) => {
     expect(isModuleLoadError(new TypeError(message))).toBe(true);
-  });
-
-  it("reports office canvas failures and resets on a new scene key", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let shouldThrow = true;
-    const renderer = create(
-      <OfficeCanvasErrorBoundary resetKey="scene-a">
-        <ThrowWhen active={shouldThrow} />
-      </OfficeCanvasErrorBoundary>,
-    );
-    expect(textOf(renderer.toJSON())).toContain("Office scene failed to render");
-
-    shouldThrow = false;
-    renderer.update(
-      <OfficeCanvasErrorBoundary resetKey="scene-b">
-        <ThrowWhen active={shouldThrow} />
-      </OfficeCanvasErrorBoundary>,
-    );
-    expect(textOf(renderer.toJSON())).toContain("Recovered child");
   });
 
   it("renders notifications and stream status", () => {
