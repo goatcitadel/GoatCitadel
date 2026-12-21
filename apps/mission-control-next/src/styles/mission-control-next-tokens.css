@@ -153,6 +153,12 @@
   --mode-code-fallback: oklch(0.74 0.12 175);
 }
 
+/* Chromium 120 and 121 do not inherit custom properties on ::backdrop.
+   Keep the root fallback separate so engines without ::backdrop still parse it. */
+.mc-next-attachment-lightbox::backdrop {
+  --bg-lightbox-scrim: rgba(0, 0, 0, 0.82);
+}
+
 /* Scoped to the bare .theme-* class (on <html>/<body>), not .mc-next-shell, so
    content portaled to document.body inherits the canonical surface palette too.
    See mission-control-next-theme-bridge.css for the rationale. */
