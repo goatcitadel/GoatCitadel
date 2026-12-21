@@ -83,6 +83,7 @@ export function assertPaletteBootstrapGrants({ before, after, sessionGrants, ses
         scope: "session",
         scopeRef: sessionId,
         grantType: "persistent",
+        useCount: 0,
         createdBy: "system-chat-agent-bootstrap",
       },
       "Unexpected bootstrap grant scope, actor, lifetime, constraints or mutation metadata.",
