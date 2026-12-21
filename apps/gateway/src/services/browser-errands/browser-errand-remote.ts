@@ -8,7 +8,7 @@ import type { ErrandBrowserSession } from "@goatcitadel/policy-engine";
 import {
   describeRemotePress,
   ErrandRemotePointer,
-  logRemoteInput,
+  recordRemoteInput,
   type ErrandRemotePointerInput,
   type ErrandRemotePointerResult,
   type RemoteInputAudit,
@@ -69,13 +69,11 @@ export async function relayRemotePointer(
   if (!found.ok) return { status: "unavailable", reason: found.reason };
   const pointer = found.errand.remotePointer;
   if (!pointer) return { status: "unavailable", reason: "not_paused" };
-  const result = await pointer.apply(input);
+  const errandId = found.errand.view.errandId;
+  // A press or tap is in the audit log before it reaches the page; one that cannot be recorded is not sent.
+  const result = await pointer.apply(input, (kind) => recordRemoteInput(errandId, actorId, kind, audit));
   if (result.status === "accepted" && input.type === "tap") {
     found.errand.view.stepText = "You tapped the page from another device";
-    logRemoteInput(found.errand.view.errandId, actorId, "tap", audit);
-  }
-  if (result.status === "accepted" && input.type === "down") {
-    logRemoteInput(found.errand.view.errandId, actorId, "press", audit);
   }
   return result;
 }
@@ -119,8 +117,11 @@ export interface RemoteHandOver {
     input: ErrandRemotePointerInput,
     actorId: string,
   ): Promise<ErrandRemotePointerResult | { status: "unavailable"; reason: "not_found" | "not_paused" }>;
-  /** Hands the paused errand back, as Hand back in its window does; false when it is not paused on a bot check. */
-  handBack(errandId: string, actorId: string): boolean;
+  /**
+   * Hands the paused errand back, as Hand back in its window does, once the audit log has it; false when it is not paused
+   * on a bot check. Throws `RemoteInputNotRecordedError`, handing nothing back, when the audit write fails.
+   */
+  handBack(errandId: string, actorId: string): Promise<boolean>;
 }
 
 export function createRemoteHandOver<E extends RemotePausableErrand>(
@@ -135,10 +136,12 @@ export function createRemoteHandOver<E extends RemotePausableErrand>(
   return {
     readScreen: (errandId) => readRemoteScreen(find(errandId)),
     relayPointer: (errandId, input, actorId) => relayRemotePointer(find(errandId), input, actorId, audit),
-    handBack(errandId, actorId) {
+    async handBack(errandId, actorId) {
+      if (!find(errandId).ok) return false;
+      await recordRemoteInput(errandId, actorId, "hand_back", audit);
+      // Read again: the pause may have ended while the record was written.
       const found = find(errandId);
       if (!found.ok) return false;
-      logRemoteInput(found.errand.view.errandId, actorId, "hand_back", audit);
       handBack(found.errand, found.browser);
       return true;
     },

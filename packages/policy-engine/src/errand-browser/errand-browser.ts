@@ -507,7 +507,10 @@ async function createErrandBrowser(
         if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
         if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
         await page.mouse.move(x, y);
-        if (event.type === "down") await page.mouse.down();
+        if (event.type !== "down") return;
+        // Again after the move: the pause may have ended while it was awaited, and a press must not land after that.
+        if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
+        await page.mouse.down();
       });
     },
     page: () => activePage,

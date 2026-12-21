@@ -133,7 +133,7 @@ describe("ErrandRemotePointer", () => {
     expect(await pointer.apply({ type: "tap", x: 1, y: 1 })).toEqual({ status: "refused", reason: "ended" });
   });
 
-  it("ends the press even when the release cannot reach the page", async () => {
+  it("never forgets a press whose release cannot reach the page", async () => {
     const ended: ErrandRemoteHoldEnd[] = [];
     const timers = fakeTimers();
     const pointer = new ErrandRemotePointer({
@@ -146,8 +146,9 @@ describe("ErrandRemotePointer", () => {
     await pointer.apply({ type: "down", x: 0, y: 0 });
     timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
     await settle();
-    expect(ended).toEqual(["lost_contact"]);
-    expect(pointer.isPressed()).toBe(false);
+    // The button may still be down, so the press is kept for a later release to retry; it has not ended.
+    expect(ended).toEqual([]);
+    expect(pointer.isPressed()).toBe(true);
     await expect(pointer.end()).resolves.toBeUndefined();
   });
 
@@ -190,5 +191,52 @@ describe("ErrandRemotePointer", () => {
     expect(down?.check?.()).toBe(false);
     // The release itself carries no check: it always lets go.
     expect(checks.at(-1)).toEqual({ type: "up", check: undefined });
+  });
+
+  it("keeps a press whose safety release failed, so the pause's end tries again", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const ended: ErrandRemoteHoldEnd[] = [];
+    let failures = 2;
+    const timers = fakeTimers();
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "up" && failures > 0) {
+          failures -= 1;
+          throw new Error("release failed");
+        }
+      },
+      onPressEnded: (_heldMs, why) => ended.push(why),
+      timers,
+    });
+    await pointer.apply({ type: "down", x: 1, y: 1 });
+    timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+    await settle();
+    // The safety release failed: the press is still tracked, and the failed release did not read as a let-go.
+    expect(pointer.isPressed()).toBe(true);
+    expect(ended).toEqual([]);
+    // The operator lifting the finger tries again; it fails too and the press is kept.
+    await expect(pointer.apply({ type: "up", x: 1, y: 1 })).rejects.toThrow("release failed");
+    expect(pointer.isPressed()).toBe(true);
+    await pointer.end();
+    expect(pointer.isPressed()).toBe(false);
+    expect(ended).toEqual(["ended"]);
+    expect(sent.map((event) => event.type)).toEqual(["down", "up", "up", "up"]);
+  });
+
+  it("records a press or tap before it reaches the page, and sends nothing if the record fails", async () => {
+    const { sent, pointer } = setup();
+    const order: string[] = [];
+    await pointer.apply({ type: "tap", x: 1, y: 1 }, async (kind) => {
+      order.push(`record ${kind} after ${sent.length} sent`);
+    });
+    expect(order).toEqual(["record tap after 0 sent"]);
+    await expect(
+      pointer.apply({ type: "down", x: 2, y: 2 }, async () => {
+        throw new Error("not recorded");
+      }),
+    ).rejects.toThrow("not recorded");
+    expect(pointer.isPressed()).toBe(false);
+    expect(sent.map((event) => event.type)).toEqual(["down", "up"]);
   });
 });

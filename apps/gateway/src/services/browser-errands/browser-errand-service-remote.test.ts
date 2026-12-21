@@ -36,7 +36,7 @@ describe("BrowserErrandService remote hand-over", () => {
       /^You pressed and held for \d+\.\d s from another device$/,
     );
 
-    expect(service.remote.handBack(errandId, "phone")).toBe(true);
+    expect(await service.remote.handBack(errandId, "phone")).toBe(true);
     await expect(running).resolves.toMatchObject({ outcome: "done" });
     expect(seen).toEqual(["resumed"]);
     await service.dispose();
@@ -54,7 +54,7 @@ describe("BrowserErrandService remote hand-over", () => {
     // Refused (already pressed): not recorded.
     await service.remote.relayPointer(errandId, { type: "down", x: 3, y: 4 }, "phone");
     await service.remote.relayPointer(errandId, { type: "up", x: 3, y: 4 }, "phone");
-    service.remote.handBack(errandId, "phone");
+    await service.remote.handBack(errandId, "phone");
     await running;
     expect(audited).toEqual([
       { errandId, actorId: "phone", kind: "tap" },
@@ -104,7 +104,7 @@ describe("BrowserErrandService remote hand-over", () => {
       status: "unavailable",
       reason: "not_paused",
     });
-    expect(service.remote.handBack(errandId, "phone")).toBe(false);
+    expect(await service.remote.handBack(errandId, "phone")).toBe(false);
     expect(browser.pointerEvents).toEqual([]);
     await service.stop(errandId, "operator");
     await running;
@@ -124,7 +124,7 @@ describe("BrowserErrandService remote hand-over", () => {
     const errandId = service.getStatus("tool-run-1")!.errandId;
     expect(await service.remote.readScreen("nope")).toEqual({ ok: false, reason: "not_found" });
     expect(await service.remote.readScreen(errandId)).toEqual({ ok: false, reason: "not_paused" });
-    expect(service.remote.handBack(errandId, "phone")).toBe(false);
+    expect(await service.remote.handBack(errandId, "phone")).toBe(false);
     release();
     await running;
     await service.dispose();

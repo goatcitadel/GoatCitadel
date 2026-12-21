@@ -548,6 +548,23 @@ describe("errand browser launcher", () => {
     expect(await page.evaluate(() => localStorage.getItem("pointer"))).toBe("du");
   }, 60_000);
 
+  it("drops a press when the pause ends while the pointer moves to it", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.addInitScript(() => window.addEventListener("mousedown", () => localStorage.setItem("pressed", "yes")));
+    await page.goto(baseUrl);
+    let paused = true;
+    const move = page.mouse.move.bind(page.mouse);
+    vi.spyOn(page.mouse, "move").mockImplementationOnce(async (x, y, options) => {
+      await move(x, y, options);
+      paused = false;
+    });
+    await expect(browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }, () => paused)).rejects.toThrow(
+      "no longer paused",
+    );
+    expect(await page.evaluate(() => localStorage.getItem("pressed"))).toBeNull();
+  }, 60_000);
+
   it("checks the dispatch fence after an awaited cursor update", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();

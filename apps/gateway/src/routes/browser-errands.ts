@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { sendRouteError } from "./_error-handler.js";
 import { withRouteAccess } from "./route-access.js";
+import { RemoteInputNotRecordedError } from "../services/browser-errands/errand-remote-pointer.js";
 
 const toolRunParamsSchema = z.object({
   toolRunId: z.string().trim().min(1).max(200),
@@ -28,6 +29,15 @@ const REMOTE_REFUSED_COPY: Record<"already_pressed" | "not_pressed" | "ended", s
   not_pressed: "Nothing is pressed.",
   ended: "The errand is no longer paused for you.",
 };
+
+/**
+ * Releases count apart from presses and moves, so a burst of moves can never use up the room a release needs: the
+ * finger can always be lifted. Both still share the same per-minute bound.
+ */
+function remotePointerRateKey(request: { ip?: string; body?: unknown }): string {
+  const release = (request.body as { type?: unknown } | undefined)?.type === "up";
+  return `${request.ip ?? "unknown"}:remote-pointer:${release ? "release" : "input"}`;
+}
 
 function sendRemoteUnavailable(reply: FastifyReply, reason: "not_found" | "not_paused") {
   return reason === "not_found"
@@ -92,8 +102,19 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
     config: { rateLimit: { max: REMOTE_SCREEN_PER_MINUTE, timeWindow: "1 minute" } },
   });
   const remoteInput = withRouteAccess(fastify, "operator-or-companion", {
-    // A press sends a move about every half second, and a drag more often.
     config: { rateLimit: { max: REMOTE_POINTER_PER_MINUTE, timeWindow: "1 minute" } },
+  });
+  // A press sends a move about every 800 ms, and a drag up to every 100 ms. Counted after the body is read, so releases
+  // get their own room.
+  const remotePointer = withRouteAccess(fastify, "operator-or-companion", {
+    config: {
+      rateLimit: {
+        max: REMOTE_POINTER_PER_MINUTE,
+        timeWindow: "1 minute",
+        hook: "preHandler",
+        keyGenerator: remotePointerRateKey,
+      },
+    },
   });
 
   fastify.get("/api/v1/browser-errands/:errandId/remote/screen", remoteRead, async (request, reply) => {
@@ -107,7 +128,7 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/v1/browser-errands/:errandId/remote/pointer", remoteInput, async (request, reply) => {
+  fastify.post("/api/v1/browser-errands/:errandId/remote/pointer", remotePointer, async (request, reply) => {
     try {
       const { errandId } = errandParamsSchema.parse(request.params);
       const input = remotePointerSchema.safeParse(request.body);
@@ -123,6 +144,7 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       return reply.send(result);
     } catch (error) {
+      if (error instanceof RemoteInputNotRecordedError) return reply.code(503).send({ error: error.message });
       return sendRouteError(reply, error, request.log);
     }
   });
@@ -130,10 +152,14 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/v1/browser-errands/:errandId/remote/hand-back", remoteInput, async (request, reply) => {
     try {
       const { errandId } = errandParamsSchema.parse(request.params);
-      const resumed = fastify.gatewayRuntime.browserErrandService.remote.handBack(errandId, resolveActorId(request));
+      const resumed = await fastify.gatewayRuntime.browserErrandService.remote.handBack(
+        errandId,
+        resolveActorId(request),
+      );
       if (!resumed) return sendRemoteUnavailable(reply, "not_paused");
       return reply.send({ resumed });
     } catch (error) {
+      if (error instanceof RemoteInputNotRecordedError) return reply.code(503).send({ error: error.message });
       return sendRouteError(reply, error, request.log);
     }
   });

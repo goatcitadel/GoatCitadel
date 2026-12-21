@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
+import rateLimit from "@fastify/rate-limit";
 import type { BrowserErrandService } from "../services/browser-errands/browser-errand-service.js";
 import {
   buildService,
@@ -20,9 +21,11 @@ describe("browser errand routes", () => {
     service = undefined;
   });
 
-  async function buildApp(errands: BrowserErrandService) {
+  async function buildApp(errands: BrowserErrandService, options: { rateLimit?: boolean } = {}) {
     service = errands;
     app = Fastify();
+    // As the Gateway registers it, minus its loopback allowance, so these requests count.
+    if (options.rateLimit) await app.register(rateLimit, { global: false, timeWindow: "1 minute", allowList: [] });
     app.decorateRequest("authActorId", "operator-test");
     app.decorateRequest("authActorSource", "loopback");
     app.decorate("requireOperatorAuth", async () => undefined);
@@ -77,16 +80,63 @@ describe("browser errand routes", () => {
   });
 
   describe("remote hand-over", () => {
-    async function pausedOnBotCheck() {
+    async function pausedOnBotCheck(options: { rateLimit?: boolean } = {}) {
       const built = buildService(vi.fn, {
         runLoop: async (deps) => outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
       });
-      const fastify = await buildApp(built.service);
+      const fastify = await buildApp(built.service, options);
       const running = built.service.run(errandRequest());
       await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check"));
       const errandId = built.service.getStatus("tool-run-1")!.errandId;
       return { ...built, fastify, running, errandId };
     }
+
+    it("keeps room for the release after presses and moves use up their limit", async () => {
+      const { fastify, running, errandId } = await pausedOnBotCheck({ rateLimit: true });
+      const pointer = (payload: { type: string; x: number; y: number }) =>
+        fastify.inject({ method: "POST", url: `/api/v1/browser-errands/${errandId}/remote/pointer`, payload });
+      expect((await pointer({ type: "down", x: 5, y: 5 })).statusCode).toBe(200);
+      for (let index = 1; index < 600; index += 1) await pointer({ type: "move", x: 5, y: 5 });
+      expect((await pointer({ type: "move", x: 5, y: 5 })).statusCode).toBe(429);
+      const up = await pointer({ type: "up", x: 5, y: 5 });
+      expect(up.statusCode).toBe(200);
+      expect(up.json()).toMatchObject({ status: "accepted" });
+      await fastify.inject({ method: "POST", url: `/api/v1/browser-errands/${errandId}/remote/hand-back` });
+      await running;
+    });
+
+    it("sends nothing and answers 503 when the audit log cannot record the input", async () => {
+      const built = buildService(
+        vi.fn,
+        {
+          runLoop: async (deps) =>
+            outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
+        },
+        async () => {
+          throw new Error("audit store unavailable");
+        },
+      );
+      const fastify = await buildApp(built.service);
+      const running = built.service.run(errandRequest());
+      await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check"));
+      const errandId = built.service.getStatus("tool-run-1")!.errandId;
+      const base = `/api/v1/browser-errands/${errandId}/remote`;
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const down = await fastify.inject({
+        method: "POST",
+        url: `${base}/pointer`,
+        payload: { type: "down", x: 1, y: 1 },
+      });
+      expect(down.statusCode).toBe(503);
+      expect(down.json().error).toMatch(/could not be recorded/);
+      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back` });
+      expect(handBack.statusCode).toBe(503);
+      expect(built.browser.pointerEvents).toEqual([]);
+      expect(built.service.getStatus("tool-run-1")?.state).toBe("waiting_on_you");
+      warn.mockRestore();
+      await built.service.stop(errandId, "operator-test");
+      await running;
+    });
 
     it("serves the page, relays a press and hands back while paused on a bot check", async () => {
       const { fastify, running, errandId, browser } = await pausedOnBotCheck();
