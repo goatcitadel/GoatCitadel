@@ -44,7 +44,7 @@ function cssSource(source: string): string {
   const output = source.split("");
   let start = 0;
   let opening = 0;
-  let depth = 0;
+  const expectedClosers: string[] = [];
   for (let i = 0; i < source.length; i++) {
     const char = source[i];
     if (char === "\\") {
@@ -61,19 +61,20 @@ function cssSource(source: string): string {
       if (end < 0) return source;
       output.fill(" ", i, end + 2);
       i = end + 1;
-    } else if (char === "{") {
-      if (depth++ === 0) opening = i;
-    } else if (char === "}") {
-      if (--depth < 0) return source;
-      if (depth !== 0) continue;
+    } else if (char === "{" || char === "[" || char === "(") {
+      if (char === "{" && expectedClosers.length === 0) opening = i;
+      expectedClosers.push(char === "{" ? "}" : char === "[" ? "]" : ")");
+    } else if (char === "}" || char === "]" || char === ")") {
+      if (expectedClosers.pop() !== char) return source;
+      if (char !== "}" || expectedClosers.length !== 0) continue;
       if (HIDE_ONLY.test(output.slice(opening + 1, i).join(""))) {
         const selectors = output.slice(start, opening).join("").split(",");
         if (selectors.every((selector) => SIMPLE_SELECTOR.test(selector.trim()))) output.fill(" ", start, opening);
       }
       start = i + 1;
-    } else if (char === ";" && depth === 0) {
+    } else if (char === ";" && expectedClosers.length === 0) {
       start = i + 1;
     }
   }
-  return depth === 0 ? output.join("") : source;
+  return expectedClosers.length === 0 ? output.join("") : source;
 }

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { craftFloorSource } from "./craft-floor-source.js";
 import { hasBlockingDesignQualityFindings, readDesignQualityEvidence } from "./design-quality.js";
 import { enumerateSkillRoutes, IMPECCABLE_SKILL_ID, IMPECCABLE_SKILL_NAME } from "./skill-module-routes.js";
 
@@ -330,6 +331,18 @@ describe("craft-floor advisory scan", () => {
     expect(check?.nextAction).toContain("kicker-eyebrow: 6");
     expect(check?.nextAction).toContain("side-stripe-border: 1");
     expect(check?.nextAction).toContain("bounce-easing: 1");
+  });
+
+  it.each(["[", "(", "]", ")", "([)]", "{[}]", "[)"])("retains the original CSS for broken grouping %s", (suffix) => {
+    const source = `.eyebrow { display: none; } ${suffix}`;
+    expect(craftFloorSource("broken.css", source)).toBe(source);
+  });
+
+  it("ignores escaped, quoted and commented delimiters inside valid CSS groups", () => {
+    const source = '.eyebrow { display: none; } .a\\[\\):is([title="("]) { content: "]}"; /* ) ] */ }';
+    const filtered = craftFloorSource("valid.css", source);
+    expect(filtered).not.toContain(".eyebrow");
+    expect(filtered).toContain('.a\\[\\):is([title="("]) { content: "]}";');
   });
 
   it("keeps the original scan for malformed or unknown source", async () => {
