@@ -49,9 +49,9 @@ afterEach(() => {
 it("opens an exact scoped Inbox owner on the same entry and root", async () => {
   const pending = deferred();
   owner.ready = pending.promise;
-  const { openCockpitShell } = await import("./cockpit-shell-transition");
+  const { openApplicationShell } = await import("./shell-transition");
   const length = window.history.length;
-  const opening = openCockpitShell("/inbox?item=change_plan%3Aplan-a&workspaceId=workspace-a", {
+  const opening = openApplicationShell("cockpit", "/inbox?item=change_plan%3Aplan-a&workspaceId=workspace-a", {
     isCurrent: () => true,
   });
   await vi.waitFor(() => expect(owner.load).toHaveBeenCalledOnce());
@@ -71,10 +71,10 @@ it.each(["scope", "abort", "root", "container", "shell", "classic-navigation", "
   async (change) => {
     const pending = deferred();
     owner.ready = pending.promise;
-    const { openCockpitShell } = await import("./cockpit-shell-transition");
+    const { openApplicationShell } = await import("./shell-transition");
     let current = true;
     const controller = new AbortController();
-    const opening = openCockpitShell("/inbox", { isCurrent: () => current, signal: controller.signal });
+    const opening = openApplicationShell("cockpit", "/inbox", { isCurrent: () => current, signal: controller.signal });
     await vi.waitFor(() => expect(owner.load).toHaveBeenCalledOnce());
     if (change === "scope") current = false;
     if (change === "abort") controller.abort();
@@ -100,13 +100,13 @@ it.each(["scope", "abort", "root", "container", "shell", "classic-navigation", "
 it("allows only the latest reverse target and rejects foreign origins before loading", async () => {
   const pending = deferred();
   owner.ready = pending.promise;
-  const { openCockpitShell } = await import("./cockpit-shell-transition");
-  await expect(openCockpitShell("https://foreign.invalid/inbox", { isCurrent: () => true })).rejects.toThrow(
+  const { openApplicationShell } = await import("./shell-transition");
+  await expect(openApplicationShell("cockpit", "https://foreign.invalid/inbox", { isCurrent: () => true })).rejects.toThrow(
     "within this application",
   );
   expect(owner.load).not.toHaveBeenCalled();
-  const first = openCockpitShell("/inbox?item=old", { isCurrent: () => true });
-  const second = openCockpitShell("/inbox?item=current", { isCurrent: () => true });
+  const first = openApplicationShell("cockpit", "/inbox?item=old", { isCurrent: () => true });
+  const second = openApplicationShell("cockpit", "/inbox?item=current", { isCurrent: () => true });
   pending.resolve();
   expect(await first).toBe("cancelled");
   expect(await second).toBe("opened");

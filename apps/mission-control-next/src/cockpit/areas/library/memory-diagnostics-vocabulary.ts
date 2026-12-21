@@ -134,7 +134,6 @@ export const RUN_MODE: Record<MemoryMaintenanceRunMode, string> = {
   scheduled: "Scheduled",
   hybrid: "Manual and scheduled",
 };
-export const runModeLabel = (value: string) => lookup(RUN_MODE, value, "Mode unknown");
 
 const SOURCE_KIND: Record<MemoryMaintenanceSourceKind, string> = {
   transcript: "Conversation transcript",

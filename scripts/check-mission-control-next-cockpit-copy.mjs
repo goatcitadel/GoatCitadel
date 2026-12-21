@@ -138,7 +138,7 @@ export const ROOT_BUDGETS = {
     "glossary-terms": 1022,
     "plural-template": 37,
   },
-  "shared-components": { "internal-terms": 23, "aria-label-id": 11, "glossary-terms": 55, "plural-template": 5 },
+  "shared-components": { "internal-terms": 21, "aria-label-id": 11, "glossary-terms": 51, "plural-template": 2 },
 };
 const ARIA_ID = /aria-label=\{`[^`]*\$\{[^}]*\b\w*(?:Id|ID)\b[^}]*\}[^`]*`\}/g;
 /** JSX props and object keys whose value an operator reads, even when it is one word. */

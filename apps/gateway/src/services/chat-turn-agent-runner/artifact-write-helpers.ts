@@ -208,32 +208,6 @@ export function analyzePresentationContentQuality(input: {
   };
 }
 
-export function buildSyntheticDocumentCreateArgs(
-  input: ArtifactIntentInput,
-  safeWriteFallbackDir?: string,
-): Record<string, unknown> {
-  const task = extractPrimaryUserTaskContent(input.content) ?? input.content;
-  const sourceText = input.sourceText?.trim() || task;
-  const title = inferDocumentTitle(task);
-  const format = inferDocumentFormat(task);
-  const path =
-    extractAnsweredWriteDestination(input.content) ??
-    buildSafeWriteFallbackPath(
-      input.sessionId,
-      "documents.create",
-      `${title}.${documentFormatExtension(format)}`,
-      safeWriteFallbackDir,
-    );
-  return {
-    path: path ?? buildSafeWritePath(`document.${documentFormatExtension(format)}`, safeWriteFallbackDir),
-    format,
-    title,
-    body: sourceText.slice(0, 18_000),
-    sections: buildSyntheticDocumentSections(sourceText),
-    design: inferDocumentDesignRequest(format),
-  };
-}
-
 function inferPresentationTitle(content: string): string {
   const normalized = content.replace(/\s+/g, " ").trim();
   const quotedTitle = normalized.match(/["'`](.{8,90}?)["'`]/)?.[1]?.trim();
@@ -254,67 +228,6 @@ function inferPresentationTitle(content: string): string {
       .match(/\b(?:power\s?point|pptx?|presentation|slides?|deck)\b\s+(?:about|on|for)?\s*(.{8,100}?)(?:\.|$|\n)/i)?.[1]
       ?.trim();
   return titleCasePresentationText(topic ?? "Presentation");
-}
-
-function inferDocumentTitle(content: string): string {
-  const normalized = content.replace(/\s+/g, " ").trim();
-  const quotedTitle = normalized.match(/["'`](.{8,90}?)["'`]/)?.[1]?.trim();
-  if (quotedTitle) {
-    return titleCasePresentationText(quotedTitle);
-  }
-  if (/\bfree time\b/i.test(normalized) && /\btop\s*10\b/i.test(normalized)) {
-    return "Top 10 Things To Do In Free Time";
-  }
-  const topic =
-    normalized.match(/\b(?:about|on|for)\s+(.{8,100}?)(?:\.|$|\n)/i)?.[1]?.trim() ??
-    normalized
-      .match(
-        /\b(?:docx?|document|report|brief|memo|handout|worksheet|pdf|markdown|html|csv|json)\b\s+(?:about|on|for)?\s*(.{8,100}?)(?:\.|$|\n)/i,
-      )?.[1]
-      ?.trim();
-  return titleCasePresentationText(topic ?? "Document");
-}
-
-function inferDocumentFormat(content: string): string {
-  const normalized = content.toLowerCase();
-  if (/\bpdf\b/.test(normalized)) {
-    return "pdf";
-  }
-  if (/\b(docx?|word\s+doc(?:ument)?)\b/.test(normalized)) {
-    return "docx";
-  }
-  if (/\bhtml?\b/.test(normalized)) {
-    return "html";
-  }
-  if (/\bcsv\b/.test(normalized)) {
-    return "csv";
-  }
-  if (/\bjson\b/.test(normalized)) {
-    return "json";
-  }
-  if (/\b(?:txt|text\s+file)\b/.test(normalized)) {
-    return "txt";
-  }
-  if (/\b(?:md|markdown)\b/.test(normalized)) {
-    return "markdown";
-  }
-  return "docx";
-}
-
-function documentFormatExtension(format: string): string {
-  return format === "markdown" ? "md" : format;
-}
-
-function inferDocumentDesignRequest(format: string): Record<string, unknown> {
-  if (/^(?:json|csv|txt|text)$/iu.test(format)) {
-    return {
-      mode: "minimal",
-    };
-  }
-  return {
-    mode: "polished",
-    skillId: "impeccable",
-  };
 }
 
 function titleCasePresentationText(value: string): string {
@@ -525,58 +438,6 @@ function normalizePresentationText(value: string): string {
     .trim();
 }
 
-function buildSyntheticDocumentSections(content: string): Array<{ heading: string; body: string; bullets: string[] }> {
-  const bullets = extractPresentationBulletsFromPrompt(content);
-  if (/\bfree time\b/i.test(content)) {
-    return [
-      {
-        heading: "Recommended Activities",
-        body: "A balanced free-time plan mixes active, creative, social, and restorative options.",
-        bullets: [
-          "Read or learn something new",
-          "Walk, exercise, or explore locally",
-          "Cook, create, volunteer, connect, and rest",
-        ],
-      },
-      {
-        heading: "How To Choose",
-        body: "Pick activities based on available time, energy level, budget, and whether you want solitude or company.",
-        bullets: [
-          "Keep low-friction options ready",
-          "Rotate familiar favorites with new experiments",
-          "Notice what leaves you better afterward",
-        ],
-      },
-    ];
-  }
-  return [
-    {
-      heading: "Summary",
-      body: "This document turns the requested response into a real file artifact.",
-      bullets,
-    },
-    {
-      heading: "Next Steps",
-      body: "Review the generated file, then refine sections, formatting, or audience-specific details as needed.",
-      bullets: [
-        "Confirm the intended audience",
-        "Adjust wording and emphasis",
-        "Add source citations when the task used research",
-      ],
-    },
-  ];
-}
-
-function extractPresentationBulletsFromPrompt(content: string): string[] {
-  const lines = content
-    .split(/\r?\n|[.;]/)
-    .map((line) => line.replace(/^[-*\d.)\s]+/, "").trim())
-    .filter((line) => line.length >= 12 && !/^suggested tools:/i.test(line));
-  return lines.length > 0
-    ? lines
-    : ["Clarify the main audience", "Focus each slide on one idea", "Keep bullets brief and scannable"];
-}
-
 export function mergePresentationArtifactDeliveryContent(
   existingContent: string,
   toolRun: ChatToolRunRecord,
@@ -767,51 +628,6 @@ function looksLikeMissingPresentationArtifactContent(content: string): boolean {
     /\b(?:could not|couldn't|unable to|did not|didn't|not able to|no verified|not created|was not created)\b/i.test(
       content,
     ) && /\b(?:pptx?|power\s?point|presentation|slides?|deck|artifact|file)\b/i.test(content)
-  );
-}
-
-export function mergeDocumentArtifactDeliveryContent(existingContent: string, toolRun: ChatToolRunRecord): string {
-  if (toolRun.status !== "executed") {
-    const failure = toolRun.error ?? "the document tool did not complete";
-    const fallback = `I tried to create the document artifact with \`documents.create\`, but ${failure}.`;
-    return existingContent.trim().length > 0 ? `${existingContent.trim()}\n\n${fallback}` : fallback;
-  }
-  const result = (toolRun.result ?? {}) as Record<string, unknown>;
-  const path =
-    typeof result.path === "string"
-      ? result.path
-      : typeof result.fallbackPath === "string"
-        ? result.fallbackPath
-        : typeof toolRun.args?.path === "string"
-          ? toolRun.args.path
-          : "the requested document path";
-  const format = typeof result.format === "string" ? result.format.toUpperCase() : undefined;
-  const bytesWritten = typeof result.bytesWritten === "number" ? result.bytesWritten : undefined;
-  const delivery = [
-    `Created the document artifact at \`${path}\`.`,
-    format ? `Format: ${format}.` : undefined,
-    bytesWritten !== undefined ? `Size: ${bytesWritten} bytes.` : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const trimmed = existingContent.trim();
-  if (!trimmed || looksLikeMissingDocumentArtifactContent(trimmed)) {
-    return delivery;
-  }
-  if (trimmed.includes(path)) {
-    return trimmed;
-  }
-  return `${trimmed}\n\n${delivery}`;
-}
-
-function looksLikeMissingDocumentArtifactContent(content: string): boolean {
-  return (
-    /\b(?:could not|couldn't|unable to|did not|didn't|not able to|no verified|not created|was not created)\b/i.test(
-      content,
-    ) &&
-    /\b(?:docx?|word\s+doc(?:ument)?|pdf|markdown|md|html|csv|json|txt|report|brief|memo|document|artifact|file)\b/i.test(
-      content,
-    )
   );
 }
 
