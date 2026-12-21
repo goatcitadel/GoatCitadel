@@ -142,14 +142,28 @@ export function createRemoteHandOver<E extends RemotePausableErrand>(
     return findRemotePause(errand, browser, errandId);
   };
   return {
-    readScreen: (errandId) => readRemoteScreen(find(errandId)),
+    async readScreen(errandId) {
+      const found = find(errandId);
+      const pause = found.ok ? found.errand.remotePointer : undefined;
+      const screen = await readRemoteScreen(found);
+      // The capture waits on the window: serve it only if the same pause is still on.
+      if (screen.ok) {
+        const after = find(errandId);
+        if (!after.ok) return after;
+        if (after.errand.remotePointer !== pause) return { ok: false, reason: "not_paused" };
+      }
+      return screen;
+    },
     relayPointer: (errandId, input, actorId) => relayRemotePointer(find(errandId), input, actorId, audit),
     async handBack(errandId, actorId) {
-      if (!find(errandId).ok) return false;
+      const before = find(errandId);
+      if (!before.ok) return false;
+      // Each bot-check pause has its own relay, so it names the pause the operator was looking at.
+      const pause = before.errand.remotePointer;
       await recordRemoteInput(errandId, actorId, "hand_back", audit);
-      // Read again: the pause may have ended while the record was written.
+      // Read again: the pause may have ended, or a new one begun, while the record was written.
       const found = find(errandId);
-      if (!found.ok) return false;
+      if (!found.ok || found.errand.remotePointer !== pause) return false;
       handBack(found.errand, found.browser);
       return true;
     },

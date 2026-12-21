@@ -123,7 +123,8 @@ export class ErrandRemotePointer {
         if (!press) return { status: "refused", reason: "not_pressed" };
         if (press.releaseFailed) {
           // Being let go, not held: a move only tries the release again, and the press is over for the operator.
-          await this.release(press.releaseFailed).catch(() => undefined);
+          // A retry that fails reaches the caller: the press is still release-only, and the operator's device keeps it.
+          await this.release(press.releaseFailed);
           return { status: "refused", reason: "not_pressed" };
         }
         this.timers.clearTimeout(press.contactTimer);

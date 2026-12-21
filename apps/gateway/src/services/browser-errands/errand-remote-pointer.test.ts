@@ -282,4 +282,22 @@ describe("ErrandRemotePointer", () => {
     expect(sent.map((event) => event.type)).toEqual(["down", "up", "up"]);
     expect(pointer.isPressed()).toBe(false);
   });
+
+  it("reports a failed release retry, and keeps the press release-only", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const timers = fakeTimers();
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "up") throw new Error("release failed");
+      },
+      timers,
+    });
+    await pointer.apply({ type: "down", x: 1, y: 1 });
+    timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+    await settle();
+    await expect(pointer.apply({ type: "move", x: 9, y: 9 })).rejects.toThrow("release failed");
+    expect(pointer.isPressed()).toBe(true);
+    expect(sent.map((event) => event.type)).toEqual(["down", "up", "up"]);
+  });
 });
