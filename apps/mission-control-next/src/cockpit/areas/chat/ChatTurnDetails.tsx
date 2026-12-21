@@ -186,7 +186,7 @@ export function ChatTurnDetails({
     (run) => run.toolName === "browser.search" || run.toolName === "chat.tool_batch",
   );
   return (
-    <div className="mt-3 space-y-2 text-xs text-fg-muted">
+    <div className="space-y-2 text-xs text-fg-muted">
       {hasSearchReceipts ? (
         <DeferredChatLeaf label="Web search status" identity={turn.turnId} loadingVisible={false}>
           <ChatFirecrawlFallbackNotice runs={turn.toolRuns} />

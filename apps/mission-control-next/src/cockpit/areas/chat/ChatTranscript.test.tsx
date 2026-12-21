@@ -1049,7 +1049,7 @@ describe("ChatTranscript", () => {
     );
     // The receipt's accessible name starts with the visible action.
     expect(receipt?.hasAttribute("aria-label")).toBe(false);
-    expect(receipt?.textContent).toMatch(/^What ran · .+ · Cost .+$/);
+    expect(receipt?.textContent).toMatch(/^What ran Done · .+ · Cost .+$/);
     await act(async () => receipt?.click());
     // The receipt opens the Chat inspector's Message tab for this turn.
     expect(onInspectTurn).toHaveBeenCalledWith("visible");
@@ -1306,6 +1306,44 @@ describe("ChatTranscript", () => {
     );
     await act(async () => review?.click());
     expect(onReview).toHaveBeenCalledWith(plan);
+  });
+
+  it("keeps an approval wait visible even while the stream is connected", async () => {
+    const waiting = turn("waiting", true, "failed");
+    waiting.trace.status = "waiting_for_approval";
+    waiting.trace.failure = undefined;
+    await act(async () =>
+      renderWithProviders(
+        <InspectorProvider>
+          <ChatTranscript
+            props={{ ...sessionProps([waiting]), hasActiveStream: true, activeStreamingTurnId: "waiting" }}
+          />
+        </InspectorProvider>,
+      ),
+    );
+    const reply = container.querySelector("article")!;
+    expect(reply.querySelector('[data-tone="waiting"]')?.textContent).toBe("Waiting on you");
+    expect(reply.textContent).not.toMatch(/Responding|Preparing response/);
+  });
+
+  it("keeps routine durable links in the reply inspector and retains the fallback without it", async () => {
+    const recorded = turn("recorded", true);
+    recorded.trace.durable = { runId: "durable-1", status: "completed" } as ChatThreadTurnRecord["trace"]["durable"];
+    const render = async (onInspectTurn?: (id: string) => void) => {
+      await act(async () =>
+        renderWithProviders(
+          <InspectorProvider>
+            <ChatTranscript props={sessionProps([recorded])} onInspectTurn={onInspectTurn} />
+          </InspectorProvider>,
+        ),
+      );
+      await act(async () => vi.dynamicImportSettled());
+    };
+    await render(vi.fn());
+    expect(container.textContent).toContain("What ran");
+    expect(container.textContent).not.toContain("Background run");
+    await render();
+    expect(container.textContent).toContain("Background run");
   });
 
   it("opens cockpit run inspection from a turn and its recorded run card", async () => {

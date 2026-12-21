@@ -1,10 +1,9 @@
 import { ChatConversationStarters } from "./ChatConversationStarters";
 import { lazy, memo, type RefObject } from "react";
-import { canRetryTurn } from "@goatcitadel/mission-control-shared/components/chat/chat-display-helpers";
+import { recoveryHint, turnProgress, runRecordedInReceipt } from "./chat-turn-presentation";
 import {
   CHAT_ATTACHMENT_PROMPT_PREVIEW_CHARS,
   chatAttachmentPromptIsPartial,
-  getChatTurnRecoveryActionSummary,
   isChatTurnTerminalStatus,
   type ChatCapabilityUpgradeSuggestion,
   type ChatThreadTurnRecord,
@@ -14,7 +13,7 @@ import { getWorkflowSkillCaptureDisplay } from "@goatcitadel/mission-control-sha
 import { ActorTimestamp } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadReadingPrimitives";
 import { presentChatTurnStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { formatBytes } from "@goatcitadel/mission-control-shared/content/format";
-import { liveTurnStatusLabel, presentAttachmentType } from "./chat-vocabulary";
+import { presentAttachmentType } from "./chat-vocabulary";
 import { describeChannelMessageSource, type ChannelConversationContext } from "./channel-conversation";
 import { useInChannelConversation } from "./channel-conversation-scope";
 import { ChannelNewMessagesDivider } from "./ChannelNewMessagesDivider";
@@ -47,19 +46,6 @@ const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailur
 const ChatTurnThinking = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).ChatTurnThinking }));
 const TurnReceipt = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).TurnReceipt }));
 const ChatReminderReview = lazy(async () => ({ default: (await import("./ChatReminderReview")).ChatReminderReview }));
-
-const RUN_DETAILS_HINT = "Use Run details under More, below this message.";
-
-/**
- * Where a failed or partial answer's note points. A turn that cannot be resent (a channel message, or any turn of a
- * channel conversation) is not pointed at Retry or at a recovery that says to retry or resend.
- */
-function recoveryHint(turn: ChatThreadTurnRecord, resendable: boolean): string {
-  if (!resendable) return RUN_DETAILS_HINT;
-  const recommended = turn.trace.failure?.recommendedAction;
-  if (recommended) return getChatTurnRecoveryActionSummary(recommended);
-  return canRetryTurn(turn) ? "Use Retry, or Run details under More, below this message." : RUN_DETAILS_HINT;
-}
 
 /**
  * Memoized so a streaming preview flush, a composer keystroke or a reasoning chunk re-renders only the turn whose
@@ -115,6 +101,8 @@ export const Turn = memo(function Turn({
   const failed = turn.trace.status === "failed";
   const partial = turn.trace.status === "partial";
   const stopped = turn.trace.status === "cancelled";
+  const live = !isChatTurnTerminalStatus(turn.trace.status);
+  const progress = turnProgress(turn, streaming, Boolean(assistantText));
   const capture = getWorkflowSkillCaptureDisplay(turn.userMessage.content);
   // What someone else wrote through a channel is theirs: it is neither retried, edited nor captured as a workflow.
   const fromChannel = turn.userMessage.sourceAuthority === "external_channel";
@@ -127,7 +115,7 @@ export const Turn = memo(function Turn({
   const source = channel ? describeChannelMessageSource(channel, turn.userMessage.sourceAuthority) : null;
   return (
     <article
-      className="group/turn mx-auto w-full max-w-3xl space-y-4 px-3 py-5 sm:px-6"
+      className="group/turn mx-auto w-full max-w-3xl space-y-1 px-3 py-4 sm:px-6"
       aria-label={turnAccessibleName(capture?.summary ?? turn.userMessage.content, position)}
       data-turn-id={turn.turnId}
     >
@@ -136,7 +124,7 @@ export const Turn = memo(function Turn({
       <h2 className="sr-only">{source?.heading ?? "You said"}</h2>
       <div
         data-turn-prompt
-        className="cockpit-chat-user-bubble ml-auto rounded-lg border border-line-subtle bg-raised p-3"
+        className="cockpit-chat-user-bubble mb-4 ml-auto rounded-lg border border-line-subtle bg-raised p-3"
       >
         <p className="mb-1 text-xs font-medium text-fg-muted">
           {source?.label ?? "You"} · <ActorTimestamp timestamp={turn.userMessage.timestamp ?? ""} />
@@ -167,15 +155,12 @@ export const Turn = memo(function Turn({
       {assistantText || streaming || turn.thinking?.trim() || generatedMedia?.length ? (
         <div className="max-w-full">
           <h2 className="sr-only">Assistant reply</h2>
-          <div className="mb-2 flex items-center gap-2">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
             <p className="text-xs font-medium text-fg-muted">
               Assistant{" "}
               {turn.assistantMessage?.timestamp ? <ActorTimestamp timestamp={turn.assistantMessage.timestamp} /> : null}
             </p>
-            {streaming ? <StatusBadge status={{ label: liveTurnStatusLabel(turn.trace), tone: "running" }} /> : null}
-            {!streaming && (stopped || failed || partial) ? (
-              <StatusBadge status={presentChatTurnStatus(turn.trace.status)} />
-            ) : null}
+            {live || stopped || failed || partial ? <StatusBadge status={progress} /> : null}
           </div>
           {turn.thinking?.trim() ? (
             <DeferredChatLeaf
@@ -206,7 +191,7 @@ export const Turn = memo(function Turn({
                 streamTurnId={turn.turnId}
               />
             </div>
-          ) : streaming && !turn.thinking?.trim() ? (
+          ) : streaming && turn.trace.status === "running" && !turn.thinking?.trim() ? (
             <p className="text-sm text-fg-muted">Preparing response…</p>
           ) : null}
           {generatedMedia?.length ? <DeferredGeneratedMedia turnId={turn.turnId} artifacts={generatedMedia} /> : null}
@@ -229,7 +214,7 @@ export const Turn = memo(function Turn({
               <ChatContinueAction turn={turn} isLatest={isLatest} actions={continueActions} />
             </DeferredChatLeaf>
           ) : null}
-          {turn.assistantMessage && !streaming ? (
+          {turn.assistantMessage && !streaming && !live ? (
             <DeferredChatLeaf
               label="Message details"
               identity={turn.turnId}
@@ -240,7 +225,9 @@ export const Turn = memo(function Turn({
           ) : null}
         </div>
       ) : !failed && !partial ? (
-        <p className="text-xs text-fg-muted">{presentChatTurnStatus(turn.trace.status).label}</p>
+        <p className="text-xs text-fg-muted">
+          <StatusBadge status={progress} />
+        </p>
       ) : null}
       {failed || partial ? (
         <DeferredChatLeaf
@@ -357,6 +344,7 @@ export function ChatTranscriptFooter({ context }: { context?: TranscriptFooterCo
     onInspectTurn,
   } = context;
   const renderedTurns = context.renderedTurns ?? visibleTurns;
+  const recordedInReceipt = onInspectTurn && runRecordedInReceipt(props, latestTurn);
   const hasRenderedPreviewTurn = context.renderedTurns
     ? renderedTurns.some((turn) => turn.turnId === pendingTurnId)
     : hasPreviewTurn;
@@ -391,7 +379,7 @@ export function ChatTranscriptFooter({ context }: { context?: TranscriptFooterCo
         <ChatRunCard
           props={props}
           turnId={latestTurn?.turnId}
-          durableRunId={latestTurn?.trace.durable?.runId}
+          durableRunId={recordedInReceipt ? undefined : latestTurn?.trace.durable?.runId}
           onInspect={
             latestTurn && (onInspectRun ?? onInspectTurn)
               ? () => (onInspectRun ?? onInspectTurn)?.(latestTurn.turnId)
