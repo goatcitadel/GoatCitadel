@@ -107,7 +107,8 @@ export class ErrandRemotePointer {
           await this.options.relay({ type: "up", x: input.x, y: input.y });
         } catch (error) {
           // The button is still down: keep it tracked so the safety release or the pause's end lets go of it.
-          this.press = this.newPress(input);
+          // Release-only from here: a move retries the release instead of reaching the page.
+          this.press = { ...this.newPress(input), releaseFailed: "released" };
           throw error;
         }
         return { status: "accepted" };

@@ -263,4 +263,23 @@ describe("ErrandRemotePointer", () => {
     expect(pointer.isPressed()).toBe(false);
     expect(sent.map((event) => event.type)).toEqual(["down", "up"]);
   });
+
+  it("puts a tap whose release failed into release-only: a move retries the release and is not sent", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    let failures = 1;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "up" && failures > 0) {
+          failures -= 1;
+          throw new Error("release failed");
+        }
+      },
+      timers: fakeTimers(),
+    });
+    await expect(pointer.apply({ type: "tap", x: 3, y: 4 })).rejects.toThrow("release failed");
+    expect(await pointer.apply({ type: "move", x: 9, y: 9 })).toEqual({ status: "refused", reason: "not_pressed" });
+    expect(sent.map((event) => event.type)).toEqual(["down", "up", "up"]);
+    expect(pointer.isPressed()).toBe(false);
+  });
 });
