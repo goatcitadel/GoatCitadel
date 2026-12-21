@@ -136,6 +136,22 @@ vi.mock("cmdk", async () => {
 });
 
 describe("shared UI primitives", () => {
+  it.each(["dialog", "sheet"])("leaves the %s scrim color to the shell and keeps the overlay fade", (kind) => {
+    const renderer = create(kind === "dialog" ? <DialogContent /> : <SheetContent />);
+    const className = renderer.root.findByProps({ "data-slot": `${kind}-overlay` }).props.className as string;
+    expect(className.split(/\s+/)).toEqual(
+      expect.arrayContaining([
+        `mc-${kind}-overlay`,
+        "fixed",
+        "inset-0",
+        "z-50",
+        "data-open:fade-in-0",
+        "data-closed:fade-out-0",
+      ]),
+    );
+    expect(className).not.toMatch(/backdrop-blur|bg-black/);
+  });
+
   it("renders Radix-backed wrappers with GoatCitadel classes", () => {
     const renderer = create(
       <>

@@ -39,15 +39,15 @@ export function InboxItemCard({
     <article
       data-selected={selected}
       aria-current={selected ? "true" : undefined}
-      className="border-b border-line-subtle py-4 data-[selected=true]:border-l-2 data-[selected=true]:border-l-accent data-[selected=true]:pl-3"
+      className="border-b border-line-subtle px-3 py-4 data-[selected=true]:bg-accent/8"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-fg-muted">
+          <h3 className="text-md font-semibold text-fg">{inboxItemTitle(item)}</h3>
+          <p className="mt-1 text-xs font-medium text-fg-muted">
             {inboxItemKindLabel(item.kind)} · <TimeText value={item.createdAt} />
-            {selected ? <span className="font-semibold text-fg"> · Selected</span> : null}
+            {selected ? <span className="font-semibold text-accent"> · Selected</span> : null}
           </p>
-          <h3 className="mt-1 text-md font-semibold text-fg">{inboxItemTitle(item)}</h3>
           {inboxMemorySubject(item) ? null : <p className="mt-1 text-sm text-fg-secondary">{item.summary}</p>}
         </div>
         <div className="flex flex-wrap gap-2">

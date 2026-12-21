@@ -114,7 +114,7 @@ function LearnedSkillNotice({
   }
 
   return (
-    <section aria-label={`Learned skill: ${skill.name}`} className="mt-3 border-l-2 border-line pl-3 text-sm">
+    <section aria-label={`Learned skill: ${skill.name}`} className="mt-3 border-t border-line-subtle pt-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Not a live region: it is in every old turn too, and a change made here moves focus to it. */}
         <p

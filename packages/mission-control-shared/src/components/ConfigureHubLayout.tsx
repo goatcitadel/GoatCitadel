@@ -56,7 +56,6 @@ export function ConfigureHubLayout<TTab extends string>({
     return registerEntry({
       id: `configure-hub-guide:${title}`,
       title: typeof guideTitle === "string" ? guideTitle : "Page details",
-      kicker: "Configure context",
       subtitle: subtitle,
       body: detailBody,
       priority: 10,

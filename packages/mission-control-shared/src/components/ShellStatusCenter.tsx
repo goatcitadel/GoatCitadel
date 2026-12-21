@@ -95,10 +95,9 @@ export function ShellStatusCenter({
         <div className="shell-status-center-panel" id="shell-status-center-panel">
           {summary.sections.map((section) => (
             <section key={section.id} className="shell-status-center-section">
-              <div className="shell-status-center-section-head">
-                <p className="shell-status-center-section-kicker">{section.title}</p>
-                <strong>{section.summary}</strong>
-              </div>
+              <h3 className="shell-status-center-section-head">
+                {section.title} <small>({section.summary})</small>
+              </h3>
               <div className="shell-status-center-entry-grid">
                 {section.entries.map((entry) => (
                   <StatusEntryButton key={entry.id} entry={entry} onAction={onEntryAction} />

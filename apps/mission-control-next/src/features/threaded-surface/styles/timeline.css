@@ -927,35 +927,38 @@
   color: var(--foreground);
 }
 
-.gc-openui-kicker {
-  color: color-mix(in oklab, var(--mc-area-color) 66%, var(--text-muted));
-  font-size: var(--text-2xs);
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
 .gc-openui-status {
   display: grid;
   gap: 0.34rem;
   padding: 0.65rem 0.72rem;
-  border-left: 3px solid color-mix(in oklab, var(--mc-area-color) 64%, var(--border));
+  --status-tone: var(--mc-area-color);
 }
 
 .gc-openui-status.tone-success {
-  border-left-color: color-mix(in oklab, var(--gc-risk-safe) 74%, var(--border));
+  --status-tone: var(--risk-safe);
 }
 
 .gc-openui-status.tone-warning {
-  border-left-color: color-mix(in oklab, var(--gc-risk-warn) 78%, var(--border));
+  --status-tone: var(--risk-caution);
 }
 
 .gc-openui-status.tone-critical {
-  border-left-color: color-mix(in oklab, var(--gc-risk-danger) 76%, var(--border));
+  --status-tone: var(--risk-danger);
 }
 
 .gc-openui-status > div {
-  display: grid;
-  gap: 0.12rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.12rem 0.5rem;
+}
+
+.gc-openui-status-label {
+  border: 1px solid color-mix(in oklab, var(--status-tone) 54%, var(--border));
+  border-radius: var(--r-pill);
+  padding: 0.125rem 0.5rem;
+  color: var(--foreground);
+  font-size: var(--text-xs);
 }
 
 .gc-openui-status p,

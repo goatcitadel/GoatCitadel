@@ -20,6 +20,8 @@ export type GeneratedUiBlock = OpenUiStructuredBlock;
 
 const toneSchema = z.enum(["neutral", "info", "success", "warning", "critical"]).default("neutral");
 
+const statusLabels = { info: "Info", success: "Success", warning: "Warning", critical: "Critical" } as const;
+
 const StatusCard = defineComponent({
   name: "StatusCard",
   description: "A compact runtime or answer status card.",
@@ -30,12 +32,11 @@ const StatusCard = defineComponent({
     details: z.array(z.string().min(1).max(120)).max(4).optional(),
   }),
   component: ({ props }) => {
-    const { title, status, body, details } = props;
+    const { title, status = "info", body, details } = props;
     return (
       <section className={`gc-openui-block gc-openui-status tone-${status}`} aria-label={title}>
         <div>
-          <span className="gc-openui-kicker">{status}</span>
-          <strong>{title}</strong>
+          <strong>{title}</strong> <span className="gc-openui-status-label">{statusLabels[status]}</span>
         </div>
         {body ? <p>{body}</p> : null}
         {details?.length ? (

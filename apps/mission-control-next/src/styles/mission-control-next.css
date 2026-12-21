@@ -1,3 +1,5 @@
+@import "./shared-sheet.css";
+
 /*
  * W1.1 token unification — Phase A (deprecation aliases).
  * The --gc-* and --mc-* token names below are RETAINED for backward compatibility
@@ -378,7 +380,13 @@
   isolation: isolate;
   z-index: var(--z-modal);
   background: var(--bg-scrim);
-  backdrop-filter: blur(3px);
+}
+
+:where(html[data-shell="classic"]) .mc-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: var(--bg-scrim);
 }
 
 :where(html[data-shell="classic"]) :is(.mc-dialog-content) {
@@ -390,7 +398,31 @@
   width: min(32rem, calc(100vw - 2rem));
   max-height: min(80vh, calc(100dvh - 2rem));
   overflow: auto;
+  background: var(--card);
+  color: var(--foreground);
   transform: translate(-50%, -50%);
+}
+
+:where(html[data-shell="classic"] .mc-dialog-content) {
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: var(--r-lg);
+}
+
+:where(html[data-shell="classic"]) .mc-dialog-content [data-slot="dialog-title"] {
+  margin: 0;
+  padding-inline-end: 2.5rem;
+}
+
+:where(html[data-shell="classic"]) .mc-dialog-content > button[data-slot="dialog-close"] {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
 }
 
 .mc-gc-combobox-content {
@@ -907,11 +939,8 @@
   background: color-mix(in oklab, var(--mc-area-color) 16%, var(--border));
 }
 
-.mc-next-rail-head p,
-.side-inspector-drawer-kicker {
+.mc-next-rail-head p {
   margin: 0;
-  /* F5: chrome eyebrow/kicker labels render in the mono family — the shell's
-     load-bearing signal that a string is a system label, not body content. */
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: 700;

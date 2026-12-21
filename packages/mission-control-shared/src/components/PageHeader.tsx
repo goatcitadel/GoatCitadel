@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { PageChrome } from "./PageChrome";
 
 interface PageHeaderProps {
-  eyebrow?: string;
   title: string;
   subtitle?: ReactNode;
   hint?: ReactNode;
@@ -14,7 +13,6 @@ interface PageHeaderProps {
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   subtitle,
   hint,
@@ -26,7 +24,6 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <PageChrome
-      eyebrow={eyebrow}
       title={title}
       subtitle={subtitle}
       hint={hint}

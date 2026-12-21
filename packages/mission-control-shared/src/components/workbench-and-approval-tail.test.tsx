@@ -201,7 +201,6 @@ describe("workbench tree, inspector drawer, and approval prompt tails", () => {
     renderer = create(
       <SideInspectorDrawer
         title="Inspector"
-        kicker="Details"
         subtitle={<span>Selection</span>}
         open
         pinned

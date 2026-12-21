@@ -53,7 +53,6 @@ export function ShellNavRail({
       <div className="shell-nav-rail-head mc-shell-nav-rail-head">
         {showLabels ? (
           <div className="shell-nav-rail-copy">
-            <p className="shell-bar-kicker">Mission Control</p>
             <p className="shell-nav-rail-title">Navigation</p>
           </div>
         ) : null}

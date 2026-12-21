@@ -174,6 +174,8 @@ describe("DevDiagnosticsPanel", () => {
 
     expect(apiMocks.fetchDevDiagnostics).toHaveBeenCalledWith({ limit: 120 });
     expect(apiMocks.connectDevDiagnosticsStream).toHaveBeenCalled();
+    expect(renderer.root.findByType("h3").children).toEqual(["Developer diagnostics"]);
+    expect(renderer.root.findAllByType("h4").some((node) => node.children.includes("Latest startup run"))).toBe(true);
     expect(renderer.root.findAllByProps({ className: "dev-diagnostics-startup-phase is-success" })).toHaveLength(1);
     expect(renderer.root.findAll((node) => node.children.includes("Gateway request completed"))).not.toHaveLength(0);
     expect(renderer.root.findAll((node) => node.children.includes("Refresh completed"))).not.toHaveLength(0);

@@ -165,7 +165,6 @@ describe("status/session/drawer components", () => {
     const renderer = create(
       <SideInspectorDrawer
         title="Trace"
-        kicker="Inspector"
         subtitle={<span>Details</span>}
         actions={<button type="button">Action</button>}
         pinned
