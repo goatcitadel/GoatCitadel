@@ -93,12 +93,11 @@ export function composeSystemRouteDependencies(
         return settingsAuthService.getAuthRuntimeSettings(settingsRuntimeDeps);
       },
       getPersonalityCatalog: () => personalityCatalogService.getCatalog(),
-      getSettings: () =>
-        gateway.llmService.withPublicCodexStatusSnapshot(() => settingsAuthService.getSettings(settingsRuntimeDeps)),
+      getSettings: () => gateway.llmService.withPublicCodexStatusSnapshot(gateway.settingsRuntime.getSettings),
       setDefaultPersonality: (id, expectedRevision) =>
         personalityCatalogService.setDefaultPersonality(id, expectedRevision),
       updatePersonality: (id, input) => personalityCatalogService.updatePersonality(id, input),
-      updateSettings: (input) => gateway.updateSettings(input),
+      updateSettings: (input) => gateway.settingsRuntime.updateSettings(input),
     },
     scripts: new ScriptsService(storage, path.resolve(gateway.config.rootDir, gateway.config.assistant.workspaceDir)),
     tasks: taskLifecycleService,

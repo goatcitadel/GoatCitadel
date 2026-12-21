@@ -1069,6 +1069,28 @@ describe("GatewayService Loop 13 approval, tool, and durable facades", () => {
 });
 
 describe("GatewayService Loop 13 settings, skills, MCP, and model facades", () => {
+  it.each(["pending", "committed"])("omits usage if a settings change is %s during the read", async (change) => {
+    const saved = { revision: 7, automaticBackgroundUsdCap: 1 };
+    vi.mocked(settingsAuthService.getSettings).mockResolvedValueOnce(saved as never);
+    let revision = saved.revision;
+    let ready = true;
+    const { gateway } = createGatewayHarness({
+      configGenerationService: {
+        assertRuntimeReadsReady: vi.fn(),
+        runtimeReadsReady: () => ready,
+        getRevision: () => revision,
+      },
+      backgroundLearningReadiness: {
+        readSettings: async () => {
+          if (change === "pending") ready = false;
+          else revision++;
+          return { limitUsd: 2 };
+        },
+      },
+    });
+    expect(await GatewayService.prototype.getSettings.call(gateway)).toEqual(saved);
+  });
+
   it("forwards settings, auth, personality, skill import, and memory facades", async () => {
     const { gateway } = createGatewayHarness({
       capabilitySystemService: {

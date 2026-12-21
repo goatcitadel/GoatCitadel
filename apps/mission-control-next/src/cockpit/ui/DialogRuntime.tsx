@@ -13,6 +13,7 @@ export function DialogRuntime({
   description,
   children,
   onCloseAutoFocus,
+  getReturnFocus,
   onOpenAutoFocus,
   contentClassName,
   portalContainer,
@@ -37,7 +38,8 @@ export function DialogRuntime({
               onCloseAutoFocus ??
               ((event) => {
                 event.preventDefault();
-                if (returnFocus.current?.isConnected) returnFocus.current.focus();
+                const target = getReturnFocus?.() ?? returnFocus.current;
+                if (target?.isConnected) target.focus();
               })
             }
             className={cn(

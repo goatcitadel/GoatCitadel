@@ -69,7 +69,8 @@ export function GovernedSettingDraftState<T extends GovernedSettingValue>({
           {unsaved}
         </p>
       ) : null}
-      {draft.hasRemoteChanges ? (
+      {/* A settings refresh can see our own write before the approval receipt settles. */}
+      {draft.hasRemoteChanges && !governed.change.hasPending ? (
         <div role="status" className="mt-2 space-y-2 text-sm text-fg-secondary">
           <p>The saved setting changed after this draft began. Current: {currentLabel}.</p>
           <Button size="sm" onClick={draft.rebaseToCurrent}>

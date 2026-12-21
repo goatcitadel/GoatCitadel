@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
+import { formatMoney } from "@goatcitadel/mission-control-shared/content/format";
 import { useModelLabel } from "../../data/use-model-label";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
@@ -13,7 +14,17 @@ import {
 } from "./GovernedSettingParts";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+// Keep the current cap exact when comparing a draft with the Gateway approval summary.
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
+const formatExactCap = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
+
+function isValidCap(value: string) {
+  const amount = Number(value);
+  if (!value.trim() || !Number.isFinite(amount) || amount < 0) return false;
+  // A nonzero mantissa can underflow to zero when entered with an exponent.
+  return amount !== 0 || !/[1-9]/.test(value.split(/[eE]/, 1)[0] ?? "");
+}
+
 const reasons: Record<string, string> = {
   autonomy_disabled: "Automatic work is paused.",
   provider_unavailable: "Choose a model for background work in Settings › Models.",
@@ -29,12 +40,20 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
     draftKey: "budget:system:automatic-background",
     draftLabel: "Automatic background budget",
     recovery: { path: "/settings/safety", anchor: "automatic-background-budget" },
-    read: (current) =>
-      current.automaticBackgroundUsdCap === undefined ? undefined : String(current.automaticBackgroundUsdCap),
+    read: ({ automaticBackgroundUsdCap: cap }) =>
+      typeof cap === "number" && Number.isFinite(cap) && cap >= 0 ? String(cap) : undefined,
     fallback: "",
+    isValid: isValidCap,
     normalize: (value) => String(Number(value)),
     patch: (value) => ({ automaticBackgroundUsdCap: Number(value) }),
     operation: "automatic_background_budget",
+    matchesPlan: (plan, submitted) =>
+      plan.kind === "runtime_configuration" &&
+      plan.request.kind === "runtime_configuration" &&
+      plan.target.ownerId === "runtime_settings" &&
+      plan.target.resourceId === "automatic_background_budget" &&
+      plan.request.change.operation === "automatic_background_budget" &&
+      plan.request.change.limitUsd === Number(submitted),
     copy: {
       saved: "Automatic background budget saved.",
       staleDraft: "The spending limit changed. Review the updated amount before saving.",
@@ -46,10 +65,10 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
     showIdWhenUnnamed: false,
   });
   const draft = governed.draft.value;
-  const invalid = !draft.trim() || !Number.isFinite(Number(draft)) || Number(draft) < 0;
   return (
     <section
       id="automatic-background-budget"
+      tabIndex={-1}
       aria-labelledby="automatic-background-budget-title"
       className="mt-4 border-t border-line-subtle pt-4"
     >
@@ -63,15 +82,15 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
       {stats ? (
         <div className="mt-3 space-y-1 break-words text-sm text-fg-secondary">
           <p>
-            {stats.utcDay} UTC · {usd.format(stats.spentUsd)} spent · {usd.format(stats.reservedUsd)} reserved for{" "}
+            {stats.utcDay} UTC · {formatMoney(stats.spentUsd)} spent · {formatMoney(stats.reservedUsd)} reserved for{" "}
             {stats.pendingCount} pending {stats.pendingCount === 1 ? "call" : "calls"}
           </p>
-          <p>Effective daily limit {usd.format(stats.limitUsd)}</p>
+          <p>Effective daily limit {formatMoney(stats.limitUsd)}</p>
           {stats.model ? (
             <>
               <p>Background model · {modelLabel}</p>
               <TechnicalDetails>
-                <code>
+                <code className="break-all">
                   {stats.model.providerId} / {stats.model.model}
                 </code>
               </TechnicalDetails>
@@ -100,7 +119,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
             <Field
               label="Daily cap in US dollars"
               help="Set zero to stop paid automatic background calls. Eligible local models remain available."
-              error={governed.draft.isDirty && invalid ? "Enter an amount of zero or more." : undefined}
+              error={governed.draft.isDirty && !isValidCap(draft) ? "Enter an amount of zero or more." : undefined}
             >
               {(props) => (
                 <input
@@ -123,14 +142,9 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
           <GovernedSettingDraftState
             governed={governed}
             unsaved="Unsaved spending limit"
-            currentLabel={usd.format(Number(governed.current))}
+            currentLabel={formatExactCap(Number(governed.current))}
           />
-          <Button
-            variant="primary"
-            className="mt-3"
-            disabled={!governed.canSave || invalid}
-            onClick={() => void governed.save()}
-          >
+          <Button variant="primary" className="mt-3" disabled={!governed.canSave} onClick={() => void governed.save()}>
             {governed.busy ? "Saving…" : "Save daily cap"}
           </Button>
         </>
