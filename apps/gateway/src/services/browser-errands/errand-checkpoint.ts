@@ -95,14 +95,20 @@ export function researchCheckpoints(storage: Store) {
         if (
           run.sessionId !== key.sessionId ||
           run.toolName !== "browser.errand" ||
-          !run.finishedAt ||
-          !["executed", "failed"].includes(run.status) ||
+          (!(run.finishedAt && ["executed", "failed"].includes(run.status)) && run.status !== "started") ||
           !run.result ||
           run.result.researchContinued ||
           Date.now() - Date.parse(run.startedAt) > 86400000 ||
           !Number.isFinite(Date.parse(run.startedAt))
         )
           return;
+        if (run.status === "started") {
+          // A crash can leave the child open. Only a terminal parent proves it cannot resume.
+          const id = await storage.sessionMutationAdmissions.findDurableRunIdForTurn(run.sessionId, run.turnId);
+          if (!id || run.finishedAt) return;
+          const parent = await storage.durableRuns.getRun(id);
+          if (parent.runId !== id || !["failed", "dead_lettered", "completed"].includes(parent.status)) return;
+        }
         const identity = await researchOwner(storage, run.sessionId, run.turnId);
         const session = await storage.sessions.getBySessionId(key.sessionId);
         if (
@@ -139,7 +145,10 @@ export function researchCheckpoints(storage: Store) {
           sources.join(", ");
         if (expectedContent !== undefined) {
           if (content !== expectedContent) return;
-          await storage.chatToolRuns.patch(key.toolRunId, { result: { ...run.result, researchContinued: true } });
+          await storage.chatToolRuns.patch(key.toolRunId, {
+            ...(run.status === "started" ? { status: "failed" as const, finishedAt: new Date().toISOString() } : {}),
+            result: { ...run.result, researchContinued: true },
+          });
         }
         return content;
       };

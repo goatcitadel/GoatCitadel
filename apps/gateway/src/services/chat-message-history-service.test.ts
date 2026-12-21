@@ -13,6 +13,28 @@ import {
 import { MemoryPrecompactionFlushService } from "./memory-precompaction-flush-service.js";
 
 describe("chat-message-history-service", () => {
+  it("carries delivered steers only into descendants of their own turn", async () => {
+    const sessionState = createBranchSessionState(2, "continuity");
+    for (const owner of ["turn-1", "turn-2"]) {
+      const messageId = "steer:" + owner + ":12345678-1234-4321-8123-123456789abc";
+      sessionState.messagesById.set(messageId, {
+        ...sessionState.messagesById.get("user-1")!,
+        sessionId: "session-1",
+        messageId,
+        steered: true,
+        content: "instruction-" + owner,
+      });
+    }
+    const history = await buildLlmMessagesFromBranchPath(
+      createDeps({ sessionState }),
+      "session-1",
+      ["turn-1"],
+      undefined,
+    );
+    expect(history.filter((item) => item.content === "instruction-turn-1")).toHaveLength(1);
+    expect(JSON.stringify(history)).not.toContain("instruction-turn-2");
+  });
+
   it("preserves late constraints across durable windows and restart without multiplying the continuity budget", async () => {
     const sessionState = createBranchSessionState(30, "continuity");
     const original = sessionState.messagesById.get("user-1")!;

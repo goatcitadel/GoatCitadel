@@ -28,7 +28,8 @@ const TEXT_RULES: ReadonlyArray<{ category: ErrandRiskCategory; pattern: RegExp 
   },
   {
     category: "settings",
-    pattern: /save changes|update (password|email|address|payment)|change (password|email|plan)|turn off|deactivate/i,
+    pattern:
+      /\b(?:approve|allow)\b|save changes|update (password|email|address|payment)|change (password|email|plan)|turn off|deactivate/i,
   },
 ];
 

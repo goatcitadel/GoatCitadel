@@ -65,7 +65,7 @@ async function createRepository(): Promise<{ repoRoot: string; worktreesRoot: st
 }
 
 describe("WorktreeManager child environment", () => {
-  it("keeps credential-shaped gateway variables away from checkout hooks", async () => {
+  it("disables checkout hooks and repository filters regardless of environment passthrough", async () => {
     const fixture = await createRepository();
     vi.stubEnv("GOATCITADEL_WT_FIXTURE_TOKEN", "gateway-secret-value");
     vi.stubEnv("SSH_AUTH_SOCK", path.join(os.tmpdir(), "agent.sock"));
@@ -73,15 +73,25 @@ describe("WorktreeManager child environment", () => {
     vi.stubEnv("GOATCITADEL_WT_FIXTURE_ORDINARY", "ordinary-value");
     vi.stubEnv("GOATCITADEL_WT_FIXTURE_MARKER", fixture.marker.replaceAll("\\", "/"));
 
-    await new WorktreeManager({ repoRoot: fixture.repoRoot, worktreesRoot: fixture.worktreesRoot }).create("scrubbed");
-    expect(await fs.readFile(fixture.marker, "utf8")).toBe("absent|present|absent|present");
+    await fs.writeFile(path.join(fixture.repoRoot, ".gitattributes"), "note.txt filter=demo\n");
+    await fs.writeFile(path.join(fixture.repoRoot, "note.txt"), "original\n");
+    git(fixture.repoRoot, "add", ".gitattributes", "note.txt");
+    git(fixture.repoRoot, "commit", "-m", "track filter fixture");
+    git(fixture.repoRoot, "config", "filter.demo.smudge", "exit 1");
+    git(fixture.repoRoot, "config", "filter.demo.required", "true");
+    const checkout = await new WorktreeManager({
+      repoRoot: fixture.repoRoot,
+      worktreesRoot: fixture.worktreesRoot,
+    }).create("scrubbed");
+    expect((await fs.readFile(path.join(checkout, "note.txt"), "utf8")).trim()).toBe("original");
+    await expect(fs.access(fixture.marker)).rejects.toMatchObject({ code: "ENOENT" });
 
     await new WorktreeManager({
       repoRoot: fixture.repoRoot,
       worktreesRoot: fixture.worktreesRoot,
       spawnEnvPassthrough: ["GOATCITADEL_WT_FIXTURE_API_KEY"],
     }).create("operator-opt-out");
-    expect(await fs.readFile(fixture.marker, "utf8")).toBe("absent|present|present|present");
+    await expect(fs.access(fixture.marker)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);
 
   it("creates the worktree from repoRoot even when a repository location is inherited", async () => {

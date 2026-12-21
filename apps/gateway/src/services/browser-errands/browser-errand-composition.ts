@@ -1,3 +1,4 @@
+import { env } from "../../env.js";
 import path from "node:path";
 import type {
   ChannelSendInput,
@@ -111,7 +112,8 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
         profileDir: browserErrandProfileDir(config),
         channel: "chrome",
         // Errands browse the public web like Chat's full-web mode; private and LAN addresses stay blocked.
-        networkAllowlist: [...config.toolPolicy.sandbox.networkAllowlist, "*"],
+        networkAllowlist: ["*"],
+        blockedHosts: [env.GATEWAY_HOST],
         signal,
       }),
     callModel: (request, lineage) =>
