@@ -242,7 +242,7 @@ export function ChatBrowserErrandRemotePanel(props: {
           />
         ) : (
           // The errand's page is 1280 x 800, so the placeholder takes the image's shape and nothing jumps when it loads.
-          <p className="flex aspect-[16/10] items-center justify-center text-xs text-fg-muted">
+          <p className="flex items-center justify-center text-xs text-fg-muted" style={{ aspectRatio: "16 / 10" }}>
             Loading the errand's page…
           </p>
         )}

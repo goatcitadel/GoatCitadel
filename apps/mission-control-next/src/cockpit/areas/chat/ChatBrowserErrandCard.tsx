@@ -1,5 +1,5 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "lucide-react";
 import {
@@ -17,7 +17,11 @@ import { presentBrowserErrand } from "@goatcitadel/mission-control-shared/conten
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { Button } from "../../ui/Button";
 import { StatusBadge } from "../../ui/StatusBadge";
-import { ChatBrowserErrandRemotePanel } from "./ChatBrowserErrandRemotePanel";
+
+// Loaded only when the operator opens it, so a bot-check pause costs Chat's first load nothing.
+const ChatBrowserErrandRemotePanel = lazy(async () => ({
+  default: (await import("./ChatBrowserErrandRemotePanel")).ChatBrowserErrandRemotePanel,
+}));
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
@@ -274,14 +278,16 @@ export function ChatBrowserErrandCard(props: {
             </div>
           ) : null}
           {remoteShown ? (
-            <ChatBrowserErrandRemotePanel
-              errandId={view.errandId}
-              onClose={() => setRemoteOpen(false)}
-              onPauseEnded={() => {
-                setRemoteOpen(false);
-                void queryClient.invalidateQueries({ queryKey });
-              }}
-            />
+            <Suspense fallback={<p className="mt-3 text-xs text-fg-muted">Opening the errand's page…</p>}>
+              <ChatBrowserErrandRemotePanel
+                errandId={view.errandId}
+                onClose={() => setRemoteOpen(false)}
+                onPauseEnded={() => {
+                  setRemoteOpen(false);
+                  void queryClient.invalidateQueries({ queryKey });
+                }}
+              />
+            </Suspense>
           ) : null}
           {view.stepCount > 0 ? (
             <p className="mt-1 text-xs text-fg-muted">
