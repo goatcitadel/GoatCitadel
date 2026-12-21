@@ -47,7 +47,9 @@ export function findRemotePause<E extends RemotePausableErrand>(
     errand.view.state === "waiting_on_you" &&
     errand.view.handOverReason === "bot_check" &&
     errand.handBackWaiters.size > 0 &&
-    !errand.gate?.pendingApprovalId();
+    !errand.gate?.pendingApprovalId() &&
+    // The pause's relay names it; a pause without one takes no remote access at all.
+    errand.remotePointer !== undefined;
   return paused ? { ok: true, errand, browser } : { ok: false, reason: "not_paused" };
 }
 

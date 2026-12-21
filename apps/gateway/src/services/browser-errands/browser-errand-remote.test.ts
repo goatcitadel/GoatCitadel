@@ -49,4 +49,15 @@ describe("createRemoteHandOver", () => {
     );
     expect(await remote.readScreen("errand-1")).toEqual({ ok: false, reason: "not_paused" });
   });
+
+  it("refuses every remote access to a pause that has no relay", async () => {
+    const errand = { ...pausedErrand(), remotePointer: undefined };
+    const capture = vi.fn(async () => Buffer.from("png"));
+    const handBack = vi.fn();
+    const remote = createRemoteHandOver(() => ({ errand, browser: fakeBrowser(capture) }), handBack);
+    expect(await remote.readScreen("errand-1")).toEqual({ ok: false, reason: "not_paused" });
+    expect(await remote.handBack("errand-1", "phone")).toBe(false);
+    expect(capture).not.toHaveBeenCalled();
+    expect(handBack).not.toHaveBeenCalled();
+  });
 });
