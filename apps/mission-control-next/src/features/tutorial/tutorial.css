@@ -85,7 +85,7 @@
   border-radius: 10px;
 }
 html[data-theme="light"] .tutorial-spotlight {
-  box-shadow: 0 0 0 160vmax rgb(35 64 83 / 27%);
+  box-shadow: 0 0 0 160vmax var(--cockpit-tutorial-scrim);
 }
 .tutorial-spotlight::after {
   content: "";
@@ -117,7 +117,7 @@ html[data-theme="light"] .tutorial-spotlight {
   color: var(--cockpit-text);
   border: 1px solid var(--cockpit-accent);
   border-radius: 10px;
-  box-shadow: 0 9px 25px rgb(0 0 0 / 25%);
+  box-shadow: var(--cockpit-tutorial-shadow);
   font-size: var(--text-xs);
   pointer-events: auto;
 }

@@ -9,17 +9,8 @@
   /* SYS-02: radius is a single source of truth — the canonical --r-* scale
      (mission-control-next-tokens.css). The deprecated --mc-radius-* aliases were
      removed once nothing referenced them. */
-  --mc-shadow-soft: 0 18px 44px rgba(15, 23, 42, 0.08);
-  --mc-shadow-strong: 0 28px 60px rgba(15, 23, 42, 0.18);
-  --background: oklch(0.18 0.01 255);
-  --foreground: oklch(0.97 0.004 255);
-  --card: oklch(0.24 0.01 255);
-  --muted: oklch(0.28 0.008 255);
-  --muted-foreground: oklch(0.72 0.01 250);
-  --border: oklch(0.42 0.01 255 / 26%);
-  --input: oklch(0.42 0.01 255 / 30%);
-  --primary: oklch(0.72 0.11 240);
-  --primary-foreground: oklch(0.16 0.01 255);
+  --mc-shadow-soft: var(--shadow-foundation-soft);
+  --mc-shadow-strong: var(--shadow-foundation-strong);
 }
 
 *,

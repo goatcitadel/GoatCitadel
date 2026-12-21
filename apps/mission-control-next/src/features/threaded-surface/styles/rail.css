@@ -1,7 +1,7 @@
 .mc-next-threaded-surface.unified {
-  --mc-mode-chat: var(--gc-area-chat, oklch(0.72 0.12 240));
-  --mc-mode-cowork: var(--gc-area-cowork, oklch(0.73 0.13 315));
-  --mc-mode-code: var(--gc-area-code, oklch(0.74 0.12 175));
+  --mc-mode-chat: var(--gc-area-chat, var(--mode-chat-fallback));
+  --mc-mode-cowork: var(--gc-area-cowork, var(--mode-cowork-fallback));
+  --mc-mode-code: var(--gc-area-code, var(--mode-code-fallback));
   --mc-scrollbar-safe-gutter: 0.85rem;
   position: relative;
   display: grid;
