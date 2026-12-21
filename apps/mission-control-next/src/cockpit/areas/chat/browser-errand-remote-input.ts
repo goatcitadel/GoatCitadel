@@ -81,7 +81,5 @@ export function describeRemoteStatus(state: {
       ? "You tapped the page"
       : `You pressed and held for ${seconds(state.lastHeldMs)} s`;
   }
-  return state.keyboardFocus
-    ? "Arrow keys move the pointer (Shift for bigger steps). Hold Space or Enter to press."
-    : "Tap, drag, or press and hold on the page";
+  return state.keyboardFocus ? "Arrow keys move · hold Space to press" : "Tap, drag, or press and hold on the page";
 }
