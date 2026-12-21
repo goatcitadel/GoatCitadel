@@ -29,7 +29,7 @@ function LearningDisclosure({ identity, isCurrent, ...props }: Props & { identit
 
   return (
     <details
-      className="min-w-0 border-t border-line-subtle pt-3 text-sm"
+      className="min-w-0 text-sm"
       onToggle={(event) => {
         if (event.target !== event.currentTarget) return;
         const next = event.currentTarget.open;
@@ -37,7 +37,9 @@ function LearningDisclosure({ identity, isCurrent, ...props }: Props & { identit
         setOpen(next);
       }}
     >
-      <summary className="cursor-pointer font-medium text-fg-secondary">Memory and learning</summary>
+      <summary className="min-h-8 cursor-pointer py-1.5 text-fg-secondary hover:text-fg max-sm:min-h-11 max-sm:py-3">
+        Memory and learning
+      </summary>
       {activated ? (
         <DeferredChatLeaf label="Memory and learning" identity={identity} loadingVisible={open}>
           <LearningReceipt {...props} identity={identity} open={open} isCurrent={isCurrent} />

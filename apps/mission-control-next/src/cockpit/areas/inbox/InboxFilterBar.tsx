@@ -2,6 +2,7 @@ import type { OperatorInboxItem } from "@goatcitadel/contracts";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { presentRiskLevel } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { Button } from "../../ui/Button";
+import { inboxItemKindLabel } from "./inbox-presentation";
 import {
   INBOX_RISK_FILTERS,
   INBOX_SORT_DESCRIPTION,
@@ -41,6 +42,9 @@ export function InboxFilterBar({
             className={`block ${SELECT_CLASS}`}
           >
             <option value="all">All kinds</option>
+            {filters.kind !== "all" && !kinds.some((option) => option.value === filters.kind) ? (
+              <option value={filters.kind}>{inboxItemKindLabel(filters.kind)}</option>
+            ) : null}
             {kinds.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

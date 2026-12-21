@@ -256,7 +256,7 @@ describe("native first-run setup", () => {
     await click("Continue setup");
     const saved = await api.fetchSettings();
     await act(async () => {
-      queryClient.setQueryData(["system", "settings-approval-mode"], { ...saved, revision: saved.revision + 1 });
+      queryClient.setQueryData(["system", "settings-governed"], { ...saved, revision: saved.revision + 1 });
     });
     await act(async () => fresh.resolve(owner));
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Set up web search");

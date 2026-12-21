@@ -586,18 +586,100 @@ describe("cockpit text composer", () => {
     const props = composerProps({ draft: "/", commandSuggestions });
     await act(async () => root.render(<ChatTextComposer props={props} />));
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(sendButton().disabled).toBe(true);
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
-    await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => textarea.dispatchEvent(escape));
+    expect(escape.defaultPrevented).toBe(true);
+    expect(props.onComposerKeyDown).not.toHaveBeenCalled();
     expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    expect(container.textContent).not.toContain("Choose a suggestion");
     expect(textarea.value).toBe("/");
     expect(textarea.hasAttribute("aria-controls")).toBe(false);
     expect(props.onDraftChange).not.toHaveBeenCalled();
+    // Hidden items can't take navigation keys, but Shift+Tab still toggles planning.
+    await act(async () => {
+      for (const key of ["ArrowUp", "ArrowDown", "Tab", "Escape"]) {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    });
+    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ key: "Tab", shiftKey: true }),
+    );
     // A dismissed menu does not apply its hidden suggestion on Enter.
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(props.onApplyDraftCommand).not.toHaveBeenCalled();
+    expect(props.onSend).toHaveBeenCalledOnce();
+    await act(async () => root.render(<ChatTextComposer props={{ ...props, historicalReadOnly: true }} />));
+    expect(sendButton().disabled).toBe(true);
     // The next keystroke brings the menu back.
     await act(async () => root.render(<ChatTextComposer props={{ ...props, draft: "/s" }} />));
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it.each(["touch", "Escape"])("closes Commands and context via %s and returns to the phone draft", async (action) => {
+    media.phone = media.coarse = true;
+    const palette = {
+      enabled: true,
+      globalOpen: true,
+      query: "missing",
+      failures: [],
+      onOpen: vi.fn(),
+      onQueryChange: vi.fn(),
+      onClose: vi.fn(),
+      onIndexChange: vi.fn(),
+      onSelect: vi.fn(),
+      loading: true,
+    };
+    const props = composerProps({ draft: "Keep this draft", commandSuggestions: [], composerPalette: palette });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    expect(sendButton().disabled).toBe(true);
+    const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close Commands and context"]')!;
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    await act(async () => {
+      if (action === "touch") close.click();
+      else input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(palette.onClose).toHaveBeenCalledOnce();
+    const closed = { ...props, composerPalette: { ...palette, globalOpen: false } };
+    await act(async () => root.render(<ChatTextComposer props={closed} />));
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    expect(container.querySelector("textarea")?.value).toBe(props.draft);
+    expect(sendButton().disabled).toBe(false);
+    expect(props.onDraftChange).not.toHaveBeenCalled();
+    expect(props.onSend).not.toHaveBeenCalled();
+    expect(palette.onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { key: "ArrowUp", shiftKey: false },
+    { key: "Tab", shiftKey: true },
+  ])("forwards $key after closing Commands and context on an empty draft", async (shortcut) => {
+    const palette = {
+      enabled: true,
+      globalOpen: true,
+      query: "",
+      failures: [],
+      onOpen: vi.fn(),
+      onQueryChange: vi.fn(),
+      onClose: vi.fn(),
+      onIndexChange: vi.fn(),
+      onSelect: vi.fn(),
+      loading: false,
+    };
+    const props = composerProps({ draft: "", composerPalette: palette });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close Commands and context"]')!;
+    await act(async () => close.click());
+    expect(palette.onClose).toHaveBeenCalledOnce();
+    const closed = { ...props, composerPalette: { ...palette, globalOpen: false } };
+    await act(async () => root.render(<ChatTextComposer props={closed} />));
+    const textarea = container.querySelector("textarea")!;
+    await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, bubbles: true })));
+    expect(props.onComposerKeyDown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(shortcut));
   });
 
   it("badges only rows that differ from the usual state, and keeps the menu open while searching", async () => {
@@ -641,6 +723,13 @@ describe("cockpit text composer", () => {
     const searching = composerProps({ draft: "/", commandSuggestions: [], composerPalette: paletteState(true) });
     await act(async () => root.render(<ChatTextComposer props={searching} />));
     expect(container.textContent).toContain("Searching");
+    const textarea = container.querySelector("textarea")!;
+    await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(container.textContent).not.toContain("Searching");
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    await act(async () => root.render(<ChatTextComposer props={{ ...props, selectedSessionId: "other" }} />));
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull();
   });
 
   it("puts the 'choose a suggestion' hint beside Send, not on its own line below", async () => {

@@ -232,7 +232,7 @@ export function ChatBackgroundTasks({ input, turnId }: { input: MissionThreadedR
             {reviewError}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2">
+        <div className="mt-2 flex flex-wrap justify-end gap-2">
           <Button onClick={dismissCancel}>Keep running</Button>
           <Button
             disabled={

@@ -49,6 +49,7 @@ async function mount(overrides = {}) {
 describe("conversation starters", () => {
   it("fills a draft and focuses its composer without sending", async () => {
     const props = await mount();
+    expect(container.querySelector("img[alt='']")?.getAttribute("src")).toContain("goatcitadel-mark-tray.svg");
     const button = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Plan a change"))!;
     act(() => button.click());
     expect(props.onDraftChange).toHaveBeenCalledWith(
@@ -56,6 +57,12 @@ describe("conversation starters", () => {
     );
     expect(document.activeElement?.id).toBe("cockpit-chat-draft");
     expect(container.querySelector('a[href^="/library/knowledge"]')).not.toBeNull();
+  });
+  it("preserves text entered in the composer before the next render", async () => {
+    const props = await mount();
+    container.querySelector("textarea")!.value = "My draft in progress";
+    act(() => container.querySelector("button")!.click());
+    expect(props.onDraftChange).not.toHaveBeenCalled();
   });
   it("lists the starters as plain secondary buttons, not bordered cards (CH-N23)", async () => {
     await mount();

@@ -4,6 +4,7 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import { useCitadelNameRead } from "../../data/use-citadel-name";
 import { useWorkspaceNameRead } from "../../data/use-workspace-name";
 import { Button } from "../../ui/Button";
+import { CitadelMark } from "../../ui/CitadelMark";
 import { chatSetupProgress } from "./chat-setup-progress";
 import { startConversation } from "./conversation-reuse";
 
@@ -59,6 +60,7 @@ export function ChatSetupGate({
 
 export function ChatEmptyState({
   rail,
+  onStarter,
   unavailable,
   onOpenConversations,
   railYields = false,
@@ -67,6 +69,7 @@ export function ChatEmptyState({
 }: {
   unavailable?: boolean;
   rail: MissionThreadedRenderSurfaceInput["sessionRail"];
+  onStarter?: (prompt: string) => void;
   /** Below the desktop rail the list is behind the header's Conversations button; the empty state offers it too. */
   onOpenConversations?: () => void;
   railYields?: boolean;
@@ -83,6 +86,7 @@ export function ChatEmptyState({
     scopeReady &&
     !unavailable &&
     !historyUnavailable &&
+    !rail.selectedSessionId &&
     rail.historyView === "active" &&
     !rail.search?.trim() &&
     (rail.selectedProjectId ?? "all") === "all" &&
@@ -103,6 +107,7 @@ export function ChatEmptyState({
         </p>
       ) : (
         <>
+          {first ? <CitadelMark className="size-10" /> : null}
           <p className="text-lg font-semibold text-fg lg:text-2xl">
             {historyUnavailable
               ? "Couldn't confirm conversation history"
@@ -118,7 +123,9 @@ export function ChatEmptyState({
               : historyUnavailable
                 ? "You can still start a new conversation."
                 : first
-                  ? "Try “Help me plan my week” or “Draft a reply to this email.”"
+                  ? onStarter
+                    ? "Start with a blank conversation or choose a prompt to edit before sending."
+                    : "Start a conversation to write your first message."
                   : unconfirmed
                     ? "Check your workspace and connection, then try again."
                     : "Pick one from the list, or start a new conversation."}
@@ -147,6 +154,20 @@ export function ChatEmptyState({
               </Button>
             )}
           </div>
+          {first && !needsSetup && onStarter ? (
+            <div role="group" aria-label="Conversation starters" className="flex flex-wrap justify-center gap-2">
+              {["Help me plan my week", "Draft a reply to this email"].map((prompt) => (
+                <Button
+                  key={prompt}
+                  className="max-sm:min-h-11"
+                  disabled={rail.creatingSession}
+                  onClick={() => onStarter(prompt)}
+                >
+                  {prompt}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {first ? (
             <details className="max-w-sm text-left text-sm text-fg-secondary">
               <summary className="cursor-pointer py-1 max-sm:py-3 text-center font-medium text-accent">

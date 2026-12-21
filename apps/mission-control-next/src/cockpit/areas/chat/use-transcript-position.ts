@@ -32,9 +32,14 @@ function readPosition(scroller: HTMLElement): TranscriptPosition {
   }
   if (!current) return AT_START;
   const prompt = current.querySelector<HTMLElement>("[data-turn-prompt]");
-  const promptHidden =
-    Boolean(prompt && prompt.getBoundingClientRect().bottom < top) &&
-    current.getBoundingClientRect().bottom > top + ANSWER_STILL_SHOWING_PX;
+  // The article can continue with controls or memory after the reply has left the screen.
+  const answer = current.querySelector<HTMLElement>("[data-turn-answer]");
+  const promptHidden = Boolean(
+    prompt &&
+    answer &&
+    prompt.getBoundingClientRect().bottom < top &&
+    answer.getBoundingClientRect().bottom > top + ANSWER_STILL_SHOWING_PX,
+  );
   return { currentTurnId: current.dataset.turnId ?? null, promptHidden };
 }
 

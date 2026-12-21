@@ -317,6 +317,43 @@ describe("CommandPalette", () => {
     expect(dialogLabel).not.toBe(inputLabel);
   });
 
+  it.each([
+    ["light", ["Use light theme"]],
+    ["Use light theme", ["Use light theme"]],
+    ["Match system theme", ["Match system theme"]],
+    ["dark", []],
+    ["comfortable", []],
+    ["compact density", ["Switch to compact density"]],
+    ["Switch to compact density", ["Switch to compact density"]],
+  ] as const)("offers only the requested theme or density for %s", async (query, expected) => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const choices = [...document.querySelectorAll('[cmdk-item][data-value^="theme-"], [cmdk-item][data-value="density"]')];
+    expect(choices.map((choice) => choice.textContent)).toEqual(expected);
+  });
+
+  it("links both errand controls to their own settings destinations", async () => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "errands");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    for (const name of ["Browser", "Desktop"]) {
+      const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
+        item.textContent?.startsWith(`Settings · ${name} errands`),
+      );
+      act(() => hit!.click());
+      expect(controls.navigate).toHaveBeenLastCalledWith(`/settings/safety#${name.toLowerCase()}-errands`);
+    }
+  });
+
   it("hides command groups with no match instead of stacking empty headings above a record hit", async () => {
     controls.search.groups = [
       {

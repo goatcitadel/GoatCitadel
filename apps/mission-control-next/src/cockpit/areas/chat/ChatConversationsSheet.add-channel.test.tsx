@@ -104,14 +104,11 @@ afterEach(async () => {
 
 // The Conversations sheet is a modal over the page at phone width. "+ Add" now stays inside Chat, so the sheet must
 // not be left open over the picker it opened.
-it.each([
-  ["the heading's Add link", [], 0],
-  ["the empty state's Add link", [], 1],
-])("closes the sheet when %s opens the channel picker", async (_label, channels, index) => {
-  await openSheet(channels);
-  expect(addLinks()).toHaveLength(2);
+it("closes the sheet when the heading's Add link opens the channel picker", async () => {
+  await openSheet([]);
+  expect(addLinks()).toHaveLength(1);
   expect(dialogOpen()).toBe(true);
-  await act(async () => addLinks()[index]!.click());
+  await act(async () => addLinks()[0]!.click());
   await vi.waitFor(() => expect(here()).toBe("/chat/messaging/add?shell=cockpit"));
   await vi.waitFor(() => expect(dialogOpen()).toBe(false));
   expect(onOpenChange).toHaveBeenLastCalledWith(false);

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { NoteRecord } from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   archiveNote,
   createNote,
@@ -120,6 +121,23 @@ it("archive confirms the target and requires the canonical archived receipt", as
   await click("Confirm archive");
   expect(archiveNote).toHaveBeenCalledExactlyOnceWith("a", "one");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Original archived");
+});
+it("withdraws cached note history on a denied read while keeping the current draft", async () => {
+  vi.mocked(listNoteRevisions)
+    .mockResolvedValueOnce({
+      items: [{ ...note, title: "Old version", source: "operator", actorId: "operator-a", contentHash: "hash-a" }],
+    })
+    .mockRejectedValueOnce(
+      new ApiRequestError("Denied", { kind: "http", method: "GET", path: "/history", status: 403 }),
+    );
+  await render();
+  await title("Unsaved");
+  await click("Note history");
+  await vi.waitFor(() => expect(container.textContent).toContain("Old version"));
+  await act(async () => client.invalidateQueries({ queryKey: ["library", "note-history"] }));
+  await vi.waitFor(() => expect(container.textContent).toContain("permission"));
+  expect(container.textContent).not.toContain("Old version");
+  expect(container.querySelector("input")?.value).toBe("Unsaved");
 });
 it("cancelling review writes nothing and history renders owner provenance", async () => {
   vi.mocked(listNoteRevisions).mockResolvedValue({

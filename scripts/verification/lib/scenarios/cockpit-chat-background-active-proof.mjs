@@ -280,7 +280,15 @@ export async function runCockpitChatBackgroundActiveProof({ context, browser, st
       const expectedPresence = await page.evaluate(() => ({ workspaceId: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1"),
         clientId: window.sessionStorage.getItem("goatcitadel.notification-client-id") }));
       await Promise.all(presence.map(item => item.completed));
-      for (const item of presence) { if (item.error) throw item.error; checkPresence(page, item, expectedPresence); }
+      for (const item of presence) {
+        if (item.error) throw item.error;
+        // A heartbeat may precede selection. After selection only the parent Chat is in scope.
+        const { sessionId, ...body } = item.body;
+        const { sessionId: acknowledgedSession, ...receipt } = item.receipt;
+        assert.equal(acknowledgedSession, sessionId, "Presence acknowledgement changed the conversation.");
+        if (sessionId !== undefined) assert.equal(sessionId, scope.sessionId, "Presence referenced a foreign conversation.");
+        checkPresence(page, { ...item, body, receipt }, expectedPresence);
+      }
       await assertCockpitObserverRequests(observers);
       assert.deepEqual(await api(`${sessionRoute()}/prefs`), prefsBefore, "Background inspection changed saved Chat preferences.");
       const controlsPath = path.join(context.artifactRoot, "diagnostics", `cockpit-chat-background-active-${variant}-controls.json`);

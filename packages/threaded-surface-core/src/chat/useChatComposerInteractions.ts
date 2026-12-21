@@ -30,8 +30,14 @@ export function isPlanningModeToggleShortcut(input: {
 
 export function applyComposerSuggestion(currentDraft: string, suggestion: string): string {
   if (suggestion.startsWith("$")) {
-    const replaced = currentDraft.replace(/(^|\s)\$[^\s]*$/, `$1${suggestion}`);
-    return `${replaced === currentDraft ? suggestion : replaced} `;
+    // Matching the token matters even when its replacement is identical.
+    const token = /(^|\s)[@$]\S*$/u.exec(currentDraft);
+    if (token) return currentDraft.slice(0, token.index + token[1]!.length) + suggestion + " ";
+    // A skill command may replace a slash query. A palette pick in ordinary prose appends to it.
+    if (!currentDraft.trimStart().startsWith("/")) {
+      const separator = currentDraft && !/\s$/u.test(currentDraft) ? " " : "";
+      return currentDraft + separator + suggestion + " ";
+    }
   }
   return `${suggestion} `;
 }

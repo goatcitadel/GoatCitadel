@@ -290,6 +290,20 @@ describe("Work delegation lineage", () => {
     expect(container.textContent).toContain("5 additional cited sources");
   });
 
+  it("keeps verified evidence in place while checking for updates and aborts when closed", async () => {
+    await render();
+    await click("Inspect lineage");
+    const link = container.querySelector("a");
+    expect(link).not.toBeNull();
+    api.fetchDurableBackgroundTaskRail.mockReturnValueOnce(new Promise(() => {}));
+    await click("Refresh lineage");
+    expect(container.querySelector("a")).toBe(link);
+    expect(container.textContent).toContain("Verify changes");
+    expect(container.textContent).toContain("Refreshing");
+    await click("Hide lineage");
+    expect(api.fetchDurableBackgroundTaskRail.mock.calls[1]![2].signal.aborted).toBe(true);
+  });
+
   it("withholds prior evidence after a refresh failure and distinguishes failure from empty", async () => {
     await render();
     await click("Inspect lineage");
