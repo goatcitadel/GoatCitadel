@@ -1,0 +1,284 @@
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import {
+  fetchBrowserErrandRemoteScreen,
+  handBackBrowserErrand,
+  sendBrowserErrandPointer,
+  type BrowserErrandPointerInput,
+} from "@goatcitadel/mission-control-shared/api/browser-errands";
+import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { Button } from "../../ui/Button";
+
+/** How often the page image refreshes while nothing is pressed, and while a press is held. */
+const SCREEN_IDLE_MS = 500;
+const SCREEN_PRESSED_MS = 250;
+/** While pressed, a move goes out at least this often so the Gateway knows the finger is still down. */
+const HOLD_HEARTBEAT_MS = 800;
+/** Moves while pressed go out no more often than this. */
+const MOVE_THROTTLE_MS = 100;
+/** The Gateway lets go of a remote press after this long; shown so the limit is never a surprise. */
+export const REMOTE_HOLD_LIMIT_SECONDS = 20;
+/** A press shorter than this reads as a tap. */
+const TAP_MAX_MS = 400;
+
+type Point = { x: number; y: number };
+
+/** Where a pointer event lands on the page, in the page's own pixels, from where it lands on the scaled image. */
+export function toPagePoint(
+  client: { clientX: number; clientY: number },
+  box: { left: number; top: number; width: number; height: number },
+  page: { width: number; height: number },
+): Point {
+  const scaleX = box.width > 0 ? page.width / box.width : 1;
+  const scaleY = box.height > 0 ? page.height / box.height : 1;
+  const clamp = (value: number, max: number) => Math.min(Math.max(Math.round(value), 0), Math.max(max - 1, 0));
+  return {
+    x: clamp((client.clientX - box.left) * scaleX, page.width),
+    y: clamp((client.clientY - box.top) * scaleY, page.height),
+  };
+}
+
+const seconds = (ms: number) => (ms / 1_000).toFixed(1);
+
+/**
+ * While an errand is paused on a bot check: its page, live, with your own finger or mouse relayed to it (tap, drag, or
+ * press and hold for as long as you hold), and Hand back. Nothing presses on its own; the Gateway lets go of a press
+ * after 20 s or when this device goes quiet.
+ */
+export function ChatBrowserErrandRemotePanel(props: {
+  errandId: string;
+  onClose(): void;
+  /** The pause ended (handed back here or elsewhere, or stopped): the card's status read takes it from there. */
+  onPauseEnded(): void;
+}) {
+  const { errandId, onClose, onPauseEnded } = props;
+  const hintId = useId();
+  const [imageUrl, setImageUrl] = useState<string>();
+  const [screenError, setScreenError] = useState<string>();
+  const [inputError, setInputError] = useState<string>();
+  const [pressedSince, setPressedSince] = useState<number>();
+  const [heldNowMs, setHeldNowMs] = useState(0);
+  const [lastHeldMs, setLastHeldMs] = useState<number>();
+  const [handingBack, setHandingBack] = useState(false);
+  /** Where the held press is, as a share of the image, for the ring under the finger. */
+  const [ringAt, setRingAt] = useState<{ left: number; top: number }>();
+  const imageRef = useRef<HTMLImageElement>(null);
+  const pressed = useRef(false);
+  const lastPoint = useRef<Point>({ x: 0, y: 0 });
+  const lastMoveAt = useRef(0);
+  /** Pointer steps reach the Gateway one at a time, in order. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const ended = useRef(onPauseEnded);
+  ended.current = onPauseEnded;
+
+  // The live page: one read at a time, faster while a press is held. Stops when the pause ends or the panel closes.
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let currentUrl: string | undefined;
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const blob = await fetchBrowserErrandRemoteScreen(errandId, controller.signal);
+        if (cancelled) return;
+        if (!blob) {
+          ended.current();
+          return;
+        }
+        const next = URL.createObjectURL(blob);
+        if (currentUrl) URL.revokeObjectURL(currentUrl);
+        currentUrl = next;
+        setImageUrl(next);
+        setScreenError(undefined);
+      } catch (error) {
+        if (cancelled) return;
+        setScreenError(describeApiError(error).summary);
+      }
+      if (!cancelled) timer = setTimeout(read, pressed.current ? SCREEN_PRESSED_MS : SCREEN_IDLE_MS);
+    };
+    void read();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [errandId]);
+
+  const send = useCallback(
+    (input: BrowserErrandPointerInput) => {
+      const step = queue.current.then(async () => {
+        try {
+          const result = await sendBrowserErrandPointer(errandId, input);
+          setInputError(undefined);
+          return result;
+        } catch (error) {
+          setInputError(describeApiError(error).summary);
+          return undefined;
+        }
+      });
+      queue.current = step;
+      return step;
+    },
+    [errandId],
+  );
+
+  // While pressed: the held-time readout, and a heartbeat so the Gateway keeps holding.
+  useEffect(() => {
+    if (pressedSince === undefined) return;
+    const tick = setInterval(() => setHeldNowMs(Date.now() - pressedSince), 100);
+    const heartbeat = setInterval(() => void send({ type: "move", ...lastPoint.current }), HOLD_HEARTBEAT_MS);
+    return () => {
+      clearInterval(tick);
+      clearInterval(heartbeat);
+    };
+  }, [pressedSince, send]);
+
+  // Closing the panel mid-press lets go at once instead of waiting for the Gateway's safety release.
+  useEffect(
+    () => () => {
+      if (pressed.current) {
+        pressed.current = false;
+        void send({ type: "up", ...lastPoint.current });
+      }
+    },
+    [send],
+  );
+
+  const pointAt = (event: PointerEvent<HTMLElement>): Point | undefined => {
+    const image = imageRef.current;
+    if (!image || !image.naturalWidth) return undefined;
+    const box = image.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) {
+      setRingAt({ left: (event.clientX - box.left) / box.width, top: (event.clientY - box.top) / box.height });
+    }
+    return toPagePoint(event, image.getBoundingClientRect(), {
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+    });
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (pressed.current || event.button !== 0) return;
+    const point = pointAt(event);
+    if (!point) return;
+    event.preventDefault();
+    try {
+      // Keeps a drag that leaves the image reporting here; without it the press still works inside the image.
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Intentionally ignored: a pointer the browser no longer tracks cannot be captured, and the press goes on.
+    }
+    pressed.current = true;
+    lastPoint.current = point;
+    lastMoveAt.current = Date.now();
+    setLastHeldMs(undefined);
+    setHeldNowMs(0);
+    setPressedSince(Date.now());
+    void send({ type: "down", ...point });
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pressed.current) return;
+    const point = pointAt(event);
+    if (!point) return;
+    lastPoint.current = point;
+    const now = Date.now();
+    if (now - lastMoveAt.current < MOVE_THROTTLE_MS) return;
+    lastMoveAt.current = now;
+    void send({ type: "move", ...point });
+  };
+
+  const release = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    const point = pointAt(event) ?? lastPoint.current;
+    const since = pressedSince;
+    setPressedSince(undefined);
+    void send({ type: "up", ...point }).then((result) => {
+      setLastHeldMs(result?.heldMs ?? (since === undefined ? undefined : Date.now() - since));
+    });
+  };
+
+  const handBack = async () => {
+    setHandingBack(true);
+    try {
+      await queue.current;
+      await handBackBrowserErrand(errandId);
+      ended.current();
+    } catch (error) {
+      setInputError(describeApiError(error).summary);
+    } finally {
+      setHandingBack(false);
+    }
+  };
+
+  const holding = pressedSince !== undefined;
+  const status = holding
+    ? `Holding · ${seconds(heldNowMs)} s`
+    : lastHeldMs !== undefined
+      ? lastHeldMs < TAP_MAX_MS
+        ? "You tapped the page"
+        : `You pressed and held for ${seconds(lastHeldMs)} s`
+      : "Tap, drag, or press and hold on the page";
+
+  return (
+    <div className="mt-3" data-testid="errand-remote-panel">
+      <div
+        className="relative select-none overflow-hidden rounded-md border border-line-control bg-sunken [-webkit-touch-callout:none] [touch-action:none]"
+        aria-describedby={hintId}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {imageUrl ? (
+          <img
+            ref={imageRef}
+            src={imageUrl}
+            alt="Live view of the errand's page"
+            draggable={false}
+            className="block h-auto w-full"
+          />
+        ) : (
+          // The errand's page is 1280 x 800, so the placeholder takes the image's shape and nothing jumps when it loads.
+          <p className="flex aspect-[16/10] items-center justify-center text-xs text-fg-muted">
+            Loading the errand's page…
+          </p>
+        )}
+        {pressedSince !== undefined && ringAt ? (
+          <span
+            aria-hidden="true"
+            data-testid="errand-remote-ring"
+            className="pointer-events-none absolute size-7 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent"
+            style={{ left: `${ringAt.left * 100}%`, top: `${ringAt.top * 100}%` }}
+          />
+        ) : null}
+      </div>
+      <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-fg-muted">
+        <span id={hintId} className={holding ? "text-accent" : undefined}>
+          {status}
+        </span>
+        <span>{holding ? `Lets go at ${REMOTE_HOLD_LIMIT_SECONDS} s` : "Live"}</span>
+      </div>
+      {screenError || inputError ? (
+        <p className="mt-1.5 text-xs text-status-failed">{inputError ?? screenError}</p>
+      ) : null}
+      <div className="mt-2.5 flex flex-wrap justify-between gap-2">
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <Button
+          size="sm"
+          variant={lastHeldMs !== undefined ? "primary" : "secondary"}
+          loading={handingBack}
+          loadingLabel="Handing back…"
+          disabled={holding}
+          onClick={() => void handBack()}
+        >
+          Hand back
+        </Button>
+      </div>
+    </div>
+  );
+}

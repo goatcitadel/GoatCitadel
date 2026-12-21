@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
+import {
+  ERRAND_REMOTE_HOLD_CONTACT_MS,
+  ERRAND_REMOTE_HOLD_MAX_MS,
+  ErrandRemotePointer,
+  type ErrandRemoteHoldEnd,
+  type ErrandRemotePointerTimers,
+} from "./errand-remote-pointer.js";
+
+/** A manual clock: `advance` fires due timers in order. */
+function fakeTimers(): ErrandRemotePointerTimers & { advance(ms: number): void } {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map<number, { at: number; callback: () => void }>();
+  return {
+    now: () => now,
+    setTimeout(callback, ms) {
+      const id = nextId++;
+      pending.set(id, { at: now + ms, callback });
+      return id;
+    },
+    clearTimeout(handle) {
+      pending.delete(handle as number);
+    },
+    advance(ms) {
+      const target = now + ms;
+      for (;;) {
+        const due = [...pending.entries()].filter(([, t]) => t.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        pending.delete(due[0]);
+        now = due[1].at;
+        due[1].callback();
+      }
+      now = target;
+    },
+  };
+}
+
+function setup() {
+  const sent: ErrandOperatorPointerEvent[] = [];
+  const ended: Array<{ heldMs: number; why: ErrandRemoteHoldEnd }> = [];
+  const timers = fakeTimers();
+  const pointer = new ErrandRemotePointer({
+    relay: async (event) => {
+      sent.push(event);
+    },
+    onPressEnded: (heldMs, why) => ended.push({ heldMs, why }),
+    timers,
+  });
+  return { sent, ended, timers, pointer };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("ErrandRemotePointer", () => {
+  it("holds a press for exactly as long as the operator does", async () => {
+    const { sent, ended, timers, pointer } = setup();
+    expect(await pointer.apply({ type: "down", x: 100, y: 200 })).toEqual({ status: "accepted" });
+    expect(pointer.isPressed()).toBe(true);
+    for (let i = 0; i < 4; i += 1) {
+      timers.advance(900);
+      await pointer.apply({ type: "move", x: 100, y: 200 });
+    }
+    timers.advance(200);
+    expect(await pointer.apply({ type: "up", x: 100, y: 200 })).toEqual({ status: "accepted", heldMs: 3_800 });
+    expect(sent.map((event) => event.type)).toEqual(["down", "move", "move", "move", "move", "up"]);
+    expect(ended).toEqual([{ heldMs: 3_800, why: "released" }]);
+    expect(pointer.isPressed()).toBe(false);
+  });
+
+  it("drags when the operator moves while pressed", async () => {
+    const { sent, pointer } = setup();
+    await pointer.apply({ type: "down", x: 10, y: 10 });
+    await pointer.apply({ type: "move", x: 60, y: 10 });
+    await pointer.apply({ type: "up", x: 120, y: 10 });
+    expect(sent).toEqual([
+      { type: "down", x: 10, y: 10 },
+      { type: "move", x: 60, y: 10 },
+      { type: "up", x: 120, y: 10 },
+    ]);
+  });
+
+  it("taps with a press and an immediate release", async () => {
+    const { sent, ended, pointer } = setup();
+    expect(await pointer.apply({ type: "tap", x: 5, y: 6 })).toEqual({ status: "accepted" });
+    expect(sent).toEqual([
+      { type: "down", x: 5, y: 6 },
+      { type: "up", x: 5, y: 6 },
+    ]);
+    expect(ended).toEqual([]);
+  });
+
+  it("refuses a second press, and a move or release with nothing pressed", async () => {
+    const { pointer } = setup();
+    expect(await pointer.apply({ type: "move", x: 1, y: 1 })).toEqual({ status: "refused", reason: "not_pressed" });
+    expect(await pointer.apply({ type: "up", x: 1, y: 1 })).toEqual({ status: "refused", reason: "not_pressed" });
+    await pointer.apply({ type: "down", x: 1, y: 1 });
+    expect(await pointer.apply({ type: "down", x: 2, y: 2 })).toEqual({ status: "refused", reason: "already_pressed" });
+    expect(await pointer.apply({ type: "tap", x: 2, y: 2 })).toEqual({ status: "refused", reason: "already_pressed" });
+  });
+
+  it("releases a press when the operator's device goes quiet", async () => {
+    const { sent, ended, timers, pointer } = setup();
+    await pointer.apply({ type: "down", x: 7, y: 8 });
+    timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+    await settle();
+    expect(sent.at(-1)).toEqual({ type: "up", x: 7, y: 8 });
+    expect(ended).toEqual([{ heldMs: ERRAND_REMOTE_HOLD_CONTACT_MS, why: "lost_contact" }]);
+    expect(pointer.isPressed()).toBe(false);
+  });
+
+  it("releases a press at the time cap even while moves keep arriving", async () => {
+    const { ended, timers, pointer } = setup();
+    await pointer.apply({ type: "down", x: 0, y: 0 });
+    for (let elapsed = 0; elapsed < ERRAND_REMOTE_HOLD_MAX_MS; elapsed += 1_000) {
+      timers.advance(1_000);
+      await settle();
+      if (pointer.isPressed()) await pointer.apply({ type: "move", x: 0, y: 0 });
+    }
+    await settle();
+    expect(ended).toEqual([{ heldMs: ERRAND_REMOTE_HOLD_MAX_MS, why: "timed_out" }]);
+    expect(pointer.isPressed()).toBe(false);
+  });
+
+  it("releases a held press when the pause ends, then refuses everything", async () => {
+    const { sent, ended, timers, pointer } = setup();
+    await pointer.apply({ type: "down", x: 3, y: 4 });
+    timers.advance(1_500);
+    await pointer.end();
+    expect(sent.at(-1)).toEqual({ type: "up", x: 3, y: 4 });
+    expect(ended).toEqual([{ heldMs: 1_500, why: "ended" }]);
+    expect(await pointer.apply({ type: "tap", x: 1, y: 1 })).toEqual({ status: "refused", reason: "ended" });
+  });
+
+  it("ends the press even when the release cannot reach the page", async () => {
+    const ended: ErrandRemoteHoldEnd[] = [];
+    const timers = fakeTimers();
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        if (event.type === "up") throw new Error("page gone");
+      },
+      onPressEnded: (_heldMs, why) => ended.push(why),
+      timers,
+    });
+    await pointer.apply({ type: "down", x: 0, y: 0 });
+    timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+    await settle();
+    expect(ended).toEqual(["lost_contact"]);
+    expect(pointer.isPressed()).toBe(false);
+    await expect(pointer.end()).resolves.toBeUndefined();
+  });
+});

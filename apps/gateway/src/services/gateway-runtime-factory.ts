@@ -39,7 +39,7 @@ export interface GatewayRuntimePort {
   ): ReturnType<BrowserSessionRuntimeService["provisionForChat"]>;
   readonly browserErrandService: Pick<
     BrowserErrandService,
-    "getStatus" | "stop" | "finish" | "continuation" | "canReadChromeHandoff"
+    "getStatus" | "stop" | "finish" | "continuation" | "canReadChromeHandoff" | "remote"
   >;
   readonly localMcpFixtureTest: LocalMcpFixtureTestService;
   readonly mutationIdempotencyStore: MutationIdempotencyStore;

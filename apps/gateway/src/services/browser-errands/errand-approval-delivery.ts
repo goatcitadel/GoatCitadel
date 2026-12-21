@@ -216,3 +216,25 @@ function readPreviewString(approval: ApprovalRequest, key: string): string | und
   const value = approval.preview?.[key];
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
+
+/**
+ * When the delivery's provider send completed, kept on the errand once known. A send still queued, failed or unreadable
+ * reads as undefined, so a reply in that conversation does not match it yet.
+ */
+export async function confirmDelivery(
+  errand: { deliveries: ReadonlyArray<ErrandTrackedDelivery & { deliveredAt?: number }> },
+  item: ErrandTrackedDelivery & { deliveredAt?: number },
+): Promise<number | undefined> {
+  const deliveredAt = await item.sentAt().catch((error: unknown) => {
+    // eslint-disable-next-line no-console -- bounded diagnostic; the reply simply does not match yet.
+    console.warn("[goatcitadel] errand approval delivery could not be read", {
+      deliveryRunId: item.deliveryRunId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  });
+  if (deliveredAt !== undefined) {
+    errand.deliveries = errand.deliveries.map((entry) => (entry === item ? { ...entry, deliveredAt } : entry));
+  }
+  return deliveredAt;
+}

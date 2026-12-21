@@ -57,6 +57,19 @@ export interface ErrandBrowserSession extends ErrandSurfaceSession {
    * the page. An inspection failure rejects; null means nothing was focused.
    */
   describeFocusedBeneathOverlay(): Promise<ErrandTargetInfo | null>;
+  /**
+   * Sends the operator's own pointer, relayed from another device, to the page: press, move while pressed, release.
+   * Only the Gateway's remote hand-over calls this, while the errand is paused for the operator; the errand model has
+   * no path to it. Points are viewport pixels and are clamped to the viewport.
+   */
+  relayOperatorPointer?(event: ErrandOperatorPointerEvent): Promise<void>;
+}
+
+/** One relayed pointer step from the operator's other device. */
+export interface ErrandOperatorPointerEvent {
+  type: "down" | "move" | "up";
+  x: number;
+  y: number;
 }
 
 /** The managed browser also exposes its Playwright page for inspection by its callers. */
@@ -139,6 +152,11 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
   } finally {
     options.signal?.removeEventListener("abort", abortLaunch);
   }
+}
+
+function clampToViewport(value: number, size: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(Math.max(Math.round(value), 0), size - 1);
 }
 
 const PROFILE_LOCK_FILE = ".goatcitadel-errand.lock";
@@ -468,6 +486,19 @@ async function createErrandBrowser(
         ran += 1;
       }
       return await settle(ran, false);
+    },
+    async relayOperatorPointer(event) {
+      if (closing || closed) throw new Error("The errand browser is closed.");
+      if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+      const x = clampToViewport(event.x, VIEWPORT.width);
+      const y = clampToViewport(event.y, VIEWPORT.height);
+      const page = requireActivePage();
+      // Through the automation guard, so the overlay's own controls never read the relayed press as a click on them.
+      await overlay.withAutomationInput(async () => {
+        await page.mouse.move(x, y);
+        if (event.type === "down") await page.mouse.down();
+        if (event.type === "up") await page.mouse.up();
+      });
     },
     page: () => activePage,
     currentUrl: () => (closing || closed || !isFollowableErrandPage(activePage) ? "" : activePage.url()),

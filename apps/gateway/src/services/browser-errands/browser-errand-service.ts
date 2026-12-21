@@ -34,11 +34,12 @@ import {
 } from "./errand-loop.js";
 import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
-import type { ErrandTrackedDelivery } from "./errand-approval-delivery.js";
+import { confirmDelivery, type ErrandTrackedDelivery } from "./errand-approval-delivery.js";
 import { warnErrandButtonClearFailure } from "./errand-approval-buttons.js";
 import type { ErrandChannelReplies, PendingErrandDelivery } from "./errand-channel-replies.js";
 import { warnErrandNoticeFailure } from "./errand-channel-notices.js";
 import { ERRAND_APPROVAL_KIND } from "./errand-constants.js";
+import { createRemoteHandOver, startRemotePointer } from "./browser-errand-remote.js";
 
 export const BROWSER_ERRAND_DISABLED_MESSAGE = "Browser errands are turned off. Turn on Browser errands in Settings.";
 export const BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE =
@@ -166,28 +167,6 @@ interface ActiveErrand {
   buttonsCleared: Set<string>;
 }
 
-/**
- * When the delivery's provider send completed, kept on the errand once known. A send still queued, failed or unreadable
- * reads as undefined, so a reply in that conversation does not match it yet.
- */
-async function confirmDelivery(
-  errand: ActiveErrand,
-  item: ActiveErrand["deliveries"][number],
-): Promise<number | undefined> {
-  const deliveredAt = await item.sentAt().catch((error: unknown) => {
-    // eslint-disable-next-line no-console -- bounded diagnostic; the reply simply does not match yet.
-    console.warn("[goatcitadel] errand approval delivery could not be read", {
-      deliveryRunId: item.deliveryRunId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return undefined;
-  });
-  if (deliveredAt !== undefined) {
-    errand.deliveries = errand.deliveries.map((entry) => (entry === item ? { ...entry, deliveredAt } : entry));
-  }
-  return deliveredAt;
-}
-
 /** Approval evidence could not be recorded: the errand stops (fail closed) and its summary says why. */
 function stopApprovalUnrecorded(errand: ActiveErrand, error: unknown): void {
   // eslint-disable-next-line no-console -- bounded diagnostic; the errand stops and says why.
@@ -213,6 +192,13 @@ export class BrowserErrandService {
 
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
   public readonly channelReplies: ErrandChannelReplies | undefined;
+
+  /** While the running errand is paused on a bot check: its page, the operator's relayed pointer, and Hand back. */
+  public readonly remote = createRemoteHandOver(
+    () => ({ errand: this.active, browser: this.browser }),
+    // The same path as Hand back in the errand's window.
+    (errand, browser) => this.onOverlayEvent(errand, browser, { type: "hand_back" }, this.deps.now ?? Date.now),
+  );
 
   public constructor(
     private readonly deps: BrowserErrandServiceDeps,
@@ -983,10 +969,13 @@ export class BrowserErrandService {
       reason === "operator" || errand.controller.signal.aborted
         ? undefined
         : this.channelReplies?.notices?.signInPaused(errand.origin, reason);
+    // Only a bot-check pause takes the operator's pointer from another device, and only for as long as it lasts.
+    const endRemotePointer = startRemotePointer(errand, browser, reason);
     try {
       return await handedBack;
     } finally {
       cancelNotice?.();
+      await endRemotePointer();
     }
   }
 

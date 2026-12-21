@@ -76,6 +76,100 @@ describe("browser errand routes", () => {
     expect(finished.json()).toMatchObject({ state: "finished", outcome: "stopped" });
   });
 
+  describe("remote hand-over", () => {
+    async function pausedOnBotCheck() {
+      const built = buildService(vi.fn, {
+        runLoop: async (deps) => outcome((await deps.waitForHandBack("bot_check")) === "stopped" ? "stopped" : "done"),
+      });
+      const fastify = await buildApp(built.service);
+      const running = built.service.run(errandRequest());
+      await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.handOverReason).toBe("bot_check"));
+      const errandId = built.service.getStatus("tool-run-1")!.errandId;
+      return { ...built, fastify, running, errandId };
+    }
+
+    it("serves the page, relays a press and hands back while paused on a bot check", async () => {
+      const { fastify, running, errandId, browser } = await pausedOnBotCheck();
+      const base = `/api/v1/browser-errands/${errandId}/remote`;
+
+      const screen = await fastify.inject({ method: "GET", url: `${base}/screen` });
+      expect(screen.statusCode).toBe(200);
+      expect(screen.headers["content-type"]).toBe("image/png");
+      expect(screen.headers["cache-control"]).toBe("private, no-store");
+      expect(screen.rawPayload).toEqual(Buffer.from("people-png"));
+
+      const down = await fastify.inject({
+        method: "POST",
+        url: `${base}/pointer`,
+        payload: { type: "down", x: 640, y: 400 },
+      });
+      expect(down.statusCode).toBe(200);
+      const again = await fastify.inject({
+        method: "POST",
+        url: `${base}/pointer`,
+        payload: { type: "down", x: 1, y: 1 },
+      });
+      expect(again.statusCode).toBe(409);
+      expect(again.json()).toEqual({ error: "A press is already held. Let go first." });
+      const up = await fastify.inject({
+        method: "POST",
+        url: `${base}/pointer`,
+        payload: { type: "up", x: 640, y: 400 },
+      });
+      expect(up.statusCode).toBe(200);
+      expect(up.json()).toMatchObject({ status: "accepted", heldMs: expect.any(Number) });
+      expect(browser.pointerEvents.map((event) => event.type)).toEqual(["down", "up"]);
+
+      const handBack = await fastify.inject({ method: "POST", url: `${base}/hand-back` });
+      expect(handBack.statusCode).toBe(200);
+      expect(handBack.json()).toEqual({ resumed: true });
+      await expect(running).resolves.toMatchObject({ outcome: "done" });
+
+      const late = await fastify.inject({ method: "GET", url: `${base}/screen` });
+      expect(late.statusCode).toBe(404);
+    });
+
+    it("rejects malformed pointer input without touching the page", async () => {
+      const { fastify, service: errands, errandId, browser, running } = await pausedOnBotCheck();
+      const url = `/api/v1/browser-errands/${errandId}/remote/pointer`;
+      for (const payload of [
+        { type: "keypress", x: 1, y: 1 },
+        { type: "tap", x: -1, y: 1 },
+        { type: "tap", x: 1 },
+        { type: "tap", x: 1, y: 1, text: "hello" },
+      ]) {
+        expect((await fastify.inject({ method: "POST", url, payload })).statusCode).toBe(400);
+      }
+      expect(browser.pointerEvents).toEqual([]);
+      await errands.stop(errandId, "operator");
+      await running;
+    });
+
+    it("refuses with 409 while the errand is running", async () => {
+      let release!: () => void;
+      const built = buildService(vi.fn, {
+        runLoop: async () => {
+          await new Promise<void>((resolve) => (release = resolve));
+          return outcome("done");
+        },
+      });
+      const fastify = await buildApp(built.service);
+      const running = built.service.run(errandRequest());
+      await vi.waitFor(() => expect(built.service.getStatus("tool-run-1")?.state).toBe("running"));
+      const errandId = built.service.getStatus("tool-run-1")!.errandId;
+      const base = `/api/v1/browser-errands/${errandId}/remote`;
+      expect((await fastify.inject({ method: "GET", url: `${base}/screen` })).statusCode).toBe(409);
+      expect(
+        (await fastify.inject({ method: "POST", url: `${base}/pointer`, payload: { type: "tap", x: 1, y: 1 } }))
+          .statusCode,
+      ).toBe(409);
+      expect((await fastify.inject({ method: "POST", url: `${base}/hand-back` })).statusCode).toBe(409);
+      expect(built.browser.pointerEvents).toEqual([]);
+      release();
+      await running;
+    });
+  });
+
   it("status route returns 404 for an unknown tool run", async () => {
     const fastify = await buildApp(buildService(vi.fn).service);
     const response = await fastify.inject({ method: "GET", url: "/api/v1/browser-errands/by-tool-run/nope" });

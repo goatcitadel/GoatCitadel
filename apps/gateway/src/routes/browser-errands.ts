@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { sendRouteError } from "./_error-handler.js";
 import { withRouteAccess } from "./route-access.js";
@@ -11,7 +11,34 @@ const errandParamsSchema = z.object({
   errandId: z.string().trim().min(1).max(200),
 });
 
-/** The errand card's live state and its Stop button. Operator-only: errands drive the operator's own browser. */
+/** Viewport pixels; the errand browser clamps them to its own viewport as well. */
+const remotePointerSchema = z
+  .object({
+    type: z.enum(["down", "move", "up", "tap"]),
+    x: z.number().finite().min(0).max(4_096),
+    y: z.number().finite().min(0).max(4_096),
+  })
+  .strict();
+
+const REMOTE_SCREEN_PER_MINUTE = 300;
+const REMOTE_POINTER_PER_MINUTE = 600;
+
+const REMOTE_REFUSED_COPY: Record<"already_pressed" | "not_pressed" | "ended", string> = {
+  already_pressed: "A press is already held. Let go first.",
+  not_pressed: "Nothing is pressed.",
+  ended: "The errand is no longer paused for you.",
+};
+
+function sendRemoteUnavailable(reply: FastifyReply, reason: "not_found" | "not_paused") {
+  return reason === "not_found"
+    ? reply.code(404).send({ error: "No errand is running with that id." })
+    : reply.code(409).send({ error: "The errand isn't paused on a bot check." });
+}
+
+/**
+ * The errand card's live state, its Stop button, and the remote hand-over for bot checks. Errands drive the operator's
+ * own browser, so only the operator (and, for the remote hand-over, their paired phone) can reach these.
+ */
 export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
   const operatorOnly = withRouteAccess(fastify, "operator");
   const resolveActorId = (request: { authActorId?: string; ip?: string }) =>
@@ -51,6 +78,64 @@ export const browserErrandsRoutes: FastifyPluginAsync = async (fastify) => {
       return sendRouteError(reply, error, request.log);
     }
   });
+  // Remote hand-over: while an errand is paused on a bot check, the operator (or their paired phone) sees the page,
+  // relays their own pointer to it and hands it back. Every route refuses with 409 outside that pause.
+  const remoteRead = withRouteAccess(fastify, "operator-or-companion", {
+    onRequest: async (_request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+    },
+    onSend: async (_request, reply, payload) => {
+      reply.header("Cache-Control", "private, no-store");
+      return payload;
+    },
+    // A live view refreshes a few times a second while the operator works on the check.
+    config: { rateLimit: { max: REMOTE_SCREEN_PER_MINUTE, timeWindow: "1 minute" } },
+  });
+  const remoteInput = withRouteAccess(fastify, "operator-or-companion", {
+    // A press sends a move about every half second, and a drag more often.
+    config: { rateLimit: { max: REMOTE_POINTER_PER_MINUTE, timeWindow: "1 minute" } },
+  });
+
+  fastify.get("/api/v1/browser-errands/:errandId/remote/screen", remoteRead, async (request, reply) => {
+    try {
+      const { errandId } = errandParamsSchema.parse(request.params);
+      const screen = await fastify.gatewayRuntime.browserErrandService.remote.readScreen(errandId);
+      if (!screen.ok) return sendRemoteUnavailable(reply, screen.reason);
+      return reply.type("image/png").header("X-Content-Type-Options", "nosniff").send(screen.png);
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/browser-errands/:errandId/remote/pointer", remoteInput, async (request, reply) => {
+    try {
+      const { errandId } = errandParamsSchema.parse(request.params);
+      const input = remotePointerSchema.safeParse(request.body);
+      if (!input.success) return reply.code(400).send({ error: "Invalid pointer input." });
+      const result = await fastify.gatewayRuntime.browserErrandService.remote.relayPointer(
+        errandId,
+        input.data,
+        resolveActorId(request),
+      );
+      if (result.status === "unavailable") return sendRemoteUnavailable(reply, result.reason);
+      if (result.status === "refused") return reply.code(409).send({ error: REMOTE_REFUSED_COPY[result.reason] });
+      return reply.send(result);
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/browser-errands/:errandId/remote/hand-back", remoteInput, async (request, reply) => {
+    try {
+      const { errandId } = errandParamsSchema.parse(request.params);
+      const resumed = fastify.gatewayRuntime.browserErrandService.remote.handBack(errandId, resolveActorId(request));
+      if (!resumed) return sendRemoteUnavailable(reply, "not_paused");
+      return reply.send({ resumed });
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.post("/api/v1/browser-errands/:errandId/stop", operatorOnly, async (request, reply) => {
     try {
       const { errandId } = errandParamsSchema.parse(request.params);
