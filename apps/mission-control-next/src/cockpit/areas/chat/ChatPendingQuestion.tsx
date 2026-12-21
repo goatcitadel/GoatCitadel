@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Clock } from "lucide-react";
 import {
   isBackgroundChatUserInputPrompt,
   type ChatUserInputPromptRecord,
@@ -35,12 +36,15 @@ export function ChatPendingQuestion({
   return (
     <form
       onSubmit={submit}
-      className="mt-3 rounded-md border border-status-waiting bg-raised p-3 text-sm"
+      className="mt-3 border-t border-line-subtle pt-3 text-sm"
       aria-label="Pending question"
       tabIndex={-1}
       data-chat-waiting-decision=""
     >
-      <h3 className="font-semibold text-fg">{prompt.title || "Your input is needed"}</h3>
+      <h3 className="flex items-start gap-2 font-semibold text-fg">
+        <Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-waiting" />
+        {prompt.title || "Your input is needed"}
+      </h3>
       {background ? (
         <p role="status" aria-live="polite" className="mt-1 text-xs text-fg-muted">
           Optional · Work continues

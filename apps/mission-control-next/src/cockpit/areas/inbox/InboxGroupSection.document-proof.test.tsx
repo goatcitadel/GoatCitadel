@@ -41,6 +41,7 @@ function Harness({ items }: { items: OperatorInboxItem[] }) {
     </article>} />{selected ? <section aria-label="Current document proposal">{selected}</section> : null}</>;
 }
 type LocatorBridge = {
+  evaluate: <T>(fn: (element: Element) => T) => Promise<T>;
   waitFor: () => Promise<void>; count: () => Promise<number>; getAttribute: (name: string) => Promise<string | null>;
   getByRole: (role: string, options: { name: string; exact: boolean }) => LocatorBridge; click: () => Promise<void>;
 };
@@ -49,6 +50,11 @@ function bridge() {
   const locate = (read: () => Element[]): LocatorBridge => ({
     async waitFor() { if (read().length !== 1) throw new Error("Missing or ambiguous exact row/control"); },
     async count() { return read().length; },
+    async evaluate<T>(fn: (element: Element) => T) {
+      const values = read();
+      if (values.length !== 1) throw new Error("Missing or ambiguous exact row/control");
+      return fn(values[0]!);
+    },
     async getAttribute(name: string) { const values = read(); if (values.length !== 1) throw new Error("Ambiguous attribute"); return values[0]!.getAttribute(name); },
     getByRole(role: string, options: { name: string; exact: boolean }) {
       expect(role).toBe("button"); expect(options.exact).toBe(true);

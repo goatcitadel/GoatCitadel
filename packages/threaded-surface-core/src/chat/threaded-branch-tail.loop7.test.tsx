@@ -159,7 +159,7 @@ describe("threaded branch-tail coverage", () => {
   });
 
   it("covers composer suggestion and clipboard/drop guard branches", async () => {
-    expect(applyComposerSuggestion("No active token", "$reviewer")).toBe("$reviewer ");
+    expect(applyComposerSuggestion("No active token", "$reviewer")).toBe("No active token $reviewer ");
     expect(applyComposerSuggestion("$rev", "plain command")).toBe("plain command ");
 
     await act(async () => {

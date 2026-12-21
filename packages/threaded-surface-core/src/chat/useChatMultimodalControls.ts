@@ -515,12 +515,13 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     [getTranscriptAuthority, mediaGeneration, mediaSelectionRevision, transcriptAuthority],
   );
 
-  const { toggleTalk } = talkLoop;
-  const handleToggleVoiceTalk = useCallback(async () => {
+  const { toggleTalk, stopTalk } = talkLoop;
+  const handleToggleVoiceTalk = useCallback(async (intent?: "stop") => {
     if (talkLoopEnabled) {
-      if (isMediaScopeCurrent()) await toggleTalk();
+      if (isMediaScopeCurrent()) await (intent === "stop" ? stopTalk() : toggleTalk());
       return;
     }
+    if (intent === "stop" && !voiceStatus?.talk?.activeSessionId) return;
     if (!isMediaScopeCurrent() || talkAttemptRef.current) return;
     const attempt = {};
     talkAttemptRef.current = attempt;
@@ -558,11 +559,12 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     selectedSessionId,
     setError,
     talkLoopEnabled,
+    stopTalk,
     toggleTalk,
     voiceStatus?.talk?.activeSessionId,
   ]);
 
-  const handleToggleLiveVoice = useCallback(async () => {
+  const handleToggleLiveVoice = useCallback(async (intent?: "stop") => {
     if (!mountedRef.current) return;
     const previous = liveVoiceAttemptRef.current;
     if (previous) {
@@ -582,7 +584,8 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
       }
       return;
     }
-    if (!isMediaScopeCurrent()) return;
+    // A second Stop can arrive after a hidden window or an earlier click ended the session.
+    if (intent === "stop" || !isMediaScopeCurrent()) return;
     if (!supportsBrowserRealtimeVoice()) {
       setError("OpenAI Realtime voice needs browser microphone and WebRTC support.");
       setLiveVoiceState("error");

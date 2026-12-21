@@ -131,10 +131,7 @@ export function DevDiagnosticsPanel({ open, onClose }: { open: boolean; onClose:
   return (
     <aside className="dev-diagnostics-panel" role="dialog" aria-modal="false" aria-label="Developer diagnostics">
       <header className="dev-diagnostics-header">
-        <div>
-          <p className="dev-diagnostics-kicker">Development</p>
-          <h3>Diagnostics</h3>
-        </div>
+        <h3>Developer diagnostics</h3>
         <button type="button" className="gc-button dev-diagnostics-close" onClick={onClose}>
           Close
         </button>
@@ -160,10 +157,7 @@ export function DevDiagnosticsPanel({ open, onClose }: { open: boolean; onClose:
       {diagnosticsState.startupSummary ? (
         <div className="dev-diagnostics-startup">
           <div className="dev-diagnostics-startup-header">
-            <div>
-              <span className="dev-diagnostics-kicker">Startup</span>
-              <h4>Latest startup run</h4>
-            </div>
+            <h4>Latest startup run</h4>
             <strong>{diagnosticsState.startupSummary.durationMs} ms</strong>
           </div>
           <div className="dev-diagnostics-startup-meta">

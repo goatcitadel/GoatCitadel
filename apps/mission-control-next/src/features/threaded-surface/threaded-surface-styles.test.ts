@@ -29,6 +29,17 @@ function lastValue(css: string, selector: string, property: string): string | un
   return value;
 }
 
+describe("Chat attachment lightbox styles", () => {
+  it("keeps the same scrim when the backdrop cannot inherit custom properties", () => {
+    const tokens = readStyles("../../../styles/mission-control-next-tokens.css");
+    const backdrop = ".mc-next-attachment-lightbox::backdrop";
+    const scrim = lastValue(tokens, ":root", "--bg-lightbox-scrim");
+    expect(scrim).toBeDefined();
+    expect(lastValue(tokens, backdrop, "--bg-lightbox-scrim")).toBe(scrim);
+    expect(lastValue(readStyles("timeline.css"), backdrop, "background")).toBe("var(--bg-lightbox-scrim)");
+  });
+});
+
 describe("Chat command palette styles", () => {
   it("keeps every line of the selected row on the AA-guarded accent text token", () => {
     // --primary-foreground on --primary is checked for every area and theme by

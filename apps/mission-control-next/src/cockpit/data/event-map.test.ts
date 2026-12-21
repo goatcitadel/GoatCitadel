@@ -371,8 +371,7 @@ describe("resolveRealtimeEvent", () => {
       for (const key of [
         ["settings", "mcp-template-allowlist"],
         ["system", "settings-web-search"],
-        ["system", "settings-approval-skip"],
-        ["system", "settings-filesystem-write-access"],
+        ["system", "settings-governed"],
         ["system", "first-run-defaults"],
       ])
         expect(effect.keys, `${type} ${JSON.stringify(key)}`).toContainEqual(key);

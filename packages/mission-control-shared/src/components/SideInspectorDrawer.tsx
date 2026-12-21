@@ -12,7 +12,6 @@ export const SIDE_INSPECTOR_DOCKED_MAX_WIDTH = 1279;
 
 interface SideInspectorDrawerProps {
   title: string;
-  kicker?: string;
   subtitle?: ReactNode;
   open?: boolean;
   pinned?: boolean;
@@ -26,7 +25,6 @@ interface SideInspectorDrawerProps {
 
 export function SideInspectorDrawer({
   title,
-  kicker,
   subtitle,
   open = true,
   pinned = false,
@@ -174,7 +172,6 @@ export function SideInspectorDrawer({
     >
       <div className="side-inspector-drawer-head" onPointerDown={handlePointerDown} onDoubleClick={handleDoubleClick}>
         <div className="side-inspector-drawer-copy">
-          {kicker ? <p className="side-inspector-drawer-kicker">{kicker}</p> : null}
           <h3 className="side-inspector-drawer-title">{title}</h3>
           {subtitle ? <div className="side-inspector-drawer-subtitle">{subtitle}</div> : null}
         </div>

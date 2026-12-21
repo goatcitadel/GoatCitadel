@@ -44,7 +44,7 @@ export function ChatTurnThinking({
       </summary>
       <div
         id={bodyId}
-        className="mt-1 max-h-56 overflow-auto border-l-2 border-line-subtle pl-3 whitespace-pre-wrap wrap-anywhere italic text-fg-secondary"
+        className="mt-1 max-h-56 overflow-auto border-s border-line-subtle ps-3 whitespace-pre-wrap wrap-anywhere italic text-fg-secondary"
       >
         {thinking}
       </div>

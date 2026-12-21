@@ -856,6 +856,33 @@ describe("useChatMultimodalControls", () => {
     expect(latest!.controls.liveVoiceActive).toBe(false);
   });
 
+  it("can stop after a readiness failure and never starts another session from a stale Stop", async () => {
+    const browser = installRealtimeBrowserMocks();
+    apiMocks.fetchVoiceStatus.mockResolvedValue({ talk: {}, realtime: { apiKeyReady: true } });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness />);
+      await flushAsyncEffects();
+    });
+    expect(latest!.controls.liveVoiceAvailable).toBe(true);
+    apiMocks.fetchVoiceStatus.mockRejectedValueOnce(new Error("Readiness unavailable"));
+    await act(async () => {
+      await latest!.controls.handleToggleLiveVoice();
+    });
+    expect(latest!.controls.liveVoiceAvailable).toBe(false);
+    expect(latest!.controls.liveVoiceActive).toBe(true);
+    await act(async () => {
+      await latest!.controls.handleToggleLiveVoice("stop");
+      await latest!.controls.handleToggleLiveVoice("stop");
+      await latest!.controls.handleToggleVoiceTalk("stop");
+    });
+    expect(browser.audioTrack.stop).toHaveBeenCalled();
+    expect(browser.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(apiMocks.startVoiceTalkSession).not.toHaveBeenCalled();
+    expect(latest!.controls.liveVoiceActive).toBe(false);
+    await act(async () => unmount(renderer));
+  });
+
   it("cancels a pending OpenAI Realtime start without opening a second session", async () => {
     apiMocks.fetchVoiceStatus.mockResolvedValue({
       talk: { activeSessionId: null },

@@ -11,7 +11,6 @@ import { PageTabs } from "./PageTabs";
 import { Panel } from "./Panel";
 import { SelectOrCustom } from "./SelectOrCustom";
 import { ShellDetailPanelProvider, useShellDetailPanel, type ShellDetailPanelEntry } from "./ShellDetailPanelContext";
-import { cycleShellNavMode, ShellNavRail } from "./ShellNavRail";
 import { SmartPathInput } from "./SmartPathInput";
 import { ChatQueueBar, buildVisibleQueueItems } from "./chat/ChatQueueBar";
 import { SurfaceReconnectBanner } from "./chat/SurfaceReconnectBanner";
@@ -141,36 +140,7 @@ describe("shared component tail coverage", () => {
     expect(renderer.root.findAllByType("button")).toHaveLength(0);
   });
 
-  it("renders nav rails, page tabs, panels, and configure layouts", () => {
-    expect(cycleShellNavMode("expanded")).toBe("compact");
-    expect(cycleShellNavMode("compact")).toBe("icon");
-    expect(cycleShellNavMode("icon")).toBe("expanded");
-
-    const navCallbacks = {
-      onSelectSpace: vi.fn(),
-      onSelectVisiblePage: vi.fn(),
-      onCycleNavMode: vi.fn(),
-    };
-    const nav = create(
-      <ShellNavRail
-        route={{ space: "operate", page: "surface", surface: "chat" }}
-        visiblePage="approvals"
-        navMode="expanded"
-        approvalsCount={4}
-        {...navCallbacks}
-      />,
-    );
-    const navButtons = nav.root.findAllByType("button");
-    act(() => {
-      navButtons[0]!.props.onClick();
-      navButtons.find((button) => button.props["aria-label"] === "Observe")!.props.onClick();
-      navButtons.find((button) => button.props["aria-label"] === "Approvals")!.props.onClick();
-    });
-    expect(navCallbacks.onCycleNavMode).toHaveBeenCalled();
-    expect(navCallbacks.onSelectSpace).toHaveBeenCalledWith("observe");
-    expect(navCallbacks.onSelectVisiblePage).toHaveBeenCalledWith("approvals");
-    expect(findText(nav.toJSON() as never, "4 pending")).toBe(true);
-
+  it("renders page tabs, panels, and configure layouts", () => {
     const onSelectTab = vi.fn();
     const tabItems = [
       { id: "one", label: "One" },

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { NoteRecord } from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { completeReminder, createReminder, listReminders } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
@@ -68,6 +69,59 @@ async function click(name: string) {
   )!;
   await act(async () => button.click());
 }
+it("shows all reminders again from a status that has no matches", async () => {
+  await render();
+  const select = container.querySelector("select")!;
+  await act(async () => {
+    select.value = "completed";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(container.textContent).toContain("No matching reminders");
+  await click("Show all reminders");
+  expect(document.activeElement).toBe(select);
+  expect(container.textContent).toContain("Complete Review note");
+  expect(select.value).toBe("all");
+  expect(listReminders).toHaveBeenCalledOnce();
+});
+it("withdraws denied reminders and restores the draft on a successful read", async () => {
+  await render();
+  const title = container.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "Keep draft");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  vi.mocked(listReminders).mockRejectedValueOnce(
+    new ApiRequestError("Denied", { kind: "http", method: "GET", path: "/reminders", status: 403 }),
+  );
+  await click("Refresh reminders");
+  await vi.waitFor(() => expect(container.textContent).toContain("permission"));
+  expect(container.textContent).not.toMatch(/Review note|No matching reminders/);
+  await click("Refresh reminders");
+  await vi.waitFor(() => expect(container.textContent).toContain("Complete Review note"));
+  expect(container.querySelector("input")?.value).toBe("Keep draft");
+});
+it("lets Show all reminders reach later results without reloading", async () => {
+  vi.mocked(listReminders).mockResolvedValue({
+    items: Array.from({ length: 101 }, (_, index) => ({
+      ...reminder,
+      reminderId: String(index),
+      title: "Review note " + (index + 1),
+    })),
+  });
+  await render();
+  const select = container.querySelector("select")!;
+  await act(async () => {
+    select.value = "completed";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Show all reminders");
+  expect(container.textContent).toContain("Showing 100 of 101 reminders");
+  expect(container.textContent).not.toContain("Review note 101");
+  await click("Show more reminders");
+  expect(container.textContent).toContain("Complete Review note 101");
+  expect(container.textContent).not.toContain("Show more reminders");
+  expect(listReminders).toHaveBeenCalledOnce();
+});
 it("creates a note-associated reminder with UTC conversion and recurrence preserved", async () => {
   vi.mocked(createReminder).mockResolvedValue(reminder);
   await render();

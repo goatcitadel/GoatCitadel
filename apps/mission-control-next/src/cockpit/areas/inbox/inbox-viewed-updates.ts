@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
 import {
   acknowledgeLocalInboxUpdate,
@@ -74,13 +74,13 @@ export function useInboxViewedUpdates(installation: string, workspaceId: string)
     () => localInboxStorageAvailable(installation, workspaceId),
     () => false,
   );
+  const viewed = useMemo(() => new Set(references(raw).map(({ id, version }) => JSON.stringify([id, version]))), [raw]);
   const isViewed = useCallback(
-    (item: OperatorInboxItem) =>
-      Boolean(
-        inboxUpdateVersion(item, workspaceId) &&
-        references(raw).some((e) => e.id === item.id && e.version === item.version),
-      ),
-    [raw, workspaceId],
+    (item: OperatorInboxItem) => {
+      const version = inboxUpdateVersion(item, workspaceId);
+      return version !== undefined && viewed.has(version);
+    },
+    [viewed, workspaceId],
   );
   return { isViewed, available };
 }

@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { fetchSettings, isApiRequestError, patchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { CURATED_FS_MUTATION_TOOLS } from "@goatcitadel/contracts";
 import { useSettingsChange } from "../../../features/native-routes/settings/use-settings-change";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 import {
   EMPTY_ADD_ROOT_DRAFT,
   isWriteAccessProjection,
@@ -34,11 +34,7 @@ export type WriteAccessOutcome =
  * same plan, conflict and uncertain-outcome handling as the other Settings saves.
  */
 export function useFilesystemWriteAccess() {
-  const settings = useQuery({
-    queryKey: ["system", "settings-filesystem-write-access"],
-    queryFn: fetchSettings,
-    refetchInterval: 60_000,
-  });
+  const settings = useGovernedSettingsQuery();
   const ready = Boolean(settings.data && !settings.isError && isWriteAccessProjection(settings.data));
   const access = settings.data?.globalToolAccess;
   const currentTools = useMemo(() => toolAccessDraft(access), [access]);

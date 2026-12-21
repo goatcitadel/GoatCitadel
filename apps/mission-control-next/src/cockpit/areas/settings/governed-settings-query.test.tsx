@@ -6,11 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
+import { ApprovalModeControl } from "./ApprovalModeControl";
+import { BrowserErrandsControl } from "./BrowserErrandsControl";
 import { BudgetModeControl } from "./BudgetModeControl";
 import { ChatThinkingStreamControl } from "./ChatThinkingStreamControl";
 import { ClaudeCliToolBridgeControl } from "./ClaudeCliToolBridgeControl";
 import { ClaudeCliWarmContinuationControl } from "./ClaudeCliWarmContinuationControl";
+import { DesktopErrandsControl } from "./DesktopErrandsControl";
+import { FilesystemWriteRootsControl } from "./FilesystemWriteRootsControl";
 import { useGovernedSettingsQuery } from "./governed-settings-query";
+import { SettingsApprovalSkipControl } from "./SettingsApprovalSkipControl";
 import { resetSettingsAttempt } from "./settings-attempt.test-support";
 
 const api = vi.hoisted(() => ({
@@ -21,6 +26,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: () => new Promise(() => undefined),
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", () => ({
+  fetchChatMessaging: async () => ({ workspaceId: "default", channels: [] }),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchSettings: api.fetchSettings,
@@ -98,6 +106,37 @@ afterEach(async () => {
 });
 
 describe("one shared settings read for the governed controls (U-GL-050)", () => {
+  it("shares one display read across Safety on entry and each minute", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    server = settingsAt(2, {
+      features: { browserErrandsEnabled: false, desktopErrandsV1Enabled: false, settingsApprovalSkipEnabled: false },
+    });
+    const { container } = await mount(
+      <>
+        <ApprovalModeControl />
+        <SettingsApprovalSkipControl />
+        <BrowserErrandsControl />
+        <DesktopErrandsControl />
+        <FilesystemWriteRootsControl />
+      </>,
+    );
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+    await advance(10);
+    expect(container.textContent).toContain("Let Chat do errands");
+    expect(api.fetchSettings).toHaveBeenCalledOnce();
+    server.features.browserErrandsEnabled = true;
+    await advance(60_000);
+    expect(container.querySelector("#browser-errands")?.textContent).toContain("Current: On");
+    expect(api.fetchSettings).toHaveBeenCalledTimes(2);
+    await advance(60_000);
+    expect(api.fetchSettings).toHaveBeenCalledTimes(3);
+    expect(api.patchSettings).not.toHaveBeenCalled();
+  });
+
   it("four governed controls make one settings read on mount, then one per minute", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const { container } = await mount(<FourControls />);

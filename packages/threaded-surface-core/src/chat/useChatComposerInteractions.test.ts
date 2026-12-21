@@ -426,6 +426,18 @@ describe("isPlanningModeToggleShortcut", () => {
 });
 
 describe("applyComposerSuggestion", () => {
+  it.each(["$sam", "$sample"])("keeps text before a %s skill mention", (token) => {
+    expect(applyComposerSuggestion("Please read this\nthen use " + token, "$sample")).toBe(
+      "Please read this\nthen use $sample ",
+    );
+  });
+
+  it("appends a skill picked from Commands and context to an existing draft", () => {
+    expect(applyComposerSuggestion("Please use", "$sample")).toBe("Please use $sample ");
+    expect(applyComposerSuggestion("Please use\n", "$sample")).toBe("Please use\n$sample ");
+    expect(applyComposerSuggestion("", "$sample")).toBe("$sample ");
+  });
+
   it("replaces the active dollar skill token without discarding the prompt", () => {
     expect(applyComposerSuggestion("Review this with $rea", "$react-expert")).toBe("Review this with $react-expert ");
   });

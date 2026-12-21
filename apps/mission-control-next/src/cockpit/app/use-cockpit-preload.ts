@@ -1,6 +1,6 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { workspaceDurableRunsOptions, workspaceTasksOptions } from "../areas/work/work-queries";
+import { workspaceDurableRunsOptions } from "../areas/work/work-queries";
 import { preloadCockpitArea } from "./area-loaders";
 import { canPreload } from "./preloadable";
 import type { CockpitArea } from "./routes";
@@ -13,14 +13,11 @@ export function preloadCockpitDestination(client: QueryClient, area: CockpitArea
   if (!canPreload()) return;
   preloadCockpitArea(area);
   if (area === "work" && workspaceId) {
-    // The board consumes these same bounded pages, keys and freshness rules.
-    // Leave visited pagination intact; its observer handles background refresh.
+    // The board can reuse a warm runs page. Tasks require a fresh read after
+    // mount before writes are allowed, so a speculative read would be repeated.
     const runs = workspaceDurableRunsOptions(workspaceId);
-    const tasks = workspaceTasksOptions(workspaceId);
     if (needsFirstPage(client.getQueryState(runs.queryKey)))
       void client.prefetchInfiniteQuery({ ...runs, pages: 1, retry: false });
-    if (needsFirstPage(client.getQueryState(tasks.queryKey)))
-      void client.prefetchInfiniteQuery({ ...tasks, pages: 1, retry: false });
   }
 }
 

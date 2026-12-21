@@ -119,6 +119,111 @@ describe("useDurableBackgroundTaskRail", () => {
     vi.useRealTimers();
   });
 
+  it("accepts a four-second read without starting another when the three-second poll fires", async () => {
+    vi.useFakeTimers();
+    const slow = deferred<DurableBackgroundTaskRailResponse>();
+    mockedFetch.mockReturnValue(slow.promise);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness parentRunId="run-a" />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    await act(async () => slow.resolve(snapshot("run-a")));
+    expect(text(renderer)).toBe("run-a");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
+
+  it("pauses after a 200 for another run until a manual refresh restores a valid rail", async () => {
+    const api = await vi.importActual<typeof import("@goatcitadel/mission-control-shared/api/durable")>(
+      "@goatcitadel/mission-control-shared/api/durable",
+    );
+    vi.useFakeTimers();
+    const running = snapshot("run-a");
+    running.parent.status = "running";
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(snapshot("other-run")))
+      .mockResolvedValueOnce(Response.json(running))
+      .mockImplementation(async () => Response.json(snapshot("run-a")));
+    mockedFetch.mockImplementation(api.fetchDurableBackgroundTaskRail);
+    let owner!: DurableBackgroundTaskRailState;
+    function Capture() {
+      owner = useDurableBackgroundTaskRail({ parentRunId: "run-a", workspaceId: "workspace-a", sessionId: "session-a" });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        renderer = create(<Capture />);
+      });
+      await act(async () => {
+        await expect(mockedFetch.mock.results[0]!.value).rejects.toMatchObject({ kind: "protocol", method: "GET" });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000);
+      });
+      expect(transport).toHaveBeenCalledOnce();
+      expect(owner.snapshot).toBeNull();
+      expect(owner.error).toContain("couldn't read");
+      await act(async () => owner.refresh());
+      expect(owner.error).toBeNull();
+      expect(owner.snapshot?.parent.status).toBe("running");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(owner.snapshot?.parent.status).toBe("completed");
+    } finally {
+      act(() => renderer.unmount());
+      transport.mockRestore();
+    }
+  });
+
+  it("pauses after a permanent error and resumes polling after a manual retry", async () => {
+    vi.useFakeTimers();
+    const running = snapshot("run-a");
+    running.parent.status = "running";
+    mockedFetch
+      .mockRejectedValueOnce(new ApiRequestError("Missing", { method: "GET", path: "/rail", kind: "http", status: 404 }))
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new ApiRequestError("Busy", { method: "GET", path: "/rail", kind: "http", status: 503 }))
+      .mockResolvedValue(snapshot("run-a"));
+    let owner!: DurableBackgroundTaskRailState;
+    function Capture() {
+      owner = useDurableBackgroundTaskRail({ parentRunId: "run-a", workspaceId: "workspace-a", sessionId: "session-a" });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Capture />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledOnce();
+    expect(owner.error).toContain("No background-task rail");
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(owner.snapshot).toBe(running);
+    expect(owner.error).toContain("503");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(owner.snapshot?.parent.status).toBe("completed");
+    expect(owner.error).toBeNull();
+    act(() => renderer.unmount());
+  });
+
   it("does not let a stale response from a prior selected run overwrite the current scope", async () => {
     const first = deferred<DurableBackgroundTaskRailResponse>();
     const second = deferred<DurableBackgroundTaskRailResponse>();
@@ -132,6 +237,7 @@ describe("useDurableBackgroundTaskRail", () => {
     await act(async () => {
       renderer.update(<Harness parentRunId="run-b" />);
     });
+    expect(mockedFetch.mock.calls[0]![2]?.signal?.aborted).toBe(true);
     await act(async () => second.resolve(snapshot("run-b")));
     expect(text(renderer)).toBe("run-b");
 
@@ -235,6 +341,7 @@ describe("useDurableBackgroundTaskRail", () => {
       controlled = await captured!.control("watcher-1", "cancel");
     });
     expect(controlled).toBe(true);
+    expect(mockedFetch.mock.calls[1]![2]?.signal?.aborted).toBe(true);
 
     // The masked poll response settles: it must neither clobber the control
     // rail nor leave `refreshing` stuck true forever.
@@ -272,6 +379,8 @@ describe("background control reviews and retained outcomes", () => {
     return null;
   }
   const rail = () => ({ ...snapshot("review-run"), tasks: [activeTask("watcher-review")] });
+  const unavailable = (status: number) =>
+    new ApiRequestError("Unavailable", { kind: "http", method: "GET", path: "/rail", status });
   const conflict = (
     body: unknown = { error: "Durable run child-1 changed from version 7 to 8 before cancellation." },
   ) =>
@@ -307,6 +416,49 @@ describe("background control reviews and retained outcomes", () => {
     expect(owner.snapshot).toBeNull();
     expect(owner.review("watcher-review")).toBeNull();
     expect(mockedControl).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404])("withdraws the last snapshot and its reviews after HTTP %i", async (status) => {
+    const review = owner.review("watcher-review")!;
+    expect(owner.isReviewCurrent(review)).toBe(true);
+    mockedFetch.mockRejectedValueOnce(unavailable(status));
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeTruthy();
+    expect(owner.snapshot).toBeNull();
+    expect(owner.isReviewCurrent(review)).toBe(false);
+    expect(owner.review("watcher-review")).toBeNull();
+    expect(await owner.control("watcher-review", "detach")).toBe(false);
+
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeNull();
+    expect(await owner.control("watcher-review", "cancel", undefined, review)).toBe(false);
+    expect(mockedControl).not.toHaveBeenCalled();
+    expect(owner.review("watcher-review")?.childVersion).toBe(7);
+  });
+
+  it("does not restore a withdrawn rail from a control dispatched before access was lost", async () => {
+    const write = deferred<Awaited<ReturnType<typeof controlDurableBackgroundTask>>>();
+    mockedControl.mockReturnValue(write.promise);
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = owner.control("watcher-review", "cancel");
+    });
+    mockedFetch.mockRejectedValueOnce(unavailable(403));
+    await act(async () => owner.refresh());
+    await act(async () => {
+      write.resolve({
+        version: "durable.background_task_control.v1",
+        action: "cancel",
+        watcherId: "watcher-review",
+        childRunId: "child-1",
+        outcome: "applied",
+        rail: snapshot("review-run"),
+      });
+      await pending;
+    });
+    expect(owner.pendingWatcherId).toBeNull();
+    expect(owner.snapshot).toBeNull();
+    expect(owner.error).toContain("403");
   });
 
   it("withholds a known stale review after polling instead of silently upgrading its versions", async () => {

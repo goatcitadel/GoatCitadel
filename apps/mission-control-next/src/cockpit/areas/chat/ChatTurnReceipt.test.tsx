@@ -55,7 +55,7 @@ describe("TurnReceipt", () => {
     );
     const receipt = container.querySelector("button")!;
     // The accessible name starts with the visible receipt.
-    expect(receipt.textContent).toMatch(/^What ran · model-a · .+$/);
+    expect(receipt.textContent).toMatch(/^What ran Done · model-a · .+$/);
     await act(async () => receipt.click());
     // The Chat area owns the inspector (source "chat") and opens its Message tab for this turn; the receipt no longer
     // opens a second, receipt-only details view.
@@ -99,7 +99,14 @@ describe("TurnReceipt", () => {
       toolRuns: [{ toolRunId: "tool-1" }],
     } as unknown as ChatThreadTurnRecord;
     await act(async () => root.render(<TurnReceipt turn={approvedTurn} />));
-    expect(container.textContent).toBe("model-a · 1 tool · 21 s total");
+    expect(container.textContent).toBe("Done · model-a · 1 tool call · 21 s total");
+  });
+
+  it("shows only reported facts when a turn was interrupted", async () => {
+    const stopped = { ...turn, trace: { status: "cancelled" } } as ChatThreadTurnRecord;
+    await act(async () => root.render(<TurnReceipt turn={stopped} onInspectTurn={vi.fn()} />));
+    expect(container.textContent).toBe("What ran Cancelled");
+    expect(container.querySelector(".text-status-done")).toBeNull();
   });
 
   it("names model time as model time when the turn's finish was not recorded", async () => {

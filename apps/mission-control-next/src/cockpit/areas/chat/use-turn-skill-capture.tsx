@@ -1,4 +1,13 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { useSessionViewState } from "../../../hooks/use-session-view-state";
 import { skillCaptureVisibility } from "./chat-skill-capture";
@@ -12,6 +21,14 @@ const WorkflowSkillCaptureControl = lazy(() =>
   })),
 );
 
+// Only mounted capture controls need to react to the composer becoming empty.
+export const SkillDraftEmpty = createContext(false);
+
+function DraftAwareCapture(props: Omit<ComponentProps<typeof WorkflowSkillCaptureControl>, "draftEmpty">) {
+  const draftEmpty = useContext(SkillDraftEmpty);
+  return <WorkflowSkillCaptureControl {...props} draftEmpty={draftEmpty} />;
+}
+
 /**
  * Save as skill for one turn. It is offered from the answer's More menu; choosing it opens the existing capture
  * block, which keeps its own governance (prepare in the composer, review the draft, stage an inactive candidate,
@@ -22,7 +39,6 @@ export function useTurnSkillCapture(
   turn: ChatThreadTurnRecord,
   actions: Pick<TurnActions, "workspaceId" | "selectedSessionId" | "onDraftChange" | "composerRef" | "onReviewPlan">,
   eligible: boolean,
-  draftEmpty: boolean,
 ): { onSaveAsSkill?: () => void; control: ReactNode } {
   const [requested, setRequested] = useSessionViewState(
     JSON.stringify(["chat-skill-capture", actions.workspaceId, actions.selectedSessionId, turn.turnId]),
@@ -53,11 +69,10 @@ export function useTurnSkillCapture(
     control: (
       <div ref={wrapper}>
         <Suspense fallback={<p aria-busy="true">Loading skill capture…</p>}>
-          <WorkflowSkillCaptureControl
+          <DraftAwareCapture
             turn={turn}
             sessionId={actions.selectedSessionId!}
             workspaceId={actions.workspaceId}
-            draftEmpty={draftEmpty}
             initialOpen={requested}
             onClosed={closeBlock}
             focusOnOpen={focusPending}

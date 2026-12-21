@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
+import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
+import { EmptyState } from "../../ui/EmptyState";
 import { Field } from "../../ui/Field";
 import { LibraryNoteEditor } from "./LibraryNoteEditor";
 import { LibraryReminders } from "./LibraryReminders";
@@ -18,13 +20,16 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
   const noteId = new URLSearchParams(route.search).get("noteId");
   const creating = !noteId && new URLSearchParams(route.search).get("view") === "create";
   const [filter, setFilter] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<"active" | "archived" | "all">("active");
+  const queryKey = ["library", "notes", workspaceId];
   const notes = useQuery({
-    queryKey: ["library", "notes", workspaceId],
+    queryKey,
     queryFn: () => listNotes(workspaceId, { lifecycleStatus: "all" }),
     staleTime: 0,
   });
-  const scoped = notes.data?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
+  const directory = useAuthorizedQueryData(queryKey, notes);
+  const scoped = directory?.items.filter((item) => item.workspaceId === workspaceId) ?? [];
   const selected = scoped.find((item) => item.noteId === noteId);
   const visible = scoped.filter(
     (item) =>
@@ -43,37 +48,48 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
       }
     });
   }
+  const empty = notes.isSuccess && !scoped.length && !noteId && !creating;
+  const newNote = (
+    <Button
+      variant="primary"
+      onClick={() =>
+        route.requestTransition((review) => {
+          if (!review.isCurrent()) return;
+          const params = new URLSearchParams(route.search);
+          params.delete("noteId");
+          params.set("view", "create");
+          params.set("shell", "cockpit");
+          review.navigate(`/library/notes?${params}`);
+        })
+      }
+    >
+      New note
+    </Button>
+  );
   return (
     <section className={AREA_PAGE} aria-label="Library Notes">
       <AreaHeader
         title={LIBRARY_SECTION_LABELS.notes}
         description="Workspace notes, version history, sources and reminders."
+        actions={
+          <>
+            {notes.isSuccess && !creating && !empty ? newNote : null}
+            <Button loading={notes.isFetching} onClick={() => void notes.refetch()}>
+              Refresh notes
+            </Button>
+          </>
+        }
       />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          onClick={() =>
-            route.requestTransition((review) => {
-              if (review.isCurrent()) {
-                const params = new URLSearchParams(route.search);
-                params.delete("noteId");
-                params.set("view", "create");
-                params.set("shell", "cockpit");
-                review.navigate(`/library/notes?${params}`);
-              }
-            })
-          }
-        >
-          New note
-        </Button>
-        <Button disabled={notes.isFetching} onClick={() => void notes.refetch()}>
-          Refresh notes
-        </Button>
-      </div>
       {notes.isPending ? <p role="status">Loading notes…</p> : null}
       {notes.error ? (
-        <Callout tone="error">
-          {describeApiError(notes.error).summary} Editing is locked until a fresh read succeeds.
-        </Callout>
+        <Callout tone="error">{describeApiError(notes.error).summary} Refresh notes to resume editing.</Callout>
+      ) : null}
+      {empty ? (
+        <EmptyState
+          title="No notes yet"
+          description="Save a thought or a reference here. You can link a reminder to it later."
+          action={newNote}
+        />
       ) : null}
       {creating ? (
         <LibraryNoteEditor
@@ -94,54 +110,76 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
       ) : noteId && !notes.isPending && !notes.isError ? (
         <Callout tone="warning">The selected note was not found in this workspace. Check its link or access.</Callout>
       ) : null}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Search notes">
-          {(props) => (
-            <input
-              {...props}
-              className="rounded-md border border-line bg-raised p-2 text-fg"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Note status">
-          {(props) => (
-            <select
-              {...props}
-              className="rounded-md border border-line bg-raised p-2 text-fg"
-              value={status}
-              onChange={(event) => setStatus(event.target.value as typeof status)}
+      {scoped.length ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Search notes">
+            {(props) => (
+              <input
+                {...props}
+                ref={searchInput}
+                type="search"
+                className="rounded-md border border-line bg-raised p-2 text-fg"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            )}
+          </Field>
+          <Field label="Note status">
+            {(props) => (
+              <select
+                {...props}
+                className="rounded-md border border-line bg-raised p-2 text-fg"
+                value={status}
+                onChange={(event) => setStatus(event.target.value as typeof status)}
+              >
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All notes</option>
+              </select>
+            )}
+          </Field>
+        </div>
+      ) : null}
+      {scoped.length > 0 && !visible.length && notes.isSuccess ? (
+        <EmptyState
+          title="No matching notes"
+          description="Show all notes in this workspace, including archived notes."
+          action={
+            <Button
+              onClick={() => {
+                setFilter("");
+                setStatus("all");
+                searchInput.current?.focus();
+              }}
             >
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All notes</option>
-            </select>
-          )}
-        </Field>
-      </div>
-      <p className="text-sm text-fg-muted">
-        Showing {Math.min(visible.length, 100)} of {visible.length} matching notes. Narrow search to find additional
-        notes.
-      </p>
-      <ul className="divide-y divide-line-subtle">
-        {visible.slice(0, 100).map((note) => (
-          <li key={note.noteId} className="space-y-1 py-3">
-            <h2 className="font-semibold text-fg">{note.title}</h2>
-            <p className="text-sm text-fg-secondary">
-              {note.lifecycleStatus} · Version {note.revision} · <TimeText prefix="Updated" value={note.updatedAt} />
-            </p>
-            <Button size="sm" onClick={() => select(note.noteId)}>
-              Open {note.title}
+              Show all notes
             </Button>
-          </li>
-        ))}
-      </ul>
-      <LibraryReminders
-        key={creating ? "unlinked" : (selected?.noteId ?? "unlinked")}
-        workspaceId={workspaceId}
-        note={creating ? undefined : selected}
-      />
+          }
+        />
+      ) : null}
+      {visible.length > 100 ? (
+        <p className="text-sm text-fg-muted">
+          Showing 100 of {visible.length} matching notes. Narrow your search to find others.
+        </p>
+      ) : null}
+      {visible.length ? (
+        <ul className="divide-y divide-line-subtle">
+          {visible.slice(0, 100).map((note) => (
+            <li key={note.noteId} className="space-y-1 py-3">
+              <h2 className="font-semibold text-fg">{note.title}</h2>
+              <p className="text-sm text-fg-secondary">
+                {note.lifecycleStatus} · Version {note.revision} · <TimeText prefix="Updated" value={note.updatedAt} />
+              </p>
+              <Button size="sm" onClick={() => select(note.noteId)}>
+                Open {note.title}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!noteId || selected ? (
+        <LibraryReminders key={selected?.noteId ?? "unlinked"} workspaceId={workspaceId} note={selected} />
+      ) : null}
     </section>
   );
 }

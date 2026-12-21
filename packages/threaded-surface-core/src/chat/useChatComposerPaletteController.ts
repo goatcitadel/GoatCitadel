@@ -1,4 +1,5 @@
 import { rankComposerPaletteItems } from "./composer-palette-ranking.js";
+import { buildComposerPaletteCommands } from "./composer-palette-commands.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import {
@@ -9,6 +10,7 @@ import type {
   ComposerPaletteItem,
   ComposerPaletteSourceFailure,
   ComposerPaletteMode,
+  ComposerPaletteSearchResult,
 } from "./composer-palette.js";
 import type { BuildSourcesInput } from "./composer-palette-source-types.js";
 export { buildChatComposerPaletteSources } from "./composer-palette-source-builders.js";
@@ -38,7 +40,6 @@ export function useChatComposerPaletteController(
     query: string;
   },
 ): ChatComposerPaletteState {
-  const [state, setState] = useState<ChatComposerPaletteState>({ items: [], failures: [], loading: false });
   const generationRef = useRef(0);
   const {
     agents,
@@ -63,15 +64,12 @@ export function useChatComposerPaletteController(
     () => ({
       input: {
         agents,
-        commandCatalog,
         externalSourcesAvailable,
-        inlineCommandSuggestions,
         installedSkills,
         knowledgeAttachments,
         projects,
         providerOptions,
         typedRunVariablesEnabled,
-        ...(workspaceExplorerAvailable !== undefined ? { workspaceExplorerAvailable } : {}),
         ...(documentEditingEnabled !== undefined ? { documentEditingEnabled } : {}),
         ...(loadFiles ? { loadFiles } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
@@ -85,10 +83,8 @@ export function useChatComposerPaletteController(
     }),
     [
       agents,
-      commandCatalog,
       documentEditingEnabled,
       externalSourcesAvailable,
-      inlineCommandSuggestions,
       installedSkills,
       knowledgeAttachments,
       loadFiles,
@@ -96,7 +92,6 @@ export function useChatComposerPaletteController(
       providerOptions,
       sessionId,
       typedRunVariablesEnabled,
-      workspaceExplorerAvailable,
       callerRevision,
       accessRevision,
       gatewayBase,
@@ -112,6 +107,7 @@ export function useChatComposerPaletteController(
   );
   const searchIdentityRef = useRef(searchIdentity);
   searchIdentityRef.current = searchIdentity;
+  const [context, setContext] = useState<(ComposerPaletteSearchResult & { search: typeof searchIdentity }) | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -123,11 +119,7 @@ export function useChatComposerPaletteController(
   useEffect(() => {
     const generation = ++generationRef.current;
     if (!input.enabled || !input.active) {
-      setState((current) =>
-        current.items.length > 0 || current.failures.length > 0 || current.loading
-          ? { items: [], failures: [], loading: false }
-          : current,
-      );
+      setContext(null);
       return;
     }
     let cancelled = false;
@@ -148,7 +140,6 @@ export function useChatComposerPaletteController(
       if (!scopeCurrent())
         throw new DOMException("Composer palette scope changed before its sources could load.", "AbortError");
     };
-    setState((current) => ({ ...current, loading: true }));
     const timer = globalThis.setTimeout(() => {
       void (async () => {
         try {
@@ -166,10 +157,11 @@ export function useChatComposerPaletteController(
             query: input.query,
           });
           if (!searchCurrent()) return;
-          setState(result);
+          setContext({ search: searchIdentity, items: result.items, failures: result.failures });
         } catch {
           if (!searchCurrent()) return;
-          setState({
+          setContext({
+            search: searchIdentity,
             items: [],
             failures: [
               {
@@ -178,7 +170,6 @@ export function useChatComposerPaletteController(
                 message: "Composer palette couldn't load. Open it again to retry.",
               },
             ],
-            loading: false,
           });
         }
       })();
@@ -198,10 +189,22 @@ export function useChatComposerPaletteController(
     searchIdentity,
   ]);
 
-  // While a new search runs, keep showing the previous results, narrowed to the typed text right away.
-  const { mode, query } = input;
-  return useMemo(
-    () => (state.loading ? { ...state, items: rankComposerPaletteItems(state.items, mode, query) } : state),
-    [mode, query, state],
-  );
+  return useMemo(() => {
+    const { active, enabled, mode, query } = searchIdentity;
+    if (!enabled || !active) return { items: [], failures: [], loading: false };
+    // Only reuse earlier rows within the current session, workspace, gateway and access scope.
+    const current = context?.search.registryOwner === searchIdentity.registryOwner ? context : null;
+    const loading = current?.search !== searchIdentity;
+    // Never offer a command as the first choice for a pending @ or $ search.
+    const commands =
+      !loading || mode === "commands" || mode === "all"
+        ? buildComposerPaletteCommands({
+            commandCatalog,
+            inlineCommandSuggestions,
+            ...(workspaceExplorerAvailable !== undefined ? { workspaceExplorerAvailable } : {}),
+          })
+        : [];
+    const items = rankComposerPaletteItems([...commands, ...(current?.items ?? [])], mode, query).slice(0, 24);
+    return { items, failures: current?.failures ?? [], loading };
+  }, [searchIdentity, context, commandCatalog, inlineCommandSuggestions, workspaceExplorerAvailable]);
 }

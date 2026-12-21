@@ -111,6 +111,8 @@ describe("small shared shell components", () => {
     );
     const expandedText = textOf(renderer.toJSON());
     expect(expandedText).toContain("2 decisions");
+    expect(renderer.root.findByType("h3").children[0]).toBe("Runtime");
+    expect(expandedText).toContain("6 checks");
     expect(expandedText).toContain("Attention");
     expect(expandedText).toContain("Critical");
     expect(expandedText).toContain("Healthy");
@@ -129,7 +131,6 @@ describe("small shared shell components", () => {
   it("renders page headers, skeleton tables, hints, mode switches, and planning pills", () => {
     const header = create(
       <PageHeader
-        eyebrow="Ops"
         title="Mission Control"
         subtitle={<span>Surface status</span>}
         hint={<span>Trust signals</span>}

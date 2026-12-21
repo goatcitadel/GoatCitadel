@@ -65,7 +65,6 @@ export function PageGuideCard(props: PageGuideCardProps) {
     return registerEntry({
       id: entryId,
       title: globalCopy.guideCard.title,
-      kicker: globalCopy.guideCard.what,
       subtitle: props.what,
       body: detailBody,
       priority: 20,
@@ -87,7 +86,6 @@ export function PageGuideCard(props: PageGuideCardProps) {
     <article className={`page-guide-card${compact ? " compact" : ""}`}>
       <header className="page-guide-head">
         <div className="page-guide-copy">
-          <p className="page-guide-kicker">{globalCopy.guideCard.title}</p>
           <p className="page-guide-what">
             <strong>{globalCopy.guideCard.what}:</strong> {props.what}
           </p>

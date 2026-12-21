@@ -28,7 +28,7 @@ function bootstrapFixture() {
   const added = ["runtime.configure", "browser.search", "browser.navigate", "browser.extract", "http.get",
     "session.search", "session.history", "local_business.research", "tool_artifact.read"].map((toolPattern, index) => ({
     grantId: `bootstrap-${index}`, createdAt: `2026-10-01T00:01:00.00${index}Z`, toolPattern,
-    decision: "allow", scope: "session", scopeRef: sessionId, grantType: "persistent", createdBy: "system-chat-agent-bootstrap",
+    decision: "allow", scope: "session", scopeRef: sessionId, grantType: "persistent", useCount: 0, createdBy: "system-chat-agent-bootstrap",
   }));
   return { before, after: { items: [...added, ...structuredClone(before.items)] },
     sessionGrants: { items: structuredClone(added).reverse() }, sessionId };
@@ -42,7 +42,7 @@ test("palette creation admits only the exact nine canonical bootstrap grants whi
   for (const patch of [{ createdBy: "system-other-bootstrap" }, { createdBy: "operator" },
     { scope: "workspace" }, { scopeRef: "another-session" }, { scopeRef: "workspace-a" },
     { toolPattern: "fs.write" }, { toolPattern: "browser.*" }, { decision: "deny" },
-    { grantType: "one_time" }, { constraints: {} }, { expiresAt: "2026-10-02T00:00:00.000Z" },
+    { grantType: "one_time" }, { useCount: 1 }, { constraints: {} }, { expiresAt: "2026-10-02T00:00:00.000Z" },
     { revokedAt: "2026-10-01T00:02:00.000Z" }, { usesRemaining: 1 }, { createdAt: "invalid" }, { executed: true }]) {
     const input = bootstrapFixture(); Object.assign(input.after.items[0], patch);
     assert.throws(() => assertPaletteBootstrapGrants(matchIndependentAdditions(input)), JSON.stringify(patch));

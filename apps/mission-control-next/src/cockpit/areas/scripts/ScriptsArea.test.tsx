@@ -98,6 +98,40 @@ it("discards an in-flight preview when operator access changes", async () => {
   expect(document.body.textContent).not.toContain("Previous access preview");
 });
 
+function denyInventoryRefresh(status: number) {
+  vi.mocked(fetchScripts)
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: "one",
+          workspaceId: "one",
+          title: "Protected script",
+          kind: "workspace",
+          path: "scripts/private.ts",
+          sourceId: "file",
+          retention: "temporary",
+          retentionVersion: 0,
+          expiresAt: null,
+        },
+      ],
+      coverage: "Protected coverage",
+    })
+    .mockRejectedValueOnce(apiError(status));
+}
+
+it("closes the preview and withdraws retention controls when inventory access is denied", async () => {
+  denyInventoryRefresh(403);
+  vi.mocked(fetchScriptPreview).mockResolvedValueOnce({ content: "Protected content" });
+  render();
+  await vi.waitFor(() => expect(findButton("Preview")).toBeDefined());
+  act(() => findButton("Preview")!.click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Protected content"));
+  await act(async () => client.invalidateQueries({ queryKey: ["scripts"] }));
+  await vi.waitFor(() => expect(host.textContent).toContain("Scripts needs operator access"));
+  expect(document.body.textContent).not.toContain("Protected");
+  expect(findButton("Mark permanent")).toBeUndefined();
+});
+
 it("links an initial permission error to Settings › Access without offering Refresh", async () => {
   vi.mocked(fetchScripts).mockRejectedValue(apiError(403));
   render();
@@ -118,6 +152,63 @@ it("offers a working retry after an initial server error", async () => {
   expect(findButton("Try again")).toBeDefined();
   act(() => findButton("Try again")!.click());
   await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("No scripts yet"));
+  expect(host.querySelector('a[href^="/chat"]')?.textContent).toBe("Open Chat");
+  expect(host.textContent).not.toContain("Temporary items");
+  expect(host.querySelector("select")).toBeNull();
+});
+
+it("clears the script search and both filters without reloading", async () => {
+  vi.mocked(fetchScripts).mockResolvedValue({
+    items: [
+      {
+        id: "one",
+        workspaceId: "one",
+        title: "Example script",
+        kind: "workspace",
+        sourceId: "file",
+        retention: "temporary",
+        retentionVersion: 0,
+        expiresAt: null,
+      },
+    ],
+    coverage: "",
+  });
+  render();
+  await vi.waitFor(() => expect(host.textContent).toContain("Example script"));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const selects = [...host.querySelectorAll("select")];
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "absent");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const select of selects) {
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  expect(host.textContent).toContain("No matching scripts");
+  act(() => findButton("Clear filters")!.click());
+  expect(host.textContent).toContain("Example script");
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("");
+  expect(selects.map((select) => select.value)).toEqual(["all", "all"]);
+  expect(fetchScripts).toHaveBeenCalledOnce();
+});
+
+it.each([401, 403])("withholds cached scripts and filters after Refresh returns HTTP %i", async (status) => {
+  denyInventoryRefresh(status);
+  render();
+  await vi.waitFor(() => expect(host.textContent).toContain("Protected script"));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "absent");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(findButton("Clear filters")).toBeDefined();
+  act(() => findButton("Refresh")!.click());
+  await vi.waitFor(() => expect(host.textContent).toMatch(/permission|credentials/));
+  expect(host.textContent).not.toMatch(/Showing the last loaded list|Protected|Clear filters|No matching scripts/);
+  expect(host.querySelector('input[type="search"]')).toBeNull();
+  if (status === 403) expect(host.querySelector('a[href^="/settings/access"]')).not.toBeNull();
 });
 
 it("keeps the loaded list and shows an inline note if Refresh fails", async () => {

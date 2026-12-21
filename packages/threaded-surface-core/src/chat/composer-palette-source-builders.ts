@@ -5,6 +5,7 @@ import { fetchChatGeneratedArtifacts } from "@goatcitadel/mission-control-shared
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import type { ChatModelProviderOption } from "@goatcitadel/mission-control-shared/components/ChatModelPicker";
 import type { BuildSourcesInput } from "./composer-palette-source-types.js";
+import { buildComposerPaletteCommands, type ComposerPaletteCommandInput } from "./composer-palette-commands.js";
 import type { ComposerPaletteItem, ComposerPaletteSourceDefinition } from "./composer-palette.js";
 
 const PALETTE_FILE_LIMIT = 250;
@@ -30,53 +31,20 @@ export function buildChatComposerPaletteSources(
   input: BuildSourcesInput,
   operations: PaletteReadOperations = canonicalReads(),
 ): ComposerPaletteSourceDefinition[] {
+  return [
+    { id: "commands", label: "Commands", load: () => buildComposerPaletteCommands(input) },
+    ...buildComposerContextSources(input, operations),
+  ];
+}
+
+export type ComposerContextInput = Omit<BuildSourcesInput, keyof ComposerPaletteCommandInput>;
+
+export function buildComposerContextSources(
+  input: ComposerContextInput,
+  operations: PaletteReadOperations,
+): ComposerPaletteSourceDefinition[] {
   const { fetchFilesList, fetchPromptPacks, fetchPromptPackTests, fetchChatGeneratedArtifacts, listNotes } = operations;
   const sources: ComposerPaletteSourceDefinition[] = [
-    {
-      id: "commands",
-      label: "Commands",
-      load: () => {
-        const specific: ComposerPaletteItem[] = input.inlineCommandSuggestions
-          .filter((entry) => entry.command.startsWith("/"))
-          .map((entry) => ({
-            ...entry,
-            source: "commands" as const,
-            sourceLabel: entry.sourceLabel ?? "Command",
-            availabilityLabel: entry.availabilityLabel ?? "Available",
-            action: entry.action ?? ({ type: "insert_command", value: entry.applyValue } as const),
-          }));
-        const seen = new Set(specific.map((entry) => entry.command));
-        const catalog: ComposerPaletteItem[] = input.commandCatalog
-          .filter((entry) => !seen.has(entry.command))
-          .map((entry) => ({
-            key: `command-${entry.usage}`,
-            command: entry.command,
-            description: entry.description,
-            applyValue: entry.command,
-            source: "commands",
-            sourceLabel: "Command",
-            availabilityLabel: "Available",
-            action: { type: "insert_command", value: entry.command },
-            keywords: [entry.usage],
-          }));
-        const explorer: ComposerPaletteItem[] = input.workspaceExplorerAvailable
-          ? [
-              {
-                key: "workspace-explorer",
-                command: "Explore workspace",
-                description: "Run the current draft as one governed, read-only workspace exploration.",
-                applyValue: "",
-                source: "commands",
-                sourceLabel: "Workspace explorer",
-                availabilityLabel: "Read-only delegated scope",
-                action: { type: "explore_workspace" },
-                keywords: ["workspace", "explore", "read-only", "files"],
-              },
-            ]
-          : [];
-        return [...explorer, ...specific, ...catalog];
-      },
-    },
     {
       id: "models",
       label: "Models",
