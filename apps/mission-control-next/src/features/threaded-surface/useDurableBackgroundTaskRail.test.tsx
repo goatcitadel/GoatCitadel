@@ -333,6 +333,8 @@ describe("background control reviews and retained outcomes", () => {
     return null;
   }
   const rail = () => ({ ...snapshot("review-run"), tasks: [activeTask("watcher-review")] });
+  const unavailable = (status: number) =>
+    new ApiRequestError("Unavailable", { kind: "http", method: "GET", path: "/rail", status });
   const conflict = (
     body: unknown = { error: "Durable run child-1 changed from version 7 to 8 before cancellation." },
   ) =>
@@ -368,6 +370,49 @@ describe("background control reviews and retained outcomes", () => {
     expect(owner.snapshot).toBeNull();
     expect(owner.review("watcher-review")).toBeNull();
     expect(mockedControl).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404])("withdraws the last snapshot and its reviews after HTTP %i", async (status) => {
+    const review = owner.review("watcher-review")!;
+    expect(owner.isReviewCurrent(review)).toBe(true);
+    mockedFetch.mockRejectedValueOnce(unavailable(status));
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeTruthy();
+    expect(owner.snapshot).toBeNull();
+    expect(owner.isReviewCurrent(review)).toBe(false);
+    expect(owner.review("watcher-review")).toBeNull();
+    expect(await owner.control("watcher-review", "detach")).toBe(false);
+
+    await act(async () => owner.refresh());
+    expect(owner.error).toBeNull();
+    expect(await owner.control("watcher-review", "cancel", undefined, review)).toBe(false);
+    expect(mockedControl).not.toHaveBeenCalled();
+    expect(owner.review("watcher-review")?.childVersion).toBe(7);
+  });
+
+  it("does not restore a withdrawn rail from a control dispatched before access was lost", async () => {
+    const write = deferred<Awaited<ReturnType<typeof controlDurableBackgroundTask>>>();
+    mockedControl.mockReturnValue(write.promise);
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = owner.control("watcher-review", "cancel");
+    });
+    mockedFetch.mockRejectedValueOnce(unavailable(403));
+    await act(async () => owner.refresh());
+    await act(async () => {
+      write.resolve({
+        version: "durable.background_task_control.v1",
+        action: "cancel",
+        watcherId: "watcher-review",
+        childRunId: "child-1",
+        outcome: "applied",
+        rail: snapshot("review-run"),
+      });
+      await pending;
+    });
+    expect(owner.pendingWatcherId).toBeNull();
+    expect(owner.snapshot).toBeNull();
+    expect(owner.error).toContain("403");
   });
 
   it("withholds a known stale review after polling instead of silently upgrading its versions", async () => {

@@ -136,6 +136,7 @@ export function useDurableBackgroundTaskRail(input: {
   const consumed = useRef(new WeakSet<object>());
   const dismissed = useRef(new WeakSet<object>());
   const activeReview = useRef<BackgroundTaskControlReview | null>(null);
+  const accessVersion = useRef(0);
   const controlState = useSyncExternalStore(
     subscribe,
     () => controls.get(scopeKey),
@@ -228,6 +229,14 @@ export function useDurableBackgroundTaskRail(input: {
       // scope, so it MUST stay an error — but as an operator sentence, not the
       // raw API envelope JSON.
       if (isApiRequestError(caught)) {
+        if (caught.status === 401 || caught.status === 403 || caught.status === 404) {
+          // A denied or missing rail invalidates prior reviews, even if a later read returns the same versions.
+          accessVersion.current += 1;
+          currentSnapshot.current = null;
+          setObservation(null);
+          if (activeReview.current) dismissed.current.add(activeReview.current);
+          activeReview.current = null;
+        }
         setError(
           caught.status === 404
             ? "No background-task rail exists for this run in the active workspace/session scope."
@@ -298,6 +307,7 @@ export function useDurableBackgroundTaskRail(input: {
         return false;
       }
       const requestScopeKey = scopeKey;
+      const requestAccessVersion = accessVersion.current;
       publish(scopeKey, { watcherId, review: reviewed, kind: "pending" });
       setError(null);
       try {
@@ -312,7 +322,7 @@ export function useDurableBackgroundTaskRail(input: {
         if (result.childRunId !== reviewed.childRunId)
           throw new Error("The control receipt identifies another child run.");
         publish(requestScopeKey);
-        if (!isCurrent()) return false;
+        if (!isCurrent() || accessVersion.current !== requestAccessVersion) return false;
         // The receipt supersedes a pre-control read, including its loading flags.
         cancelRead();
         setObservation({ view: renderedView, snapshot: result.rail });
@@ -331,7 +341,7 @@ export function useDurableBackgroundTaskRail(input: {
             ? CONFLICT_MESSAGE
             : "The background control outcome is unconfirmed. Further controls are locked; inspect the canonical run evidence before taking another action.",
         });
-        if (isCurrent()) {
+        if (isCurrent() && accessVersion.current === requestAccessVersion) {
           cancelRead();
           void refresh();
         }
