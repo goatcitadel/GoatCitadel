@@ -6,7 +6,7 @@ vi.mock("node:sqlite", () => ({
 }));
 
 import { GatewayService } from "./gateway-service.js";
-import { McpServerStore } from "./mcp-server-store.js";
+import { McpServerStore, mcpFirstApprovalKey } from "./mcp-server-store.js";
 
 function createGatewayHarness(overrides: Record<string, unknown> = {}) {
   const gateway = Object.create(GatewayService.prototype) as GatewayService & Record<string, any>;
@@ -144,7 +144,7 @@ describe("GatewayService loop44 facade behavior", () => {
     ]);
     settings.set("mcp_tools_v1", [
       { serverId: "server-2", toolName: "zeta.write", description: "Write" },
-      { serverId: "server-2", toolName: "alpha.read", description: "Read" },
+      { serverId: "server-2", toolName: "alpha.read", description: "Read", enabled: true },
       { serverId: "", toolName: "ignored" },
     ]);
     settings.set("mcp_tool_first_approval_v1", {
@@ -191,10 +191,14 @@ describe("GatewayService loop44 facade behavior", () => {
       ]),
     );
     await expect(GatewayService.prototype.listMcpTools.call(gateway, "server-2")).resolves.toEqual([
-      { serverId: "server-2", toolName: "alpha.read", description: "Read" },
+      { serverId: "server-2", toolName: "alpha.read", description: "Read", enabled: true },
       { serverId: "server-2", toolName: "zeta.write", description: "Write" },
     ]);
     await expect(GatewayService.prototype.listMcpBrowserFallbackTargets.call(gateway)).resolves.toEqual([]);
+    const approved = () => (GatewayService.prototype as any).isMcpToolApproved.call(gateway, "server-2", "alpha.read");
+    await expect(approved()).resolves.toBe(false);
+    const read = { serverId: "server-2", toolName: "alpha.read", description: "Read", enabled: true, updatedAt: "" };
+    settings.set("mcp_tool_first_approval_v1", { "server-2": [mcpFirstApprovalKey(read)] });
     await expect(
       (GatewayService.prototype as any).isMcpToolApproved.call(gateway, "server-2", "alpha.read"),
     ).resolves.toBe(true);
