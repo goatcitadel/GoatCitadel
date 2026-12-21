@@ -1,3 +1,4 @@
+import { compareWindowsPayload } from "../release/compare-windows-payload.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -144,3 +145,16 @@ function makeManifest(payloadFiles, { sourceModified = false } = {}) {
 function file(filePath, sha256 = DIGEST_A, sizeBytes = 1) {
   return { path: filePath, sha256, sizeBytes };
 }
+
+test("signed assembly rejects changed or extra runtime files", () => {
+  const host = "app/desktop/GoatCitadel-Mission-Control-Windows.exe";
+  const metadata = file("app/desktop/desktop-manifest.json");
+  const runtime = file("app/gateway/dist/main.js");
+  const before = makeManifest([file(host), metadata, runtime]);
+  const signed = [file(host, DIGEST_B), metadata, file("app/identity/identity-manifest.json"),
+    file("app/identity/GoatCitadel-Mission-Control-Windows-Identity.msix")];
+  const check = (...files) => compareWindowsPayload(before, makeManifest([...signed, ...files]), "windows-x64", COMMIT);
+  check(runtime);
+  assert.throws(() => check(file(runtime.path, DIGEST_B)), /differs/);
+  assert.throws(() => check(runtime, file("app/extra.js")), /differs/);
+});
