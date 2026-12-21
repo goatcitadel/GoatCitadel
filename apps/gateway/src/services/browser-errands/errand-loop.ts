@@ -93,13 +93,13 @@ export interface ErrandOutcome {
   finalScreenshotPng?: Buffer;
 }
 
-export type InterruptedBrowserAction = "pending" | "approved";
+export type InterruptedBrowserAction = "pending" | "approved" | "capture_failed";
 
 export interface ErrandLoopDeps {
   verifyPage?: PageVerifier;
   onResearch?(research: BrowserResearch, changed: boolean): Promise<void>;
   finishRequested?(): boolean;
-  /** Retire the session if the loop exits with an unresolved browser dispatch or its evidence. */
+  /** Retire a browser with an unresolved dispatch, pending evidence or an unrecoverable model capture. */
   onInterruptedBrowserAction?(stage: InterruptedBrowserAction): void;
   tunedBudget?: boolean;
   parallelSearch?: boolean;
@@ -435,6 +435,7 @@ export async function runErrandLoop(
       } catch (error) {
         if (signal.aborted || error instanceof StopErrand) throw error;
         if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
+          web?.onInterruptedBrowserAction?.("capture_failed");
           throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
         }
       }
