@@ -238,7 +238,58 @@ describe("composer palette optional source-code custody", () => {
     expect(latest.items).toEqual([]);
   });
 
-  it("reuses query-only source caches while isolating workspace and caller scopes", async () => {
+  it("offers current commands before the debounce and while context reads are pending", async () => {
+    const files = deferred<{ items: [] }>();
+    api.files.mockReturnValue(files.promise);
+    props = {
+      ...props,
+      active: true,
+      mode: "commands",
+      query: "he",
+      commandCatalog: [{ command: "/help", usage: "/help", description: "Help" }],
+    };
+    await render();
+    expect(latest.items.map((item) => item.command)).toEqual(["/help"]);
+    expect(latest.loading).toBe(true);
+    expect(scope.loads).toBe(0);
+    await advance();
+    await releaseCode();
+    expect(api.files).toHaveBeenCalledOnce();
+    const plan = { key: "plan-on", command: "/plan on", description: "Plan", applyValue: "/plan on" };
+    props = { ...props, query: "plan", inlineCommandSuggestions: [plan] };
+    await render();
+    expect(latest.items.map((item) => item.command)).toEqual(["/plan on"]);
+    expect(latest.loading).toBe(true);
+    await advance();
+    expect(api.files).toHaveBeenCalledOnce();
+    await act(async () => files.resolve({ items: [] }));
+    expect(latest.loading).toBe(false);
+    expect(latest.items.map((item) => item.command)).toEqual(["/plan on"]);
+  });
+
+  it("reads each context list once across five settled drafts with new inline commands", async () => {
+    const help = { key: "help", command: "/help", description: "Help", applyValue: "/help" };
+    props = { ...props, active: true, mode: "commands", documentEditingEnabled: true, typedRunVariablesEnabled: true };
+    for (const query of ["", "h", "he", "hel", "help"]) {
+      props = { ...props, query, inlineCommandSuggestions: [{ ...help, key: `help-${query}` }] };
+      await render();
+      expect(latest.items[0]?.key).toBe(`help-${query}`);
+      await advance();
+      if (!query) await releaseCode();
+      expect(latest.loading).toBe(false);
+      expect(latest.items[0]?.key).toBe(`help-${query}`);
+    }
+    for (const read of [api.files, api.packs, api.notes, api.artifacts]) expect(read).toHaveBeenCalledOnce();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    props = { ...props, query: "hel" };
+    await render();
+    await advance();
+    for (const read of [api.files, api.packs, api.notes, api.artifacts]) expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses query-only source caches while isolating workspace, session and access scopes", async () => {
     props.active = true;
     await render();
     await advance();
@@ -252,15 +303,27 @@ describe("composer palette optional source-code custody", () => {
     await advance();
     expect(api.files).toHaveBeenCalledTimes(1);
     expect(latest.items.some((item) => item.command === "brief.md")).toBe(true);
-    props = { ...props, workspaceId: "workspace-b", sessionKey: "session-b", sessionId: "session-b" };
+    props = { ...props, workspaceId: "workspace-b" };
     await render();
+    expect(latest.items).toEqual([]);
     await advance();
     expect(api.files).toHaveBeenCalledTimes(2);
     expect(api.files).toHaveBeenLastCalledWith(".", 250, { workspaceId: "workspace-b" });
     scope.caller += 1;
     await render();
+    expect(latest.items).toEqual([]);
     await advance();
     expect(api.files).toHaveBeenCalledTimes(3);
+    props = { ...props, sessionKey: "session-b", sessionId: "session-b" };
+    await render();
+    expect(latest.items).toEqual([]);
+    await advance();
+    expect(api.files).toHaveBeenCalledTimes(4);
+    scope.access += 1;
+    await render();
+    expect(latest.items).toEqual([]);
+    await advance();
+    expect(api.files).toHaveBeenCalledTimes(5);
   });
 
   it("shows a bounded code-load failure and retries only on fresh intent", async () => {
