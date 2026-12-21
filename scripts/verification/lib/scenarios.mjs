@@ -3018,16 +3018,11 @@ export async function runDeepEcosystemLane(context, _options = {}) {
           await page.addInitScript(() => {
             window.localStorage.setItem("goatcitadel.ui.effects_mode.v1", "reduced");
           });
-          if (verificationTarget.isNext) {
-            const opsKanbanRoute = getVerificationRoute(verificationTarget, "ops-kanban");
-            await page.goto(buildVerificationUiUrl(stack.uiUrl, opsKanbanRoute.href), {
-              waitUntil: "domcontentloaded",
-            });
-            await waitForVerificationRouteReady(page, opsKanbanRoute, verificationPackageName);
-          } else {
-            await page.goto(`${stack.uiUrl}/?tab=office`, { waitUntil: "domcontentloaded" });
-            await page.waitForSelector(".office-stage-panel", { timeout: 25000 });
-          }
+          const opsKanbanRoute = getVerificationRoute(verificationTarget, "ops-kanban");
+          await page.goto(buildVerificationUiUrl(stack.uiUrl, opsKanbanRoute.href), {
+            waitUntil: "domcontentloaded",
+          });
+          await waitForVerificationRouteReady(page, opsKanbanRoute, verificationPackageName);
           await setBrowserCorrelation(page, correlationId);
           await page.waitForTimeout(3500);
           const perf = await measureLongTaskProfile(page, async () => {
@@ -3054,11 +3049,7 @@ export async function runDeepEcosystemLane(context, _options = {}) {
               longTaskCount: perf.longTaskCount,
               maxLongTaskMs: perf.maxLongTaskMs,
             },
-            notes: [
-              verificationTarget.isNext
-                ? "Ops Kanban rendered with reduced effects enabled."
-                : "Office route rendered with reduced effects enabled.",
-            ],
+            notes: ["Ops Kanban rendered with reduced effects enabled."],
             artifacts,
           };
         },

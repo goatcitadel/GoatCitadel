@@ -5,8 +5,6 @@ export type TabId =
   | "files"
   | "memory"
   | "agents"
-  | "office"
-  | "officeLab"
   | "activity"
   | "cron"
   | "sessions"

@@ -4,7 +4,7 @@
   "policy": {
     "runtimeAssetsPath": "apps/mission-control/public/assets/office/",
     "sourceBundleDistribution": "release-attachment",
-    "notes": "Full Office source provenance is intentionally not kept in the default repo clone. Use this manifest with the optional release bundle when reproducing or editing source assets."
+    "notes": "Historical record of the retired 3D Office. Paths refer to the original Mission Control tree. See docs/ARCHIVED_PIXEL_OFFICE_UI.md for the later asset location and Git revision. The optional source bundle was separate from the repository."
   },
   "bundleRoot": "office-source/",
   "assets": [
@@ -46,7 +46,7 @@
       "sourceUrl": "https://quaternius.itch.io/modular-scifi-megakit",
       "license": "CC0",
       "releaseBundlePath": "office-source/quaternius-modular-scifi-megakit/",
-      "reproductionNotes": "Runtime ships only the Office V5 subset. The release bundle retains the original source kit used to extract the shared environment assets and textures."
+      "reproductionNotes": "Office V5 shipped a subset of the environment assets and textures extracted from the original source kit in the release bundle."
     },
     {
       "assetId": "office-kit-quaternius-scifi-essentials",
@@ -56,7 +56,7 @@
       "sourceUrl": "https://quaternius.itch.io/sci-fi-essentials-kit",
       "license": "CC0",
       "releaseBundlePath": "office-source/quaternius-scifi-essentials-kit/",
-      "reproductionNotes": "Runtime ships only the Office V5 furniture subset. The release bundle preserves the original source kit for provenance and future re-exports."
+      "reproductionNotes": "Office V5 shipped a subset of the furniture from the original source kit in the release bundle."
     }
   ]
 }
