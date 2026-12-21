@@ -95,9 +95,21 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
   // ---- DOM -------------------------------------------------------------------------------------------------------
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "closed" });
-  const style = document.createElement("style");
-  style.textContent = `
-    :host { all: initial; }
+  // A site's style-src can reject both a <style> element and a host style attribute.
+  // Keep the overlay's stylesheet and its visibility switch inside the closed shadow root.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
+    :host {
+      all: initial !important;
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      pointer-events: none !important;
+      z-index: ${c.zIndex} !important;
+      display: none !important;
+    }
     * { box-sizing: border-box; }
     .layer { position: fixed; inset: 0; pointer-events: none; font: 500 13px/1.4 system-ui, "Segoe UI", sans-serif;
       color: ${c.colors.text}; }
@@ -128,7 +140,9 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
       border: 1px solid ${c.colors.accent}; background: transparent; color: ${c.colors.accent}; }
     button:focus-visible, .card .body:focus-visible { outline: 2px solid ${c.colors.text}; outline-offset: 2px; }
     [hidden] { display: none !important; }
-  `;
+  `);
+  root.adoptedStyleSheets = [sheet];
+  const hostStyle = (sheet.cssRules[0] as CSSStyleRule).style;
   const layer = document.createElement("div");
   layer.className = "layer";
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) => {
@@ -168,7 +182,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
   card.append(cardTitle, cardBody, cardNotice);
 
   layer.append(spot, blocker, trail, cursor, banner, card);
-  root.append(style, layer);
+  root.append(layer);
   for (const button of [takeOver, handBack, stop]) {
     button.type = "button";
     button.addEventListener("mousedown", (event) => event.preventDefault());
@@ -222,31 +236,11 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
     }
   };
 
-  const hostStyle = (): string =>
-    [
-      "all: initial !important",
-      "position: fixed !important",
-      "left: 0 !important",
-      "top: 0 !important",
-      "width: 100vw !important",
-      "height: 100vh !important",
-      "margin: 0 !important",
-      "padding: 0 !important",
-      "border: 0 !important",
-      "pointer-events: none !important",
-      `z-index: ${c.zIndex} !important`,
-      `display: ${suspended || state.mode === "hidden" ? "none" : "block"} !important`,
-    ].join("; ");
-
   const applyHostStyle = (): void => {
-    const wanted = hostStyle();
-    if (host.getAttribute("style") !== wanted) {
-      host.setAttribute("style", wanted);
-    }
+    const display = suspended || state.mode === "hidden" ? "none" : "block";
+    if (hostStyle.display !== display) hostStyle.setProperty("display", display, "important");
     for (const attribute of Array.from(host.attributes)) {
-      if (attribute.name !== "style") {
-        host.removeAttribute(attribute.name);
-      }
+      host.removeAttribute(attribute.name);
     }
   };
 
@@ -506,7 +500,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
   window.addEventListener("resize", layoutApproval);
 
   const controlRect = (element: HTMLElement) => {
-    if (host.style.display === "none" || element.hidden || element.closest("[hidden]")) {
+    if (element.hidden || element.closest("[hidden]")) {
       return undefined;
     }
     const box = element.getBoundingClientRect();
@@ -549,7 +543,7 @@ function errandOverlayMain(c: ErrandOverlayConstants): void {
       return { installed: true, automation };
     },
     snapshot() {
-      const displayed = host.isConnected && host.style.display !== "none";
+      const displayed = host.isConnected && window.getComputedStyle(host).display !== "none";
       return {
         connected: host.isConnected,
         displayed,
